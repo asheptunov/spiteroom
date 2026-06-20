@@ -46,7 +46,7 @@ jobs:
       - name: Fetch test fixture (RAW) from private release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: scripts/fetch-sample.sh
+        run: bash scripts/fetch-sample.sh
       - name: Test + collect coverage
         run: cargo llvm-cov --workspace --cobertura --output-path cobertura.xml
       - name: Enforce diff coverage (>=80% on changed lines)
