@@ -59,7 +59,8 @@ fn load_preview(path: &Path) -> Option<PreviewImage> {
 }
 
 fn upload(ctx: &Context, name: &str, img: &PreviewImage) -> TextureHandle {
-    let color = ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
+    let color =
+        ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
     ctx.load_texture(name, color, TextureOptions::LINEAR)
 }
 

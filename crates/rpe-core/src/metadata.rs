@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 
 /// EXIF orientation (values 1..=8). Describes how the stored pixels must be
 /// transformed for correct display.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Orientation {
+    #[default]
     Normal,
     MirrorHorizontal,
     Rotate180,
@@ -16,12 +17,6 @@ pub enum Orientation {
     Rotate90,
     MirrorHorizontalRotate90,
     Rotate270,
-}
-
-impl Default for Orientation {
-    fn default() -> Self {
-        Orientation::Normal
-    }
 }
 
 impl Orientation {

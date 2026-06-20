@@ -1,0 +1,32 @@
+name: PR gate
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+jobs:
+  gate:
+    name: PR description + tests-or-justify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compute changed files and test markers
+        id: diff
+        run: |
+          base="origin/${{ github.base_ref }}"
+          git fetch origin "${{ github.base_ref }}" --depth=1 || true
+          {
+            echo "files<<EOF"
+            git diff --name-only "$base"...HEAD
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          hits=$(git diff "$base"...HEAD -- '*.rs' | grep -cE '^\+.*#\[(test|cfg\(test\))' || true)
+          echo "test_hits=$hits" >> "$GITHUB_OUTPUT"
+      - name: Run gate
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          CHANGED_FILES: ${{ steps.diff.outputs.files }}
+          TEST_DIFF_HITS: ${{ steps.diff.outputs.test_hits }}
+        run: python3 scripts/pr_gate.py

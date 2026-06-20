@@ -92,10 +92,7 @@ pub fn decode(path: &Path) -> Result<DecodedRaw> {
 fn map_metadata(md: &rawler::decoders::RawMetadata, raw: &RawImage) -> ImageMetadata {
     let exif = &md.exif;
 
-    let iso = exif
-        .iso_speed_ratings
-        .map(u32::from)
-        .or(exif.iso_speed);
+    let iso = exif.iso_speed_ratings.map(u32::from).or(exif.iso_speed);
 
     let shutter_speed = exif.exposure_time.map(|r| r.n as f64 / r.d as f64);
     let aperture = exif.fnumber.map(|r| r.n as f64 / r.d as f64);

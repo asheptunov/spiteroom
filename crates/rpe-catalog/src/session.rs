@@ -11,18 +11,13 @@ use crate::store::Catalog;
 
 /// The interface "modules" — analogous to Lightroom's Library/Develop. More
 /// (Map, Print, Export…) can be added without touching the engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Module {
     /// Browse, cull, organize the catalog.
+    #[default]
     Library,
     /// Adjust develop settings for the active photo.
     Develop,
-}
-
-impl Default for Module {
-    fn default() -> Self {
-        Module::Library
-    }
 }
 
 /// A working session over a catalog: which module is active, what's selected,

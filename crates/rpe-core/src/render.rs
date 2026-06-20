@@ -128,7 +128,9 @@ pub struct StubRenderer {
 
 impl Default for StubRenderer {
     fn default() -> Self {
-        StubRenderer { histogram_bins: 256 }
+        StubRenderer {
+            histogram_bins: 256,
+        }
     }
 }
 
@@ -237,7 +239,7 @@ mod tests {
         assert_eq!(h.total_samples, 5);
         assert_eq!(h.bins[0], 1); // 0
         assert_eq!(h.bins[4], 1); // 50 -> bin 4
-        // 99, 100, 200 all clamp into the top bin (7).
+                                  // 99, 100, 200 all clamp into the top bin (7).
         assert_eq!(h.bins[7], 3);
     }
 
@@ -251,5 +253,48 @@ mod tests {
             .count();
         assert_eq!(implemented, 2); // decode + levels normalize
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
+    }
+
+    #[test]
+    fn stub_renderer_produces_output_and_histogram() {
+        use crate::metadata::{ImageMetadata, Orientation};
+        use crate::raw::DecodedRaw;
+
+        let metadata = ImageMetadata {
+            make: "x".into(),
+            model: "y".into(),
+            lens: None,
+            iso: None,
+            shutter_speed: None,
+            aperture: None,
+            focal_length: None,
+            captured_at: None,
+            orientation: Orientation::Normal,
+            width: 2,
+            height: 2,
+            cfa_pattern: "RGGB".into(),
+            bits_per_sample: 16,
+            white_level: 100,
+            black_levels: vec![0.0],
+            wb_coeffs: [1.0; 4],
+            gps: None,
+            copyright: None,
+            artist: None,
+        };
+        let raw = DecodedRaw {
+            metadata,
+            width: 2,
+            height: 2,
+            samples: vec![0, 0, 0, 50], // unambiguous peak in bin 0
+        };
+
+        let out = StubRenderer::default()
+            .render(&raw, &DevelopSettings::default())
+            .unwrap();
+        assert_eq!((out.width, out.height), (2, 2));
+        assert_eq!(out.histogram.total_samples, 4);
+        assert_eq!(out.histogram.bins.len(), 256);
+        assert_eq!(out.histogram.peak_bin(), 0);
+        assert_eq!(out.plan.steps.len(), RenderStage::pipeline().len());
     }
 }
