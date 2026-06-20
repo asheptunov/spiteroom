@@ -1,0 +1,3 @@
+# Default owner for everything. Even without (paid) branch protection, this
+# auto-requests review from the owner on every PR.
+* @asheptunov

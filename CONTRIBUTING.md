@@ -15,7 +15,12 @@ enforces that it is.
 4. Open a PR into `main`. Fill in the PR template (see **PR requirements**).
 5. CI must be green and the PR approved; merge is **squash**.
 
-`main` is protected: required CI checks + 1 review, no direct pushes.
+**Enforcement on `main`:** the repo is private on a free plan, where GitHub's
+mechanical branch protection/rulesets aren't available. So enforcement is by
+**convention**: CI runs and is visible on every PR (don't merge red), `CODEOWNERS`
+auto-requests review, and we always branch → PR → green → review → squash. A
+ruleset (`scripts/`-prepared) can be enabled the moment the repo moves to GitHub
+Pro to make this mechanical.
 
 ## PR requirements (enforced by CI)
 
