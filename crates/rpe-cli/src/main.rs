@@ -4,16 +4,14 @@
 //! headless test surface and the reference "view" until a GUI exists. Every
 //! command maps directly onto engine/catalog operations.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 use clap::{Args, Parser, Subcommand};
 
-use rpe_catalog::{
-    group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, SortKey, SortOrder,
-};
-use rpe_core::{DevelopSettings, StubRenderer, WhiteBalance};
+use rpe_catalog::{group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, SortKey, SortOrder};
 use rpe_core::render::{Renderer, StageStatus};
+use rpe_core::{DevelopSettings, StubRenderer, WhiteBalance};
 
 #[derive(Parser)]
 #[command(name = "rpe", version, about = "RawPhotoEditor engine CLI")]
@@ -183,7 +181,10 @@ fn main() -> Result<()> {
         }
         Command::Note { id, text } => {
             catalog.set_notes(id, text.as_deref())?;
-            println!("asset {id}: note {}", if text.is_some() { "set" } else { "cleared" });
+            println!(
+                "asset {id}: note {}",
+                if text.is_some() { "set" } else { "cleared" }
+            );
             Ok(())
         }
         Command::Develop { action } => cmd_develop(&catalog, action),
@@ -191,8 +192,11 @@ fn main() -> Result<()> {
     }
 }
 
-fn cmd_import(catalog: &Catalog, dir: &PathBuf, recursive: bool) -> Result<()> {
-    println!("importing from {} (recursive={recursive})...", dir.display());
+fn cmd_import(catalog: &Catalog, dir: &Path, recursive: bool) -> Result<()> {
+    println!(
+        "importing from {} (recursive={recursive})...",
+        dir.display()
+    );
     let report = rpe_catalog::import_dir(catalog, dir, recursive)?;
     println!(
         "imported {}, skipped {} duplicate(s), {} failed",
@@ -217,9 +221,13 @@ fn cmd_list(catalog: &Catalog, args: &ListArgs) -> Result<()> {
         edited: if args.edited { Some(true) } else { None },
         missing: if args.missing { Some(true) } else { None },
     };
-    let sort_key = SortKey::parse(&args.sort)
-        .ok_or_else(|| anyhow!("invalid sort key '{}'", args.sort))?;
-    let order = if args.desc { SortOrder::Desc } else { SortOrder::Asc };
+    let sort_key =
+        SortKey::parse(&args.sort).ok_or_else(|| anyhow!("invalid sort key '{}'", args.sort))?;
+    let order = if args.desc {
+        SortOrder::Desc
+    } else {
+        SortOrder::Asc
+    };
 
     let mut assets = rpe_catalog::filter(catalog.all_assets()?, &filter);
     sort(&mut assets, sort_key, order);
@@ -264,19 +272,33 @@ fn cmd_info(catalog: &Catalog, id: i64) -> Result<()> {
     println!("  -- metadata --");
     println!("  camera      : {} {}", m.make, m.model);
     println!("  lens        : {}", m.lens.as_deref().unwrap_or("-"));
-    println!("  captured    : {}", a.captured_at.as_deref().unwrap_or("-"));
+    println!(
+        "  captured    : {}",
+        a.captured_at.as_deref().unwrap_or("-")
+    );
     println!(
         "  exposure    : {} s  f/{}  ISO {}  {} mm",
         m.shutter_display().unwrap_or_else(|| "-".into()),
-        m.aperture.map(|a| format!("{a:.1}")).unwrap_or_else(|| "-".into()),
+        m.aperture
+            .map(|a| format!("{a:.1}"))
+            .unwrap_or_else(|| "-".into()),
         m.iso.map(|i| i.to_string()).unwrap_or_else(|| "-".into()),
-        m.focal_length.map(|f| format!("{f:.0}")).unwrap_or_else(|| "-".into()),
+        m.focal_length
+            .map(|f| format!("{f:.0}"))
+            .unwrap_or_else(|| "-".into()),
     );
     println!(
         "  sensor      : {} x {} ({:.1} MP), {}, {} bit",
-        m.width, m.height, m.megapixels(), m.cfa_pattern, m.bits_per_sample
+        m.width,
+        m.height,
+        m.megapixels(),
+        m.cfa_pattern,
+        m.bits_per_sample
     );
-    println!("  levels      : black {:?}, white {}", m.black_levels, m.white_level);
+    println!(
+        "  levels      : black {:?}, white {}",
+        m.black_levels, m.white_level
+    );
     println!("  wb_coeffs   : {:?}", m.wb_coeffs);
     println!("  orientation : {:?}", m.orientation);
     if let Some(gps) = m.gps {
@@ -312,10 +334,13 @@ fn cmd_stats(catalog: &Catalog) -> Result<()> {
     let total = assets.len();
     let edited = assets.iter().filter(|a| a.is_edited()).count();
     let picks = assets.iter().filter(|a| a.cull.flag == Flag::Pick).count();
-    let rejects = assets.iter().filter(|a| a.cull.flag == Flag::Reject).count();
+    let rejects = assets
+        .iter()
+        .filter(|a| a.cull.flag == Flag::Reject)
+        .count();
     let rated = assets.iter().filter(|a| a.cull.rating > 0).count();
     let missing = assets.iter().filter(|a| a.missing).count();
-    println!("Catalog: {} ({} asset(s))", "summary", total);
+    println!("Catalog: summary ({total} asset(s))");
     println!("  edited   : {edited}");
     println!("  rated    : {rated}");
     println!("  picks    : {picks}");
@@ -327,7 +352,9 @@ fn cmd_stats(catalog: &Catalog) -> Result<()> {
 fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
     match action {
         DevelopAction::Show { id } => {
-            let a = catalog.get(id)?.ok_or_else(|| anyhow!("asset {id} not found"))?;
+            let a = catalog
+                .get(id)?
+                .ok_or_else(|| anyhow!("asset {id} not found"))?;
             println!("Asset {id} develop settings:");
             print_develop(&a.develop);
             Ok(())
@@ -351,7 +378,9 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             wb_tint,
             wb_asshot,
         } => {
-            let a = catalog.get(id)?.ok_or_else(|| anyhow!("asset {id} not found"))?;
+            let a = catalog
+                .get(id)?
+                .ok_or_else(|| anyhow!("asset {id} not found"))?;
             let mut d = a.develop;
             if let Some(v) = exposure {
                 d.exposure = v;
@@ -401,11 +430,15 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
 }
 
 fn cmd_render(catalog: &Catalog, id: i64, bins: usize) -> Result<()> {
-    let a = catalog.get(id)?.ok_or_else(|| anyhow!("asset {id} not found"))?;
+    let a = catalog
+        .get(id)?
+        .ok_or_else(|| anyhow!("asset {id} not found"))?;
     println!("Decoding {} ...", a.path.display());
-    let decoded = rpe_core::decode(&a.path)
-        .with_context(|| format!("decoding {}", a.path.display()))?;
-    let renderer = StubRenderer { histogram_bins: bins };
+    let decoded =
+        rpe_core::decode(&a.path).with_context(|| format!("decoding {}", a.path.display()))?;
+    let renderer = StubRenderer {
+        histogram_bins: bins,
+    };
     let out = renderer.render(&decoded, &a.develop)?;
 
     println!("\nRender pipeline ({} x {}):", out.width, out.height);
@@ -417,7 +450,11 @@ fn cmd_render(catalog: &Catalog, id: i64, bins: usize) -> Result<()> {
         println!("  {mark} {:<20} {}", format!("{:?}", step.stage), step.note);
     }
 
-    println!("\nHistogram ({} bins, {} samples):", out.histogram.bins.len(), out.histogram.total_samples);
+    println!(
+        "\nHistogram ({} bins, {} samples):",
+        out.histogram.bins.len(),
+        out.histogram.total_samples
+    );
     print_histogram(&out.histogram.bins);
     println!("  peak bin: {}", out.histogram.peak_bin());
     Ok(())
@@ -451,7 +488,10 @@ fn print_develop(d: &DevelopSettings) {
     f("saturation", d.saturation);
     if let Some(c) = d.crop {
         if !c.is_full_frame() {
-            println!("  crop          : {:.2}x{:.2} @ {:+.1}°", c.width, c.height, c.angle);
+            println!(
+                "  crop          : {:.2}x{:.2} @ {:+.1}°",
+                c.width, c.height, c.angle
+            );
         }
     }
 }

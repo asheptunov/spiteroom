@@ -12,19 +12,14 @@ use crate::metadata::Orientation;
 pub const DEVELOP_SCHEMA_VERSION: u32 = 1;
 
 /// White balance treatment.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum WhiteBalance {
     /// Use the camera's as-shot multipliers (the default).
+    #[default]
     AsShot,
     /// Explicit color temperature (Kelvin) and tint (green/magenta, -150..150).
     Custom { temperature: f32, tint: f32 },
-}
-
-impl Default for WhiteBalance {
-    fn default() -> Self {
-        WhiteBalance::AsShot
-    }
 }
 
 /// A crop rectangle in normalized [0,1] coordinates relative to the oriented
@@ -134,8 +129,10 @@ mod tests {
 
     #[test]
     fn edited_is_not_identity() {
-        let mut d = DevelopSettings::default();
-        d.exposure = 0.5;
+        let mut d = DevelopSettings {
+            exposure: 0.5,
+            ..Default::default()
+        };
         assert!(!d.is_identity());
         d.reset();
         assert!(d.is_identity());
@@ -143,19 +140,21 @@ mod tests {
 
     #[test]
     fn json_roundtrip_including_custom_wb() {
-        let mut d = DevelopSettings::default();
-        d.white_balance = WhiteBalance::Custom {
-            temperature: 6200.0,
-            tint: 8.0,
+        let d = DevelopSettings {
+            white_balance: WhiteBalance::Custom {
+                temperature: 6200.0,
+                tint: 8.0,
+            },
+            contrast: -15.0,
+            crop: Some(Crop {
+                x: 0.1,
+                y: 0.1,
+                width: 0.8,
+                height: 0.8,
+                angle: 1.5,
+            }),
+            ..Default::default()
         };
-        d.contrast = -15.0;
-        d.crop = Some(Crop {
-            x: 0.1,
-            y: 0.1,
-            width: 0.8,
-            height: 0.8,
-            angle: 1.5,
-        });
         let json = d.to_json().unwrap();
         let back = DevelopSettings::from_json(&json).unwrap();
         assert_eq!(d, back);

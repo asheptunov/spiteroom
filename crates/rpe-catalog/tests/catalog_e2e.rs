@@ -50,7 +50,12 @@ fn new_asset(path: &str, hash: &str, captured: &str, iso: u32) -> NewAsset {
 fn insert_and_roundtrip() {
     let cat = Catalog::open_in_memory().unwrap();
     let id = cat
-        .insert_asset(&new_asset("/photos/a.arw", "hash-a", "2026-06-13T08:05:25", 100))
+        .insert_asset(&new_asset(
+            "/photos/a.arw",
+            "hash-a",
+            "2026-06-13T08:05:25",
+            100,
+        ))
         .unwrap();
 
     let a = cat.get(id).unwrap().expect("asset exists");
@@ -63,8 +68,13 @@ fn insert_and_roundtrip() {
 #[test]
 fn dedup_by_path_and_hash() {
     let cat = Catalog::open_in_memory().unwrap();
-    cat.insert_asset(&new_asset("/photos/a.arw", "hash-a", "2026-06-13T08:05:25", 100))
-        .unwrap();
+    cat.insert_asset(&new_asset(
+        "/photos/a.arw",
+        "hash-a",
+        "2026-06-13T08:05:25",
+        100,
+    ))
+    .unwrap();
 
     // Same path is found.
     assert!(cat.find_by_path("/photos/a.arw").unwrap().is_some());
@@ -77,7 +87,12 @@ fn dedup_by_path_and_hash() {
 fn cull_state_persists() {
     let cat = Catalog::open_in_memory().unwrap();
     let id = cat
-        .insert_asset(&new_asset("/photos/a.arw", "hash-a", "2026-06-13T08:05:25", 100))
+        .insert_asset(&new_asset(
+            "/photos/a.arw",
+            "hash-a",
+            "2026-06-13T08:05:25",
+            100,
+        ))
         .unwrap();
 
     cat.set_rating(id, 4).unwrap();
@@ -106,12 +121,19 @@ fn cull_state_persists() {
 fn develop_settings_persist() {
     let cat = Catalog::open_in_memory().unwrap();
     let id = cat
-        .insert_asset(&new_asset("/photos/a.arw", "hash-a", "2026-06-13T08:05:25", 100))
+        .insert_asset(&new_asset(
+            "/photos/a.arw",
+            "hash-a",
+            "2026-06-13T08:05:25",
+            100,
+        ))
         .unwrap();
 
-    let mut d = DevelopSettings::default();
-    d.exposure = 0.5;
-    d.contrast = 20.0;
+    let d = DevelopSettings {
+        exposure: 0.5,
+        contrast: 20.0,
+        ..Default::default()
+    };
     cat.update_develop(id, &d).unwrap();
 
     let a = cat.get(id).unwrap().unwrap();
@@ -159,8 +181,7 @@ fn filter_sort_group() {
 /// Decodes the real sample if it is present (it's gitignored, so skipped in CI).
 #[test]
 fn decode_real_sample_if_present() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../samples/DSC00121.ARW");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/DSC00121.ARW");
     if !path.exists() {
         eprintln!("sample not present, skipping real-decode test");
         return;

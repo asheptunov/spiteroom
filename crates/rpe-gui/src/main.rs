@@ -176,7 +176,7 @@ impl eframe::App for RpeApp {
 
 impl RpeApp {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        egui::TopBottomPanel::top("top_bar").show_inside(ui, |ui| {
+        egui::Panel::top("top_bar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("RawPhotoEditor");
                 ui.separator();
@@ -259,14 +259,11 @@ impl RpeApp {
                     let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
                     let img = egui::Image::new(SizedTexture::new(tex.id(), size))
                         .maintain_aspect_ratio(true);
-                    ui.add(egui::ImageButton::new(img).selected(is_active))
+                    ui.add(egui::Button::image(img).selected(is_active))
                         .clicked()
                 } else {
-                    ui.add_sized(
-                        egui::vec2(cell_w, 150.0),
-                        egui::Button::new("(no preview)"),
-                    )
-                    .clicked()
+                    ui.add_sized(egui::vec2(cell_w, 150.0), egui::Button::new("(no preview)"))
+                        .clicked()
                 };
 
                 if let Some(a) = self.asset(id) {
@@ -297,7 +294,7 @@ impl RpeApp {
             return;
         };
 
-        egui::SidePanel::right("develop_panel")
+        egui::Panel::right("develop_panel")
             .resizable(false)
             .exact_size(320.0)
             .show_inside(ui, |ui| {
@@ -334,9 +331,15 @@ impl RpeApp {
                 ui.label(format!(
                     "{} · f/{} · ISO {} · {}mm",
                     a.metadata.shutter_display().unwrap_or_default(),
-                    a.metadata.aperture.map(|x| format!("{x:.1}")).unwrap_or_default(),
+                    a.metadata
+                        .aperture
+                        .map(|x| format!("{x:.1}"))
+                        .unwrap_or_default(),
                     iso,
-                    a.metadata.focal_length.map(|x| format!("{x:.0}")).unwrap_or_default(),
+                    a.metadata
+                        .focal_length
+                        .map(|x| format!("{x:.0}"))
+                        .unwrap_or_default(),
                 ));
             }
         }
@@ -356,22 +359,37 @@ impl RpeApp {
         });
 
         // Flag
-        let cur_flag = self.asset(id).map(|a| a.cull.flag).unwrap_or(Flag::Unflagged);
+        let cur_flag = self
+            .asset(id)
+            .map(|a| a.cull.flag)
+            .unwrap_or(Flag::Unflagged);
         ui.horizontal(|ui| {
             ui.label("Flag");
-            if ui.selectable_label(cur_flag == Flag::Pick, "Pick").clicked() {
+            if ui
+                .selectable_label(cur_flag == Flag::Pick, "Pick")
+                .clicked()
+            {
                 self.set_flag(id, Flag::Pick);
             }
-            if ui.selectable_label(cur_flag == Flag::Reject, "Reject").clicked() {
+            if ui
+                .selectable_label(cur_flag == Flag::Reject, "Reject")
+                .clicked()
+            {
                 self.set_flag(id, Flag::Reject);
             }
-            if ui.selectable_label(cur_flag == Flag::Unflagged, "None").clicked() {
+            if ui
+                .selectable_label(cur_flag == Flag::Unflagged, "None")
+                .clicked()
+            {
                 self.set_flag(id, Flag::Unflagged);
             }
         });
 
         // Color label
-        let cur_label = self.asset(id).map(|a| a.cull.label).unwrap_or(ColorLabel::None);
+        let cur_label = self
+            .asset(id)
+            .map(|a| a.cull.label)
+            .unwrap_or(ColorLabel::None);
         ui.horizontal(|ui| {
             ui.label("Label");
             egui::ComboBox::from_id_salt("label_combo")
@@ -394,7 +412,9 @@ impl RpeApp {
 
         ui.separator();
         ui.label(egui::RichText::new("Develop").strong());
-        ui.small("Preview shows the camera JPEG; edits persist to the model (live render pending).");
+        ui.small(
+            "Preview shows the camera JPEG; edits persist to the model (live render pending).",
+        );
 
         // --- White balance ---
         let mut changed = false;
@@ -437,13 +457,23 @@ impl RpeApp {
         let mut edited = false;
         edited |= slider(ui, "Exposure", &mut self.working.exposure, -5.0..=5.0);
         edited |= slider(ui, "Contrast", &mut self.working.contrast, -100.0..=100.0);
-        edited |= slider(ui, "Highlights", &mut self.working.highlights, -100.0..=100.0);
+        edited |= slider(
+            ui,
+            "Highlights",
+            &mut self.working.highlights,
+            -100.0..=100.0,
+        );
         edited |= slider(ui, "Shadows", &mut self.working.shadows, -100.0..=100.0);
         edited |= slider(ui, "Whites", &mut self.working.whites, -100.0..=100.0);
         edited |= slider(ui, "Blacks", &mut self.working.blacks, -100.0..=100.0);
         ui.separator();
         edited |= slider(ui, "Vibrance", &mut self.working.vibrance, -100.0..=100.0);
-        edited |= slider(ui, "Saturation", &mut self.working.saturation, -100.0..=100.0);
+        edited |= slider(
+            ui,
+            "Saturation",
+            &mut self.working.saturation,
+            -100.0..=100.0,
+        );
         if edited {
             self.save_working();
         }
@@ -525,7 +555,8 @@ fn slider(
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
 ) -> bool {
-    ui.add(egui::Slider::new(value, range).text(label)).changed()
+    ui.add(egui::Slider::new(value, range).text(label))
+        .changed()
 }
 
 /// Fit `tex` inside `bounds` preserving aspect ratio.
@@ -565,6 +596,92 @@ fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
     } else {
-        format!("{}…", s.chars().take(n.saturating_sub(1)).collect::<String>())
+        format!(
+            "{}…",
+            s.chars().take(n.saturating_sub(1)).collect::<String>()
+        )
+    }
+}
+
+#[cfg(test)]
+mod smoke {
+    //! Headless smoke test of the app's state layer: no window, no GPU. Exercises
+    //! the same Session-driven transitions the UI triggers and asserts they
+    //! persist through the catalog. Rich egui interaction/visual tests will come
+    //! via `egui_kittest` (tracked issue).
+    use super::*;
+    use rpe_catalog::{Catalog, Module, NewAsset};
+    use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
+
+    fn fake_asset() -> NewAsset {
+        let md = ImageMetadata {
+            make: "Sony".into(),
+            model: "ILCE-1M2".into(),
+            lens: None,
+            iso: Some(125),
+            shutter_speed: Some(1.0 / 250.0),
+            aperture: Some(4.0),
+            focal_length: Some(600.0),
+            captured_at: Some("2026-06-13T08:05:25".into()),
+            orientation: Orientation::Normal,
+            width: 8672,
+            height: 5784,
+            cfa_pattern: "RGGB".into(),
+            bits_per_sample: 16,
+            white_level: 15360,
+            black_levels: vec![512.0; 4],
+            wb_coeffs: [2.0, 1.0, 1.7, 1.0],
+            gps: None,
+            copyright: None,
+            artist: None,
+        };
+        NewAsset {
+            path: "/photos/a.arw".into(),
+            filename: "a.arw".into(),
+            content_hash: "hash-a".into(),
+            file_size: 54_000_000,
+            captured_at: md.captured_at.clone(),
+            metadata: md,
+            develop: DevelopSettings::default(),
+        }
+    }
+
+    #[test]
+    fn select_develop_edit_and_cull_persist() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let id = cat.insert_asset(&fake_asset()).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        assert_eq!(app.assets.len(), 1, "app loads the catalog");
+
+        // Library -> select -> Develop (what a thumbnail click does).
+        app.session.set_active(id);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        assert_eq!(app.session.module(), Module::Develop);
+
+        // Edit a slider value and save (what a slider drag does).
+        app.working.exposure = 0.75;
+        app.save_working();
+        assert_eq!(
+            app.session
+                .catalog
+                .get(id)
+                .unwrap()
+                .unwrap()
+                .develop
+                .exposure,
+            0.75
+        );
+
+        // Cull actions persist.
+        app.set_rating(id, 4);
+        app.set_flag(id, rpe_catalog::Flag::Pick);
+        let a = app.session.catalog.get(id).unwrap().unwrap();
+        assert_eq!(a.cull.rating, 4);
+        assert_eq!(a.cull.flag, rpe_catalog::Flag::Pick);
+
+        // In-memory snapshot stays in sync with the catalog.
+        assert!(app.asset(id).unwrap().is_edited());
     }
 }

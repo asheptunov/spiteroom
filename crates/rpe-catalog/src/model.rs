@@ -11,17 +11,12 @@ use serde::{Deserialize, Serialize};
 pub type AssetId = i64;
 
 /// Lightroom-style pick/reject flag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Flag {
+    #[default]
     Unflagged,
     Pick,
     Reject,
-}
-
-impl Default for Flag {
-    fn default() -> Self {
-        Flag::Unflagged
-    }
 }
 
 impl Flag {
@@ -52,20 +47,15 @@ impl Flag {
 }
 
 /// Color label (Lightroom's five plus none).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ColorLabel {
+    #[default]
     None,
     Red,
     Yellow,
     Green,
     Blue,
     Purple,
-}
-
-impl Default for ColorLabel {
-    fn default() -> Self {
-        ColorLabel::None
-    }
 }
 
 impl ColorLabel {

@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  lint:
+    name: fmt + clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --component rustfmt,clippy --profile minimal
+      - name: System deps (egui/eframe build)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets
+
+  test:
+    name: test + coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # diff-cover needs history to compare against base
+      - name: Install Rust
+        run: rustup toolchain install stable --component llvm-tools-preview --profile minimal
+      - name: System deps (egui/eframe build)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Fetch test fixture (RAW) from private release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/fetch-sample.sh
+      - name: Test + collect coverage
+        run: cargo llvm-cov --workspace --cobertura --output-path cobertura.xml
+      - name: Enforce diff coverage (>=80% on changed lines)
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -m pip install --quiet diff-cover
+          git fetch origin ${{ github.base_ref }} --depth=1 || true
+          diff-cover cobertura.xml \
+            --compare-branch origin/${{ github.base_ref }} \
+            --fail-under 80 \
+            --markdown-report diff-cover.md
+      - name: Coverage summary
+        if: always() && github.event_name == 'pull_request'
+        run: cat diff-cover.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            cobertura.xml
+            diff-cover.md
+          if-no-files-found: ignore

@@ -128,7 +128,9 @@ pub struct StubRenderer {
 
 impl Default for StubRenderer {
     fn default() -> Self {
-        StubRenderer { histogram_bins: 256 }
+        StubRenderer {
+            histogram_bins: 256,
+        }
     }
 }
 
@@ -237,7 +239,7 @@ mod tests {
         assert_eq!(h.total_samples, 5);
         assert_eq!(h.bins[0], 1); // 0
         assert_eq!(h.bins[4], 1); // 50 -> bin 4
-        // 99, 100, 200 all clamp into the top bin (7).
+                                  // 99, 100, 200 all clamp into the top bin (7).
         assert_eq!(h.bins[7], 3);
     }
 

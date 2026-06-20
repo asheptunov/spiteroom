@@ -267,10 +267,10 @@ impl Catalog {
         let label_str: String = r.get("label")?;
         let path_str: String = r.get("path")?;
 
-        let metadata: ImageMetadata = serde_json::from_str(&metadata_json)
-            .map_err(|e| from_serde("metadata_json", e))?;
-        let develop = DevelopSettings::from_json(&develop_json)
-            .map_err(|e| from_serde("develop_json", e))?;
+        let metadata: ImageMetadata =
+            serde_json::from_str(&metadata_json).map_err(|e| from_serde("metadata_json", e))?;
+        let develop =
+            DevelopSettings::from_json(&develop_json).map_err(|e| from_serde("develop_json", e))?;
 
         Ok(Asset {
             id: r.get("id")?,
