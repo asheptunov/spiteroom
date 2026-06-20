@@ -29,7 +29,10 @@ The **PR gate** check fails your PR unless:
 
 The **CI** check additionally requires: `cargo fmt --check`, `cargo clippy`
 (warnings = errors), all tests passing, and **≥80% diff coverage** on changed
-lines (`cargo-llvm-cov` + `diff-cover`).
+**engine** lines — `rpe-core`/`rpe-catalog` (`cargo-llvm-cov` + `diff-cover`).
+The binary/UI crates (`rpe-cli`, `rpe-gui`) are excluded from line coverage and
+verified by E2E tests, the GUI smoke test, `egui_kittest` (planned), and the
+required manual repro.
 
 ## Testing layers
 

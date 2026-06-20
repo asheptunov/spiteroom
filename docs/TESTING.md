@@ -22,7 +22,11 @@ plain text, runnable with `cargo test`, and reviewable without reading Rust.
 - **`fmt` + `clippy -D warnings`** — style/lint.
 - **`cargo test --workspace`** — all layers run (via `cargo-llvm-cov`).
 - **Diff coverage ≥ 80%** — changed lines must be covered (`diff-cover` against
-  the base branch). Forces tests to exist for new code.
+  the base branch). **Scope: the engine crates** (`rpe-core`, `rpe-catalog`);
+  the binary/UI crates (`rpe-cli`, `rpe-gui`) are excluded from line coverage and
+  instead verified by E2E tests, the headless GUI smoke test, `egui_kittest`
+  (planned), and the enforced manual repro. Forces tests to exist for new engine
+  code.
 - **PR gate** — required "How to verify / reproduce" section; and source changes
   must come with test changes or an explicit `no-e2e: <reason>` (see
   `scripts/pr_gate.py`).

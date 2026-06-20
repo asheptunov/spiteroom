@@ -254,4 +254,47 @@ mod tests {
         assert_eq!(implemented, 2); // decode + levels normalize
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
     }
+
+    #[test]
+    fn stub_renderer_produces_output_and_histogram() {
+        use crate::metadata::{ImageMetadata, Orientation};
+        use crate::raw::DecodedRaw;
+
+        let metadata = ImageMetadata {
+            make: "x".into(),
+            model: "y".into(),
+            lens: None,
+            iso: None,
+            shutter_speed: None,
+            aperture: None,
+            focal_length: None,
+            captured_at: None,
+            orientation: Orientation::Normal,
+            width: 2,
+            height: 2,
+            cfa_pattern: "RGGB".into(),
+            bits_per_sample: 16,
+            white_level: 100,
+            black_levels: vec![0.0],
+            wb_coeffs: [1.0; 4],
+            gps: None,
+            copyright: None,
+            artist: None,
+        };
+        let raw = DecodedRaw {
+            metadata,
+            width: 2,
+            height: 2,
+            samples: vec![0, 0, 0, 50], // unambiguous peak in bin 0
+        };
+
+        let out = StubRenderer::default()
+            .render(&raw, &DevelopSettings::default())
+            .unwrap();
+        assert_eq!((out.width, out.height), (2, 2));
+        assert_eq!(out.histogram.total_samples, 4);
+        assert_eq!(out.histogram.bins.len(), 256);
+        assert_eq!(out.histogram.peak_bin(), 0);
+        assert_eq!(out.plan.steps.len(), RenderStage::pipeline().len());
+    }
 }

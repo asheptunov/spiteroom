@@ -48,8 +48,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/fetch-sample.sh
       - name: Test + collect coverage
-        run: cargo llvm-cov --workspace --cobertura --output-path cobertura.xml
-      - name: Enforce diff coverage (>=80% on changed lines)
+        # Coverage gate scopes to the engine crates (rpe-core, rpe-catalog) where
+        # logic lives. The binary/UI crates (rpe-cli, rpe-gui) are verified by E2E
+        # tests, the headless GUI smoke test, egui_kittest (planned), and the
+        # enforced manual repro — line coverage there is low-signal.
+        run: |
+          cargo llvm-cov --workspace \
+            --ignore-filename-regex 'crates/rpe-(cli|gui)/' \
+            --cobertura --output-path cobertura.xml
+      - name: Enforce diff coverage (>=80% on changed engine lines)
         if: github.event_name == 'pull_request'
         run: |
           python3 -m pip install --quiet diff-cover
@@ -57,7 +64,7 @@ jobs:
           diff-cover cobertura.xml \
             --compare-branch origin/${{ github.base_ref }} \
             --fail-under 80 \
-            --markdown-report diff-cover.md
+            --format markdown:diff-cover.md
       - name: Coverage summary
         if: always() && github.event_name == 'pull_request'
         run: cat diff-cover.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
