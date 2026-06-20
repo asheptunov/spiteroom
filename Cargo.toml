@@ -1,0 +1,47 @@
+[workspace]
+resolver = "2"
+members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["RawPhotoEditor"]
+
+[workspace.dependencies]
+# Internal crates
+rpe-core = { path = "crates/rpe-core" }
+rpe-catalog = { path = "crates/rpe-catalog" }
+
+# RAW decoding + image handling
+rawler = "0.7"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+# Serialization / persistence
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Concurrency / filesystem
+rayon = "1"
+walkdir = "2"
+sha2 = "0.10"
+
+# Misc
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+thiserror = "2"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+
+# Build profiles: optimize even in dev for the pixel-heavy paths so test runs
+# against real 50MP files stay snappy, without paying full release link times.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

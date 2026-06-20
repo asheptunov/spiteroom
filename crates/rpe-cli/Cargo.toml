@@ -1,0 +1,17 @@
+[package]
+name = "rpe-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Command-line driver for the RawPhotoEditor engine (our headless test surface)."
+
+[[bin]]
+name = "rpe"
+path = "src/main.rs"
+
+[dependencies]
+rpe-core.workspace = true
+rpe-catalog.workspace = true
+clap.workspace = true
+anyhow.workspace = true

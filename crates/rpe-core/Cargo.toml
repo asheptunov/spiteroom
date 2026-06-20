@@ -1,0 +1,17 @@
+[package]
+name = "rpe-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Engine core for RawPhotoEditor: RAW decode, metadata, edit model, render pipeline."
+
+[dependencies]
+rawler.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]

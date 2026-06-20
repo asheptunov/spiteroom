@@ -1,0 +1,91 @@
+//! Lazy loading + caching of embedded previews as GPU textures, keyed by asset.
+//! Previews come from `rpe_core::embedded_preview` (the camera JPEG); thumbnails
+//! are CPU-downscaled copies so the grid stays light on VRAM.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use rpe_catalog::AssetId;
+use rpe_core::PreviewImage;
+
+const THUMB_MAX_WIDTH: u32 = 256;
+
+#[derive(Default)]
+pub struct ImageStore {
+    /// `None` means we tried and there was no preview (don't retry every frame).
+    thumbs: HashMap<AssetId, Option<TextureHandle>>,
+    previews: HashMap<AssetId, Option<TextureHandle>>,
+}
+
+impl ImageStore {
+    /// Get (loading once) a downscaled thumbnail texture for an asset.
+    pub fn thumb(&mut self, ctx: &Context, id: AssetId, path: &Path) -> Option<TextureHandle> {
+        if let Some(slot) = self.thumbs.get(&id) {
+            return slot.clone();
+        }
+        let handle = load_preview(path)
+            .map(|p| downscale(&p, THUMB_MAX_WIDTH))
+            .map(|p| upload(ctx, &format!("thumb-{id}"), &p));
+        self.thumbs.insert(id, handle.clone());
+        handle
+    }
+
+    /// Get (loading once) the full-resolution preview texture for an asset.
+    pub fn preview(&mut self, ctx: &Context, id: AssetId, path: &Path) -> Option<TextureHandle> {
+        if let Some(slot) = self.previews.get(&id) {
+            return slot.clone();
+        }
+        let handle = load_preview(path).map(|p| upload(ctx, &format!("preview-{id}"), &p));
+        self.previews.insert(id, handle.clone());
+        handle
+    }
+
+    /// Drop cached textures (e.g. after the catalog reloads).
+    pub fn clear(&mut self) {
+        self.thumbs.clear();
+        self.previews.clear();
+    }
+}
+
+fn load_preview(path: &Path) -> Option<PreviewImage> {
+    match rpe_core::embedded_preview(path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("preview load failed for {}: {e}", path.display());
+            None
+        }
+    }
+}
+
+fn upload(ctx: &Context, name: &str, img: &PreviewImage) -> TextureHandle {
+    let color = ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
+    ctx.load_texture(name, color, TextureOptions::LINEAR)
+}
+
+/// Box-average downscale to at most `max_width` (keeps aspect). Cheap and good
+/// enough for grid thumbnails.
+fn downscale(src: &PreviewImage, max_width: u32) -> PreviewImage {
+    if src.width <= max_width {
+        return src.clone();
+    }
+    let scale = src.width as f32 / max_width as f32;
+    let dst_w = max_width;
+    let dst_h = ((src.height as f32) / scale).round().max(1.0) as u32;
+    let mut rgba = vec![0u8; (dst_w * dst_h * 4) as usize];
+
+    for y in 0..dst_h {
+        let sy = (y as f32 * scale) as u32;
+        for x in 0..dst_w {
+            let sx = (x as f32 * scale) as u32;
+            let si = ((sy * src.width + sx) * 4) as usize;
+            let di = ((y * dst_w + x) * 4) as usize;
+            rgba[di..di + 4].copy_from_slice(&src.rgba[si..si + 4]);
+        }
+    }
+    PreviewImage {
+        width: dst_w,
+        height: dst_h,
+        rgba,
+    }
+}

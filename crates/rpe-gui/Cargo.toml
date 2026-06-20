@@ -1,0 +1,24 @@
+[package]
+name = "rpe-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Native GUI (egui) for RawPhotoEditor: Library + Develop modules over the headless engine."
+
+[[bin]]
+name = "rpe-gui"
+path = "src/main.rs"
+
+[dependencies]
+rpe-core.workspace = true
+rpe-catalog.workspace = true
+anyhow.workspace = true
+eframe = "0.34"
+egui = "0.34"
+
+# Native file dialogs on the priority desktop platforms (Win32/Cocoa, no system
+# deps). Excluded on Linux, where rfd's backends need libgtk-3-dev (build) or a
+# running xdg-desktop-portal (runtime); under WSLg we shell out to zenity instead.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = "0.17"

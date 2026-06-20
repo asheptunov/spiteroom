@@ -1,0 +1,20 @@
+//! # rpe-catalog
+//!
+//! Cataloguing, persistence, importing, culling and querying on top of
+//! `rpe-core`. A [`Catalog`] is a SQLite database of [`Asset`]s (pointers to
+//! original RAW files plus cached metadata, non-destructive edits and cull
+//! state). A [`Session`] models the headless interface stages a view binds to.
+
+pub mod error;
+pub mod import;
+pub mod model;
+pub mod query;
+pub mod session;
+pub mod store;
+
+pub use error::{CatalogError, Result};
+pub use import::{import_dir, ImportReport};
+pub use model::{Asset, AssetId, ColorLabel, CullState, Flag};
+pub use query::{filter, group, sort, Filter, Group, GroupBy, SortKey, SortOrder};
+pub use session::{Module, Session};
+pub use store::{Catalog, NewAsset};

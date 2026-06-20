@@ -1,0 +1,25 @@
+# Rust
+/target
+**/target
+Cargo.lock.bak
+
+# Local, machine-specific cargo config (e.g. WSL target-dir redirect). Keeping
+# this out of the repo so checkouts on macOS/Windows build with defaults.
+/.cargo/
+
+# Build artifacts (target dir is redirected to native fs, but ignore anyway)
+*.rlib
+*.rmeta
+
+# Sample RAW files are large and not redistributable
+/samples/*.ARW
+/samples/*.arw
+/samples/*.jpg
+/samples/*.jpeg
+/samples/*.dng
+
+# Catalog databases created during testing
+*.rpedb
+*.rpedb-shm
+*.rpedb-wal
+/test-output/

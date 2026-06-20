@@ -1,0 +1,176 @@
+//! End-to-end catalog tests using synthetic metadata (no RAW file needed), plus
+//! a real-decode test gated on the sample ARW being present.
+
+use rpe_catalog::{
+    filter, group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, NewAsset, SortKey, SortOrder,
+};
+use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
+
+/// Build a synthetic metadata record so catalog logic can be tested without
+/// decoding a real RAW.
+fn fake_metadata(make: &str, model: &str, iso: u32) -> ImageMetadata {
+    ImageMetadata {
+        make: make.to_string(),
+        model: model.to_string(),
+        lens: Some("Test 50mm".to_string()),
+        iso: Some(iso),
+        shutter_speed: Some(1.0 / 250.0),
+        aperture: Some(4.0),
+        focal_length: Some(50.0),
+        captured_at: Some("2026-06-13T08:05:25".to_string()),
+        orientation: Orientation::Normal,
+        width: 8000,
+        height: 5000,
+        cfa_pattern: "RGGB".to_string(),
+        bits_per_sample: 16,
+        white_level: 15360,
+        black_levels: vec![512.0; 4],
+        wb_coeffs: [2.0, 1.0, 1.7, 1.0],
+        gps: None,
+        copyright: None,
+        artist: None,
+    }
+}
+
+fn new_asset(path: &str, hash: &str, captured: &str, iso: u32) -> NewAsset {
+    let mut md = fake_metadata("Sony", "ILCE-1M2", iso);
+    md.captured_at = Some(captured.to_string());
+    NewAsset {
+        path: path.into(),
+        filename: path.rsplit('/').next().unwrap().to_string(),
+        content_hash: hash.to_string(),
+        file_size: 50_000_000,
+        captured_at: Some(captured.to_string()),
+        metadata: md,
+        develop: DevelopSettings::default(),
+    }
+}
+
+#[test]
+fn insert_and_roundtrip() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let id = cat
+        .insert_asset(&new_asset("/photos/a.arw", "hash-a", "2026-06-13T08:05:25", 100))
+        .unwrap();
+
+    let a = cat.get(id).unwrap().expect("asset exists");
+    assert_eq!(a.filename, "a.arw");
+    assert_eq!(a.metadata.iso, Some(100));
+    assert!(a.develop.is_identity());
+    assert_eq!(cat.count().unwrap(), 1);
+}
+
+#[test]
+fn dedup_by_path_and_hash() {
+    let cat = Catalog::open_in_memory().unwrap();
+    cat.insert_asset(&new_asset("/photos/a.arw", "hash-a", "2026-06-13T08:05:25", 100))
+        .unwrap();
+
+    // Same path is found.
+    assert!(cat.find_by_path("/photos/a.arw").unwrap().is_some());
+    // Same content under a different path is found by hash (rename/move case).
+    assert!(cat.find_by_hash("hash-a").unwrap().is_some());
+    assert!(cat.find_by_path("/photos/renamed.arw").unwrap().is_none());
+}
+
+#[test]
+fn cull_state_persists() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let id = cat
+        .insert_asset(&new_asset("/photos/a.arw", "hash-a", "2026-06-13T08:05:25", 100))
+        .unwrap();
+
+    cat.set_rating(id, 4).unwrap();
+    cat.set_flag(id, Flag::Pick).unwrap();
+    cat.set_label(id, ColorLabel::Green).unwrap();
+    cat.add_tag(id, "birds").unwrap();
+    cat.add_tag(id, "wildlife").unwrap();
+    cat.set_notes(id, Some("keeper")).unwrap();
+
+    let a = cat.get(id).unwrap().unwrap();
+    assert_eq!(a.cull.rating, 4);
+    assert_eq!(a.cull.flag, Flag::Pick);
+    assert_eq!(a.cull.label, ColorLabel::Green);
+    assert_eq!(a.cull.tags, vec!["birds", "wildlife"]);
+    assert_eq!(a.cull.notes.as_deref(), Some("keeper"));
+
+    cat.remove_tag(id, "birds").unwrap();
+    assert_eq!(cat.get(id).unwrap().unwrap().cull.tags, vec!["wildlife"]);
+
+    // Rating is clamped to 0..=5.
+    cat.set_rating(id, 9).unwrap();
+    assert_eq!(cat.get(id).unwrap().unwrap().cull.rating, 5);
+}
+
+#[test]
+fn develop_settings_persist() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let id = cat
+        .insert_asset(&new_asset("/photos/a.arw", "hash-a", "2026-06-13T08:05:25", 100))
+        .unwrap();
+
+    let mut d = DevelopSettings::default();
+    d.exposure = 0.5;
+    d.contrast = 20.0;
+    cat.update_develop(id, &d).unwrap();
+
+    let a = cat.get(id).unwrap().unwrap();
+    assert!(a.is_edited());
+    assert_eq!(a.develop.exposure, 0.5);
+    assert_eq!(a.develop.contrast, 20.0);
+}
+
+#[test]
+fn filter_sort_group() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let i1 = cat
+        .insert_asset(&new_asset("/p/a.arw", "h-a", "2026-06-13T08:00:00", 100))
+        .unwrap();
+    let i2 = cat
+        .insert_asset(&new_asset("/p/b.arw", "h-b", "2026-06-14T09:00:00", 800))
+        .unwrap();
+    let _i3 = cat
+        .insert_asset(&new_asset("/p/c.arw", "h-c", "2026-06-14T10:00:00", 400))
+        .unwrap();
+
+    cat.set_rating(i1, 5).unwrap();
+    cat.set_rating(i2, 2).unwrap();
+
+    // Filter: only 4+ stars.
+    let f = Filter {
+        min_rating: Some(4),
+        ..Default::default()
+    };
+    let filtered = filter(cat.all_assets().unwrap(), &f);
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].id, i1);
+
+    // Sort by ISO descending.
+    let mut all = cat.all_assets().unwrap();
+    sort(&mut all, SortKey::Iso, SortOrder::Desc);
+    assert_eq!(all[0].metadata.iso, Some(800));
+
+    // Group by date: two distinct days.
+    let groups = group(cat.all_assets().unwrap(), GroupBy::Date);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups.iter().map(|g| g.assets.len()).sum::<usize>(), 3);
+}
+
+/// Decodes the real sample if it is present (it's gitignored, so skipped in CI).
+#[test]
+fn decode_real_sample_if_present() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/DSC00121.ARW");
+    if !path.exists() {
+        eprintln!("sample not present, skipping real-decode test");
+        return;
+    }
+    let md = rpe_core::probe(&path).expect("probe sample");
+    assert_eq!(md.make, "Sony");
+    assert_eq!(md.model, "ILCE-1M2");
+    assert!(md.width > 8000 && md.height > 5000);
+    assert!(md.wb_coeffs.iter().all(|c| c.is_finite()));
+
+    let decoded = rpe_core::decode(&path).expect("decode sample");
+    assert_eq!(decoded.samples.len(), decoded.width * decoded.height);
+}

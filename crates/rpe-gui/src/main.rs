@@ -1,0 +1,570 @@
+//! `rpe-gui` — native GUI for RawPhotoEditor.
+//!
+//! It's a thin view over the headless engine: a [`Session`] owns the catalog and
+//! the current module; this file only renders state and forwards user actions
+//! (cull, edit, import) to the catalog. No image or domain logic lives here.
+//!
+//! Two modules mirror the engine's: **Library** (thumbnail grid + culling) and
+//! **Develop** (preview + adjustment sliders). The preview currently shows the
+//! camera's embedded JPEG; develop edits are persisted to the model and will be
+//! rendered live once the real pipeline lands.
+
+mod textures;
+
+use std::path::PathBuf;
+
+use eframe::egui;
+use egui::load::SizedTexture;
+
+use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, Flag, Module, Session};
+use rpe_core::{DevelopSettings, WhiteBalance};
+
+use textures::ImageStore;
+
+fn main() -> eframe::Result<()> {
+    let catalog_path = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("catalog.rpedb"));
+
+    let catalog = match Catalog::open(&catalog_path) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("failed to open catalog {}: {e}", catalog_path.display());
+            std::process::exit(1);
+        }
+    };
+    eprintln!("opened catalog: {}", catalog_path.display());
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 820.0])
+            .with_title("RawPhotoEditor"),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "RawPhotoEditor",
+        options,
+        Box::new(|_cc| Ok(Box::new(RpeApp::new(catalog)))),
+    )
+}
+
+struct RpeApp {
+    session: Session,
+    images: ImageStore,
+    /// In-memory snapshot of the catalog, kept in sync with edits.
+    assets: Vec<Asset>,
+    /// Develop adjustments for the active asset (the edit buffer).
+    working: DevelopSettings,
+    working_id: Option<AssetId>,
+    import_path: String,
+    status: String,
+}
+
+impl RpeApp {
+    fn new(catalog: Catalog) -> Self {
+        let mut app = RpeApp {
+            session: Session::new(catalog),
+            images: ImageStore::default(),
+            assets: Vec::new(),
+            working: DevelopSettings::default(),
+            working_id: None,
+            import_path: String::new(),
+            status: String::new(),
+        };
+        app.reload_assets();
+        app.status = format!("{} asset(s)", app.assets.len());
+        app
+    }
+
+    fn reload_assets(&mut self) {
+        self.assets = self.session.catalog.all_assets().unwrap_or_default();
+        self.images.clear();
+    }
+
+    fn asset(&self, id: AssetId) -> Option<&Asset> {
+        self.assets.iter().find(|a| a.id == id)
+    }
+
+    fn asset_mut(&mut self, id: AssetId) -> Option<&mut Asset> {
+        self.assets.iter_mut().find(|a| a.id == id)
+    }
+
+    /// Ensure the edit buffer matches the active asset.
+    fn sync_working(&mut self) {
+        let active = self.session.active_id();
+        if active != self.working_id {
+            self.working = active
+                .and_then(|id| self.asset(id))
+                .map(|a| a.develop.clone())
+                .unwrap_or_default();
+            self.working_id = active;
+        }
+    }
+
+    fn save_working(&mut self) {
+        if let Some(id) = self.working_id {
+            let _ = self.session.catalog.update_develop(id, &self.working);
+            let w = self.working.clone();
+            if let Some(a) = self.asset_mut(id) {
+                a.develop = w;
+            }
+        }
+    }
+
+    fn set_rating(&mut self, id: AssetId, stars: u8) {
+        if self.session.catalog.set_rating(id, stars).is_ok() {
+            if let Some(a) = self.asset_mut(id) {
+                a.cull.rating = stars.min(5);
+            }
+        }
+    }
+
+    fn set_flag(&mut self, id: AssetId, flag: Flag) {
+        if self.session.catalog.set_flag(id, flag).is_ok() {
+            if let Some(a) = self.asset_mut(id) {
+                a.cull.flag = flag;
+            }
+        }
+    }
+
+    fn set_label(&mut self, id: AssetId, label: ColorLabel) {
+        if self.session.catalog.set_label(id, label).is_ok() {
+            if let Some(a) = self.asset_mut(id) {
+                a.cull.label = label;
+            }
+        }
+    }
+
+    fn do_import(&mut self) {
+        let dir = PathBuf::from(self.import_path.trim());
+        if dir.as_os_str().is_empty() {
+            return;
+        }
+        match rpe_catalog::import_dir(&self.session.catalog, &dir, true) {
+            Ok(report) => {
+                self.status = format!(
+                    "imported {}, skipped {} dup(s), {} failed",
+                    report.imported_count(),
+                    report.skipped_duplicates,
+                    report.failed.len()
+                );
+                self.reload_assets();
+            }
+            Err(e) => self.status = format!("import failed: {e}"),
+        }
+    }
+}
+
+impl eframe::App for RpeApp {
+    // eframe 0.34 hands us the root `Ui` (not a `Context`); panels are shown
+    // with `show_inside(ui)`.
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.sync_working();
+        self.handle_keys(&ctx);
+
+        self.top_bar(ui);
+
+        match self.session.module() {
+            Module::Library => self.library_view(ui, &ctx),
+            Module::Develop => self.develop_view(ui, &ctx),
+        }
+    }
+}
+
+impl RpeApp {
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        egui::TopBottomPanel::top("top_bar").show_inside(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("RawPhotoEditor");
+                ui.separator();
+                let module = self.session.module();
+                if ui
+                    .selectable_label(module == Module::Library, "Library")
+                    .clicked()
+                {
+                    self.session.enter_module(Module::Library);
+                }
+                let has_active = self.session.active_id().is_some();
+                ui.add_enabled_ui(has_active, |ui| {
+                    if ui
+                        .selectable_label(module == Module::Develop, "Develop")
+                        .clicked()
+                    {
+                        self.session.enter_module(Module::Develop);
+                    }
+                });
+
+                ui.separator();
+                if ui.button("📂 Import folder…").clicked() {
+                    if let Some(dir) = pick_folder() {
+                        self.import_path = dir.display().to_string();
+                        self.do_import();
+                    }
+                }
+                // Manual path entry stays as a universal fallback (headless/SSH,
+                // or platforms where no native picker is available).
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.import_path)
+                        .hint_text("…or type a folder path")
+                        .desired_width(220.0),
+                );
+                if ui.button("Import").clicked() {
+                    self.do_import();
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(&self.status);
+                });
+            });
+        });
+    }
+
+    fn library_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            if self.assets.is_empty() {
+                ui.centered_and_justified(|ui| {
+                    ui.label("Catalog is empty — enter a folder path above and click Import.");
+                });
+                return;
+            }
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let active = self.session.active_id();
+                    // Snapshot the (id, path) list to avoid borrowing self in the loop.
+                    let items: Vec<(AssetId, PathBuf)> =
+                        self.assets.iter().map(|a| (a.id, a.path.clone())).collect();
+                    for (id, path) in items {
+                        self.thumb_cell(ui, ctx, id, &path, active == Some(id));
+                    }
+                });
+            });
+        });
+    }
+
+    fn thumb_cell(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        id: AssetId,
+        path: &std::path::Path,
+        is_active: bool,
+    ) {
+        let cell_w = 210.0;
+        ui.allocate_ui(egui::vec2(cell_w, 200.0), |ui| {
+            ui.vertical(|ui| {
+                let clicked = if let Some(tex) = self.images.thumb(ctx, id, path) {
+                    let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
+                    let img = egui::Image::new(SizedTexture::new(tex.id(), size))
+                        .maintain_aspect_ratio(true);
+                    ui.add(egui::ImageButton::new(img).selected(is_active))
+                        .clicked()
+                } else {
+                    ui.add_sized(
+                        egui::vec2(cell_w, 150.0),
+                        egui::Button::new("(no preview)"),
+                    )
+                    .clicked()
+                };
+
+                if let Some(a) = self.asset(id) {
+                    ui.label(truncate(&a.filename, 26));
+                    ui.horizontal(|ui| {
+                        ui.label(stars(a.cull.rating));
+                        ui.label(flag_glyph(a.cull.flag));
+                        if a.cull.label != ColorLabel::None {
+                            ui.colored_label(label_color(a.cull.label), "●");
+                        }
+                        if a.is_edited() {
+                            ui.label("✎");
+                        }
+                    });
+                }
+
+                if clicked {
+                    self.session.set_active(id);
+                    self.session.enter_module(Module::Develop);
+                }
+            });
+        });
+    }
+
+    fn develop_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(active_id) = self.session.active_id() else {
+            self.session.enter_module(Module::Library);
+            return;
+        };
+
+        egui::SidePanel::right("develop_panel")
+            .resizable(false)
+            .exact_size(320.0)
+            .show_inside(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.develop_controls(ui, active_id);
+                });
+            });
+
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            let path = self.asset(active_id).map(|a| a.path.clone());
+            if let Some(path) = path {
+                if let Some(tex) = self.images.preview(ctx, active_id, &path) {
+                    let avail = ui.available_size();
+                    let size = fit_size(tex.size_vec2(), avail);
+                    ui.centered_and_justified(|ui| {
+                        ui.add(
+                            egui::Image::new(SizedTexture::new(tex.id(), size))
+                                .maintain_aspect_ratio(true),
+                        );
+                    });
+                } else {
+                    ui.centered_and_justified(|ui| ui.label("(no preview available)"));
+                }
+            }
+        });
+    }
+
+    fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
+        // --- header / cull ---
+        if let Some(a) = self.asset(id) {
+            ui.heading(truncate(&a.filename, 28));
+            ui.label(format!("{} {}", a.metadata.make, a.metadata.model));
+            if let Some(iso) = a.metadata.iso {
+                ui.label(format!(
+                    "{} · f/{} · ISO {} · {}mm",
+                    a.metadata.shutter_display().unwrap_or_default(),
+                    a.metadata.aperture.map(|x| format!("{x:.1}")).unwrap_or_default(),
+                    iso,
+                    a.metadata.focal_length.map(|x| format!("{x:.0}")).unwrap_or_default(),
+                ));
+            }
+        }
+        ui.separator();
+
+        // Rating
+        let cur_rating = self.asset(id).map(|a| a.cull.rating).unwrap_or(0);
+        ui.horizontal(|ui| {
+            ui.label("Rating");
+            for s in 1..=5u8 {
+                let filled = s <= cur_rating;
+                if ui.selectable_label(filled, "★").clicked() {
+                    let new = if cur_rating == s { 0 } else { s };
+                    self.set_rating(id, new);
+                }
+            }
+        });
+
+        // Flag
+        let cur_flag = self.asset(id).map(|a| a.cull.flag).unwrap_or(Flag::Unflagged);
+        ui.horizontal(|ui| {
+            ui.label("Flag");
+            if ui.selectable_label(cur_flag == Flag::Pick, "Pick").clicked() {
+                self.set_flag(id, Flag::Pick);
+            }
+            if ui.selectable_label(cur_flag == Flag::Reject, "Reject").clicked() {
+                self.set_flag(id, Flag::Reject);
+            }
+            if ui.selectable_label(cur_flag == Flag::Unflagged, "None").clicked() {
+                self.set_flag(id, Flag::Unflagged);
+            }
+        });
+
+        // Color label
+        let cur_label = self.asset(id).map(|a| a.cull.label).unwrap_or(ColorLabel::None);
+        ui.horizontal(|ui| {
+            ui.label("Label");
+            egui::ComboBox::from_id_salt("label_combo")
+                .selected_text(cur_label.as_str())
+                .show_ui(ui, |ui| {
+                    for l in [
+                        ColorLabel::None,
+                        ColorLabel::Red,
+                        ColorLabel::Yellow,
+                        ColorLabel::Green,
+                        ColorLabel::Blue,
+                        ColorLabel::Purple,
+                    ] {
+                        if ui.selectable_label(cur_label == l, l.as_str()).clicked() {
+                            self.set_label(id, l);
+                        }
+                    }
+                });
+        });
+
+        ui.separator();
+        ui.label(egui::RichText::new("Develop").strong());
+        ui.small("Preview shows the camera JPEG; edits persist to the model (live render pending).");
+
+        // --- White balance ---
+        let mut changed = false;
+        let (mut is_custom, mut temp, mut tint) = match self.working.white_balance {
+            WhiteBalance::AsShot => (false, 5500.0_f32, 0.0_f32),
+            WhiteBalance::Custom { temperature, tint } => (true, temperature, tint),
+        };
+        ui.horizontal(|ui| {
+            ui.label("White balance");
+            if ui.selectable_label(!is_custom, "As shot").clicked() && is_custom {
+                is_custom = false;
+                changed = true;
+            }
+            if ui.selectable_label(is_custom, "Custom").clicked() && !is_custom {
+                is_custom = true;
+                changed = true;
+            }
+        });
+        if is_custom {
+            changed |= ui
+                .add(egui::Slider::new(&mut temp, 2000.0..=12000.0).text("Temp (K)"))
+                .changed();
+            changed |= ui
+                .add(egui::Slider::new(&mut tint, -150.0..=150.0).text("Tint"))
+                .changed();
+        }
+        if changed {
+            self.working.white_balance = if is_custom {
+                WhiteBalance::Custom {
+                    temperature: temp,
+                    tint,
+                }
+            } else {
+                WhiteBalance::AsShot
+            };
+            self.save_working();
+        }
+
+        // --- Tone / color sliders ---
+        let mut edited = false;
+        edited |= slider(ui, "Exposure", &mut self.working.exposure, -5.0..=5.0);
+        edited |= slider(ui, "Contrast", &mut self.working.contrast, -100.0..=100.0);
+        edited |= slider(ui, "Highlights", &mut self.working.highlights, -100.0..=100.0);
+        edited |= slider(ui, "Shadows", &mut self.working.shadows, -100.0..=100.0);
+        edited |= slider(ui, "Whites", &mut self.working.whites, -100.0..=100.0);
+        edited |= slider(ui, "Blacks", &mut self.working.blacks, -100.0..=100.0);
+        ui.separator();
+        edited |= slider(ui, "Vibrance", &mut self.working.vibrance, -100.0..=100.0);
+        edited |= slider(ui, "Saturation", &mut self.working.saturation, -100.0..=100.0);
+        if edited {
+            self.save_working();
+        }
+
+        ui.separator();
+        if ui.button("Reset develop").clicked() {
+            self.working = DevelopSettings::default();
+            self.save_working();
+        }
+    }
+
+    fn handle_keys(&mut self, ctx: &egui::Context) {
+        if self.session.module() != Module::Develop {
+            return;
+        }
+        let Some(id) = self.session.active_id() else {
+            return;
+        };
+        ctx.input(|i| {
+            use egui::Key;
+            for (key, stars) in [
+                (Key::Num0, 0u8),
+                (Key::Num1, 1),
+                (Key::Num2, 2),
+                (Key::Num3, 3),
+                (Key::Num4, 4),
+                (Key::Num5, 5),
+            ] {
+                if i.key_pressed(key) {
+                    self.set_rating(id, stars);
+                }
+            }
+            if i.key_pressed(Key::P) {
+                self.set_flag(id, Flag::Pick);
+            }
+            if i.key_pressed(Key::X) {
+                self.set_flag(id, Flag::Reject);
+            }
+            if i.key_pressed(Key::U) {
+                self.set_flag(id, Flag::Unflagged);
+            }
+        });
+    }
+}
+
+// ---- native folder picker (per platform) -------------------------------
+
+/// Open a native folder-selection dialog, returning the chosen directory.
+///
+/// On Windows/macOS this uses `rfd` (native Win32/Cocoa dialogs, no system
+/// deps). On Linux it shells out to `zenity`, which works under WSLg without
+/// `libgtk-3-dev` or an xdg portal; if `zenity` is absent it returns `None`
+/// and the user falls back to the manual path field.
+#[cfg(not(target_os = "linux"))]
+fn pick_folder() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Import folder")
+        .pick_folder()
+}
+
+#[cfg(target_os = "linux")]
+fn pick_folder() -> Option<PathBuf> {
+    let output = std::process::Command::new("zenity")
+        .args(["--file-selection", "--directory", "--title=Import folder"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None; // user cancelled, or zenity missing
+    }
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+// ---- small view helpers ------------------------------------------------
+
+fn slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> bool {
+    ui.add(egui::Slider::new(value, range).text(label)).changed()
+}
+
+/// Fit `tex` inside `bounds` preserving aspect ratio.
+fn fit_size(tex: egui::Vec2, bounds: egui::Vec2) -> egui::Vec2 {
+    if tex.x <= 0.0 || tex.y <= 0.0 {
+        return bounds;
+    }
+    let scale = (bounds.x / tex.x).min(bounds.y / tex.y).min(1.0);
+    egui::vec2(tex.x * scale, tex.y * scale)
+}
+
+fn stars(n: u8) -> String {
+    let n = n.min(5) as usize;
+    format!("{}{}", "★".repeat(n), "·".repeat(5 - n))
+}
+
+fn flag_glyph(f: Flag) -> &'static str {
+    match f {
+        Flag::Pick => "✓",
+        Flag::Reject => "✗",
+        Flag::Unflagged => " ",
+    }
+}
+
+fn label_color(l: ColorLabel) -> egui::Color32 {
+    match l {
+        ColorLabel::Red => egui::Color32::from_rgb(220, 60, 60),
+        ColorLabel::Yellow => egui::Color32::from_rgb(220, 200, 60),
+        ColorLabel::Green => egui::Color32::from_rgb(70, 200, 90),
+        ColorLabel::Blue => egui::Color32::from_rgb(70, 130, 220),
+        ColorLabel::Purple => egui::Color32::from_rgb(160, 90, 210),
+        ColorLabel::None => egui::Color32::GRAY,
+    }
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n.saturating_sub(1)).collect::<String>())
+    }
+}

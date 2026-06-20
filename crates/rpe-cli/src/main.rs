@@ -1,0 +1,491 @@
+//! `rpe` — command-line driver for the RawPhotoEditor engine.
+//!
+//! This is intentionally a thin shell over `rpe-core` + `rpe-catalog`: it's our
+//! headless test surface and the reference "view" until a GUI exists. Every
+//! command maps directly onto engine/catalog operations.
+
+use std::path::PathBuf;
+
+use anyhow::{anyhow, Context, Result};
+use clap::{Args, Parser, Subcommand};
+
+use rpe_catalog::{
+    group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, SortKey, SortOrder,
+};
+use rpe_core::{DevelopSettings, StubRenderer, WhiteBalance};
+use rpe_core::render::{Renderer, StageStatus};
+
+#[derive(Parser)]
+#[command(name = "rpe", version, about = "RawPhotoEditor engine CLI")]
+struct Cli {
+    /// Path to the catalog database.
+    #[arg(long, global = true, default_value = "catalog.rpedb")]
+    catalog: PathBuf,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Import RAW files from a directory into the catalog.
+    Import {
+        dir: PathBuf,
+        /// Only scan the top level (no subdirectories).
+        #[arg(long)]
+        no_recursive: bool,
+    },
+    /// List catalogued assets, with optional filtering and sorting.
+    List(ListArgs),
+    /// Show full metadata + develop settings for one asset.
+    Info { id: i64 },
+    /// Group assets by an attribute and print counts.
+    Groups {
+        /// One of: date, rating, label, flag, make, model, lens, tag.
+        by: String,
+    },
+    /// Catalog summary statistics.
+    Stats,
+    /// Set a star rating (0-5).
+    Rate { id: i64, stars: u8 },
+    /// Set the pick/reject flag (pick | reject | none).
+    Flag { id: i64, flag: String },
+    /// Set a color label (none | red | yellow | green | blue | purple).
+    Label { id: i64, label: String },
+    /// Add or remove a tag.
+    Tag {
+        id: i64,
+        /// add | rm
+        action: String,
+        tag: String,
+    },
+    /// Set (or clear) the free-text note.
+    Note {
+        id: i64,
+        /// Note text; omit to clear.
+        text: Option<String>,
+    },
+    /// View or change develop settings.
+    Develop {
+        #[command(subcommand)]
+        action: DevelopAction,
+    },
+    /// Run the (shell) render pipeline and report the plan + histogram.
+    Render {
+        id: i64,
+        /// Number of histogram bins.
+        #[arg(long, default_value_t = 32)]
+        bins: usize,
+    },
+}
+
+#[derive(Args)]
+struct ListArgs {
+    /// Sort key: capture | import | rating | filename | iso | focal.
+    #[arg(long, default_value = "capture")]
+    sort: String,
+    /// Sort descending.
+    #[arg(long)]
+    desc: bool,
+    #[arg(long)]
+    min_rating: Option<u8>,
+    #[arg(long)]
+    flag: Option<String>,
+    #[arg(long)]
+    label: Option<String>,
+    #[arg(long)]
+    tag: Option<String>,
+    #[arg(long)]
+    make: Option<String>,
+    #[arg(long)]
+    model: Option<String>,
+    /// Only edited photos.
+    #[arg(long)]
+    edited: bool,
+    /// Only photos with missing originals.
+    #[arg(long)]
+    missing: bool,
+}
+
+#[derive(Subcommand)]
+enum DevelopAction {
+    /// Print current develop settings.
+    Show { id: i64 },
+    /// Reset all develop settings to defaults.
+    Reset { id: i64 },
+    /// Set one or more adjustments (only provided values change).
+    Set {
+        id: i64,
+        #[arg(long)]
+        exposure: Option<f32>,
+        #[arg(long)]
+        contrast: Option<f32>,
+        #[arg(long)]
+        highlights: Option<f32>,
+        #[arg(long)]
+        shadows: Option<f32>,
+        #[arg(long)]
+        whites: Option<f32>,
+        #[arg(long)]
+        blacks: Option<f32>,
+        #[arg(long)]
+        vibrance: Option<f32>,
+        #[arg(long)]
+        saturation: Option<f32>,
+        /// Custom white-balance temperature in Kelvin.
+        #[arg(long)]
+        wb_temp: Option<f32>,
+        /// Custom white-balance tint (green/magenta).
+        #[arg(long)]
+        wb_tint: Option<f32>,
+        /// Reset white balance to as-shot.
+        #[arg(long)]
+        wb_asshot: bool,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let catalog = Catalog::open(&cli.catalog)
+        .with_context(|| format!("opening catalog {}", cli.catalog.display()))?;
+
+    match cli.command {
+        Command::Import { dir, no_recursive } => cmd_import(&catalog, &dir, !no_recursive),
+        Command::List(args) => cmd_list(&catalog, &args),
+        Command::Info { id } => cmd_info(&catalog, id),
+        Command::Groups { by } => cmd_groups(&catalog, &by),
+        Command::Stats => cmd_stats(&catalog),
+        Command::Rate { id, stars } => {
+            catalog.set_rating(id, stars)?;
+            println!("asset {id}: rating = {}", stars.min(5));
+            Ok(())
+        }
+        Command::Flag { id, flag } => {
+            let f = Flag::parse(&flag).ok_or_else(|| anyhow!("invalid flag '{flag}'"))?;
+            catalog.set_flag(id, f)?;
+            println!("asset {id}: flag = {flag}");
+            Ok(())
+        }
+        Command::Label { id, label } => {
+            let l = ColorLabel::parse(&label).ok_or_else(|| anyhow!("invalid label '{label}'"))?;
+            catalog.set_label(id, l)?;
+            println!("asset {id}: label = {}", l.as_str());
+            Ok(())
+        }
+        Command::Tag { id, action, tag } => {
+            match action.as_str() {
+                "add" => catalog.add_tag(id, &tag)?,
+                "rm" | "remove" => catalog.remove_tag(id, &tag)?,
+                other => return Err(anyhow!("invalid tag action '{other}' (use add|rm)")),
+            }
+            println!("asset {id}: tags = {:?}", catalog.tags_for(id)?);
+            Ok(())
+        }
+        Command::Note { id, text } => {
+            catalog.set_notes(id, text.as_deref())?;
+            println!("asset {id}: note {}", if text.is_some() { "set" } else { "cleared" });
+            Ok(())
+        }
+        Command::Develop { action } => cmd_develop(&catalog, action),
+        Command::Render { id, bins } => cmd_render(&catalog, id, bins),
+    }
+}
+
+fn cmd_import(catalog: &Catalog, dir: &PathBuf, recursive: bool) -> Result<()> {
+    println!("importing from {} (recursive={recursive})...", dir.display());
+    let report = rpe_catalog::import_dir(catalog, dir, recursive)?;
+    println!(
+        "imported {}, skipped {} duplicate(s), {} failed",
+        report.imported_count(),
+        report.skipped_duplicates,
+        report.failed.len()
+    );
+    for (path, reason) in &report.failed {
+        println!("  FAILED {}: {reason}", path.display());
+    }
+    Ok(())
+}
+
+fn cmd_list(catalog: &Catalog, args: &ListArgs) -> Result<()> {
+    let filter = Filter {
+        min_rating: args.min_rating,
+        flag: args.flag.as_deref().and_then(Flag::parse),
+        label: args.label.as_deref().and_then(ColorLabel::parse),
+        tag: args.tag.clone(),
+        make: args.make.clone(),
+        model: args.model.clone(),
+        edited: if args.edited { Some(true) } else { None },
+        missing: if args.missing { Some(true) } else { None },
+    };
+    let sort_key = SortKey::parse(&args.sort)
+        .ok_or_else(|| anyhow!("invalid sort key '{}'", args.sort))?;
+    let order = if args.desc { SortOrder::Desc } else { SortOrder::Asc };
+
+    let mut assets = rpe_catalog::filter(catalog.all_assets()?, &filter);
+    sort(&mut assets, sort_key, order);
+
+    if assets.is_empty() {
+        println!("(no matching assets)");
+        return Ok(());
+    }
+    println!(
+        "{:>4}  {:<22} {:<19} {:<14} {:>5} {:<6} {:<8} {:<6}",
+        "ID", "FILENAME", "CAPTURED", "CAMERA", "STARS", "FLAG", "LABEL", "EDITED"
+    );
+    for a in &assets {
+        println!(
+            "{:>4}  {:<22} {:<19} {:<14} {:>5} {:<6} {:<8} {:<6}",
+            a.id,
+            truncate(&a.filename, 22),
+            a.captured_at.as_deref().unwrap_or("-"),
+            truncate(&a.metadata.model, 14),
+            stars(a.cull.rating),
+            flag_str(a.cull.flag),
+            a.cull.label.as_str(),
+            if a.is_edited() { "yes" } else { "-" },
+        );
+    }
+    println!("\n{} asset(s)", assets.len());
+    Ok(())
+}
+
+fn cmd_info(catalog: &Catalog, id: i64) -> Result<()> {
+    let a = catalog
+        .get(id)?
+        .ok_or_else(|| anyhow!("asset {id} not found"))?;
+    let m = &a.metadata;
+    println!("Asset {id}");
+    println!("  path        : {}", a.path.display());
+    println!("  filename    : {}", a.filename);
+    println!("  imported    : {}", a.imported_at);
+    println!("  missing     : {}", a.missing);
+    println!("  size        : {:.1} MB", a.file_size as f64 / 1.0e6);
+    println!("  hash        : {}", a.content_hash);
+    println!("  -- metadata --");
+    println!("  camera      : {} {}", m.make, m.model);
+    println!("  lens        : {}", m.lens.as_deref().unwrap_or("-"));
+    println!("  captured    : {}", a.captured_at.as_deref().unwrap_or("-"));
+    println!(
+        "  exposure    : {} s  f/{}  ISO {}  {} mm",
+        m.shutter_display().unwrap_or_else(|| "-".into()),
+        m.aperture.map(|a| format!("{a:.1}")).unwrap_or_else(|| "-".into()),
+        m.iso.map(|i| i.to_string()).unwrap_or_else(|| "-".into()),
+        m.focal_length.map(|f| format!("{f:.0}")).unwrap_or_else(|| "-".into()),
+    );
+    println!(
+        "  sensor      : {} x {} ({:.1} MP), {}, {} bit",
+        m.width, m.height, m.megapixels(), m.cfa_pattern, m.bits_per_sample
+    );
+    println!("  levels      : black {:?}, white {}", m.black_levels, m.white_level);
+    println!("  wb_coeffs   : {:?}", m.wb_coeffs);
+    println!("  orientation : {:?}", m.orientation);
+    if let Some(gps) = m.gps {
+        println!("  gps         : {:.6}, {:.6}", gps.latitude, gps.longitude);
+    }
+    println!("  -- cull --");
+    println!("  rating      : {}", stars(a.cull.rating));
+    println!("  flag        : {}", flag_str(a.cull.flag));
+    println!("  label       : {}", a.cull.label.as_str());
+    println!("  tags        : {:?}", a.cull.tags);
+    println!("  note        : {}", a.cull.notes.as_deref().unwrap_or("-"));
+    println!("  -- develop --");
+    print_develop(&a.develop);
+    Ok(())
+}
+
+fn cmd_groups(catalog: &Catalog, by: &str) -> Result<()> {
+    let group_by = GroupBy::parse(by).ok_or_else(|| anyhow!("invalid group key '{by}'"))?;
+    let groups = group(catalog.all_assets()?, group_by);
+    if groups.is_empty() {
+        println!("(catalog is empty)");
+        return Ok(());
+    }
+    println!("Grouped by {by}:");
+    for g in &groups {
+        println!("  {:<24} {:>4}", g.key, g.assets.len());
+    }
+    Ok(())
+}
+
+fn cmd_stats(catalog: &Catalog) -> Result<()> {
+    let assets = catalog.all_assets()?;
+    let total = assets.len();
+    let edited = assets.iter().filter(|a| a.is_edited()).count();
+    let picks = assets.iter().filter(|a| a.cull.flag == Flag::Pick).count();
+    let rejects = assets.iter().filter(|a| a.cull.flag == Flag::Reject).count();
+    let rated = assets.iter().filter(|a| a.cull.rating > 0).count();
+    let missing = assets.iter().filter(|a| a.missing).count();
+    println!("Catalog: {} ({} asset(s))", "summary", total);
+    println!("  edited   : {edited}");
+    println!("  rated    : {rated}");
+    println!("  picks    : {picks}");
+    println!("  rejects  : {rejects}");
+    println!("  missing  : {missing}");
+    Ok(())
+}
+
+fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
+    match action {
+        DevelopAction::Show { id } => {
+            let a = catalog.get(id)?.ok_or_else(|| anyhow!("asset {id} not found"))?;
+            println!("Asset {id} develop settings:");
+            print_develop(&a.develop);
+            Ok(())
+        }
+        DevelopAction::Reset { id } => {
+            catalog.update_develop(id, &DevelopSettings::default())?;
+            println!("asset {id}: develop settings reset");
+            Ok(())
+        }
+        DevelopAction::Set {
+            id,
+            exposure,
+            contrast,
+            highlights,
+            shadows,
+            whites,
+            blacks,
+            vibrance,
+            saturation,
+            wb_temp,
+            wb_tint,
+            wb_asshot,
+        } => {
+            let a = catalog.get(id)?.ok_or_else(|| anyhow!("asset {id} not found"))?;
+            let mut d = a.develop;
+            if let Some(v) = exposure {
+                d.exposure = v;
+            }
+            if let Some(v) = contrast {
+                d.contrast = v;
+            }
+            if let Some(v) = highlights {
+                d.highlights = v;
+            }
+            if let Some(v) = shadows {
+                d.shadows = v;
+            }
+            if let Some(v) = whites {
+                d.whites = v;
+            }
+            if let Some(v) = blacks {
+                d.blacks = v;
+            }
+            if let Some(v) = vibrance {
+                d.vibrance = v;
+            }
+            if let Some(v) = saturation {
+                d.saturation = v;
+            }
+            if wb_asshot {
+                d.white_balance = WhiteBalance::AsShot;
+            } else if wb_temp.is_some() || wb_tint.is_some() {
+                let (mut temperature, mut tint) = match d.white_balance {
+                    WhiteBalance::Custom { temperature, tint } => (temperature, tint),
+                    WhiteBalance::AsShot => (5500.0, 0.0),
+                };
+                if let Some(t) = wb_temp {
+                    temperature = t;
+                }
+                if let Some(t) = wb_tint {
+                    tint = t;
+                }
+                d.white_balance = WhiteBalance::Custom { temperature, tint };
+            }
+            catalog.update_develop(id, &d)?;
+            println!("asset {id}: develop updated");
+            print_develop(&d);
+            Ok(())
+        }
+    }
+}
+
+fn cmd_render(catalog: &Catalog, id: i64, bins: usize) -> Result<()> {
+    let a = catalog.get(id)?.ok_or_else(|| anyhow!("asset {id} not found"))?;
+    println!("Decoding {} ...", a.path.display());
+    let decoded = rpe_core::decode(&a.path)
+        .with_context(|| format!("decoding {}", a.path.display()))?;
+    let renderer = StubRenderer { histogram_bins: bins };
+    let out = renderer.render(&decoded, &a.develop)?;
+
+    println!("\nRender pipeline ({} x {}):", out.width, out.height);
+    for step in &out.plan.steps {
+        let mark = match step.status {
+            StageStatus::Implemented => "[x]",
+            StageStatus::Planned => "[ ]",
+        };
+        println!("  {mark} {:<20} {}", format!("{:?}", step.stage), step.note);
+    }
+
+    println!("\nHistogram ({} bins, {} samples):", out.histogram.bins.len(), out.histogram.total_samples);
+    print_histogram(&out.histogram.bins);
+    println!("  peak bin: {}", out.histogram.peak_bin());
+    Ok(())
+}
+
+// ---- formatting helpers ------------------------------------------------
+
+fn print_develop(d: &DevelopSettings) {
+    if d.is_identity() {
+        println!("  (default / no edits)");
+        return;
+    }
+    match d.white_balance {
+        WhiteBalance::AsShot => println!("  white balance : as-shot"),
+        WhiteBalance::Custom { temperature, tint } => {
+            println!("  white balance : {temperature:.0}K, tint {tint:+.0}")
+        }
+    }
+    let f = |label: &str, v: f32| {
+        if v != 0.0 {
+            println!("  {label:<13} : {v:+.1}");
+        }
+    };
+    f("exposure", d.exposure);
+    f("contrast", d.contrast);
+    f("highlights", d.highlights);
+    f("shadows", d.shadows);
+    f("whites", d.whites);
+    f("blacks", d.blacks);
+    f("vibrance", d.vibrance);
+    f("saturation", d.saturation);
+    if let Some(c) = d.crop {
+        if !c.is_full_frame() {
+            println!("  crop          : {:.2}x{:.2} @ {:+.1}°", c.width, c.height, c.angle);
+        }
+    }
+}
+
+fn print_histogram(bins: &[u32]) {
+    let max = bins.iter().copied().max().unwrap_or(1).max(1);
+    const BLOCKS: &[char] = &[' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let line: String = bins
+        .iter()
+        .map(|&b| {
+            let level = (b as f64 / max as f64 * (BLOCKS.len() - 1) as f64).round() as usize;
+            BLOCKS[level.min(BLOCKS.len() - 1)]
+        })
+        .collect();
+    println!("  {line}");
+}
+
+fn stars(n: u8) -> String {
+    let n = n.min(5) as usize;
+    format!("{}{}", "★".repeat(n), "·".repeat(5 - n))
+}
+
+fn flag_str(f: Flag) -> &'static str {
+    match f {
+        Flag::Pick => "pick",
+        Flag::Reject => "reject",
+        Flag::Unflagged => "-",
+    }
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n - 1).collect::<String>())
+    }
+}
