@@ -5,10 +5,11 @@
 //! (cull, edit, import) to the catalog. No image or domain logic lives here.
 //!
 //! Two modules mirror the engine's: **Library** (thumbnail grid + culling) and
-//! **Develop** (preview + adjustment sliders). The preview currently shows the
-//! camera's embedded JPEG; develop edits are persisted to the model and will be
-//! rendered live once the real pipeline lands.
+//! **Develop** (preview + adjustment sliders). The develop preview live-renders
+//! the active RAW through the real pipeline on a background thread, falling back
+//! to the camera's embedded JPEG until the first render lands.
 
+mod develop_preview;
 mod textures;
 
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ use egui::load::SizedTexture;
 use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, Flag, Module, Session};
 use rpe_core::{DevelopSettings, WhiteBalance};
 
+use develop_preview::LivePreview;
 use textures::ImageStore;
 
 fn main() -> eframe::Result<()> {
@@ -53,6 +55,8 @@ fn main() -> eframe::Result<()> {
 struct RpeApp {
     session: Session,
     images: ImageStore,
+    /// Live-rendered develop preview (renders on a background thread).
+    preview: LivePreview,
     /// In-memory snapshot of the catalog, kept in sync with edits.
     assets: Vec<Asset>,
     /// Develop adjustments for the active asset (the edit buffer).
@@ -67,6 +71,7 @@ impl RpeApp {
         let mut app = RpeApp {
             session: Session::new(catalog),
             images: ImageStore::default(),
+            preview: LivePreview::default(),
             assets: Vec::new(),
             working: DevelopSettings::default(),
             working_id: None,
@@ -304,20 +309,47 @@ impl RpeApp {
             });
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
-            let path = self.asset(active_id).map(|a| a.path.clone());
-            if let Some(path) = path {
-                if let Some(tex) = self.images.preview(ctx, active_id, &path) {
-                    let avail = ui.available_size();
-                    let size = fit_size(tex.size_vec2(), avail);
-                    ui.centered_and_justified(|ui| {
-                        ui.add(
-                            egui::Image::new(SizedTexture::new(tex.id(), size))
-                                .maintain_aspect_ratio(true),
-                        );
+            let Some(path) = self.asset(active_id).map(|a| a.path.clone()) else {
+                return;
+            };
+            self.preview.update(ctx, active_id, &path, &self.working);
+            let rendering = self.preview.is_rendering();
+            let err = self.preview.error().map(str::to_string);
+            // Show the live render; until it lands, fall back to the embedded JPEG.
+            let tex = self
+                .preview
+                .texture_for(active_id)
+                .cloned()
+                .or_else(|| self.images.preview(ctx, active_id, &path));
+
+            if let Some(tex) = tex {
+                let avail = ui.available_size();
+                let size = fit_size(tex.size_vec2(), avail);
+                ui.centered_and_justified(|ui| {
+                    ui.add(
+                        egui::Image::new(SizedTexture::new(tex.id(), size))
+                            .maintain_aspect_ratio(true),
+                    );
+                });
+            } else if let Some(e) = &err {
+                ui.centered_and_justified(|ui| {
+                    ui.colored_label(egui::Color32::LIGHT_RED, format!("render failed: {e}"))
+                });
+            } else {
+                ui.centered_and_justified(|ui| ui.label("(rendering…)"));
+            }
+
+            if rendering {
+                egui::Area::new(egui::Id::new("render_status"))
+                    .anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 12.0))
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("rendering…");
+                            });
+                        });
                     });
-                } else {
-                    ui.centered_and_justified(|ui| ui.label("(no preview available)"));
-                }
             }
         });
     }
@@ -412,9 +444,7 @@ impl RpeApp {
 
         ui.separator();
         ui.label(egui::RichText::new("Develop").strong());
-        ui.small(
-            "Preview shows the camera JPEG; edits persist to the model (live render pending).",
-        );
+        ui.small("Edits live-render the preview and persist to the catalog.");
 
         // --- White balance ---
         let mut changed = false;

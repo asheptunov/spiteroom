@@ -41,9 +41,10 @@ later) without touching the core.
   both a usable tool and our **end-to-end test surface**: anything the GUI can
   do should be reachable here, so behaviour can be tested without a window.
 - **`rpe-gui`** — the native [egui](https://github.com/emilk/egui) app: a
-  Library grid (thumbnails + culling) and a Develop pane (preview + adjustment
-  sliders). It holds no image/domain logic — it renders engine state and
-  forwards user actions.
+  Library grid (thumbnails + culling) and a Develop pane with a **live preview**
+  (the active RAW is rendered through the engine on a background thread as
+  sliders move) plus adjustment sliders. It holds no image/domain logic — it
+  renders engine state and forwards user actions.
 
 ## How a photo flows through the system
 
