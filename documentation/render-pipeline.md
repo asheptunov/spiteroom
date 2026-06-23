@@ -1,0 +1,94 @@
+# Render pipeline
+
+How a RAW sensor mosaic + `DevelopSettings` becomes a viewable sRGB image.
+Lives in `rpe-core` (`render.rs`, `color.rs`); has no UI dependency, so it's
+driven identically by the GUI preview, the CLI (`rpe render`), and tests.
+
+## The big picture
+
+A camera sensor doesn't record color per pixel. Each photosite sees light
+through one colored filter (red, green, or blue) arranged in a repeating 2×2
+**Bayer mosaic** (this sensor is `RGGB`). "Developing" a RAW means reconstructing
+a full-color, display-ready image from that single-channel mosaic, plus applying
+the user's adjustments. We do it in this order:
+
+```
+ decoded mosaic (u16 per photosite)
+        │
+        ▼
+ ① Levels normalize   subtract black level, divide by white level  → [0,1]
+ ② White balance      multiply R,G,B by camera (or custom) coeffs
+ ③ Demosaic           interpolate full R,G,B at every pixel
+ ④ Color transform    camera-native RGB → linear sRGB (color matrix)
+ ⑤ Tone               exposure (gain in linear light)   [contrast/tone: WIP]
+ ⑥ Output             clip highlights, sRGB gamma, quantize → RGBA8
+        │
+        ▼
+ RenderedImage { width, height, rgba }
+```
+
+Stages ①–④ and ⑥ are real today; ⑤ currently applies exposure only, with
+contrast/highlights/shadows/etc. and color (vibrance/saturation) and geometry
+(crop/rotate) tracked as follow-ups. `build_plan()` reports each stage's status
+at runtime (`rpe render` prints it) so the pipeline stays introspectable.
+
+## Key data structures
+
+- **`DecodedRaw`** (`raw.rs`) — the decoder's output in our own types: the `u16`
+  mosaic `samples` plus `ImageMetadata`. The decoder dependency (`rawler`) is
+  sealed here.
+- **`ImageMetadata`** (`metadata.rs`) — everything the renderer needs about the
+  sensor: `cfa_pattern` (+ `cfa_color_at(row,col)`), `white_level`,
+  `black_levels`, as-shot `wb_coeffs`, the XYZ→camera `color_matrix`, and the
+  `active_area` (valid region, excluding optically-masked borders).
+- **`DevelopSettings`** (`develop.rs`) — the user's adjustments (pure data).
+- **`RenderParams`** — render resolution control (see *Resolution* below).
+- **`RenderedImage`** — the product: tightly-packed RGBA8, sRGB-encoded.
+- **`Renderer`** trait — the backend seam. `CpuRenderer` is the reference
+  implementation; a GPU backend could implement the same trait later.
+
+## Algorithms
+
+### Demosaic
+Two paths, chosen by `RenderParams::downsample`:
+
+- **Full resolution (`downsample == 1`) — bilinear.** For each output pixel, its
+  own CFA color is taken directly; the other two channels are the average of
+  same-colored neighbors in the 3×3 window (edges clamp). This is classic
+  bilinear Bayer interpolation, expressed generically via `cfa_color_at` so it
+  isn't hard-coded to one pattern.
+- **Downsampled (`downsample == n ≥ 2`) — block average.** Each output pixel
+  averages all photosites of each color within an `n×n` block. Any block ≥2×2
+  contains all three colors, so this is fast, parallel-friendly, and
+  artifact-free — ideal for an interactive preview.
+
+### Color: camera-native RGB → sRGB
+The decoder gives an **XYZ→camera** matrix. To display we need the inverse, in
+sRGB primaries (`color::cam_to_srgb`):
+
+1. `rgb→cam = normalize(xyz→cam · sRGB→XYZ)` — compose, then scale each row to
+   sum to 1.0 so a neutral signal stays neutral (this bakes in the white point).
+2. `cam→rgb = inverse(rgb→cam)` — applied per pixel, in **linear light**.
+
+White-balance multipliers and the exposure gain are applied (also in linear)
+*before* this matrix. Highlights that land out of gamut / over 1.0 are pulled
+back hue-preservingly (`clip_highlights`) so blown areas go neutral white rather
+than shifting color. Finally the sRGB transfer function (`srgb_gamma`, the
+standard piecewise 2.4 curve) encodes linear light to display values, quantized
+to 8-bit.
+
+### Resolution (why previews are fast)
+A 50MP full-res develop takes ~1–2s. An interactive preview doesn't need full
+res, so the GUI requests `RenderParams::for_max_dim(raw, max_dim)`, which picks a
+`downsample` factor so the longer side fits `max_dim`. Combined with the cheap
+block-average demosaic, a fit-to-screen preview renders in well under a second.
+The renderer is parallelized across scanlines with `rayon`.
+
+## Where it's exercised
+- `rpe render <id> [--out preview.png] [--max-dim N]` — develop an asset, print
+  the stage plan + histogram, optionally write a PNG. This is also how the
+  pipeline is validated against the real sample RAW.
+- The GUI Develop pane will call the same `Renderer` for its live preview.
+- `render.rs` / `color.rs` unit tests cover the math on synthetic mosaics
+  (neutral-gray invariant, exposure response, WB channel shift, demosaic-path
+  agreement, downsample dims, color-matrix inversion, gamma curve).

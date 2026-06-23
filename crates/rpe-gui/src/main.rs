@@ -631,6 +631,8 @@ mod smoke {
             white_level: 15360,
             black_levels: vec![512.0; 4],
             wb_coeffs: [2.0, 1.0, 1.7, 1.0],
+            color_matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            active_area: None,
             gps: None,
             copyright: None,
             artist: None,

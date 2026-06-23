@@ -11,7 +11,7 @@ use clap::{Args, Parser, Subcommand};
 
 use rpe_catalog::{group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, SortKey, SortOrder};
 use rpe_core::render::{Renderer, StageStatus};
-use rpe_core::{DevelopSettings, StubRenderer, WhiteBalance};
+use rpe_core::{CpuRenderer, DevelopSettings, RenderParams, WhiteBalance};
 
 #[derive(Parser)]
 #[command(name = "rpe", version, about = "RawPhotoEditor engine CLI")]
@@ -68,12 +68,20 @@ enum Command {
         #[command(subcommand)]
         action: DevelopAction,
     },
-    /// Run the (shell) render pipeline and report the plan + histogram.
+    /// Render an asset through the develop pipeline: report the plan + histogram,
+    /// and optionally write the developed image to a PNG.
     Render {
         id: i64,
         /// Number of histogram bins.
         #[arg(long, default_value_t = 32)]
         bins: usize,
+        /// Write the developed image to this PNG path.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Cap the rendered image's longer side (downsamples for speed). With
+        /// no value the image is rendered at full resolution.
+        #[arg(long)]
+        max_dim: Option<usize>,
     },
 }
 
@@ -188,7 +196,12 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Develop { action } => cmd_develop(&catalog, action),
-        Command::Render { id, bins } => cmd_render(&catalog, id, bins),
+        Command::Render {
+            id,
+            bins,
+            out,
+            max_dim,
+        } => cmd_render(&catalog, id, bins, out.as_deref(), max_dim),
     }
 }
 
@@ -429,19 +442,49 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
     }
 }
 
-fn cmd_render(catalog: &Catalog, id: i64, bins: usize) -> Result<()> {
+fn cmd_render(
+    catalog: &Catalog,
+    id: i64,
+    bins: usize,
+    out_png: Option<&Path>,
+    max_dim: Option<usize>,
+) -> Result<()> {
     let a = catalog
         .get(id)?
         .ok_or_else(|| anyhow!("asset {id} not found"))?;
     println!("Decoding {} ...", a.path.display());
     let decoded =
         rpe_core::decode(&a.path).with_context(|| format!("decoding {}", a.path.display()))?;
-    let renderer = StubRenderer {
+    let renderer = CpuRenderer {
         histogram_bins: bins,
     };
-    let out = renderer.render(&decoded, &a.develop)?;
+    let params = match max_dim {
+        Some(d) => RenderParams::for_max_dim(&decoded, d),
+        None => RenderParams::full(),
+    };
+    let out = renderer.render(&decoded, &a.develop, &params)?;
 
-    println!("\nRender pipeline ({} x {}):", out.width, out.height);
+    if let Some(path) = out_png {
+        image::save_buffer(
+            path,
+            &out.image.rgba,
+            out.image.width as u32,
+            out.image.height as u32,
+            image::ColorType::Rgba8,
+        )
+        .with_context(|| format!("writing {}", path.display()))?;
+        println!(
+            "wrote {} ({}x{})",
+            path.display(),
+            out.image.width,
+            out.image.height
+        );
+    }
+
+    println!(
+        "\nRender pipeline ({} x {}):",
+        out.image.width, out.image.height
+    );
     for step in &out.plan.steps {
         let mark = match step.status {
             StageStatus::Implemented => "[x]",

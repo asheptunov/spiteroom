@@ -106,6 +106,10 @@ fn map_metadata(md: &rawler::decoders::RawMetadata, raw: &RawImage) -> ImageMeta
     let white_level = raw.whitelevel.0.iter().copied().max().unwrap_or(0);
     let black_levels = raw.blacklevel.as_vec();
     let wb_coeffs = sanitize_wb(raw.wb_coeffs);
+    let color_matrix = map_color_matrix(raw);
+    let active_area = raw
+        .active_area
+        .map(|r| [r.p.x as u32, r.p.y as u32, r.d.w as u32, r.d.h as u32]);
 
     let gps = exif.gps.as_ref().and_then(|g| {
         let lat = dms_to_decimal(g.gps_latitude?, g.gps_latitude_ref.as_deref());
@@ -133,10 +137,39 @@ fn map_metadata(md: &rawler::decoders::RawMetadata, raw: &RawImage) -> ImageMeta
         white_level,
         black_levels,
         wb_coeffs,
+        color_matrix,
+        active_area,
         gps,
         copyright: exif.copyright.clone(),
         artist: exif.artist.clone(),
     }
+}
+
+/// Extract the XYZ(D65)→camera color matrix. Prefers the D65-illuminant matrix,
+/// falls back to any provided one, then to the (deprecated) `xyz_to_cam`. Bayer
+/// sensors use the first three rows (one per camera-native channel).
+fn map_color_matrix(raw: &RawImage) -> [[f32; 3]; 3] {
+    use rawler::imgop::xyz::Illuminant;
+
+    let from_map = raw
+        .color_matrix
+        .get(&Illuminant::D65)
+        .or_else(|| raw.color_matrix.values().next());
+    if let Some(flat) = from_map {
+        if flat.len() >= 9 {
+            return [
+                [flat[0], flat[1], flat[2]],
+                [flat[3], flat[4], flat[5]],
+                [flat[6], flat[7], flat[8]],
+            ];
+        }
+    }
+    let x = raw.xyz_to_cam;
+    [
+        [x[0][0], x[0][1], x[0][2]],
+        [x[1][0], x[1][1], x[1][2]],
+        [x[2][0], x[2][1], x[2][2]],
+    ]
 }
 
 /// Sanitize as-shot white-balance multipliers. Cameras like Sony store only
