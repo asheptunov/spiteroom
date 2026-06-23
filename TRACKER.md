@@ -4,9 +4,10 @@ A performance-oriented camera RAW editor (Lightroom-like: catalog + develop),
 with the engine fully decoupled from the view. This file is the **high-level
 roadmap**; actionable work lives in **GitHub Issues** (organized on the project
 board, grouped by milestone). See [`CONTRIBUTING.md`](CONTRIBUTING.md) and
-[`docs/TESTING.md`](docs/TESTING.md) for process and testing.
+[`docs/TESTING.md`](docs/TESTING.md) for process and testing; for a 10K-ft view
+of the codebase see [`documentation/`](documentation/).
 
-_Last updated: 2026-06-19_
+_Last updated: 2026-06-22_
 
 ## Stack & key decisions
 
@@ -14,7 +15,8 @@ _Last updated: 2026-06-19_
   confirmed on the Sony A1 II.
 - **SQLite** (`rusqlite`, bundled) catalog; fully **non-destructive** editing.
 - Serializable, versioned **`DevelopSettings`** edit model.
-- **Render** is a shell today; real pixel pipeline is milestone M1.
+- **Render** produces a real sRGB image (levels → WB → demosaic → color → output,
+  parallel CPU); tone/color/geometry stages are landing incrementally (M1).
 - GUI: **egui/eframe**; native file picker via `rfd` (Win/Mac) / `zenity` (Linux).
 
 ## Architecture
@@ -34,13 +36,17 @@ crates/
 Working end-to-end: ARW decode + metadata, non-destructive develop model,
 SQLite catalog with parallel import + duplicate detection, culling
 (stars/flags/labels/tags/notes), filter/sort/group, a CLI, and a GUI (Library +
-Develop, preview from embedded JPEG). Render is a shell (histogram is real).
+Develop). The **render pipeline is real** — it develops the Bayer mosaic to an
+sRGB image (`rpe render --out preview.png`); exposure/WB respond today, finer
+tone/color/geometry are in progress. GUI live-preview wiring is next (M1).
 
 ## Milestones
 
 - **M1 — Viewable develop:** real render pipeline (levels → demosaic → white
   balance → camera→working color space → tone/contrast → color → crop → output)
-  so the GUI preview live-renders edits; render snapshot tests.
+  so the GUI preview live-renders edits; render snapshot tests. _In progress:_
+  core pipeline + CLI PNG output landed; remaining: full tone/color/geometry,
+  GUI live preview, snapshot tests.
 - **M2 — Culling & GUI polish:** multi-select culling, filmstrip,
   filter/sort/group controls, histogram panel, native import dialog polish.
 - **M3 — More formats:** CR3, NEF, RAF, DNG, … and import robustness

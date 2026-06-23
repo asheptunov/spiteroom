@@ -65,6 +65,40 @@ pub struct GpsCoord {
     pub longitude: f64,
 }
 
+/// The valid sensor region within the decoded mosaic, in raw pixel coordinates:
+/// `[x, y, width, height]`. RAWs carry optically-masked borders (used by the
+/// camera for black-level calibration); rendering trims to this rectangle.
+pub type ActiveArea = [u32; 4];
+
+/// Identity (no-op) 3×3 color matrix.
+pub const IDENTITY_COLOR_MATRIX: [[f32; 3]; 3] =
+    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// The serde default when a catalog predates the `color_matrix` field or a
+/// decoder doesn't supply one.
+fn identity_color_matrix() -> [[f32; 3]; 3] {
+    IDENTITY_COLOR_MATRIX
+}
+
+/// A single CFA (Bayer) color channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CfaColor {
+    Red,
+    Green,
+    Blue,
+}
+
+impl CfaColor {
+    /// Plane index used by the render pipeline (0=R, 1=G, 2=B).
+    pub fn plane(self) -> usize {
+        match self {
+            CfaColor::Red => 0,
+            CfaColor::Green => 1,
+            CfaColor::Blue => 2,
+        }
+    }
+}
+
 /// The clean, serializable metadata record for a single image. Everything the
 /// catalog caches and the UI displays comes from here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,13 +126,23 @@ pub struct ImageMetadata {
     pub width: u32,
     pub height: u32,
 
-    /// Color filter array pattern, e.g. "RGGB".
+    /// Color filter array pattern, e.g. "RGGB" (top-left aligned to pixel 0,0).
     pub cfa_pattern: String,
     pub bits_per_sample: u8,
     pub white_level: u32,
     pub black_levels: Vec<f32>,
     /// As-shot white balance multipliers [r, g1, b, g2].
     pub wb_coeffs: [f32; 4],
+
+    /// XYZ(D65)→camera-native color matrix. Inverted (and chained with the
+    /// sRGB primaries) by the render pipeline to map sensor RGB into sRGB.
+    /// Defaults to identity for catalogs that predate this field.
+    #[serde(default = "identity_color_matrix")]
+    pub color_matrix: [[f32; 3]; 3],
+
+    /// Valid (non-masked) sensor rectangle; `None` means the full frame.
+    #[serde(default)]
+    pub active_area: Option<ActiveArea>,
 
     pub gps: Option<GpsCoord>,
 
@@ -112,6 +156,22 @@ impl ImageMetadata {
         (self.width as f64 * self.height as f64) / 1_000_000.0
     }
 
+    /// CFA color at sensor pixel (`row`, `col`) for a 2×2 Bayer pattern, with
+    /// the pattern's first character aligned to pixel (0,0). Coordinates are
+    /// absolute sensor coordinates so the mosaic phase is preserved even after
+    /// cropping to the active area. Non-2×2 / non-RGB patterns fall back to
+    /// RGGB (the only sensor layout currently supported end-to-end).
+    pub fn cfa_color_at(&self, row: usize, col: usize) -> CfaColor {
+        let pat = self.cfa_pattern.as_bytes();
+        let pat: &[u8] = if pat.len() == 4 { pat } else { b"RGGB" };
+        let idx = (row % 2) * 2 + (col % 2);
+        match pat[idx] {
+            b'R' => CfaColor::Red,
+            b'B' => CfaColor::Blue,
+            _ => CfaColor::Green,
+        }
+    }
+
     /// Human-friendly shutter speed, e.g. "1/250" or "2.0".
     pub fn shutter_display(&self) -> Option<String> {
         self.shutter_speed.map(|s| {
@@ -123,5 +183,77 @@ impl ImageMetadata {
                 "0".to_string()
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta(cfa: &str) -> ImageMetadata {
+        ImageMetadata {
+            make: "m".into(),
+            model: "m".into(),
+            lens: None,
+            iso: None,
+            shutter_speed: None,
+            aperture: None,
+            focal_length: None,
+            captured_at: None,
+            orientation: Orientation::Normal,
+            width: 4,
+            height: 4,
+            cfa_pattern: cfa.into(),
+            bits_per_sample: 16,
+            white_level: 16383,
+            black_levels: vec![0.0; 4],
+            wb_coeffs: [1.0; 4],
+            color_matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            active_area: None,
+            gps: None,
+            copyright: None,
+            artist: None,
+        }
+    }
+
+    #[test]
+    fn cfa_color_at_rggb() {
+        let m = meta("RGGB");
+        assert_eq!(m.cfa_color_at(0, 0), CfaColor::Red);
+        assert_eq!(m.cfa_color_at(0, 1), CfaColor::Green);
+        assert_eq!(m.cfa_color_at(1, 0), CfaColor::Green);
+        assert_eq!(m.cfa_color_at(1, 1), CfaColor::Blue);
+        // Pattern tiles across the sensor.
+        assert_eq!(m.cfa_color_at(2, 2), CfaColor::Red);
+        assert_eq!(m.cfa_color_at(3, 3), CfaColor::Blue);
+    }
+
+    #[test]
+    fn cfa_color_at_bggr() {
+        let m = meta("BGGR");
+        assert_eq!(m.cfa_color_at(0, 0), CfaColor::Blue);
+        assert_eq!(m.cfa_color_at(1, 1), CfaColor::Red);
+    }
+
+    #[test]
+    fn cfa_color_at_falls_back_for_unknown_pattern() {
+        let m = meta("XTRANS");
+        assert_eq!(m.cfa_color_at(0, 0), CfaColor::Red); // RGGB fallback
+    }
+
+    #[test]
+    fn color_matrix_and_active_area_default_when_absent() {
+        // Older catalogs serialized metadata without these fields; they must
+        // still deserialize, defaulting to identity / full-frame.
+        let json = serde_json::to_value(meta("RGGB")).unwrap();
+        let mut obj = json.as_object().unwrap().clone();
+        obj.remove("color_matrix");
+        obj.remove("active_area");
+        let back: ImageMetadata = serde_json::from_value(serde_json::Value::Object(obj)).unwrap();
+        assert_eq!(
+            back.color_matrix,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        );
+        assert_eq!(back.active_area, None);
     }
 }

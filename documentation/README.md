@@ -1,0 +1,15 @@
+# RawPhotoEditor — documentation
+
+A 10,000-ft view of how the editor is built. Start here, then drill into a
+specific area. These docs describe the **shape** of the system (components, data
+flow, algorithms) — not every function. For task tracking see
+[`../TRACKER.md`](../TRACKER.md) and GitHub Issues; for contributing workflow see
+[`../CONTRIBUTING.md`](../CONTRIBUTING.md).
+
+| Doc | What it covers |
+| --- | --- |
+| [architecture.md](architecture.md) | Crate layout, the engine/view split, how a photo flows from disk to screen. |
+| [render-pipeline.md](render-pipeline.md) | How a RAW mosaic becomes a viewable sRGB image: stages, data structures, algorithms. |
+
+> Keep these current as the code changes — they're the first point of contact
+> for understanding the codebase, so a stale doc is worse than none.

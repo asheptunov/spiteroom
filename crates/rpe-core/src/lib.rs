@@ -8,6 +8,7 @@
 //! Persistence, cataloguing, and culling live in the `rpe-catalog` crate, which
 //! depends on this one.
 
+pub mod color;
 pub mod develop;
 pub mod error;
 pub mod metadata;
@@ -17,7 +18,9 @@ pub mod render;
 
 pub use develop::{Crop, DevelopSettings, WhiteBalance};
 pub use error::{CoreError, Result};
-pub use metadata::{GpsCoord, ImageMetadata, Orientation};
+pub use metadata::{CfaColor, GpsCoord, ImageMetadata, Orientation};
 pub use preview::{embedded_preview, PreviewImage};
 pub use raw::{decode, is_supported, probe, DecodedRaw};
-pub use render::{Histogram, RenderOutput, RenderStage, Renderer, StubRenderer};
+pub use render::{
+    CpuRenderer, Histogram, RenderOutput, RenderParams, RenderStage, RenderedImage, Renderer,
+};
