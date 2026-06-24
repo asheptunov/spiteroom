@@ -88,7 +88,11 @@ The renderer is parallelized across scanlines with `rayon`.
 - `rpe render <id> [--out preview.png] [--max-dim N]` — develop an asset, print
   the stage plan + histogram, optionally write a PNG. This is also how the
   pipeline is validated against the real sample RAW.
-- The GUI Develop pane will call the same `Renderer` for its live preview.
+- The GUI Develop pane live-renders through the same `Renderer` on a background
+  thread (`develop_preview.rs`): edits to the working `DevelopSettings` are
+  rendered at `for_max_dim` resolution off the UI thread, the decoded RAW is
+  cached per asset, rapid slider drags are coalesced (only the newest settings
+  render), and the camera JPEG is shown until the first render lands.
 - `render.rs` / `color.rs` unit tests cover the math on synthetic mosaics
   (neutral-gray invariant, exposure response, WB channel shift, demosaic-path
   agreement, downsample dims, color-matrix inversion, gamma curve).

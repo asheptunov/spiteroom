@@ -7,7 +7,7 @@ board, grouped by milestone). See [`CONTRIBUTING.md`](CONTRIBUTING.md) and
 [`docs/TESTING.md`](docs/TESTING.md) for process and testing; for a 10K-ft view
 of the codebase see [`documentation/`](documentation/).
 
-_Last updated: 2026-06-22_
+_Last updated: 2026-06-23_
 
 ## Stack & key decisions
 
@@ -38,15 +38,17 @@ SQLite catalog with parallel import + duplicate detection, culling
 (stars/flags/labels/tags/notes), filter/sort/group, a CLI, and a GUI (Library +
 Develop). The **render pipeline is real** — it develops the Bayer mosaic to an
 sRGB image (`rpe render --out preview.png`); exposure/WB respond today, finer
-tone/color/geometry are in progress. GUI live-preview wiring is next (M1).
+tone/color/geometry are in progress. The **GUI Develop pane live-renders**
+through the engine on a background thread — edits update the preview as sliders
+move. Full tone/color/geometry and render snapshot tests remain (M1).
 
 ## Milestones
 
 - **M1 — Viewable develop:** real render pipeline (levels → demosaic → white
   balance → camera→working color space → tone/contrast → color → crop → output)
   so the GUI preview live-renders edits; render snapshot tests. _In progress:_
-  core pipeline + CLI PNG output landed; remaining: full tone/color/geometry,
-  GUI live preview, snapshot tests.
+  core pipeline + CLI PNG output + GUI live preview landed; remaining: full
+  tone/color/geometry, render snapshot tests.
 - **M2 — Culling & GUI polish:** multi-select culling, filmstrip,
   filter/sort/group controls, histogram panel, native import dialog polish.
 - **M3 — More formats:** CR3, NEF, RAF, DNG, … and import robustness

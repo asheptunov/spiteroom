@@ -14,7 +14,10 @@ path = "src/main.rs"
 rpe-core.workspace = true
 rpe-catalog.workspace = true
 anyhow.workspace = true
-eframe = "0.34"
+# The glow (OpenGL) renderer is far lighter on the X11 connection than the
+# default wgpu backend, which floods/overflows it on WSLg during maximize
+# (winit panics with MaximumRequestLengthExceeded). Selected via `Renderer::Glow`.
+eframe = { version = "0.34", features = ["glow"] }
 egui = "0.34"
 
 # Native file dialogs on the priority desktop platforms (Win32/Cocoa, no system
