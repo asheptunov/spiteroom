@@ -382,8 +382,9 @@ impl RpeApp {
         };
 
         egui::Panel::right("develop_panel")
-            .resizable(false)
-            .exact_size(320.0)
+            .resizable(true)
+            .default_size(360.0)
+            .size_range(300.0..=560.0)
             .show_inside(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     self.develop_controls(ui, active_id);
@@ -547,6 +548,14 @@ impl RpeApp {
                 .rect_filled(rect, 4.0, egui::Color32::from_gray(20));
         }
 
+        // Holding Shift slows every slider for fine adjustment; double-clicking
+        // a slider resets it to its default.
+        let fine = ui.input(|i| i.modifiers.shift);
+
+        // Make slider rails fill the (resizable) pane, leaving room for the value
+        // box and label that egui lays out to their right.
+        ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE).max(80.0);
+
         // --- White balance ---
         let mut changed = false;
         let (mut is_custom, mut temp, mut tint) = match self.working.white_balance {
@@ -565,12 +574,8 @@ impl RpeApp {
             }
         });
         if is_custom {
-            changed |= ui
-                .add(egui::Slider::new(&mut temp, 2000.0..=12000.0).text("Temp (K)"))
-                .changed();
-            changed |= ui
-                .add(egui::Slider::new(&mut tint, -150.0..=150.0).text("Tint"))
-                .changed();
+            changed |= slider(ui, "Temp (K)", &mut temp, 2000.0..=12000.0, 5500.0, fine);
+            changed |= slider(ui, "Tint", &mut tint, -150.0..=150.0, 0.0, fine);
         }
         if changed {
             self.working.white_balance = if is_custom {
@@ -585,25 +590,62 @@ impl RpeApp {
         }
 
         // --- Tone / color sliders ---
+        // Defaults drive double-click-to-reset; every adjustment defaults to 0.
+        let d = DevelopSettings::default();
+        let w = &mut self.working;
         let mut edited = false;
-        edited |= slider(ui, "Exposure", &mut self.working.exposure, -5.0..=5.0);
-        edited |= slider(ui, "Contrast", &mut self.working.contrast, -100.0..=100.0);
+        edited |= slider(
+            ui,
+            "Exposure",
+            &mut w.exposure,
+            -5.0..=5.0,
+            d.exposure,
+            fine,
+        );
+        edited |= slider(
+            ui,
+            "Contrast",
+            &mut w.contrast,
+            -100.0..=100.0,
+            d.contrast,
+            fine,
+        );
         edited |= slider(
             ui,
             "Highlights",
-            &mut self.working.highlights,
+            &mut w.highlights,
             -100.0..=100.0,
+            d.highlights,
+            fine,
         );
-        edited |= slider(ui, "Shadows", &mut self.working.shadows, -100.0..=100.0);
-        edited |= slider(ui, "Whites", &mut self.working.whites, -100.0..=100.0);
-        edited |= slider(ui, "Blacks", &mut self.working.blacks, -100.0..=100.0);
+        edited |= slider(
+            ui,
+            "Shadows",
+            &mut w.shadows,
+            -100.0..=100.0,
+            d.shadows,
+            fine,
+        );
+        edited |= slider(ui, "Whites", &mut w.whites, -100.0..=100.0, d.whites, fine);
+        edited |= slider(ui, "Blacks", &mut w.blacks, -100.0..=100.0, d.blacks, fine);
         ui.separator();
-        edited |= slider(ui, "Vibrance", &mut self.working.vibrance, -100.0..=100.0);
+        // Vibrance/Saturation span −100..+100 — −100 fully desaturates (the
+        // standard Lightroom/Capture One convention), not a 0 floor.
+        edited |= slider(
+            ui,
+            "Vibrance",
+            &mut w.vibrance,
+            -100.0..=100.0,
+            d.vibrance,
+            fine,
+        );
         edited |= slider(
             ui,
             "Saturation",
-            &mut self.working.saturation,
+            &mut w.saturation,
             -100.0..=100.0,
+            d.saturation,
+            fine,
         );
         if edited {
             self.save_working();
@@ -719,14 +761,94 @@ fn pick_folder() -> Option<PathBuf> {
 
 // ---- small view helpers ------------------------------------------------
 
+/// Fraction of a drag applied in fine-adjustment mode (Shift held), so small
+/// mouse movements translate to small value changes.
+const FINE_ADJUST_SCALE: f32 = 0.2;
+
+/// Horizontal space (px) reserved to the right of a slider rail for its value
+/// box and text label, so the rail itself can fill the rest of the pane.
+const SLIDER_LABEL_RESERVE: f32 = 140.0;
+
+/// A develop adjustment slider with three ergonomic extras over a bare
+/// [`egui::Slider`]: **double-click resets** to `default`, holding Shift (`fine`)
+/// slows the drag for precise tweaks, and positive values carry an explicit `+`
+/// sign. Returns whether `value` changed.
 fn slider(
     ui: &mut egui::Ui,
     label: &str,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
+    default: f32,
+    fine: bool,
 ) -> bool {
-    ui.add(egui::Slider::new(value, range).text(label))
-        .changed()
+    let before = *value;
+    let (lo, hi) = (*range.start() as f64, *range.end() as f64);
+    // Bipolar sliders (those that can go negative, e.g. ±100 adjustments) show an
+    // explicit '+' on positives; unipolar ones (e.g. Temp in Kelvin) don't.
+    let signed = lo < 0.0;
+    // Per-slider key for the drag anchor we stash across frames.
+    let anchor_id = ui.id().with(label);
+    let mut anchor: Option<(f64, f64)> = ui.memory(|m| m.data.get_temp(anchor_id));
+
+    // Drive the value through get/set so the handle and the numeric readout (both
+    // painted from `get`) reflect the value live. The stock `Slider` maps the
+    // cursor's absolute position straight to the value; in fine mode that made the
+    // display track the cursor 1:1 and snap back to the scaled value only on
+    // release. Instead we anchor at the drag's start `(cursor_value, real_value)`
+    // and advance the real value by a scaled fraction of the cursor's travel since.
+    // That's a pure function of the *current* cursor position, so it stays correct
+    // even when egui re-runs a frame (a sizing pass would otherwise double-apply a
+    // relative delta). Coarse drags keep the absolute mapping, incl. click-to-jump.
+    let resp = ui.add(
+        egui::Slider::from_get_set(lo..=hi, |set| {
+            if let Some(new_abs) = set {
+                *value = if fine {
+                    let (a0, v0) = *anchor.get_or_insert((new_abs, *value as f64));
+                    fine_adjust(v0 as f32, (new_abs - a0) as f32, &range)
+                } else {
+                    (new_abs as f32).clamp(lo as f32, hi as f32)
+                };
+            }
+            *value as f64
+        })
+        .text(label)
+        .custom_formatter(move |n, decimals| {
+            // Match egui's default formatting, but on bipolar sliders show an
+            // explicit '+' on positives (it already shows '-' on negatives).
+            let s = egui::emath::format_with_decimals_in_range(n, decimals);
+            if signed && !s.starts_with('-') && s.bytes().any(|b| b.is_ascii_digit() && b != b'0') {
+                format!("+{s}")
+            } else {
+                s
+            }
+        }),
+    );
+
+    // Hold the anchor for the duration of the press; drop it on release so the
+    // next drag re-anchors.
+    if fine && resp.is_pointer_button_down_on() {
+        if let Some(a) = anchor {
+            ui.memory_mut(|m| m.data.insert_temp(anchor_id, a));
+        }
+    } else {
+        ui.memory_mut(|m| m.data.remove::<(f64, f64)>(anchor_id));
+    }
+
+    let mut changed = *value != before;
+    // The slider rail doesn't reliably surface double-clicks through `ui.add`;
+    // re-interact for click sensing so double-click-to-reset works.
+    if resp.interact(egui::Sense::click()).double_clicked() {
+        *value = default;
+        changed = true;
+    }
+    changed
+}
+
+/// Fine-adjustment step: advance the drag's anchor value by a scaled fraction of
+/// how far the cursor has travelled (in value units) since the anchor was set.
+/// Result is clamped to `range`.
+fn fine_adjust(anchor: f32, cursor_travel: f32, range: &std::ops::RangeInclusive<f32>) -> f32 {
+    (anchor + cursor_travel * FINE_ADJUST_SCALE).clamp(*range.start(), *range.end())
 }
 
 /// Paint a develop histogram (luma or overlaid R/G/B) into the next ~96px-tall
@@ -833,11 +955,213 @@ fn truncate(s: &str, n: usize) -> String {
 mod smoke {
     //! Headless smoke test of the app's state layer: no window, no GPU. Exercises
     //! the same Session-driven transitions the UI triggers and asserts they
-    //! persist through the catalog. Rich egui interaction/visual tests will come
-    //! via `egui_kittest` (tracked issue).
+    //! persist through the catalog, plus `egui_kittest` interaction tests that
+    //! drive real pointer input through the actual widgets.
     use super::*;
     use rpe_catalog::{Catalog, Module, NewAsset};
     use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
+
+    #[test]
+    fn fine_adjust_scales_cursor_travel() {
+        let range = 0.0..=100.0;
+        // Cursor travelled +50 value-units from anchor 50; at FINE_ADJUST_SCALE
+        // (0.2) that's +10, so 60.
+        assert_eq!(fine_adjust(50.0, 50.0, &range), 60.0);
+        // Travel the other way, and the result clamps to the range.
+        assert_eq!(fine_adjust(5.0, -500.0, &range), 0.0);
+        assert_eq!(fine_adjust(95.0, 500.0, &range), 100.0);
+    }
+
+    /// Drive a horizontal pointer drag across the real [`slider`] widget and
+    /// return the resulting value. Each queued event is its own frame, so the
+    /// per-frame `pointer.delta()` the fine-adjust path reads is realistic.
+    /// `dx == 0.0` performs a press with no movement (no drag).
+    fn drag_slider(
+        harness: &mut egui_kittest::Harness<f32>,
+        rail: egui::Rect,
+        start: f32,
+        dx: f32,
+        shift: bool,
+    ) -> f32 {
+        use egui::{Event, Modifiers, PointerButton};
+        *harness.state_mut() = start;
+        harness.input_mut().modifiers = Modifiers {
+            shift,
+            ..Default::default()
+        };
+        let y = rail.center().y;
+        let x0 = rail.left() + rail.width() * 0.35;
+        let press = |pressed, x: f32| Event::PointerButton {
+            pos: egui::pos2(x, y),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers {
+                shift,
+                ..Default::default()
+            },
+        };
+        harness.event(press(true, x0));
+        let steps = 8;
+        for i in 1..=steps {
+            harness.event(Event::PointerMoved(egui::pos2(
+                x0 + dx * (i as f32 / steps as f32),
+                y,
+            )));
+        }
+        harness.event(press(false, x0 + dx));
+        harness.step();
+        harness.input_mut().modifiers = Modifiers::default();
+        *harness.state()
+    }
+
+    /// A headless harness rendering a single [`slider`] over `range` with a fixed
+    /// 200px rail, so drag geometry is predictable. `fine` follows the Shift
+    /// modifier just like the real develop pane.
+    fn slider_harness(range: std::ops::RangeInclusive<f32>) -> egui_kittest::Harness<'static, f32> {
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, value: &mut f32| {
+                ui.spacing_mut().slider_width = 200.0;
+                let fine = ui.input(|i| i.modifiers.shift);
+                slider(ui, "Test", value, range.clone(), 0.0, fine);
+            },
+            0.0f32,
+        );
+        harness.set_size(egui::vec2(360.0, 60.0));
+        harness.run();
+        harness
+    }
+
+    /// The draggable rail's screen rect. A Slider exposes two nodes labelled
+    /// "Test" (the rail and the value spinbox); the rail has role `Slider`.
+    fn slider_rail(harness: &egui_kittest::Harness<f32>) -> egui::Rect {
+        use egui_kittest::kittest::Queryable;
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Slider, "Test")
+            .rect()
+    }
+
+    #[test]
+    fn shift_drag_moves_the_slider_less_than_a_coarse_drag() {
+        let mut harness = slider_harness(0.0..=100.0);
+        let rail = slider_rail(&harness);
+
+        // A press with no movement lands at the same spot regardless of Shift; use
+        // it as the baseline so we measure only the drag, not the initial jump.
+        let press_only = drag_slider(&mut harness, rail, 50.0, 0.0, false);
+        let coarse = drag_slider(&mut harness, rail, 50.0, 60.0, false);
+        let fine = drag_slider(&mut harness, rail, 50.0, 60.0, true);
+
+        let coarse_move = coarse - press_only;
+        let fine_move = fine - press_only;
+        assert!(coarse_move > 1.0, "coarse drag should move: {coarse_move}");
+        assert!(fine_move > 0.0, "fine drag should still move: {fine_move}");
+        assert!(
+            fine_move < coarse_move * 0.5,
+            "Shift should slow the drag: fine={fine_move} coarse={coarse_move}"
+        );
+    }
+
+    #[test]
+    fn fine_drag_paints_the_scaled_value_live_not_only_on_release() {
+        use egui::{Event, Modifiers, PointerButton};
+        use egui_kittest::kittest::Queryable;
+        let mut harness = slider_harness(0.0..=100.0);
+        let rail = slider_rail(&harness);
+        let y = rail.center().y;
+        let x0 = rail.left() + rail.width() * 0.35;
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+
+        // Settle the pointer on the rail first so the press frame sees no delta,
+        // then start from a known value and drag right by 60px *without releasing*.
+        harness.event(Event::PointerMoved(egui::pos2(x0, y)));
+        harness.step();
+        *harness.state_mut() = 50.0;
+        harness.input_mut().modifiers = shift;
+        harness.event(Event::PointerButton {
+            pos: egui::pos2(x0, y),
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: shift,
+        });
+        for i in 1..=8 {
+            harness.event(Event::PointerMoved(egui::pos2(
+                x0 + 60.0 * (i as f32 / 8.0),
+                y,
+            )));
+        }
+        harness.step(); // mid-drag: button still held, no release
+
+        // What egui paints (the accessibility value drives both handle and number)
+        // must equal the stored, scaled value — the old code diverged here and only
+        // reconciled on release (the visible "snap-back").
+        // The numeric readout (a SpinButton, role distinct from the rail) renders
+        // from the same `get_value()` as the handle, so its text is what the user
+        // sees painted.
+        let shown: f32 = harness
+            .get_by_role_and_label(egui::accesskit::Role::SpinButton, "Test")
+            .value()
+            .expect("slider exposes a value")
+            .trim_start_matches('+')
+            .parse()
+            .expect("numeric slider value");
+        let stored = *harness.state();
+        assert!(
+            (shown - stored).abs() <= 1.0,
+            "painted value {shown} should track stored {stored} mid-drag"
+        );
+        // ...and it's the *scaled* value (~+6 for a 0.2x 60px drag), nowhere near
+        // the +30 the cursor travelled in absolute terms.
+        assert!(
+            stored < 60.0,
+            "fine drag should stay slow mid-drag, got {stored}"
+        );
+    }
+
+    #[test]
+    fn positive_values_show_a_plus_sign_on_bipolar_sliders_only() {
+        use egui_kittest::kittest::Queryable;
+        let readout = |h: &egui_kittest::Harness<f32>| {
+            h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Test")
+                .value()
+                .expect("slider exposes a value")
+        };
+
+        // Bipolar slider (±100): '+' on positives, '-' on negatives, neither at 0.
+        let mut bipolar = slider_harness(-100.0..=100.0);
+        *bipolar.state_mut() = 40.0;
+        bipolar.run();
+        assert!(
+            readout(&bipolar).starts_with('+'),
+            "bipolar positive should show '+': {}",
+            readout(&bipolar)
+        );
+        *bipolar.state_mut() = -40.0;
+        bipolar.run();
+        assert!(
+            readout(&bipolar).starts_with('-'),
+            "negative should show '-'"
+        );
+        *bipolar.state_mut() = 0.0;
+        bipolar.run();
+        let zero = readout(&bipolar);
+        assert!(
+            !zero.starts_with('+') && !zero.starts_with('-'),
+            "zero should be unsigned: {zero}"
+        );
+
+        // Unipolar slider (e.g. Temp in Kelvin): no '+' even when positive.
+        let mut unipolar = slider_harness(2000.0..=12000.0);
+        *unipolar.state_mut() = 5500.0;
+        unipolar.run();
+        assert!(
+            !readout(&unipolar).starts_with('+'),
+            "unipolar should not show '+': {}",
+            readout(&unipolar)
+        );
+    }
 
     fn fake_asset() -> NewAsset {
         let md = ImageMetadata {
