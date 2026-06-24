@@ -120,6 +120,7 @@ enum DevelopAction {
     /// Reset all develop settings to defaults.
     Reset { id: i64 },
     /// Set one or more adjustments (only provided values change).
+    #[command(allow_negative_numbers = true)]
     Set {
         id: i64,
         #[arg(long)]
