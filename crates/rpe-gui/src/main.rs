@@ -41,6 +41,10 @@ fn main() -> eframe::Result<()> {
     eprintln!("opened catalog: {}", catalog_path.display());
 
     let options = eframe::NativeOptions {
+        // glow (OpenGL) instead of the default wgpu backend: wgpu overflows the
+        // X11 connection on WSLg when maximizing (winit panics in
+        // `inner_size` with MaximumRequestLengthExceeded). See Cargo.toml.
+        renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
             .with_title("RawPhotoEditor"),
