@@ -13,6 +13,7 @@ mod develop_preview;
 mod textures;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui;
 use egui::load::SizedTexture;
@@ -257,6 +258,10 @@ impl eframe::App for RpeApp {
         match self.session.module() {
             Module::Library => self.library_view(ui, &ctx),
             Module::Develop => self.develop_view(ui, &ctx),
+        }
+
+        if SOFTWARE_CURSOR.load(Ordering::Relaxed) {
+            draw_software_cursor(&ctx);
         }
     }
 }
@@ -667,27 +672,80 @@ impl RpeApp {
 
 // ---- WSL backend workaround --------------------------------------------
 
-/// WSLg's Wayland backend crashes winit on window resize (egui#4938,
-/// winit#4306/#1231); its XWayland (X11) path is stable. winit 0.30 prefers
-/// Wayland whenever `WAYLAND_DISPLAY` is set, so under WSL we drop it and let
-/// winit fall back to the X11 `DISPLAY`. Set `RPE_KEEP_WAYLAND=1` to opt out.
-/// No-op off Linux and on non-WSL Linux, where Wayland is fine.
+/// Set when we're on the WSLg X11/XWayland path, where the OS cursor is invisible
+/// (WSLg's XWayland doesn't render the app pointer) — we draw our own instead.
+static SOFTWARE_CURSOR: AtomicBool = AtomicBool::new(false);
+
+/// Smooth over WSLg display-stack quirks before launching. No-op off Linux and
+/// on non-WSL Linux, where the defaults are fine.
 #[cfg(target_os = "linux")]
 fn prefer_x11_under_wsl() {
-    let is_wsl = std::env::var_os("WSL_DISTRO_NAME").is_some();
+    if std::env::var_os("WSL_DISTRO_NAME").is_none() {
+        return;
+    }
+
+    // WSLg's Wayland backend crashes winit on window resize (egui#4938,
+    // winit#4306/#1231); its XWayland (X11) path is stable. winit 0.30 prefers
+    // Wayland whenever `WAYLAND_DISPLAY` is set, so drop it and let winit fall
+    // back to the X11 `DISPLAY`. Set `RPE_KEEP_WAYLAND=1` to opt out.
     let opted_out = std::env::var_os("RPE_KEEP_WAYLAND").is_some();
     let has_x11 = std::env::var_os("DISPLAY").is_some();
-    if is_wsl && !opted_out && has_x11 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+    if !opted_out && has_x11 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
         std::env::remove_var("WAYLAND_DISPLAY");
         eprintln!(
             "WSL detected: using the X11/XWayland backend (resize-stable). \
              Set RPE_KEEP_WAYLAND=1 to keep Wayland."
         );
+        // On that path WSLg never renders the app's pointer, so draw our own.
+        // (No XCURSOR_* env trick helps — the theme is found and sized, the
+        // compositor just doesn't composite the X11 cursor.)
+        SOFTWARE_CURSOR.store(true, Ordering::Relaxed);
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 fn prefer_x11_under_wsl() {}
+
+/// Paint an arrow at the pointer position on a top-most layer. Used only on the
+/// WSLg X11 path (see [`SOFTWARE_CURSOR`]), where the real cursor is invisible.
+fn draw_software_cursor(ctx: &egui::Context) {
+    let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    // Arrow silhouette, tip at the pointer, pointing up-left (scale ~1.4 -> 22px).
+    const S: f32 = 1.4;
+    let v = |x: f32, y: f32| p + egui::vec2(x, y) * S;
+    let tip = v(0.0, 0.0);
+    let lbot = v(0.0, 15.0); // bottom of the left (vertical) edge
+    let n_in = v(3.6, 11.4); // inner notch
+    let t_l = v(6.4, 17.6); // tail, lower-left
+    let t_r = v(8.8, 16.6); // tail, lower-right
+    let n_out = v(5.6, 10.4); // outer notch
+    let shoulder = v(10.4, 10.4); // right shoulder
+
+    let white = egui::Color32::WHITE;
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("software_cursor"),
+    ));
+    // Fill the silhouette as two convex pieces (egui only fills convex paths
+    // cleanly): the arrowhead triangle and the tail quad.
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip, lbot, shoulder],
+        white,
+        egui::Stroke::NONE,
+    ));
+    painter.add(egui::Shape::convex_polygon(
+        vec![n_in, t_l, t_r, n_out],
+        white,
+        egui::Stroke::NONE,
+    ));
+    // Trace the outline once on top for a crisp black edge (no internal seams).
+    painter.add(egui::Shape::closed_line(
+        vec![tip, lbot, n_in, t_l, t_r, n_out, shoulder],
+        egui::Stroke::new(1.3, egui::Color32::BLACK),
+    ));
+}
 
 // ---- native folder picker (per platform) -------------------------------
 
