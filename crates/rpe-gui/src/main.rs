@@ -24,6 +24,8 @@ use develop_preview::LivePreview;
 use textures::ImageStore;
 
 fn main() -> eframe::Result<()> {
+    prefer_x11_under_wsl();
+
     let catalog_path = std::env::args()
         .nth(1)
         .map(PathBuf::from)
@@ -548,6 +550,30 @@ impl RpeApp {
         });
     }
 }
+
+// ---- WSL backend workaround --------------------------------------------
+
+/// WSLg's Wayland backend crashes winit on window resize (egui#4938,
+/// winit#4306/#1231); its XWayland (X11) path is stable. winit 0.30 prefers
+/// Wayland whenever `WAYLAND_DISPLAY` is set, so under WSL we drop it and let
+/// winit fall back to the X11 `DISPLAY`. Set `RPE_KEEP_WAYLAND=1` to opt out.
+/// No-op off Linux and on non-WSL Linux, where Wayland is fine.
+#[cfg(target_os = "linux")]
+fn prefer_x11_under_wsl() {
+    let is_wsl = std::env::var_os("WSL_DISTRO_NAME").is_some();
+    let opted_out = std::env::var_os("RPE_KEEP_WAYLAND").is_some();
+    let has_x11 = std::env::var_os("DISPLAY").is_some();
+    if is_wsl && !opted_out && has_x11 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        std::env::remove_var("WAYLAND_DISPLAY");
+        eprintln!(
+            "WSL detected: using the X11/XWayland backend (resize-stable). \
+             Set RPE_KEEP_WAYLAND=1 to keep Wayland."
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn prefer_x11_under_wsl() {}
 
 // ---- native folder picker (per platform) -------------------------------
 
