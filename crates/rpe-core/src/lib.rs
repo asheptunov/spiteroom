@@ -23,4 +23,5 @@ pub use preview::{embedded_preview, PreviewImage};
 pub use raw::{decode, is_supported, probe, DecodedRaw};
 pub use render::{
     CpuRenderer, Histogram, RenderOutput, RenderParams, RenderStage, RenderedImage, Renderer,
+    RgbHistogram,
 };

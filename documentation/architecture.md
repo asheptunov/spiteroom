@@ -43,8 +43,9 @@ later) without touching the core.
 - **`rpe-gui`** — the native [egui](https://github.com/emilk/egui) app: a
   Library grid (thumbnails + culling) and a Develop pane with a **live preview**
   (the active RAW is rendered through the engine on a background thread as
-  sliders move) plus adjustment sliders. It holds no image/domain logic — it
-  renders engine state and forwards user actions.
+  sliders move), a **live histogram** (luma or overlaid R/G/B, computed over the
+  rendered output so it tracks every edit), and adjustment sliders. It holds no
+  image/domain logic — it renders engine state and forwards user actions.
 
 ## How a photo flows through the system
 

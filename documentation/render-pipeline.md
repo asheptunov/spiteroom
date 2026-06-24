@@ -92,7 +92,11 @@ The renderer is parallelized across scanlines with `rayon`.
   thread (`develop_preview.rs`): edits to the working `DevelopSettings` are
   rendered at `for_max_dim` resolution off the UI thread, the decoded RAW is
   cached per asset, rapid slider drags are coalesced (only the newest settings
-  render), and the camera JPEG is shown until the first render lands.
+  render), and the camera JPEG is shown until the first render lands. The worker
+  also computes a per-channel + luma histogram (`RenderedImage::histogram`) over
+  that output, which the pane draws above the sliders — note this is the
+  **display-referred** histogram (reflects every edit), distinct from the
+  raw-mosaic `Histogram` that `rpe render` prints.
 - `render.rs` / `color.rs` unit tests cover the math on synthetic mosaics
   (neutral-gray invariant, exposure response, WB channel shift, demosaic-path
   agreement, downsample dims, color-matrix inversion, gamma curve).
