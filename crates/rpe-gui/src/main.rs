@@ -68,8 +68,24 @@ struct RpeApp {
     /// Develop adjustments for the active asset (the edit buffer).
     working: DevelopSettings,
     working_id: Option<AssetId>,
+    /// Undo/redo of `working` for the active asset.
+    history: EditHistory,
     import_path: String,
     status: String,
+}
+
+/// In-memory undo/redo of develop adjustments for the active asset. A continuous
+/// slider drag coalesces into a single step: a snapshot is only taken when the
+/// edit *settles* (no pointer button held), so one drag isn't 100 undo steps.
+/// Reset whenever the active asset changes.
+#[derive(Default)]
+struct EditHistory {
+    /// The asset this history tracks (guards against applying it cross-asset).
+    asset: Option<AssetId>,
+    /// The last settled state — what the next edit is diffed against.
+    settled: DevelopSettings,
+    undo: Vec<DevelopSettings>,
+    redo: Vec<DevelopSettings>,
 }
 
 impl RpeApp {
@@ -81,6 +97,7 @@ impl RpeApp {
             assets: Vec::new(),
             working: DevelopSettings::default(),
             working_id: None,
+            history: EditHistory::default(),
             import_path: String::new(),
             status: String::new(),
         };
@@ -111,6 +128,52 @@ impl RpeApp {
                 .map(|a| a.develop.clone())
                 .unwrap_or_default();
             self.working_id = active;
+            // Undo history doesn't cross assets — rebase it on the new buffer.
+            self.history = EditHistory {
+                asset: active,
+                settled: self.working.clone(),
+                undo: Vec::new(),
+                redo: Vec::new(),
+            };
+        }
+    }
+
+    /// Record a settled edit (drag released): push the previous settled state
+    /// onto the undo stack if `working` actually changed, and drop the redo
+    /// stack. Mid-drag changes (between settles) coalesce into this one step.
+    fn commit_edit(&mut self) {
+        if self.history.asset != self.working_id {
+            return;
+        }
+        if self.working != self.history.settled {
+            self.history.undo.push(self.history.settled.clone());
+            self.history.redo.clear();
+            self.history.settled = self.working.clone();
+        }
+    }
+
+    /// Commit a settled edit once the user stops dragging (no pointer held).
+    fn record_history(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.pointer.any_down()) {
+            self.commit_edit();
+        }
+    }
+
+    fn undo(&mut self) {
+        if let Some(prev) = self.history.undo.pop() {
+            self.history.redo.push(self.working.clone());
+            self.working = prev.clone();
+            self.history.settled = prev;
+            self.save_working();
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(next) = self.history.redo.pop() {
+            self.history.undo.push(self.working.clone());
+            self.working = next.clone();
+            self.history.settled = next;
+            self.save_working();
         }
     }
 
@@ -358,6 +421,9 @@ impl RpeApp {
                     });
             }
         });
+
+        // Snapshot the edit for undo once a slider drag settles.
+        self.record_history(ctx);
     }
 
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
@@ -528,6 +594,21 @@ impl RpeApp {
         let Some(id) = self.session.active_id() else {
             return;
         };
+
+        // Undo/redo: Cmd/Ctrl+Z, and Cmd/Ctrl+Shift+Z (or Cmd/Ctrl+Y) to redo.
+        let (do_undo, do_redo) = ctx.input(|i| {
+            let cmd = i.modifiers.command;
+            let z = i.key_pressed(egui::Key::Z);
+            let undo = cmd && z && !i.modifiers.shift;
+            let redo = (cmd && z && i.modifiers.shift) || (cmd && i.key_pressed(egui::Key::Y));
+            (undo, redo)
+        });
+        if do_undo {
+            self.undo();
+        } else if do_redo {
+            self.redo();
+        }
+
         ctx.input(|i| {
             use egui::Key;
             for (key, stars) in [
@@ -745,5 +826,70 @@ mod smoke {
 
         // In-memory snapshot stays in sync with the catalog.
         assert!(app.asset(id).unwrap().is_edited());
+    }
+
+    fn app_in_develop() -> (RpeApp, rpe_catalog::AssetId) {
+        let cat = Catalog::open_in_memory().unwrap();
+        let id = cat.insert_asset(&fake_asset()).unwrap();
+        let mut app = RpeApp::new(cat);
+        app.session.set_active(id);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        (app, id)
+    }
+
+    #[test]
+    fn undo_redo_roundtrips_adjustments() {
+        let (mut app, id) = app_in_develop();
+
+        // Two settled edits (each a finished "drag").
+        app.working.exposure = 1.0;
+        app.commit_edit();
+        app.working.contrast = 50.0;
+        app.commit_edit();
+
+        // Undo peels them back in order.
+        app.undo();
+        assert_eq!(app.working.contrast, 0.0);
+        assert_eq!(app.working.exposure, 1.0);
+        app.undo();
+        assert_eq!(app.working.exposure, 0.0);
+
+        // Redo re-applies, and the result persists to the catalog.
+        app.redo();
+        app.redo();
+        assert_eq!(app.working.contrast, 50.0);
+        assert_eq!(
+            app.session
+                .catalog
+                .get(id)
+                .unwrap()
+                .unwrap()
+                .develop
+                .contrast,
+            50.0
+        );
+
+        // A fresh edit after an undo discards the redo stack.
+        app.undo();
+        app.working.whites = 20.0;
+        app.commit_edit();
+        assert!(app.history.redo.is_empty());
+    }
+
+    #[test]
+    fn drag_coalesces_into_one_undo_step() {
+        let (mut app, _id) = app_in_develop();
+
+        // Several mid-drag changes with no settle between them...
+        app.working.exposure = 0.2;
+        app.working.exposure = 0.5;
+        app.working.exposure = 0.9;
+        // ...then the drag is released.
+        app.commit_edit();
+
+        assert_eq!(app.history.undo.len(), 1, "one drag = one undo step");
+        app.undo();
+        assert_eq!(app.working.exposure, 0.0);
     }
 }
