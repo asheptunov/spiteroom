@@ -25,3 +25,8 @@ egui = "0.34"
 # running xdg-desktop-portal (runtime); under WSLg we shell out to zenity instead.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = "0.17"
+
+[dev-dependencies]
+# Headless egui UI testing: drives real pointer/keyboard input through the actual
+# widgets so interaction regressions (e.g. Shift fine-adjust) are caught in CI.
+egui_kittest = "0.34"
