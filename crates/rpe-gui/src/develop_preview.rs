@@ -16,12 +16,16 @@ use egui::{Context, TextureHandle};
 use rpe_catalog::AssetId;
 use rpe_core::{
     decode, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage, Renderer,
+    RgbHistogram,
 };
 
 use crate::textures::rgba_to_texture;
 
 /// Longest-side cap for the interactive preview render (downsampled for speed).
 const PREVIEW_MAX_DIM: usize = 1600;
+
+/// Bin count for the develop histogram (one per 8-bit output level).
+const HISTOGRAM_BINS: usize = 256;
 
 /// A render request handed to the worker.
 struct Request {
@@ -31,10 +35,11 @@ struct Request {
     settings: DevelopSettings,
 }
 
-/// A finished render coming back from the worker.
+/// A finished render coming back from the worker. The histogram is computed on
+/// the worker thread (off the UI) so it's free for the view to draw each frame.
 struct Response {
     generation: u64,
-    result: Result<RenderedImage, String>,
+    result: Result<(RenderedImage, RgbHistogram), String>,
 }
 
 /// The background render worker's UI-side handles.
@@ -50,6 +55,8 @@ struct Worker {
 pub struct LivePreview {
     worker: Option<Worker>,
     texture: Option<TextureHandle>,
+    /// Histogram of the currently-shown render (matches `texture`/`shown`).
+    histogram: Option<RgbHistogram>,
     /// The asset the current `texture` reflects.
     shown: Option<AssetId>,
     /// (asset, settings) of the latest request we sent.
@@ -100,6 +107,14 @@ impl LivePreview {
         }
     }
 
+    /// The histogram of the currently-shown render for `id`, if any.
+    pub fn histogram(&self, id: AssetId) -> Option<&RgbHistogram> {
+        match self.shown {
+            Some(sid) if sid == id => self.histogram.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Whether a render is currently in flight.
     pub fn is_rendering(&self) -> bool {
         self.in_flight
@@ -121,7 +136,7 @@ impl LivePreview {
             }
             self.in_flight = false;
             match resp.result {
-                Ok(img) => {
+                Ok((img, hist)) => {
                     // One reused texture slot (single active asset); the old
                     // handle drops when replaced, so it's intentionally not
                     // keyed per asset like the thumbnail store is.
@@ -131,6 +146,7 @@ impl LivePreview {
                         [img.width, img.height],
                         &img.rgba,
                     ));
+                    self.histogram = Some(hist);
                     self.shown = self.requested.as_ref().map(|(id, _)| *id);
                     // `error` was already cleared when this request was sent.
                 }
@@ -181,7 +197,7 @@ fn render_one(
     renderer: &CpuRenderer,
     cache: &mut Option<(AssetId, DecodedRaw)>,
     req: &Request,
-) -> Result<RenderedImage, String> {
+) -> Result<(RenderedImage, RgbHistogram), String> {
     if cache.as_ref().map(|(id, _)| *id) != Some(req.id) {
         let decoded = decode(&req.path).map_err(|e| e.to_string())?;
         *cache = Some((req.id, decoded));
@@ -190,6 +206,9 @@ fn render_one(
     let params = RenderParams::for_max_dim(decoded, PREVIEW_MAX_DIM);
     renderer
         .render(decoded, &req.settings, &params)
-        .map(|out| out.image)
+        .map(|out| {
+            let hist = out.image.histogram(HISTOGRAM_BINS);
+            (out.image, hist)
+        })
         .map_err(|e| e.to_string())
 }

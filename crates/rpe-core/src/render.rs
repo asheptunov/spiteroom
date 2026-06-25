@@ -123,6 +123,62 @@ pub struct RenderedImage {
     pub rgba: Vec<u8>,
 }
 
+impl RenderedImage {
+    /// Per-channel + luma histogram over the **displayed** pixels, `bins` buckets
+    /// spanning the 0..=255 output range. Because it reads the final RGBA the user
+    /// sees, it reflects every develop edit — unlike [`Histogram`], which is over
+    /// the raw mosaic. Alpha is ignored.
+    pub fn histogram(&self, bins: usize) -> RgbHistogram {
+        let bins = bins.max(1);
+        let mut h = RgbHistogram {
+            r: vec![0; bins],
+            g: vec![0; bins],
+            b: vec![0; bins],
+            luma: vec![0; bins],
+        };
+        let idx = |v: u8| (v as usize * bins / 256).min(bins - 1);
+        for px in self.rgba.chunks_exact(4) {
+            h.r[idx(px[0])] += 1;
+            h.g[idx(px[1])] += 1;
+            h.b[idx(px[2])] += 1;
+            // Rec.709 luma on display values (matches how editors draw the luma
+            // curve — over gamma-encoded output, not linear light).
+            let y = 0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32;
+            h.luma[idx(y.round().clamp(0.0, 255.0) as u8)] += 1;
+        }
+        h
+    }
+}
+
+/// A per-channel + luma histogram over a **developed (display-referred)** image,
+/// i.e. computed from the final RGBA — so it shows the effect of every edit.
+/// Produced by [`RenderedImage::histogram`]. Each `Vec` has the same bin count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RgbHistogram {
+    pub r: Vec<u32>,
+    pub g: Vec<u32>,
+    pub b: Vec<u32>,
+    pub luma: Vec<u32>,
+}
+
+impl RgbHistogram {
+    /// Largest count across the R/G/B channels — the scale for channel curves.
+    pub fn rgb_peak(&self) -> u32 {
+        self.r
+            .iter()
+            .chain(&self.g)
+            .chain(&self.b)
+            .copied()
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Largest luma-channel count.
+    pub fn luma_peak(&self) -> u32 {
+        self.luma.iter().copied().max().unwrap_or(0)
+    }
+}
+
 /// Output of a render: the developed image (carrying its own dimensions), the
 /// stage plan, and the source-data histogram.
 #[derive(Debug, Clone)]
@@ -497,6 +553,35 @@ mod tests {
         assert_eq!(h.bins[4], 1); // 50 -> bin 4
                                   // 99, 100, 200 all clamp into the top bin (7).
         assert_eq!(h.bins[7], 3);
+    }
+
+    #[test]
+    fn rendered_histogram_bins_channels_and_luma() {
+        // Two pixels: pure black and pure white.
+        let img = RenderedImage {
+            width: 2,
+            height: 1,
+            rgba: vec![0, 0, 0, 255, 255, 255, 255, 255],
+        };
+        let h = img.histogram(256);
+        assert_eq!(h.r.iter().sum::<u32>(), 2);
+        assert_eq!(h.r[0], 1, "black -> bin 0");
+        assert_eq!(h.r[255], 1, "white -> top bin");
+        assert_eq!(h.luma[0], 1);
+        assert_eq!(h.luma[255], 1);
+
+        // Pure red: R in the top bin, G/B at the bottom, luma ~ 0.2126*255 = 54.
+        let red = RenderedImage {
+            width: 1,
+            height: 1,
+            rgba: vec![255, 0, 0, 255],
+        };
+        let h = red.histogram(256);
+        assert_eq!(h.r[255], 1);
+        assert_eq!(h.g[0], 1);
+        assert_eq!(h.b[0], 1);
+        assert_eq!(h.luma[54], 1);
+        assert_eq!(h.rgb_peak(), 1);
     }
 
     #[test]

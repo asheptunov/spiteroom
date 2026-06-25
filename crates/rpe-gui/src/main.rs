@@ -18,7 +18,7 @@ use eframe::egui;
 use egui::load::SizedTexture;
 
 use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, Flag, Module, Session};
-use rpe_core::{DevelopSettings, WhiteBalance};
+use rpe_core::{DevelopSettings, RgbHistogram, WhiteBalance};
 
 use develop_preview::LivePreview;
 use textures::ImageStore;
@@ -72,6 +72,18 @@ struct RpeApp {
     history: EditHistory,
     import_path: String,
     status: String,
+    /// Which channels the develop histogram draws.
+    hist_view: HistogramView,
+}
+
+/// Develop histogram display mode.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum HistogramView {
+    /// Perceptual luminance only.
+    Luma,
+    /// Overlaid R/G/B channels.
+    #[default]
+    Rgb,
 }
 
 /// In-memory undo/redo of develop adjustments for the active asset. A continuous
@@ -100,6 +112,7 @@ impl RpeApp {
             history: EditHistory::default(),
             import_path: String::new(),
             status: String::new(),
+            hist_view: HistogramView::default(),
         };
         app.reload_assets();
         app.status = format!("{} asset(s)", app.assets.len());
@@ -518,6 +531,22 @@ impl RpeApp {
         ui.label(egui::RichText::new("Develop").strong());
         ui.small("Edits live-render the preview and persist to the catalog.");
 
+        // --- Histogram (of the live render, so it reflects every edit) ---
+        ui.horizontal(|ui| {
+            ui.label("Histogram");
+            ui.selectable_value(&mut self.hist_view, HistogramView::Luma, "Luma");
+            ui.selectable_value(&mut self.hist_view, HistogramView::Rgb, "RGB");
+        });
+        if let Some(hist) = self.preview.histogram(id) {
+            draw_histogram(ui, hist, self.hist_view);
+        } else {
+            // No render yet — keep the layout stable with an empty frame.
+            let (rect, _) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 96.0), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(rect, 4.0, egui::Color32::from_gray(20));
+        }
+
         // --- White balance ---
         let mut changed = false;
         let (mut is_custom, mut temp, mut tint) = match self.working.white_balance {
@@ -698,6 +727,62 @@ fn slider(
 ) -> bool {
     ui.add(egui::Slider::new(value, range).text(label))
         .changed()
+}
+
+/// Paint a develop histogram (luma or overlaid R/G/B) into the next ~96px-tall
+/// strip of `ui`. Bars are normalized to the peak of the drawn channel(s).
+fn draw_histogram(ui: &mut egui::Ui, hist: &RgbHistogram, view: HistogramView) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 96.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, egui::Color32::from_gray(20));
+
+    // Draw one channel's bars, normalizing counts against `peak`. Translucent
+    // fills mean overlapping channels brighten toward white (additive-ish).
+    let bars = |bins: &[u32], peak: u32, color: egui::Color32| {
+        if peak == 0 || bins.is_empty() {
+            return;
+        }
+        let bw = rect.width() / bins.len() as f32;
+        for (i, &c) in bins.iter().enumerate() {
+            if c == 0 {
+                continue;
+            }
+            let frac = (c as f32 / peak as f32).clamp(0.0, 1.0);
+            let h = frac * rect.height();
+            let x = rect.left() + i as f32 * bw;
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(x, rect.bottom() - h),
+                    egui::pos2(x + bw + 0.75, rect.bottom()),
+                ),
+                0.0,
+                color,
+            );
+        }
+    };
+
+    match view {
+        HistogramView::Luma => bars(&hist.luma, hist.luma_peak(), egui::Color32::from_gray(205)),
+        HistogramView::Rgb => {
+            let peak = hist.rgb_peak();
+            bars(
+                &hist.r,
+                peak,
+                egui::Color32::from_rgba_unmultiplied(255, 70, 70, 150),
+            );
+            bars(
+                &hist.g,
+                peak,
+                egui::Color32::from_rgba_unmultiplied(70, 230, 70, 150),
+            );
+            bars(
+                &hist.b,
+                peak,
+                egui::Color32::from_rgba_unmultiplied(80, 130, 255, 150),
+            );
+        }
+    }
 }
 
 /// Fit `tex` inside `bounds` preserving aspect ratio.
