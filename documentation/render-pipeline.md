@@ -17,20 +17,23 @@ the user's adjustments. We do it in this order:
         │
         ▼
  ① Levels normalize   subtract black level, divide by white level  → [0,1]
- ② White balance      multiply R,G,B by camera (or custom) coeffs
+ ② White balance      multiply R,G,B by camera (or custom temp/tint) coeffs
  ③ Demosaic           interpolate full R,G,B at every pixel
  ④ Color transform    camera-native RGB → linear sRGB (color matrix)
- ⑤ Tone               exposure (gain in linear light)   [contrast/tone: WIP]
- ⑥ Output             clip highlights, sRGB gamma, quantize → RGBA8
+ ⑤ Tone               exposure (linear) + tone curve: contrast / highlights /
+                      shadows / whites / blacks (display-referred, via LUT)
+ ⑥ Color              vibrance / saturation (chroma scaled around luma)
+ ⑦ Output             clip highlights, sRGB gamma, quantize → RGBA8
         │
         ▼
  RenderedImage { width, height, rgba }
 ```
 
-Stages ①–④ and ⑥ are real today; ⑤ currently applies exposure only, with
-contrast/highlights/shadows/etc. and color (vibrance/saturation) and geometry
-(crop/rotate) tracked as follow-ups. `build_plan()` reports each stage's status
-at runtime (`rpe render` prints it) so the pipeline stays introspectable.
+All stages but crop/rotate geometry are real today. Tone ⑤ and color ⑥ operate
+on the gamma-encoded value and are skipped entirely at default settings, so an
+unedited photo renders byte-for-byte identically. `build_plan()` reports each
+stage's status at runtime (`rpe render` prints it) so the pipeline stays
+introspectable.
 
 ## Key data structures
 
@@ -74,8 +77,26 @@ White-balance multipliers and the exposure gain are applied (also in linear)
 *before* this matrix. Highlights that land out of gamut / over 1.0 are pulled
 back hue-preservingly (`clip_highlights`) so blown areas go neutral white rather
 than shifting color. Finally the sRGB transfer function (`srgb_gamma`, the
-standard piecewise 2.4 curve) encodes linear light to display values, quantized
-to 8-bit.
+standard piecewise 2.4 curve) encodes linear light to display values.
+
+**White balance.** *As-shot* uses the camera's recorded multipliers. *Custom*
+takes a temperature (Kelvin) + tint: `color::cct_to_xyz` finds the Planckian
+white point (Kim et al.'s CCT→chromaticity approximation), and the neutralizing
+camera multipliers are the reciprocal of that white's camera response
+(`color_matrix · XYZ_white`), normalized to green. Higher Kelvin → warmer image
+(matching the Lightroom convention).
+
+### Tone & color
+Done in **display-referred** space (after gamma), where the sliders behave
+predictably. The five tonal sliders compose one curve (`ToneCurve`): blacks/
+whites remap the endpoints (levels), highlights/shadows lift or recover each end
+via localized smoothstep weights, and contrast blends toward an S-curve (or its
+analytic inverse for negative contrast). The curve is **baked once into a 1024-
+entry LUT** per render, so the hot loop is a single table lookup per channel —
+4× finer than 8-bit output, so no banding. Vibrance/saturation (`ColorAdjust`)
+then scale chroma around luma, with vibrance weighted by `1 − current_sat` to
+spare already-saturated pixels. Both stages short-circuit when their sliders are
+at zero. Output is quantized to 8-bit RGBA.
 
 ### Resolution (why previews are fast)
 A 50MP full-res develop takes ~1–2s. An interactive preview doesn't need full
@@ -99,4 +120,5 @@ The renderer is parallelized across scanlines with `rayon`.
   raw-mosaic `Histogram` that `rpe render` prints.
 - `render.rs` / `color.rs` unit tests cover the math on synthetic mosaics
   (neutral-gray invariant, exposure response, WB channel shift, demosaic-path
-  agreement, downsample dims, color-matrix inversion, gamma curve).
+  agreement, downsample dims, color-matrix inversion, gamma curve, the tone
+  sliders' direction, saturation/vibrance, and the CCT→chromaticity model).

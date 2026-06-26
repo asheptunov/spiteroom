@@ -89,6 +89,32 @@ pub fn cam_to_srgb(xyz_to_cam: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
     invert3(&rgb_to_cam).unwrap_or(crate::metadata::IDENTITY_COLOR_MATRIX)
 }
 
+/// The white point of a Planckian black-body at color temperature `temp_k`, as
+/// an XYZ triple normalized to Y = 1. Uses Kim et al.'s cubic-spline CCT→(x,y)
+/// chromaticity approximation (accurate 1667–25000K), with `tint`
+/// (-150..150, +magenta/−green) nudging the green axis.
+#[allow(clippy::excessive_precision)]
+pub fn cct_to_xyz(temp_k: f32, tint: f32) -> [f32; 3] {
+    let t = temp_k.clamp(1667.0, 25000.0);
+    let (t2, t3) = (t * t, t * t * t);
+    let x = if t < 4000.0 {
+        -0.2661239e9 / t3 - 0.2343589e6 / t2 + 0.8776956e3 / t + 0.179910
+    } else {
+        -3.0258469e9 / t3 + 2.1070379e6 / t2 + 0.2226347e3 / t + 0.240390
+    };
+    let (x2, x3) = (x * x, x * x * x);
+    let y = if t < 2222.0 {
+        -1.1063814 * x3 - 1.34811020 * x2 + 2.18555832 * x - 0.20219683
+    } else if t < 4000.0 {
+        -0.9549476 * x3 - 1.37418593 * x2 + 2.09137015 * x - 0.16748867
+    } else {
+        3.0817580 * x3 - 5.87338670 * x2 + 3.75112997 * x - 0.37001483
+    };
+    // Tint shifts green/magenta along y (+tint = magenta = less green = lower y).
+    let y = (y - tint / 150.0 * 0.05).max(1e-4);
+    [x / y, 1.0, (1.0 - x - y) / y]
+}
+
 /// Clip an out-of-gamut / over-range linear sRGB triple back into [0,1] while
 /// preserving hue on highlights. Below 1.0 it's a no-op; above, it blends a
 /// hue-preserving scale-down with the luminance-ish euclidean norm (matching
@@ -181,6 +207,29 @@ mod tests {
         // mid-gray linear 0.18 -> ~0.46 perceptual.
         assert!(approx(srgb_gamma(0.18), 0.461, 2e-2));
         assert!(srgb_gamma(0.3) < srgb_gamma(0.6));
+    }
+
+    #[test]
+    fn cct_chromaticity_cools_with_temperature() {
+        // Lower CCT (warm illuminant) sits at a higher x chromaticity than a
+        // higher CCT (cool). Spans all three temperature branches.
+        let x = |t| {
+            let xyz = cct_to_xyz(t, 0.0);
+            xyz[0] / (xyz[0] + 1.0 + xyz[2]) // back to CIE x from XYZ (Y=1)
+        };
+        let (warm, mid, cool) = (x(2000.0), x(5000.0), x(9000.0));
+        assert!(warm > mid && mid > cool, "{warm} {mid} {cool}");
+        assert!(cct_to_xyz(6500.0, 0.0).iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn cct_tint_shifts_green() {
+        // +tint (magenta) lowers the green chromaticity vs −tint (green).
+        let y = |tint| {
+            let xyz = cct_to_xyz(5500.0, tint);
+            1.0 / (xyz[0] + 1.0 + xyz[2])
+        };
+        assert!(y(120.0) < y(-120.0));
     }
 
     #[test]

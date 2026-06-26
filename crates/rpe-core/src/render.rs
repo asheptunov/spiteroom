@@ -6,8 +6,14 @@
 //!   3. **Demosaic** — interpolate full RGB from the Bayer mosaic (bilinear at
 //!      full res; block-averaged when downsampling for a fast preview).
 //!   4. **Color space** — camera-native RGB → linear sRGB via the color matrix.
-//!   5. **Tone** — exposure (further tone/contrast tracked in #4).
-//!   6. **Output** — sRGB gamma encode to 8-bit RGBA.
+//!   5. **Tone** — exposure (linear), then a parametric tone curve
+//!      (contrast / highlights / shadows / whites / blacks) baked into a LUT.
+//!   6. **Color** — vibrance / saturation (chroma scaled around luma).
+//!   7. **Output** — sRGB gamma encode to 8-bit RGBA.
+//!
+//! Crop/geometry remains a planned stage. Tone and color operate on the
+//! gamma-encoded (display-referred) value and are skipped entirely at default
+//! settings, so an unedited photo renders byte-for-byte as before.
 //!
 //! [`build_plan`] still reports the ordered stages and their status so the
 //! architecture stays introspectable, and a luminance [`Histogram`] is computed
@@ -275,15 +281,17 @@ fn roi(raw: &DecodedRaw) -> (usize, usize, usize, usize) {
 /// White-balance multipliers [r, g, b] to apply in linear camera space.
 fn effective_wb(raw: &DecodedRaw, settings: &DevelopSettings) -> [f32; 3] {
     let c = raw.metadata.wb_coeffs;
-    let base = [c[0], c[1], c[2]];
     match settings.white_balance {
-        WhiteBalance::AsShot => base,
-        // Provisional custom WB: a coarse warm/cool + green/magenta nudge around
-        // the as-shot multipliers. A proper temperature→multiplier model is
-        // tracked by the tone/WB issue (#4); the GUI doesn't drive this yet.
+        WhiteBalance::AsShot => [c[0], c[1], c[2]],
+        // Custom WB: derive the multipliers that neutralize the chosen
+        // temperature/tint illuminant. The white point's camera response is
+        // `color_matrix · XYZ_white` (color_matrix is XYZ→camera); the
+        // green-normalized neutralizing multipliers are `cam_green / cam[c]`.
         WhiteBalance::Custom { temperature, tint } => {
-            let t = (temperature / 5500.0).clamp(0.3, 3.0);
-            [base[0] * t, base[1] * (1.0 - tint / 1000.0), base[2] / t]
+            let white = color::cct_to_xyz(temperature, tint);
+            let cam = color::mat3_apply(&raw.metadata.color_matrix, white);
+            let g = cam[1].max(1e-4);
+            [g / cam[0].max(1e-4), 1.0, g / cam[2].max(1e-4)]
         }
     }
 }
@@ -409,6 +417,102 @@ impl<'a> Frame<'a> {
     }
 }
 
+/// Resolution of the precomputed tone curve (display domain [0,1]). 1024 steps
+/// is 4× finer than 8-bit output, so the lookup adds no visible banding.
+const TONE_LUT_SIZE: usize = 1024;
+
+/// How far a full blacks/whites slider shifts the black/white point (levels).
+const LEVELS_RANGE: f32 = 0.25;
+/// Peak lift a full highlights/shadows slider applies within its region.
+const REGION_STRENGTH: f32 = 0.3;
+
+/// Smooth 0→1 ramp between `a` and `b` (the classic `3t²−2t³` Hermite step).
+#[inline]
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Parametric tone curve assembled from the basic sliders, all normalized to
+/// [-1,1]. Applied to each (gamma-encoded) channel; identity when every slider
+/// is zero, so a default render is byte-for-byte unchanged.
+struct ToneCurve {
+    contrast: f32,
+    highlights: f32,
+    shadows: f32,
+    whites: f32,
+    blacks: f32,
+}
+
+impl ToneCurve {
+    fn from_settings(s: &DevelopSettings) -> Option<ToneCurve> {
+        let any = [s.contrast, s.highlights, s.shadows, s.whites, s.blacks]
+            .iter()
+            .any(|&v| v != 0.0);
+        any.then(|| ToneCurve {
+            contrast: s.contrast / 100.0,
+            highlights: s.highlights / 100.0,
+            shadows: s.shadows / 100.0,
+            whites: s.whites / 100.0,
+            blacks: s.blacks / 100.0,
+        })
+    }
+
+    /// Map one display-referred value through the curve: levels (blacks/whites)
+    /// → region lift (highlights/shadows) → contrast S-curve.
+    fn apply(&self, v: f32) -> f32 {
+        // 1. Levels: blacks lift/crush the floor, whites pull the ceiling.
+        let bp = -self.blacks * LEVELS_RANGE;
+        let wp = 1.0 - self.whites * LEVELS_RANGE;
+        let mut v = ((v - bp) / (wp - bp).max(1e-3)).clamp(0.0, 1.0);
+        // 2. Region-weighted lift; +brightens, −recovers. Weights are localized
+        // to each end so midtones stay put.
+        v += self.highlights * REGION_STRENGTH * smoothstep(0.5, 0.9, v);
+        v += self.shadows * REGION_STRENGTH * (1.0 - smoothstep(0.1, 0.5, v));
+        let v = v.clamp(0.0, 1.0);
+        // 3. Contrast: lerp toward a smoothstep S-curve around 0.5 (+contrast),
+        // or toward its analytic inverse (−contrast).
+        let c = self.contrast;
+        let target = if c >= 0.0 {
+            smoothstep(0.0, 1.0, v)
+        } else {
+            0.5 - ((1.0 - 2.0 * v).clamp(-1.0, 1.0).asin() / 3.0).sin()
+        };
+        (v + (target - v) * c.abs()).clamp(0.0, 1.0)
+    }
+
+    /// Bake the curve into a lookup table over the display domain.
+    fn lut(&self) -> [f32; TONE_LUT_SIZE] {
+        std::array::from_fn(|i| self.apply(i as f32 / (TONE_LUT_SIZE - 1) as f32))
+    }
+}
+
+/// Saturation/vibrance, normalized to [-1,1]. Identity when both are zero.
+struct ColorAdjust {
+    saturation: f32,
+    vibrance: f32,
+}
+
+impl ColorAdjust {
+    fn from_settings(s: &DevelopSettings) -> Option<ColorAdjust> {
+        (s.saturation != 0.0 || s.vibrance != 0.0).then_some(ColorAdjust {
+            saturation: s.saturation / 100.0,
+            vibrance: s.vibrance / 100.0,
+        })
+    }
+
+    /// Scale chroma around luma. Vibrance is weighted by `1 − current_sat` so it
+    /// spares already-saturated pixels; saturation is uniform.
+    fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        let mx = rgb[0].max(rgb[1]).max(rgb[2]);
+        let mn = rgb[0].min(rgb[1]).min(rgb[2]);
+        let cur_sat = if mx > 1e-4 { (mx - mn) / mx } else { 0.0 };
+        let f = (1.0 + self.vibrance * (1.0 - cur_sat)) * (1.0 + self.saturation);
+        std::array::from_fn(|i| (luma + (rgb[i] - luma) * f).clamp(0.0, 1.0))
+    }
+}
+
 /// Run the full pixel pipeline, producing the developed sRGB image.
 fn render_image(
     raw: &DecodedRaw,
@@ -424,6 +528,10 @@ fn render_image(
     let wb = effective_wb(raw, settings);
     let exposure_gain = 2.0f32.powf(settings.exposure);
     let cam2rgb = color::cam_to_srgb(&raw.metadata.color_matrix);
+    // Tone curve baked into a LUT; color adjust applied per pixel. Both are
+    // `None` (skipped) at default settings, keeping a no-op render unchanged.
+    let tone_lut = ToneCurve::from_settings(settings).map(|t| t.lut());
+    let color_adj = ColorAdjust::from_settings(settings);
 
     let mut rgba = vec![0u8; out_w * out_h * 4];
     rgba.par_chunks_mut(out_w * 4)
@@ -444,10 +552,24 @@ fn render_image(
                 ];
                 // Camera-native → linear sRGB, gamut-clip, gamma encode.
                 let srgb = color::clip_highlights(color::mat3_apply(&cam2rgb, lin));
+                // Display-referred tone + color adjustments.
+                let mut disp = [
+                    color::srgb_gamma(srgb[0]),
+                    color::srgb_gamma(srgb[1]),
+                    color::srgb_gamma(srgb[2]),
+                ];
+                if let Some(lut) = &tone_lut {
+                    for c in &mut disp {
+                        *c = lut[(*c * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
+                    }
+                }
+                if let Some(adj) = &color_adj {
+                    disp = adj.apply(disp);
+                }
                 let px = &mut row[ox * 4..ox * 4 + 4];
-                px[0] = (color::srgb_gamma(srgb[0]) * 255.0 + 0.5) as u8;
-                px[1] = (color::srgb_gamma(srgb[1]) * 255.0 + 0.5) as u8;
-                px[2] = (color::srgb_gamma(srgb[2]) * 255.0 + 0.5) as u8;
+                px[0] = (disp[0] * 255.0 + 0.5) as u8;
+                px[1] = (disp[1] * 255.0 + 0.5) as u8;
+                px[2] = (disp[2] * 255.0 + 0.5) as u8;
                 px[3] = 255;
             }
         });
@@ -500,9 +622,9 @@ fn build_plan(settings: &DevelopSettings) -> RenderPlan {
         },
         RenderStep {
             stage: ToneAndContrast,
-            status: Planned,
+            status: Implemented,
             note: format!(
-                "exposure {:+.2}EV applied; contrast {:+.0}/hi {:+.0}/sh {:+.0}/wh {:+.0}/bl {:+.0} pending",
+                "exposure {:+.2}EV; contrast {:+.0}/hi {:+.0}/sh {:+.0}/wh {:+.0}/bl {:+.0}",
                 settings.exposure,
                 settings.contrast,
                 settings.highlights,
@@ -513,7 +635,7 @@ fn build_plan(settings: &DevelopSettings) -> RenderPlan {
         },
         RenderStep {
             stage: ColorAdjustments,
-            status: Planned,
+            status: Implemented,
             note: format!(
                 "vibrance {:+.0}, saturation {:+.0}",
                 settings.vibrance, settings.saturation
@@ -592,8 +714,8 @@ mod tests {
             .iter()
             .filter(|s| s.status == StageStatus::Implemented)
             .count();
-        // decode, levels, WB, demosaic, color, output (tone/color/geometry pending).
-        assert_eq!(implemented, 6);
+        // All stages but crop/geometry produce real output today.
+        assert_eq!(implemented, 8);
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
     }
 
@@ -710,8 +832,8 @@ mod tests {
 
     #[test]
     fn custom_wb_warms_and_cools() {
-        // Provisional custom WB: higher Kelvin should push warmer (more red,
-        // less blue) than a lower one. Exercises the Custom branch.
+        // Custom WB neutralizes the chosen illuminant: a higher Kelvin (bluer
+        // illuminant) is corrected with more red / less blue than a lower one.
         let raw = synth_raw(8, 8, 1000, [1.0; 4], None, |_, _| 300);
         let warm = render(
             &raw,
@@ -783,5 +905,101 @@ mod tests {
             &RenderParams { downsample: 2 },
         );
         assert_eq!(&full.image.rgba[0..3], &half.image.rgba[0..3]);
+    }
+
+    /// Red channel of the first rendered pixel for a flat gray raw at `fill`.
+    fn red_at(fill: u16, settings: &DevelopSettings) -> u8 {
+        let raw = synth_raw(8, 8, 1000, [1.0; 4], None, move |_, _| fill);
+        render(&raw, settings, &RenderParams::full()).image.rgba[0]
+    }
+
+    #[test]
+    fn contrast_steepens_and_flattens_tones() {
+        let base = DevelopSettings::default();
+        let more = DevelopSettings {
+            contrast: 80.0,
+            ..Default::default()
+        };
+        let less = DevelopSettings {
+            contrast: -80.0,
+            ..Default::default()
+        };
+        // A dark tone (below the 0.5 pivot) darkens with +contrast, lifts with −.
+        assert!(red_at(150, &more) < red_at(150, &base));
+        assert!(red_at(150, &less) > red_at(150, &base));
+        // A bright tone (above the pivot) brightens with +contrast.
+        assert!(red_at(850, &more) > red_at(850, &base));
+    }
+
+    #[test]
+    fn whites_and_blacks_remap_endpoints() {
+        let base = DevelopSettings::default();
+        let crush = DevelopSettings {
+            blacks: -100.0,
+            ..Default::default()
+        };
+        let lift = DevelopSettings {
+            whites: 100.0,
+            ..Default::default()
+        };
+        assert!(red_at(150, &crush) < red_at(150, &base), "−blacks crushes");
+        assert!(red_at(850, &lift) > red_at(850, &base), "+whites brightens");
+    }
+
+    #[test]
+    fn highlights_and_shadows_target_their_regions() {
+        let base = DevelopSettings::default();
+        let lift_sh = DevelopSettings {
+            shadows: 100.0,
+            ..Default::default()
+        };
+        let recover_hi = DevelopSettings {
+            highlights: -100.0,
+            ..Default::default()
+        };
+        assert!(
+            red_at(150, &lift_sh) > red_at(150, &base),
+            "+shadows lifts darks"
+        );
+        assert!(
+            red_at(850, &recover_hi) < red_at(850, &base),
+            "−highlights recovers brights"
+        );
+    }
+
+    #[test]
+    fn saturation_grayscales_and_boosts() {
+        // Red-weighted WB makes a chromatic pixel (R>G,B).
+        let raw = synth_raw(8, 8, 1000, [2.0, 1.0, 1.4, 1.0], None, |_, _| 300);
+        let spread = |s: &DevelopSettings| {
+            let px = render(&raw, s, &RenderParams::full()).image.rgba;
+            px[0].abs_diff(px[2])
+        };
+        let base = spread(&DevelopSettings::default());
+        let gray = spread(&DevelopSettings {
+            saturation: -100.0,
+            ..Default::default()
+        });
+        let boosted = spread(&DevelopSettings {
+            saturation: 100.0,
+            ..Default::default()
+        });
+        assert_eq!(gray, 0, "−100 saturation is grayscale");
+        assert!(boosted > base, "+saturation widens channel spread");
+    }
+
+    #[test]
+    fn vibrance_boosts_chroma() {
+        let raw = synth_raw(8, 8, 1000, [1.3, 1.0, 1.1, 1.0], None, |_, _| 300);
+        let spread = |s: &DevelopSettings| {
+            let px = render(&raw, s, &RenderParams::full()).image.rgba;
+            px[0].abs_diff(px[2])
+        };
+        let base = spread(&DevelopSettings::default());
+        let vibrant = spread(&DevelopSettings {
+            vibrance: 100.0,
+            ..Default::default()
+        });
+        assert!(vibrant > base, "+vibrance widens channel spread");
     }
 }

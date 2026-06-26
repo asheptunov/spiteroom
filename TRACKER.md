@@ -47,8 +47,9 @@ move. Full tone/color/geometry and render snapshot tests remain (M1).
 - **M1 — Viewable develop:** real render pipeline (levels → demosaic → white
   balance → camera→working color space → tone/contrast → color → crop → output)
   so the GUI preview live-renders edits; render snapshot tests. _In progress:_
-  core pipeline + CLI PNG output + GUI live preview landed; remaining: full
-  tone/color/geometry, render snapshot tests.
+  core pipeline + CLI PNG output + GUI live preview + full tone/color (contrast,
+  hi/sh/wh/bl, vibrance/saturation, temperature/tint WB) landed; remaining:
+  crop/geometry, render snapshot tests.
 - **M2 — Culling & GUI polish:** multi-select culling, filmstrip,
   filter/sort/group controls, histogram panel, native import dialog polish.
 - **M3 — More formats:** CR3, NEF, RAF, DNG, … and import robustness
