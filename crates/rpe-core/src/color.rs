@@ -149,6 +149,47 @@ pub fn srgb_gamma(v: f32) -> f32 {
     }
 }
 
+/// Decode an sRGB-encoded value [0,1] back to linear light — the exact inverse
+/// of [`srgb_gamma`]. Used when comparing/resampling display images in linear
+/// light (e.g. the parity metric).
+pub fn srgb_linearize(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= SRGB_CROSSOVER * SRGB_LINEAR_GAIN {
+        v / SRGB_LINEAR_GAIN
+    } else {
+        ((v + SRGB_OFFSET) / SRGB_GAIN).powf(SRGB_GAMMA)
+    }
+}
+
+// CIELAB reference white (D65) and the f(t) knee, δ = 6/29.
+const LAB_WHITE_D65: [f32; 3] = [0.950489, 1.0, 1.08884];
+const LAB_DELTA: f32 = 6.0 / 29.0;
+
+/// CIE XYZ (D65, Y-normalized) → CIELAB `[L*, a*, b*]`. L* is perceptual
+/// lightness (tone); a*/b* are the opponent-color axes (chroma/hue). Comparing
+/// in Lab lets the parity metric separate a tone error (ΔL*) from a color/white
+/// -balance error (Δa*b*).
+pub fn xyz_to_lab(xyz: [f32; 3]) -> [f32; 3] {
+    // f(t): cube root above the knee, linear below (keeps the curve finite at 0).
+    let f = |t: f32| {
+        if t > LAB_DELTA * LAB_DELTA * LAB_DELTA {
+            t.cbrt()
+        } else {
+            t / (3.0 * LAB_DELTA * LAB_DELTA) + 4.0 / 29.0
+        }
+    };
+    let fx = f(xyz[0] / LAB_WHITE_D65[0]);
+    let fy = f(xyz[1] / LAB_WHITE_D65[1]);
+    let fz = f(xyz[2] / LAB_WHITE_D65[2]);
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
+/// Linear-sRGB (D65) triple → CIELAB, composing [`SRGB_TO_XYZ_D65`] with
+/// [`xyz_to_lab`].
+pub fn linear_srgb_to_lab(rgb: [f32; 3]) -> [f32; 3] {
+    xyz_to_lab(mat3_apply(&SRGB_TO_XYZ_D65, rgb))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +271,28 @@ mod tests {
             1.0 / (xyz[0] + 1.0 + xyz[2])
         };
         assert!(y(120.0) < y(-120.0));
+    }
+
+    #[test]
+    fn linearize_inverts_gamma() {
+        for &v in &[0.0, 0.001, 0.04, 0.18, 0.5, 0.8, 1.0] {
+            let round = srgb_linearize(srgb_gamma(v));
+            assert!(approx(round, v, 1e-4), "{v} -> {round}");
+        }
+    }
+
+    #[test]
+    fn lab_white_and_gray() {
+        // D65 white (linear 1,1,1) -> L*≈100, neutral a*/b*≈0.
+        let w = linear_srgb_to_lab([1.0, 1.0, 1.0]);
+        assert!(approx(w[0], 100.0, 1e-2) && approx(w[1], 0.0, 1e-2) && approx(w[2], 0.0, 1e-2));
+        // A neutral gray stays neutral (a*/b*≈0) and darker (lower L*).
+        let g = linear_srgb_to_lab([0.18, 0.18, 0.18]);
+        assert!(approx(g[1], 0.0, 1e-2) && approx(g[2], 0.0, 1e-2));
+        assert!(g[0] > 40.0 && g[0] < 60.0, "{}", g[0]);
+        // Pure red is reddish: +a*, and not neutral.
+        let r = linear_srgb_to_lab([1.0, 0.0, 0.0]);
+        assert!(r[1] > 50.0, "{}", r[1]);
     }
 
     #[test]

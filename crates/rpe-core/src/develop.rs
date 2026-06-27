@@ -22,6 +22,34 @@ pub enum WhiteBalance {
     Custom { temperature: f32, tint: f32 },
 }
 
+/// Neutral daylight seed for a Custom white balance derived from As-shot — used
+/// when one axis is set while the other is unspecified (matches editors that
+/// seed Custom from a sensible default rather than from nothing).
+pub const CUSTOM_WB_SEED: (f32, f32) = (5500.0, 0.0);
+
+impl WhiteBalance {
+    /// This WB as `(temperature, tint)`, seeding from [`CUSTOM_WB_SEED`] when
+    /// currently As-shot.
+    pub fn custom_components(self) -> (f32, f32) {
+        match self {
+            WhiteBalance::Custom { temperature, tint } => (temperature, tint),
+            WhiteBalance::AsShot => CUSTOM_WB_SEED,
+        }
+    }
+
+    /// Switch to Custom with the temperature replaced (tint preserved/seeded).
+    pub fn with_temperature(self, temperature: f32) -> WhiteBalance {
+        let (_, tint) = self.custom_components();
+        WhiteBalance::Custom { temperature, tint }
+    }
+
+    /// Switch to Custom with the tint replaced (temperature preserved/seeded).
+    pub fn with_tint(self, tint: f32) -> WhiteBalance {
+        let (temperature, _) = self.custom_components();
+        WhiteBalance::Custom { temperature, tint }
+    }
+}
+
 /// A crop rectangle in normalized [0,1] coordinates relative to the oriented
 /// image, plus a straightening angle in degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -125,6 +153,30 @@ mod tests {
     #[test]
     fn default_is_identity() {
         assert!(DevelopSettings::default().is_identity());
+    }
+
+    #[test]
+    fn wb_helpers_seed_and_preserve_axes() {
+        // From As-shot, setting one axis seeds the other from CUSTOM_WB_SEED.
+        assert_eq!(
+            WhiteBalance::AsShot.with_temperature(6000.0),
+            WhiteBalance::Custom {
+                temperature: 6000.0,
+                tint: CUSTOM_WB_SEED.1,
+            }
+        );
+        // From Custom, setting one axis preserves the other.
+        let wb = WhiteBalance::Custom {
+            temperature: 4800.0,
+            tint: 12.0,
+        };
+        assert_eq!(
+            wb.with_tint(-5.0),
+            WhiteBalance::Custom {
+                temperature: 4800.0,
+                tint: -5.0,
+            }
+        );
     }
 
     #[test]

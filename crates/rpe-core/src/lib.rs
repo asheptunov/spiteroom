@@ -12,6 +12,7 @@ pub mod color;
 pub mod develop;
 pub mod error;
 pub mod metadata;
+pub mod parity;
 pub mod preview;
 pub mod raw;
 pub mod render;
@@ -19,6 +20,7 @@ pub mod render;
 pub use develop::{Crop, DevelopSettings, WhiteBalance};
 pub use error::{CoreError, Result};
 pub use metadata::{CfaColor, GpsCoord, ImageMetadata, Orientation};
+pub use parity::{compare as parity_compare, ParityOptions, ParityReport};
 pub use preview::{embedded_preview, PreviewImage};
 pub use raw::{decode, is_supported, probe, DecodedRaw};
 pub use render::{
