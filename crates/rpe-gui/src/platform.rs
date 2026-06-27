@@ -1,0 +1,117 @@
+//! OS-specific seams for the GUI, isolated here so the rest of the crate
+//! (`RpeApp` and the view code) stays platform-agnostic.
+//!
+//! Everything that differs across Windows, macOS, and Linux/WSL lives behind
+//! this module's small surface:
+//!
+//! - [`prepare`] — one-time startup tweaks to the windowing backend.
+//! - [`renderer`] — which eframe rendering backend to request.
+//! - [`pick_folder`] — a native folder-selection dialog.
+//! - [`pick_save_file`] — a native save-file dialog.
+//!
+//! The same `eframe`/`egui` view runs natively on all three platforms; only the
+//! glue below is conditional.
+
+use std::path::PathBuf;
+
+/// One-time startup preparation of the windowing backend, before
+/// [`eframe::run_native`]. No-op except under WSL (see [`prefer_x11_under_wsl`]).
+pub fn prepare() {
+    prefer_x11_under_wsl();
+}
+
+/// The rendering backend to request from eframe.
+///
+/// We use **glow** (OpenGL) as a deliberate cross-platform default: it's
+/// proven on the Windows/macOS native paths and is far lighter on the X11
+/// connection than wgpu, which overflows it on WSLg during maximize (winit
+/// panics in `inner_size` with `MaximumRequestLengthExceeded`). If OpenGL ever
+/// proves flaky on a given Windows GPU/driver, wgpu (DX12/Vulkan) is the
+/// fallback — switch this to [`eframe::Renderer::Wgpu`] and enable the `wgpu`
+/// feature on `eframe` in Cargo.toml.
+pub fn renderer() -> eframe::Renderer {
+    eframe::Renderer::Glow
+}
+
+// ---- WSL backend workaround --------------------------------------------
+
+/// WSLg's Wayland backend crashes winit on window resize (egui#4938,
+/// winit#4306/#1231); its XWayland (X11) path is stable. winit 0.30 prefers
+/// Wayland whenever `WAYLAND_DISPLAY` is set, so under WSL we drop it and let
+/// winit fall back to the X11 `DISPLAY`. Set `RPE_KEEP_WAYLAND=1` to opt out.
+/// No-op off Linux and on non-WSL Linux, where Wayland is fine.
+#[cfg(target_os = "linux")]
+fn prefer_x11_under_wsl() {
+    let is_wsl = std::env::var_os("WSL_DISTRO_NAME").is_some();
+    let opted_out = std::env::var_os("RPE_KEEP_WAYLAND").is_some();
+    let has_x11 = std::env::var_os("DISPLAY").is_some();
+    if is_wsl && !opted_out && has_x11 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        std::env::remove_var("WAYLAND_DISPLAY");
+        eprintln!(
+            "WSL detected: using the X11/XWayland backend (resize-stable). \
+             Set RPE_KEEP_WAYLAND=1 to keep Wayland."
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn prefer_x11_under_wsl() {}
+
+// ---- native folder picker (per platform) -------------------------------
+
+/// Open a native folder-selection dialog, returning the chosen directory.
+///
+/// On Windows/macOS this uses `rfd` (native Win32/Cocoa dialogs, no system
+/// deps). On Linux it shells out to `zenity`, which works under WSLg without
+/// `libgtk-3-dev` or an xdg portal; if `zenity` is absent it returns `None`
+/// and the user falls back to the manual path field.
+#[cfg(not(target_os = "linux"))]
+pub fn pick_folder() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Import folder")
+        .pick_folder()
+}
+
+#[cfg(target_os = "linux")]
+pub fn pick_folder() -> Option<PathBuf> {
+    zenity_path(&["--file-selection", "--directory", "--title=Import folder"])
+}
+
+/// Run `zenity` with `args` and return the path it printed, or `None` if the
+/// user cancelled or `zenity` isn't installed. Shared by the folder/save
+/// pickers under Linux/WSLg, where `rfd`'s GTK/portal backends aren't viable.
+#[cfg(target_os = "linux")]
+fn zenity_path(args: &[&str]) -> Option<PathBuf> {
+    let output = std::process::Command::new("zenity")
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None; // user cancelled, or zenity missing
+    }
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+/// Open a native save-file dialog seeded with `default_name`, returning the
+/// chosen destination. Same platform split as [`pick_folder`]: `rfd` natively,
+/// `zenity --save` under Linux/WSLg, `None` if cancelled or unavailable.
+#[cfg(not(target_os = "linux"))]
+pub fn pick_save_file(default_name: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Export image")
+        .set_file_name(default_name)
+        .add_filter("JPEG", &["jpg", "jpeg"])
+        .save_file()
+}
+
+#[cfg(target_os = "linux")]
+pub fn pick_save_file(default_name: &str) -> Option<PathBuf> {
+    zenity_path(&[
+        "--file-selection",
+        "--save",
+        "--confirm-overwrite",
+        "--title=Export image",
+        &format!("--filename={default_name}"),
+    ])
+}
