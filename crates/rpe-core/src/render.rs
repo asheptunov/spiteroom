@@ -6,14 +6,19 @@
 //!   3. **Demosaic** — interpolate full RGB from the Bayer mosaic (bilinear at
 //!      full res; block-averaged when downsampling for a fast preview).
 //!   4. **Color space** — camera-native RGB → linear sRGB via the color matrix.
-//!   5. **Tone** — exposure (linear), then a parametric tone curve
-//!      (contrast / highlights / shadows / whites / blacks) baked into a LUT.
-//!   6. **Color** — vibrance / saturation (chroma scaled around luma).
-//!   7. **Output** — sRGB gamma encode to 8-bit RGBA.
+//!   5. **Camera profile** — the base look applied on every render: a baseline
+//!      exposure (linear) plus a medium-contrast base tone curve, so a default
+//!      render reads like a camera-matched image instead of a flat scene-linear
+//!      one. The user's tonal sliders sit on top of this as deltas.
+//!   6. **Tone** — exposure (linear), then a parametric tone curve
+//!      (contrast / highlights / shadows / whites / blacks) composed onto the
+//!      base curve in a single LUT.
+//!   7. **Color** — vibrance / saturation (chroma scaled around luma).
+//!   8. **Output** — sRGB gamma encode to 8-bit RGBA.
 //!
 //! Crop/geometry remains a planned stage. Tone and color operate on the
-//! gamma-encoded (display-referred) value and are skipped entirely at default
-//! settings, so an unedited photo renders byte-for-byte as before.
+//! gamma-encoded (display-referred) value; the base profile means a default
+//! render is a deliberate camera-matched look, not a passthrough.
 //!
 //! [`build_plan`] still reports the ordered stages and their status so the
 //! architecture stays introspectable, and a luminance [`Histogram`] is computed
@@ -24,7 +29,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::color;
-use crate::develop::{DevelopSettings, WhiteBalance};
+use crate::develop::{DevelopSettings, Profile, WhiteBalance};
 use crate::error::Result;
 use crate::raw::DecodedRaw;
 
@@ -36,6 +41,7 @@ pub enum RenderStage {
     WhiteBalance,
     Demosaic,
     ColorSpaceTransform,
+    CameraProfile,
     ToneAndContrast,
     ColorAdjustments,
     CropAndGeometry,
@@ -52,6 +58,7 @@ impl RenderStage {
             WhiteBalance,
             Demosaic,
             ColorSpaceTransform,
+            CameraProfile,
             ToneAndContrast,
             ColorAdjustments,
             CropAndGeometry,
@@ -464,6 +471,32 @@ const LEVELS_RANGE: f32 = 0.25;
 /// Peak lift a full highlights/shadows slider applies within its region.
 const REGION_STRENGTH: f32 = 0.3;
 
+/// Base camera-profile **baseline exposure** (EV), applied in linear light on
+/// every render so the default look isn't a flat scene-linear→sRGB image (which
+/// reads far duller/darker than a camera-matched render). Analogous to a DNG
+/// profile's `BaselineExposure`. With [`BASE_CONTRAST`] this is the "look" the
+/// user sliders sit on top of; both were fit to minimize the perceptual
+/// difference against Lightroom's default render of the `samples/DSC00121`
+/// reference (see the `parity` module and `rpe parity`). Refine as more
+/// reference pairs are added; a real per-camera profile is the deeper fix (#18).
+const BASE_EXPOSURE_EV: f32 = 0.9;
+/// Base camera-profile **contrast**: strength of the medium-contrast S-curve
+/// baked into the tone LUT under the user's tonal sliders (0 = none, 1 = full
+/// smoothstep). Per-channel, so it also adds the gentle saturation a camera look
+/// carries. Fit alongside [`BASE_EXPOSURE_EV`].
+const BASE_CONTRAST: f32 = 0.6;
+
+/// The base-profile tone curve: a medium-contrast S-curve at [`BASE_CONTRAST`],
+/// expressed as a [`ToneCurve`] so the curve shape stays defined in one place.
+/// Endpoints fixed (0→0, 1→1), mid-gray a near-fixed point. Applied before the
+/// user's `ToneCurve`, which composes on top as deltas.
+fn base_tone_curve() -> ToneCurve {
+    ToneCurve {
+        contrast: BASE_CONTRAST,
+        ..ToneCurve::default()
+    }
+}
+
 /// Smooth 0→1 ramp between `a` and `b` (the classic `3t²−2t³` Hermite step).
 #[inline]
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -473,7 +506,8 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 
 /// Parametric tone curve assembled from the basic sliders, all normalized to
 /// [-1,1]. Applied to each (gamma-encoded) channel; identity when every slider
-/// is zero, so a default render is byte-for-byte unchanged.
+/// is zero (its `Default`), so it composes cleanly atop the base profile curve.
+#[derive(Default)]
 struct ToneCurve {
     contrast: f32,
     highlights: f32,
@@ -518,11 +552,6 @@ impl ToneCurve {
         };
         (v + (target - v) * c.abs()).clamp(0.0, 1.0)
     }
-
-    /// Bake the curve into a lookup table over the display domain.
-    fn lut(&self) -> [f32; TONE_LUT_SIZE] {
-        std::array::from_fn(|i| self.apply(i as f32 / (TONE_LUT_SIZE - 1) as f32))
-    }
 }
 
 /// Saturation/vibrance, normalized to [-1,1]. Identity when both are zero.
@@ -564,11 +593,27 @@ fn render_image(
 
     let frame = Frame::new(raw);
     let wb = effective_wb(raw, settings);
-    let exposure_gain = 2.0f32.powf(settings.exposure);
+    // The base look (baseline exposure + base tone curve) comes from the
+    // selected profile; Linear bypasses it entirely.
+    let (base_ev, base_tone) = match settings.profile {
+        Profile::Camera => (BASE_EXPOSURE_EV, Some(base_tone_curve())),
+        Profile::Linear => (0.0, None),
+    };
+    // Baseline exposure plus the user's exposure slider, in linear light.
+    let exposure_gain = 2.0f32.powf(base_ev + settings.exposure);
     let cam2rgb = color::cam_to_srgb(&raw.metadata.color_matrix);
-    // Tone curve baked into a LUT; color adjust applied per pixel. Both are
-    // `None` (skipped) at default settings, keeping a no-op render unchanged.
-    let tone_lut = ToneCurve::from_settings(settings).map(|t| t.lut());
+    // Tone LUT: the profile's base curve with the user's `ToneCurve` (when any
+    // tonal slider is non-zero) composed on top as a delta; skipped entirely
+    // when neither contributes. Color adjust is applied per pixel and
+    // short-circuits at defaults.
+    let slider_tone = ToneCurve::from_settings(settings);
+    let curves: Vec<&ToneCurve> = base_tone.iter().chain(&slider_tone).collect();
+    let tone_lut: Option<[f32; TONE_LUT_SIZE]> = (!curves.is_empty()).then(|| {
+        std::array::from_fn(|i| {
+            let v = i as f32 / (TONE_LUT_SIZE - 1) as f32;
+            curves.iter().fold(v, |v, c| c.apply(v))
+        })
+    });
     let color_adj = ColorAdjust::from_settings(settings);
 
     let mut rgba = vec![0u8; out_w * out_h * 4];
@@ -661,10 +706,20 @@ fn build_plan(settings: &DevelopSettings) -> RenderPlan {
             note: "camera native -> sRGB via color matrix".to_string(),
         },
         RenderStep {
+            stage: CameraProfile,
+            status: Implemented,
+            note: match settings.profile {
+                Profile::Camera => format!(
+                    "camera base look: {BASE_EXPOSURE_EV:+.2}EV baseline + medium-contrast curve"
+                ),
+                Profile::Linear => "linear: no base look".to_string(),
+            },
+        },
+        RenderStep {
             stage: ToneAndContrast,
             status: Implemented,
             note: format!(
-                "exposure {:+.2}EV; contrast {:+.0}/hi {:+.0}/sh {:+.0}/wh {:+.0}/bl {:+.0}",
+                "on profile: exposure {:+.2}EV; contrast {:+.0}/hi {:+.0}/sh {:+.0}/wh {:+.0}/bl {:+.0}",
                 settings.exposure,
                 settings.contrast,
                 settings.highlights,
@@ -755,7 +810,7 @@ mod tests {
             .filter(|s| s.status == StageStatus::Implemented)
             .count();
         // All stages but crop/geometry produce real output today.
-        assert_eq!(implemented, 8);
+        assert_eq!(implemented, 9);
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
     }
 
@@ -994,6 +1049,47 @@ mod tests {
         render(&raw, settings, &RenderParams::full()).image.rgba[0]
     }
 
+    // Raw fills that land clearly below / above the tone-curve pivot *after* the
+    // base-profile baseline exposure, so the slider-direction tests below aren't
+    // masked by clipping. Re-check if `BASE_EXPOSURE_EV` changes materially.
+    const DARK_FILL: u16 = 80;
+    const BRIGHT_FILL: u16 = 350;
+
+    #[test]
+    fn base_profile_curve_keeps_endpoints_and_pivot() {
+        let base = base_tone_curve();
+        assert!(base.apply(0.0).abs() < 1e-6);
+        assert!((base.apply(1.0) - 1.0).abs() < 1e-6);
+        assert!((base.apply(0.5) - 0.5).abs() < 1e-3, "mid-gray ~fixed");
+        // Adds contrast: darkens below the pivot, brightens above.
+        assert!(base.apply(0.25) < 0.25 && base.apply(0.75) > 0.75);
+    }
+
+    #[test]
+    fn default_render_applies_the_base_look() {
+        // With the base profile, a default render is *not* a flat passthrough:
+        // a mid-low tone is lifted by the baseline exposure well above its bare
+        // gamma-encoded value.
+        let bare = (color::srgb_gamma(0.30) * 255.0) as u8;
+        assert!(
+            red_at(300, &DevelopSettings::default()) > bare + 10,
+            "baseline exposure should lift the default render"
+        );
+    }
+
+    #[test]
+    fn linear_profile_bypasses_the_base_look() {
+        // Profile::Linear restores the bare scene-linear→sRGB render: no
+        // baseline exposure, no base curve — a flat passthrough at defaults.
+        let linear = DevelopSettings {
+            profile: Profile::Linear,
+            ..Default::default()
+        };
+        let bare = (color::srgb_gamma(0.30) * 255.0 + 0.5) as u8;
+        assert_eq!(red_at(300, &linear), bare);
+        assert!(red_at(300, &DevelopSettings::default()) > red_at(300, &linear));
+    }
+
     #[test]
     fn contrast_steepens_and_flattens_tones() {
         let base = DevelopSettings::default();
@@ -1006,10 +1102,10 @@ mod tests {
             ..Default::default()
         };
         // A dark tone (below the 0.5 pivot) darkens with +contrast, lifts with −.
-        assert!(red_at(150, &more) < red_at(150, &base));
-        assert!(red_at(150, &less) > red_at(150, &base));
+        assert!(red_at(DARK_FILL, &more) < red_at(DARK_FILL, &base));
+        assert!(red_at(DARK_FILL, &less) > red_at(DARK_FILL, &base));
         // A bright tone (above the pivot) brightens with +contrast.
-        assert!(red_at(850, &more) > red_at(850, &base));
+        assert!(red_at(BRIGHT_FILL, &more) > red_at(BRIGHT_FILL, &base));
     }
 
     #[test]
@@ -1023,8 +1119,14 @@ mod tests {
             whites: 100.0,
             ..Default::default()
         };
-        assert!(red_at(150, &crush) < red_at(150, &base), "−blacks crushes");
-        assert!(red_at(850, &lift) > red_at(850, &base), "+whites brightens");
+        assert!(
+            red_at(DARK_FILL, &crush) < red_at(DARK_FILL, &base),
+            "−blacks crushes"
+        );
+        assert!(
+            red_at(BRIGHT_FILL, &lift) > red_at(BRIGHT_FILL, &base),
+            "+whites brightens"
+        );
     }
 
     #[test]
@@ -1039,19 +1141,21 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            red_at(150, &lift_sh) > red_at(150, &base),
+            red_at(DARK_FILL, &lift_sh) > red_at(DARK_FILL, &base),
             "+shadows lifts darks"
         );
         assert!(
-            red_at(850, &recover_hi) < red_at(850, &base),
+            red_at(BRIGHT_FILL, &recover_hi) < red_at(BRIGHT_FILL, &base),
             "−highlights recovers brights"
         );
     }
 
     #[test]
     fn saturation_grayscales_and_boosts() {
-        // Red-weighted WB makes a chromatic pixel (R>G,B).
-        let raw = synth_raw(8, 8, 1000, [2.0, 1.0, 1.4, 1.0], None, |_, _| 300);
+        // Red-weighted WB makes a chromatic pixel (R>G,B). Keep the fill low so
+        // the base-profile baseline exposure doesn't clip channels to 255 (which
+        // would mask the chroma spread).
+        let raw = synth_raw(8, 8, 1000, [2.0, 1.0, 1.4, 1.0], None, |_, _| 50);
         let spread = |s: &DevelopSettings| {
             let px = render(&raw, s, &RenderParams::full()).image.rgba;
             px[0].abs_diff(px[2])

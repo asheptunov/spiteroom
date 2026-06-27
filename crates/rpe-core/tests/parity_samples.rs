@@ -44,10 +44,17 @@ fn defaults_render_parity_against_lightroom() {
     let report = rpe_core::parity::compare(&out.image, &ref_img, &ParityOptions::default());
     println!("defaults parity vs Lightroom: {report:?}");
 
-    // Non-blocking ceiling. Tighten `delta_e_mean` (and add per-component bounds
-    // on `luma_rms` / `chroma_rms`) as the base tone curve and WB parity close in.
+    // Ceilings reflect the base camera profile (baseline exposure + base tone
+    // curve): defaults land at ΔE ≈ 2.8 (tone ≈ 2.8, color ≈ 1.7). These guard
+    // against regressions with headroom; tighten further as WB parity (#38) and
+    // a real camera profile (#18) close the residual color gap.
     assert!(
-        report.delta_e_mean < 30.0,
-        "defaults parity regressed badly: {report:?}"
+        report.delta_e_mean < 4.0,
+        "defaults parity regressed: {report:?}"
+    );
+    assert!(report.luma_rms < 4.5, "tone parity regressed: {report:?}");
+    assert!(
+        report.chroma_rms < 3.0,
+        "color parity regressed: {report:?}"
     );
 }

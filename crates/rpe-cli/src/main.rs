@@ -11,7 +11,7 @@ use clap::{Args, Parser, Subcommand};
 
 use rpe_catalog::{group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, SortKey, SortOrder};
 use rpe_core::render::{Renderer, StageStatus};
-use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, RenderParams, WhiteBalance};
+use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance};
 
 #[derive(Parser)]
 #[command(name = "rpe", version, about = "RawPhotoEditor engine CLI")]
@@ -101,7 +101,8 @@ enum Command {
         /// Develop adjustments as `field=value` (repeatable), e.g.
         /// `--set exposure=1.0 --set contrast=50`. Fields: exposure, contrast,
         /// highlights, shadows, whites, blacks, vibrance, saturation,
-        /// temperature, tint. Omit for a defaults render.
+        /// temperature, tint, profile (camera|linear). Omit for a defaults
+        /// render.
         #[arg(long = "set", value_name = "FIELD=VALUE")]
         set: Vec<String>,
         /// Longer side both images are resized to before comparison.
@@ -151,6 +152,9 @@ enum DevelopAction {
     #[command(allow_negative_numbers = true)]
     Set {
         id: i64,
+        /// Base profile: `camera` (default look) or `linear` (no base look).
+        #[arg(long)]
+        profile: Option<Profile>,
         #[arg(long)]
         exposure: Option<f32>,
         #[arg(long)]
@@ -469,6 +473,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
         }
         DevelopAction::Set {
             id,
+            profile,
             exposure,
             contrast,
             highlights,
@@ -485,6 +490,9 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
                 .get(id)?
                 .ok_or_else(|| anyhow!("asset {id} not found"))?;
             let mut d = a.develop;
+            if let Some(p) = profile {
+                d.profile = p;
+            }
             if let Some(v) = exposure {
                 d.exposure = v;
             }
@@ -654,11 +662,16 @@ fn apply_set(settings: &mut DevelopSettings, set: &[String]) -> Result<()> {
         let (field, value) = entry
             .split_once('=')
             .ok_or_else(|| anyhow!("--set expects field=value, got '{entry}'"))?;
+        let field = field.trim();
+        if field == "profile" {
+            settings.profile = value.parse().map_err(|e: String| anyhow!(e))?;
+            continue;
+        }
         let v: f32 = value
             .trim()
             .parse()
             .with_context(|| format!("parsing value in --set '{entry}'"))?;
-        match field.trim() {
+        match field {
             "exposure" => settings.exposure = v,
             "contrast" => settings.contrast = v,
             "highlights" => settings.highlights = v,
@@ -681,6 +694,9 @@ fn print_develop(d: &DevelopSettings) {
     if d.is_identity() {
         println!("  (default / no edits)");
         return;
+    }
+    if d.profile != Profile::default() {
+        println!("  profile       : {}", d.profile);
     }
     match d.white_balance {
         WhiteBalance::AsShot => println!("  white balance : as-shot"),

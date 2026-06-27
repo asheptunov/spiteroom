@@ -20,20 +20,58 @@ the user's adjustments. We do it in this order:
  ② White balance      multiply R,G,B by camera (or custom temp/tint) coeffs
  ③ Demosaic           interpolate full R,G,B at every pixel
  ④ Color transform    camera-native RGB → linear sRGB (color matrix)
- ⑤ Tone               exposure (linear) + tone curve: contrast / highlights /
-                      shadows / whites / blacks (display-referred, via LUT)
- ⑥ Color              vibrance / saturation (chroma scaled around luma)
- ⑦ Output             clip highlights, sRGB gamma, quantize → RGBA8
+ ⑤ Camera profile     selectable base look (Camera default / Linear): baseline
+                      exposure (linear) + a base tone curve (display-referred)
+ ⑥ Tone               exposure (linear) + tone curve: contrast / highlights /
+                      shadows / whites / blacks — composed onto the base curve
+ ⑦ Color              vibrance / saturation (chroma scaled around luma)
+ ⑧ Output             clip highlights, sRGB gamma, quantize → RGBA8
         │
         ▼
  RenderedImage { width, height, rgba }
 ```
 
-All stages but crop/rotate geometry are real today. Tone ⑤ and color ⑥ operate
-on the gamma-encoded value and are skipped entirely at default settings, so an
-unedited photo renders byte-for-byte identically. `build_plan()` reports each
+All stages but crop/rotate geometry are real today. `build_plan()` reports each
 stage's status at runtime (`rpe render` prints it) so the pipeline stays
 introspectable.
+
+### The base camera profile (why defaults aren't flat)
+
+A bare scene-linear→sRGB conversion reads markedly duller and darker than a
+camera-matched render (Lightroom, the camera JPEG): those apply a **camera
+profile** — a baseline brightness and a medium-contrast base tone curve — even
+at "zero" settings. Stage ⑤ supplies a pragmatic version of that look.
+
+The profile is a develop setting (`Profile`, a dropdown at the top of the
+develop pane — Lightroom's Profile picker): **Camera default** applies the base
+look and is the default; **Linear** bypasses the stage for the bare
+scene-linear→sRGB render (a flat starting point, and an honest view of the
+sensor data). Real per-camera profiles (#18) become further entries. The Camera
+default look is:
+
+- **Baseline exposure** (`BASE_EXPOSURE_EV`) — a linear gain folded in with the
+  user's exposure slider, analogous to a DNG profile's `BaselineExposure`.
+- **Base tone curve** (`base_tone`, strength `BASE_CONTRAST`) — a medium-
+  contrast S-curve in display space with fixed endpoints. It's per-channel, so
+  it also carries the gentle saturation a camera look has.
+
+The user's tonal sliders are **deltas on top of this base** — the base curve and
+the slider `ToneCurve` are composed into one LUT (base first), so a default
+render shows the profile look and sliders move relative to it. Both constants
+were fit by minimizing the perceptual difference against a Lightroom reference
+(see *Parity* below); a real per-camera profile (DCP / look table) is the deeper
+follow-up (issue #18).
+
+### Parity (measuring "close to Lightroom")
+
+`rpe-core::parity` scores a render against a reference image (e.g. a Lightroom
+export of the same RAW) as a **CIELAB** difference, split into a **tone**
+component (ΔL\* RMS) and a **color** component (Δa\*b\* RMS) so each pipeline
+stage can be tuned against the error it owns. Both images are linearized,
+resized to a common size (absorbing demosaic/resampling/crop differences), and
+compared per pixel. Drive it with `rpe parity <raw> <reference> [--set f=v…]
+[--diff out.png]`; `crates/rpe-core/tests/parity_samples.rs` runs it over the
+`samples/` pair as a tracked (ignored, dev-local) regression guard.
 
 ## Key data structures
 
@@ -101,12 +139,15 @@ Done in **display-referred** space (after gamma), where the sliders behave
 predictably. The five tonal sliders compose one curve (`ToneCurve`): blacks/
 whites remap the endpoints (levels), highlights/shadows lift or recover each end
 via localized smoothstep weights, and contrast blends toward an S-curve (or its
-analytic inverse for negative contrast). The curve is **baked once into a 1024-
-entry LUT** per render, so the hot loop is a single table lookup per channel —
-4× finer than 8-bit output, so no banding. Vibrance/saturation (`ColorAdjust`)
-then scale chroma around luma, with vibrance weighted by `1 − current_sat` to
-spare already-saturated pixels. Both stages short-circuit when their sliders are
-at zero. Output is quantized to 8-bit RGBA.
+analytic inverse for negative contrast). This is **composed onto the base
+profile curve** (base first) and **baked once into a 1024-entry LUT** per render,
+so the hot loop is a single table lookup per channel — 4× finer than 8-bit
+output, so no banding. The LUT carries the profile's base curve (when the
+profile has one) with the slider `ToneCurve` composed on top (when any tonal
+slider is non-zero), and is skipped entirely when neither contributes — so a
+Linear-profile render at default sliders is a true passthrough. Vibrance/saturation (`ColorAdjust`) then scale chroma around luma, with
+vibrance weighted by `1 − current_sat` to spare already-saturated pixels, and
+short-circuit when both are zero. Output is quantized to 8-bit RGBA.
 
 ### Resolution (why previews are fast)
 A 50MP full-res develop takes ~1–2s. An interactive preview doesn't need full

@@ -17,7 +17,7 @@ pub mod preview;
 pub mod raw;
 pub mod render;
 
-pub use develop::{Crop, DevelopSettings, WhiteBalance};
+pub use develop::{Crop, DevelopSettings, Profile, WhiteBalance};
 pub use error::{CoreError, Result};
 pub use metadata::{CfaColor, GpsCoord, ImageMetadata, Orientation};
 pub use parity::{compare as parity_compare, ParityOptions, ParityReport};
