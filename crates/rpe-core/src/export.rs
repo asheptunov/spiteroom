@@ -1,0 +1,105 @@
+//! Encode a developed [`RenderedImage`] into a deliverable file format. This is
+//! the view-agnostic seam between the render pipeline's RGBA8 product and the
+//! bytes written to disk — the GUI's Export action rides on it.
+//!
+//! JPEG is the first (and currently only) format; [`ExportFormat`] is the
+//! extension point for PNG / TIFF / 16-bit output later — at which point the
+//! CLI's ad-hoc `image::save_buffer` call can route through here too.
+
+use image::codecs::jpeg::JpegEncoder;
+use image::{ExtendedColorType, ImageEncoder};
+
+use crate::error::Result;
+use crate::render::RenderedImage;
+
+/// Default JPEG quality (1–100): visually near-lossless while keeping files
+/// reasonably small — a sane delivery default.
+pub const DEFAULT_JPEG_QUALITY: u8 = 92;
+
+/// A target file format for [`encode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    /// Baseline JPEG at the given quality (1–100). Has no alpha channel.
+    Jpeg { quality: u8 },
+}
+
+impl ExportFormat {
+    /// The conventional lowercase file extension for this format (no dot).
+    pub fn extension(self) -> &'static str {
+        match self {
+            ExportFormat::Jpeg { .. } => "jpg",
+        }
+    }
+}
+
+/// Encode `image` to `format`, returning the complete file bytes. The caller
+/// owns where they go (disk, network, …), keeping this seam side-effect free.
+pub fn encode(image: &RenderedImage, format: ExportFormat) -> Result<Vec<u8>> {
+    match format {
+        ExportFormat::Jpeg { quality } => encode_jpeg(image, quality),
+    }
+}
+
+fn encode_jpeg(image: &RenderedImage, quality: u8) -> Result<Vec<u8>> {
+    // JPEG carries no alpha, so drop it: RGBA8 -> packed RGB8.
+    let mut rgb = Vec::with_capacity(image.width * image.height * 3);
+    for px in image.rgba.chunks_exact(4) {
+        rgb.extend_from_slice(&px[..3]);
+    }
+    let mut buf = Vec::new();
+    JpegEncoder::new_with_quality(&mut buf, quality.clamp(1, 100)).write_image(
+        &rgb,
+        image.width as u32,
+        image.height as u32,
+        ExtendedColorType::Rgb8,
+    )?;
+    Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solid(width: usize, height: usize, rgba: [u8; 4]) -> RenderedImage {
+        RenderedImage {
+            width,
+            height,
+            rgba: rgba
+                .iter()
+                .copied()
+                .cycle()
+                .take(width * height * 4)
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn jpeg_has_magic_and_round_trips_dimensions() {
+        let img = solid(8, 4, [200, 100, 50, 255]);
+        let bytes = encode(
+            &img,
+            ExportFormat::Jpeg {
+                quality: DEFAULT_JPEG_QUALITY,
+            },
+        )
+        .unwrap();
+
+        // JPEG SOI marker.
+        assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
+
+        let decoded = image::load_from_memory(&bytes).unwrap().to_rgb8();
+        assert_eq!(decoded.dimensions(), (8, 4));
+        // A flat color survives JPEG well within tolerance (no alpha in output).
+        let px = decoded.get_pixel(0, 0).0;
+        assert!((px[0] as i32 - 200).abs() <= 4, "r drifted: {px:?}");
+        assert!((px[1] as i32 - 100).abs() <= 4, "g drifted: {px:?}");
+        assert!((px[2] as i32 - 50).abs() <= 4, "b drifted: {px:?}");
+    }
+
+    #[test]
+    fn quality_is_clamped_not_panicking() {
+        let img = solid(4, 4, [0, 0, 0, 255]);
+        // quality 0 would be rejected by the encoder; encode() clamps to 1.
+        assert!(encode(&img, ExportFormat::Jpeg { quality: 0 }).is_ok());
+    }
+}

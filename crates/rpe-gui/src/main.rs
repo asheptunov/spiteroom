@@ -10,6 +10,7 @@
 //! to the camera's embedded JPEG until the first render lands.
 
 mod develop_preview;
+mod export;
 mod textures;
 
 use std::path::PathBuf;
@@ -18,9 +19,12 @@ use eframe::egui;
 use egui::load::SizedTexture;
 
 use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, Flag, Module, Session};
-use rpe_core::{DevelopSettings, Profile, RgbHistogram, WhiteBalance};
+use rpe_core::{
+    DevelopSettings, ExportFormat, Profile, RgbHistogram, WhiteBalance, DEFAULT_JPEG_QUALITY,
+};
 
 use develop_preview::LivePreview;
+use export::{ExportOutcome, Exporter};
 use textures::ImageStore;
 
 fn main() -> eframe::Result<()> {
@@ -60,6 +64,8 @@ struct RpeApp {
     images: ImageStore,
     /// Live-rendered develop preview (renders on a background thread).
     preview: LivePreview,
+    /// Full-resolution export of the active image (encodes on a background thread).
+    exporter: Exporter,
     /// In-memory snapshot of the catalog, kept in sync with edits.
     assets: Vec<Asset>,
     /// Develop adjustments for the active asset (the edit buffer).
@@ -103,6 +109,7 @@ impl RpeApp {
             session: Session::new(catalog),
             images: ImageStore::default(),
             preview: LivePreview::default(),
+            exporter: Exporter::default(),
             assets: Vec::new(),
             working: DevelopSettings::default(),
             working_id: None,
@@ -435,6 +442,36 @@ impl RpeApp {
 
         // Snapshot the edit for undo once a slider drag settles.
         self.record_history(ctx);
+
+        // Surface a finished export (or keep repainting while one runs).
+        if let Some(outcome) = self.exporter.poll() {
+            self.status = match outcome {
+                ExportOutcome::Done(p) => format!("exported {}", p.display()),
+                ExportOutcome::Failed(e) => format!("export failed: {e}"),
+            };
+        }
+        if self.exporter.is_busy() {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Prompt for a destination and kick off a full-res JPEG export of `id`.
+    fn start_export(&mut self, ctx: &egui::Context, id: AssetId) {
+        let format = ExportFormat::Jpeg {
+            quality: DEFAULT_JPEG_QUALITY,
+        };
+        let Some((src, default_name)) = self
+            .asset(id)
+            .map(|a| (a.path.clone(), export_filename(&a.filename, format)))
+        else {
+            return;
+        };
+        let Some(dest) = pick_save_file(&default_name) else {
+            return; // cancelled
+        };
+        self.status = format!("exporting {}…", dest.display());
+        self.exporter
+            .start(ctx, src, self.working.clone(), dest, format);
     }
 
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
@@ -523,6 +560,23 @@ impl RpeApp {
                         }
                     }
                 });
+        });
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            let busy = self.exporter.is_busy();
+            if ui
+                .add_enabled(!busy, egui::Button::new("⬇ Export JPEG…"))
+                .on_hover_text("Render the full-resolution image and save it as a JPEG")
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.start_export(&ctx, id);
+            }
+            if busy {
+                ui.spinner();
+                ui.label("exporting…");
+            }
         });
 
         ui.separator();
@@ -783,8 +837,16 @@ fn pick_folder() -> Option<PathBuf> {
 
 #[cfg(target_os = "linux")]
 fn pick_folder() -> Option<PathBuf> {
+    zenity_path(&["--file-selection", "--directory", "--title=Import folder"])
+}
+
+/// Run `zenity` with `args` and return the path it printed, or `None` if the
+/// user cancelled or `zenity` isn't installed. Shared by the folder/save
+/// pickers under Linux/WSLg, where `rfd`'s GTK/portal backends aren't viable.
+#[cfg(target_os = "linux")]
+fn zenity_path(args: &[&str]) -> Option<PathBuf> {
     let output = std::process::Command::new("zenity")
-        .args(["--file-selection", "--directory", "--title=Import folder"])
+        .args(args)
         .output()
         .ok()?;
     if !output.status.success() {
@@ -792,6 +854,39 @@ fn pick_folder() -> Option<PathBuf> {
     }
     let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+/// Open a native save-file dialog seeded with `default_name`, returning the
+/// chosen destination. Same platform split as [`pick_folder`]: `rfd` natively,
+/// `zenity --save` under Linux/WSLg, `None` if cancelled or unavailable.
+#[cfg(not(target_os = "linux"))]
+fn pick_save_file(default_name: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Export image")
+        .set_file_name(default_name)
+        .add_filter("JPEG", &["jpg", "jpeg"])
+        .save_file()
+}
+
+#[cfg(target_os = "linux")]
+fn pick_save_file(default_name: &str) -> Option<PathBuf> {
+    zenity_path(&[
+        "--file-selection",
+        "--save",
+        "--confirm-overwrite",
+        "--title=Export image",
+        &format!("--filename={default_name}"),
+    ])
+}
+
+/// Default export filename: the source's stem with `format`'s extension
+/// (e.g. `IMG_1234.CR2` → `IMG_1234.jpg`).
+fn export_filename(original: &str, format: ExportFormat) -> String {
+    let stem = std::path::Path::new(original)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("export");
+    format!("{stem}.{}", format.extension())
 }
 
 // ---- small view helpers ------------------------------------------------
