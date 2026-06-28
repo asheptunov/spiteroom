@@ -15,10 +15,12 @@
 //!      base curve in a single LUT.
 //!   7. **Color** — vibrance / saturation (chroma scaled around luma).
 //!   8. **Output** — sRGB gamma encode to 8-bit RGBA.
+//!   9. **Crop/geometry** — orientation (EXIF + user override), straighten, and
+//!      crop on the gamma-encoded RGBA; a no-op at default settings.
 //!
-//! Crop/geometry remains a planned stage. Tone and color operate on the
-//! gamma-encoded (display-referred) value; the base profile means a default
-//! render is a deliberate camera-matched look, not a passthrough.
+//! Tone and color operate on the gamma-encoded (display-referred) value; the
+//! base profile means a default render is a deliberate camera-matched look, not
+//! a passthrough.
 //!
 //! [`build_plan`] still reports the ordered stages and their status so the
 //! architecture stays introspectable, and a luminance [`Histogram`] is computed
@@ -659,9 +661,59 @@ fn render_image(
             }
         });
 
+    apply_geometry(
+        RenderedImage {
+            width: out_w,
+            height: out_h,
+            rgba,
+        },
+        raw.metadata.orientation,
+        settings,
+    )
+}
+
+/// The `CropAndGeometry` stage: orient (the photo's EXIF orientation, then the
+/// user's override on top), then straighten + crop. Defaults are a no-op, so an
+/// unedited, upright photo passes through untouched.
+fn apply_geometry(
+    image: RenderedImage,
+    exif_orientation: crate::metadata::Orientation,
+    settings: &DevelopSettings,
+) -> RenderedImage {
+    use crate::metadata::Orientation;
+
+    let RenderedImage {
+        mut width,
+        mut height,
+        mut rgba,
+    } = image;
+
+    // Effective orientation = EXIF, then the user override applied on top.
+    for o in [Some(exif_orientation), settings.orientation]
+        .into_iter()
+        .flatten()
+    {
+        if o != Orientation::Normal {
+            let (b, w, h) = crate::geometry::apply_orientation(&rgba, width, height, o);
+            rgba = b;
+            width = w;
+            height = h;
+        }
+    }
+
+    // Straighten + crop, skipped entirely for a full-frame, unrotated crop.
+    if let Some(crop) = &settings.crop {
+        if !crop.is_full_frame() {
+            let (b, w, h) = crate::geometry::apply_crop_straighten(&rgba, width, height, crop);
+            rgba = b;
+            width = w;
+            height = h;
+        }
+    }
+
     RenderedImage {
-        width: out_w,
-        height: out_h,
+        width,
+        height,
         rgba,
     }
 }
@@ -738,12 +790,20 @@ fn build_plan(settings: &DevelopSettings) -> RenderPlan {
         },
         RenderStep {
             stage: CropAndGeometry,
-            status: Planned,
-            note: match &settings.crop {
-                Some(c) if !c.is_full_frame() => {
-                    format!("crop {:.2}x{:.2} @ {:+.1}°", c.width, c.height, c.angle)
+            status: Implemented,
+            note: {
+                let crop_note = match &settings.crop {
+                    Some(c) if !c.is_full_frame() => {
+                        format!("crop {:.2}x{:.2} @ {:+.1}°", c.width, c.height, c.angle)
+                    }
+                    _ => "full frame".to_string(),
+                };
+                match settings.orientation {
+                    Some(o) if o != crate::metadata::Orientation::Normal => {
+                        format!("{crop_note}, orient {o:?}")
+                    }
+                    _ => crop_note,
                 }
-                _ => "full frame".to_string(),
             },
         },
         RenderStep {
@@ -809,11 +869,12 @@ mod tests {
             .iter()
             .filter(|s| s.status == StageStatus::Implemented)
             .count();
-        // All stages but crop/geometry produce real output today.
-        assert_eq!(implemented, 9);
+        // Every stage — including crop/geometry — produces real output now.
+        assert_eq!(implemented, 10);
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
     }
 
+    use crate::develop::Crop;
     use crate::metadata::{ImageMetadata, Orientation};
 
     const IDENTITY_CM: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -878,6 +939,45 @@ mod tests {
         assert_eq!((out.image.width, out.image.height), (8, 8));
         assert_eq!(out.image.rgba.len(), 8 * 8 * 4);
         assert!(out.image.rgba.iter().skip(3).step_by(4).all(|&a| a == 255));
+    }
+
+    #[test]
+    fn crop_changes_output_dims() {
+        let raw = synth_raw(8, 8, 1000, [1.0; 4], None, |_, _| 250);
+        let settings = DevelopSettings {
+            crop: Some(Crop {
+                x: 0.25,
+                y: 0.0,
+                width: 0.5,
+                height: 1.0,
+                angle: 0.0,
+            }),
+            ..Default::default()
+        };
+        let out = render(&raw, &settings, &RenderParams::full());
+        assert_eq!((out.image.width, out.image.height), (4, 8));
+    }
+
+    #[test]
+    fn orientation_override_swaps_dims() {
+        // A 90° override turns an 8x4 render into 4x8.
+        let raw = synth_raw(8, 4, 1000, [1.0; 4], None, |_, _| 250);
+        let settings = DevelopSettings {
+            orientation: Some(Orientation::Rotate90),
+            ..Default::default()
+        };
+        let out = render(&raw, &settings, &RenderParams::full());
+        assert_eq!((out.image.width, out.image.height), (4, 8));
+    }
+
+    #[test]
+    fn exif_orientation_is_applied_by_default() {
+        // EXIF orientation alone (no edits) must orient the output: an 8x4 sensor
+        // shot at Rotate90 renders upright as 4x8.
+        let mut raw = synth_raw(8, 4, 1000, [1.0; 4], None, |_, _| 250);
+        raw.metadata.orientation = Orientation::Rotate90;
+        let out = render(&raw, &DevelopSettings::default(), &RenderParams::full());
+        assert_eq!((out.image.width, out.image.height), (4, 8));
     }
 
     #[test]
