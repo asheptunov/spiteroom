@@ -13,6 +13,7 @@ mod crop;
 mod develop_preview;
 mod export;
 mod import;
+mod keymap;
 mod platform;
 mod tasks;
 mod textures;
@@ -34,11 +35,17 @@ use rpe_core::{
 use develop_preview::LivePreview;
 use export::{ExportOutcome, Exporter};
 use import::{ImportOutcome, Importer};
+use keymap::{Action, InputContext, Keymap, MouseGesture};
 use tasks::TaskStatus;
 use textures::ImageStore;
 use zoom::PreviewZoom;
 
 fn main() -> eframe::Result<()> {
+    if std::env::args().any(|a| a == "--print-keybindings") {
+        print!("{}", Keymap::load().to_config());
+        return Ok(());
+    }
+
     platform::prepare();
 
     let catalog_path = std::env::args()
@@ -115,6 +122,10 @@ struct RpeApp {
     /// The asset the filmstrip last auto-scrolled into view, so a change of
     /// active photo scrolls once instead of pinning the strip every frame.
     filmstrip_scrolled: Option<AssetId>,
+    /// Keyboard bindings loaded from the user profile, with defaults as fallback.
+    keymap: Keymap,
+    /// Open Settings overlay (File > Settings), if any.
+    settings_overlay: Option<SettingsOverlay>,
 }
 
 /// Configuration for a pending export, shown as a modal overlay (File →
@@ -138,6 +149,104 @@ impl ExportDialog {
     }
 }
 
+#[derive(Clone)]
+struct SettingsOverlay {
+    rows: Vec<KeybindingEdit>,
+    message: Option<String>,
+    error: Option<String>,
+    confirm: Option<SettingsConfirm>,
+}
+
+#[derive(Clone)]
+struct KeybindingEdit {
+    id: String,
+    context: &'static str,
+    action: String,
+    chord: String,
+    saved_chord: String,
+    default_chord: String,
+    is_alternate: bool,
+}
+
+#[derive(Clone, Copy)]
+enum SettingsConfirm {
+    ResetDefaults,
+    DiscardChanges,
+}
+
+impl SettingsOverlay {
+    fn from_keymap(keymap: &Keymap) -> Self {
+        Self {
+            rows: keymap
+                .entries()
+                .into_iter()
+                .map(|entry| {
+                    let chord = entry.binding.unwrap_or_default();
+                    KeybindingEdit {
+                        id: entry.id.to_string(),
+                        context: entry.context.label(),
+                        action: entry.label,
+                        saved_chord: chord.clone(),
+                        chord,
+                        default_chord: entry.default_binding,
+                        is_alternate: entry.is_alternate,
+                    }
+                })
+                .collect(),
+            message: None,
+            error: None,
+            confirm: None,
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.rows.iter().any(|row| row.chord != row.saved_chord)
+    }
+
+    fn mark_saved(&mut self) {
+        for row in &mut self.rows {
+            row.saved_chord = row.chord.clone();
+        }
+    }
+
+    fn reset_defaults(&mut self) {
+        for row in &mut self.rows {
+            row.chord = row.default_chord.clone();
+        }
+        self.message =
+            Some("Defaults restored in the editor; choose Apply or Done to save.".into());
+        self.error = None;
+    }
+
+    fn max_binding_chars(&self) -> usize {
+        self.rows
+            .iter()
+            .flat_map(|row| [&row.chord, &row.default_chord])
+            .map(|s| s.chars().count())
+            .max()
+            .unwrap_or(12)
+            .max(12)
+    }
+
+    fn contexts(&self) -> Vec<&'static str> {
+        let mut contexts = Vec::new();
+        for row in &self.rows {
+            if !contexts.contains(&row.context) {
+                contexts.push(row.context);
+            }
+        }
+        contexts
+    }
+
+    fn to_keymap(&self) -> Result<Keymap, String> {
+        let entries: Vec<_> = self
+            .rows
+            .iter()
+            .map(|row| (row.id.clone(), row.chord.clone()))
+            .collect();
+        Keymap::from_entries(&entries)
+    }
+}
 /// State of the Import… dialog (Lightroom-style): a scanned source folder
 /// shown as a checkable thumbnail grid, plus the options applied on import.
 struct ImportOverlay {
@@ -264,6 +373,8 @@ struct EditHistory {
 
 impl RpeApp {
     fn new(catalog: Catalog) -> Self {
+        let keymap_report = Keymap::load_report();
+        let keymap_warning = keymap_report.warning.clone();
         let mut app = RpeApp {
             session: Session::new(catalog),
             images: ImageStore::default(),
@@ -284,9 +395,15 @@ impl RpeApp {
             status: String::new(),
             hist_view: HistogramView::default(),
             filmstrip_scrolled: None,
+            keymap: keymap_report.keymap,
+            settings_overlay: None,
         };
         app.reload_assets();
-        app.status = format!("{} asset(s)", app.assets.len());
+        app.status = if let Some(warning) = keymap_warning {
+            format!("{} asset(s); {warning}", app.assets.len())
+        } else {
+            format!("{} asset(s)", app.assets.len())
+        };
         app
     }
 
@@ -666,10 +783,10 @@ impl eframe::App for RpeApp {
             Module::Develop => self.develop_view(ui, &ctx),
         }
 
-        // The import/export overlays live at the top level, so they surface
-        // over whichever module is active.
+        // The modal overlays live at the top level, so they surface over whichever module is active.
         self.import_overlay_ui(&ctx);
         self.export_overlay(&ctx);
+        self.settings_overlay_ui(&ctx);
         self.pump_import();
         if let Some(outcome) = self.exporter.poll() {
             self.status = match outcome {
@@ -702,6 +819,10 @@ impl RpeApp {
                         if let Some(id) = active {
                             self.open_export_dialog(id);
                         }
+                        ui.close();
+                    }
+                    if ui.button("Settings...").clicked() {
+                        self.open_settings_overlay();
                         ui.close();
                     }
                 });
@@ -1090,10 +1211,8 @@ impl RpeApp {
             } else {
                 format!("{percent:.0}%")
             };
-            ui.label(egui::RichText::new(label).weak()).on_hover_text(
-                "Ctrl+scroll or Ctrl+= / Ctrl+- zooms · click or Space toggles fit ↔ zoom · \
-                 drag pans",
-            );
+            ui.label(egui::RichText::new(label).weak())
+                .on_hover_text("Scroll zooms · click toggles fit/zoom · drag pans");
         });
     }
 
@@ -1180,9 +1299,12 @@ impl RpeApp {
             ui.id().with("crop_area"),
             egui::Sense::click_and_drag(),
         );
-        // Ctrl/Cmd arms the ruler: the drag draws a line along something that
-        // should be level (or plumb) instead of grabbing the rect.
-        let ruler_armed = ctx.input(|i| i.modifiers.command);
+        // The configured ruler gesture draws a line along something that should
+        // be level (or plumb) instead of grabbing the rect.
+        let ruler_armed = ctx.input(|i| {
+            self.keymap
+                .gesture_active(MouseGesture::RulerStraighten, i.modifiers)
+        });
         if resp.drag_started() {
             // Pick from the *press* point, not `interact_pointer_pos()`: by the
             // time a drag registers the pointer has already moved past egui's
@@ -1316,12 +1438,12 @@ impl RpeApp {
         // Only advertise flip when the active ratio can actually flip; append
         // the live angle readout while straightened.
         let mut hint = String::from(
-            "Crop  ·  drag to adjust  ·  rotate outside corners  ·  Ctrl-drag to straighten",
+            "Crop  ·  drag to adjust  ·  rotate outside corners  ·  modifier-drag to straighten",
         );
         if edit.ratio.is_flippable() {
-            hint.push_str("  ·  X flip");
+            hint.push_str("  ·  flip available");
         }
-        hint.push_str("  ·  Enter apply  ·  Esc cancel");
+        hint.push_str("  ·  apply or cancel from the crop controls");
         if edit.crop.angle != 0.0 {
             hint.push_str(&format!("  ·  {:+.2}°", edit.crop.angle));
         }
@@ -1755,6 +1877,213 @@ impl RpeApp {
         true
     }
 
+    fn open_settings_overlay(&mut self) {
+        self.settings_overlay = Some(SettingsOverlay::from_keymap(&self.keymap));
+    }
+
+    fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut overlay) = self.settings_overlay.clone() else {
+            return;
+        };
+
+        let mut keep_open = true;
+        let mut apply = false;
+        let mut done = false;
+        let mut cancel = false;
+        let mut reset = false;
+        let binding_width = (overlay.max_binding_chars() as f32 * 8.0).max(150.0);
+
+        egui::Window::new("Settings")
+            .collapsible(false)
+            .resizable(true)
+            .default_size(egui::vec2(860.0, 560.0))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut keep_open)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let _ = ui.selectable_label(true, "Keybindings");
+                });
+                ui.separator();
+
+                let scroll_height = (ui.available_height() - 78.0).max(180.0);
+                egui::ScrollArea::vertical()
+                    .max_height(scroll_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for context in overlay.contexts() {
+                            ui.add_space(4.0);
+                            ui.heading(context);
+                            ui.separator();
+                            egui::Grid::new(format!("settings_keybindings_{context}"))
+                                .num_columns(5)
+                                .striped(true)
+                                .spacing([14.0, 6.0])
+                                .show(ui, |ui| {
+                                    ui.strong("Action");
+                                    ui.strong("Binding");
+                                    ui.strong("Alternate");
+                                    ui.strong("Default");
+                                    ui.strong("Id");
+                                    ui.end_row();
+
+                                    let mut i = 0;
+                                    while i < overlay.rows.len() {
+                                        if overlay.rows[i].context != context
+                                            || overlay.rows[i].is_alternate
+                                        {
+                                            i += 1;
+                                            continue;
+                                        }
+
+                                        let alt_idx =
+                                            overlay.rows.iter().enumerate().skip(i + 1).find_map(
+                                                |(idx, row)| {
+                                                    (row.context == context
+                                                        && row.action == overlay.rows[i].action
+                                                        && row.is_alternate)
+                                                        .then_some(idx)
+                                                },
+                                            );
+
+                                        if let Some(alt_idx) = alt_idx {
+                                            let (left, right) = overlay.rows.split_at_mut(alt_idx);
+                                            let primary = &mut left[i];
+                                            let alternate = &mut right[0];
+                                            ui.label(&primary.action);
+                                            settings_binding_cell(ui, primary, binding_width);
+                                            settings_binding_cell(ui, alternate, binding_width);
+                                            ui.monospace(&primary.default_chord);
+                                            ui.monospace(&primary.id);
+                                            ui.end_row();
+                                        } else {
+                                            let row = &mut overlay.rows[i];
+                                            ui.label(&row.action);
+                                            settings_binding_cell(ui, row, binding_width);
+                                            ui.label("");
+                                            ui.monospace(&row.default_chord);
+                                            ui.monospace(&row.id);
+                                            ui.end_row();
+                                        }
+
+                                        i += 1;
+                                    }
+                                });
+                        }
+                    });
+
+                if let Some(error) = &overlay.error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                } else if let Some(message) = &overlay.message {
+                    ui.label(message);
+                }
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Reset Defaults").clicked() {
+                        reset = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                        if ui.button("Done").clicked() {
+                            done = true;
+                        }
+                        if ui.button("Apply").clicked() {
+                            apply = true;
+                        }
+                    });
+                });
+            });
+
+        let mut close_overlay = false;
+        if reset {
+            overlay.confirm = Some(SettingsConfirm::ResetDefaults);
+        } else if apply || done {
+            if self.apply_settings_keybindings(&mut overlay) {
+                overlay.mark_saved();
+                if done {
+                    close_overlay = true;
+                }
+            }
+        } else if cancel || !keep_open {
+            if overlay.is_dirty() {
+                overlay.confirm = Some(SettingsConfirm::DiscardChanges);
+            } else {
+                close_overlay = true;
+            }
+        }
+
+        if let Some(confirm) = overlay.confirm {
+            let (title, message, action) = match confirm {
+                SettingsConfirm::ResetDefaults => (
+                    "Reset keybindings?",
+                    "Restore every binding in the editor to its default value? Choose Apply or Done afterwards to save.",
+                    "Reset Defaults",
+                ),
+                SettingsConfirm::DiscardChanges => (
+                    "Discard changes?",
+                    "Close Settings and discard unapplied keybinding changes?",
+                    "Discard",
+                ),
+            };
+            egui::Window::new(title)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(message);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Keep Editing").clicked() {
+                            overlay.confirm = None;
+                        }
+                        if ui.button(action).clicked() {
+                            match confirm {
+                                SettingsConfirm::ResetDefaults => {
+                                    overlay.reset_defaults();
+                                    overlay.confirm = None;
+                                }
+                                SettingsConfirm::DiscardChanges => {
+                                    close_overlay = true;
+                                }
+                            }
+                        }
+                    });
+                });
+        }
+
+        if close_overlay {
+            self.settings_overlay = None;
+        } else {
+            self.settings_overlay = Some(overlay);
+        }
+    }
+    fn apply_settings_keybindings(&mut self, overlay: &mut SettingsOverlay) -> bool {
+        overlay.error = None;
+        overlay.message = None;
+        let keymap = match overlay.to_keymap() {
+            Ok(keymap) => keymap,
+            Err(e) => {
+                overlay.error = Some(e);
+                return false;
+            }
+        };
+
+        match keymap.save() {
+            Ok(path) => {
+                self.keymap = keymap;
+                let message = format!("Saved keybindings to {}", path.display());
+                self.status = message.clone();
+                overlay.message = Some(message);
+                true
+            }
+            Err(e) => {
+                overlay.error = Some(e);
+                false
+            }
+        }
+    }
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- header / cull ---
         if let Some(a) = self.asset(id) {
@@ -1848,22 +2177,19 @@ impl RpeApp {
         ui.small("Edits live-render the preview and persist to the catalog.");
 
         // --- Geometry ---
-        // Hotkeys live in the hover tooltips (not the button labels). They're
-        // hard-coded for now; once the centralized keymap (#53) lands, render
-        // them from each action's bound chord instead.
         ui.horizontal(|ui| {
             ui.label("Crop");
             if self.crop_edit.is_some() {
                 if ui
                     .button("Apply")
-                    .on_hover_text("Apply the crop and exit crop mode (Enter)")
+                    .on_hover_text("Apply the crop and exit crop mode")
                     .clicked()
                 {
                     self.confirm_crop();
                 }
                 if ui
                     .button("Cancel")
-                    .on_hover_text("Revert to the pre-crop-mode crop and exit (Esc)")
+                    .on_hover_text("Revert to the pre-crop-mode crop and exit")
                     .clicked()
                 {
                     self.cancel_crop();
@@ -1875,11 +2201,7 @@ impl RpeApp {
                 {
                     self.reset_crop_edit();
                 }
-            } else if ui
-                .button("Crop")
-                .on_hover_text("Enter crop mode (R)")
-                .clicked()
-            {
+            } else if ui.button("Crop").on_hover_text("Enter crop mode").clicked() {
                 self.enter_crop_mode();
             }
         });
@@ -1924,7 +2246,7 @@ impl RpeApp {
                     });
                 if ui
                     .add_enabled(ratio.is_flippable(), egui::Button::new("Flip"))
-                    .on_hover_text("Swap the ratio's orientation (X)")
+                    .on_hover_text("Swap the ratio's orientation")
                     .clicked()
                 {
                     action = Some(RatioAction::Flip);
@@ -1960,7 +2282,10 @@ impl RpeApp {
 
         // Holding Shift slows every slider for fine adjustment; double-clicking
         // a slider resets it to its default.
-        let fine = ui.input(|i| i.modifiers.shift);
+        let fine = ui.input(|i| {
+            self.keymap
+                .gesture_active(MouseGesture::FineAdjust, i.modifiers)
+        });
 
         // Make slider rails fill the (resizable) pane, leaving room for the value
         // box and label that egui lays out to their right.
@@ -2103,101 +2428,62 @@ impl RpeApp {
             return;
         };
 
-        // A focused text box (the import path) owns the keyboard: shortcuts
-        // (undo/redo, ratings, flags, crop, ←/→ navigation) must not fire
-        // while the user is typing — Cmd/Ctrl+Z there edits the text, not the
-        // develop history. Buttons keep focus after a click, so this checks
-        // for a *text edit* specifically, not any focused widget.
+        // A focused text box owns the keyboard: shortcuts must not fire while
+        // the user is typing.
         if ctx.text_edit_focused() {
             return;
         }
 
-        // Undo/redo: Cmd/Ctrl+Z, and Cmd/Ctrl+Shift+Z (or Cmd/Ctrl+Y) to redo.
-        // Works in crop mode too — every settled crop/straighten gesture is
-        // its own history step (Lightroom-style), and the overlay follows.
-        let (do_undo, do_redo) = ctx.input(|i| {
-            let cmd = i.modifiers.command;
-            let z = i.key_pressed(egui::Key::Z);
-            let undo = cmd && z && !i.modifiers.shift;
-            let redo = (cmd && z && i.modifiers.shift) || (cmd && i.key_pressed(egui::Key::Y));
-            (undo, redo)
-        });
-        if do_undo {
-            self.undo();
-        } else if do_redo {
-            self.redo();
+        let context = if self.crop_edit.is_some() {
+            InputContext::Crop
+        } else {
+            InputContext::Develop
+        };
+        let actions = ctx.input(|i| self.keymap.actions(context, i));
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        for action in actions {
+            match action {
+                Action::Undo => self.undo(),
+                Action::Redo => self.redo(),
+                Action::CropCommit => self.confirm_crop(),
+                Action::CropCancel => self.cancel_crop(),
+                Action::CropFlipRatio => self.flip_crop_ratio(),
+                Action::EnterCropMode => self.enter_crop_mode(),
+                Action::NavigatePrevious => self.navigate(-1),
+                Action::NavigateNext => self.navigate(1),
+                Action::ZoomIn => self.zoom.zoom_by(zoom::KEY_STEP, None),
+                Action::ZoomOut => self.zoom.zoom_by(1.0 / zoom::KEY_STEP, None),
+                Action::ToggleZoom => self.zoom.toggle(pointer),
+                Action::Rate(stars) => self.set_rating(id, stars),
+                Action::Flag(flag) => self.set_flag(id, flag),
+            }
         }
-
-        // Crop mode owns the rest of the keyboard: Enter/R commit, Esc
-        // reverts; other develop shortcuts (ratings, flags) are suppressed
-        // until it exits.
-        if self.crop_edit.is_some() {
-            let (confirm, cancel, flip) = ctx.input(|i| {
-                (
-                    i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::R),
-                    i.key_pressed(egui::Key::Escape),
-                    i.key_pressed(egui::Key::X),
-                )
-            });
-            if cancel {
-                self.cancel_crop();
-            } else if confirm {
-                self.confirm_crop();
-            } else if flip {
-                self.flip_crop_ratio();
-            }
-            return;
-        }
-
-        ctx.input(|i| {
-            use egui::Key;
-            for (key, stars) in [
-                (Key::Num0, 0u8),
-                (Key::Num1, 1),
-                (Key::Num2, 2),
-                (Key::Num3, 3),
-                (Key::Num4, 4),
-                (Key::Num5, 5),
-            ] {
-                if i.key_pressed(key) {
-                    self.set_rating(id, stars);
-                }
-            }
-            if i.key_pressed(Key::P) {
-                self.set_flag(id, Flag::Pick);
-            }
-            if i.key_pressed(Key::X) {
-                self.set_flag(id, Flag::Reject);
-            }
-            if i.key_pressed(Key::U) {
-                self.set_flag(id, Flag::Unflagged);
-            }
-            if i.key_pressed(Key::R) {
-                self.enter_crop_mode();
-            }
-            // Filmstrip navigation: step to the previous/next photo.
-            if i.key_pressed(Key::ArrowLeft) {
-                self.navigate(-1);
-            }
-            if i.key_pressed(Key::ArrowRight) {
-                self.navigate(1);
-            }
-            // Preview zoom (view-only, never an edit): Cmd/Ctrl+= and
-            // Cmd/Ctrl+- step about the view center; Space toggles fit ↔ the
-            // remembered level, zooming into the pointer (Lightroom-style).
-            if i.modifiers.command && (i.key_pressed(Key::Equals) || i.key_pressed(Key::Plus)) {
-                self.zoom.zoom_by(zoom::KEY_STEP, None);
-            }
-            if i.modifiers.command && i.key_pressed(Key::Minus) {
-                self.zoom.zoom_by(1.0 / zoom::KEY_STEP, None);
-            }
-            if i.key_pressed(Key::Space) {
-                self.zoom.toggle(i.pointer.latest_pos());
-            }
-        });
     }
 }
 
+fn settings_binding_cell(ui: &mut egui::Ui, row: &mut KeybindingEdit, binding_width: f32) {
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut row.chord)
+                .desired_width(binding_width)
+                .hint_text("Unbound"),
+        );
+        if ui
+            .small_button("x")
+            .on_hover_text("Clear binding")
+            .clicked()
+        {
+            row.chord.clear();
+        }
+        if ui
+            .small_button("Reset")
+            .on_hover_text("Restore this binding to its default")
+            .clicked()
+        {
+            row.chord = row.default_chord.clone();
+        }
+    });
+}
 /// Default export filename: the source's stem with `format`'s extension
 /// (e.g. `IMG_1234.CR2` → `IMG_1234.jpg`).
 fn export_filename(original: &str, format: ExportFormat) -> String {
@@ -2569,7 +2855,9 @@ mod smoke {
         let mut harness = egui_kittest::Harness::new_ui_state(
             move |ui, value: &mut f32| {
                 ui.spacing_mut().slider_width = 200.0;
-                let fine = ui.input(|i| i.modifiers.shift);
+                let keymap = Keymap::default();
+                let fine =
+                    ui.input(|i| keymap.gesture_active(MouseGesture::FineAdjust, i.modifiers));
                 slider(ui, "Test", value, range.clone(), 0.0, fine);
             },
             0.0f32,

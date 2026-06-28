@@ -1,0 +1,1017 @@
+//! Centralized, configurable input bindings for the GUI.
+//!
+//! GUI code dispatches semantic [`Action`]s and queries semantic [`MouseGesture`]s
+//! from this module instead of matching raw `egui::Key`s or modifier flags at
+//! call sites. Adding a configurable shortcut or modifier mouse gesture means
+//! adding a default binding here and handling the semantic value in the view.
+
+use std::collections::HashSet;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use egui::{InputState, Key, Modifiers};
+use rpe_catalog::Flag;
+
+const CONFIG_ENV: &str = "RPE_KEYBINDINGS";
+const CONFIG_DIR_ENV: &str = "RPE_CONFIG_DIR";
+const CONFIG_FILE: &str = "keybindings.txt";
+const BACKUP_EXT: &str = "bak";
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum InputContext {
+    App,
+    Develop,
+    Crop,
+}
+
+impl InputContext {
+    pub fn label(self) -> &'static str {
+        match self {
+            InputContext::App => "App",
+            InputContext::Develop => "Develop",
+            InputContext::Crop => "Crop",
+        }
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        self == other || self == InputContext::App || other == InputContext::App
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    Undo,
+    Redo,
+    CropCommit,
+    CropCancel,
+    CropFlipRatio,
+    EnterCropMode,
+    NavigatePrevious,
+    NavigateNext,
+    ZoomIn,
+    ZoomOut,
+    ToggleZoom,
+    Rate(u8),
+    Flag(Flag),
+}
+
+impl Action {
+    pub fn label(self) -> String {
+        match self {
+            Action::Undo => "Undo".into(),
+            Action::Redo => "Redo".into(),
+            Action::CropCommit => "Commit crop".into(),
+            Action::CropCancel => "Cancel crop".into(),
+            Action::CropFlipRatio => "Flip crop ratio".into(),
+            Action::EnterCropMode => "Enter crop mode".into(),
+            Action::NavigatePrevious => "Previous photo".into(),
+            Action::NavigateNext => "Next photo".into(),
+            Action::ZoomIn => "Zoom in".into(),
+            Action::ZoomOut => "Zoom out".into(),
+            Action::ToggleZoom => "Toggle zoom".into(),
+            Action::Rate(stars) => format!("Rate {stars}"),
+            Action::Flag(Flag::Pick) => "Flag pick".into(),
+            Action::Flag(Flag::Reject) => "Flag reject".into(),
+            Action::Flag(Flag::Unflagged) => "Clear flag".into(),
+        }
+    }
+
+    fn default_context(self) -> InputContext {
+        match self {
+            Action::Undo | Action::Redo => InputContext::App,
+            Action::CropCommit | Action::CropCancel | Action::CropFlipRatio => InputContext::Crop,
+            Action::EnterCropMode
+            | Action::NavigatePrevious
+            | Action::NavigateNext
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ToggleZoom
+            | Action::Rate(_)
+            | Action::Flag(_) => InputContext::Develop,
+        }
+    }
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Action::Undo => f.write_str("undo"),
+            Action::Redo => f.write_str("redo"),
+            Action::CropCommit => f.write_str("crop-commit"),
+            Action::CropCancel => f.write_str("crop-cancel"),
+            Action::CropFlipRatio => f.write_str("crop-flip-ratio"),
+            Action::EnterCropMode => f.write_str("enter-crop"),
+            Action::NavigatePrevious => f.write_str("previous-photo"),
+            Action::NavigateNext => f.write_str("next-photo"),
+            Action::ZoomIn => f.write_str("zoom-in"),
+            Action::ZoomOut => f.write_str("zoom-out"),
+            Action::ToggleZoom => f.write_str("toggle-zoom"),
+            Action::Rate(stars) => write!(f, "rate-{stars}"),
+            Action::Flag(Flag::Pick) => f.write_str("flag-pick"),
+            Action::Flag(Flag::Reject) => f.write_str("flag-reject"),
+            Action::Flag(Flag::Unflagged) => f.write_str("flag-unflag"),
+        }
+    }
+}
+
+impl FromStr for Action {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "undo" => return Ok(Action::Undo),
+            "redo" => return Ok(Action::Redo),
+            "crop-commit" => return Ok(Action::CropCommit),
+            "crop-cancel" => return Ok(Action::CropCancel),
+            "crop-flip-ratio" => return Ok(Action::CropFlipRatio),
+            "enter-crop" => return Ok(Action::EnterCropMode),
+            "previous-photo" => return Ok(Action::NavigatePrevious),
+            "next-photo" => return Ok(Action::NavigateNext),
+            "zoom-in" => return Ok(Action::ZoomIn),
+            "zoom-out" => return Ok(Action::ZoomOut),
+            "toggle-zoom" => return Ok(Action::ToggleZoom),
+            "flag-pick" => return Ok(Action::Flag(Flag::Pick)),
+            "flag-reject" => return Ok(Action::Flag(Flag::Reject)),
+            "flag-unflag" => return Ok(Action::Flag(Flag::Unflagged)),
+            _ => {}
+        }
+        if let Some(stars) = s.strip_prefix("rate-") {
+            let stars: u8 = stars.parse().map_err(|_| format!("bad rating: {s:?}"))?;
+            if stars <= 5 {
+                return Ok(Action::Rate(stars));
+            }
+            return Err(format!("rating out of range (0-5): {s:?}"));
+        }
+        Err(format!("unknown action: {s:?}"))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MouseGesture {
+    FineAdjust,
+    RulerStraighten,
+}
+
+impl MouseGesture {
+    pub fn label(self) -> &'static str {
+        match self {
+            MouseGesture::FineAdjust => "Fine-adjust drag",
+            MouseGesture::RulerStraighten => "Ruler straighten drag",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Chord {
+    pub modifiers: Modifiers,
+    pub key: Key,
+}
+
+impl Chord {
+    const fn key(key: Key) -> Self {
+        Chord {
+            modifiers: Modifiers::NONE,
+            key,
+        }
+    }
+
+    const fn command(key: Key) -> Self {
+        Chord {
+            modifiers: Modifiers::COMMAND,
+            key,
+        }
+    }
+
+    const fn command_shift(key: Key) -> Self {
+        Chord {
+            modifiers: Modifiers {
+                alt: false,
+                ctrl: false,
+                shift: true,
+                mac_cmd: false,
+                command: true,
+            },
+            key,
+        }
+    }
+}
+
+impl fmt::Display for Chord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_modifiers(f, self.modifiers)?;
+        if has_any_modifier(self.modifiers) {
+            f.write_str("+")?;
+        }
+        f.write_str(self.key.name())
+    }
+}
+
+impl FromStr for Chord {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut modifiers = Modifiers::NONE;
+        let mut key = None;
+        for token in s.split('+').map(str::trim).filter(|t| !t.is_empty()) {
+            if apply_modifier_token(&mut modifiers, token) {
+                continue;
+            }
+            if key.is_some() {
+                return Err(format!("more than one key in chord: {s:?}"));
+            }
+            key = Some(Key::from_name(token).ok_or_else(|| format!("unknown key: {token:?}"))?);
+        }
+        let key = key.ok_or_else(|| format!("no key in chord: {s:?}"))?;
+        Ok(Chord { modifiers, key })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ModifierBinding {
+    modifiers: Modifiers,
+}
+
+impl ModifierBinding {
+    const fn command() -> Self {
+        Self {
+            modifiers: Modifiers::COMMAND,
+        }
+    }
+
+    const fn shift() -> Self {
+        Self {
+            modifiers: Modifiers::SHIFT,
+        }
+    }
+
+    fn active(self, actual: Modifiers) -> bool {
+        (!self.modifiers.command || actual.command)
+            && (!self.modifiers.alt || actual.alt)
+            && (!self.modifiers.shift || actual.shift)
+    }
+}
+
+impl fmt::Display for ModifierBinding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_modifiers(f, self.modifiers)
+    }
+}
+
+impl FromStr for ModifierBinding {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut modifiers = Modifiers::NONE;
+        let mut saw = false;
+        for token in s.split('+').map(str::trim).filter(|t| !t.is_empty()) {
+            if !apply_modifier_token(&mut modifiers, token) {
+                return Err(format!("unknown modifier: {token:?}"));
+            }
+            saw = true;
+        }
+        if !saw {
+            return Err(format!("no modifier in binding: {s:?}"));
+        }
+        Ok(Self { modifiers })
+    }
+}
+
+fn has_any_modifier(m: Modifiers) -> bool {
+    m.command || m.alt || m.shift
+}
+
+fn command_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    }
+}
+
+fn write_modifiers(f: &mut fmt::Formatter<'_>, m: Modifiers) -> fmt::Result {
+    let mut wrote = false;
+    if m.command {
+        f.write_str(command_label())?;
+        wrote = true;
+    }
+    if m.alt {
+        if wrote {
+            f.write_str("+")?;
+        }
+        f.write_str("Alt")?;
+        wrote = true;
+    }
+    if m.shift {
+        if wrote {
+            f.write_str("+")?;
+        }
+        f.write_str("Shift")?;
+    }
+    Ok(())
+}
+
+fn apply_modifier_token(modifiers: &mut Modifiers, token: &str) -> bool {
+    match token.to_ascii_lowercase().as_str() {
+        "cmd" | "command" | "ctrl" | "control" => modifiers.command = true,
+        "shift" => modifiers.shift = true,
+        "alt" | "option" | "opt" => modifiers.alt = true,
+        _ => return false,
+    }
+    true
+}
+
+fn is_cleared_binding(binding: &str) -> bool {
+    let binding = binding.trim();
+    binding.is_empty() || binding.eq_ignore_ascii_case("none")
+}
+
+#[derive(Clone, Copy)]
+pub struct KeyBindingDef {
+    pub id: &'static str,
+    pub context: InputContext,
+    pub action: Action,
+    default: Chord,
+}
+
+#[derive(Clone, Copy)]
+pub struct GestureBindingDef {
+    pub id: &'static str,
+    pub context: InputContext,
+    pub gesture: MouseGesture,
+    default: ModifierBinding,
+}
+
+const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
+    KeyBindingDef {
+        id: "app.undo",
+        context: InputContext::App,
+        action: Action::Undo,
+        default: Chord::command(Key::Z),
+    },
+    KeyBindingDef {
+        id: "app.redo",
+        context: InputContext::App,
+        action: Action::Redo,
+        default: Chord::command_shift(Key::Z),
+    },
+    KeyBindingDef {
+        id: "app.redo-alt",
+        context: InputContext::App,
+        action: Action::Redo,
+        default: Chord::command(Key::Y),
+    },
+    KeyBindingDef {
+        id: "develop.rate-0",
+        context: InputContext::Develop,
+        action: Action::Rate(0),
+        default: Chord::key(Key::Num0),
+    },
+    KeyBindingDef {
+        id: "develop.rate-1",
+        context: InputContext::Develop,
+        action: Action::Rate(1),
+        default: Chord::key(Key::Num1),
+    },
+    KeyBindingDef {
+        id: "develop.rate-2",
+        context: InputContext::Develop,
+        action: Action::Rate(2),
+        default: Chord::key(Key::Num2),
+    },
+    KeyBindingDef {
+        id: "develop.rate-3",
+        context: InputContext::Develop,
+        action: Action::Rate(3),
+        default: Chord::key(Key::Num3),
+    },
+    KeyBindingDef {
+        id: "develop.rate-4",
+        context: InputContext::Develop,
+        action: Action::Rate(4),
+        default: Chord::key(Key::Num4),
+    },
+    KeyBindingDef {
+        id: "develop.rate-5",
+        context: InputContext::Develop,
+        action: Action::Rate(5),
+        default: Chord::key(Key::Num5),
+    },
+    KeyBindingDef {
+        id: "develop.flag-pick",
+        context: InputContext::Develop,
+        action: Action::Flag(Flag::Pick),
+        default: Chord::key(Key::P),
+    },
+    KeyBindingDef {
+        id: "develop.flag-reject",
+        context: InputContext::Develop,
+        action: Action::Flag(Flag::Reject),
+        default: Chord::key(Key::X),
+    },
+    KeyBindingDef {
+        id: "develop.flag-unflag",
+        context: InputContext::Develop,
+        action: Action::Flag(Flag::Unflagged),
+        default: Chord::key(Key::U),
+    },
+    KeyBindingDef {
+        id: "develop.enter-crop",
+        context: InputContext::Develop,
+        action: Action::EnterCropMode,
+        default: Chord::key(Key::R),
+    },
+    KeyBindingDef {
+        id: "develop.previous-photo",
+        context: InputContext::Develop,
+        action: Action::NavigatePrevious,
+        default: Chord::key(Key::ArrowLeft),
+    },
+    KeyBindingDef {
+        id: "develop.next-photo",
+        context: InputContext::Develop,
+        action: Action::NavigateNext,
+        default: Chord::key(Key::ArrowRight),
+    },
+    KeyBindingDef {
+        id: "develop.zoom-in",
+        context: InputContext::Develop,
+        action: Action::ZoomIn,
+        default: Chord::command(Key::Equals),
+    },
+    KeyBindingDef {
+        id: "develop.zoom-in-alt",
+        context: InputContext::Develop,
+        action: Action::ZoomIn,
+        default: Chord::command_shift(Key::Plus),
+    },
+    KeyBindingDef {
+        id: "develop.zoom-out",
+        context: InputContext::Develop,
+        action: Action::ZoomOut,
+        default: Chord::command(Key::Minus),
+    },
+    KeyBindingDef {
+        id: "develop.toggle-zoom",
+        context: InputContext::Develop,
+        action: Action::ToggleZoom,
+        default: Chord::key(Key::Space),
+    },
+    KeyBindingDef {
+        id: "crop.commit",
+        context: InputContext::Crop,
+        action: Action::CropCommit,
+        default: Chord::key(Key::Enter),
+    },
+    KeyBindingDef {
+        id: "crop.commit-alt",
+        context: InputContext::Crop,
+        action: Action::CropCommit,
+        default: Chord::key(Key::R),
+    },
+    KeyBindingDef {
+        id: "crop.cancel",
+        context: InputContext::Crop,
+        action: Action::CropCancel,
+        default: Chord::key(Key::Escape),
+    },
+    KeyBindingDef {
+        id: "crop.flip-ratio",
+        context: InputContext::Crop,
+        action: Action::CropFlipRatio,
+        default: Chord::key(Key::X),
+    },
+];
+
+const DEFAULT_GESTURE_BINDINGS: &[GestureBindingDef] = &[
+    GestureBindingDef {
+        id: "develop.fine-adjust",
+        context: InputContext::Develop,
+        gesture: MouseGesture::FineAdjust,
+        default: ModifierBinding::shift(),
+    },
+    GestureBindingDef {
+        id: "crop.ruler-straighten",
+        context: InputContext::Crop,
+        gesture: MouseGesture::RulerStraighten,
+        default: ModifierBinding::command(),
+    },
+];
+
+#[derive(Clone, Debug)]
+pub struct KeybindingEntry {
+    pub id: &'static str,
+    pub context: InputContext,
+    pub label: String,
+    pub binding: Option<String>,
+    pub default_binding: String,
+    pub is_alternate: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Keymap {
+    chords: Vec<Option<Chord>>,
+    gesture_modifiers: Vec<Option<ModifierBinding>>,
+}
+
+pub struct LoadReport {
+    pub keymap: Keymap,
+    pub warning: Option<String>,
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        Keymap {
+            chords: DEFAULT_KEY_BINDINGS
+                .iter()
+                .map(|d| Some(d.default))
+                .collect(),
+            gesture_modifiers: DEFAULT_GESTURE_BINDINGS
+                .iter()
+                .map(|d| Some(d.default))
+                .collect(),
+        }
+    }
+}
+
+impl Keymap {
+    pub fn load() -> Self {
+        Self::load_report().keymap
+    }
+
+    pub fn load_report() -> LoadReport {
+        let Some(path) = config_path() else {
+            return LoadReport {
+                keymap: Self::default(),
+                warning: Some("No config directory is available; using default keybindings".into()),
+            };
+        };
+
+        match load_from_path(&path) {
+            Ok(None) => LoadReport {
+                keymap: Self::default(),
+                warning: None,
+            },
+            Ok(Some(keymap)) => LoadReport {
+                keymap,
+                warning: None,
+            },
+            Err(primary) => {
+                let backup = backup_path(&path);
+                match load_from_path(&backup) {
+                    Ok(Some(keymap)) => LoadReport {
+                        keymap,
+                        warning: Some(format!(
+                            "Keybindings config is invalid ({primary}); recovered from {}",
+                            backup.display()
+                        )),
+                    },
+                    _ => LoadReport {
+                        keymap: Self::default(),
+                        warning: Some(format!(
+                            "Keybindings config is invalid ({primary}); using defaults"
+                        )),
+                    },
+                }
+            }
+        }
+    }
+
+    pub fn from_config(text: &str) -> Result<Self, String> {
+        let mut map = Self::default();
+        let mut seen_ids = HashSet::new();
+        for (n, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (id, binding) = line
+                .split_once('=')
+                .ok_or_else(|| format!("line {}: expected `binding-id = binding`", n + 1))?;
+            let id = normalize_binding_id(id.trim())?;
+            if !seen_ids.insert(id.name()) {
+                return Err(format!(
+                    "line {}: duplicate binding id {:?}",
+                    n + 1,
+                    id.name()
+                ));
+            }
+            map.rebind(id, binding.trim())
+                .map_err(|e| format!("line {}: {e}", n + 1))?;
+        }
+        map.validate()?;
+        Ok(map)
+    }
+
+    pub fn from_entries(entries: &[(String, String)]) -> Result<Self, String> {
+        let mut map = Self::default();
+        for (id, binding) in entries {
+            let id = normalize_binding_id(id.trim())?;
+            map.rebind(id, binding.trim())
+                .map_err(|e| format!("{}: {e}", id.name()))?;
+        }
+        map.validate()?;
+        Ok(map)
+    }
+
+    pub fn to_config(&self) -> String {
+        let mut out = String::from(
+            "# RawPhotoEditor keybindings and mouse modifiers (binding-id = binding)\n",
+        );
+        out.push_str(
+            "# Edit from File > Settings > Keybindings, or by hand while the app is closed.\n",
+        );
+        for entry in self.entries() {
+            let binding = entry.binding.as_deref().unwrap_or("None");
+            out.push_str(&format!("{} = {}\n", entry.id, binding));
+        }
+        out
+    }
+
+    pub fn entries(&self) -> Vec<KeybindingEntry> {
+        let mut entries: Vec<_> = DEFAULT_KEY_BINDINGS
+            .iter()
+            .zip(self.chords.iter().copied())
+            .map(|(def, chord)| KeybindingEntry {
+                id: def.id,
+                context: def.context,
+                label: def.action.label(),
+                binding: chord.map(|chord| chord.to_string()),
+                default_binding: def.default.to_string(),
+                is_alternate: def.id.ends_with("-alt"),
+            })
+            .collect();
+        entries.extend(
+            DEFAULT_GESTURE_BINDINGS
+                .iter()
+                .zip(self.gesture_modifiers.iter().copied())
+                .map(|(def, binding)| KeybindingEntry {
+                    id: def.id,
+                    context: def.context,
+                    label: def.gesture.label().into(),
+                    binding: binding.map(|binding| binding.to_string()),
+                    default_binding: def.default.to_string(),
+                    is_alternate: false,
+                }),
+        );
+        entries
+    }
+
+    pub fn save(&self) -> Result<PathBuf, String> {
+        let path = config_path().ok_or_else(|| "No config directory is available".to_string())?;
+        self.save_to_path(&path)?;
+        Ok(path)
+    }
+
+    pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        write_replaceable(path, &self.to_config())
+    }
+
+    pub fn actions(&self, context: InputContext, input: &InputState) -> Vec<Action> {
+        self.actions_for(context, input.modifiers, |k| input.key_pressed(k))
+    }
+
+    pub fn gesture_active(&self, gesture: MouseGesture, modifiers: Modifiers) -> bool {
+        DEFAULT_GESTURE_BINDINGS
+            .iter()
+            .zip(&self.gesture_modifiers)
+            .find(|(def, _)| def.gesture == gesture)
+            .and_then(|(_, binding)| *binding)
+            .is_some_and(|binding| binding.active(modifiers))
+    }
+
+    fn actions_for(
+        &self,
+        context: InputContext,
+        modifiers: Modifiers,
+        key_pressed: impl Fn(Key) -> bool,
+    ) -> Vec<Action> {
+        DEFAULT_KEY_BINDINGS
+            .iter()
+            .zip(&self.chords)
+            .filter(|(def, chord)| {
+                (def.context == InputContext::App || def.context == context)
+                    && chord.is_some_and(|chord| {
+                        modifiers.matches_exact(chord.modifiers) && key_pressed(chord.key)
+                    })
+            })
+            .map(|(def, _)| def.action)
+            .collect()
+    }
+
+    fn rebind(&mut self, id: BindingId, binding: &str) -> Result<(), String> {
+        match id {
+            BindingId::Key(idx) => {
+                self.chords[idx] = if is_cleared_binding(binding) {
+                    None
+                } else {
+                    Some(binding.parse::<Chord>()?)
+                };
+            }
+            BindingId::Gesture(idx) => {
+                self.gesture_modifiers[idx] = if is_cleared_binding(binding) {
+                    None
+                } else {
+                    Some(binding.parse::<ModifierBinding>()?)
+                };
+            }
+        }
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        for (i, a) in DEFAULT_KEY_BINDINGS.iter().enumerate() {
+            for (j, b) in DEFAULT_KEY_BINDINGS.iter().enumerate().skip(i + 1) {
+                if let (Some(left), Some(right)) = (self.chords[i], self.chords[j]) {
+                    if left == right && a.context.overlaps(b.context) {
+                        return Err(format!(
+                            "{} and {} both use {} in overlapping contexts",
+                            a.id, b.id, left
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BindingId {
+    Key(usize),
+    Gesture(usize),
+}
+
+impl BindingId {
+    fn name(self) -> &'static str {
+        match self {
+            BindingId::Key(idx) => DEFAULT_KEY_BINDINGS[idx].id,
+            BindingId::Gesture(idx) => DEFAULT_GESTURE_BINDINGS[idx].id,
+        }
+    }
+}
+
+fn normalize_binding_id(raw: &str) -> Result<BindingId, String> {
+    if let Some(idx) = DEFAULT_KEY_BINDINGS.iter().position(|def| def.id == raw) {
+        return Ok(BindingId::Key(idx));
+    }
+    if let Some(idx) = DEFAULT_GESTURE_BINDINGS
+        .iter()
+        .position(|def| def.id == raw)
+    {
+        return Ok(BindingId::Gesture(idx));
+    }
+
+    // Backward compatibility with the original PR's `action = chord` file.
+    let action: Action = raw.parse()?;
+    let context = action.default_context();
+    DEFAULT_KEY_BINDINGS
+        .iter()
+        .position(|def| def.context == context && def.action == action)
+        .map(BindingId::Key)
+        .ok_or_else(|| format!("unknown binding id: {raw:?}"))
+}
+
+fn load_from_path(path: &Path) -> Result<Option<Keymap>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Keymap::from_config(&text).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn config_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(CONFIG_ENV) {
+        return Some(PathBuf::from(path));
+    }
+
+    let dir = if let Some(dir) = std::env::var_os(CONFIG_DIR_ENV) {
+        PathBuf::from(dir)
+    } else {
+        default_config_dir()?
+    };
+    Some(dir.join(CONFIG_FILE))
+}
+
+fn default_config_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .map(|p| p.join("RawPhotoEditor"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(PathBuf::from).map(|p| {
+            p.join("Library")
+                .join("Application Support")
+                .join("RawPhotoEditor")
+        })
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
+            Some(PathBuf::from(dir).join("raw-photo-editor"))
+        } else {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|p| p.join(".config").join("raw-photo-editor"))
+        }
+    }
+}
+
+fn backup_path(path: &Path) -> PathBuf {
+    let mut backup = path.to_path_buf();
+    backup.set_extension(BACKUP_EXT);
+    backup
+}
+
+fn write_replaceable(path: &Path, text: &str) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+
+    let tmp = path.with_extension("tmp");
+    let backup = backup_path(path);
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    if let Ok(file) = std::fs::File::open(&tmp) {
+        let _ = file.sync_all();
+    }
+
+    if path.exists() {
+        let _ = std::fs::copy(path, &backup).map_err(|e| format!("{}: {e}", backup.display()))?;
+        std::fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    std::fs::rename(&tmp, path)
+        .map_err(|e| format!("{} -> {}: {e}", tmp.display(), path.display()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_strings_round_trip() {
+        for action in [
+            Action::Undo,
+            Action::Redo,
+            Action::CropCommit,
+            Action::CropCancel,
+            Action::CropFlipRatio,
+            Action::EnterCropMode,
+            Action::NavigatePrevious,
+            Action::NavigateNext,
+            Action::ZoomIn,
+            Action::ZoomOut,
+            Action::ToggleZoom,
+            Action::Rate(0),
+            Action::Rate(5),
+            Action::Flag(Flag::Pick),
+            Action::Flag(Flag::Reject),
+            Action::Flag(Flag::Unflagged),
+        ] {
+            let s = action.to_string();
+            assert_eq!(s.parse::<Action>().unwrap(), action, "round-trip {s:?}");
+        }
+    }
+
+    #[test]
+    fn chord_strings_round_trip() {
+        let command = command_label();
+        for s in [
+            "P".to_string(),
+            "0".to_string(),
+            format!("{command}+Z"),
+            format!("{command}+Shift+Z"),
+            "Alt+Shift+Delete".to_string(),
+        ] {
+            let chord: Chord = s.parse().unwrap();
+            assert_eq!(chord.to_string(), s, "round-trip {s:?}");
+        }
+    }
+
+    #[test]
+    fn modifier_strings_round_trip() {
+        let command = command_label();
+        for s in [
+            "Shift".to_string(),
+            command.to_string(),
+            format!("{command}+Shift"),
+        ] {
+            let binding: ModifierBinding = s.parse().unwrap();
+            assert_eq!(binding.to_string(), s, "round-trip {s:?}");
+        }
+        assert!("Q".parse::<ModifierBinding>().is_err());
+    }
+
+    #[test]
+    fn config_overrides_defaults_and_keeps_new_defaults() {
+        let km = Keymap::from_config("# rebind pick\ndevelop.flag-pick = Q\n").unwrap();
+        assert_eq!(
+            km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Q),
+            [Action::Flag(Flag::Pick)]
+        );
+        assert!(km
+            .actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::P)
+            .is_empty());
+        assert_eq!(
+            km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Num2),
+            [Action::Rate(2)]
+        );
+    }
+
+    #[test]
+    fn config_can_clear_a_binding() {
+        let km = Keymap::from_config("develop.flag-pick = None\n").unwrap();
+        assert!(km
+            .actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::P)
+            .is_empty());
+        assert!(km
+            .entries()
+            .into_iter()
+            .find(|entry| entry.id == "develop.flag-pick")
+            .unwrap()
+            .binding
+            .is_none());
+    }
+
+    #[test]
+    fn config_overrides_mouse_modifier_gestures() {
+        let km = Keymap::from_config("develop.fine-adjust = Alt\n").unwrap();
+        assert!(km.gesture_active(MouseGesture::FineAdjust, Modifiers::ALT));
+        assert!(!km.gesture_active(MouseGesture::FineAdjust, Modifiers::SHIFT));
+    }
+
+    #[test]
+    fn config_can_clear_mouse_modifier_gestures() {
+        let km = Keymap::from_config("develop.fine-adjust = None\n").unwrap();
+        assert!(!km.gesture_active(MouseGesture::FineAdjust, Modifiers::SHIFT));
+    }
+
+    #[test]
+    fn old_action_config_is_still_accepted() {
+        let km = Keymap::from_config("flag-pick = Q\n").unwrap();
+        assert_eq!(
+            km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Q),
+            [Action::Flag(Flag::Pick)]
+        );
+    }
+
+    #[test]
+    fn context_allows_same_key_when_modes_do_not_overlap() {
+        let km = Keymap::default();
+        assert_eq!(
+            km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::X),
+            [Action::Flag(Flag::Reject)]
+        );
+        assert_eq!(
+            km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::X),
+            [Action::CropFlipRatio]
+        );
+    }
+
+    #[test]
+    fn rejects_overlapping_duplicate_chords() {
+        let err = Keymap::from_config("develop.flag-pick = U\n")
+            .expect_err("U already clears flags in the same context");
+        assert!(err.contains("both use U"), "{err}");
+    }
+
+    #[test]
+    fn reports_corrupt_config_and_recovers_from_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(CONFIG_FILE);
+        let backup = backup_path(&path);
+        std::fs::write(&path, "not valid").unwrap();
+        std::fs::write(&backup, "develop.flag-pick = Q\n").unwrap();
+
+        let primary = load_from_path(&path).unwrap_err();
+        assert!(primary.contains("expected"));
+        let recovered = load_from_path(&backup).unwrap().unwrap();
+        assert_eq!(
+            recovered.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Q),
+            [Action::Flag(Flag::Pick)]
+        );
+    }
+
+    #[test]
+    fn writes_config_via_temp_and_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(CONFIG_FILE);
+        let km = Keymap::from_config("develop.flag-pick = Q\n").unwrap();
+        km.save_to_path(&path).unwrap();
+        assert!(path.is_file());
+        assert!(!path.with_extension("tmp").exists());
+
+        let km2 = Keymap::from_config("develop.flag-pick = W\n").unwrap();
+        km2.save_to_path(&path).unwrap();
+        assert!(backup_path(&path).is_file());
+        let loaded = load_from_path(&path).unwrap().unwrap();
+        assert_eq!(
+            loaded.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::W),
+            [Action::Flag(Flag::Pick)]
+        );
+    }
+}
