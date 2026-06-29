@@ -41,10 +41,7 @@ fn main() -> eframe::Result<()> {
     eprintln!("opened catalog: {}", catalog_path.display());
 
     let options = eframe::NativeOptions {
-        // glow (OpenGL) instead of the default wgpu backend: wgpu overflows the
-        // X11 connection on WSLg when maximizing (winit panics in
-        // `inner_size` with MaximumRequestLengthExceeded). See Cargo.toml.
-        renderer: eframe::Renderer::Glow,
+        renderer: platform_renderer(),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
             .with_title("RawPhotoEditor"),
@@ -705,6 +702,23 @@ impl RpeApp {
             }
         });
     }
+}
+
+// ---- platform-specific backend selection --------------------------------
+
+/// On Linux/WSL the glow (OpenGL) renderer is used: wgpu overflows the X11
+/// connection on WSLg during maximize (winit panics with
+/// MaximumRequestLengthExceeded). On macOS the wgpu backend maps to Metal,
+/// which is the preferred GPU path there (OpenGL is deprecated since 10.14).
+/// On Windows wgpu maps to DX12/Vulkan.
+#[cfg(target_os = "linux")]
+fn platform_renderer() -> eframe::Renderer {
+    eframe::Renderer::Glow
+}
+
+#[cfg(not(target_os = "linux"))]
+fn platform_renderer() -> eframe::Renderer {
+    eframe::Renderer::Wgpu
 }
 
 // ---- WSL backend workaround --------------------------------------------
