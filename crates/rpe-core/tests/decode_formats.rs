@@ -1,0 +1,95 @@
+//! Multi-format decode → render smoke test (M3 / A3).
+//!
+//! No RAW files ship in the repo, so this is **fixture-gated**: it discovers
+//! real samples at runtime and asserts the same invariants on each, regardless
+//! of format (ARW, CR2/CR3, NEF, RAF, DNG, …). With no samples present it skips,
+//! exactly like the other fixture-dependent tests (`scripts/fetch-sample.sh`).
+//!
+//! Point it at a directory of RAWs with `RPE_SAMPLE_DIR=/path/to/raws`, or drop
+//! files in `<workspace>/samples`. This is what turns "we support format X" from
+//! a claim into a check: drop an X file in and the suite validates it end to end.
+
+use std::path::PathBuf;
+
+use rpe_core::{decode, is_supported, probe, CpuRenderer, DevelopSettings, RenderParams, Renderer};
+
+/// Where to look for sample RAWs: `$RPE_SAMPLE_DIR` if set, else the workspace
+/// `samples/` directory that `scripts/fetch-sample.sh` populates.
+fn sample_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("RPE_SAMPLE_DIR") {
+        return PathBuf::from(dir);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples")
+}
+
+/// Every supported RAW directly inside the sample dir (non-recursive).
+fn samples() -> Vec<PathBuf> {
+    let dir = sample_dir();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && is_supported(p))
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn every_sample_probes_decodes_and_renders() {
+    let files = samples();
+    if files.is_empty() {
+        eprintln!(
+            "skipping: no sample RAWs in {} (set RPE_SAMPLE_DIR or run scripts/fetch-sample.sh)",
+            sample_dir().display()
+        );
+        return;
+    }
+
+    for path in files {
+        let label = path.file_name().unwrap().to_string_lossy().to_string();
+
+        // 1. Cheap metadata probe: sane sensor specs.
+        let md = probe(&path).unwrap_or_else(|e| panic!("{label}: probe failed: {e}"));
+        assert!(
+            md.width > 0 && md.height > 0,
+            "{label}: zero sensor dimensions"
+        );
+        assert!(md.bits_per_sample > 0, "{label}: zero bit depth");
+
+        // 2. Full decode: one sample per photosite.
+        let raw = decode(&path).unwrap_or_else(|e| panic!("{label}: decode failed: {e}"));
+        assert_eq!(
+            raw.samples.len(),
+            raw.width * raw.height,
+            "{label}: sample count != width*height"
+        );
+
+        // 3. Renderable mosaics must develop to a non-degenerate image (a broken
+        //    CFA mapping or all-black decode would collapse to a single value).
+        if md.is_renderable() {
+            let renderer = CpuRenderer::default();
+            let params = RenderParams::for_max_dim(&raw, 256);
+            let out = renderer
+                .render(&raw, &DevelopSettings::default(), &params)
+                .unwrap_or_else(|e| panic!("{label}: render failed: {e}"));
+            assert!(
+                out.image.width > 0 && out.image.height > 0,
+                "{label}: empty render"
+            );
+
+            let first = out.image.rgba.chunks_exact(4).next().unwrap();
+            let uniform = out
+                .image
+                .rgba
+                .chunks_exact(4)
+                .all(|px| px[..3] == first[..3]);
+            assert!(
+                !uniform,
+                "{label}: render is a single flat color (degenerate)"
+            );
+        }
+    }
+}
