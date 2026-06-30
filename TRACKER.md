@@ -53,7 +53,13 @@ move. Full tone/color/geometry and render snapshot tests remain (M1).
 - **M2 — Culling & GUI polish:** multi-select culling, filmstrip,
   filter/sort/group controls, histogram panel, native import dialog polish.
 - **M3 — More formats:** CR3, NEF, RAF, DNG, … and import robustness
-  (missing/offline rescan).
+  (missing/offline rescan). _Phase A (format enablement) landed:_ import now
+  recognizes every format the decoder backend supports (CR2/CR3, NEF, RAF, DNG,
+  ORF, RW2, …), and the demosaic is generalized beyond 2×2 Bayer to arbitrary
+  CFA repeats (6×6 X-Trans), with a `can-catalog` vs `can-fully-render`
+  capability split (`ImageMetadata::is_renderable`). Remaining: per-format
+  validation against real fixtures (color matrix / WB / levels, linear DNG) and
+  the import-robustness rescan/relink.
 - **M4 — Catalog scale & interop:** SQL-backed queries for large catalogs,
   virtual copies / edit history, collections, XMP sidecar interop.
 

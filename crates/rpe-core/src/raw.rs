@@ -2,7 +2,9 @@
 //! model ([`ImageMetadata`], [`DecodedRaw`]) so nothing above this module
 //! depends on the decoder library.
 
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
@@ -11,15 +13,30 @@ use rawler::{RawImage, RawImageData};
 use crate::error::{CoreError, Result};
 use crate::metadata::{GpsCoord, ImageMetadata, Orientation};
 
-/// File extensions we currently recognize as decodable RAWs. More formats will
-/// be added here (and validated) as support grows.
-pub const SUPPORTED_EXTENSIONS: &[&str] = &["arw"];
+/// Lower-cased set of file extensions we recognize as decodable RAWs, sourced
+/// directly from the decoder backend so the catalog stays in lockstep with what
+/// can actually be decoded (ARW, CR2/CR3, NEF, RAF, DNG, ORF, RW2, …).
+///
+/// Recognition here gates **import** — i.e. whether we catalog the file and pull
+/// its metadata + embedded preview. Whether the *render pipeline* can fully
+/// develop a given file's mosaic is a separate question, answered by
+/// [`ImageMetadata::is_renderable`]; a file can be importable but not yet
+/// fully renderable (e.g. a 4-color CYGM/RGBE sensor).
+fn supported_extensions() -> &'static HashSet<String> {
+    static EXTS: OnceLock<HashSet<String>> = OnceLock::new();
+    EXTS.get_or_init(|| {
+        rawler::decoders::supported_extensions()
+            .iter()
+            .map(|e| e.to_ascii_lowercase())
+            .collect()
+    })
+}
 
-/// Whether a path has an extension we attempt to decode.
+/// Whether a path has an extension we attempt to decode (case-insensitive).
 pub fn is_supported(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| SUPPORTED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .map(|e| supported_extensions().contains(&e.to_ascii_lowercase()))
         .unwrap_or(false)
 }
 
@@ -204,5 +221,50 @@ fn dms_to_decimal(dms: [rawler::formats::tiff::Rational; 3], reference: Option<&
     match reference {
         Some("S") | Some("W") => -decimal,
         _ => decimal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn recognizes_common_raw_formats_case_insensitively() {
+        // M3 target formats plus the original ARW, in mixed case.
+        for ext in [
+            "arw", "ARW", "Cr3", "nef", "RAF", "dng", "cr2", "orf", "rw2",
+        ] {
+            let p = PathBuf::from(format!("/photos/IMG_0001.{ext}"));
+            assert!(is_supported(&p), "expected {ext} to be supported");
+        }
+    }
+
+    #[test]
+    fn rejects_non_raw_and_extensionless() {
+        for p in [
+            "/photos/pic.jpg",
+            "/photos/pic.png",
+            "/photos/pic.txt",
+            "/photos/README",
+        ] {
+            assert!(
+                !is_supported(&PathBuf::from(p)),
+                "expected {p} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn allowlist_matches_decoder_backend() {
+        // The catalog's notion of "importable" must track exactly what the
+        // decoder can actually open, so cataloging never promises more than
+        // decode can deliver (and never less).
+        let ours = supported_extensions();
+        let backend: HashSet<String> = rawler::decoders::supported_extensions()
+            .iter()
+            .map(|e| e.to_ascii_lowercase())
+            .collect();
+        assert_eq!(ours, &backend);
     }
 }

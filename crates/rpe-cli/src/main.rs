@@ -302,12 +302,25 @@ fn cmd_info(catalog: &Catalog, id: i64) -> Result<()> {
             .unwrap_or_else(|| "-".into()),
     );
     println!(
-        "  sensor      : {} x {} ({:.1} MP), {}, {} bit",
+        "  sensor      : {} x {} ({:.1} MP), {} bit",
         m.width,
         m.height,
         m.megapixels(),
-        m.cfa_pattern,
         m.bits_per_sample
+    );
+    let (cw, ch) = m.cfa_dims();
+    println!(
+        "  cfa         : {} ({cw}x{ch}){}",
+        if m.cfa_pattern.is_empty() {
+            "-"
+        } else {
+            &m.cfa_pattern
+        },
+        if m.is_renderable() {
+            ""
+        } else {
+            "  [preview-only: render not yet supported]"
+        },
     );
     println!(
         "  levels      : black {:?}, white {}",
@@ -456,6 +469,13 @@ fn cmd_render(
     println!("Decoding {} ...", a.path.display());
     let decoded =
         rpe_core::decode(&a.path).with_context(|| format!("decoding {}", a.path.display()))?;
+    if !decoded.metadata.is_renderable() {
+        eprintln!(
+            "warning: CFA pattern '{}' isn't fully supported by the render \
+             pipeline yet; output may be approximate.",
+            decoded.metadata.cfa_pattern,
+        );
+    }
     let renderer = CpuRenderer {
         histogram_bins: bins,
     };

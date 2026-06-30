@@ -156,20 +156,54 @@ impl ImageMetadata {
         (self.width as f64 * self.height as f64) / 1_000_000.0
     }
 
-    /// CFA color at sensor pixel (`row`, `col`) for a 2×2 Bayer pattern, with
-    /// the pattern's first character aligned to pixel (0,0). Coordinates are
+    /// CFA repeat dimensions `(width, height)` implied by the pattern string,
+    /// following the decoder's convention (a `w×h` pattern is the row-major
+    /// concatenation of its cells, so its length fixes the shape): 4 → 2×2
+    /// Bayer, 36 → 6×6 X-Trans, 16 → 2×8, 144 → 12×12. Anything else (empty or
+    /// an unrecognized length) falls back to 2×2, which [`Self::cfa_color_at`]
+    /// then treats as RGGB.
+    pub fn cfa_dims(&self) -> (usize, usize) {
+        match self.cfa_pattern.len() {
+            36 => (6, 6),
+            16 => (2, 8),
+            144 => (12, 12),
+            _ => (2, 2),
+        }
+    }
+
+    /// CFA color at sensor pixel (`row`, `col`), with the pattern's first
+    /// character aligned to pixel (0,0). Handles arbitrary repeat shapes
+    /// ([`Self::cfa_dims`]) — 2×2 Bayer and 6×6 X-Trans alike. Coordinates are
     /// absolute sensor coordinates so the mosaic phase is preserved even after
-    /// cropping to the active area. Non-2×2 / non-RGB patterns fall back to
-    /// RGGB (the only sensor layout currently supported end-to-end).
+    /// cropping to the active area. A pattern whose length doesn't match its
+    /// inferred shape (or an unrecognized one) falls back to RGGB.
     pub fn cfa_color_at(&self, row: usize, col: usize) -> CfaColor {
         let pat = self.cfa_pattern.as_bytes();
-        let pat: &[u8] = if pat.len() == 4 { pat } else { b"RGGB" };
-        let idx = (row % 2) * 2 + (col % 2);
+        let (w, h) = self.cfa_dims();
+        let idx = if pat.len() == w * h {
+            (row % h) * w + (col % w)
+        } else {
+            // Unrecognized pattern: behave as a 2×2 RGGB sensor.
+            return match (row % 2) * 2 + (col % 2) {
+                0 => CfaColor::Red,
+                3 => CfaColor::Blue,
+                _ => CfaColor::Green,
+            };
+        };
         match pat[idx] {
             b'R' => CfaColor::Red,
             b'B' => CfaColor::Blue,
             _ => CfaColor::Green,
         }
+    }
+
+    /// Whether the render pipeline can fully develop this file's mosaic. True
+    /// for 3-color RGB CFAs (Bayer, X-Trans); false for 4-color sensors
+    /// (RGBE/CYGM) or empty/linear patterns, which can still be imported,
+    /// catalogued, and shown via their embedded preview.
+    pub fn is_renderable(&self) -> bool {
+        let pat = self.cfa_pattern.as_bytes();
+        !pat.is_empty() && pat.iter().all(|c| matches!(c, b'R' | b'G' | b'B'))
     }
 
     /// Human-friendly shutter speed, e.g. "1/250" or "2.0".
@@ -239,6 +273,42 @@ mod tests {
     fn cfa_color_at_falls_back_for_unknown_pattern() {
         let m = meta("XTRANS");
         assert_eq!(m.cfa_color_at(0, 0), CfaColor::Red); // RGGB fallback
+    }
+
+    /// Canonical Fuji X-Trans 6×6 mosaic (row-major), e.g.
+    /// `GGR GGB / GGB GGR / RBG RBG / GGB GGR / GGR GGB / BRG BRG`.
+    const XTRANS: &str = "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG";
+
+    #[test]
+    fn cfa_dims_inferred_from_pattern_length() {
+        assert_eq!(meta("RGGB").cfa_dims(), (2, 2));
+        assert_eq!(meta(XTRANS).cfa_dims(), (6, 6));
+        assert_eq!(meta("XTRANS").cfa_dims(), (2, 2)); // unrecognized length
+    }
+
+    #[test]
+    fn cfa_color_at_xtrans_6x6() {
+        let m = meta(XTRANS);
+        // Hand-checked cells against the pattern string above.
+        assert_eq!(m.cfa_color_at(0, 0), CfaColor::Green);
+        assert_eq!(m.cfa_color_at(0, 2), CfaColor::Red);
+        assert_eq!(m.cfa_color_at(0, 5), CfaColor::Blue);
+        assert_eq!(m.cfa_color_at(2, 0), CfaColor::Red);
+        assert_eq!(m.cfa_color_at(2, 1), CfaColor::Blue);
+        assert_eq!(m.cfa_color_at(5, 0), CfaColor::Blue);
+        // Pattern tiles across the whole sensor (period 6 in both axes), so a
+        // cell repeats every +6 in either axis.
+        assert_eq!(m.cfa_color_at(6, 6), CfaColor::Green);
+        assert_eq!(m.cfa_color_at(8, 6), CfaColor::Red); // == cell (2, 0)
+    }
+
+    #[test]
+    fn is_renderable_for_rgb_cfas_only() {
+        assert!(meta("RGGB").is_renderable()); // Bayer
+        assert!(meta(XTRANS).is_renderable()); // X-Trans
+        assert!(!meta("CYGM").is_renderable()); // 4-color CMY sensor
+        assert!(!meta("RGBE").is_renderable()); // 4-color RGBE sensor
+        assert!(!meta("").is_renderable()); // linear / no mosaic
     }
 
     #[test]
