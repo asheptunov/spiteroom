@@ -200,6 +200,22 @@ impl Catalog {
         self.exec_update(id, "missing = ?2", params![id, missing as i64])
     }
 
+    /// Re-point an asset to a new original location and clear its `missing`
+    /// flag. Used by [`crate::rescan::relink`] once a moved/renamed file is
+    /// matched by content hash; `filename` is refreshed from the new path. The
+    /// content hash is unchanged (same bytes), so this stays non-destructive.
+    pub fn relink_path(&self, id: AssetId, new_path: &Path) -> Result<()> {
+        let filename = new_path
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_default();
+        self.exec_update(
+            id,
+            "path = ?2, filename = ?3, missing = 0",
+            params![id, new_path.to_string_lossy(), filename],
+        )
+    }
+
     fn exec_update(&self, id: AssetId, set_clause: &str, p: impl rusqlite::Params) -> Result<()> {
         let n = self
             .conn
