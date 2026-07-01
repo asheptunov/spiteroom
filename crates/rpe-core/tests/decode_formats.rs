@@ -48,11 +48,14 @@ fn every_sample_probes_decodes_and_renders() {
         return;
     }
 
-    for path in files {
+    let mut validated: Vec<String> = Vec::new();
+    let mut non_bayer_verified = false;
+
+    for path in &files {
         let label = path.file_name().unwrap().to_string_lossy().to_string();
 
         // 1. Cheap metadata probe: sane sensor specs.
-        let md = probe(&path).unwrap_or_else(|e| panic!("{label}: probe failed: {e}"));
+        let md = probe(path).unwrap_or_else(|e| panic!("{label}: probe failed: {e}"));
         assert!(
             md.width > 0 && md.height > 0,
             "{label}: zero sensor dimensions"
@@ -60,12 +63,19 @@ fn every_sample_probes_decodes_and_renders() {
         assert!(md.bits_per_sample > 0, "{label}: zero bit depth");
 
         // 2. Full decode: one sample per photosite.
-        let raw = decode(&path).unwrap_or_else(|e| panic!("{label}: decode failed: {e}"));
+        let raw = decode(path).unwrap_or_else(|e| panic!("{label}: decode failed: {e}"));
         assert_eq!(
             raw.samples.len(),
             raw.width * raw.height,
             "{label}: sample count != width*height"
         );
+
+        // A non-2×2 CFA (e.g. 6×6 X-Trans) means this file really exercised the
+        // generalized demosaic — the thing synthetic ARW/Bayer tests can't cover.
+        let (cw, ch) = md.cfa_dims();
+        if md.is_renderable() && (cw, ch) != (2, 2) {
+            non_bayer_verified = true;
+        }
 
         // 3. Renderable mosaics must develop to a non-degenerate image (a broken
         //    CFA mapping or all-black decode would collapse to a single value).
@@ -91,5 +101,34 @@ fn every_sample_probes_decodes_and_renders() {
                 "{label}: render is a single flat color (degenerate)"
             );
         }
+
+        let cfa = if md.cfa_pattern.is_empty() {
+            "linear".to_string()
+        } else {
+            format!("{} {cw}×{ch}", md.cfa_pattern)
+        };
+        let note = if md.is_renderable() {
+            ""
+        } else {
+            " [preview-only]"
+        };
+        validated.push(format!(
+            "{label}: {} {} — CFA {cfa}{note}",
+            md.make.trim(),
+            md.model.trim()
+        ));
+    }
+
+    // Log exactly what was exercised, so a reviewer can see in CI which formats
+    // (and which CFA layouts) were actually verified — not just that N passed.
+    eprintln!("verified {} sample(s):", validated.len());
+    for line in &validated {
+        eprintln!("  {line}");
+    }
+    if !non_bayer_verified {
+        eprintln!(
+            "note: only 2×2 Bayer CFAs among the fixtures — add a non-Bayer sample \
+             (e.g. a Fuji X-Trans RAF) to verify the generalized demosaic on real data."
+        );
     }
 }

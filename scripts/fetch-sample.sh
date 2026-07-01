@@ -1,28 +1,60 @@
 #!/usr/bin/env bash
-# Fetch the RAW test fixture used by decode/render E2E tests.
+# Fetch the RAW test fixtures used by decode/render E2E tests.
 #
-# The fixture is a real photo stored as an asset on a PRIVATE GitHub Release in
-# this repo. It is only downloadable with repo access; in CI we use the built-in
+# Fixtures are real photos stored as assets on a PRIVATE GitHub Release in this
+# repo — one small file per supported format (ARW, CR2, CR3, NEF, RAF, DNG, …).
+# They're only downloadable with repo access; in CI we use the built-in
 # GITHUB_TOKEN (no AWS keys or hand-managed secrets). Locally, an authenticated
-# `gh` works too. Tests that need it are gated on its presence, so this is a
-# best-effort fetch: if it fails, those tests skip rather than error.
+# `gh` works too. Tests that need them are gated on presence, so this is a
+# best-effort fetch: a missing fixture makes *that format's* checks skip (see
+# crates/rpe-core/tests/decode_formats.rs), it never errors.
+#
+# Adding a format: upload one small sample of it to the '$RELEASE_TAG' release
+# (any filename with the right extension) and add the extension to FORMATS below.
 set -euo pipefail
 
 REPO="${GITHUB_REPOSITORY:-asheptunov/raw-photo-editor}"
 RELEASE_TAG="test-fixtures"
-FIXTURE="DSC00121.ARW"
 DEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/samples"
+
+# One fixture per format we claim to support. RAF is Fuji X-Trans (non-Bayer) —
+# the case that exercises the generalized demosaic beyond a 2×2 mosaic.
+FORMATS=(ARW CR2 CR3 NEF RAF DNG)
 
 mkdir -p "$DEST_DIR"
 
-if [[ -f "$DEST_DIR/$FIXTURE" ]]; then
-  echo "fixture already present: $DEST_DIR/$FIXTURE"
-  exit 0
-fi
+# Do we already have a file with this extension (either case)?
+have_ext() {
+  local lc
+  lc="$(echo "$1" | tr '[:upper:]' '[:lower:]')"
+  ls "$DEST_DIR"/*."$1" "$DEST_DIR"/*."$lc" >/dev/null 2>&1
+}
 
-echo "downloading fixture $FIXTURE from $REPO release '$RELEASE_TAG'..."
-if gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "$FIXTURE" --dir "$DEST_DIR"; then
-  echo "fixture ready: $DEST_DIR/$FIXTURE"
-else
-  echo "WARNING: could not fetch fixture; decode/render E2E tests will skip." >&2
+present=0
+missing=()
+for ext in "${FORMATS[@]}"; do
+  if have_ext "$ext"; then
+    echo "present: .$ext"
+    present=$((present + 1))
+    continue
+  fi
+  lc="$(echo "$ext" | tr '[:upper:]' '[:lower:]')"
+  fetched=0
+  for pat in "*.$ext" "*.$lc"; do
+    if gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "$pat" --dir "$DEST_DIR" 2>/dev/null; then
+      fetched=1
+      break
+    fi
+  done
+  if [[ $fetched -eq 1 ]]; then
+    echo "fetched: .$ext"
+    present=$((present + 1))
+  else
+    missing+=("$ext")
+  fi
+done
+
+echo "fixtures ready: $present/${#FORMATS[@]} formats in $DEST_DIR"
+if [[ ${#missing[@]} -gt 0 ]]; then
+  echo "WARNING: no fixture for: ${missing[*]} (their format's tests will skip)" >&2
 fi
