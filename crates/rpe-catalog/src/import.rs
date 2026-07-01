@@ -109,8 +109,9 @@ fn probe_candidate(path: &Path) -> std::result::Result<Candidate, String> {
 }
 
 /// Streaming SHA-256 of a file's bytes (for duplicate detection across
-/// renames/moves).
-fn hash_file(path: &Path) -> std::io::Result<String> {
+/// renames/moves). Shared with [`crate::rescan`], which uses the same hash to
+/// re-point moved originals.
+pub(crate) fn hash_file(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20]; // 1 MiB

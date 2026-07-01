@@ -9,6 +9,7 @@ pub mod error;
 pub mod import;
 pub mod model;
 pub mod query;
+pub mod rescan;
 pub mod session;
 pub mod store;
 
@@ -16,5 +17,6 @@ pub use error::{CatalogError, Result};
 pub use import::{import_dir, ImportReport};
 pub use model::{Asset, AssetId, ColorLabel, CullState, Flag};
 pub use query::{filter, group, sort, Filter, Group, GroupBy, SortKey, SortOrder};
+pub use rescan::{relink, rescan, RelinkReport, RescanReport};
 pub use session::{Module, Session};
 pub use store::{Catalog, NewAsset};
