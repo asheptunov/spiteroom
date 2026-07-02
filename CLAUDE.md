@@ -1,5 +1,49 @@
 # Project guidance
 
+## Opening PRs
+
+CI has two independent jobs; both must be green before merging.
+
+### PR gate (description quality)
+
+The gate script (`scripts/pr_gate.py`) rejects the PR unless:
+
+1. **`## How to verify`** (or `## How to reproduce`) section exists and is
+   non-empty — put concrete CLI commands or GUI click-through steps here,
+   not vague prose.
+2. **Tests or justification** — if any `crates/*/src/*.rs` file changed, the PR
+   must *either* add/modify test files (or add `#[test]` lines in the diff)
+   *or* include a justification line anywhere in the body:
+   ```
+   no-e2e: <reason, e.g. 'pure refactor, covered by existing smoke tests'>
+   ```
+
+The gate re-runs on every push, so fixing the description after the fact works —
+just `gh pr edit <N> --body "..."`.
+
+### CI (build + tests)
+
+- `cargo fmt --check` and `cargo clippy --workspace` (warnings = errors).
+- All `cargo test --workspace` tests pass.
+- Engine crates (`rpe-core`, `rpe-catalog`) need **≥ 80 % line coverage** on
+  the diff (`cargo-llvm-cov` + `diff-cover`). Binary crates (`rpe-cli`,
+  `rpe-gui`) are excluded from line coverage; they rely on smoke tests and the
+  manual repro in `## How to verify`.
+
+### Minimal PR body template
+
+```markdown
+## Summary
+<what changed and why>
+
+no-e2e: <reason>          ← include when no tests were added/changed
+
+## How to verify
+<concrete steps — CLI commands or GUI click-through>
+```
+
+---
+
 ## Parallel work lanes (git worktrees)
 
 Multiple Claude sessions can work different issues concurrently without contending,
