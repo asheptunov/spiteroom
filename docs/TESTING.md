@@ -30,17 +30,29 @@ plain text, runnable with `cargo test`, and reviewable without reading Rust.
 - **PR gate** — required "How to verify / reproduce" section; and source changes
   must come with test changes or an explicit `no-e2e: <reason>` (see
   `scripts/pr_gate.py`).
+- **Parity non-regression** — the default render is scored against a Lightroom
+  reference export (CIELAB, split into tone/color; see
+  `documentation/render-pipeline.md`) and **ratcheted** against
+  `crates/rpe-core/tests/parity_baseline.json`: any metric drifting above its
+  committed baseline (+ small tolerance) fails. Improvements pass; intentional
+  trade-offs update the baseline in the same PR, so the regression is a
+  reviewable diff.
 
 ## Test fixtures
 
-Decode/render tests need a real RAW. The 54 MB Sony A1 II sample is **not** in
-git (large, not redistributable). It lives as an asset on a **private GitHub
-Release** (`test-fixtures` tag) and is fetched by `scripts/fetch-sample.sh`:
+Decode/render tests need a real RAW, and the parity gate needs its Lightroom
+reference render. Both fixtures — the 54 MB Sony A1 II sample and its 22 MB
+Lightroom-defaults JPEG — are **not** in git (large, not redistributable). They
+live as assets on a **private GitHub Release** (`test-fixtures` tag) and are
+fetched by `scripts/fetch-sample.sh`:
 
 - **CI** uses the built-in `GITHUB_TOKEN` (repo-scoped, no extra secrets).
-- **Locally** an authenticated `gh` fetches it.
-- Tests that need it are **gated on its presence** (`decode_real_sample_if_present`
-  style), so they skip cleanly if it's unavailable rather than failing spuriously.
+- **Locally** an authenticated `gh` fetches them.
+- Tests that need them are **gated on their presence** via
+  `rpe_core::test_support::fixtures_or_skip`, so they skip cleanly if
+  unavailable rather than failing spuriously. CI jobs that fetch fixtures set
+  `RPE_REQUIRE_SAMPLES=1` to invert that: there, a missing fixture is a
+  failure, so a broken fetch can't silently pass.
 
 ## Platforms
 

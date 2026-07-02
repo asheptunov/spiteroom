@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Fetch the RAW test fixtures used by decode/render E2E tests.
+# Fetch the RAW test fixtures used by decode/render E2E tests, plus named
+# companion fixtures (the Lightroom-rendered reference for the parity gate).
 #
 # Fixtures are real photos stored as assets on a PRIVATE GitHub Release in this
-# repo — one small file per supported format (ARW, CR2, CR3, NEF, RAF, DNG, …).
-# They're only downloadable with repo access; in CI we use the built-in
-# GITHUB_TOKEN (no AWS keys or hand-managed secrets). Locally, an authenticated
-# `gh` works too. Tests that need them are gated on presence, so this is a
-# best-effort fetch: a missing fixture makes *that format's* checks skip (see
-# crates/rpe-core/tests/decode_formats.rs), it never errors.
+# repo — one small file per supported format (ARW, CR2, CR3, NEF, RAF, DNG, …),
+# plus specific named files. They're only downloadable with repo access; in CI
+# we use the built-in GITHUB_TOKEN (no AWS keys or hand-managed secrets).
+# Locally, an authenticated `gh` works too. Tests that need them are gated on
+# presence, so this is a best-effort fetch: a missing fixture makes its checks
+# skip (see crates/rpe-core/tests/decode_formats.rs), it never errors. CI jobs
+# that fetch fixtures set RPE_REQUIRE_SAMPLES so fixture-gated tests fail
+# instead of skipping when a fetch silently broke.
 #
 # Adding a format: upload one small sample of it to the '$RELEASE_TAG' release
 # (any filename with the right extension) and add the extension to FORMATS below.
@@ -20,6 +23,12 @@ DEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/samples"
 # One fixture per format we claim to support. RAF is Fuji X-Trans (non-Bayer) —
 # the case that exercises the generalized demosaic beyond a 2×2 mosaic.
 FORMATS=(ARW CR2 CR3 NEF RAF DNG)
+
+# Exact-name fixtures that aren't "any file of a format": reference renders
+# paired with a specific RAW (see crates/rpe-core/tests/parity_samples.rs).
+NAMED=(
+  "DSC00121-lightroom-defaults-rendered.jpg"
+)
 
 mkdir -p "$DEST_DIR"
 
@@ -51,6 +60,18 @@ for ext in "${FORMATS[@]}"; do
     present=$((present + 1))
   else
     missing+=("$ext")
+  fi
+done
+
+for name in "${NAMED[@]}"; do
+  if [[ -f "$DEST_DIR/$name" ]]; then
+    echo "present: $name"
+    continue
+  fi
+  if gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "$name" --dir "$DEST_DIR" 2>/dev/null; then
+    echo "fetched: $name"
+  else
+    echo "WARNING: no fixture '$name' (the parity gate's tests will skip)" >&2
   fi
 done
 

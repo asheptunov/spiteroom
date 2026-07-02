@@ -43,7 +43,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Fetch test fixture (RAW) from private release
+      - name: Cache test fixtures
+        # Fixtures are immutable per release tag; key on the fetch script (it
+        # names the fixture set) so the cache rolls when the set changes.
+        uses: actions/cache@v4
+        with:
+          path: samples
+          key: test-fixtures-${{ hashFiles('scripts/fetch-sample.sh') }}
+      - name: Fetch test fixtures from private release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/fetch-sample.sh
@@ -52,6 +59,11 @@ jobs:
         # logic lives. The binary/UI crates (rpe-cli, rpe-gui) are verified by E2E
         # tests, the headless GUI smoke test, egui_kittest (planned), and the
         # enforced manual repro — line coverage there is low-signal.
+        # RPE_REQUIRE_SAMPLES: fixtures were just fetched, so fixture-gated
+        # tests must run — a broken fetch fails here instead of silently
+        # skipping those tests.
+        env:
+          RPE_REQUIRE_SAMPLES: 1
         run: |
           cargo llvm-cov --workspace \
             --ignore-filename-regex 'crates/rpe-(cli|gui)/' \
@@ -77,3 +89,33 @@ jobs:
             cobertura.xml
             diff-cover.md
           if-no-files-found: ignore
+
+  parity:
+    # Deliberately its own job (not a step in `test`): it yields a distinct
+    # named status check for branch protection, runs in parallel, and keeps
+    # the heavy full-res decode out of the instrumented llvm-cov run.
+    name: parity vs Lightroom reference
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache test fixtures
+        uses: actions/cache@v4
+        with:
+          path: samples
+          key: test-fixtures-${{ hashFiles('scripts/fetch-sample.sh') }}
+      - name: Fetch test fixtures from private release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/fetch-sample.sh
+      - name: Parity non-regression vs committed baseline
+        # Renders the sample RAW at defaults, scores it against the Lightroom
+        # reference (CIELAB, split into tone/color), and fails if any metric
+        # drifts above crates/rpe-core/tests/parity_baseline.json + tolerance.
+        # RPE_REQUIRE_SAMPLES turns a missing-fixture skip into a failure so
+        # the gate can't silently pass.
+        env:
+          RPE_REQUIRE_SAMPLES: 1
+        run: cargo test -p rpe-core --test parity_samples -- --ignored --nocapture

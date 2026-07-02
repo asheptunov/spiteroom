@@ -16,6 +16,8 @@ pub mod parity;
 pub mod preview;
 pub mod raw;
 pub mod render;
+#[doc(hidden)]
+pub mod test_support;
 
 pub use develop::{Crop, DevelopSettings, Profile, WhiteBalance};
 pub use error::{CoreError, Result};

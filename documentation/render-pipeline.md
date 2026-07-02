@@ -71,7 +71,10 @@ stage can be tuned against the error it owns. Both images are linearized,
 resized to a common size (absorbing demosaic/resampling/crop differences), and
 compared per pixel. Drive it with `rpe parity <raw> <reference> [--set f=v…]
 [--diff out.png]`; `crates/rpe-core/tests/parity_samples.rs` runs it over the
-`samples/` pair as a tracked (ignored, dev-local) regression guard.
+`samples/` fixture pair (fetched from the private `test-fixtures` release by
+`scripts/fetch-sample.sh`) and **ratchets** against the committed
+`parity_baseline.json` — CI's `parity` job fails any PR that regresses a
+metric beyond tolerance.
 
 ## Key data structures
 

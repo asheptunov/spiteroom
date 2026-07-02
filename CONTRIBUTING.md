@@ -39,6 +39,10 @@ The binary/UI crates (`rpe-cli`, `rpe-gui`) are excluded from line coverage and
 verified by E2E tests, the GUI smoke test, `egui_kittest` (planned), and the
 required manual repro.
 
+The **parity** check gates render changes on non-regression vs a Lightroom
+reference, ratcheted against `crates/rpe-core/tests/parity_baseline.json` —
+see [`docs/TESTING.md`](docs/TESTING.md) for the policy.
+
 ## Testing layers
 
 See [`docs/TESTING.md`](docs/TESTING.md) for the full strategy. In short:
