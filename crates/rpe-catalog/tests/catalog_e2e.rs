@@ -46,6 +46,7 @@ fn new_asset(path: &str, hash: &str, captured: &str, iso: u32) -> NewAsset {
         captured_at: Some(captured.to_string()),
         metadata: md,
         develop: DevelopSettings::default(),
+        frame_index: 0,
     }
 }
 

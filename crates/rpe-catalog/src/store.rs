@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rpe_core::{DevelopSettings, ImageMetadata};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::error::Result;
+use crate::error::{CatalogError, Result};
 use crate::model::{Asset, AssetId, ColorLabel, CullState, Flag};
 
 /// The data needed to catalogue a newly discovered file.
@@ -20,7 +20,15 @@ pub struct NewAsset {
     pub captured_at: Option<String>,
     pub metadata: ImageMetadata,
     pub develop: DevelopSettings,
+    /// 0-based frame within the file. 0 for ordinary RAWs; roll files (burst
+    /// CR3s) unpack into one asset per frame, all sharing path + content_hash.
+    pub frame_index: u32,
 }
+
+/// Current catalog schema version, stored in SQLite's `PRAGMA user_version`.
+/// v0 = the original unversioned schema (one asset per file, `path` UNIQUE);
+/// v1 = roll-file support (`frame_index` column, `UNIQUE(path, frame_index)`).
+const SCHEMA_VERSION: i32 = 1;
 
 /// A catalog database.
 pub struct Catalog {
@@ -44,15 +52,45 @@ impl Catalog {
         Ok(cat)
     }
 
+    /// Create or migrate the schema, versioned via `PRAGMA user_version`.
+    /// Version 0 is both "empty database" and "legacy pre-versioning catalog"
+    /// (they're distinguished by whether an `assets` table already exists).
+    /// Catalogs newer than this build refuse to open rather than corrupt data.
     fn init_schema(&self) -> Result<()> {
+        self.conn
+            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        let version: i32 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        match version {
+            0 => {
+                let has_assets: bool = self.conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='assets')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if has_assets {
+                    self.migrate_v0_to_v1()?;
+                } else {
+                    self.create_schema()?;
+                }
+                self.conn
+                    .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+            }
+            SCHEMA_VERSION => {}
+            newer => return Err(CatalogError::SchemaTooNew(newer, SCHEMA_VERSION)),
+        }
+        Ok(())
+    }
+
+    /// The current (v1) schema, created fresh.
+    fn create_schema(&self) -> Result<()> {
         self.conn.execute_batch(
             r#"
-            PRAGMA journal_mode = WAL;
-            PRAGMA foreign_keys = ON;
-
             CREATE TABLE IF NOT EXISTS assets (
                 id            INTEGER PRIMARY KEY,
-                path          TEXT NOT NULL UNIQUE,
+                path          TEXT NOT NULL,
+                frame_index   INTEGER NOT NULL DEFAULT 0,
                 filename      TEXT NOT NULL,
                 content_hash  TEXT NOT NULL,
                 file_size     INTEGER NOT NULL,
@@ -64,7 +102,8 @@ impl Catalog {
                 flag          INTEGER NOT NULL DEFAULT 0,
                 label         TEXT NOT NULL DEFAULT 'none',
                 notes         TEXT,
-                missing       INTEGER NOT NULL DEFAULT 0
+                missing       INTEGER NOT NULL DEFAULT 0,
+                UNIQUE (path, frame_index)
             );
 
             CREATE INDEX IF NOT EXISTS idx_assets_hash     ON assets(content_hash);
@@ -86,6 +125,59 @@ impl Catalog {
         Ok(())
     }
 
+    /// v0 → v1: add `frame_index` and relax `path UNIQUE` to
+    /// `UNIQUE(path, frame_index)`. SQLite can't alter constraints in place, so
+    /// the assets table is rebuilt and rows copied (ids preserved — `asset_tags`
+    /// references stay valid). Every pre-roll asset is frame 0 of its file.
+    fn migrate_v0_to_v1(&self) -> Result<()> {
+        self.conn.execute_batch(
+            r#"
+            PRAGMA foreign_keys = OFF;
+            BEGIN;
+
+            CREATE TABLE assets_v1 (
+                id            INTEGER PRIMARY KEY,
+                path          TEXT NOT NULL,
+                frame_index   INTEGER NOT NULL DEFAULT 0,
+                filename      TEXT NOT NULL,
+                content_hash  TEXT NOT NULL,
+                file_size     INTEGER NOT NULL,
+                imported_at   TEXT NOT NULL,
+                captured_at   TEXT,
+                metadata_json TEXT NOT NULL,
+                develop_json  TEXT NOT NULL,
+                rating        INTEGER NOT NULL DEFAULT 0,
+                flag          INTEGER NOT NULL DEFAULT 0,
+                label         TEXT NOT NULL DEFAULT 'none',
+                notes         TEXT,
+                missing       INTEGER NOT NULL DEFAULT 0,
+                UNIQUE (path, frame_index)
+            );
+
+            INSERT INTO assets_v1
+                (id, path, frame_index, filename, content_hash, file_size,
+                 imported_at, captured_at, metadata_json, develop_json,
+                 rating, flag, label, notes, missing)
+            SELECT
+                 id, path, 0, filename, content_hash, file_size,
+                 imported_at, captured_at, metadata_json, develop_json,
+                 rating, flag, label, notes, missing
+            FROM assets;
+
+            DROP TABLE assets;
+            ALTER TABLE assets_v1 RENAME TO assets;
+
+            CREATE INDEX IF NOT EXISTS idx_assets_hash     ON assets(content_hash);
+            CREATE INDEX IF NOT EXISTS idx_assets_captured ON assets(captured_at);
+            CREATE INDEX IF NOT EXISTS idx_assets_rating   ON assets(rating);
+
+            COMMIT;
+            PRAGMA foreign_keys = ON;
+            "#,
+        )?;
+        Ok(())
+    }
+
     /// Number of catalogued assets.
     pub fn count(&self) -> Result<u64> {
         let n: i64 = self
@@ -102,11 +194,12 @@ impl Catalog {
         let imported_at = chrono::Local::now().to_rfc3339();
         self.conn.execute(
             r#"INSERT INTO assets
-               (path, filename, content_hash, file_size, imported_at, captured_at,
-                metadata_json, develop_json)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+               (path, frame_index, filename, content_hash, file_size, imported_at,
+                captured_at, metadata_json, develop_json)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
             params![
                 a.path.to_string_lossy(),
+                a.frame_index,
                 a.filename,
                 a.content_hash,
                 a.file_size as i64,
@@ -138,6 +231,21 @@ impl Catalog {
             .query_row(
                 &format!("SELECT {COLS} FROM assets WHERE content_hash = ?1"),
                 params![hash],
+                |r| self.row_to_asset(r),
+            )
+            .optional()?;
+        self.attach_tags(asset)
+    }
+
+    /// Frame-aware duplicate lookup: all frames of a roll share one file (and
+    /// so one content hash); import dedup must key on `(hash, frame)` or only
+    /// the first frame of a re-imported roll would be considered new.
+    pub fn find_by_hash_and_frame(&self, hash: &str, frame_index: u32) -> Result<Option<Asset>> {
+        let asset = self
+            .conn
+            .query_row(
+                &format!("SELECT {COLS} FROM assets WHERE content_hash = ?1 AND frame_index = ?2"),
+                params![hash, frame_index],
                 |r| self.row_to_asset(r),
             )
             .optional()?;
@@ -291,6 +399,7 @@ impl Catalog {
         Ok(Asset {
             id: r.get("id")?,
             path: PathBuf::from(path_str),
+            frame_index: r.get::<_, i64>("frame_index")? as u32,
             filename: r.get("filename")?,
             content_hash: r.get("content_hash")?,
             file_size: r.get::<_, i64>("file_size")? as u64,
@@ -312,7 +421,7 @@ impl Catalog {
 
 /// Column list shared by all asset SELECTs so [`Catalog::row_to_asset`] can use
 /// names consistently.
-const COLS: &str = "id, path, filename, content_hash, file_size, imported_at, \
+const COLS: &str = "id, path, frame_index, filename, content_hash, file_size, imported_at, \
                     captured_at, metadata_json, develop_json, rating, flag, label, \
                     notes, missing";
 

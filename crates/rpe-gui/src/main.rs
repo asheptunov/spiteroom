@@ -80,6 +80,8 @@ struct RpeApp {
     /// the preview renders full-frame and a draggable crop rect is overlaid.
     crop_edit: Option<CropEdit>,
     import_path: String,
+    /// Roll-file (burst CR3) handling for the next import.
+    roll_policy: rpe_catalog::RollPolicy,
     status: String,
     /// Which channels the develop histogram draws.
     hist_view: HistogramView,
@@ -153,6 +155,7 @@ impl RpeApp {
             history: EditHistory::default(),
             crop_edit: None,
             import_path: String::new(),
+            roll_policy: rpe_catalog::RollPolicy::default(),
             status: String::new(),
             hist_view: HistogramView::default(),
         };
@@ -273,10 +276,18 @@ impl RpeApp {
         if dir.as_os_str().is_empty() {
             return;
         }
-        match rpe_catalog::import_dir(&self.session.catalog, &dir, true) {
+        match rpe_catalog::import_dir_with(&self.session.catalog, &dir, true, self.roll_policy) {
             Ok(report) => {
+                let rolls = if report.rolls_detected > 0 {
+                    format!(
+                        ", {} roll(s) → {} frame(s)",
+                        report.rolls_detected, report.roll_frames_imported
+                    )
+                } else {
+                    String::new()
+                };
                 self.status = format!(
-                    "imported {}, skipped {} dup(s), {} failed",
+                    "imported {}, skipped {} dup(s), {} failed{rolls}",
                     report.imported_count(),
                     report.skipped_duplicates,
                     report.failed.len()
@@ -376,6 +387,35 @@ impl RpeApp {
                 if ui.button("Import").clicked() {
                     self.do_import();
                 }
+                {
+                    use rpe_catalog::RollPolicy;
+                    let label = match self.roll_policy {
+                        RollPolicy::Unpack => "rolls: unpack",
+                        RollPolicy::First => "rolls: first",
+                        RollPolicy::Skip => "rolls: skip",
+                    };
+                    egui::ComboBox::from_id_salt("roll_policy")
+                        .selected_text(label)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.roll_policy,
+                                RollPolicy::Unpack,
+                                "unpack burst frames",
+                            );
+                            ui.selectable_value(
+                                &mut self.roll_policy,
+                                RollPolicy::First,
+                                "first frame only",
+                            );
+                            ui.selectable_value(
+                                &mut self.roll_policy,
+                                RollPolicy::Skip,
+                                "skip roll files",
+                            );
+                        })
+                        .response
+                        .on_hover_text("How to import multi-frame roll files (RAW-burst CR3s)");
+                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(&self.status);
@@ -429,7 +469,7 @@ impl RpeApp {
                 };
 
                 if let Some(a) = self.asset(id) {
-                    ui.label(truncate(&a.filename, 26));
+                    ui.label(truncate(&a.display_name(), 26));
                     ui.horizontal(|ui| {
                         ui.label(stars(a.cull.rating));
                         ui.label(flag_glyph(a.cull.flag));
@@ -728,7 +768,7 @@ impl RpeApp {
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- header / cull ---
         if let Some(a) = self.asset(id) {
-            ui.heading(truncate(&a.filename, 28));
+            ui.heading(truncate(&a.display_name(), 28));
             ui.label(format!("{} {}", a.metadata.make, a.metadata.model));
             if let Some(iso) = a.metadata.iso {
                 ui.label(format!(
@@ -1617,6 +1657,7 @@ mod smoke {
             captured_at: md.captured_at.clone(),
             metadata: md,
             develop: DevelopSettings::default(),
+            frame_index: 0,
         }
     }
 

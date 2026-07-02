@@ -45,6 +45,7 @@ fn insert_at(cat: &Catalog, path: &Path, hash: &str) -> AssetId {
         captured_at: None,
         metadata: fake_metadata(),
         develop: DevelopSettings::default(),
+        frame_index: 0,
     };
     cat.insert_asset(&na).unwrap()
 }

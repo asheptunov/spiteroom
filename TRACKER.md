@@ -63,8 +63,12 @@ move. Full tone/color/geometry and render snapshot tests remain (M1).
   and import is hardened against corrupt/partial/unreadable files — decoder
   panics are contained per file (`ImportReport::failed`), and subsampled
   sRAW/linear files (`cpp != 1`) are imported as preview-only instead of fed to
-  the demosaic. Remaining: deeper per-format validation against real fixtures
-  (color matrix / WB / levels, linear DNG) and roll-file unpacking (#24).
+  the demosaic. _Roll files (#24) landed:_ multi-frame burst CR3s unpack into
+  one asset per frame (`frame_index`, schema v1 via `PRAGMA user_version`) with
+  a selectable import policy (`--rolls unpack|first|skip`, GUI dropdown);
+  awaiting a real R6 II roll fixture to un-skip the E2E. Remaining: deeper
+  per-format validation against real fixtures (color matrix / WB / levels,
+  linear DNG).
 - **M4 — Catalog scale & interop:** SQL-backed queries for large catalogs,
   virtual copies / edit history, collections, XMP sidecar interop.
 

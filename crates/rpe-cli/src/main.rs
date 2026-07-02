@@ -7,9 +7,11 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use rpe_catalog::{group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, SortKey, SortOrder};
+use rpe_catalog::{
+    group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, RollPolicy, SortKey, SortOrder,
+};
 use rpe_core::render::{Renderer, StageStatus};
 use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance};
 
@@ -32,6 +34,10 @@ enum Command {
         /// Only scan the top level (no subdirectories).
         #[arg(long)]
         no_recursive: bool,
+        /// How to handle multi-frame roll files (burst CR3s):
+        /// unpack every frame as its own asset, keep only the first, or skip.
+        #[arg(long, value_enum, default_value_t = RollArg::Unpack)]
+        rolls: RollArg,
     },
     /// Re-check originals on disk and flag any that are now missing (or have
     /// reappeared). Never reads pixels or modifies originals.
@@ -203,7 +209,11 @@ fn main() -> Result<()> {
         .with_context(|| format!("opening catalog {}", cli.catalog.display()))?;
 
     match cmd {
-        Command::Import { dir, no_recursive } => cmd_import(&catalog, &dir, !no_recursive),
+        Command::Import {
+            dir,
+            no_recursive,
+            rolls,
+        } => cmd_import(&catalog, &dir, !no_recursive, rolls.into()),
         Command::Rescan => cmd_rescan(&catalog),
         Command::Relink { dir } => cmd_relink(&catalog, &dir),
         Command::List(args) => cmd_list(&catalog, &args),
@@ -255,18 +265,42 @@ fn main() -> Result<()> {
     }
 }
 
-fn cmd_import(catalog: &Catalog, dir: &Path, recursive: bool) -> Result<()> {
+/// CLI-facing mirror of [`RollPolicy`] (clap needs a local ValueEnum).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum RollArg {
+    Unpack,
+    First,
+    Skip,
+}
+
+impl From<RollArg> for RollPolicy {
+    fn from(a: RollArg) -> Self {
+        match a {
+            RollArg::Unpack => RollPolicy::Unpack,
+            RollArg::First => RollPolicy::First,
+            RollArg::Skip => RollPolicy::Skip,
+        }
+    }
+}
+
+fn cmd_import(catalog: &Catalog, dir: &Path, recursive: bool, rolls: RollPolicy) -> Result<()> {
     println!(
         "importing from {} (recursive={recursive})...",
         dir.display()
     );
-    let report = rpe_catalog::import_dir(catalog, dir, recursive)?;
+    let report = rpe_catalog::import_dir_with(catalog, dir, recursive, rolls)?;
     println!(
         "imported {}, skipped {} duplicate(s), {} failed",
         report.imported_count(),
         report.skipped_duplicates,
         report.failed.len()
     );
+    if report.rolls_detected > 0 {
+        println!(
+            "  {} roll file(s) detected ({:?}): {} frame(s) imported",
+            report.rolls_detected, rolls, report.roll_frames_imported
+        );
+    }
     for (path, reason) in &report.failed {
         println!("  FAILED {}: {reason}", path.display());
     }
@@ -338,7 +372,7 @@ fn cmd_list(catalog: &Catalog, args: &ListArgs) -> Result<()> {
         println!(
             "{:>4}  {:<22} {:<19} {:<14} {:>5} {:<6} {:<8} {:<6}",
             a.id,
-            truncate(&a.filename, 22),
+            truncate(&a.display_name(), 22),
             a.captured_at.as_deref().unwrap_or("-"),
             truncate(&a.metadata.model, 14),
             stars(a.cull.rating),
@@ -359,6 +393,9 @@ fn cmd_info(catalog: &Catalog, id: i64) -> Result<()> {
     println!("Asset {id}");
     println!("  path        : {}", a.path.display());
     println!("  filename    : {}", a.filename);
+    if a.frame_index > 0 {
+        println!("  frame       : {} (of a roll file)", a.frame_index);
+    }
     println!("  imported    : {}", a.imported_at);
     println!("  missing     : {}", a.missing);
     println!("  size        : {:.1} MB", a.file_size as f64 / 1.0e6);

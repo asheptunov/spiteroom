@@ -70,22 +70,49 @@ fn catch_decoder_panic<T>(path: &Path, f: impl FnOnce() -> Result<T>) -> Result<
     })
 }
 
-/// Read only metadata (incl. sensor specs) without decompressing pixel data.
-/// Uses rawler's "dummy" decode path, so this stays cheap for bulk import.
-pub fn probe(path: &Path) -> Result<ImageMetadata> {
+/// Number of raw frames stored in the file. `1` for ordinary RAWs; `> 1` for
+/// burst "roll" containers (e.g. a Canon R6 II RAW-burst CR3, which packs a
+/// whole burst into one file as track samples). Frames are addressed by
+/// 0-based index via [`probe_frame`] / [`decode_frame`].
+pub fn frame_count(path: &Path) -> Result<usize> {
     if !path.exists() {
         return Err(CoreError::NotFound(path.to_path_buf()));
     }
-    catch_decoder_panic(path, || probe_inner(path))
+    catch_decoder_panic(path, || {
+        let src = RawSource::new(path).map_err(|e| CoreError::Decode(e.to_string()))?;
+        let decoder = rawler::get_decoder(&src).map_err(|e| CoreError::Unsupported {
+            path: path.to_path_buf(),
+            reason: e.to_string(),
+        })?;
+        decoder
+            .raw_image_count()
+            .map_err(|e| CoreError::Decode(e.to_string()))
+    })
 }
 
-fn probe_inner(path: &Path) -> Result<ImageMetadata> {
+/// Read only metadata (incl. sensor specs) without decompressing pixel data.
+/// Uses rawler's "dummy" decode path, so this stays cheap for bulk import.
+/// Equivalent to [`probe_frame`] with frame 0 (the only frame, for non-rolls).
+pub fn probe(path: &Path) -> Result<ImageMetadata> {
+    probe_frame(path, 0)
+}
+
+/// [`probe`] for one frame of a multi-frame roll file (0-based; see
+/// [`frame_count`]). Out-of-range frames surface as a decode error.
+pub fn probe_frame(path: &Path, frame: usize) -> Result<ImageMetadata> {
+    if !path.exists() {
+        return Err(CoreError::NotFound(path.to_path_buf()));
+    }
+    catch_decoder_panic(path, || probe_inner(path, frame))
+}
+
+fn probe_inner(path: &Path, frame: usize) -> Result<ImageMetadata> {
     let src = RawSource::new(path).map_err(|e| CoreError::Decode(e.to_string()))?;
     let decoder = rawler::get_decoder(&src).map_err(|e| CoreError::Unsupported {
         path: path.to_path_buf(),
         reason: e.to_string(),
     })?;
-    let params = RawDecodeParams::default();
+    let params = RawDecodeParams { image_index: frame };
     let md = decoder
         .raw_metadata(&src, &params)
         .map_err(|e| CoreError::Decode(e.to_string()))?;
@@ -97,20 +124,27 @@ fn probe_inner(path: &Path) -> Result<ImageMetadata> {
 }
 
 /// Fully decode a RAW, including sensor samples for the render pipeline.
+/// Equivalent to [`decode_frame`] with frame 0 (the only frame, for non-rolls).
 pub fn decode(path: &Path) -> Result<DecodedRaw> {
+    decode_frame(path, 0)
+}
+
+/// [`decode`] for one frame of a multi-frame roll file (0-based; see
+/// [`frame_count`]). Out-of-range frames surface as a decode error.
+pub fn decode_frame(path: &Path, frame: usize) -> Result<DecodedRaw> {
     if !path.exists() {
         return Err(CoreError::NotFound(path.to_path_buf()));
     }
-    catch_decoder_panic(path, || decode_inner(path))
+    catch_decoder_panic(path, || decode_inner(path, frame))
 }
 
-fn decode_inner(path: &Path) -> Result<DecodedRaw> {
+fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
     let src = RawSource::new(path).map_err(|e| CoreError::Decode(e.to_string()))?;
     let decoder = rawler::get_decoder(&src).map_err(|e| CoreError::Unsupported {
         path: path.to_path_buf(),
         reason: e.to_string(),
     })?;
-    let params = RawDecodeParams::default();
+    let params = RawDecodeParams { image_index: frame };
     let md = decoder
         .raw_metadata(&src, &params)
         .map_err(|e| CoreError::Decode(e.to_string()))?;

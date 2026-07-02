@@ -101,6 +101,11 @@ pub struct Asset {
     pub id: AssetId,
     /// Absolute path to the original RAW file.
     pub path: PathBuf,
+    /// 0-based frame within that file. 0 for ordinary RAWs; frames of a roll
+    /// file (burst CR3) are separate assets sharing one path (and hash).
+    /// Defaults to 0 when deserializing pre-roll snapshots.
+    #[serde(default)]
+    pub frame_index: u32,
     pub filename: String,
     /// Content hash (for duplicate detection across moves/renames).
     pub content_hash: String,
@@ -122,5 +127,15 @@ impl Asset {
     /// Whether this asset carries any develop edits.
     pub fn is_edited(&self) -> bool {
         !self.develop.is_identity()
+    }
+
+    /// Name to show in lists: the filename, disambiguated with the frame index
+    /// for non-first frames of a roll (filename alone is no longer unique).
+    pub fn display_name(&self) -> String {
+        if self.frame_index == 0 {
+            self.filename.clone()
+        } else {
+            format!("{}#{}", self.filename, self.frame_index)
+        }
     }
 }
