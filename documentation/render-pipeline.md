@@ -111,10 +111,11 @@ no pattern is hard-coded. Two reconstruction paths, chosen by
   to a full pattern period for non-Bayer sensors so every color is covered).
   Fast, parallel-friendly, and artifact-free — ideal for an interactive preview.
 
-3-color RGB mosaics (Bayer, X-Trans) develop fully; 4-color sensors (RGBE/CYGM)
-and linear (already-demosaiced) files are importable and preview via their
-embedded JPEG, but aren't yet developed by this pipeline — see
-`ImageMetadata::is_renderable`.
+3-color RGB mosaics (Bayer, X-Trans) develop fully; 4-color sensors (RGBE/CYGM),
+linear (already-demosaiced) files, and subsampled **sRAW/mRAW** variants (which
+decode to 3 components per pixel — `ImageMetadata::cpp != 1` — even though the
+camera reports its CFA) are importable and preview via their embedded JPEG, but
+aren't yet developed by this pipeline — see `ImageMetadata::is_renderable`.
 
 ### Color: camera-native RGB → sRGB
 The decoder gives an **XYZ→camera** matrix. To display we need the inverse, in

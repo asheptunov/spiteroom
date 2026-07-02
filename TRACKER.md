@@ -58,10 +58,13 @@ move. Full tone/color/geometry and render snapshot tests remain (M1).
   ORF, RW2, …), and the demosaic is generalized beyond 2×2 Bayer to arbitrary
   CFA repeats (6×6 X-Trans), with a `can-catalog` vs `can-fully-render`
   capability split (`ImageMetadata::is_renderable`). _Phase B (import
-  robustness) started:_ `rescan` flags missing/recovered originals and `relink`
-  re-points moved/renamed files by content hash (`rpe rescan` / `rpe relink`).
-  Remaining: per-format validation against real fixtures (color matrix / WB /
-  levels, linear DNG) and corrupt/partial-file import hardening.
+  robustness) landed:_ `rescan` flags missing/recovered originals, `relink`
+  re-points moved/renamed files by content hash (`rpe rescan` / `rpe relink`),
+  and import is hardened against corrupt/partial/unreadable files — decoder
+  panics are contained per file (`ImportReport::failed`), and subsampled
+  sRAW/linear files (`cpp != 1`) are imported as preview-only instead of fed to
+  the demosaic. Remaining: deeper per-format validation against real fixtures
+  (color matrix / WB / levels, linear DNG) and roll-file unpacking (#24).
 - **M4 — Catalog scale & interop:** SQL-backed queries for large catalogs,
   virtual copies / edit history, collections, XMP sidecar interop.
 

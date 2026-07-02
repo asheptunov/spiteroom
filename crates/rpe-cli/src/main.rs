@@ -398,6 +398,8 @@ fn cmd_info(catalog: &Catalog, id: i64) -> Result<()> {
         },
         if m.is_renderable() {
             ""
+        } else if m.cpp != 1 {
+            "  [preview-only: subsampled sRAW/linear — not a mosaic]"
         } else {
             "  [preview-only: render not yet supported]"
         },
@@ -549,11 +551,20 @@ fn cmd_render(
     let decoded =
         rpe_core::decode(&a.path).with_context(|| format!("decoding {}", a.path.display()))?;
     if !decoded.metadata.is_renderable() {
-        eprintln!(
-            "warning: CFA pattern '{}' isn't fully supported by the render \
-             pipeline yet; output may be approximate.",
-            decoded.metadata.cfa_pattern,
-        );
+        if decoded.metadata.cpp != 1 {
+            eprintln!(
+                "warning: file decodes to {} components/pixel (sRAW/linear), \
+                 not a CFA mosaic; the demosaic pipeline can't develop it and \
+                 output will be wrong.",
+                decoded.metadata.cpp,
+            );
+        } else {
+            eprintln!(
+                "warning: CFA pattern '{}' isn't fully supported by the render \
+                 pipeline yet; output may be approximate.",
+                decoded.metadata.cfa_pattern,
+            );
+        }
     }
     let renderer = CpuRenderer {
         histogram_bins: bins,

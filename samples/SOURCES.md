@@ -17,17 +17,26 @@ is recorded here as good practice.
 | `nikon_d2h.NEF`    | NEF    | Nikon D2H           | GBRG (Bayer)   | getfile.php id 5632   | CC0     |
 | `fuji_xt1.RAF`     | RAF    | Fujifilm X-T1       | **6×6 X-Trans**| getfile.php id 2421   | CC0     |
 | `sigma_fp.DNG`     | DNG    | Sigma fp            | RGGB (Bayer)   | getfile.php id 7278   | CC0     |
+| `nikon_d810_sraw.NEF` | NEF **(sRAW)** | Nikon D810 | not a mosaic (3 cpp) | getfile.php id 2036 | CC0 |
 
 The Fuji X-T1 RAF is the important one: it's a genuine **non-Bayer (6×6
 X-Trans)** mosaic, so it exercises the generalized demosaic on real sensor data
 — not just the synthetic X-Trans unit tests.
 
+The D810 NEF is deliberately an **sRAW** ("small raw"): the camera reports its
+RGGB CFA, but the file decodes to 3 already-interpolated components per pixel at
+half resolution — not 1-sample-per-photosite sensor data. It pins the
+`cpp`-aware sample-count assertion and the `is_renderable() == false` /
+preview-only classification in `decode_formats.rs`.
+
 ## Adding a fixture
 
-1. Pick a small **CC0** sample from raw.pixls.us for the format (prefer a normal
-   full-resolution mosaic — avoid sRAW/mRAW/small-RAW variants, which aren't a
-   1-sample-per-photosite CFA and won't render through the pipeline).
+1. Pick a small **CC0** sample from raw.pixls.us for the format. A normal
+   full-resolution mosaic verifies the render path end-to-end; sRAW/mRAW/
+   small-RAW variants are still importable but validate only decode +
+   preview-only classification (they aren't a 1-sample-per-photosite CFA).
 2. Upload it to the `test-fixtures` release (any filename with the right
    extension).
-3. Add the extension to `FORMATS` in `scripts/fetch-sample.sh` if it's new.
+3. Add the extension to `FORMATS` in `scripts/fetch-sample.sh` if it's new (or
+   the exact filename to `NAMED` for a second file of an existing extension).
 4. `crates/rpe-core/tests/decode_formats.rs` picks it up automatically.

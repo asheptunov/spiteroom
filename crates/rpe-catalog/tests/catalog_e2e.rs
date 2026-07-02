@@ -22,6 +22,7 @@ fn fake_metadata(make: &str, model: &str, iso: u32) -> ImageMetadata {
         width: 8000,
         height: 5000,
         cfa_pattern: "RGGB".to_string(),
+        cpp: 1,
         bits_per_sample: 16,
         white_level: 15360,
         black_levels: vec![512.0; 4],
