@@ -22,6 +22,7 @@ fn fake_metadata() -> ImageMetadata {
         width: 100,
         height: 100,
         cfa_pattern: "RGGB".into(),
+        cpp: 1,
         bits_per_sample: 14,
         white_level: 16383,
         black_levels: vec![512.0; 4],

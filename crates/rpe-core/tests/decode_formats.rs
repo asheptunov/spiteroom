@@ -62,12 +62,14 @@ fn every_sample_probes_decodes_and_renders() {
         );
         assert!(md.bits_per_sample > 0, "{label}: zero bit depth");
 
-        // 2. Full decode: one sample per photosite.
+        // 2. Full decode: `cpp` samples per photosite (1 for a true mosaic;
+        //    3 for already-interpolated sRAW/linear files, which stay
+        //    importable but not renderable).
         let raw = decode(path).unwrap_or_else(|e| panic!("{label}: decode failed: {e}"));
         assert_eq!(
             raw.samples.len(),
-            raw.width * raw.height,
-            "{label}: sample count != width*height"
+            raw.width * raw.height * md.cpp as usize,
+            "{label}: sample count != width*height*cpp"
         );
 
         // A non-2×2 CFA (e.g. 6×6 X-Trans) means this file really exercised the

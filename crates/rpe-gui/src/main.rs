@@ -1212,6 +1212,7 @@ mod smoke {
             width: 8672,
             height: 5784,
             cfa_pattern: "RGGB".into(),
+            cpp: 1,
             bits_per_sample: 16,
             white_level: 15360,
             black_levels: vec![512.0; 4],

@@ -80,6 +80,12 @@ fn identity_color_matrix() -> [[f32; 3]; 3] {
     IDENTITY_COLOR_MATRIX
 }
 
+/// The serde default when a catalog predates the `cpp` field: everything
+/// importable before then was a 1-sample-per-photosite mosaic.
+fn default_cpp() -> u8 {
+    1
+}
+
 /// A single CFA (Bayer) color channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CfaColor {
@@ -128,6 +134,13 @@ pub struct ImageMetadata {
 
     /// Color filter array pattern, e.g. "RGGB" (top-left aligned to pixel 0,0).
     pub cfa_pattern: String,
+    /// Components per photosite as decoded. `1` is a true CFA mosaic (Bayer,
+    /// X-Trans). `3` means the decoder already produced interpolated per-pixel
+    /// color — e.g. Canon/Nikon **sRAW/mRAW** (chroma-subsampled YCbCr) or a
+    /// linear DNG — which is *not* demosaic-able sensor data. Defaults to 1 for
+    /// catalogs that predate this field.
+    #[serde(default = "default_cpp")]
+    pub cpp: u8,
     pub bits_per_sample: u8,
     pub white_level: u32,
     pub black_levels: Vec<f32>,
@@ -198,12 +211,14 @@ impl ImageMetadata {
     }
 
     /// Whether the render pipeline can fully develop this file's mosaic. True
-    /// for 3-color RGB CFAs (Bayer, X-Trans); false for 4-color sensors
-    /// (RGBE/CYGM) or empty/linear patterns, which can still be imported,
+    /// for 1-sample-per-photosite, 3-color RGB CFAs (Bayer, X-Trans); false for
+    /// 4-color sensors (RGBE/CYGM), empty/linear patterns, or subsampled
+    /// sRAW/mRAW variants (`cpp != 1`, whose data isn't a mosaic even though the
+    /// camera reports a CFA). Non-renderable files can still be imported,
     /// catalogued, and shown via their embedded preview.
     pub fn is_renderable(&self) -> bool {
         let pat = self.cfa_pattern.as_bytes();
-        !pat.is_empty() && pat.iter().all(|c| matches!(c, b'R' | b'G' | b'B'))
+        self.cpp == 1 && !pat.is_empty() && pat.iter().all(|c| matches!(c, b'R' | b'G' | b'B'))
     }
 
     /// Human-friendly shutter speed, e.g. "1/250" or "2.0".
@@ -238,6 +253,7 @@ mod tests {
             width: 4,
             height: 4,
             cfa_pattern: cfa.into(),
+            cpp: 1,
             bits_per_sample: 16,
             white_level: 16383,
             black_levels: vec![0.0; 4],
@@ -312,6 +328,16 @@ mod tests {
     }
 
     #[test]
+    fn is_renderable_false_for_subsampled_sraw() {
+        // A Nikon/Canon sRAW decodes to 3 components per pixel: the camera
+        // still reports its CFA name, but the data is not a mosaic and must
+        // not be fed to the demosaic.
+        let mut m = meta("RGGB");
+        m.cpp = 3;
+        assert!(!m.is_renderable());
+    }
+
+    #[test]
     fn color_matrix_and_active_area_default_when_absent() {
         // Older catalogs serialized metadata without these fields; they must
         // still deserialize, defaulting to identity / full-frame.
@@ -319,11 +345,13 @@ mod tests {
         let mut obj = json.as_object().unwrap().clone();
         obj.remove("color_matrix");
         obj.remove("active_area");
+        obj.remove("cpp");
         let back: ImageMetadata = serde_json::from_value(serde_json::Value::Object(obj)).unwrap();
         assert_eq!(
             back.color_matrix,
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
         );
         assert_eq!(back.active_area, None);
+        assert_eq!(back.cpp, 1); // pre-cpp catalogs were all mosaic files
     }
 }

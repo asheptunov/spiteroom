@@ -846,6 +846,7 @@ mod tests {
             width: w as u32,
             height: h as u32,
             cfa_pattern: "RGGB".into(),
+            cpp: 1,
             bits_per_sample: 16,
             white_level: white,
             black_levels: vec![0.0; 4],

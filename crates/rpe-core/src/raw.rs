@@ -50,12 +50,36 @@ pub struct DecodedRaw {
     pub samples: Vec<u16>,
 }
 
+/// Run a decoder-facing closure, converting decoder **panics** into decode
+/// errors. `rawler`, like most binary parsers, can panic on truncated or
+/// corrupt input (out-of-bounds slices, failed asserts); at this boundary a bad
+/// *file* must surface as an error on that file — never abort the process or a
+/// parallel import batch. (The default panic hook still prints to stderr; the
+/// result is what matters for callers.)
+fn catch_decoder_panic<T>(path: &Path, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+        let msg = payload
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".into());
+        Err(CoreError::Decode(format!(
+            "decoder panicked on {}: {msg}",
+            path.display()
+        )))
+    })
+}
+
 /// Read only metadata (incl. sensor specs) without decompressing pixel data.
 /// Uses rawler's "dummy" decode path, so this stays cheap for bulk import.
 pub fn probe(path: &Path) -> Result<ImageMetadata> {
     if !path.exists() {
         return Err(CoreError::NotFound(path.to_path_buf()));
     }
+    catch_decoder_panic(path, || probe_inner(path))
+}
+
+fn probe_inner(path: &Path) -> Result<ImageMetadata> {
     let src = RawSource::new(path).map_err(|e| CoreError::Decode(e.to_string()))?;
     let decoder = rawler::get_decoder(&src).map_err(|e| CoreError::Unsupported {
         path: path.to_path_buf(),
@@ -77,6 +101,10 @@ pub fn decode(path: &Path) -> Result<DecodedRaw> {
     if !path.exists() {
         return Err(CoreError::NotFound(path.to_path_buf()));
     }
+    catch_decoder_panic(path, || decode_inner(path))
+}
+
+fn decode_inner(path: &Path) -> Result<DecodedRaw> {
     let src = RawSource::new(path).map_err(|e| CoreError::Decode(e.to_string()))?;
     let decoder = rawler::get_decoder(&src).map_err(|e| CoreError::Unsupported {
         path: path.to_path_buf(),
@@ -150,6 +178,7 @@ fn map_metadata(md: &rawler::decoders::RawMetadata, raw: &RawImage) -> ImageMeta
         width: raw.width as u32,
         height: raw.height as u32,
         cfa_pattern: raw.camera.cfa.name.clone(),
+        cpp: u8::try_from(raw.cpp).unwrap_or(u8::MAX),
         bits_per_sample: raw.bps as u8,
         white_level,
         black_levels,
@@ -253,6 +282,23 @@ mod tests {
                 "expected {p} to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn decoder_panics_become_decode_errors() {
+        // The panic boundary is what keeps one corrupt file from aborting a
+        // whole (parallel) import batch — see import hardening (B6).
+        let path = PathBuf::from("/photos/corrupt.arw");
+        let r: Result<()> = catch_decoder_panic(&path, || panic!("index out of bounds: 42"));
+        let msg = r.unwrap_err().to_string();
+        assert!(msg.contains("corrupt.arw"), "path missing in: {msg}");
+        assert!(
+            msg.contains("index out of bounds"),
+            "cause missing in: {msg}"
+        );
+        // Non-&str/String payloads still map to an error.
+        let r: Result<()> = catch_decoder_panic(&path, || std::panic::panic_any(vec![1u8]));
+        assert!(r.unwrap_err().to_string().contains("unknown panic"));
     }
 
     #[test]
