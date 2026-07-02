@@ -18,7 +18,7 @@ use eframe::egui;
 use egui::load::SizedTexture;
 
 use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, Flag, Module, Session};
-use rpe_core::{DevelopSettings, RgbHistogram, WhiteBalance};
+use rpe_core::{DevelopSettings, Profile, RgbHistogram, WhiteBalance};
 
 use develop_preview::LivePreview;
 use textures::ImageStore;
@@ -552,6 +552,27 @@ impl RpeApp {
         // Make slider rails fill the (resizable) pane, leaving room for the value
         // box and label that egui lays out to their right.
         ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE).max(80.0);
+
+        // --- Profile (the base look everything else sits on) ---
+        let profile_label = |p: Profile| match p {
+            Profile::Camera => "Camera default",
+            Profile::Linear => "Linear (none)",
+        };
+        let before = self.working.profile;
+        let working = &mut self.working;
+        ui.horizontal(|ui| {
+            ui.label("Profile");
+            egui::ComboBox::from_id_salt("develop_profile")
+                .selected_text(profile_label(working.profile))
+                .show_ui(ui, |ui| {
+                    for p in Profile::ALL {
+                        ui.selectable_value(&mut working.profile, p, profile_label(p));
+                    }
+                });
+        });
+        if self.working.profile != before {
+            self.save_working();
+        }
 
         // --- White balance ---
         let mut changed = false;

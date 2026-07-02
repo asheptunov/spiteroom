@@ -16,3 +16,5 @@ thiserror.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+# Integration tests load reference renders (e.g. the parity sample JPEG).
+image.workspace = true

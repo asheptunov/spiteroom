@@ -180,20 +180,21 @@ fn filter_sort_group() {
     assert_eq!(groups.iter().map(|g| g.assets.len()).sum::<usize>(), 3);
 }
 
-/// Decodes the real sample if it is present (it's gitignored, so skipped in CI).
+/// Decodes the real sample if it is present (skips when the gitignored fixture
+/// is absent; `RPE_REQUIRE_SAMPLES` — set in CI, which fetches it — makes
+/// absence a failure instead, so a broken fetch can't silently pass).
 #[test]
 fn decode_real_sample_if_present() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/DSC00121.ARW");
-    if !path.exists() {
-        eprintln!("sample not present, skipping real-decode test");
+    let Some(paths) = rpe_core::test_support::fixtures_or_skip(&["DSC00121.ARW"]) else {
         return;
-    }
-    let md = rpe_core::probe(&path).expect("probe sample");
+    };
+    let path = &paths[0];
+    let md = rpe_core::probe(path).expect("probe sample");
     assert_eq!(md.make, "Sony");
     assert_eq!(md.model, "ILCE-1M2");
     assert!(md.width > 8000 && md.height > 5000);
     assert!(md.wb_coeffs.iter().all(|c| c.is_finite()));
 
-    let decoded = rpe_core::decode(&path).expect("decode sample");
+    let decoded = rpe_core::decode(path).expect("decode sample");
     assert_eq!(decoded.samples.len(), decoded.width * decoded.height);
 }

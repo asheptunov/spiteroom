@@ -11,7 +11,7 @@ use clap::{Args, Parser, Subcommand};
 
 use rpe_catalog::{group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, SortKey, SortOrder};
 use rpe_core::render::{Renderer, StageStatus};
-use rpe_core::{CpuRenderer, DevelopSettings, RenderParams, WhiteBalance};
+use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance};
 
 #[derive(Parser)]
 #[command(name = "rpe", version, about = "RawPhotoEditor engine CLI")]
@@ -89,6 +89,29 @@ enum Command {
         #[arg(long)]
         max_dim: Option<usize>,
     },
+    /// Render a RAW file directly (no catalog) and score its parity against a
+    /// reference render (e.g. a Lightroom export of the same RAW). Reports a
+    /// CIELAB difference split into tone (ΔL*) and color (Δa*b*) components.
+    #[command(allow_negative_numbers = true)]
+    Parity {
+        /// Path to the source RAW file.
+        raw: PathBuf,
+        /// Path to the reference render (sRGB image, e.g. a Lightroom JPEG).
+        reference: PathBuf,
+        /// Develop adjustments as `field=value` (repeatable), e.g.
+        /// `--set exposure=1.0 --set contrast=50`. Fields: exposure, contrast,
+        /// highlights, shadows, whites, blacks, vibrance, saturation,
+        /// temperature, tint, profile (camera|linear). Omit for a defaults
+        /// render.
+        #[arg(long = "set", value_name = "FIELD=VALUE")]
+        set: Vec<String>,
+        /// Longer side both images are resized to before comparison.
+        #[arg(long, default_value_t = 512)]
+        compare_dim: u32,
+        /// Write a grayscale ΔE heatmap (brighter = larger difference) here.
+        #[arg(long)]
+        diff: Option<PathBuf>,
+    },
 }
 
 #[derive(Args)]
@@ -129,6 +152,9 @@ enum DevelopAction {
     #[command(allow_negative_numbers = true)]
     Set {
         id: i64,
+        /// Base profile: `camera` (default look) or `linear` (no base look).
+        #[arg(long)]
+        profile: Option<Profile>,
         #[arg(long)]
         exposure: Option<f32>,
         #[arg(long)]
@@ -159,10 +185,24 @@ enum DevelopAction {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    let cmd = cli.command;
+
+    // Parity operates on file paths directly — no catalog needed.
+    if let Command::Parity {
+        raw,
+        reference,
+        set,
+        compare_dim,
+        diff,
+    } = cmd
+    {
+        return cmd_parity(&raw, &reference, &set, compare_dim, diff.as_deref());
+    }
+
     let catalog = Catalog::open(&cli.catalog)
         .with_context(|| format!("opening catalog {}", cli.catalog.display()))?;
 
-    match cli.command {
+    match cmd {
         Command::Import { dir, no_recursive } => cmd_import(&catalog, &dir, !no_recursive),
         Command::Rescan => cmd_rescan(&catalog),
         Command::Relink { dir } => cmd_relink(&catalog, &dir),
@@ -211,6 +251,7 @@ fn main() -> Result<()> {
             out,
             max_dim,
         } => cmd_render(&catalog, id, bins, out.as_deref(), max_dim),
+        Command::Parity { .. } => unreachable!("handled before catalog open"),
     }
 }
 
@@ -432,6 +473,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
         }
         DevelopAction::Set {
             id,
+            profile,
             exposure,
             contrast,
             highlights,
@@ -448,6 +490,9 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
                 .get(id)?
                 .ok_or_else(|| anyhow!("asset {id} not found"))?;
             let mut d = a.develop;
+            if let Some(p) = profile {
+                d.profile = p;
+            }
             if let Some(v) = exposure {
                 d.exposure = v;
             }
@@ -474,18 +519,13 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             }
             if wb_asshot {
                 d.white_balance = WhiteBalance::AsShot;
-            } else if wb_temp.is_some() || wb_tint.is_some() {
-                let (mut temperature, mut tint) = match d.white_balance {
-                    WhiteBalance::Custom { temperature, tint } => (temperature, tint),
-                    WhiteBalance::AsShot => (5500.0, 0.0),
-                };
+            } else {
                 if let Some(t) = wb_temp {
-                    temperature = t;
+                    d.white_balance = d.white_balance.with_temperature(t);
                 }
                 if let Some(t) = wb_tint {
-                    tint = t;
+                    d.white_balance = d.white_balance.with_tint(t);
                 }
-                d.white_balance = WhiteBalance::Custom { temperature, tint };
             }
             catalog.update_develop(id, &d)?;
             println!("asset {id}: develop updated");
@@ -563,12 +603,100 @@ fn cmd_render(
     Ok(())
 }
 
+fn cmd_parity(
+    raw: &Path,
+    reference: &Path,
+    set: &[String],
+    compare_dim: u32,
+    diff: Option<&Path>,
+) -> Result<()> {
+    let mut settings = DevelopSettings::default();
+    apply_set(&mut settings, set)?;
+
+    println!("Decoding {} ...", raw.display());
+    let decoded = rpe_core::decode(raw).with_context(|| format!("decoding {}", raw.display()))?;
+    let out = CpuRenderer::default().render(&decoded, &settings, &RenderParams::full())?;
+
+    println!("Loading reference {} ...", reference.display());
+    let ref_img = image::open(reference)
+        .with_context(|| format!("loading reference {}", reference.display()))?
+        .to_rgb8();
+
+    let opts = ParityOptions { compare_dim };
+    // Aligning (decode→resize→Lab) is the dominant cost, so compute the report
+    // and the optional heatmap from a single pass.
+    let (r, diff_img) = match diff {
+        Some(_) => {
+            let (r, d) = rpe_core::parity::compare_with_diff(&out.image, &ref_img, &opts);
+            (r, Some(d))
+        }
+        None => (rpe_core::parity::compare(&out.image, &ref_img, &opts), None),
+    };
+    println!(
+        "\nParity ({}x{} render vs {}x{} reference, compared at {}x{}):",
+        out.image.width,
+        out.image.height,
+        ref_img.width(),
+        ref_img.height(),
+        r.compare_width,
+        r.compare_height,
+    );
+    println!(
+        "  ΔE  mean / p95 / max : {:.2} / {:.2} / {:.2}",
+        r.delta_e_mean, r.delta_e_p95, r.delta_e_max
+    );
+    println!("  tone  (ΔL*   RMS)    : {:.2}", r.luma_rms);
+    println!("  color (Δa*b* RMS)    : {:.2}", r.chroma_rms);
+
+    if let (Some(path), Some(img)) = (diff, diff_img) {
+        img.save(path)
+            .with_context(|| format!("writing diff {}", path.display()))?;
+        println!("wrote ΔE heatmap {}", path.display());
+    }
+    Ok(())
+}
+
+/// Apply `field=value` develop overrides (from repeated `--set`) onto `settings`.
+fn apply_set(settings: &mut DevelopSettings, set: &[String]) -> Result<()> {
+    for entry in set {
+        let (field, value) = entry
+            .split_once('=')
+            .ok_or_else(|| anyhow!("--set expects field=value, got '{entry}'"))?;
+        let field = field.trim();
+        if field == "profile" {
+            settings.profile = value.parse().map_err(|e: String| anyhow!(e))?;
+            continue;
+        }
+        let v: f32 = value
+            .trim()
+            .parse()
+            .with_context(|| format!("parsing value in --set '{entry}'"))?;
+        match field {
+            "exposure" => settings.exposure = v,
+            "contrast" => settings.contrast = v,
+            "highlights" => settings.highlights = v,
+            "shadows" => settings.shadows = v,
+            "whites" => settings.whites = v,
+            "blacks" => settings.blacks = v,
+            "vibrance" => settings.vibrance = v,
+            "saturation" => settings.saturation = v,
+            "temperature" => settings.white_balance = settings.white_balance.with_temperature(v),
+            "tint" => settings.white_balance = settings.white_balance.with_tint(v),
+            other => return Err(anyhow!("unknown --set field '{other}'")),
+        }
+    }
+    Ok(())
+}
+
 // ---- formatting helpers ------------------------------------------------
 
 fn print_develop(d: &DevelopSettings) {
     if d.is_identity() {
         println!("  (default / no edits)");
         return;
+    }
+    if d.profile != Profile::default() {
+        println!("  profile       : {}", d.profile);
     }
     match d.white_balance {
         WhiteBalance::AsShot => println!("  white balance : as-shot"),

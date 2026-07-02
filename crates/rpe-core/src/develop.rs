@@ -22,6 +22,84 @@ pub enum WhiteBalance {
     Custom { temperature: f32, tint: f32 },
 }
 
+/// Neutral daylight seed for a Custom white balance derived from As-shot — used
+/// when one axis is set while the other is unspecified (matches editors that
+/// seed Custom from a sensible default rather than from nothing).
+pub const CUSTOM_WB_SEED: (f32, f32) = (5500.0, 0.0);
+
+impl WhiteBalance {
+    /// This WB as `(temperature, tint)`, seeding from [`CUSTOM_WB_SEED`] when
+    /// currently As-shot.
+    pub fn custom_components(self) -> (f32, f32) {
+        match self {
+            WhiteBalance::Custom { temperature, tint } => (temperature, tint),
+            WhiteBalance::AsShot => CUSTOM_WB_SEED,
+        }
+    }
+
+    /// Switch to Custom with the temperature replaced (tint preserved/seeded).
+    pub fn with_temperature(self, temperature: f32) -> WhiteBalance {
+        let (_, tint) = self.custom_components();
+        WhiteBalance::Custom { temperature, tint }
+    }
+
+    /// Switch to Custom with the tint replaced (temperature preserved/seeded).
+    pub fn with_tint(self, tint: f32) -> WhiteBalance {
+        let (temperature, _) = self.custom_components();
+        WhiteBalance::Custom { temperature, tint }
+    }
+}
+
+/// The base render profile — the "look" every other adjustment sits on top of
+/// (Lightroom's Profile picker). Real per-camera profiles (DCP / look tables,
+/// #18) become further entries here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    /// The camera-matched base look: baseline exposure + base tone curve.
+    #[default]
+    Camera,
+    /// No base look — the bare scene-linear→sRGB render. A flat starting
+    /// point, and an honest view of the sensor data.
+    Linear,
+}
+
+impl Profile {
+    /// Every profile, in display order — drives the GUI dropdown and the parse
+    /// error hint, so new entries are automatically listed everywhere.
+    pub const ALL: [Profile; 2] = [Profile::Camera, Profile::Linear];
+
+    /// Canonical lowercase name: the serde wire form (must match
+    /// `rename_all = "snake_case"` above) and the CLI parse/print form.
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::Camera => "camera",
+            Profile::Linear => "linear",
+        }
+    }
+}
+
+impl std::str::FromStr for Profile {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.trim().to_ascii_lowercase();
+        Profile::ALL
+            .into_iter()
+            .find(|p| p.name() == s)
+            .ok_or_else(|| {
+                let names: Vec<_> = Profile::ALL.iter().map(|p| p.name()).collect();
+                format!("unknown profile '{s}' (use {})", names.join("|"))
+            })
+    }
+}
+
+impl std::fmt::Display for Profile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// A crop rectangle in normalized [0,1] coordinates relative to the oriented
 /// image, plus a straightening angle in degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -57,6 +135,11 @@ impl Crop {
 pub struct DevelopSettings {
     pub version: u32,
 
+    /// Base look (`#[serde(default)]` so catalogs predating the field load as
+    /// [`Profile::Camera`] without a schema bump).
+    #[serde(default)]
+    pub profile: Profile,
+
     pub white_balance: WhiteBalance,
 
     /// Exposure in stops (EV), default 0.0.
@@ -83,6 +166,7 @@ impl Default for DevelopSettings {
     fn default() -> Self {
         DevelopSettings {
             version: DEVELOP_SCHEMA_VERSION,
+            profile: Profile::default(),
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
             contrast: 0.0,
@@ -125,6 +209,51 @@ mod tests {
     #[test]
     fn default_is_identity() {
         assert!(DevelopSettings::default().is_identity());
+    }
+
+    #[test]
+    fn wb_helpers_seed_and_preserve_axes() {
+        // From As-shot, setting one axis seeds the other from CUSTOM_WB_SEED.
+        assert_eq!(
+            WhiteBalance::AsShot.with_temperature(6000.0),
+            WhiteBalance::Custom {
+                temperature: 6000.0,
+                tint: CUSTOM_WB_SEED.1,
+            }
+        );
+        // From Custom, setting one axis preserves the other.
+        let wb = WhiteBalance::Custom {
+            temperature: 4800.0,
+            tint: 12.0,
+        };
+        assert_eq!(
+            wb.with_tint(-5.0),
+            WhiteBalance::Custom {
+                temperature: 4800.0,
+                tint: -5.0,
+            }
+        );
+    }
+
+    #[test]
+    fn profile_parses_displays_and_defaults_in_old_json() {
+        // Every profile round-trips through its name (CLI `--set profile=` /
+        // `--profile` path), and the serde wire name — maintained separately in
+        // `rename_all` — stays in lock-step with `name()`.
+        for p in Profile::ALL {
+            assert_eq!(p.name().parse::<Profile>(), Ok(p));
+            assert_eq!(serde_json::to_string(&p).unwrap(), format!("\"{p}\""));
+        }
+        assert_eq!(" Linear ".parse::<Profile>(), Ok(Profile::Linear));
+        assert!("velvia".parse::<Profile>().is_err());
+
+        // Catalogs serialized before the field existed load as Camera.
+        let old = DevelopSettings::default().to_json().unwrap();
+        let old = old.replace("\"profile\":\"camera\",", "");
+        assert!(!old.contains("profile"), "field should be stripped: {old}");
+        let back = DevelopSettings::from_json(&old).unwrap();
+        assert_eq!(back.profile, Profile::Camera);
+        assert!(back.is_identity());
     }
 
     #[test]
