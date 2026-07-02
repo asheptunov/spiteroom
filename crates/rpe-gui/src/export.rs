@@ -5,7 +5,8 @@
 //!
 //! Unlike [`crate::develop_preview`], which coalesces a stream of edits, an
 //! export is a discrete one-shot: [`Exporter`] holds at most one in-flight job
-//! and the develop view gates the button on [`Exporter::is_busy`].
+//! and the export overlay (File → Export) gates its button on
+//! [`Exporter::is_busy`].
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};

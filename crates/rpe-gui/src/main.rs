@@ -66,6 +66,8 @@ struct RpeApp {
     preview: LivePreview,
     /// Full-resolution export of the active image (encodes on a background thread).
     exporter: Exporter,
+    /// Open export-configuration overlay (File → Export), if any.
+    export_dialog: Option<ExportDialog>,
     /// In-memory snapshot of the catalog, kept in sync with edits.
     assets: Vec<Asset>,
     /// Develop adjustments for the active asset (the edit buffer).
@@ -77,6 +79,27 @@ struct RpeApp {
     status: String,
     /// Which channels the develop histogram draws.
     hist_view: HistogramView,
+}
+
+/// Configuration for a pending export, shown as a modal overlay (File →
+/// Export). Holds the options the user tunes before committing. Today that's
+/// just JPEG quality, but it's structured so new options (format, resize,
+/// output sharpening…) slot in here without touching the rest of the UI.
+#[derive(Clone)]
+struct ExportDialog {
+    /// The asset to export (always the active one when the overlay opens).
+    asset: AssetId,
+    /// JPEG quality, 1–100.
+    quality: u8,
+}
+
+impl ExportDialog {
+    /// The concrete engine format described by the current options.
+    fn format(&self) -> ExportFormat {
+        ExportFormat::Jpeg {
+            quality: self.quality,
+        }
+    }
 }
 
 /// Develop histogram display mode.
@@ -110,6 +133,7 @@ impl RpeApp {
             images: ImageStore::default(),
             preview: LivePreview::default(),
             exporter: Exporter::default(),
+            export_dialog: None,
             assets: Vec::new(),
             working: DevelopSettings::default(),
             working_id: None,
@@ -262,6 +286,19 @@ impl eframe::App for RpeApp {
             Module::Library => self.library_view(ui, &ctx),
             Module::Develop => self.develop_view(ui, &ctx),
         }
+
+        // The export overlay and its progress live at the top level, so an
+        // export started from any module keeps surfacing until it finishes.
+        self.export_overlay(&ctx);
+        if let Some(outcome) = self.exporter.poll() {
+            self.status = match outcome {
+                ExportOutcome::Done(p) => format!("exported {}", p.display()),
+                ExportOutcome::Failed(e) => format!("export failed: {e}"),
+            };
+        }
+        if self.exporter.is_busy() {
+            ctx.request_repaint();
+        }
     }
 }
 
@@ -271,6 +308,24 @@ impl RpeApp {
             ui.horizontal(|ui| {
                 ui.heading("RawPhotoEditor");
                 ui.separator();
+
+                // File menu — export lives here (Lightroom-style), not inline
+                // in the develop sidebar, so it can grow richer options.
+                let active = self.session.active_id();
+                ui.menu_button("File", |ui| {
+                    if ui
+                        .add_enabled(active.is_some(), egui::Button::new("Export…"))
+                        .on_hover_text("Configure and export the active image")
+                        .clicked()
+                    {
+                        if let Some(id) = active {
+                            self.open_export_dialog(id);
+                        }
+                        ui.close();
+                    }
+                });
+                ui.separator();
+
                 let module = self.session.module();
                 if ui
                     .selectable_label(module == Module::Library, "Library")
@@ -442,36 +497,106 @@ impl RpeApp {
 
         // Snapshot the edit for undo once a slider drag settles.
         self.record_history(ctx);
+    }
 
-        // Surface a finished export (or keep repainting while one runs).
-        if let Some(outcome) = self.exporter.poll() {
-            self.status = match outcome {
-                ExportOutcome::Done(p) => format!("exported {}", p.display()),
-                ExportOutcome::Failed(e) => format!("export failed: {e}"),
-            };
-        }
-        if self.exporter.is_busy() {
-            ctx.request_repaint();
+    /// Open the export overlay for `id`, seeded with default options.
+    fn open_export_dialog(&mut self, id: AssetId) {
+        self.export_dialog = Some(ExportDialog {
+            asset: id,
+            quality: DEFAULT_JPEG_QUALITY,
+        });
+    }
+
+    /// Draw the export-configuration overlay (File → Export): a modal window of
+    /// tunable options plus Export/Cancel. New export options are added here.
+    fn export_overlay(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.export_dialog.clone() else {
+            return;
+        };
+        let busy = self.exporter.is_busy();
+        let filename = self
+            .asset(dialog.asset)
+            .map(|a| a.filename.clone())
+            .unwrap_or_default();
+
+        let mut keep_open = true;
+        let mut do_export = false;
+        let mut cancel = false;
+        egui::Window::new("Export")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut keep_open)
+            .show(ctx, |ui| {
+                egui::Grid::new("export_options")
+                    .num_columns(2)
+                    .spacing([16.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("Image");
+                        ui.label(truncate(&filename, 32));
+                        ui.end_row();
+
+                        ui.label("Format");
+                        ui.label("JPEG");
+                        ui.end_row();
+
+                        ui.label("Quality");
+                        ui.add(egui::Slider::new(&mut dialog.quality, 1..=100));
+                        ui.end_row();
+                    });
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("Export…"))
+                        .on_hover_text("Choose a destination and render the full-resolution file")
+                        .clicked()
+                    {
+                        do_export = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                    if busy {
+                        ui.spinner();
+                        ui.label("exporting…");
+                    }
+                });
+            });
+
+        if do_export {
+            // Hand the job to the exporter; keep the overlay open if the user
+            // backs out of the destination picker so their options survive.
+            let ctx = ctx.clone();
+            if self.start_export(&ctx, dialog.asset, dialog.format()) {
+                self.export_dialog = None;
+            } else {
+                self.export_dialog = Some(dialog);
+            }
+        } else if keep_open && !cancel {
+            self.export_dialog = Some(dialog);
+        } else {
+            self.export_dialog = None;
         }
     }
 
-    /// Prompt for a destination and kick off a full-res JPEG export of `id`.
-    fn start_export(&mut self, ctx: &egui::Context, id: AssetId) {
-        let format = ExportFormat::Jpeg {
-            quality: DEFAULT_JPEG_QUALITY,
-        };
+    /// Prompt for a destination and kick off a full-res export of `id` in
+    /// `format`. Returns whether a job was actually started (false if the user
+    /// cancelled the destination picker or the asset vanished).
+    fn start_export(&mut self, ctx: &egui::Context, id: AssetId, format: ExportFormat) -> bool {
         let Some((src, default_name)) = self
             .asset(id)
             .map(|a| (a.path.clone(), export_filename(&a.filename, format)))
         else {
-            return;
+            return false;
         };
         let Some(dest) = pick_save_file(&default_name) else {
-            return; // cancelled
+            return false; // cancelled
         };
         self.status = format!("exporting {}…", dest.display());
         self.exporter
             .start(ctx, src, self.working.clone(), dest, format);
+        true
     }
 
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
@@ -560,23 +685,6 @@ impl RpeApp {
                         }
                     }
                 });
-        });
-
-        ui.separator();
-        ui.horizontal(|ui| {
-            let busy = self.exporter.is_busy();
-            if ui
-                .add_enabled(!busy, egui::Button::new("⬇ Export JPEG…"))
-                .on_hover_text("Render the full-resolution image and save it as a JPEG")
-                .clicked()
-            {
-                let ctx = ui.ctx().clone();
-                self.start_export(&ctx, id);
-            }
-            if busy {
-                ui.spinner();
-                ui.label("exporting…");
-            }
         });
 
         ui.separator();
