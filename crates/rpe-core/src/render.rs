@@ -297,46 +297,68 @@ fn effective_wb(raw: &DecodedRaw, settings: &DevelopSettings) -> [f32; 3] {
 }
 
 /// Per-render sensor context. Hoists the values that are constant across a
-/// render — the 2×2 CFA phase table, per-phase black levels, and normalization
-/// reciprocals — out of the per-pixel hot loop, so the inner demosaic does only
-/// table lookups, a subtract, and a multiply (no string parsing or divides).
+/// render — the CFA cell table (one entry per mosaic cell), per-cell black
+/// levels, and normalization reciprocals — out of the per-pixel hot loop, so
+/// the inner demosaic does only table lookups, a subtract, and a multiply (no
+/// string parsing or divides). The tables size to the CFA repeat, so 2×2 Bayer
+/// (4 cells) and 6×6 X-Trans (36 cells) share one code path.
 struct Frame<'a> {
     samples: &'a [u16],
     width: usize,
     height: usize,
-    /// Plane index (0=R, 1=G, 2=B) by mosaic phase `(y&1)*2 + (x&1)`.
-    cfa_plane: [usize; 4],
-    /// Black level by mosaic phase.
-    black: [f32; 4],
-    /// `1 / (white - black)` by mosaic phase.
-    inv_range: [f32; 4],
+    /// CFA repeat dimensions (width, height): 2×2 for Bayer, 6×6 for X-Trans.
+    cfa_w: usize,
+    cfa_h: usize,
+    /// Plane index (0=R, 1=G, 2=B) by mosaic cell `(y%cfa_h)*cfa_w + (x%cfa_w)`.
+    cfa_plane: Vec<usize>,
+    /// Black level by mosaic cell.
+    black: Vec<f32>,
+    /// `1 / (white - black)` by mosaic cell.
+    inv_range: Vec<f32>,
 }
 
 impl<'a> Frame<'a> {
     fn new(raw: &'a DecodedRaw) -> Self {
         let white = raw.metadata.white_level.max(1) as f32;
         let bl = &raw.metadata.black_levels;
-        let black: [f32; 4] = std::array::from_fn(|i| match bl.len() {
-            0 => 0.0,
-            n if n >= 4 => bl[i],
-            _ => bl[0],
-        });
-        let inv_range: [f32; 4] = std::array::from_fn(|i| 1.0 / (white - black[i]).max(1.0));
-        let cfa_plane: [usize; 4] =
-            std::array::from_fn(|i| raw.metadata.cfa_color_at(i / 2, i % 2).plane());
+        let (cfa_w, cfa_h) = raw.metadata.cfa_dims();
+        let cells = cfa_w * cfa_h;
+        // Black level per mosaic cell: per-cell when the decoder provides one
+        // for each (e.g. Bayer's 4), else a single shared level (or none).
+        let black: Vec<f32> = (0..cells)
+            .map(|i| match bl.len() {
+                0 => 0.0,
+                n if n >= cells => bl[i],
+                _ => bl[0],
+            })
+            .collect();
+        let inv_range: Vec<f32> = black.iter().map(|&b| 1.0 / (white - b).max(1.0)).collect();
+        let cfa_plane: Vec<usize> = (0..cells)
+            .map(|i| raw.metadata.cfa_color_at(i / cfa_w, i % cfa_w).plane())
+            .collect();
         Frame {
             samples: &raw.samples,
             width: raw.width,
             height: raw.height,
+            cfa_w,
+            cfa_h,
             cfa_plane,
             black,
             inv_range,
         }
     }
 
+    /// Length of the CFA repeat in its longer axis. A window of this size is
+    /// guaranteed to span a full period in both axes, so it contains every
+    /// mosaic color — used to size demosaic windows for non-Bayer sensors.
+    #[inline]
+    fn cfa_period(&self) -> usize {
+        self.cfa_w.max(self.cfa_h).max(1)
+    }
+
     #[inline]
     fn phase(&self, x: usize, y: usize) -> usize {
-        (y & 1) * 2 + (x & 1)
+        (y % self.cfa_h) * self.cfa_w + (x % self.cfa_w)
     }
 
     #[inline]
@@ -350,6 +372,22 @@ impl<'a> Frame<'a> {
         let p = self.phase(x, y);
         let s = self.samples[y * self.width + x] as f32;
         (s - self.black[p]).max(0.0) * self.inv_range[p]
+    }
+
+    /// Full-resolution color reconstruction at absolute pixel (x, y). Uses the
+    /// bilinear path for 2×2 Bayer; for larger CFA repeats (e.g. 6×6 X-Trans) a
+    /// 3×3 window can miss a color, so it averages a pattern-sized centered
+    /// block, which is guaranteed to contain all three. Softer than a true
+    /// X-Trans-aware interpolation, but correct and artifact-free.
+    #[inline]
+    fn demosaic_full_res(&self, x: usize, y: usize) -> [f32; 3] {
+        if self.cfa_w == 2 && self.cfa_h == 2 {
+            return self.demosaic_bilinear(x, y);
+        }
+        let n = self.cfa_period();
+        let x0 = x.saturating_sub(n / 2);
+        let y0 = y.saturating_sub(n / 2);
+        self.demosaic_block(x0, y0, n)
     }
 
     /// Bilinear Bayer demosaic at absolute pixel (x, y): the pixel's own CFA
@@ -538,11 +576,13 @@ fn render_image(
         .enumerate()
         .for_each(|(oy, row)| {
             for ox in 0..out_w {
-                // Source camera RGB (linear, normalized).
+                // Source camera RGB (linear, normalized). For non-Bayer CFAs
+                // the block window grows to a full pattern period so every
+                // downsampled pixel still sees all three colors.
                 let cam = if ds == 1 {
-                    frame.demosaic_bilinear(x0 + ox, y0 + oy)
+                    frame.demosaic_full_res(x0 + ox, y0 + oy)
                 } else {
-                    frame.demosaic_block(x0 + ox * ds, y0 + oy * ds, ds)
+                    frame.demosaic_block(x0 + ox * ds, y0 + oy * ds, ds.max(frame.cfa_period()))
                 };
                 // White balance + exposure, in linear light.
                 let lin = [
@@ -794,6 +834,47 @@ mod tests {
             assert!(
                 px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1,
                 "expected gray, got {px:?}"
+            );
+        }
+    }
+
+    /// Canonical Fuji X-Trans 6×6 mosaic (row-major), same string the metadata
+    /// tests use; here it drives the generalized render path.
+    const XTRANS: &str = "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG";
+
+    #[test]
+    fn xtrans_uniform_mosaic_renders_neutral_gray() {
+        // 6×6 X-Trans, flat field, identity matrix + neutral WB. The generalized
+        // 36-cell CFA table and the pattern-sized full-res demosaic must still
+        // resolve R == G == B everywhere — every output pixel has to see all
+        // three colors (a regression here would leave a channel at 0 = colored).
+        let mut raw = synth_raw(12, 12, 1000, [1.0; 4], None, |_, _| 300);
+        raw.metadata.cfa_pattern = XTRANS.into();
+        let out = render(&raw, &DevelopSettings::default(), &RenderParams::full());
+        assert_eq!((out.image.width, out.image.height), (12, 12));
+        for px in out.image.rgba.chunks_exact(4) {
+            assert!(
+                px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1,
+                "expected gray on X-Trans flat field, got {px:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn xtrans_downsampled_renders_without_color_cast() {
+        // The downsampled (block) path bumps its window to a full pattern period
+        // for non-Bayer CFAs; a flat X-Trans field must stay neutral there too.
+        let mut raw = synth_raw(24, 24, 1000, [1.0; 4], None, |_, _| 300);
+        raw.metadata.cfa_pattern = XTRANS.into();
+        let out = render(
+            &raw,
+            &DevelopSettings::default(),
+            &RenderParams::for_max_dim(&raw, 8),
+        );
+        for px in out.image.rgba.chunks_exact(4) {
+            assert!(
+                px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1,
+                "expected gray on downsampled X-Trans, got {px:?}"
             );
         }
     }

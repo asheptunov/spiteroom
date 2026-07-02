@@ -53,17 +53,27 @@ introspectable.
 ## Algorithms
 
 ### Demosaic
-Two paths, chosen by `RenderParams::downsample`:
+The CFA is handled generically: the per-render `Frame` builds its color/black/
+range tables from the pattern's repeat dimensions (`cfa_dims`), so a 2×2 Bayer
+mosaic (4 cells) and a 6×6 Fuji X-Trans mosaic (36 cells) share one code path —
+no pattern is hard-coded. Two reconstruction paths, chosen by
+`RenderParams::downsample`:
 
-- **Full resolution (`downsample == 1`) — bilinear.** For each output pixel, its
-  own CFA color is taken directly; the other two channels are the average of
-  same-colored neighbors in the 3×3 window (edges clamp). This is classic
-  bilinear Bayer interpolation, expressed generically via `cfa_color_at` so it
-  isn't hard-coded to one pattern.
+- **Full resolution (`downsample == 1`).** For a 2×2 Bayer sensor this is
+  classic **bilinear** interpolation: each output pixel keeps its own CFA color
+  and averages same-colored neighbors in the 3×3 window (edges clamp). For
+  larger repeats (e.g. X-Trans) a 3×3 window can miss a color, so it averages a
+  pattern-sized centered block instead — softer, but guaranteed to see all
+  three colors.
 - **Downsampled (`downsample == n ≥ 2`) — block average.** Each output pixel
-  averages all photosites of each color within an `n×n` block. Any block ≥2×2
-  contains all three colors, so this is fast, parallel-friendly, and
-  artifact-free — ideal for an interactive preview.
+  averages all photosites of each color within an `n×n` block (the window grows
+  to a full pattern period for non-Bayer sensors so every color is covered).
+  Fast, parallel-friendly, and artifact-free — ideal for an interactive preview.
+
+3-color RGB mosaics (Bayer, X-Trans) develop fully; 4-color sensors (RGBE/CYGM)
+and linear (already-demosaiced) files are importable and preview via their
+embedded JPEG, but aren't yet developed by this pipeline — see
+`ImageMetadata::is_renderable`.
 
 ### Color: camera-native RGB → sRGB
 The decoder gives an **XYZ→camera** matrix. To display we need the inverse, in

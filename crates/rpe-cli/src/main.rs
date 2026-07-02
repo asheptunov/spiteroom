@@ -33,6 +33,12 @@ enum Command {
         #[arg(long)]
         no_recursive: bool,
     },
+    /// Re-check originals on disk and flag any that are now missing (or have
+    /// reappeared). Never reads pixels or modifies originals.
+    Rescan,
+    /// Re-point assets flagged missing to moved/renamed copies found under
+    /// <dir>, matched by content hash.
+    Relink { dir: PathBuf },
     /// List catalogued assets, with optional filtering and sorting.
     List(ListArgs),
     /// Show full metadata + develop settings for one asset.
@@ -158,6 +164,8 @@ fn main() -> Result<()> {
 
     match cli.command {
         Command::Import { dir, no_recursive } => cmd_import(&catalog, &dir, !no_recursive),
+        Command::Rescan => cmd_rescan(&catalog),
+        Command::Relink { dir } => cmd_relink(&catalog, &dir),
         Command::List(args) => cmd_list(&catalog, &args),
         Command::Info { id } => cmd_info(&catalog, id),
         Command::Groups { by } => cmd_groups(&catalog, &by),
@@ -220,6 +228,37 @@ fn cmd_import(catalog: &Catalog, dir: &Path, recursive: bool) -> Result<()> {
     );
     for (path, reason) in &report.failed {
         println!("  FAILED {}: {reason}", path.display());
+    }
+    Ok(())
+}
+
+fn cmd_rescan(catalog: &Catalog) -> Result<()> {
+    let report = rpe_catalog::rescan(catalog)?;
+    println!(
+        "rescan: {} newly missing, {} recovered, {} unchanged",
+        report.newly_missing.len(),
+        report.recovered.len(),
+        report.unchanged
+    );
+    for id in &report.newly_missing {
+        println!("  missing   : asset {id}");
+    }
+    for id in &report.recovered {
+        println!("  recovered : asset {id}");
+    }
+    Ok(())
+}
+
+fn cmd_relink(catalog: &Catalog, dir: &Path) -> Result<()> {
+    println!("relinking missing originals from {} ...", dir.display());
+    let report = rpe_catalog::relink(catalog, dir)?;
+    println!(
+        "relink: {} re-pointed, {} still missing",
+        report.relinked.len(),
+        report.still_missing.len()
+    );
+    for (id, path) in &report.relinked {
+        println!("  asset {id} -> {}", path.display());
     }
     Ok(())
 }
@@ -302,12 +341,25 @@ fn cmd_info(catalog: &Catalog, id: i64) -> Result<()> {
             .unwrap_or_else(|| "-".into()),
     );
     println!(
-        "  sensor      : {} x {} ({:.1} MP), {}, {} bit",
+        "  sensor      : {} x {} ({:.1} MP), {} bit",
         m.width,
         m.height,
         m.megapixels(),
-        m.cfa_pattern,
         m.bits_per_sample
+    );
+    let (cw, ch) = m.cfa_dims();
+    println!(
+        "  cfa         : {} ({cw}x{ch}){}",
+        if m.cfa_pattern.is_empty() {
+            "-"
+        } else {
+            &m.cfa_pattern
+        },
+        if m.is_renderable() {
+            ""
+        } else {
+            "  [preview-only: render not yet supported]"
+        },
     );
     println!(
         "  levels      : black {:?}, white {}",
@@ -456,6 +508,13 @@ fn cmd_render(
     println!("Decoding {} ...", a.path.display());
     let decoded =
         rpe_core::decode(&a.path).with_context(|| format!("decoding {}", a.path.display()))?;
+    if !decoded.metadata.is_renderable() {
+        eprintln!(
+            "warning: CFA pattern '{}' isn't fully supported by the render \
+             pipeline yet; output may be approximate.",
+            decoded.metadata.cfa_pattern,
+        );
+    }
     let renderer = CpuRenderer {
         histogram_bins: bins,
     };

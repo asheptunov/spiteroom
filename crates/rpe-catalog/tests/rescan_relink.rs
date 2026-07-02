@@ -1,0 +1,151 @@
+//! Tests for rescan (missing/offline detection) and relink (re-pointing moved
+//! originals by content hash) — M3 Phase B. Uses real temp files on disk; no
+//! RAW decoding is involved, so these run anywhere.
+
+use std::path::Path;
+
+use rpe_catalog::{relink, rescan, AssetId, Catalog, NewAsset};
+use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
+use sha2::{Digest, Sha256};
+
+fn fake_metadata() -> ImageMetadata {
+    ImageMetadata {
+        make: "Test".into(),
+        model: "Cam".into(),
+        lens: None,
+        iso: Some(100),
+        shutter_speed: Some(1.0 / 100.0),
+        aperture: Some(2.8),
+        focal_length: Some(35.0),
+        captured_at: Some("2026-06-13T08:05:25".into()),
+        orientation: Orientation::Normal,
+        width: 100,
+        height: 100,
+        cfa_pattern: "RGGB".into(),
+        bits_per_sample: 14,
+        white_level: 16383,
+        black_levels: vec![512.0; 4],
+        wb_coeffs: [2.0, 1.0, 1.7, 1.0],
+        color_matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        active_area: None,
+        gps: None,
+        copyright: None,
+        artist: None,
+    }
+}
+
+/// Catalogue an asset pointing at `path` with content hash `hash`.
+fn insert_at(cat: &Catalog, path: &Path, hash: &str) -> AssetId {
+    let na = NewAsset {
+        path: path.to_path_buf(),
+        filename: path.file_name().unwrap().to_string_lossy().into_owned(),
+        content_hash: hash.to_string(),
+        file_size: 1234,
+        captured_at: None,
+        metadata: fake_metadata(),
+        develop: DevelopSettings::default(),
+    };
+    cat.insert_asset(&na).unwrap()
+}
+
+/// Write bytes to a file and return their SHA-256 hex (matching import's hash).
+fn write_raw(path: &Path, bytes: &[u8]) -> String {
+    std::fs::write(path, bytes).unwrap();
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+#[test]
+fn rescan_flags_missing_then_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+
+    // One asset whose file exists, one whose file does not.
+    let here = dir.path().join("here.arw");
+    let here_hash = write_raw(&here, b"present");
+    let present = insert_at(&cat, &here, &here_hash);
+
+    let gone = dir.path().join("gone.arw");
+    let absent = insert_at(&cat, &gone, "hash-gone");
+
+    // First rescan: the absent file is newly missing; the present one unchanged.
+    let r = rescan(&cat).unwrap();
+    assert_eq!(r.newly_missing, vec![absent]);
+    assert!(r.recovered.is_empty());
+    assert_eq!(r.unchanged, 1);
+    assert!(cat.get(absent).unwrap().unwrap().missing);
+    assert!(!cat.get(present).unwrap().unwrap().missing);
+
+    // The file reappears; a second rescan recovers it.
+    write_raw(&gone, b"back");
+    let r2 = rescan(&cat).unwrap();
+    assert_eq!(r2.recovered, vec![absent]);
+    assert!(r2.newly_missing.is_empty());
+    assert_eq!(r2.unchanged, 1);
+    assert!(!cat.get(absent).unwrap().unwrap().missing);
+}
+
+#[test]
+fn relink_repoints_moved_file_by_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+
+    // An asset that was imported from a now-nonexistent path, plus a second
+    // missing asset whose content is nowhere to be found.
+    let old_path = dir.path().join("originals/DSC1.arw");
+    let bytes = b"the-real-pixels";
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    let moved = insert_at(&cat, &old_path, &hash);
+    let orphan = insert_at(&cat, &dir.path().join("originals/DSC2.arw"), "no-such-hash");
+
+    cat.set_missing(moved, true).unwrap();
+    cat.set_missing(orphan, true).unwrap();
+
+    // The file turns up under a new name in a different subtree.
+    let new_dir = dir.path().join("backup");
+    std::fs::create_dir_all(&new_dir).unwrap();
+    let new_path = new_dir.join("renamed.arw");
+    write_raw(&new_path, bytes);
+
+    let r = relink(&cat, &new_dir).unwrap();
+    assert_eq!(r.relinked, vec![(moved, new_path.clone())]);
+    assert_eq!(r.still_missing, vec![orphan]);
+
+    // The moved asset now points at the recovered file, filename refreshed,
+    // missing cleared; the orphan is untouched.
+    let a = cat.get(moved).unwrap().unwrap();
+    assert_eq!(a.path, new_path);
+    assert_eq!(a.filename, "renamed.arw");
+    assert!(!a.missing);
+    assert!(cat.get(orphan).unwrap().unwrap().missing);
+}
+
+#[test]
+fn relink_is_a_noop_when_nothing_is_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+    let p = dir.path().join("a.arw");
+    let h = write_raw(&p, b"x");
+    insert_at(&cat, &p, &h); // present, not missing
+
+    let r = relink(&cat, dir.path()).unwrap();
+    assert!(r.relinked.is_empty());
+    assert!(r.still_missing.is_empty());
+}
+
+#[test]
+fn relink_ignores_non_raw_files_with_matching_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+
+    let bytes = b"content";
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    let id = insert_at(&cat, &dir.path().join("gone.arw"), &hash);
+    cat.set_missing(id, true).unwrap();
+
+    // Same bytes, but in a non-RAW file: relink must not consider it.
+    write_raw(&dir.path().join("decoy.txt"), bytes);
+
+    let r = relink(&cat, dir.path()).unwrap();
+    assert!(r.relinked.is_empty());
+    assert_eq!(r.still_missing, vec![id]);
+}

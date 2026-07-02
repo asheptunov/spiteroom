@@ -11,12 +11,25 @@ Cargo.lock.bak
 *.rlib
 *.rmeta
 
-# Sample RAW files are large and not redistributable
+# Sample/fixture RAW files are large — fetched into samples/ by
+# scripts/fetch-sample.sh (from the private test-fixtures release), never
+# committed. One line per supported format, both cases. samples/SOURCES.md is
+# tracked (documents provenance) since it doesn't match these globs.
 /samples/*.ARW
 /samples/*.arw
+/samples/*.CR2
+/samples/*.cr2
+/samples/*.CR3
+/samples/*.cr3
+/samples/*.NEF
+/samples/*.nef
+/samples/*.RAF
+/samples/*.raf
+/samples/*.DNG
+/samples/*.dng
 /samples/*.jpg
 /samples/*.jpeg
-/samples/*.dng
+/samples/*.png
 
 # Catalog databases created during testing
 *.rpedb
