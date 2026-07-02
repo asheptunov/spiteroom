@@ -17,6 +17,9 @@ pub enum CoreError {
 
     #[error("serialization error: {0}")]
     Serde(#[from] serde_json::Error),
+
+    #[error("image encode error: {0}")]
+    Encode(#[from] image::ImageError),
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

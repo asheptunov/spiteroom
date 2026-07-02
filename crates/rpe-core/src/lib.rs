@@ -11,6 +11,7 @@
 pub mod color;
 pub mod develop;
 pub mod error;
+pub mod export;
 pub mod metadata;
 pub mod parity;
 pub mod preview;
@@ -21,6 +22,7 @@ pub mod test_support;
 
 pub use develop::{Crop, DevelopSettings, Profile, WhiteBalance};
 pub use error::{CoreError, Result};
+pub use export::{ExportFormat, DEFAULT_JPEG_QUALITY};
 pub use metadata::{CfaColor, GpsCoord, ImageMetadata, Orientation};
 pub use parity::{compare as parity_compare, ParityOptions, ParityReport};
 pub use preview::{embedded_preview, PreviewImage};
