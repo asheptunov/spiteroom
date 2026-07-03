@@ -17,8 +17,10 @@ use rpe_core::Crop;
 /// to nothing (or invert) under an aggressive drag.
 pub const MIN_CROP: f32 = 0.05;
 
-/// Pointer-to-handle grab distance, in screen pixels.
-pub const HANDLE_HIT_RADIUS: f32 = 12.0;
+/// Pointer grab distance for a handle, in screen pixels. Generous on purpose:
+/// a corner grabs within this radius of the corner point, and an edge grabs
+/// within this perpendicular distance anywhere along its length.
+pub const HANDLE_HIT_RADIUS: f32 = 16.0;
 
 /// Side length of a drawn handle marker, in screen pixels.
 pub const HANDLE_DRAW_SIZE: f32 = 9.0;
@@ -150,24 +152,50 @@ pub fn crop_screen_rect(img: egui::Rect, crop: &Crop) -> egui::Rect {
     )
 }
 
-/// Pick the handle a press at `pointer` grabs: the nearest resize handle within
-/// [`HANDLE_HIT_RADIUS`], else [`Handle::Move`] if the press is inside the
-/// crop, else `None` (press on the dimmed margin does nothing).
+/// Pick the handle a press at `pointer` grabs. A **corner** wins within
+/// [`HANDLE_HIT_RADIUS`] of the corner point (checked first, so it takes
+/// priority in the shared zone); an **edge** grabs within that perpendicular
+/// distance anywhere along its length — not just at the drawn midpoint marker,
+/// so the whole side is draggable. Otherwise [`Handle::Move`] inside the crop,
+/// or `None` on the dimmed margin.
 pub fn pick_handle(img: egui::Rect, crop: &Crop, pointer: egui::Pos2) -> Option<Handle> {
-    let mut best: Option<(Handle, f32)> = None;
-    for h in Handle::RESIZE {
-        let (nx, ny) = h.anchor(crop);
-        let d = to_screen(img, nx, ny).distance(pointer);
-        if d <= HANDLE_HIT_RADIUS && best.is_none_or(|(_, bd)| d < bd) {
-            best = Some((h, d));
-        }
-    }
-    if let Some((h, _)) = best {
+    let r = crop_screen_rect(img, crop);
+    const R: f32 = HANDLE_HIT_RADIUS;
+
+    // Corners (point distance), nearest wins.
+    let corners = [
+        (Handle::TopLeft, r.left_top()),
+        (Handle::TopRight, r.right_top()),
+        (Handle::BottomLeft, r.left_bottom()),
+        (Handle::BottomRight, r.right_bottom()),
+    ];
+    let corner = corners
+        .into_iter()
+        .map(|(h, p)| (h, p.distance(pointer)))
+        .filter(|(_, d)| *d <= R)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((h, _)) = corner {
         return Some(h);
     }
-    crop_screen_rect(img, crop)
-        .contains(pointer)
-        .then_some(Handle::Move)
+
+    // Edges: near the edge line and within the rect's span on the other axis
+    // (the corners cover the ends).
+    let along_y = (r.top()..=r.bottom()).contains(&pointer.y);
+    let along_x = (r.left()..=r.right()).contains(&pointer.x);
+    if along_y && (pointer.x - r.left()).abs() <= R {
+        return Some(Handle::Left);
+    }
+    if along_y && (pointer.x - r.right()).abs() <= R {
+        return Some(Handle::Right);
+    }
+    if along_x && (pointer.y - r.top()).abs() <= R {
+        return Some(Handle::Top);
+    }
+    if along_x && (pointer.y - r.bottom()).abs() <= R {
+        return Some(Handle::Bottom);
+    }
+
+    r.contains(pointer).then_some(Handle::Move)
 }
 
 /// Paint the crop overlay: dim the margin outside the crop, outline the crop,
@@ -306,6 +334,28 @@ mod tests {
         );
         // On the dimmed margin → nothing.
         assert_eq!(pick_handle(img, &c, egui::pos2(5.0, 5.0)), None);
+    }
+
+    #[test]
+    fn edge_is_grabbable_along_its_whole_length() {
+        let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        let c = crop(0.2, 0.2, 0.6, 0.6); // screen rect (20,20)-(80,80)
+                                          // Left edge well below its midpoint (y=50) and clear of the
+                                          // corner zones — the old midpoint-anchor logic would miss this.
+        assert_eq!(
+            pick_handle(img, &c, egui::pos2(22.0, 63.0)),
+            Some(Handle::Left)
+        );
+        // Bottom edge off to the right, still an edge (not the corner).
+        assert_eq!(
+            pick_handle(img, &c, egui::pos2(63.0, 79.0)),
+            Some(Handle::Bottom)
+        );
+        // A corner still wins over its two edges in the shared zone.
+        assert_eq!(
+            pick_handle(img, &c, egui::pos2(21.0, 21.0)),
+            Some(Handle::TopLeft)
+        );
     }
 
     #[test]

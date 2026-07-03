@@ -548,8 +548,12 @@ impl RpeApp {
             egui::Sense::click_and_drag(),
         );
         if resp.drag_started() {
-            edit.active = resp
-                .interact_pointer_pos()
+            // Pick from the *press* point, not `interact_pointer_pos()`: by the
+            // time a drag registers the pointer has already moved past egui's
+            // drag threshold, which would miss the handle it was pressed on
+            // (the hover cursor and the grab must agree on the same spot).
+            edit.active = ctx
+                .input(|i| i.pointer.press_origin())
                 .and_then(|p| crop::pick_handle(img_rect, &edit.crop, p));
         }
         if resp.dragged() {
@@ -611,6 +615,14 @@ impl RpeApp {
     /// Cancel crop mode, discarding the in-progress rect.
     fn cancel_crop(&mut self) {
         self.crop_edit = None;
+    }
+
+    /// Reset the in-progress crop back to the full frame (crop mode only). The
+    /// change only lands in `working` on Apply, like any other crop-mode edit.
+    fn reset_crop_edit(&mut self) {
+        if let Some(edit) = self.crop_edit.as_mut() {
+            edit.crop = Crop::default();
+        }
     }
 
     /// Open the export overlay for `id`, seeded with default options.
@@ -806,28 +818,39 @@ impl RpeApp {
         ui.small("Edits live-render the preview and persist to the catalog.");
 
         // --- Geometry ---
+        // Hotkeys live in the hover tooltips (not the button labels). They're
+        // hard-coded for now; once the centralized keymap (#53) lands, render
+        // them from each action's bound chord instead.
         ui.horizontal(|ui| {
             ui.label("Crop");
             if self.crop_edit.is_some() {
-                if ui.button("Apply").clicked() {
-                    self.confirm_crop();
-                }
-                if ui.button("Cancel").clicked() {
-                    self.cancel_crop();
-                }
-            } else {
-                let cropped = self.working.crop.is_some();
                 if ui
-                    .button("Crop (R)")
-                    .on_hover_text("Enter crop mode: drag the rectangle, Enter to apply")
+                    .button("Apply")
+                    .on_hover_text("Apply the crop and exit crop mode (Enter)")
                     .clicked()
                 {
-                    self.enter_crop_mode();
+                    self.confirm_crop();
                 }
-                if cropped && ui.button("Reset").on_hover_text("Clear the crop").clicked() {
-                    self.working.crop = None;
-                    self.save_working();
+                if ui
+                    .button("Cancel")
+                    .on_hover_text("Discard changes and exit crop mode (Esc)")
+                    .clicked()
+                {
+                    self.cancel_crop();
                 }
+                if ui
+                    .button("Reset")
+                    .on_hover_text("Reset the crop to the full frame")
+                    .clicked()
+                {
+                    self.reset_crop_edit();
+                }
+            } else if ui
+                .button("Crop")
+                .on_hover_text("Enter crop mode (R)")
+                .clicked()
+            {
+                self.enter_crop_mode();
             }
         });
 
