@@ -127,6 +127,35 @@ enum HistogramView {
 struct CropEdit {
     crop: Crop,
     active: Option<crop::Handle>,
+    /// Selected aspect ratio. Only constrains resizing while `locked`; kept
+    /// around when unlocked so the padlock can re-apply the last choice.
+    ratio: crop::AspectRatio,
+    /// Whether resize handles are constrained to `ratio` (Lightroom's padlock);
+    /// `false` is free-form. Free-form is the absence of a lock, not a ratio.
+    locked: bool,
+    /// Pixel aspect (w/h) of the on-screen preview, refreshed each frame by the
+    /// central panel. Cached here so the sidebar ratio controls — which run
+    /// before the image is laid out — can convert a pixel ratio to the
+    /// normalized rect ratio without the image rect in hand.
+    img_aspect: f32,
+}
+
+impl CropEdit {
+    /// Snap the rect to the active `ratio` (center-held, shrink-to-fit) using
+    /// the cached preview aspect. Called whenever a lock engages or the ratio
+    /// changes while locked.
+    fn snap_to_ratio(&mut self) {
+        self.crop = crop::fit_ratio(self.crop, self.ratio.normalized(self.img_aspect));
+    }
+}
+
+/// A crop-ratio control action, collected from the sidebar widgets and applied
+/// after the layout closure so the nested combo box needn't borrow `self`.
+enum RatioAction {
+    Unlock,
+    ToggleLock,
+    Set(crop::AspectRatio),
+    Flip,
 }
 
 /// In-memory undo/redo of develop adjustments for the active asset. A continuous
@@ -583,6 +612,9 @@ impl RpeApp {
         let Some(edit) = self.crop_edit.as_mut() else {
             return;
         };
+        // Refresh the cached preview aspect so the sidebar ratio controls (which
+        // run earlier in the frame) have it on the next frame.
+        edit.img_aspect = img_rect.width() / img_rect.height();
 
         let resp = ui.interact(
             img_rect,
@@ -601,12 +633,29 @@ impl RpeApp {
         if resp.dragged() {
             if let Some(h) = edit.active {
                 let d = resp.drag_delta();
-                edit.crop = crop::apply_drag(
-                    edit.crop,
-                    h,
-                    d.x / img_rect.width(),
-                    d.y / img_rect.height(),
-                );
+                let dx = d.x / img_rect.width();
+                let dy = d.y / img_rect.height();
+                if edit.locked {
+                    let img_aspect = edit.img_aspect;
+                    // Drag-to-flip: crossing the square boundary on a corner
+                    // swaps the ratio to its reciprocal, matching Lightroom.
+                    if edit.ratio.is_flippable()
+                        && crop::flip_crossed(
+                            &edit.crop,
+                            h,
+                            dx,
+                            dy,
+                            img_aspect,
+                            edit.ratio.pixel_ratio(img_aspect),
+                        )
+                    {
+                        edit.ratio = edit.ratio.flipped();
+                    }
+                    let k = edit.ratio.normalized(img_aspect);
+                    edit.crop = crop::apply_drag_ratio(edit.crop, h, dx, dy, k);
+                } else {
+                    edit.crop = crop::apply_drag(edit.crop, h, dx, dy);
+                }
             }
         }
         if resp.drag_stopped() {
@@ -621,11 +670,18 @@ impl RpeApp {
 
         crop::paint(ui.painter(), img_rect, &edit.crop);
 
+        // Only advertise flip when the active ratio can actually flip. Both
+        // arms are `&'static str`, so no per-frame allocation.
+        let hint = if edit.ratio.is_flippable() {
+            "Crop  ·  drag to adjust  ·  X flip  ·  Enter apply  ·  Esc cancel"
+        } else {
+            "Crop  ·  drag to adjust  ·  Enter apply  ·  Esc cancel"
+        };
         egui::Area::new(egui::Id::new("crop_hint"))
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 12.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label("Crop  ·  drag to adjust  ·  Enter apply  ·  Esc cancel");
+                    ui.label(hint);
                 });
             });
     }
@@ -639,6 +695,9 @@ impl RpeApp {
         self.crop_edit = Some(CropEdit {
             crop: self.working.crop.unwrap_or_default(),
             active: None,
+            ratio: crop::AspectRatio::Original,
+            locked: false,
+            img_aspect: 1.0,
         });
     }
 
@@ -664,6 +723,45 @@ impl RpeApp {
     fn reset_crop_edit(&mut self) {
         if let Some(edit) = self.crop_edit.as_mut() {
             edit.crop = Crop::default();
+        }
+    }
+
+    /// Lock the crop to `ratio` and snap the current rect to it. Selecting a
+    /// preset always engages the lock (Lightroom behavior).
+    fn set_crop_ratio(&mut self, ratio: crop::AspectRatio) {
+        if let Some(edit) = self.crop_edit.as_mut() {
+            edit.ratio = ratio;
+            edit.locked = true;
+            edit.snap_to_ratio();
+        }
+    }
+
+    /// Drop the ratio lock (the picker's "Free" entry), leaving the rect as-is.
+    fn unlock_crop(&mut self) {
+        if let Some(edit) = self.crop_edit.as_mut() {
+            edit.locked = false;
+        }
+    }
+
+    /// Toggle the ratio padlock. Engaging it snaps the rect to the active ratio;
+    /// releasing it leaves the rect as-is for free-form resizing.
+    fn toggle_crop_lock(&mut self) {
+        if let Some(edit) = self.crop_edit.as_mut() {
+            edit.locked = !edit.locked;
+            if edit.locked {
+                edit.snap_to_ratio();
+            }
+        }
+    }
+
+    /// Flip the active ratio to its reciprocal (`X`). Re-snaps the rect when
+    /// locked; a no-op for square/`Original` ratios that flip to themselves.
+    fn flip_crop_ratio(&mut self) {
+        if let Some(edit) = self.crop_edit.as_mut() {
+            edit.ratio = edit.ratio.flipped();
+            if edit.locked {
+                edit.snap_to_ratio();
+            }
         }
     }
 
@@ -896,6 +994,61 @@ impl RpeApp {
             }
         });
 
+        // Aspect-ratio row (crop mode only): padlock + preset picker + flip. The
+        // widgets only record an action so the nested combo box doesn't borrow
+        // `self`; it's applied once the row closes.
+        if let Some((ratio, locked)) = self.crop_edit.as_ref().map(|e| (e.ratio, e.locked)) {
+            let mut action = None;
+            ui.horizontal(|ui| {
+                ui.label("Aspect");
+                if ui
+                    .selectable_label(locked, if locked { "🔒" } else { "🔓" })
+                    .on_hover_text(if locked {
+                        "Unlock — resize freely"
+                    } else {
+                        "Lock resizing to the selected ratio"
+                    })
+                    .clicked()
+                {
+                    action = Some(RatioAction::ToggleLock);
+                }
+                let selected = if locked {
+                    ratio.label()
+                } else {
+                    "Free".to_string()
+                };
+                egui::ComboBox::from_id_salt("crop_ratio")
+                    .selected_text(selected)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(!locked, "Free").clicked() {
+                            action = Some(RatioAction::Unlock);
+                        }
+                        for r in crop::AspectRatio::PRESETS {
+                            if ui
+                                .selectable_label(locked && r == ratio, r.label())
+                                .clicked()
+                            {
+                                action = Some(RatioAction::Set(r));
+                            }
+                        }
+                    });
+                if ui
+                    .add_enabled(ratio.is_flippable(), egui::Button::new("Flip"))
+                    .on_hover_text("Swap the ratio's orientation (X)")
+                    .clicked()
+                {
+                    action = Some(RatioAction::Flip);
+                }
+            });
+            match action {
+                Some(RatioAction::Unlock) => self.unlock_crop(),
+                Some(RatioAction::ToggleLock) => self.toggle_crop_lock(),
+                Some(RatioAction::Set(r)) => self.set_crop_ratio(r),
+                Some(RatioAction::Flip) => self.flip_crop_ratio(),
+                None => {}
+            }
+        }
+
         // --- Histogram (of the live render, so it reflects every edit) ---
         ui.horizontal(|ui| {
             ui.label("Histogram");
@@ -1054,16 +1207,19 @@ impl RpeApp {
         // Crop mode owns the keyboard: Enter/R commit, Esc cancels; other
         // develop shortcuts (ratings, flags, undo) are suppressed until it exits.
         if self.crop_edit.is_some() {
-            let (confirm, cancel) = ctx.input(|i| {
+            let (confirm, cancel, flip) = ctx.input(|i| {
                 (
                     i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::R),
                     i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::X),
                 )
             });
             if cancel {
                 self.cancel_crop();
             } else if confirm {
                 self.confirm_crop();
+            } else if flip {
+                self.flip_crop_ratio();
             }
             return;
         }
