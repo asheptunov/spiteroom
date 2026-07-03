@@ -25,6 +25,78 @@ pub const HANDLE_HIT_RADIUS: f32 = 16.0;
 /// Side length of a drawn handle marker, in screen pixels.
 pub const HANDLE_DRAW_SIZE: f32 = 9.0;
 
+/// A crop aspect-ratio constraint the resize handles honor when the crop is
+/// locked, expressed as a width:height *pixel* ratio. The normalized rect that
+/// realizes it depends on the image's own pixel aspect: a normalized rect of
+/// width/height ratio `k` has pixel aspect `k * img_aspect`, so the normalized
+/// ratio that yields a given pixel ratio is `pixel / img_aspect` (see
+/// [`AspectRatio::normalized`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AspectRatio {
+    /// The image's own aspect — a crop that keeps the frame's shape.
+    Original,
+    /// The image's aspect flipped to its reciprocal — a landscape frame's
+    /// portrait counterpart. Reached by flipping `Original`; not a preset.
+    OriginalFlipped,
+    /// A fixed width:height pixel ratio, e.g. `Ratio(4, 3)`.
+    Ratio(u32, u32),
+}
+
+impl AspectRatio {
+    /// Presets offered in the ratio picker (free-form is the *absence* of a
+    /// lock, handled by the caller, so it isn't listed here).
+    pub const PRESETS: [AspectRatio; 6] = [
+        AspectRatio::Original,
+        AspectRatio::Ratio(1, 1),
+        AspectRatio::Ratio(5, 4),
+        AspectRatio::Ratio(4, 3),
+        AspectRatio::Ratio(3, 2),
+        AspectRatio::Ratio(16, 9),
+    ];
+
+    /// Width:height as a pixel ratio. `Original` resolves to `img_aspect`
+    /// (image width / height in pixels), `OriginalFlipped` to its reciprocal.
+    pub fn pixel_ratio(self, img_aspect: f32) -> f32 {
+        match self {
+            AspectRatio::Original => img_aspect,
+            AspectRatio::OriginalFlipped => 1.0 / img_aspect,
+            AspectRatio::Ratio(w, h) => w as f32 / h as f32,
+        }
+    }
+
+    /// The width/height ratio of the *normalized* crop rect that yields this
+    /// pixel ratio on an image of aspect `img_aspect`.
+    pub fn normalized(self, img_aspect: f32) -> f32 {
+        self.pixel_ratio(img_aspect) / img_aspect
+    }
+
+    /// Orientation-swapped ratio: `4:3` → `3:4`, `Original` ↔
+    /// `OriginalFlipped`. Square ratios are their own flip.
+    pub fn flipped(self) -> AspectRatio {
+        match self {
+            AspectRatio::Original => AspectRatio::OriginalFlipped,
+            AspectRatio::OriginalFlipped => AspectRatio::Original,
+            AspectRatio::Ratio(w, h) => AspectRatio::Ratio(h, w),
+        }
+    }
+
+    /// Whether flipping this ratio can change anything. Square presets can't;
+    /// `Original` can (Lightroom flips it too — a no-op only if the image
+    /// itself is square).
+    pub fn is_flippable(self) -> bool {
+        !matches!(self, AspectRatio::Ratio(w, h) if w == h)
+    }
+
+    /// Short label for the picker, e.g. `Original`, `1:1`, `16:9`.
+    pub fn label(self) -> String {
+        match self {
+            AspectRatio::Original => "Original".to_string(),
+            AspectRatio::OriginalFlipped => "Original (flipped)".to_string(),
+            AspectRatio::Ratio(w, h) => format!("{w}:{h}"),
+        }
+    }
+}
+
 /// Which part of the crop rectangle a drag manipulates. The eight resize
 /// handles move one or two edges; [`Handle::Move`] slides the whole rect.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,6 +158,26 @@ impl Handle {
             Handle::BottomLeft | Handle::Bottom | Handle::BottomRight
         )
     }
+
+    /// Whether this is one of the four corner handles (moves two edges).
+    pub fn is_corner(self) -> bool {
+        matches!(
+            self,
+            Handle::TopLeft | Handle::TopRight | Handle::BottomLeft | Handle::BottomRight
+        )
+    }
+
+    /// The corner diagonally opposite a corner handle — the point that stays
+    /// anchored during a ratio-locked corner drag. Non-corners return `Move`.
+    fn opposite(self) -> Handle {
+        match self {
+            Handle::TopLeft => Handle::BottomRight,
+            Handle::TopRight => Handle::BottomLeft,
+            Handle::BottomLeft => Handle::TopRight,
+            Handle::BottomRight => Handle::TopLeft,
+            _ => Handle::Move,
+        }
+    }
 }
 
 /// Apply a normalized drag delta `(dx, dy)` to `crop` for `handle`. Resize
@@ -124,6 +216,172 @@ pub fn apply_drag(mut crop: Crop, handle: Handle, dx: f32, dy: f32) -> Crop {
     crop.width = right - left;
     crop.height = bottom - top;
     crop
+}
+
+/// Reshape `crop` to the normalized width/height ratio `k`, holding its center
+/// and shrinking the longer axis so the result stays within the old rect (and
+/// thus within the image). Used when a ratio lock is first applied.
+pub fn fit_ratio(mut crop: Crop, k: f32) -> Crop {
+    let cx = crop.x + crop.width / 2.0;
+    let cy = crop.y + crop.height / 2.0;
+    let (mut w, mut h) = (crop.width, crop.height);
+    if w / h > k {
+        w = k * h; // too wide → trim width
+    } else {
+        h = w / k; // too tall → trim height
+    }
+    crop.width = w.max(MIN_CROP);
+    crop.height = h.max(MIN_CROP);
+    crop.x = cx - crop.width / 2.0;
+    crop.y = cy - crop.height / 2.0;
+    crop
+}
+
+/// Flip `crop` to the reciprocal pixel aspect by swapping its pixel extents
+/// about its center (normalized: `w' = h / img_aspect`, `h' = w * img_aspect`),
+/// shrinking uniformly only if the swapped rect overflows the frame. Unlike
+/// [`fit_ratio`], a flip-flip round trip restores the original rect, so
+/// repeated flips don't ratchet the crop smaller.
+pub fn flip_fit(mut crop: Crop, img_aspect: f32) -> Crop {
+    let cx = crop.x + crop.width / 2.0;
+    let cy = crop.y + crop.height / 2.0;
+    let w = crop.height / img_aspect;
+    let h = crop.width * img_aspect;
+    let scale = (1.0 / w).min(1.0 / h).min(1.0);
+    crop.width = (w * scale).max(MIN_CROP);
+    crop.height = (h * scale).max(MIN_CROP);
+    crop.x = (cx - crop.width / 2.0).clamp(0.0, 1.0 - crop.width);
+    crop.y = (cy - crop.height / 2.0).clamp(0.0, 1.0 - crop.height);
+    crop
+}
+
+/// Like [`apply_drag`], but constrains the crop to the normalized width/height
+/// ratio `k`. A corner keeps the opposite corner anchored and slides the
+/// dragged corner along the ratio line; an edge grows the perpendicular
+/// dimension symmetrically about the crop's center. [`Handle::Move`] still just
+/// translates. Result clamped to the image bounds and [`MIN_CROP`], ratio held.
+pub fn apply_drag_ratio(crop: Crop, handle: Handle, dx: f32, dy: f32, k: f32) -> Crop {
+    if handle == Handle::Move {
+        return apply_drag(crop, handle, dx, dy);
+    }
+    if handle.is_corner() {
+        corner_ratio(crop, handle, dx, dy, k)
+    } else {
+        edge_ratio(crop, handle, dx, dy, k)
+    }
+}
+
+/// Ratio-locked corner resize: the opposite corner is fixed and the dragged
+/// corner tracks the pointer along the `w = k*h` line, bounded by the room
+/// between the anchor and the image edges.
+fn corner_ratio(mut crop: Crop, handle: Handle, dx: f32, dy: f32, k: f32) -> Crop {
+    let (ax, ay) = handle.opposite().anchor(&crop);
+    let (mx, my) = handle.anchor(&crop);
+    let tw = ((mx + dx) - ax).abs();
+    let th = ((my + dy) - ay).abs();
+    // Least-squares projection of (tw, th) onto the line w = k*h.
+    let mut h = (k * tw + th) / (k * k + 1.0);
+    // Corner handles only, so these classify the grow direction (`Left`/`Top`
+    // are excluded by the `is_corner` gate in `apply_drag_ratio`).
+    let grow_left = handle.moves_left();
+    let grow_up = handle.moves_top();
+    let room_w = if grow_left { ax } else { 1.0 - ax };
+    let room_h = if grow_up { ay } else { 1.0 - ay };
+    h = h.min(room_h).min(room_w / k).max(MIN_CROP);
+    let w = k * h;
+    let (left, right) = if grow_left {
+        (ax - w, ax)
+    } else {
+        (ax, ax + w)
+    };
+    let (top, bottom) = if grow_up { (ay - h, ay) } else { (ay, ay + h) };
+    crop.x = left;
+    crop.y = top;
+    crop.width = right - left;
+    crop.height = bottom - top;
+    crop
+}
+
+/// Ratio-locked edge resize: the dragged edge's axis is driven by the drag and
+/// the perpendicular axis follows to hold the ratio, centered on the crop.
+fn edge_ratio(mut crop: Crop, handle: Handle, dx: f32, dy: f32, k: f32) -> Crop {
+    let left = crop.x;
+    let right = crop.x + crop.width;
+    let top = crop.y;
+    let bottom = crop.y + crop.height;
+    let cx = left + crop.width / 2.0;
+    let cy = top + crop.height / 2.0;
+    match handle {
+        Handle::Left | Handle::Right => {
+            let driven = if handle == Handle::Left {
+                (right - (left + dx)).clamp(MIN_CROP, right)
+            } else {
+                ((right + dx) - left).clamp(MIN_CROP, 1.0 - left)
+            };
+            // Height grows symmetrically about cy, so it's bounded by that room.
+            let room_h = 2.0 * cy.min(1.0 - cy);
+            let h = (driven / k).min(room_h).max(MIN_CROP);
+            let w = k * h;
+            crop.x = if handle == Handle::Left {
+                right - w
+            } else {
+                left
+            };
+            crop.width = w;
+            crop.y = cy - h / 2.0;
+            crop.height = h;
+        }
+        Handle::Top | Handle::Bottom => {
+            let driven = if handle == Handle::Top {
+                (bottom - (top + dy)).clamp(MIN_CROP, bottom)
+            } else {
+                ((bottom + dy) - top).clamp(MIN_CROP, 1.0 - top)
+            };
+            let room_w = 2.0 * cx.min(1.0 - cx);
+            let w = (driven * k).min(room_w).max(MIN_CROP);
+            let h = w / k;
+            crop.y = if handle == Handle::Top {
+                bottom - h
+            } else {
+                top
+            };
+            crop.height = h;
+            crop.x = cx - w / 2.0;
+            crop.width = w;
+        }
+        _ => {}
+    }
+    crop
+}
+
+/// Grace factor for drag-to-flip: the dragged corner must land past the
+/// pixel-square diagonal by this factor before the ratio flips, giving the
+/// boundary a dead zone instead of a hair trigger that oscillates under
+/// pointer jitter.
+const FLIP_GRACE: f32 = 1.2;
+
+/// True if a corner drag by `(dx, dy)` pushes the dragged corner decisively
+/// across the square (portrait↔landscape) diagonal through the anchor corner —
+/// the gesture with which Lightroom flips a locked ratio to its reciprocal.
+/// Extents are compared in pixel proportions (`img_aspect` scales normalized
+/// x), and the crossing must exceed [`FLIP_GRACE`]. `pixel_ratio` is the
+/// current locked ratio's width:height in pixels.
+pub fn flip_crossed(
+    crop: &Crop,
+    handle: Handle,
+    dx: f32,
+    dy: f32,
+    img_aspect: f32,
+    pixel_ratio: f32,
+) -> bool {
+    if !handle.is_corner() {
+        return false;
+    }
+    let (ax, ay) = handle.opposite().anchor(crop);
+    let (mx, my) = handle.anchor(crop);
+    let tw = ((mx + dx) - ax).abs() * img_aspect;
+    let th = ((my + dy) - ay).abs();
+    (pixel_ratio > 1.0 && th > tw * FLIP_GRACE) || (pixel_ratio < 1.0 && tw > th * FLIP_GRACE)
 }
 
 /// The mouse cursor that signals what a handle does.
@@ -356,6 +614,143 @@ mod tests {
             pick_handle(img, &c, egui::pos2(21.0, 21.0)),
             Some(Handle::TopLeft)
         );
+    }
+
+    // Normalized w/h of a crop, the quantity ratio locks hold constant.
+    fn nratio(c: &Crop) -> f32 {
+        c.width / c.height
+    }
+
+    #[test]
+    fn aspect_ratio_pixel_and_normalized() {
+        // Original resolves to the image aspect, so its normalized ratio is 1
+        // (a full-frame-shaped rect) regardless of the image.
+        assert!((AspectRatio::Original.pixel_ratio(1.5) - 1.5).abs() < 1e-6);
+        assert!((AspectRatio::Original.normalized(1.5) - 1.0).abs() < 1e-6);
+        // A square (1:1) on a 3:2 image needs a taller-than-wide normalized rect.
+        assert!((AspectRatio::Ratio(1, 1).pixel_ratio(1.5) - 1.0).abs() < 1e-6);
+        assert!((AspectRatio::Ratio(1, 1).normalized(1.5) - (1.0 / 1.5)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn aspect_ratio_flip_and_flippable() {
+        assert_eq!(AspectRatio::Ratio(4, 3).flipped(), AspectRatio::Ratio(3, 4));
+        assert!(AspectRatio::Ratio(4, 3).is_flippable());
+        assert!(!AspectRatio::Ratio(1, 1).is_flippable());
+        // Original flips to the reciprocal of the image's own aspect and back.
+        assert!(AspectRatio::Original.is_flippable());
+        assert_eq!(
+            AspectRatio::Original.flipped(),
+            AspectRatio::OriginalFlipped
+        );
+        assert_eq!(
+            AspectRatio::OriginalFlipped.flipped(),
+            AspectRatio::Original
+        );
+        assert!((AspectRatio::OriginalFlipped.pixel_ratio(1.5) - 1.0 / 1.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fit_ratio_shrinks_longer_axis_and_holds_center() {
+        // A wide rect fit to k=1 trims width, keeping center and staying inside.
+        let c = crop(0.1, 0.3, 0.8, 0.4); // center (0.5, 0.5)
+        let f = fit_ratio(c, 1.0);
+        assert!((nratio(&f) - 1.0).abs() < 1e-6);
+        assert!((f.x + f.width / 2.0 - 0.5).abs() < 1e-6);
+        assert!((f.y + f.height / 2.0 - 0.5).abs() < 1e-6);
+        assert!(f.x >= c.x - 1e-6 && f.x + f.width <= c.x + c.width + 1e-6);
+    }
+
+    #[test]
+    fn locked_corner_holds_ratio() {
+        let c = crop(0.2, 0.2, 0.4, 0.4); // k=1
+                                          // Drag the bottom-right corner outward; ratio stays 1, top-left fixed.
+        let r = apply_drag_ratio(c, Handle::BottomRight, 0.2, 0.05, 1.0);
+        assert!((nratio(&r) - 1.0).abs() < 1e-4, "ratio held");
+        assert!(
+            (r.x - 0.2).abs() < 1e-6 && (r.y - 0.2).abs() < 1e-6,
+            "anchor fixed"
+        );
+        assert!(r.width > 0.4, "grew");
+    }
+
+    #[test]
+    fn locked_corner_clamps_to_bounds_keeping_ratio() {
+        let c = crop(0.2, 0.2, 0.4, 0.4);
+        // Over-drag past the image edge: bounded but ratio preserved.
+        let r = apply_drag_ratio(c, Handle::BottomRight, 5.0, 5.0, 1.0);
+        assert!((nratio(&r) - 1.0).abs() < 1e-4);
+        assert!(r.x + r.width <= 1.0 + 1e-6 && r.y + r.height <= 1.0 + 1e-6);
+    }
+
+    #[test]
+    fn locked_edge_centers_perpendicular_axis() {
+        let c = crop(0.2, 0.4, 0.2, 0.2); // center (0.3, 0.5)
+                                          // Widen via the right edge; height follows to hold ratio, centered on cy.
+        let r = apply_drag_ratio(c, Handle::Right, 0.2, 0.0, 1.0);
+        assert!((nratio(&r) - 1.0).abs() < 1e-4);
+        assert!(
+            (r.y + r.height / 2.0 - 0.5).abs() < 1e-6,
+            "stays centered on cy"
+        );
+        assert!(r.width > 0.2, "widened");
+    }
+
+    #[test]
+    fn flip_crossed_at_the_square_boundary() {
+        // Square image so pixel aspect == normalized aspect.
+        let c = crop(0.2, 0.2, 0.6, 0.3); // landscape-ish, br corner at (0.8,0.5)
+                                          // Landscape ratio (2:1). Drag br corner down so it becomes portrait.
+        assert!(flip_crossed(&c, Handle::BottomRight, -0.4, 0.6, 1.0, 2.0));
+        // Small drag that stays landscape: no flip.
+        assert!(!flip_crossed(&c, Handle::BottomRight, 0.05, 0.0, 1.0, 2.0));
+        // Edge handles never flip.
+        assert!(!flip_crossed(&c, Handle::Right, -0.4, 0.6, 1.0, 2.0));
+    }
+
+    #[test]
+    fn flip_has_a_grace_zone_past_the_diagonal() {
+        // Landscape 2:1 lock, anchor at (0.2, 0.2), br corner at (0.8, 0.5).
+        let c = crop(0.2, 0.2, 0.6, 0.3);
+        // Target corner (0.5, 0.53): extents (0.3, 0.33) — past square but
+        // inside the grace band, so no flip yet.
+        assert!(!flip_crossed(&c, Handle::BottomRight, -0.3, 0.03, 1.0, 2.0));
+        // Target corner (0.5, 0.6): extents (0.3, 0.4) — decisively past.
+        assert!(flip_crossed(&c, Handle::BottomRight, -0.3, 0.1, 1.0, 2.0));
+    }
+
+    #[test]
+    fn flip_fit_swaps_pixel_extents_and_round_trips() {
+        // 3:2 image (aspect 1.5): a centered square-normalized rect is 1.5:1
+        // in pixels; flipping swaps the pixel extents about the center.
+        let c = crop(0.25, 0.25, 0.5, 0.5);
+        let f = flip_fit(c, 1.5);
+        assert!((f.width - 0.5 / 1.5).abs() < 1e-6);
+        assert!((f.height - 0.75).abs() < 1e-6);
+        assert!((f.x + f.width / 2.0 - 0.5).abs() < 1e-6, "center held");
+        // Round trip restores the original rect — no ratcheting smaller.
+        let back = flip_fit(f, 1.5);
+        assert!((back.width - c.width).abs() < 1e-6);
+        assert!((back.height - c.height).abs() < 1e-6);
+    }
+
+    #[test]
+    fn flip_fit_clamps_overflow_then_stabilizes() {
+        // Full-width sliver on a 3:2 image: the swapped height (1.0 * 1.5)
+        // overflows, so the flip shrinks uniformly, holding the flipped ratio.
+        let c = crop(0.0, 0.4, 1.0, 0.2);
+        let f = flip_fit(c, 1.5);
+        assert!(f.width <= 1.0 + 1e-6 && f.height <= 1.0 + 1e-6);
+        let px = |c: &Crop| (c.width / c.height) * 1.5;
+        assert!(
+            (px(&f) - 1.0 / px(&c)).abs() < 1e-4,
+            "reciprocal ratio held"
+        );
+        // Once it fits, further flips cycle between two rects without shrinking.
+        let f2 = flip_fit(f, 1.5);
+        let f3 = flip_fit(f2, 1.5);
+        assert!((f3.width - f.width).abs() < 1e-6);
+        assert!((f3.height - f.height).abs() < 1e-6);
     }
 
     #[test]
