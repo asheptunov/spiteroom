@@ -11,7 +11,10 @@
 
 use std::path::PathBuf;
 
-use rpe_core::{decode, is_supported, probe, CpuRenderer, DevelopSettings, RenderParams, Renderer};
+use rpe_core::{
+    decode, decode_frame, frame_count, is_supported, probe, CpuRenderer, DevelopSettings,
+    RenderParams, Renderer,
+};
 
 /// Where to look for sample RAWs: `$RPE_SAMPLE_DIR` if set, else the workspace
 /// `samples/` directory that `scripts/fetch-sample.sh` populates.
@@ -62,7 +65,18 @@ fn every_sample_probes_decodes_and_renders() {
         );
         assert!(md.bits_per_sample > 0, "{label}: zero bit depth");
 
-        // 2. Full decode: `cpp` samples per photosite (1 for a true mosaic;
+        // 2. Frame count: every file reports at least one frame; a multi-frame
+        //    roll (burst container) must also decode its *last* frame, the one
+        //    a wrong frame→sample mapping would break first.
+        let frames =
+            frame_count(path).unwrap_or_else(|e| panic!("{label}: frame_count failed: {e}"));
+        assert!(frames >= 1, "{label}: zero frames");
+        if frames > 1 {
+            decode_frame(path, frames - 1)
+                .unwrap_or_else(|e| panic!("{label}: last roll frame failed: {e}"));
+        }
+
+        // 3. Full decode: `cpp` samples per photosite (1 for a true mosaic;
         //    3 for already-interpolated sRAW/linear files, which stay
         //    importable but not renderable).
         let raw = decode(path).unwrap_or_else(|e| panic!("{label}: decode failed: {e}"));
@@ -79,7 +93,7 @@ fn every_sample_probes_decodes_and_renders() {
             non_bayer_verified = true;
         }
 
-        // 3. Renderable mosaics must develop to a non-degenerate image (a broken
+        // 4. Renderable mosaics must develop to a non-degenerate image (a broken
         //    CFA mapping or all-black decode would collapse to a single value).
         if md.is_renderable() {
             let renderer = CpuRenderer::default();

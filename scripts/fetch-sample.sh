@@ -27,10 +27,13 @@ FORMATS=(ARW CR2 CR3 NEF RAF DNG)
 # Exact-name fixtures that aren't "any file of a format": reference renders
 # paired with a specific RAW (see crates/rpe-core/tests/parity_samples.rs), and
 # behavioral edge cases (the D810 sRAW decodes to 3 components/pixel, not a
-# mosaic — it pins the `cpp`/is_renderable split in decode_formats.rs).
+# mosaic — it pins the `cpp`/is_renderable split in decode_formats.rs; the
+# R6 II roll is a 3-frame RAW-burst-style container — it pins multi-frame
+# import in roll_import.rs, see samples/SOURCES.md for how it was built).
 NAMED=(
   "DSC00121-lightroom-defaults-rendered.jpg"
   "nikon_d810_sraw.NEF"
+  "canon_r6ii_roll.CR3"
 )
 
 mkdir -p "$DEST_DIR"

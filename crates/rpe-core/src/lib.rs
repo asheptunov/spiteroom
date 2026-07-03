@@ -27,7 +27,7 @@ pub use export::{ExportFormat, DEFAULT_JPEG_QUALITY};
 pub use metadata::{CfaColor, GpsCoord, ImageMetadata, Orientation};
 pub use parity::{compare as parity_compare, ParityOptions, ParityReport};
 pub use preview::{embedded_preview, PreviewImage};
-pub use raw::{decode, is_supported, probe, DecodedRaw};
+pub use raw::{decode, decode_frame, frame_count, is_supported, probe, probe_frame, DecodedRaw};
 pub use render::{
     CpuRenderer, Histogram, RenderOutput, RenderParams, RenderStage, RenderedImage, Renderer,
     RgbHistogram,

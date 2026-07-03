@@ -15,6 +15,11 @@ pub enum CatalogError {
 
     #[error("asset not found: {0}")]
     AssetNotFound(i64),
+
+    #[error(
+        "catalog schema version {0} is newer than this build supports (v{1});          upgrade rpe to open this catalog"
+    )]
+    SchemaTooNew(i32, i32),
 }
 
 pub type Result<T> = std::result::Result<T, CatalogError>;

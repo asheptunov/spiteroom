@@ -32,6 +32,24 @@ The **PR gate** check fails your PR unless:
 - Source changed under `crates/*/src` **and** tests changed too — _or_ you add a
   justification line in the PR body: `no-e2e: <reason>`.
 
+**End-to-end tests are the default, not a bonus** (by convention — the gate
+can't judge test *shape*). A behavior change ships with a test at the
+**outermost surface it affects**, not only a unit test next to the code:
+
+- engine behavior → an integration/E2E test in `crates/*/tests/` driving the
+  full flow (e.g. import → cull → develop → render);
+- anything a user sees (new command, flag, output line, exit code) → a CLI E2E
+  in `crates/rpe-cli/tests/cli.rs` black-boxing the `rpe` binary
+  (`assert_cmd`);
+- needs a real RAW → gate on `rpe_core::test_support::fixtures_or_skip` and
+  ship the fixture in the same PR (`test-fixtures` release +
+  `scripts/fetch-sample.sh` + provenance in `samples/SOURCES.md`). CI sets
+  `RPE_REQUIRE_SAMPLES=1`, so a missing fixture **fails** there — no
+  soft-skipped suites.
+
+Unit tests alone are enough only for pure internal logic with no observable
+flow change; otherwise say why with `no-e2e: <reason>`.
+
 The **CI** check additionally requires: `cargo fmt --check`, `cargo clippy`
 (warnings = errors), all tests passing, and **≥80% diff coverage** on changed
 **engine** lines — `rpe-core`/`rpe-catalog` (`cargo-llvm-cov` + `diff-cover`).

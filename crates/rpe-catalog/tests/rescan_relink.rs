@@ -37,6 +37,11 @@ fn fake_metadata() -> ImageMetadata {
 
 /// Catalogue an asset pointing at `path` with content hash `hash`.
 fn insert_at(cat: &Catalog, path: &Path, hash: &str) -> AssetId {
+    insert_frame_at(cat, path, hash, 0)
+}
+
+/// Catalogue one frame of a (possibly multi-frame) file.
+fn insert_frame_at(cat: &Catalog, path: &Path, hash: &str, frame_index: u32) -> AssetId {
     let na = NewAsset {
         path: path.to_path_buf(),
         filename: path.file_name().unwrap().to_string_lossy().into_owned(),
@@ -45,6 +50,7 @@ fn insert_at(cat: &Catalog, path: &Path, hash: &str) -> AssetId {
         captured_at: None,
         metadata: fake_metadata(),
         develop: DevelopSettings::default(),
+        frame_index,
     };
     cat.insert_asset(&na).unwrap()
 }
@@ -131,6 +137,48 @@ fn relink_is_a_noop_when_nothing_is_missing() {
     let r = relink(&cat, dir.path()).unwrap();
     assert!(r.relinked.is_empty());
     assert!(r.still_missing.is_empty());
+}
+
+/// A moved roll file re-points **every** frame's row — the per-row design
+/// (frame = full asset row sharing the file's path and hash) means relink
+/// needs no roll-specific code, and this pins that it really behaves so.
+#[test]
+fn relink_repoints_all_frames_of_a_moved_roll() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+
+    let old_path = dir.path().join("originals/burst.cr3");
+    let bytes = b"one-file-three-frames";
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    let frames: Vec<AssetId> = (0..3)
+        .map(|f| insert_frame_at(&cat, &old_path, &hash, f))
+        .collect();
+    for &id in &frames {
+        cat.set_missing(id, true).unwrap();
+    }
+
+    // The roll turns up under a new name elsewhere.
+    let new_dir = dir.path().join("backup");
+    std::fs::create_dir_all(&new_dir).unwrap();
+    let new_path = new_dir.join("renamed.cr3");
+    write_raw(&new_path, bytes);
+
+    let r = relink(&cat, &new_dir).unwrap();
+    let mut relinked_ids: Vec<AssetId> = r.relinked.iter().map(|(id, _)| *id).collect();
+    relinked_ids.sort_unstable();
+    assert_eq!(relinked_ids, frames, "every frame row re-pointed");
+    assert!(r.still_missing.is_empty());
+    for &id in &frames {
+        let a = cat.get(id).unwrap().unwrap();
+        assert_eq!(a.path, new_path);
+        assert!(!a.missing);
+    }
+    // Frame identity survives the move.
+    let indices: Vec<u32> = frames
+        .iter()
+        .map(|&id| cat.get(id).unwrap().unwrap().frame_index)
+        .collect();
+    assert_eq!(indices, vec![0, 1, 2]);
 }
 
 #[test]
