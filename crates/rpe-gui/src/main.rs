@@ -633,11 +633,24 @@ impl RpeApp {
         if resp.dragged() {
             if let Some(h) = edit.active {
                 let d = resp.drag_delta();
-                let dx = d.x / img_rect.width();
-                let dy = d.y / img_rect.height();
+                let mut dx = d.x / img_rect.width();
+                let mut dy = d.y / img_rect.height();
                 if edit.locked {
                     let img_aspect = edit.img_aspect;
-                    // Drag-to-flip: crossing the square boundary on a corner
+                    // A locked corner tracks the absolute pointer, not the
+                    // per-frame delta: the ratio projection discards the
+                    // pointer's off-axis component each frame, so accumulated
+                    // deltas let the corner drift away from the cursor — and
+                    // the flip test below would never see the pointer actually
+                    // cross the diagonal.
+                    if h.is_corner() {
+                        if let Some(p) = resp.interact_pointer_pos() {
+                            let (mx, my) = h.anchor(&edit.crop);
+                            dx = (p.x - img_rect.left()) / img_rect.width() - mx;
+                            dy = (p.y - img_rect.top()) / img_rect.height() - my;
+                        }
+                    }
+                    // Drag-to-flip: crossing the square diagonal on a corner
                     // swaps the ratio to its reciprocal, matching Lightroom.
                     if edit.ratio.is_flippable()
                         && crop::flip_crossed(
@@ -754,13 +767,18 @@ impl RpeApp {
         }
     }
 
-    /// Flip the active ratio to its reciprocal (`X`). Re-snaps the rect when
-    /// locked; a no-op for square/`Original` ratios that flip to themselves.
+    /// Flip the active ratio to its reciprocal (`X`). When locked, the rect's
+    /// pixel extents swap about its center (shrunk only if the frame forces
+    /// it), so flip/unflip round-trips instead of ratcheting the crop smaller.
+    /// A no-op for square/`Original` ratios that flip to themselves.
     fn flip_crop_ratio(&mut self) {
         if let Some(edit) = self.crop_edit.as_mut() {
+            if !edit.ratio.is_flippable() {
+                return;
+            }
             edit.ratio = edit.ratio.flipped();
             if edit.locked {
-                edit.snap_to_ratio();
+                edit.crop = crop::flip_fit(edit.crop, edit.img_aspect);
             }
         }
     }
