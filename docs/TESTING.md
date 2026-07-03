@@ -10,12 +10,31 @@ makes this achievable — every core feature is exercisable headlessly.
 |---|---|---|---|
 | Unit | pure logic (edit model, serde, query/sort/group, histogram, levels) | `#[test]` in each crate | no |
 | Integration / E2E (engine) | full flows: import → cull → develop → query; decode | `crates/*/tests/*.rs` | no |
-| CLI golden transcripts | black-box the whole stack via the `rpe` binary; human-readable command/output | `crates/rpe-cli/tests/` (`trycmd`) | no |
+| CLI E2E | black-box the whole stack via the `rpe` binary; human-readable command/output | `crates/rpe-cli/tests/cli.rs` (`assert_cmd`; `trycmd` transcripts planned) | no |
 | Render snapshots | developed pixels vs. a committed reference within tolerance | `crates/rpe-core` / `rpe-render` tests + CI artifacts | no |
 | UI smoke | construct app state, drive transitions headlessly, assert no panic | `crates/rpe-gui` `#[cfg(test)]` | headless |
 
-The **CLI golden transcripts** are the owner-facing E2E regression suite: they're
-plain text, runnable with `cargo test`, and reviewable without reading Rust.
+The **CLI E2E suite** is the owner-facing regression surface: it runs the real
+binary the way a user would, and its assertions read like a session transcript.
+
+## The E2E rule
+
+**Test a change at the outermost layer it affects** — unit tests alone are only
+acceptable for pure internal logic with no observable flow change:
+
+- new/changed engine behavior gets an integration/E2E test in `crates/*/tests/`
+  exercising the whole flow it participates in (import → cull → develop →
+  render), not just the new function;
+- new/changed user-visible behavior (command, flag, output line, exit code)
+  additionally gets a CLI E2E in `crates/rpe-cli/tests/cli.rs`;
+- decode-dependent E2Es gate on `rpe_core::test_support::fixtures_or_skip` and
+  ship their fixture in the same PR (`test-fixtures` release entry +
+  `scripts/fetch-sample.sh` + `samples/SOURCES.md` provenance). **No
+  soft-skipped suites:** CI sets `RPE_REQUIRE_SAMPLES=1`, so a test whose
+  fixture is missing fails there rather than silently skipping.
+
+When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
+(enforced by the PR gate).
 
 ## Enforcement (CI gates, required by branch protection)
 
