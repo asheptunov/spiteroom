@@ -767,10 +767,11 @@ impl RpeApp {
         }
     }
 
-    /// Flip the active ratio to its reciprocal (`X`). When locked, the rect's
-    /// pixel extents swap about its center (shrunk only if the frame forces
-    /// it), so flip/unflip round-trips instead of ratcheting the crop smaller.
-    /// A no-op for square/`Original` ratios that flip to themselves.
+    /// Flip the active ratio to its reciprocal (`X`), `Original` included
+    /// (Lightroom flips it too). When locked, the rect's pixel extents swap
+    /// about its center (shrunk only if the frame forces it), so flip/unflip
+    /// round-trips instead of ratcheting the crop smaller. A no-op for square
+    /// ratios, which flip to themselves.
     fn flip_crop_ratio(&mut self) {
         if let Some(edit) = self.crop_edit.as_mut() {
             if !edit.ratio.is_flippable() {

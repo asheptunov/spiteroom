@@ -35,6 +35,9 @@ pub const HANDLE_DRAW_SIZE: f32 = 9.0;
 pub enum AspectRatio {
     /// The image's own aspect — a crop that keeps the frame's shape.
     Original,
+    /// The image's aspect flipped to its reciprocal — a landscape frame's
+    /// portrait counterpart. Reached by flipping `Original`; not a preset.
+    OriginalFlipped,
     /// A fixed width:height pixel ratio, e.g. `Ratio(4, 3)`.
     Ratio(u32, u32),
 }
@@ -52,10 +55,11 @@ impl AspectRatio {
     ];
 
     /// Width:height as a pixel ratio. `Original` resolves to `img_aspect`
-    /// (image width / height in pixels).
+    /// (image width / height in pixels), `OriginalFlipped` to its reciprocal.
     pub fn pixel_ratio(self, img_aspect: f32) -> f32 {
         match self {
             AspectRatio::Original => img_aspect,
+            AspectRatio::OriginalFlipped => 1.0 / img_aspect,
             AspectRatio::Ratio(w, h) => w as f32 / h as f32,
         }
     }
@@ -66,24 +70,28 @@ impl AspectRatio {
         self.pixel_ratio(img_aspect) / img_aspect
     }
 
-    /// Orientation-swapped ratio (`4:3` → `3:4`). `Original` and square ratios
-    /// are their own flip.
+    /// Orientation-swapped ratio: `4:3` → `3:4`, `Original` ↔
+    /// `OriginalFlipped`. Square ratios are their own flip.
     pub fn flipped(self) -> AspectRatio {
         match self {
+            AspectRatio::Original => AspectRatio::OriginalFlipped,
+            AspectRatio::OriginalFlipped => AspectRatio::Original,
             AspectRatio::Ratio(w, h) => AspectRatio::Ratio(h, w),
-            other => other,
         }
     }
 
-    /// Whether flipping this ratio changes anything (a non-square fixed ratio).
+    /// Whether flipping this ratio can change anything. Square presets can't;
+    /// `Original` can (Lightroom flips it too — a no-op only if the image
+    /// itself is square).
     pub fn is_flippable(self) -> bool {
-        matches!(self, AspectRatio::Ratio(w, h) if w != h)
+        !matches!(self, AspectRatio::Ratio(w, h) if w == h)
     }
 
     /// Short label for the picker, e.g. `Original`, `1:1`, `16:9`.
     pub fn label(self) -> String {
         match self {
             AspectRatio::Original => "Original".to_string(),
+            AspectRatio::OriginalFlipped => "Original (flipped)".to_string(),
             AspectRatio::Ratio(w, h) => format!("{w}:{h}"),
         }
     }
@@ -629,8 +637,17 @@ mod tests {
         assert_eq!(AspectRatio::Ratio(4, 3).flipped(), AspectRatio::Ratio(3, 4));
         assert!(AspectRatio::Ratio(4, 3).is_flippable());
         assert!(!AspectRatio::Ratio(1, 1).is_flippable());
-        assert!(!AspectRatio::Original.is_flippable());
-        assert_eq!(AspectRatio::Original.flipped(), AspectRatio::Original);
+        // Original flips to the reciprocal of the image's own aspect and back.
+        assert!(AspectRatio::Original.is_flippable());
+        assert_eq!(
+            AspectRatio::Original.flipped(),
+            AspectRatio::OriginalFlipped
+        );
+        assert_eq!(
+            AspectRatio::OriginalFlipped.flipped(),
+            AspectRatio::Original
+        );
+        assert!((AspectRatio::OriginalFlipped.pixel_ratio(1.5) - 1.0 / 1.5).abs() < 1e-6);
     }
 
     #[test]
