@@ -12,6 +12,7 @@ pub mod color;
 pub mod develop;
 pub mod error;
 pub mod export;
+pub mod geometry;
 pub mod metadata;
 pub mod parity;
 pub mod preview;
