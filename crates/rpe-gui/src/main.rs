@@ -9,6 +9,7 @@
 //! the active RAW through the real pipeline on a background thread, falling back
 //! to the camera's embedded JPEG until the first render lands.
 
+mod crop;
 mod develop_preview;
 mod export;
 mod textures;
@@ -20,7 +21,7 @@ use egui::load::SizedTexture;
 
 use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, Flag, Module, Session};
 use rpe_core::{
-    DevelopSettings, ExportFormat, Profile, RgbHistogram, WhiteBalance, DEFAULT_JPEG_QUALITY,
+    Crop, DevelopSettings, ExportFormat, Profile, RgbHistogram, WhiteBalance, DEFAULT_JPEG_QUALITY,
 };
 
 use develop_preview::LivePreview;
@@ -75,6 +76,9 @@ struct RpeApp {
     working_id: Option<AssetId>,
     /// Undo/redo of `working` for the active asset.
     history: EditHistory,
+    /// Active crop-mode session (Develop only), entered with `R`. While present
+    /// the preview renders full-frame and a draggable crop rect is overlaid.
+    crop_edit: Option<CropEdit>,
     import_path: String,
     status: String,
     /// Which channels the develop histogram draws.
@@ -112,6 +116,15 @@ enum HistogramView {
     Rgb,
 }
 
+/// In-progress crop-mode state. Holds the rectangle being dragged (a full
+/// [`Crop`], so an existing straighten angle rides along untouched) and which
+/// handle the current pointer drag grabbed. Committed into `working.crop` on
+/// confirm, discarded on cancel.
+struct CropEdit {
+    crop: Crop,
+    active: Option<crop::Handle>,
+}
+
 /// In-memory undo/redo of develop adjustments for the active asset. A continuous
 /// slider drag coalesces into a single step: a snapshot is only taken when the
 /// edit *settles* (no pointer button held), so one drag isn't 100 undo steps.
@@ -138,6 +151,7 @@ impl RpeApp {
             working: DevelopSettings::default(),
             working_id: None,
             history: EditHistory::default(),
+            crop_edit: None,
             import_path: String::new(),
             status: String::new(),
             hist_view: HistogramView::default(),
@@ -169,6 +183,8 @@ impl RpeApp {
                 .map(|a| a.develop.clone())
                 .unwrap_or_default();
             self.working_id = active;
+            // Crop mode is per-photo; drop it when the active asset changes.
+            self.crop_edit = None;
             // Undo history doesn't cross assets — rebase it on the new buffer.
             self.history = EditHistory {
                 asset: active,
@@ -454,7 +470,16 @@ impl RpeApp {
             let Some(path) = self.asset(active_id).map(|a| a.path.clone()) else {
                 return;
             };
-            self.preview.update(ctx, active_id, &path, &self.working);
+            // While cropping, render the full frame (crop disabled) so the rect
+            // can be dragged back out to the original bounds; commit re-applies it.
+            let cropping = self.crop_edit.is_some();
+            if cropping {
+                let mut full_frame = self.working.clone();
+                full_frame.crop = None;
+                self.preview.update(ctx, active_id, &path, &full_frame);
+            } else {
+                self.preview.update(ctx, active_id, &path, &self.working);
+            }
             let rendering = self.preview.is_rendering();
             let err = self.preview.error().map(str::to_string);
             // Show the live render; until it lands, fall back to the embedded JPEG.
@@ -465,14 +490,19 @@ impl RpeApp {
                 .or_else(|| self.images.preview(ctx, active_id, &path));
 
             if let Some(tex) = tex {
+                // Manual layout (rather than centered_and_justified) so we always
+                // know the exact on-screen image rect; crop mode maps its rect and
+                // handles onto it.
                 let avail = ui.available_size();
                 let size = fit_size(tex.size_vec2(), avail);
-                ui.centered_and_justified(|ui| {
-                    ui.add(
-                        egui::Image::new(SizedTexture::new(tex.id(), size))
-                            .maintain_aspect_ratio(true),
-                    );
-                });
+                let (area, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
+                let img_rect = egui::Rect::from_center_size(area.center(), size);
+                egui::Image::new(SizedTexture::new(tex.id(), size))
+                    .maintain_aspect_ratio(true)
+                    .paint_at(ui, img_rect);
+                if cropping {
+                    self.crop_interact_and_paint(ui, ctx, img_rect);
+                }
             } else if let Some(e) = &err {
                 ui.centered_and_justified(|ui| {
                     ui.colored_label(egui::Color32::LIGHT_RED, format!("render failed: {e}"))
@@ -497,6 +527,90 @@ impl RpeApp {
 
         // Snapshot the edit for undo once a slider drag settles.
         self.record_history(ctx);
+    }
+
+    /// Drive and draw the crop overlay over the full-frame preview at
+    /// `img_rect`: grab a handle on press, reshape the rect on drag, paint the
+    /// dimmed margin / thirds grid / handles, and show a keybinding hint.
+    fn crop_interact_and_paint(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        img_rect: egui::Rect,
+    ) {
+        let Some(edit) = self.crop_edit.as_mut() else {
+            return;
+        };
+
+        let resp = ui.interact(
+            img_rect,
+            ui.id().with("crop_area"),
+            egui::Sense::click_and_drag(),
+        );
+        if resp.drag_started() {
+            edit.active = resp
+                .interact_pointer_pos()
+                .and_then(|p| crop::pick_handle(img_rect, &edit.crop, p));
+        }
+        if resp.dragged() {
+            if let Some(h) = edit.active {
+                let d = resp.drag_delta();
+                edit.crop = crop::apply_drag(
+                    edit.crop,
+                    h,
+                    d.x / img_rect.width(),
+                    d.y / img_rect.height(),
+                );
+            }
+        }
+        if resp.drag_stopped() {
+            edit.active = None;
+        }
+        // Cursor affordance for whatever handle is under the pointer.
+        if let Some(p) = resp.hover_pos() {
+            if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
+                ui.output_mut(|o| o.cursor_icon = crop::cursor_for(h));
+            }
+        }
+
+        crop::paint(ui.painter(), img_rect, &edit.crop);
+
+        egui::Area::new(egui::Id::new("crop_hint"))
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 12.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label("Crop  ·  drag to adjust  ·  Enter apply  ·  Esc cancel");
+                });
+            });
+    }
+
+    /// Enter crop mode, seeding the editable rect from the active crop (or the
+    /// full frame if there is none). No-op if already cropping.
+    fn enter_crop_mode(&mut self) {
+        if self.crop_edit.is_some() {
+            return;
+        }
+        self.crop_edit = Some(CropEdit {
+            crop: self.working.crop.unwrap_or_default(),
+            active: None,
+        });
+    }
+
+    /// Confirm crop mode: write the edited rect into `working` (a full-frame
+    /// rect collapses to `None` so it stays a render passthrough) and persist.
+    /// The undo snapshot is taken by [`Self::record_history`] once the pointer
+    /// settles, exactly like a slider edit.
+    fn confirm_crop(&mut self) {
+        let Some(edit) = self.crop_edit.take() else {
+            return;
+        };
+        self.working.crop = (!edit.crop.is_full_frame()).then_some(edit.crop);
+        self.save_working();
+    }
+
+    /// Cancel crop mode, discarding the in-progress rect.
+    fn cancel_crop(&mut self) {
+        self.crop_edit = None;
     }
 
     /// Open the export overlay for `id`, seeded with default options.
@@ -691,6 +805,32 @@ impl RpeApp {
         ui.label(egui::RichText::new("Develop").strong());
         ui.small("Edits live-render the preview and persist to the catalog.");
 
+        // --- Geometry ---
+        ui.horizontal(|ui| {
+            ui.label("Crop");
+            if self.crop_edit.is_some() {
+                if ui.button("Apply").clicked() {
+                    self.confirm_crop();
+                }
+                if ui.button("Cancel").clicked() {
+                    self.cancel_crop();
+                }
+            } else {
+                let cropped = self.working.crop.is_some();
+                if ui
+                    .button("Crop (R)")
+                    .on_hover_text("Enter crop mode: drag the rectangle, Enter to apply")
+                    .clicked()
+                {
+                    self.enter_crop_mode();
+                }
+                if cropped && ui.button("Reset").on_hover_text("Clear the crop").clicked() {
+                    self.working.crop = None;
+                    self.save_working();
+                }
+            }
+        });
+
         // --- Histogram (of the live render, so it reflects every edit) ---
         ui.horizontal(|ui| {
             ui.label("Histogram");
@@ -846,6 +986,23 @@ impl RpeApp {
             return;
         };
 
+        // Crop mode owns the keyboard: Enter/R commit, Esc cancels; other
+        // develop shortcuts (ratings, flags, undo) are suppressed until it exits.
+        if self.crop_edit.is_some() {
+            let (confirm, cancel) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::R),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if cancel {
+                self.cancel_crop();
+            } else if confirm {
+                self.confirm_crop();
+            }
+            return;
+        }
+
         // Undo/redo: Cmd/Ctrl+Z, and Cmd/Ctrl+Shift+Z (or Cmd/Ctrl+Y) to redo.
         let (do_undo, do_redo) = ctx.input(|i| {
             let cmd = i.modifiers.command;
@@ -882,6 +1039,9 @@ impl RpeApp {
             }
             if i.key_pressed(Key::U) {
                 self.set_flag(id, Flag::Unflagged);
+            }
+            if i.key_pressed(Key::R) {
+                self.enter_crop_mode();
             }
         });
     }
