@@ -65,8 +65,9 @@ move. Full tone/color/geometry and render snapshot tests remain (M1).
   sRAW/linear files (`cpp != 1`) are imported as preview-only instead of fed to
   the demosaic. _Roll files (#24) landed:_ multi-frame burst CR3s unpack into
   one asset per frame (`frame_index`, schema v1 via `PRAGMA user_version`) with
-  a selectable import policy (`--rolls unpack|first|skip`, GUI dropdown);
-  awaiting a real R6 II roll fixture to un-skip the E2E. Remaining: deeper
+  a selectable import policy (`--rolls unpack|first|skip`, GUI dropdown),
+  verified in CI against a constructed 3-frame R6 II roll fixture
+  (`samples/SOURCES.md`). Remaining: deeper
   per-format validation against real fixtures (color matrix / WB / levels,
   linear DNG).
 - **M4 — Catalog scale & interop:** SQL-backed queries for large catalogs,
