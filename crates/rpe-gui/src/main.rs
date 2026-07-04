@@ -122,10 +122,13 @@ enum HistogramView {
 
 /// In-progress crop-mode state. Holds the rectangle and straighten angle
 /// being edited (a full [`Crop`]) and what gesture the current pointer drag
-/// is performing. Committed into `working.crop` on confirm, discarded on
-/// cancel.
+/// is performing. Edits write through to `working.crop` as they settle (see
+/// [`RpeApp::write_through_crop`]), so undo/redo works live inside the mode;
+/// Esc reverts to `entered`.
 struct CropEdit {
     crop: Crop,
+    /// `working.crop` when the mode was entered — what Esc reverts to.
+    entered: Option<Crop>,
     active: Option<CropDrag>,
     /// Selected aspect ratio. Only constrains resizing while `locked`; kept
     /// around when unlocked so the padlock can re-apply the last choice.
@@ -175,6 +178,12 @@ enum CropDrag {
         start: egui::Pos2,
         current: egui::Pos2,
     },
+}
+
+/// The `DevelopSettings` representation of an edited crop rect: a full-frame,
+/// unrotated rect collapses to `None` so it stays a render passthrough.
+fn settings_crop(crop: Crop) -> Option<Crop> {
+    (!crop.is_full_frame()).then_some(crop)
 }
 
 /// A crop-ratio control action, collected from the sidebar widgets and applied
@@ -284,6 +293,7 @@ impl RpeApp {
             self.working = prev.clone();
             self.history.settled = prev;
             self.save_working();
+            self.sync_crop_edit();
         }
     }
 
@@ -292,6 +302,34 @@ impl RpeApp {
             self.history.undo.push(self.working.clone());
             self.working = next.clone();
             self.history.settled = next;
+            self.save_working();
+            self.sync_crop_edit();
+        }
+    }
+
+    /// Mirror `working.crop` back into an open crop-mode session: undo/redo
+    /// (or a develop reset) can change the crop out from under the overlay,
+    /// which must follow rather than write the stale rect back. Any
+    /// in-progress drag is dropped — its base state no longer exists.
+    fn sync_crop_edit(&mut self) {
+        if let Some(edit) = self.crop_edit.as_mut() {
+            edit.crop = self.working.crop.unwrap_or_default();
+            edit.active = None;
+        }
+    }
+
+    /// While crop mode is open, mirror the in-progress rect into `working` (a
+    /// full-frame rect collapses to `None`, staying a render passthrough) so
+    /// every settled gesture lands on the undo stack like any slider edit —
+    /// undo/redo works live inside crop mode, Lightroom-style. Called once
+    /// per develop frame, after the overlay has processed input.
+    fn write_through_crop(&mut self) {
+        let Some(edit) = &self.crop_edit else {
+            return;
+        };
+        let target = settings_crop(edit.crop);
+        if self.working.crop != target {
+            self.working.crop = target;
             self.save_working();
         }
     }
@@ -637,7 +675,9 @@ impl RpeApp {
             }
         });
 
-        // Snapshot the edit for undo once a slider drag settles.
+        // Crop-mode edits land in `working` immediately…
+        self.write_through_crop();
+        // …and, like a slider edit, snapshot for undo once the drag settles.
         self.record_history(ctx);
     }
 
@@ -761,14 +801,21 @@ impl RpeApp {
             }
             edit.active = None;
         }
-        // Cursor affordance for whatever a press would grab.
+        // Cursor affordance for whatever a press would grab. Rotation has no
+        // OS cursor, so in a rotate zone (and mid-rotation) the pointer is
+        // hidden and the arc glyph painted below stands in for it.
+        let rotating = matches!(edit.active, Some(CropDrag::Rotate { .. }));
+        let mut rotate_glyph_at = rotating.then(|| resp.interact_pointer_pos()).flatten();
         if let Some(p) = resp.hover_pos() {
-            let icon = if ruler_armed && img_rect.contains(p) {
+            let icon = if rotating {
+                Some(egui::CursorIcon::None)
+            } else if ruler_armed && img_rect.contains(p) {
                 Some(egui::CursorIcon::Crosshair)
             } else if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
                 Some(crop::cursor_for(h))
             } else if crop::pick_rotate(img_rect, &edit.crop, p) {
-                Some(egui::CursorIcon::Crosshair)
+                rotate_glyph_at = Some(p);
+                Some(egui::CursorIcon::None)
             } else {
                 None
             };
@@ -787,6 +834,10 @@ impl RpeApp {
                 [start, current],
                 egui::Stroke::new(1.5, egui::Color32::WHITE),
             );
+        }
+        if let Some(p) = rotate_glyph_at {
+            let center = crop::crop_screen_rect(img_rect, &edit.crop).center();
+            crop::paint_rotate_cursor(ui.painter(), center, p);
         }
 
         // Only advertise flip when the active ratio can actually flip; append
@@ -818,6 +869,7 @@ impl RpeApp {
         }
         self.crop_edit = Some(CropEdit {
             crop: self.working.crop.unwrap_or_default(),
+            entered: self.working.crop,
             active: None,
             ratio: crop::AspectRatio::Original,
             locked: false,
@@ -825,21 +877,26 @@ impl RpeApp {
         });
     }
 
-    /// Confirm crop mode: write the edited rect into `working` (a full-frame
-    /// rect collapses to `None` so it stays a render passthrough) and persist.
-    /// The undo snapshot is taken by [`Self::record_history`] once the pointer
-    /// settles, exactly like a slider edit.
+    /// Confirm crop mode: make sure the final rect is in `working` and exit.
+    /// Edits write through at the *end* of each develop frame while keys are
+    /// handled at the *start*, so this final write is a safeguard for any
+    /// same-frame mutation the write-through hasn't seen yet.
     fn confirm_crop(&mut self) {
         let Some(edit) = self.crop_edit.take() else {
             return;
         };
-        self.working.crop = (!edit.crop.is_full_frame()).then_some(edit.crop);
+        self.working.crop = settings_crop(edit.crop);
         self.save_working();
     }
 
-    /// Cancel crop mode, discarding the in-progress rect.
+    /// Cancel crop mode, reverting to the crop active when the mode was
+    /// entered. Crop-mode edits write through to `working` live, so the
+    /// revert is a real edit — itself undoable, like Lightroom.
     fn cancel_crop(&mut self) {
-        self.crop_edit = None;
+        if let Some(edit) = self.crop_edit.take() {
+            self.working.crop = edit.entered;
+            self.save_working();
+        }
     }
 
     /// Reset the in-progress crop back to the full frame (crop mode only). The
@@ -1104,7 +1161,7 @@ impl RpeApp {
                 }
                 if ui
                     .button("Cancel")
-                    .on_hover_text("Discard changes and exit crop mode (Esc)")
+                    .on_hover_text("Revert to the pre-crop-mode crop and exit (Esc)")
                     .clicked()
                 {
                     self.cancel_crop();
@@ -1324,6 +1381,7 @@ impl RpeApp {
         if ui.button("Reset develop").clicked() {
             self.working = DevelopSettings::default();
             self.save_working();
+            self.sync_crop_edit();
         }
     }
 
@@ -1335,8 +1393,25 @@ impl RpeApp {
             return;
         };
 
-        // Crop mode owns the keyboard: Enter/R commit, Esc cancels; other
-        // develop shortcuts (ratings, flags, undo) are suppressed until it exits.
+        // Undo/redo: Cmd/Ctrl+Z, and Cmd/Ctrl+Shift+Z (or Cmd/Ctrl+Y) to redo.
+        // Works in crop mode too — every settled crop/straighten gesture is
+        // its own history step (Lightroom-style), and the overlay follows.
+        let (do_undo, do_redo) = ctx.input(|i| {
+            let cmd = i.modifiers.command;
+            let z = i.key_pressed(egui::Key::Z);
+            let undo = cmd && z && !i.modifiers.shift;
+            let redo = (cmd && z && i.modifiers.shift) || (cmd && i.key_pressed(egui::Key::Y));
+            (undo, redo)
+        });
+        if do_undo {
+            self.undo();
+        } else if do_redo {
+            self.redo();
+        }
+
+        // Crop mode owns the rest of the keyboard: Enter/R commit, Esc
+        // reverts; other develop shortcuts (ratings, flags) are suppressed
+        // until it exits.
         if self.crop_edit.is_some() {
             let (confirm, cancel, flip) = ctx.input(|i| {
                 (
@@ -1353,20 +1428,6 @@ impl RpeApp {
                 self.flip_crop_ratio();
             }
             return;
-        }
-
-        // Undo/redo: Cmd/Ctrl+Z, and Cmd/Ctrl+Shift+Z (or Cmd/Ctrl+Y) to redo.
-        let (do_undo, do_redo) = ctx.input(|i| {
-            let cmd = i.modifiers.command;
-            let z = i.key_pressed(egui::Key::Z);
-            let undo = cmd && z && !i.modifiers.shift;
-            let redo = (cmd && z && i.modifiers.shift) || (cmd && i.key_pressed(egui::Key::Y));
-            (undo, redo)
-        });
-        if do_undo {
-            self.undo();
-        } else if do_redo {
-            self.redo();
         }
 
         ctx.input(|i| {
@@ -1897,6 +1958,49 @@ mod smoke {
         app.session.enter_module(Module::Develop);
         app.sync_working();
         (app, id)
+    }
+
+    #[test]
+    fn crop_mode_edits_are_undoable_live() {
+        let (mut app, _id) = app_in_develop();
+        app.enter_crop_mode();
+
+        // A settled crop gesture writes through and lands one undo step.
+        app.crop_edit.as_mut().unwrap().crop = Crop {
+            x: 0.1,
+            y: 0.1,
+            width: 0.5,
+            height: 0.5,
+            angle: 0.0,
+        };
+        app.write_through_crop();
+        app.commit_edit();
+        assert_eq!(app.working.crop.unwrap().width, 0.5);
+
+        // A straighten gesture on top: a second step.
+        let c = app.crop_edit.as_ref().unwrap().crop;
+        app.crop_edit.as_mut().unwrap().crop = crop::fit_angle(c, 5.0, 1.5);
+        app.write_through_crop();
+        app.commit_edit();
+        assert_eq!(app.working.crop.unwrap().angle, 5.0);
+
+        // Undo inside crop mode peels the straighten off, and the overlay
+        // rect follows the undone state.
+        app.undo();
+        assert_eq!(app.working.crop.unwrap().angle, 0.0);
+        assert_eq!(app.crop_edit.as_ref().unwrap().crop.angle, 0.0);
+        // …and again back to no crop at all (full-frame overlay).
+        app.undo();
+        assert_eq!(app.working.crop, None);
+        assert!(app.crop_edit.as_ref().unwrap().crop.is_full_frame());
+
+        // Redo replays and the overlay follows forward too.
+        app.redo();
+        assert_eq!(app.crop_edit.as_ref().unwrap().crop.width, 0.5);
+
+        // Esc reverts to the crop from entry (none), as a real edit.
+        app.cancel_crop();
+        assert_eq!(app.working.crop, None);
     }
 
     #[test]

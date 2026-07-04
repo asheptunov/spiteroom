@@ -554,6 +554,56 @@ pub fn ruler_correction(a: egui::Pos2, b: egui::Pos2) -> Option<f32> {
     Some(-beta)
 }
 
+/// Paint the rotate affordance at pointer `p`: a short arc curving about
+/// `center` (the crop center) with an arrowhead at each end — Lightroom's
+/// corner-rotate cursor. There is no OS rotate cursor, so the caller hides
+/// the pointer ([`egui::CursorIcon::None`]) and this glyph stands in for it;
+/// it's drawn white over a dark underlay so it reads against any image.
+pub fn paint_rotate_cursor(painter: &egui::Painter, center: egui::Pos2, p: egui::Pos2) {
+    let v = p - center;
+    let radius = v.length();
+    if radius < 1.0 {
+        return;
+    }
+    // Arc through `p` on the circle about `center`, ~36px of arc length,
+    // capped so a tight radius can't wrap it into a ring.
+    let half = (18.0 / radius).min(0.6);
+    let theta = v.y.atan2(v.x);
+    const SEGMENTS: usize = 12;
+    let arc: Vec<egui::Pos2> = (0..=SEGMENTS)
+        .map(|i| {
+            let a = theta - half + 2.0 * half * i as f32 / SEGMENTS as f32;
+            center + radius * egui::vec2(a.cos(), a.sin())
+        })
+        .collect();
+    // Arrowheads: wings sweep back from each tip along the arc's tangent.
+    let wings = |tip_angle: f32, outward: f32| {
+        let tip = center + radius * egui::vec2(tip_angle.cos(), tip_angle.sin());
+        // Tangent pointing away from the arc, i.e. the arrow's direction.
+        let t = outward * egui::vec2(-tip_angle.sin(), tip_angle.cos());
+        let wing = |deg: f32| {
+            let (sin, cos) = deg.to_radians().sin_cos();
+            tip - 7.0 * egui::vec2(t.x * cos - t.y * sin, t.x * sin + t.y * cos)
+        };
+        [[tip, wing(25.0)], [tip, wing(-25.0)]]
+    };
+    let ends = [wings(theta - half, -1.0), wings(theta + half, 1.0)];
+
+    // Dark underlay first, then the white glyph on top.
+    for (width, color) in [
+        (3.5, egui::Color32::from_black_alpha(180)),
+        (1.5, egui::Color32::WHITE),
+    ] {
+        let stroke = egui::Stroke::new(width, color);
+        painter.add(egui::Shape::line(arc.clone(), stroke));
+        for end in ends {
+            for seg in end {
+                painter.line_segment(seg, stroke);
+            }
+        }
+    }
+}
+
 /// The mouse cursor that signals what a handle does.
 pub fn cursor_for(handle: Handle) -> egui::CursorIcon {
     use egui::CursorIcon as C;
