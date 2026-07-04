@@ -120,13 +120,13 @@ enum HistogramView {
     Rgb,
 }
 
-/// In-progress crop-mode state. Holds the rectangle being dragged (a full
-/// [`Crop`], so an existing straighten angle rides along untouched) and which
-/// handle the current pointer drag grabbed. Committed into `working.crop` on
-/// confirm, discarded on cancel.
+/// In-progress crop-mode state. Holds the rectangle and straighten angle
+/// being edited (a full [`Crop`]) and what gesture the current pointer drag
+/// is performing. Committed into `working.crop` on confirm, discarded on
+/// cancel.
 struct CropEdit {
     crop: Crop,
-    active: Option<crop::Handle>,
+    active: Option<CropDrag>,
     /// Selected aspect ratio. Only constrains resizing while `locked`; kept
     /// around when unlocked so the padlock can re-apply the last choice.
     ratio: crop::AspectRatio,
@@ -146,7 +146,35 @@ impl CropEdit {
     /// changes while locked.
     fn snap_to_ratio(&mut self) {
         self.crop = crop::fit_ratio(self.crop, self.ratio.normalized(self.img_aspect));
+        self.refit_angle();
     }
+
+    /// Re-fit the rect to its straighten angle after a reshape that doesn't
+    /// know about rotation (ratio snap / flip), keeping the rotated footprint
+    /// inside the image. A no-op when level.
+    fn refit_angle(&mut self) {
+        if self.crop.angle != 0.0 {
+            self.crop = crop::fit_angle(self.crop, self.crop.angle, self.img_aspect);
+        }
+    }
+}
+
+/// The gesture an in-progress crop-mode pointer drag is performing.
+#[derive(Clone, Copy)]
+enum CropDrag {
+    /// Reshaping or moving the rect via one of the nine handles.
+    Resize(crop::Handle),
+    /// Corner-anchor rotation: the straighten angle follows the pointer's
+    /// sweep about the crop center. `base` is the state at drag start; each
+    /// frame re-fits from it, so sweeping back toward level grows the rect
+    /// back instead of ratcheting it smaller.
+    Rotate { base: Crop, start_ptr: f32 },
+    /// Ruler straighten: a line dragged along something that should be
+    /// horizontal or vertical; on release the angle turns to match.
+    Ruler {
+        start: egui::Pos2,
+        current: egui::Pos2,
+    },
 }
 
 /// A crop-ratio control action, collected from the sidebar widgets and applied
@@ -568,11 +596,24 @@ impl RpeApp {
                 let size = fit_size(tex.size_vec2(), avail);
                 let (area, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
                 let img_rect = egui::Rect::from_center_size(area.center(), size);
-                egui::Image::new(SizedTexture::new(tex.id(), size))
-                    .maintain_aspect_ratio(true)
-                    .paint_at(ui, img_rect);
+                let mut image =
+                    egui::Image::new(SizedTexture::new(tex.id(), size)).maintain_aspect_ratio(true);
+                // A straighten angle previews live: the full-frame image is
+                // drawn rotated on screen about the crop center — the same
+                // pivot and clockwise-positive convention as the engine — so
+                // the axis-aligned crop rect frames exactly what the final
+                // render will contain.
+                if let Some(c) = self.crop_edit.as_ref().map(|e| e.crop) {
+                    if c.angle != 0.0 {
+                        image = image.rotate(
+                            c.angle.to_radians(),
+                            egui::vec2(c.x + c.width / 2.0, c.y + c.height / 2.0),
+                        );
+                    }
+                }
+                image.paint_at(ui, img_rect);
                 if cropping {
-                    self.crop_interact_and_paint(ui, ctx, img_rect);
+                    self.crop_interact_and_paint(ui, ctx, img_rect, area);
                 }
             } else if let Some(e) = &err {
                 ui.centered_and_justified(|ui| {
@@ -601,13 +642,17 @@ impl RpeApp {
     }
 
     /// Drive and draw the crop overlay over the full-frame preview at
-    /// `img_rect`: grab a handle on press, reshape the rect on drag, paint the
-    /// dimmed margin / thirds grid / handles, and show a keybinding hint.
+    /// `img_rect`: grab a resize handle, corner rotate zone, or ruler line on
+    /// press; reshape or straighten on drag; paint the dimmed margin / grid /
+    /// handles; and show a keybinding hint. `bounds` is the whole central
+    /// area — the dim covers it because a straightened preview is drawn
+    /// rotated and pokes outside `img_rect`.
     fn crop_interact_and_paint(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         img_rect: egui::Rect,
+        bounds: egui::Rect,
     ) {
         let Some(edit) = self.crop_edit.as_mut() else {
             return;
@@ -615,81 +660,147 @@ impl RpeApp {
         // Refresh the cached preview aspect so the sidebar ratio controls (which
         // run earlier in the frame) have it on the next frame.
         edit.img_aspect = img_rect.width() / img_rect.height();
+        let aspect = edit.img_aspect;
 
         let resp = ui.interact(
-            img_rect,
+            bounds,
             ui.id().with("crop_area"),
             egui::Sense::click_and_drag(),
         );
+        // Ctrl/Cmd arms the ruler: the drag draws a line along something that
+        // should be level (or plumb) instead of grabbing the rect.
+        let ruler_armed = ctx.input(|i| i.modifiers.command);
         if resp.drag_started() {
             // Pick from the *press* point, not `interact_pointer_pos()`: by the
             // time a drag registers the pointer has already moved past egui's
             // drag threshold, which would miss the handle it was pressed on
             // (the hover cursor and the grab must agree on the same spot).
-            edit.active = ctx
-                .input(|i| i.pointer.press_origin())
-                .and_then(|p| crop::pick_handle(img_rect, &edit.crop, p));
+            edit.active = ctx.input(|i| i.pointer.press_origin()).and_then(|p| {
+                if ruler_armed && img_rect.contains(p) {
+                    Some(CropDrag::Ruler {
+                        start: p,
+                        current: p,
+                    })
+                } else if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
+                    Some(CropDrag::Resize(h))
+                } else if crop::pick_rotate(img_rect, &edit.crop, p) {
+                    let center = crop::crop_screen_rect(img_rect, &edit.crop).center();
+                    Some(CropDrag::Rotate {
+                        base: edit.crop,
+                        start_ptr: crop::pointer_angle(center, p),
+                    })
+                } else {
+                    None
+                }
+            });
         }
         if resp.dragged() {
-            if let Some(h) = edit.active {
-                let d = resp.drag_delta();
-                let mut dx = d.x / img_rect.width();
-                let mut dy = d.y / img_rect.height();
-                if edit.locked {
-                    let img_aspect = edit.img_aspect;
-                    // A locked corner tracks the absolute pointer, not the
-                    // per-frame delta: the ratio projection discards the
-                    // pointer's off-axis component each frame, so accumulated
-                    // deltas let the corner drift away from the cursor — and
-                    // the flip test below would never see the pointer actually
-                    // cross the diagonal.
-                    if h.is_corner() {
-                        if let Some(p) = resp.interact_pointer_pos() {
-                            let (mx, my) = h.anchor(&edit.crop);
-                            dx = (p.x - img_rect.left()) / img_rect.width() - mx;
-                            dy = (p.y - img_rect.top()) / img_rect.height() - my;
+            match edit.active {
+                Some(CropDrag::Resize(h)) => {
+                    let d = resp.drag_delta();
+                    let mut dx = d.x / img_rect.width();
+                    let mut dy = d.y / img_rect.height();
+                    if edit.locked {
+                        // A locked corner tracks the absolute pointer, not the
+                        // per-frame delta: the ratio projection discards the
+                        // pointer's off-axis component each frame, so accumulated
+                        // deltas let the corner drift away from the cursor — and
+                        // the flip test below would never see the pointer actually
+                        // cross the diagonal.
+                        if h.is_corner() {
+                            if let Some(p) = resp.interact_pointer_pos() {
+                                let (mx, my) = h.anchor(&edit.crop);
+                                dx = (p.x - img_rect.left()) / img_rect.width() - mx;
+                                dy = (p.y - img_rect.top()) / img_rect.height() - my;
+                            }
+                        }
+                        // Drag-to-flip: crossing the square diagonal on a corner
+                        // swaps the ratio to its reciprocal, matching Lightroom.
+                        if edit.ratio.is_flippable()
+                            && crop::flip_crossed(
+                                &edit.crop,
+                                h,
+                                dx,
+                                dy,
+                                aspect,
+                                edit.ratio.pixel_ratio(aspect),
+                            )
+                        {
+                            edit.ratio = edit.ratio.flipped();
                         }
                     }
-                    // Drag-to-flip: crossing the square diagonal on a corner
-                    // swaps the ratio to its reciprocal, matching Lightroom.
-                    if edit.ratio.is_flippable()
-                        && crop::flip_crossed(
-                            &edit.crop,
-                            h,
-                            dx,
-                            dy,
-                            img_aspect,
-                            edit.ratio.pixel_ratio(img_aspect),
-                        )
-                    {
-                        edit.ratio = edit.ratio.flipped();
-                    }
-                    let k = edit.ratio.normalized(img_aspect);
-                    edit.crop = crop::apply_drag_ratio(edit.crop, h, dx, dy, k);
-                } else {
-                    edit.crop = crop::apply_drag(edit.crop, h, dx, dy);
+                    let k = edit.locked.then(|| edit.ratio.normalized(aspect));
+                    edit.crop = crop::drag(edit.crop, h, dx, dy, k, aspect);
                 }
+                Some(CropDrag::Rotate { base, start_ptr }) => {
+                    if let Some(p) = resp.interact_pointer_pos() {
+                        // The image follows the pointer: its sweep about the crop
+                        // center reads directly as the angle change.
+                        let center = crop::crop_screen_rect(img_rect, &base).center();
+                        let sweep = crop::angle_delta(start_ptr, crop::pointer_angle(center, p));
+                        let angle =
+                            (base.angle + sweep).clamp(-crop::MAX_STRAIGHTEN, crop::MAX_STRAIGHTEN);
+                        edit.crop = crop::fit_angle(base, angle, aspect);
+                    }
+                }
+                Some(CropDrag::Ruler { start, .. }) => {
+                    if let Some(p) = resp.interact_pointer_pos() {
+                        edit.active = Some(CropDrag::Ruler { start, current: p });
+                    }
+                }
+                None => {}
             }
         }
         if resp.drag_stopped() {
+            if let Some(CropDrag::Ruler { start, current }) = edit.active {
+                if let Some(correction) = crop::ruler_correction(start, current) {
+                    let angle = (edit.crop.angle + correction)
+                        .clamp(-crop::MAX_STRAIGHTEN, crop::MAX_STRAIGHTEN);
+                    edit.crop = crop::fit_angle(edit.crop, angle, aspect);
+                }
+            }
             edit.active = None;
         }
-        // Cursor affordance for whatever handle is under the pointer.
+        // Cursor affordance for whatever a press would grab.
         if let Some(p) = resp.hover_pos() {
-            if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
-                ui.output_mut(|o| o.cursor_icon = crop::cursor_for(h));
+            let icon = if ruler_armed && img_rect.contains(p) {
+                Some(egui::CursorIcon::Crosshair)
+            } else if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
+                Some(crop::cursor_for(h))
+            } else if crop::pick_rotate(img_rect, &edit.crop, p) {
+                Some(egui::CursorIcon::Crosshair)
+            } else {
+                None
+            };
+            if let Some(icon) = icon {
+                ui.output_mut(|o| o.cursor_icon = icon);
             }
         }
 
-        crop::paint(ui.painter(), img_rect, &edit.crop);
+        let straightening = matches!(
+            edit.active,
+            Some(CropDrag::Rotate { .. } | CropDrag::Ruler { .. })
+        );
+        crop::paint(ui.painter(), img_rect, &edit.crop, bounds, straightening);
+        if let Some(CropDrag::Ruler { start, current }) = edit.active {
+            ui.painter().line_segment(
+                [start, current],
+                egui::Stroke::new(1.5, egui::Color32::WHITE),
+            );
+        }
 
-        // Only advertise flip when the active ratio can actually flip. Both
-        // arms are `&'static str`, so no per-frame allocation.
-        let hint = if edit.ratio.is_flippable() {
-            "Crop  ·  drag to adjust  ·  X flip  ·  Enter apply  ·  Esc cancel"
-        } else {
-            "Crop  ·  drag to adjust  ·  Enter apply  ·  Esc cancel"
-        };
+        // Only advertise flip when the active ratio can actually flip; append
+        // the live angle readout while straightened.
+        let mut hint = String::from(
+            "Crop  ·  drag to adjust  ·  rotate outside corners  ·  Ctrl-drag to straighten",
+        );
+        if edit.ratio.is_flippable() {
+            hint.push_str("  ·  X flip");
+        }
+        hint.push_str("  ·  Enter apply  ·  Esc cancel");
+        if edit.crop.angle != 0.0 {
+            hint.push_str(&format!("  ·  {:+.2}°", edit.crop.angle));
+        }
         egui::Area::new(egui::Id::new("crop_hint"))
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 12.0))
             .show(ctx, |ui| {
@@ -780,6 +891,7 @@ impl RpeApp {
             edit.ratio = edit.ratio.flipped();
             if edit.locked {
                 edit.crop = crop::flip_fit(edit.crop, edit.img_aspect);
+                edit.refit_angle();
             }
         }
     }
