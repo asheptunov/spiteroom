@@ -1,0 +1,241 @@
+//! Off-thread import: the expensive stage (per-file hash + probe) runs on a
+//! worker thread via [`rpe_catalog::probe_files`], streaming each finished
+//! file back over a channel; the UI thread folds them into the catalog
+//! between frames with [`rpe_catalog::insert_probed`]. The catalog never
+//! leaves the UI thread, so SQLite stays single-writer, and the library fills
+//! in live as frames land.
+//!
+//! Like [`crate::export::Exporter`] this holds at most one in-flight job, but
+//! an import is a long batch rather than a one-shot: it reports `done / total`
+//! progress and takes a cooperative [`cancel`](Importer::cancel) that stops
+//! between files, keeping everything already imported.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::thread;
+
+use egui::Context;
+use rpe_catalog::{Catalog, ImportReport, ProbedFile, RollPolicy};
+
+/// The result of a finished import, surfaced once via [`Importer::pump`].
+pub enum ImportOutcome {
+    /// Ran to the end (`cancelled: false`) or was stopped early by the user
+    /// (`true`); either way `report` covers everything that actually landed.
+    Done {
+        report: ImportReport,
+        cancelled: bool,
+    },
+    /// A catalog write failed; the import was abandoned mid-way.
+    Failed(String),
+}
+
+/// What one [`Importer::pump`] call did this frame.
+#[derive(Default)]
+pub struct ImportPump {
+    /// Frames were inserted — the caller should refresh its asset snapshot.
+    pub catalog_changed: bool,
+    /// The import finished this frame (surfaced exactly once).
+    pub finished: Option<ImportOutcome>,
+}
+
+/// Drives a single in-flight background import.
+#[derive(Default)]
+pub struct Importer {
+    in_flight: Option<Job>,
+}
+
+struct Job {
+    rx: Receiver<ProbedFile>,
+    cancel: Arc<AtomicBool>,
+    /// Files handed to the worker.
+    total: usize,
+    /// Files folded into the catalog so far.
+    done: usize,
+    /// Running report, grown file by file as probes land.
+    report: ImportReport,
+}
+
+impl Importer {
+    /// Whether an import is currently running.
+    pub fn is_busy(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
+    /// `(done, total)` files of the running import, if any.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        self.in_flight.as_ref().map(|j| (j.done, j.total))
+    }
+
+    /// Ask the running import to stop. Cooperative: the worker finishes the
+    /// files it already started, then the import completes as cancelled —
+    /// everything inserted so far stays in the catalog.
+    pub fn cancel(&self) {
+        if let Some(job) = &self.in_flight {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Spawn a background import of `paths` (a scan's checked subset, already
+    /// path-deduped by [`rpe_catalog::split_new_paths`] — `already_catalogued`
+    /// is that pre-flight's skip count, carried into the final report). A
+    /// no-op if one is already running — callers gate on [`is_busy`].
+    ///
+    /// [`is_busy`]: Importer::is_busy
+    pub fn start(
+        &mut self,
+        ctx: &Context,
+        paths: Vec<PathBuf>,
+        rolls: RollPolicy,
+        already_catalogued: usize,
+    ) {
+        if self.in_flight.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.in_flight = Some(Job {
+            rx,
+            cancel: cancel.clone(),
+            total: paths.len(),
+            done: 0,
+            report: ImportReport {
+                skipped_duplicates: already_catalogued,
+                ..ImportReport::default()
+            },
+        });
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            rpe_catalog::probe_files(&paths, rolls, &cancel, &|file| {
+                let _ = tx.send(file);
+                ctx.request_repaint(); // wake the UI to fold this file in
+            });
+            // tx drops here; pump() sees Disconnected and finishes the import.
+            drop(tx);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Fold every probe that finished since last frame into the catalog — the
+    /// serial insert stage, run between frames on the UI thread. Returns the
+    /// final outcome exactly once, the frame the worker's stream ends.
+    pub fn pump(&mut self, catalog: &Catalog) -> ImportPump {
+        let mut pump = ImportPump::default();
+        let Some(job) = self.in_flight.as_mut() else {
+            return pump;
+        };
+        loop {
+            match job.rx.try_recv() {
+                Ok(file) => {
+                    job.done += 1;
+                    let before = job.report.imported_count();
+                    if let Err(e) = rpe_catalog::insert_probed(catalog, file, &mut job.report) {
+                        job.cancel.store(true, Ordering::Relaxed);
+                        self.in_flight = None;
+                        pump.finished = Some(ImportOutcome::Failed(e.to_string()));
+                        return pump;
+                    }
+                    pump.catalog_changed |= job.report.imported_count() > before;
+                }
+                Err(TryRecvError::Empty) => return pump, // worker still probing
+                Err(TryRecvError::Disconnected) => {
+                    let job = self.in_flight.take().expect("job is in flight");
+                    pump.finished = Some(ImportOutcome::Done {
+                        report: job.report,
+                        cancelled: job.cancel.load(Ordering::Relaxed),
+                    });
+                    return pump;
+                }
+            }
+        }
+    }
+}
+
+/// An Importer with a hand-driven worker end, so tests control exactly when
+/// files arrive and when the stream ends — no timing races. The sender is the
+/// "worker": send probed files through it, drop it to end the stream.
+#[cfg(test)]
+pub fn hand_driven(total: usize) -> (Importer, mpsc::Sender<ProbedFile>, Arc<AtomicBool>) {
+    let (tx, rx) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let importer = Importer {
+        in_flight: Some(Job {
+            rx,
+            cancel: cancel.clone(),
+            total,
+            done: 0,
+            report: ImportReport::default(),
+        }),
+    };
+    (importer, tx, cancel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Probe one real (garbage) file synchronously into a `ProbedFile`.
+    fn probed_garbage(dir: &std::path::Path, name: &str) -> ProbedFile {
+        let path = dir.join(name);
+        std::fs::write(&path, b"garbage").unwrap();
+        let out = std::sync::Mutex::new(Vec::new());
+        rpe_catalog::probe_files(&[path], RollPolicy::Unpack, &AtomicBool::new(false), &|f| {
+            out.lock().unwrap().push(f)
+        });
+        out.into_inner().unwrap().remove(0)
+    }
+
+    #[test]
+    fn pump_folds_files_in_and_finishes_once_the_stream_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        let (mut importer, tx, _cancel) = hand_driven(2);
+
+        // Nothing queued yet: pump is a quiet no-op and the job stays busy.
+        let pump = importer.pump(&cat);
+        assert!(pump.finished.is_none() && !pump.catalog_changed);
+        assert_eq!(importer.progress(), Some((0, 2)));
+
+        // One probed (garbage → failed) file lands.
+        tx.send(probed_garbage(tmp.path(), "a.arw")).unwrap();
+        let pump = importer.pump(&cat);
+        assert!(pump.finished.is_none(), "stream still open");
+        assert_eq!(importer.progress(), Some((1, 2)));
+
+        // Second file + stream end: the outcome surfaces exactly once.
+        tx.send(probed_garbage(tmp.path(), "b.arw")).unwrap();
+        drop(tx);
+        let pump = importer.pump(&cat);
+        match pump.finished {
+            Some(ImportOutcome::Done { report, cancelled }) => {
+                assert!(!cancelled);
+                assert_eq!(report.failed.len(), 2, "both garbage files reported");
+            }
+            _ => panic!("expected a Done outcome"),
+        }
+        assert!(!importer.is_busy());
+    }
+
+    #[test]
+    fn cancel_finishes_as_cancelled_and_keeps_what_landed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        let (mut importer, tx, cancel) = hand_driven(10);
+
+        tx.send(probed_garbage(tmp.path(), "a.arw")).unwrap();
+        importer.pump(&cat);
+
+        importer.cancel();
+        assert!(cancel.load(Ordering::Relaxed), "worker sees the flag");
+        drop(tx); // the cancelled worker ends its stream early
+
+        match importer.pump(&cat).finished {
+            Some(ImportOutcome::Done { report, cancelled }) => {
+                assert!(cancelled);
+                assert_eq!(report.failed.len(), 1, "the file that landed stays");
+            }
+            _ => panic!("expected a cancelled Done outcome"),
+        }
+    }
+}

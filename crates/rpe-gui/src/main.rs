@@ -12,7 +12,9 @@
 mod crop;
 mod develop_preview;
 mod export;
+mod import;
 mod platform;
+mod tasks;
 mod textures;
 
 use std::path::PathBuf;
@@ -27,6 +29,8 @@ use rpe_core::{
 
 use develop_preview::LivePreview;
 use export::{ExportOutcome, Exporter};
+use import::{ImportOutcome, Importer};
+use tasks::TaskStatus;
 use textures::ImageStore;
 
 fn main() -> eframe::Result<()> {
@@ -83,6 +87,9 @@ struct RpeApp {
     crop_edit: Option<CropEdit>,
     /// Open import dialog (📂 Import…), if any.
     import_overlay: Option<ImportOverlay>,
+    /// Background import of the dialog's checked files (probes on a worker
+    /// thread; frames fold into the catalog between frames).
+    importer: Importer,
     /// Roll-file (burst CR3) handling, remembered across imports and seeded
     /// into each new import dialog.
     roll_policy: rpe_catalog::RollPolicy,
@@ -247,6 +254,7 @@ impl RpeApp {
             history: EditHistory::default(),
             crop_edit: None,
             import_overlay: None,
+            importer: Importer::default(),
             roll_policy: rpe_catalog::RollPolicy::default(),
             status: String::new(),
             hist_view: HistogramView::default(),
@@ -440,9 +448,11 @@ impl RpeApp {
         }
     }
 
-    /// Import the dialog's checked files (the same report line the old
-    /// whole-folder import showed) and remember its options for next time.
-    fn import_checked(&mut self, ov: &ImportOverlay) {
+    /// Kick off a background import of the dialog's checked files and remember
+    /// its options for next time. The cheap path pre-flight runs here (the
+    /// catalog stays on the UI thread); the expensive probing starts on a
+    /// worker and [`Self::pump_import`] folds results in as they land.
+    fn import_checked(&mut self, ctx: &egui::Context, ov: &ImportOverlay) {
         let picked: Vec<PathBuf> = ov
             .rows
             .iter()
@@ -450,27 +460,51 @@ impl RpeApp {
             .map(|(c, _)| c.path.clone())
             .collect();
         self.roll_policy = ov.rolls;
-        match rpe_catalog::import_files(&self.session.catalog, &picked, ov.rolls) {
-            Ok(report) => {
-                let rolls = if report.rolls_detected > 0 {
-                    format!(
-                        ", {} roll(s) → {} frame(s)",
-                        report.rolls_detected, report.roll_frames_imported
-                    )
-                } else {
-                    String::new()
-                };
-                self.status = format!(
-                    "imported {}, skipped {} dup(s), {} failed{rolls}",
-                    report.imported_count(),
-                    report.skipped_duplicates,
-                    report.failed.len()
-                );
-                self.reload_assets();
+        match rpe_catalog::split_new_paths(&self.session.catalog, picked) {
+            Ok((to_probe, already_catalogued)) => {
+                self.status = format!("importing {} file(s)…", to_probe.len());
+                self.importer
+                    .start(ctx, to_probe, ov.rolls, already_catalogued);
             }
             Err(e) => self.status = format!("import failed: {e}"),
         }
     }
+
+    /// Fold finished probes into the catalog and surface the outcome when the
+    /// background import ends. Runs every frame (a no-op while idle).
+    fn pump_import(&mut self) {
+        let pump = self.importer.pump(&self.session.catalog);
+        if pump.catalog_changed {
+            self.reload_assets(); // the library fills in live
+        }
+        match pump.finished {
+            Some(ImportOutcome::Done { report, cancelled }) => {
+                self.status = import_status(&report, cancelled);
+            }
+            Some(ImportOutcome::Failed(e)) => self.status = format!("import failed: {e}"),
+            None => {}
+        }
+    }
+}
+
+/// The status line a finished import leaves behind (the same report line the
+/// old blocking import showed, prefixed when the user stopped it early).
+fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool) -> String {
+    let stopped = if cancelled { "import stopped — " } else { "" };
+    let rolls = if report.rolls_detected > 0 {
+        format!(
+            ", {} roll(s) → {} frame(s)",
+            report.rolls_detected, report.roll_frames_imported
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}",
+        report.imported_count(),
+        report.skipped_duplicates,
+        report.failed.len()
+    )
 }
 
 impl eframe::App for RpeApp {
@@ -492,13 +526,14 @@ impl eframe::App for RpeApp {
         // over whichever module is active.
         self.import_overlay_ui(&ctx);
         self.export_overlay(&ctx);
+        self.pump_import();
         if let Some(outcome) = self.exporter.poll() {
             self.status = match outcome {
                 ExportOutcome::Done(p) => format!("exported {}", p.display()),
                 ExportOutcome::Failed(e) => format!("export failed: {e}"),
             };
         }
-        if self.exporter.is_busy() {
+        if self.exporter.is_busy() || self.importer.is_busy() {
             ctx.request_repaint();
         }
     }
@@ -555,6 +590,28 @@ impl RpeApp {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Active background work renders through the shared task
+                    // strip (#60); the plain status line sits beside it.
+                    let mut active = Vec::new();
+                    let mut import_task = None;
+                    if let Some((done, total)) = self.importer.progress() {
+                        import_task = Some(active.len());
+                        active.push(TaskStatus {
+                            label: "Importing".into(),
+                            progress: Some((done, total)),
+                            cancelable: true,
+                        });
+                    }
+                    if self.exporter.is_busy() {
+                        active.push(TaskStatus {
+                            label: "Exporting".into(),
+                            progress: None,
+                            cancelable: false,
+                        });
+                    }
+                    if tasks::tasks_ui(ui, &active) == import_task && import_task.is_some() {
+                        self.importer.cancel();
+                    }
                     ui.label(&self.status);
                 });
             });
@@ -1069,6 +1126,7 @@ impl RpeApp {
         let mut cancel = false;
         let mut rescan = false;
         let mut pick = false;
+        let import_busy = self.importer.is_busy();
         egui::Window::new("Import")
             .collapsible(false)
             .resizable(true)
@@ -1177,8 +1235,15 @@ impl RpeApp {
 
                         ui.horizontal(|ui| {
                             if ui
-                                .add_enabled(selected > 0, egui::Button::new("Import"))
-                                .on_hover_text("Import the checked photos")
+                                .add_enabled(
+                                    selected > 0 && !import_busy,
+                                    egui::Button::new("Import"),
+                                )
+                                .on_hover_text(if import_busy {
+                                    "An import is already running"
+                                } else {
+                                    "Import the checked photos in the background"
+                                })
                                 .clicked()
                             {
                                 do_import = true;
@@ -1232,7 +1297,7 @@ impl RpeApp {
             self.scan_overlay(&mut ov);
         }
         if do_import {
-            self.import_checked(&ov);
+            self.import_checked(ctx, &ov);
         } else if keep_open && !cancel {
             self.import_overlay = Some(ov);
         }
@@ -2621,12 +2686,26 @@ mod smoke {
         // Uncheck b.arw; only a.arw may be attempted (it fails probing —
         // that's the point: exactly one attempt).
         ov.rows[1].1 = false;
-        app.import_checked(&ov);
+        app.import_checked(&egui::Context::default(), &ov);
+        pump_import_until_done(&mut app);
         assert!(
             app.status.contains("1 failed"),
             "only the checked file was attempted: {}",
             app.status
         );
+    }
+
+    /// Drive a background import to completion — the test-side stand-in for
+    /// the frame loop (probing is fast, but it still crosses a thread).
+    fn pump_import_until_done(app: &mut RpeApp) {
+        for _ in 0..1000 {
+            app.pump_import();
+            if !app.importer.is_busy() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("background import did not finish");
     }
 
     #[test]
@@ -2665,6 +2744,7 @@ mod smoke {
             |ui, app: &mut RpeApp| {
                 let ctx = ui.ctx().clone();
                 app.import_overlay_ui(&ctx);
+                app.pump_import();
             },
             app,
         );
@@ -2677,7 +2757,15 @@ mod smoke {
         harness
             .get_by_role_and_label(egui::accesskit::Role::Button, "Import")
             .click();
-        harness.run();
+        // The import runs on a worker thread now: step (don't `run`, which
+        // panics past max_steps while repaints stream in) until it lands.
+        for _ in 0..1000 {
+            harness.step();
+            if !harness.state().importer.is_busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
 
         assert!(
             harness.state().import_overlay.is_none(),
@@ -2687,6 +2775,40 @@ mod smoke {
             harness.state().status.contains("1 failed"),
             "only a.arw was attempted: {}",
             harness.state().status
+        );
+    }
+
+    #[test]
+    fn import_button_is_disabled_while_an_import_runs() {
+        use egui_kittest::kittest::Queryable;
+        let src = import_source();
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut app = RpeApp::new(cat);
+        let ov = scanned_overlay(&mut app, src.path());
+        app.import_overlay = Some(ov);
+        // A hand-driven in-flight import (the sender stays open → busy).
+        let (importer, _tx, _cancel) = import::hand_driven(5);
+        app.importer = importer;
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.import_overlay_ui(&ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(900.0, 600.0));
+        harness.step();
+
+        // Everything is checked, but Import must stay disabled: clicking it
+        // does nothing while another import is running.
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Import")
+            .click();
+        harness.step();
+        assert!(
+            harness.state().import_overlay.is_some(),
+            "dialog stays open; the click was ignored"
         );
     }
 
