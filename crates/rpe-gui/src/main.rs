@@ -81,8 +81,10 @@ struct RpeApp {
     /// Active crop-mode session (Develop only), entered with `R`. While present
     /// the preview renders full-frame and a draggable crop rect is overlaid.
     crop_edit: Option<CropEdit>,
-    import_path: String,
-    /// Roll-file (burst CR3) handling for the next import.
+    /// Open import dialog (📂 Import…), if any.
+    import_overlay: Option<ImportOverlay>,
+    /// Roll-file (burst CR3) handling, remembered across imports and seeded
+    /// into each new import dialog.
     roll_policy: rpe_catalog::RollPolicy,
     status: String,
     /// Which channels the develop histogram draws.
@@ -111,6 +113,25 @@ impl ExportDialog {
             quality: self.quality,
         }
     }
+}
+
+/// State of the Import… dialog (Lightroom-style): a scanned source folder
+/// shown as a checkable thumbnail grid, plus the options applied on import.
+struct ImportOverlay {
+    /// Source folder as picked/typed; scanned on pick, Enter, or Scan.
+    dir: String,
+    /// Include subfolders in the scan.
+    recursive: bool,
+    /// Roll-burst handling for this import.
+    rolls: rpe_catalog::RollPolicy,
+    /// The scan: each supported file with its checked state. Files already in
+    /// the catalog scan in unchecked and can't be checked.
+    rows: Vec<(rpe_catalog::ScanCandidate, bool)>,
+    /// Whether `rows` reflects a completed scan of `dir` (drives the empty
+    /// state: "choose a folder" vs "nothing found").
+    scanned: bool,
+    /// Scan failure to surface, if any.
+    error: Option<String>,
 }
 
 /// Develop histogram display mode.
@@ -225,7 +246,7 @@ impl RpeApp {
             working_id: None,
             history: EditHistory::default(),
             crop_edit: None,
-            import_path: String::new(),
+            import_overlay: None,
             roll_policy: rpe_catalog::RollPolicy::default(),
             status: String::new(),
             hist_view: HistogramView::default(),
@@ -372,12 +393,64 @@ impl RpeApp {
         }
     }
 
-    fn do_import(&mut self) {
-        let dir = PathBuf::from(self.import_path.trim());
+    /// Open the import dialog, seeding its source from the native folder
+    /// picker when one is available (manual path entry inside the dialog is
+    /// the universal fallback).
+    fn open_import_overlay(&mut self) {
+        let mut ov = ImportOverlay {
+            dir: String::new(),
+            recursive: true,
+            rolls: self.roll_policy,
+            rows: Vec::new(),
+            scanned: false,
+            error: None,
+        };
+        if let Some(dir) = platform::pick_folder() {
+            ov.dir = dir.display().to_string();
+            self.scan_overlay(&mut ov);
+        }
+        self.import_overlay = Some(ov);
+    }
+
+    /// (Re)scan the dialog's source folder into its rows. Discovery only — no
+    /// hashing or decoding — so it's cheap even on a big card dump.
+    fn scan_overlay(&mut self, ov: &mut ImportOverlay) {
+        ov.error = None;
+        let dir = PathBuf::from(ov.dir.trim());
         if dir.as_os_str().is_empty() {
+            ov.rows.clear();
+            ov.scanned = false;
             return;
         }
-        match rpe_catalog::import_dir_with(&self.session.catalog, &dir, true, self.roll_policy) {
+        ov.scanned = true;
+        match rpe_catalog::scan_dir(&self.session.catalog, &dir, ov.recursive) {
+            Ok(scan) => {
+                ov.rows = scan
+                    .into_iter()
+                    .map(|c| {
+                        let checked = !c.already_imported;
+                        (c, checked)
+                    })
+                    .collect();
+            }
+            Err(e) => {
+                ov.rows.clear();
+                ov.error = Some(e.to_string());
+            }
+        }
+    }
+
+    /// Import the dialog's checked files (the same report line the old
+    /// whole-folder import showed) and remember its options for next time.
+    fn import_checked(&mut self, ov: &ImportOverlay) {
+        let picked: Vec<PathBuf> = ov
+            .rows
+            .iter()
+            .filter(|(_, checked)| *checked)
+            .map(|(c, _)| c.path.clone())
+            .collect();
+        self.roll_policy = ov.rolls;
+        match rpe_catalog::import_files(&self.session.catalog, &picked, ov.rolls) {
             Ok(report) => {
                 let rolls = if report.rolls_detected > 0 {
                     format!(
@@ -415,8 +488,9 @@ impl eframe::App for RpeApp {
             Module::Develop => self.develop_view(ui, &ctx),
         }
 
-        // The export overlay and its progress live at the top level, so an
-        // export started from any module keeps surfacing until it finishes.
+        // The import/export overlays live at the top level, so they surface
+        // over whichever module is active.
+        self.import_overlay_ui(&ctx);
         self.export_overlay(&ctx);
         if let Some(outcome) = self.exporter.poll() {
             self.status = match outcome {
@@ -472,50 +546,12 @@ impl RpeApp {
                 });
 
                 ui.separator();
-                if ui.button("📂 Import folder…").clicked() {
-                    if let Some(dir) = platform::pick_folder() {
-                        self.import_path = dir.display().to_string();
-                        self.do_import();
-                    }
-                }
-                // Manual path entry stays as a universal fallback (headless/SSH,
-                // or platforms where no native picker is available).
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.import_path)
-                        .hint_text("…or type a folder path")
-                        .desired_width(220.0),
-                );
-                if ui.button("Import").clicked() {
-                    self.do_import();
-                }
+                if ui
+                    .button("📂 Import…")
+                    .on_hover_text("Scan a folder and choose which photos to import")
+                    .clicked()
                 {
-                    use rpe_catalog::RollPolicy;
-                    let label = match self.roll_policy {
-                        RollPolicy::Unpack => "rolls: unpack",
-                        RollPolicy::First => "rolls: first",
-                        RollPolicy::Skip => "rolls: skip",
-                    };
-                    egui::ComboBox::from_id_salt("roll_policy")
-                        .selected_text(label)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut self.roll_policy,
-                                RollPolicy::Unpack,
-                                "unpack burst frames",
-                            );
-                            ui.selectable_value(
-                                &mut self.roll_policy,
-                                RollPolicy::First,
-                                "first frame only",
-                            );
-                            ui.selectable_value(
-                                &mut self.roll_policy,
-                                RollPolicy::Skip,
-                                "skip roll files",
-                            );
-                        })
-                        .response
-                        .on_hover_text("How to import multi-frame roll files (RAW-burst CR3s)");
+                    self.open_import_overlay();
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1018,6 +1054,187 @@ impl RpeApp {
                 edit.crop = crop::flip_fit(edit.crop, edit.img_aspect);
                 edit.refit_angle();
             }
+        }
+    }
+
+    /// Draw the import dialog: a source row (picker + manual path), an options
+    /// column (subfolders, roll handling, selection summary, Import/Cancel),
+    /// and a checkable thumbnail grid of the scanned files.
+    fn import_overlay_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut ov) = self.import_overlay.take() else {
+            return;
+        };
+        let mut keep_open = true;
+        let mut do_import = false;
+        let mut cancel = false;
+        let mut rescan = false;
+        let mut pick = false;
+        egui::Window::new("Import")
+            .collapsible(false)
+            .resizable(true)
+            .default_size(ctx.content_rect().size() * 0.85)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut keep_open)
+            .show(ctx, |ui| {
+                // --- source row ---
+                ui.horizontal(|ui| {
+                    if ui.button("📂 Choose folder…").clicked() {
+                        pick = true;
+                    }
+                    // Manual entry stays as the universal fallback (headless/
+                    // SSH, or platforms without a native picker).
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut ov.dir)
+                            .hint_text("…or type a folder path")
+                            .desired_width(320.0),
+                    );
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        rescan = true;
+                    }
+                    if ui.button("Scan").clicked() {
+                        rescan = true;
+                    }
+                });
+                ui.separator();
+
+                // --- options column ---
+                egui::Panel::right("import_options")
+                    .resizable(false)
+                    .default_size(230.0)
+                    .show_inside(ui, |ui| {
+                        let before = ov.recursive;
+                        ui.checkbox(&mut ov.recursive, "Include subfolders");
+                        if ov.recursive != before {
+                            rescan = true;
+                        }
+                        ui.separator();
+
+                        ui.label("Roll bursts (multi-frame files)");
+                        {
+                            use rpe_catalog::RollPolicy;
+                            let label = match ov.rolls {
+                                RollPolicy::Unpack => "unpack every frame",
+                                RollPolicy::First => "first frame only",
+                                RollPolicy::Skip => "skip roll files",
+                            };
+                            egui::ComboBox::from_id_salt("import_rolls")
+                                .selected_text(label)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut ov.rolls,
+                                        RollPolicy::Unpack,
+                                        "unpack every frame",
+                                    );
+                                    ui.selectable_value(
+                                        &mut ov.rolls,
+                                        RollPolicy::First,
+                                        "first frame only",
+                                    );
+                                    ui.selectable_value(
+                                        &mut ov.rolls,
+                                        RollPolicy::Skip,
+                                        "skip roll files",
+                                    );
+                                })
+                                .response
+                                .on_hover_text(
+                                    "How to import RAW-burst rolls (e.g. Canon burst CR3s): \
+                                     every frame as its own photo, just the first, or not at all",
+                                );
+                        }
+                        ui.separator();
+
+                        // --- selection summary + bulk toggles ---
+                        let total = ov.rows.len();
+                        let selected = ov.rows.iter().filter(|(_, c)| *c).count();
+                        let bytes: u64 = ov
+                            .rows
+                            .iter()
+                            .filter(|(_, c)| *c)
+                            .map(|(s, _)| s.file_size)
+                            .sum();
+                        let dups = ov.rows.iter().filter(|(c, _)| c.already_imported).count();
+                        ui.label(format!(
+                            "{selected} of {total} selected ({})",
+                            fmt_bytes(bytes)
+                        ));
+                        if dups > 0 {
+                            ui.label(format!("{dups} already in catalog"));
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("Check all").clicked() {
+                                for (c, checked) in &mut ov.rows {
+                                    *checked = !c.already_imported;
+                                }
+                            }
+                            if ui.button("Uncheck all").clicked() {
+                                for (_, checked) in &mut ov.rows {
+                                    *checked = false;
+                                }
+                            }
+                        });
+                        ui.separator();
+
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(selected > 0, egui::Button::new("Import"))
+                                .on_hover_text("Import the checked photos")
+                                .clicked()
+                            {
+                                do_import = true;
+                            }
+                            if ui.button("Cancel").clicked() {
+                                cancel = true;
+                            }
+                        });
+                    });
+
+                // --- thumbnail grid ---
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    if let Some(e) = &ov.error {
+                        ui.colored_label(egui::Color32::LIGHT_RED, format!("scan failed: {e}"));
+                        return;
+                    }
+                    if ov.rows.is_empty() {
+                        ui.centered_and_justified(|ui| {
+                            ui.label(if ov.scanned {
+                                "No supported photos found in this folder."
+                            } else {
+                                "Choose a folder to scan for photos."
+                            })
+                        });
+                        return;
+                    }
+                    // Budget fresh thumbnail decodes per frame so a big folder
+                    // fills in progressively instead of stalling the UI.
+                    let mut budget = IMPORT_THUMB_BUDGET;
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for (cand, checked) in &mut ov.rows {
+                                import_cell(ui, ctx, &mut self.images, cand, checked, &mut budget);
+                            }
+                        });
+                    });
+                    if budget == 0 {
+                        // More thumbs may still be pending — keep painting.
+                        ctx.request_repaint();
+                    }
+                });
+            });
+
+        if pick {
+            if let Some(dir) = platform::pick_folder() {
+                ov.dir = dir.display().to_string();
+                rescan = true;
+            }
+        }
+        if rescan {
+            self.scan_overlay(&mut ov);
+        }
+        if do_import {
+            self.import_checked(&ov);
+        } else if keep_open && !cancel {
+            self.import_overlay = Some(ov);
         }
     }
 
@@ -1575,6 +1792,84 @@ fn neighbor(assets: &[Asset], active: AssetId, delta: isize) -> Option<AssetId> 
     idx.checked_add_signed(delta)
         .and_then(|i| assets.get(i))
         .map(|a| a.id)
+}
+
+/// How many *new* import-grid thumbnails may decode in one frame. Cached ones
+/// are free; fresh embedded-JPEG decodes are what would stall the UI.
+const IMPORT_THUMB_BUDGET: usize = 4;
+
+/// One cell of the import grid: a thumbnail (budgeted lazy decode), a checkbox
+/// with the filename, and an "in catalog" marker on rows that can't re-import.
+fn import_cell(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    images: &mut ImageStore,
+    cand: &rpe_catalog::ScanCandidate,
+    checked: &mut bool,
+    budget: &mut usize,
+) {
+    let cell_w = 150.0;
+    let thumb_h = 100.0;
+    let name = cand
+        .path
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_default();
+    ui.allocate_ui(egui::vec2(cell_w, thumb_h + 40.0), |ui| {
+        ui.vertical(|ui| {
+            let cached = images.path_thumb_cached(&cand.path);
+            let tex = if cached {
+                images.path_thumb(ctx, &cand.path)
+            } else if *budget > 0 {
+                *budget -= 1;
+                images.path_thumb(ctx, &cand.path)
+            } else {
+                None // pending: over this frame's decode budget
+            };
+            let clicked = if let Some(tex) = tex {
+                let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, thumb_h));
+                let mut img =
+                    egui::Image::new(SizedTexture::new(tex.id(), size)).maintain_aspect_ratio(true);
+                if cand.already_imported {
+                    // Grayed like Lightroom's suspected duplicates.
+                    img = img.tint(egui::Color32::from_gray(100));
+                }
+                ui.add(egui::Button::image(img).selected(*checked))
+                    .on_hover_text(&name)
+                    .clicked()
+            } else {
+                let label = if cached { "(no preview)" } else { "…" };
+                ui.add_sized(
+                    egui::vec2(cell_w, thumb_h),
+                    egui::Button::new(label).selected(*checked),
+                )
+                .on_hover_text(&name)
+                .clicked()
+            };
+
+            if cand.already_imported {
+                let mut dummy = false;
+                ui.add_enabled(false, egui::Checkbox::new(&mut dummy, truncate(&name, 16)));
+                ui.small("already in catalog");
+            } else {
+                ui.checkbox(checked, truncate(&name, 16));
+                if clicked {
+                    *checked = !*checked;
+                }
+            }
+        });
+    });
+}
+
+/// Human-readable file size for the import summary.
+fn fmt_bytes(b: u64) -> String {
+    const MB: f64 = 1_000_000.0;
+    let b = b as f64;
+    if b >= 1000.0 * MB {
+        format!("{:.2} GB", b / (1000.0 * MB))
+    } else {
+        format!("{:.1} MB", b / MB)
+    }
 }
 
 /// A develop adjustment slider with three ergonomic extras over a bare
@@ -2221,15 +2516,18 @@ mod smoke {
     }
 
     /// Headless harness rendering the pieces photo navigation flows through —
-    /// the Develop key handler, an import-path text box (for the typing
-    /// guard), and the filmstrip — with real pointer/keyboard input.
+    /// the Develop key handler, a text box (for the typing guard; the import
+    /// dialog's path field is the real-world instance, but it lives in an
+    /// overlay, so the harness renders a standalone one), and the filmstrip —
+    /// with real pointer/keyboard input.
     fn filmstrip_harness(app: RpeApp) -> egui_kittest::Harness<'static, RpeApp> {
+        let mut typed = String::new();
         let mut harness = egui_kittest::Harness::new_ui_state(
-            |ui, app: &mut RpeApp| {
+            move |ui, app: &mut RpeApp| {
                 let ctx = ui.ctx().clone();
                 app.sync_working();
                 app.handle_keys(&ctx);
-                ui.add(egui::TextEdit::singleline(&mut app.import_path).hint_text("import path"));
+                ui.add(egui::TextEdit::singleline(&mut typed).hint_text("import path"));
                 app.filmstrip(ui, &ctx);
             },
             app,
@@ -2279,5 +2577,173 @@ mod smoke {
             0,
             "typing must not rate"
         );
+    }
+
+    /// A source folder with two files an import scan recognizes (garbage
+    /// bytes — probing them fails, which is fine: these tests exercise the
+    /// dialog's scan/select/import flow, not decoding).
+    fn import_source() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("a.arw"), b"garbage a").unwrap();
+        std::fs::write(tmp.path().join("b.arw"), b"garbage bb").unwrap();
+        tmp
+    }
+
+    /// A fresh overlay scanned over `dir`, on an app with an empty catalog.
+    fn scanned_overlay(app: &mut RpeApp, dir: &std::path::Path) -> ImportOverlay {
+        let mut ov = ImportOverlay {
+            dir: dir.display().to_string(),
+            recursive: true,
+            rolls: rpe_catalog::RollPolicy::Unpack,
+            rows: Vec::new(),
+            scanned: false,
+            error: None,
+        };
+        app.scan_overlay(&mut ov);
+        ov
+    }
+
+    #[test]
+    fn import_dialog_scans_and_imports_only_the_checked_subset() {
+        let src = import_source();
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut app = RpeApp::new(cat);
+
+        let mut ov = scanned_overlay(&mut app, src.path());
+        assert_eq!(ov.rows.len(), 2, "both supported files scanned");
+        assert!(
+            ov.rows
+                .iter()
+                .all(|(c, checked)| *checked && !c.already_imported),
+            "new files scan in checked"
+        );
+
+        // Uncheck b.arw; only a.arw may be attempted (it fails probing —
+        // that's the point: exactly one attempt).
+        ov.rows[1].1 = false;
+        app.import_checked(&ov);
+        assert!(
+            app.status.contains("1 failed"),
+            "only the checked file was attempted: {}",
+            app.status
+        );
+    }
+
+    #[test]
+    fn already_imported_files_scan_in_unchecked() {
+        let src = import_source();
+        let cat = Catalog::open_in_memory().unwrap();
+        // Catalog an asset at a.arw's exact path (metadata is irrelevant).
+        let mut fake = fake_asset();
+        fake.path = src.path().join("a.arw");
+        cat.insert_asset(&fake).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        let ov = scanned_overlay(&mut app, src.path());
+        let flags: Vec<(bool, bool)> = ov
+            .rows
+            .iter()
+            .map(|(c, checked)| (c.already_imported, *checked))
+            .collect();
+        assert_eq!(
+            flags,
+            [(true, false), (false, true)],
+            "the catalogued file is grayed out, the new one is checked"
+        );
+    }
+
+    #[test]
+    fn import_dialog_ui_unchecks_and_imports_through_real_widgets() {
+        use egui_kittest::kittest::Queryable;
+        let src = import_source();
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut app = RpeApp::new(cat);
+        let ov = scanned_overlay(&mut app, src.path());
+        app.import_overlay = Some(ov);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.import_overlay_ui(&ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(900.0, 600.0));
+        harness.run();
+
+        // Uncheck b.arw via its checkbox, then press the Import button.
+        harness.get_by_label("b.arw").click();
+        harness.run();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Import")
+            .click();
+        harness.run();
+
+        assert!(
+            harness.state().import_overlay.is_none(),
+            "dialog closes on import"
+        );
+        assert!(
+            harness.state().status.contains("1 failed"),
+            "only a.arw was attempted: {}",
+            harness.state().status
+        );
+    }
+
+    #[test]
+    fn import_dialog_ui_uncheck_all_disables_import() {
+        use egui_kittest::kittest::Queryable;
+        let src = import_source();
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut app = RpeApp::new(cat);
+        let ov = scanned_overlay(&mut app, src.path());
+        app.import_overlay = Some(ov);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.import_overlay_ui(&ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(900.0, 600.0));
+        harness.run();
+
+        harness.get_by_label("Uncheck all").click();
+        harness.run();
+        // With nothing checked the Import button is disabled: clicking it
+        // must not import or close the dialog.
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Import")
+            .click();
+        harness.run();
+        assert!(
+            harness.state().import_overlay.is_some(),
+            "dialog stays open; nothing was importable"
+        );
+        let checked = harness
+            .state()
+            .import_overlay
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .filter(|(_, c)| *c)
+            .count();
+        assert_eq!(checked, 0);
+
+        // Check all restores the selection.
+        harness.get_by_label("Check all").click();
+        harness.run();
+        let checked = harness
+            .state()
+            .import_overlay
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .filter(|(_, c)| *c)
+            .count();
+        assert_eq!(checked, 2);
     }
 }

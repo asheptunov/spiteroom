@@ -7,7 +7,7 @@ board, grouped by milestone). See [`CONTRIBUTING.md`](CONTRIBUTING.md) and
 [`docs/TESTING.md`](docs/TESTING.md) for process and testing; for a 10K-ft view
 of the codebase see [`documentation/`](documentation/).
 
-_Last updated: 2026-06-23_
+_Last updated: 2026-07-03_
 
 ## Stack & key decisions
 
@@ -72,6 +72,14 @@ move. Full tone/color/geometry and render snapshot tests remain (M1).
   linear DNG).
 - **M4 — Catalog scale & interop:** SQL-backed queries for large catalogs,
   virtual copies / edit history, collections, XMP sidecar interop.
+- **M5 — Import revamp (Lightroom-style):** _Phase 1 (#67) landed:_ the
+  top-bar path field is replaced by an **import dialog** — scan a source
+  folder (engine `scan_dir`, discovery without hashing), pick photos in a
+  checkable thumbnail grid (already-catalogued files gray out), and import
+  the checked subset (`import_files`) with per-import options (roll-burst
+  unpack/first/skip, include subfolders). Remaining: background import with
+  progress/cancel (#68, with the unified progress work in #60), Copy file
+  handling with dated destination folders (#69).
 
 ## Cross-cutting (tracked as issues)
 

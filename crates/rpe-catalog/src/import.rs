@@ -67,6 +67,49 @@ fn frames_to_import(n: usize, policy: RollPolicy) -> std::ops::Range<usize> {
     }
 }
 
+/// A supported file found by [`scan_dir`] — what an import dialog previews
+/// before anything is hashed or inserted.
+#[derive(Debug, Clone)]
+pub struct ScanCandidate {
+    pub path: PathBuf,
+    pub file_size: u64,
+    /// Already catalogued by exact path (any frame of it): importing it again
+    /// would only count as a skipped duplicate.
+    pub already_imported: bool,
+}
+
+/// List the supported RAW files under `dir` without importing anything. No
+/// hashing or decoding happens — just discovery plus a by-path catalog lookup —
+/// so this is fast enough to drive an import dialog over a big folder.
+/// Sorted by path for a stable display order.
+pub fn scan_dir(catalog: &Catalog, dir: &Path, recursive: bool) -> Result<Vec<ScanCandidate>> {
+    discover(dir, recursive)
+        .into_iter()
+        .map(|path| {
+            let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            Ok(ScanCandidate {
+                already_imported: catalog.find_by_path(&path)?.is_some(),
+                path,
+                file_size,
+            })
+        })
+        .collect()
+}
+
+/// The supported files under `dir`, sorted by path.
+fn discover(dir: &Path, recursive: bool) -> Vec<PathBuf> {
+    let max_depth = if recursive { usize::MAX } else { 1 };
+    let mut paths: Vec<PathBuf> = WalkDir::new(dir)
+        .max_depth(max_depth)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file() && rpe_core::is_supported(e.path()))
+        .map(|e| e.path().to_path_buf())
+        .collect();
+    paths.sort();
+    paths
+}
+
 /// Import every supported RAW under `dir` with the default roll handling
 /// ([`RollPolicy::Unpack`]). When `recursive` is false only the top level is
 /// scanned.
@@ -81,17 +124,29 @@ pub fn import_dir_with(
     recursive: bool,
     rolls: RollPolicy,
 ) -> Result<ImportReport> {
-    let max_depth = if recursive { usize::MAX } else { 1 };
+    import_paths(catalog, discover(dir, recursive), rolls)
+}
 
-    // 1. Discover candidate files (skip anything already catalogued by path).
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for entry in WalkDir::new(dir).max_depth(max_depth).into_iter().flatten() {
-        let path = entry.path();
-        if entry.file_type().is_file() && rpe_core::is_supported(path) {
-            paths.push(path.to_path_buf());
-        }
-    }
+/// Import an explicit set of files — e.g. the checked subset of a [`scan_dir`]
+/// — sharing the probe/dedup/insert pipeline with [`import_dir_with`].
+/// Unsupported paths are ignored (not failed), like files a directory scan
+/// wouldn't pick up.
+pub fn import_files(
+    catalog: &Catalog,
+    paths: &[PathBuf],
+    rolls: RollPolicy,
+) -> Result<ImportReport> {
+    let supported = paths
+        .iter()
+        .filter(|p| rpe_core::is_supported(p))
+        .cloned()
+        .collect();
+    import_paths(catalog, supported, rolls)
+}
 
+/// The shared import pipeline: path-dedup, probe + hash in parallel, insert
+/// serially with (hash, frame) dedup.
+fn import_paths(catalog: &Catalog, paths: Vec<PathBuf>, rolls: RollPolicy) -> Result<ImportReport> {
     let mut report = ImportReport::default();
 
     // Filter out files already catalogued by exact path (any frame of it).

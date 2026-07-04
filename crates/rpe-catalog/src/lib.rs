@@ -14,7 +14,9 @@ pub mod session;
 pub mod store;
 
 pub use error::{CatalogError, Result};
-pub use import::{import_dir, import_dir_with, ImportReport, RollPolicy};
+pub use import::{
+    import_dir, import_dir_with, import_files, scan_dir, ImportReport, RollPolicy, ScanCandidate,
+};
 pub use model::{Asset, AssetId, ColorLabel, CullState, Flag};
 pub use query::{filter, group, sort, Filter, Group, GroupBy, SortKey, SortOrder};
 pub use rescan::{relink, rescan, RelinkReport, RescanReport};

@@ -3,7 +3,7 @@
 //! are CPU-downscaled copies so the grid stays light on VRAM.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use rpe_catalog::AssetId;
@@ -16,6 +16,9 @@ pub struct ImageStore {
     /// `None` means we tried and there was no preview (don't retry every frame).
     thumbs: HashMap<AssetId, Option<TextureHandle>>,
     previews: HashMap<AssetId, Option<TextureHandle>>,
+    /// Thumbs for files not (yet) in the catalog — the import dialog's grid —
+    /// keyed by path since there's no asset id before import.
+    path_thumbs: HashMap<PathBuf, Option<TextureHandle>>,
 }
 
 impl ImageStore {
@@ -41,10 +44,30 @@ impl ImageStore {
         handle
     }
 
+    /// Whether a path-keyed thumb load has already been attempted. Lets the
+    /// import grid budget fresh decodes per frame instead of stalling one
+    /// frame on hundreds of embedded JPEGs.
+    pub fn path_thumb_cached(&self, path: &Path) -> bool {
+        self.path_thumbs.contains_key(path)
+    }
+
+    /// Get (loading once) a downscaled thumbnail for a not-yet-imported file.
+    pub fn path_thumb(&mut self, ctx: &Context, path: &Path) -> Option<TextureHandle> {
+        if let Some(slot) = self.path_thumbs.get(path) {
+            return slot.clone();
+        }
+        let handle = load_preview(path)
+            .map(|p| downscale(&p, THUMB_MAX_WIDTH))
+            .map(|p| upload(ctx, &format!("ithumb-{}", path.display()), &p));
+        self.path_thumbs.insert(path.to_path_buf(), handle.clone());
+        handle
+    }
+
     /// Drop cached textures (e.g. after the catalog reloads).
     pub fn clear(&mut self) {
         self.thumbs.clear();
         self.previews.clear();
+        self.path_thumbs.clear();
     }
 }
 
