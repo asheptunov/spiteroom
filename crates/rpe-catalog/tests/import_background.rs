@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use rpe_catalog::{
-    import_files, insert_probed, probe_files, split_new_paths, Catalog, ImportReport, ProbedFile,
-    RollPolicy,
+    import_files, insert_probed, probe_files, split_new_paths, Catalog, ImportReport, ProbePlan,
+    ProbedFile, RollPolicy,
 };
 
 const ROLL_FIXTURE: &str = "canon_r6ii_roll.CR3";
@@ -31,9 +31,12 @@ fn split_pipeline_import(cat: &Catalog, paths: Vec<PathBuf>, rolls: RollPolicy) 
         ..ImportReport::default()
     };
     let probed: Mutex<Vec<ProbedFile>> = Mutex::new(Vec::new());
-    probe_files(&to_probe, rolls, &AtomicBool::new(false), &|f| {
-        probed.lock().unwrap().push(f)
-    });
+    probe_files(
+        &to_probe,
+        &ProbePlan::add(rolls),
+        &AtomicBool::new(false),
+        &|f| probed.lock().unwrap().push(f),
+    );
     let mut probed = probed.into_inner().unwrap();
     probed.sort_by(|a, b| a.path.cmp(&b.path)); // arrival order is nondeterministic
     for file in probed {
@@ -129,7 +132,8 @@ fn probe_files_streams_every_file_when_never_cancelled() {
         .collect();
 
     let streamed = Mutex::new(Vec::new());
-    probe_files(&paths, RollPolicy::Unpack, &AtomicBool::new(false), &|f| {
+    let plan = ProbePlan::add(RollPolicy::Unpack);
+    probe_files(&paths, &plan, &AtomicBool::new(false), &|f| {
         streamed.lock().unwrap().push(f.path.clone())
     });
     let mut streamed = streamed.into_inner().unwrap();
@@ -151,7 +155,8 @@ fn probe_files_cancel_stops_between_files() {
 
     // Cancelling before the run means nothing is even probed.
     let touched = AtomicBool::new(false);
-    probe_files(&paths, RollPolicy::Unpack, &AtomicBool::new(true), &|_| {
+    let plan = ProbePlan::add(RollPolicy::Unpack);
+    probe_files(&paths, &plan, &AtomicBool::new(true), &|_| {
         touched.store(true, Ordering::Relaxed)
     });
     assert!(
@@ -163,7 +168,7 @@ fn probe_files_cancel_stops_between_files() {
     // remaining files; only work already in flight still lands.
     let cancel = AtomicBool::new(false);
     let streamed = Mutex::new(0usize);
-    probe_files(&paths, RollPolicy::Unpack, &cancel, &|_| {
+    probe_files(&paths, &plan, &cancel, &|_| {
         cancel.store(true, Ordering::Relaxed);
         *streamed.lock().unwrap() += 1;
     });

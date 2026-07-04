@@ -16,7 +16,8 @@ pub mod store;
 pub use error::{CatalogError, Result};
 pub use import::{
     import_dir, import_dir_with, import_files, insert_probed, probe_files, scan_dir,
-    split_new_paths, ImportReport, ProbedFile, RollPolicy, ScanCandidate,
+    split_new_paths, FileHandling, ImportOptions, ImportReport, ProbePlan, ProbedFile, RollPolicy,
+    ScanCandidate,
 };
 pub use model::{Asset, AssetId, ColorLabel, CullState, Flag};
 pub use query::{filter, group, sort, Filter, Group, GroupBy, SortKey, SortOrder};

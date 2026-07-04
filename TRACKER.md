@@ -82,7 +82,12 @@ move. Full tone/color/geometry and render snapshot tests remain (M1).
   cancelable between files), inserts folded in on the UI thread
   (`insert_probed`, SQLite stays single-writer) so the library fills in live —
   with a shared top-bar task strip (n/total bar + Cancel; groundwork for #60).
-  Remaining: Copy file handling with dated destination folders (#69).
+  _Phase 3 (#69) landed:_ **Copy** file handling (Lightroom's Add vs Copy) —
+  the dialog and `rpe import --copy-to <dir> [--flat]` copy into dated
+  `YYYY/YYYY-MM-DD/` folders (capture date), verify each copy by re-hash,
+  never overwrite (suffix on clash), and point at — rather than re-copy —
+  bytes the library already holds. Move (copy + delete source) stays
+  deferred until Copy is field-trusted.
 
 ## Cross-cutting (tracked as issues)
 

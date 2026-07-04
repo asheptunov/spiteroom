@@ -1,9 +1,14 @@
 //! Importing files into a catalog. Importing means *recording pointers* to
-//! originals (plus cached metadata) — files are read, never written or moved.
+//! originals (plus cached metadata). In the default [`FileHandling::Add`]
+//! mode files are read, never written or moved; [`FileHandling::Copy`] first
+//! copies each file into a destination folder (verified, never overwriting)
+//! and catalogues the copy — sources are still never touched.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use rayon::prelude::*;
 use rpe_core::DevelopSettings;
@@ -30,6 +35,38 @@ pub enum RollPolicy {
     Skip,
 }
 
+/// How import lands files on disk (Lightroom's Add vs Copy).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FileHandling {
+    /// Catalogue files where they are; nothing on disk is written. The
+    /// default — right for photos already organized on disk.
+    #[default]
+    Add,
+    /// Copy each file under `dest` first and catalogue the copy — the source
+    /// is read, never modified or removed. With `dated`, copies land in
+    /// `YYYY/YYYY-MM-DD/` subfolders from the capture date (source file date,
+    /// then `undated/`, as fallbacks); otherwise directly in `dest`. Bytes
+    /// already in the library are never copied again.
+    Copy { dest: PathBuf, dated: bool },
+}
+
+/// Options for one import run: roll handling plus how files land on disk.
+/// `From<RollPolicy>` keeps plain Add-mode call sites terse.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ImportOptions {
+    pub rolls: RollPolicy,
+    pub handling: FileHandling,
+}
+
+impl From<RollPolicy> for ImportOptions {
+    fn from(rolls: RollPolicy) -> Self {
+        ImportOptions {
+            rolls,
+            ..ImportOptions::default()
+        }
+    }
+}
+
 /// Summary of an import run.
 #[derive(Debug, Default)]
 pub struct ImportReport {
@@ -43,6 +80,9 @@ pub struct ImportReport {
     /// Frames imported from those rolls (0 with [`RollPolicy::Skip`],
     /// one per roll with [`RollPolicy::First`]).
     pub roll_frames_imported: usize,
+    /// Files that landed in the Copy destination (0 in Add mode; duplicates
+    /// the library already holds are pointed at, not copied again).
+    pub copied: usize,
 }
 
 impl ImportReport {
@@ -118,14 +158,14 @@ pub fn import_dir(catalog: &Catalog, dir: &Path, recursive: bool) -> Result<Impo
     import_dir_with(catalog, dir, recursive, RollPolicy::default())
 }
 
-/// [`import_dir`] with explicit roll-file handling.
+/// [`import_dir`] with explicit options (roll and file handling).
 pub fn import_dir_with(
     catalog: &Catalog,
     dir: &Path,
     recursive: bool,
-    rolls: RollPolicy,
+    options: impl Into<ImportOptions>,
 ) -> Result<ImportReport> {
-    import_paths(catalog, discover(dir, recursive), rolls)
+    import_paths(catalog, discover(dir, recursive), options.into())
 }
 
 /// Import an explicit set of files — e.g. the checked subset of a [`scan_dir`]
@@ -135,19 +175,24 @@ pub fn import_dir_with(
 pub fn import_files(
     catalog: &Catalog,
     paths: &[PathBuf],
-    rolls: RollPolicy,
+    options: impl Into<ImportOptions>,
 ) -> Result<ImportReport> {
     let supported = paths
         .iter()
         .filter(|p| rpe_core::is_supported(p))
         .cloned()
         .collect();
-    import_paths(catalog, supported, rolls)
+    import_paths(catalog, supported, options.into())
 }
 
-/// The shared import pipeline: path-dedup, probe + hash in parallel, insert
-/// serially with (hash, frame) dedup.
-fn import_paths(catalog: &Catalog, paths: Vec<PathBuf>, rolls: RollPolicy) -> Result<ImportReport> {
+/// The shared import pipeline: path-dedup, probe + hash (+ copy, in Copy
+/// mode) in parallel, insert serially with (hash, frame) dedup.
+fn import_paths(
+    catalog: &Catalog,
+    paths: Vec<PathBuf>,
+    options: ImportOptions,
+) -> Result<ImportReport> {
+    let plan = ProbePlan::new(catalog, options)?;
     let (to_probe, already_catalogued) = split_new_paths(catalog, paths)?;
     let mut report = ImportReport {
         skipped_duplicates: already_catalogued,
@@ -156,7 +201,7 @@ fn import_paths(catalog: &Catalog, paths: Vec<PathBuf>, rolls: RollPolicy) -> Re
 
     // Probe + hash in parallel (CPU-bound, independent per file), keeping the
     // input order, then insert serially.
-    let probed: Vec<ProbedFile> = to_probe.par_iter().map(|p| probe_file(p, rolls)).collect();
+    let probed: Vec<ProbedFile> = to_probe.par_iter().map(|p| probe_file(p, &plan)).collect();
     for file in probed {
         insert_probed(catalog, file, &mut report)?;
     }
@@ -189,17 +234,54 @@ pub struct ProbedFile {
     candidates: Vec<Candidate>,
     failed: Vec<(PathBuf, String)>,
     is_roll: bool,
+    /// The file landed in the Copy destination (Copy mode, non-duplicate).
+    copied: bool,
+}
+
+/// A prepared probe stage for one import run: the options plus — for Copy
+/// mode — a hash → path snapshot of the library, so bytes it already holds
+/// are pointed at rather than copied again (the map also grows with this
+/// run's own copies, deduping identical files within one card dump). Built
+/// where the catalog lives; the plan itself needs no catalog, so it can move
+/// to a worker thread.
+pub struct ProbePlan {
+    options: ImportOptions,
+    known: Mutex<HashMap<String, PathBuf>>,
+}
+
+impl ProbePlan {
+    /// Plan a run with `options`, snapshotting the catalog's hash index when
+    /// Copy mode needs it.
+    pub fn new(catalog: &Catalog, options: ImportOptions) -> Result<ProbePlan> {
+        let known = match &options.handling {
+            FileHandling::Add => HashMap::new(),
+            FileHandling::Copy { .. } => catalog.hash_index()?,
+        };
+        Ok(ProbePlan {
+            options,
+            known: Mutex::new(known),
+        })
+    }
+
+    /// Plan an Add-mode run — needs nothing from the catalog.
+    pub fn add(rolls: RollPolicy) -> ProbePlan {
+        ProbePlan {
+            options: rolls.into(),
+            known: Mutex::new(HashMap::new()),
+        }
+    }
 }
 
 /// Probe `paths` in parallel, handing each file to `sink` the moment it
 /// finishes — the streaming face of the pipeline's probe stage. It touches no
-/// catalog, so it can run on a worker thread while the catalog stays with the
-/// UI; per-file problems ride inside the [`ProbedFile`] rather than failing
-/// the run. `cancel` is checked before each file (a cooperative stop between
-/// files) — files already handed to `sink` are unaffected.
+/// catalog (the [`ProbePlan`] carries what Copy mode needs), so it can run on
+/// a worker thread while the catalog stays with the UI; per-file problems
+/// ride inside the [`ProbedFile`] rather than failing the run. `cancel` is
+/// checked before each file (a cooperative stop between files) — files
+/// already handed to `sink` are unaffected.
 pub fn probe_files(
     paths: &[PathBuf],
-    rolls: RollPolicy,
+    plan: &ProbePlan,
     cancel: &AtomicBool,
     sink: &(dyn Fn(ProbedFile) + Sync),
 ) {
@@ -207,27 +289,173 @@ pub fn probe_files(
         if cancel.load(Ordering::Relaxed) {
             return;
         }
-        sink(probe_file(path, rolls));
+        sink(probe_file(path, plan));
     });
 }
 
-/// Probe one file into an insertable [`ProbedFile`]; a whole-file failure
-/// (unreadable, undecodable container) becomes its one failed entry.
-fn probe_file(path: &Path, rolls: RollPolicy) -> ProbedFile {
-    match probe_candidates(path, rolls) {
+/// Probe one file into an insertable [`ProbedFile`] — and, in Copy mode, land
+/// it at the destination; a whole-file failure (unreadable, undecodable
+/// container, failed copy) becomes its one failed entry.
+fn probe_file(path: &Path, plan: &ProbePlan) -> ProbedFile {
+    let mut file = match probe_candidates(path, plan.options.rolls) {
         Ok((candidates, failed, is_roll)) => ProbedFile {
             path: path.to_path_buf(),
             candidates,
             failed,
             is_roll,
+            copied: false,
         },
         Err(reason) => ProbedFile {
             path: path.to_path_buf(),
             candidates: Vec::new(),
             failed: vec![(path.to_path_buf(), reason)],
             is_roll: false,
+            copied: false,
         },
+    };
+    if let FileHandling::Copy { dest, dated } = &plan.options.handling {
+        stage_copy(&mut file, dest, *dated, &plan.known);
     }
+    file
+}
+
+/// Land a probed file at its Copy destination and re-point every candidate
+/// frame at the copy. Bytes the library already holds (or that landed earlier
+/// this run) are pointed at their existing home instead of copied again. A
+/// fresh copy is verified by re-hashing it against the source's hash; any
+/// copy/verify failure turns the whole file into a failed entry. The source
+/// is never modified either way.
+fn stage_copy(
+    file: &mut ProbedFile,
+    dest: &Path,
+    dated: bool,
+    known: &Mutex<HashMap<String, PathBuf>>,
+) {
+    // Nothing probed (whole-file failure) → nothing to copy.
+    let Some(first) = file.candidates.first() else {
+        return;
+    };
+    let hash = first.new.content_hash.clone();
+    let size = first.new.file_size;
+    // The lock is held across the copy on purpose: it makes identical files
+    // within one run land exactly one copy (lookup and insert are atomic),
+    // and serializing the writes costs nothing — copies to one disk don't
+    // parallelize, and the CPU-heavy hash/probe work stays parallel.
+    let mut known = known.lock().unwrap();
+    if let Some(existing) = known.get(&hash).cloned() {
+        drop(known);
+        repoint(file, &existing);
+        return;
+    }
+
+    let dir = if dated {
+        dest.join(dated_subdir(first.new.captured_at.as_deref(), &file.path))
+    } else {
+        dest.to_path_buf()
+    };
+    let filename = file
+        .path
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let landed = (|| -> std::result::Result<PathBuf, String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+        match unique_dest(&dir, &filename, size, &hash)? {
+            // Identical bytes already at the destination (say, an earlier
+            // interrupted run): reuse them, done.
+            UniqueDest::Existing(p) => Ok(p),
+            UniqueDest::Fresh(p) => {
+                std::fs::copy(&file.path, &p)
+                    .map_err(|e| format!("copying to {}: {e}", p.display()))?;
+                if hash_file(&p).map_err(|e| e.to_string())? != hash {
+                    let _ = std::fs::remove_file(&p);
+                    return Err(format!(
+                        "verification failed: {} does not match the source",
+                        p.display()
+                    ));
+                }
+                Ok(p)
+            }
+        }
+    })();
+    match landed {
+        Ok(p) => {
+            known.insert(hash, p.clone());
+            drop(known);
+            repoint(file, &p);
+            file.copied = true;
+        }
+        Err(reason) => {
+            file.candidates.clear();
+            file.failed
+                .push((file.path.clone(), format!("copy: {reason}")));
+        }
+    }
+}
+
+/// Re-point every candidate frame of `file` at `path` (the copy, or the
+/// library's existing home for these bytes).
+fn repoint(file: &mut ProbedFile, path: &Path) {
+    let filename = path
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_default();
+    for cand in &mut file.candidates {
+        cand.new.path = path.to_path_buf();
+        cand.new.filename = filename.clone();
+    }
+}
+
+/// `YYYY/YYYY-MM-DD` for a copy's dated subfolder, from the frame's capture
+/// time ("YYYY-MM-DDTHH:MM:SS", normalized by the probe layer), falling back
+/// to the source file's modification date, then to `undated`.
+fn dated_subdir(captured_at: Option<&str>, src: &Path) -> PathBuf {
+    if let Some((year, day)) = captured_at.and_then(|ts| ts.get(..4).zip(ts.get(..10))) {
+        return PathBuf::from(year).join(day);
+    }
+    if let Ok(mtime) = std::fs::metadata(src).and_then(|m| m.modified()) {
+        let d = chrono::DateTime::<chrono::Local>::from(mtime);
+        return PathBuf::from(d.format("%Y").to_string()).join(d.format("%Y-%m-%d").to_string());
+    }
+    PathBuf::from("undated")
+}
+
+/// Where a copy may land in `dir` without overwriting anything: `filename`
+/// itself, else `stem-1.ext`, `-2`, … A collision that already holds the very
+/// same bytes (size, then hash) is reused rather than duplicated.
+enum UniqueDest {
+    Fresh(PathBuf),
+    Existing(PathBuf),
+}
+
+fn unique_dest(
+    dir: &Path,
+    filename: &str,
+    size: u64,
+    hash: &str,
+) -> std::result::Result<UniqueDest, String> {
+    let (stem, ext) = match filename.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, Some(e)),
+        _ => (filename, None),
+    };
+    for n in 0..1000 {
+        let name = match (n, ext) {
+            (0, _) => filename.to_string(),
+            (n, Some(e)) => format!("{stem}-{n}.{e}"),
+            (n, None) => format!("{stem}-{n}"),
+        };
+        let path = dir.join(&name);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            return Ok(UniqueDest::Fresh(path));
+        };
+        if meta.is_file()
+            && meta.len() == size
+            && hash_file(&path).map_err(|e| e.to_string())? == hash
+        {
+            return Ok(UniqueDest::Existing(path));
+        }
+    }
+    Err(format!("no free name for {filename} in {}", dir.display()))
 }
 
 /// Fold one probed file into the catalog — the serial insert stage (SQLite is
@@ -236,6 +464,7 @@ fn probe_file(path: &Path, rolls: RollPolicy) -> ProbedFile {
 /// duplicate. Updates `report` exactly as the blocking import functions do.
 pub fn insert_probed(catalog: &Catalog, file: ProbedFile, report: &mut ImportReport) -> Result<()> {
     report.rolls_detected += usize::from(file.is_roll);
+    report.copied += usize::from(file.copied);
     report.failed.extend(file.failed);
     for cand in file.candidates {
         if catalog
@@ -336,5 +565,63 @@ mod tests {
         assert_eq!(frames_to_import(5, RollPolicy::Unpack), 0..5);
         assert_eq!(frames_to_import(5, RollPolicy::First), 0..1);
         assert_eq!(frames_to_import(5, RollPolicy::Skip), 0..0);
+    }
+
+    #[test]
+    fn dated_subdir_prefers_capture_date_then_file_date_then_undated() {
+        let capture = dated_subdir(Some("2024-06-15T10:31:02"), Path::new("/nowhere"));
+        assert_eq!(capture, Path::new("2024").join("2024-06-15"));
+
+        // No capture date: a real file falls back to its modification date.
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("x.arw");
+        std::fs::write(&f, b"x").unwrap();
+        let today = chrono::Local::now();
+        assert_eq!(
+            dated_subdir(None, &f),
+            PathBuf::from(today.format("%Y").to_string())
+                .join(today.format("%Y-%m-%d").to_string())
+        );
+
+        // Neither available (missing file, malformed timestamp).
+        assert_eq!(
+            dated_subdir(None, Path::new("/nowhere")),
+            Path::new("undated")
+        );
+        assert_eq!(
+            dated_subdir(Some("bad"), Path::new("/nowhere")),
+            Path::new("undated")
+        );
+    }
+
+    #[test]
+    fn unique_dest_suffixes_clashes_and_reuses_identical_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let body = b"the bytes";
+        let hash = {
+            let f = tmp.path().join("hashme");
+            std::fs::write(&f, body).unwrap();
+            hash_file(&f).unwrap()
+        };
+
+        // Free name: taken as-is.
+        match unique_dest(tmp.path(), "a.arw", body.len() as u64, &hash).unwrap() {
+            UniqueDest::Fresh(p) => assert_eq!(p, tmp.path().join("a.arw")),
+            UniqueDest::Existing(_) => panic!("nothing exists yet"),
+        }
+
+        // Different bytes at the name: suffix, never overwrite.
+        std::fs::write(tmp.path().join("a.arw"), b"different").unwrap();
+        match unique_dest(tmp.path(), "a.arw", body.len() as u64, &hash).unwrap() {
+            UniqueDest::Fresh(p) => assert_eq!(p, tmp.path().join("a-1.arw")),
+            UniqueDest::Existing(_) => panic!("different bytes must not be reused"),
+        }
+
+        // The same bytes at the name: reused.
+        std::fs::write(tmp.path().join("b.arw"), body).unwrap();
+        match unique_dest(tmp.path(), "b.arw", body.len() as u64, &hash).unwrap() {
+            UniqueDest::Existing(p) => assert_eq!(p, tmp.path().join("b.arw")),
+            UniqueDest::Fresh(_) => panic!("identical bytes should be reused"),
+        }
     }
 }

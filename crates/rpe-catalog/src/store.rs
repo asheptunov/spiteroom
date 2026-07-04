@@ -252,6 +252,28 @@ impl Catalog {
         self.attach_tags(asset)
     }
 
+    /// Snapshot of every catalogued content hash and the path it lives at
+    /// (one representative row per hash — frames of a roll share both). A
+    /// Copy-mode import consults this to avoid duplicating bytes that are
+    /// already in the library.
+    pub fn hash_index(&self) -> Result<std::collections::HashMap<String, PathBuf>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT content_hash, path FROM assets GROUP BY content_hash")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                PathBuf::from(r.get::<_, String>(1)?),
+            ))
+        })?;
+        let mut out = std::collections::HashMap::new();
+        for row in rows {
+            let (hash, path) = row?;
+            out.insert(hash, path);
+        }
+        Ok(out)
+    }
+
     pub fn get(&self, id: AssetId) -> Result<Option<Asset>> {
         let asset = self
             .conn

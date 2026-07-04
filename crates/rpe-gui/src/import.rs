@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::thread;
 
 use egui::Context;
-use rpe_catalog::{Catalog, ImportReport, ProbedFile, RollPolicy};
+use rpe_catalog::{Catalog, ImportReport, ProbePlan, ProbedFile};
 
 /// The result of a finished import, surfaced once via [`Importer::pump`].
 pub enum ImportOutcome {
@@ -79,15 +79,17 @@ impl Importer {
 
     /// Spawn a background import of `paths` (a scan's checked subset, already
     /// path-deduped by [`rpe_catalog::split_new_paths`] — `already_catalogued`
-    /// is that pre-flight's skip count, carried into the final report). A
-    /// no-op if one is already running — callers gate on [`is_busy`].
+    /// is that pre-flight's skip count, carried into the final report). The
+    /// [`ProbePlan`] carries the run's options (and, for Copy mode, the hash
+    /// snapshot), so the worker needs no catalog. A no-op if one is already
+    /// running — callers gate on [`is_busy`].
     ///
     /// [`is_busy`]: Importer::is_busy
     pub fn start(
         &mut self,
         ctx: &Context,
         paths: Vec<PathBuf>,
-        rolls: RollPolicy,
+        plan: ProbePlan,
         already_catalogued: usize,
     ) {
         if self.in_flight.is_some() {
@@ -107,7 +109,7 @@ impl Importer {
         });
         let ctx = ctx.clone();
         thread::spawn(move || {
-            rpe_catalog::probe_files(&paths, rolls, &cancel, &|file| {
+            rpe_catalog::probe_files(&paths, &plan, &cancel, &|file| {
                 let _ = tx.send(file);
                 ctx.request_repaint(); // wake the UI to fold this file in
             });
@@ -180,7 +182,8 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, b"garbage").unwrap();
         let out = std::sync::Mutex::new(Vec::new());
-        rpe_catalog::probe_files(&[path], RollPolicy::Unpack, &AtomicBool::new(false), &|f| {
+        let plan = ProbePlan::add(rpe_catalog::RollPolicy::Unpack);
+        rpe_catalog::probe_files(&[path], &plan, &AtomicBool::new(false), &|f| {
             out.lock().unwrap().push(f)
         });
         out.into_inner().unwrap().remove(0)
