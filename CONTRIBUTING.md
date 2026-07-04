@@ -32,6 +32,11 @@ The **PR gate** check fails your PR unless:
 - Source changed under `crates/*/src` **and** tests changed too — _or_ you add a
   justification line in the PR body: `no-e2e: <reason>`.
 
+The **same** gate runs locally so you catch failures before CI. A `pre-push` hook
+(`scripts/hooks/pre-push`, installed via `git config core.hooksPath scripts/hooks`)
+hard-blocks a push whose live PR body fails the gate. To check a draft body before
+opening the PR: `python3 scripts/pr_gate.py --body-file <file>`.
+
 The **CI** check additionally requires: `cargo fmt --check`, `cargo clippy`
 (warnings = errors), all tests passing, and **≥80% diff coverage** on changed
 **engine** lines — `rpe-core`/`rpe-catalog` (`cargo-llvm-cov` + `diff-cover`).

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Deterministic local mirror of the CI "PR gate" check.
+#
+# On every push, if the current branch already has an open PR, run the exact
+# same gate logic CI runs (scripts/pr_gate.py) against the *live* PR body and
+# diff. A failing gate hard-blocks the push, so a bad PR description is caught
+# here instead of after a CI round-trip. Bypass (discouraged): git push --no-verify.
+#
+# When no PR exists yet (first push), there is no body to gate — the script
+# prints a reminder and exits 0 so the initial push is never blocked.
+#
+# Installed via `git config core.hooksPath scripts/hooks` (see CONTRIBUTING.md).
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+
+# Skip when pushing main itself (no PR to gate) or when tooling is unavailable.
+branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo)"
+if [ "$branch" = "main" ] || [ "$branch" = "HEAD" ]; then
+  exit 0
+fi
+# Pick a Python that actually runs (avoids the Windows Store `python3` stub).
+py=""
+for cand in python3 python py; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" --version >/dev/null 2>&1; then
+    py="$cand"
+    break
+  fi
+done
+if [ -z "$py" ]; then
+  echo "pre-push: no working Python found — skipping PR gate (CI will still enforce)." >&2
+  exit 0
+fi
+if ! command -v gh >/dev/null 2>&1; then
+  echo "pre-push: gh not found — skipping PR gate (CI will still enforce)." >&2
+  exit 0
+fi
+
+if ! "$py" "$repo_root/scripts/pr_gate.py" --local; then
+  echo >&2
+  echo "pre-push: PR gate failed — fix the PR body/tests above, then push again." >&2
+  echo "          (to bypass in an emergency: git push --no-verify)" >&2
+  exit 1
+fi

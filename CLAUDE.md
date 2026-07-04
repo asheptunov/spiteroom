@@ -1,5 +1,25 @@
 # Project guidance
 
+## PR gate (read before opening or revising a PR)
+
+Every PR is checked by `scripts/pr_gate.py` (CI job "PR description + tests-or-justify").
+It **rejects the PR** unless the body has a non-empty `## How to verify / reproduce`
+section with concrete steps, and — if `crates/*/src` changed — tests changed too or the
+body carries a `no-e2e: <reason>` line. Full rules: `CONTRIBUTING.md`.
+
+Because `gh pr create --body …` bypasses `.github/PULL_REQUEST_TEMPLATE.md`, **any body
+you write by hand must include the `## How to verify / reproduce` header** — the words
+"How it works" or "Tested with …" do NOT satisfy the gate.
+
+The same check runs locally so you never eat a CI round-trip:
+
+- A **`pre-push` hook** (`scripts/hooks/pre-push`, installed via `core.hooksPath`) hard-blocks
+  a push when the branch's live PR body fails the gate.
+- Before `gh pr create`, validate a draft body: `python3 scripts/pr_gate.py --body-file <file>`.
+
+If you cloned/created a checkout without the hook, install it once:
+`git config core.hooksPath scripts/hooks`.
+
 ## Parallel work lanes (git worktrees)
 
 Multiple Claude sessions can work different issues concurrently without contending,
@@ -33,6 +53,7 @@ cat > "$WT/.cargo/config.toml" <<EOF
 [build]
 target-dir = "/home/andriy/.cache/rpe-target-$LANE"
 EOF
+git -C "$WT" config core.hooksPath scripts/hooks   # install the local PR gate hook
 # Then launch a new Claude session with cwd = $WT
 ```
 
