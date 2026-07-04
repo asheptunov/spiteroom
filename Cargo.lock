@@ -3527,6 +3527,7 @@ dependencies = [
  "rfd",
  "rpe-catalog",
  "rpe-core",
+ "tempfile",
 ]
 
 [[package]]
