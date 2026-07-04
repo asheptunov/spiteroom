@@ -7,7 +7,7 @@ board, grouped by milestone). See [`CONTRIBUTING.md`](CONTRIBUTING.md) and
 [`docs/TESTING.md`](docs/TESTING.md) for process and testing; for a 10K-ft view
 of the codebase see [`documentation/`](documentation/).
 
-_Last updated: 2026-07-03_
+_Last updated: 2026-07-04_
 
 ## Stack & key decisions
 
@@ -77,9 +77,12 @@ move. Full tone/color/geometry and render snapshot tests remain (M1).
   folder (engine `scan_dir`, discovery without hashing), pick photos in a
   checkable thumbnail grid (already-catalogued files gray out), and import
   the checked subset (`import_files`) with per-import options (roll-burst
-  unpack/first/skip, include subfolders). Remaining: background import with
-  progress/cancel (#68, with the unified progress work in #60), Copy file
-  handling with dated destination folders (#69).
+  unpack/first/skip, include subfolders). _Phase 2 (#68) landed:_ import runs
+  in the **background** — probing/hashing on a worker thread (`probe_files`,
+  cancelable between files), inserts folded in on the UI thread
+  (`insert_probed`, SQLite stays single-writer) so the library fills in live —
+  with a shared top-bar task strip (n/total bar + Cancel; groundwork for #60).
+  Remaining: Copy file handling with dated destination folders (#69).
 
 ## Cross-cutting (tracked as issues)
 

@@ -3,6 +3,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rayon::prelude::*;
 use rpe_core::DevelopSettings;
@@ -147,63 +148,108 @@ pub fn import_files(
 /// The shared import pipeline: path-dedup, probe + hash in parallel, insert
 /// serially with (hash, frame) dedup.
 fn import_paths(catalog: &Catalog, paths: Vec<PathBuf>, rolls: RollPolicy) -> Result<ImportReport> {
-    let mut report = ImportReport::default();
+    let (to_probe, already_catalogued) = split_new_paths(catalog, paths)?;
+    let mut report = ImportReport {
+        skipped_duplicates: already_catalogued,
+        ..ImportReport::default()
+    };
 
-    // Filter out files already catalogued by exact path (any frame of it).
-    let mut to_probe = Vec::new();
-    for p in paths {
-        if catalog.find_by_path(&p)?.is_some() {
-            report.skipped_duplicates += 1;
-        } else {
-            to_probe.push(p);
-        }
-    }
-
-    // 2. Probe + hash in parallel (CPU-bound, independent per file). A roll
-    //    file expands into one candidate per selected frame; a frame that
-    //    fails to probe is reported without sinking the file's other frames.
-    struct FileProbe {
-        candidates: Vec<Candidate>,
-        failed: Vec<(PathBuf, String)>,
-        is_roll: bool,
-    }
-    let probed: Vec<FileProbe> = to_probe
-        .par_iter()
-        .map(|path| match probe_candidates(path, rolls) {
-            Ok((candidates, failed, is_roll)) => FileProbe {
-                candidates,
-                failed,
-                is_roll,
-            },
-            Err(reason) => FileProbe {
-                candidates: Vec::new(),
-                failed: vec![(path.clone(), reason)],
-                is_roll: false,
-            },
-        })
-        .collect();
-
-    // 3. Insert serially (SQLite single-writer), deduping by (hash, frame) —
-    //    frames of one roll share the file's hash, so hash alone would treat
-    //    every frame after the first as a duplicate.
+    // Probe + hash in parallel (CPU-bound, independent per file), keeping the
+    // input order, then insert serially.
+    let probed: Vec<ProbedFile> = to_probe.par_iter().map(|p| probe_file(p, rolls)).collect();
     for file in probed {
-        report.rolls_detected += usize::from(file.is_roll);
-        report.failed.extend(file.failed);
-        for cand in file.candidates {
-            if catalog
-                .find_by_hash_and_frame(&cand.new.content_hash, cand.new.frame_index)?
-                .is_some()
-            {
-                report.skipped_duplicates += 1;
-                continue;
-            }
-            let id = catalog.insert_asset(&cand.new)?;
-            report.imported.push(id);
-            report.roll_frames_imported += usize::from(cand.from_roll);
-        }
+        insert_probed(catalog, file, &mut report)?;
     }
 
     Ok(report)
+}
+
+/// Split `paths` into those not yet catalogued (by exact path, any frame) and
+/// the count of those already there — the cheap pre-flight every import does
+/// before the expensive probe/hash stage.
+pub fn split_new_paths(catalog: &Catalog, paths: Vec<PathBuf>) -> Result<(Vec<PathBuf>, usize)> {
+    let mut new = Vec::new();
+    let mut already_catalogued = 0;
+    for p in paths {
+        if catalog.find_by_path(&p)?.is_some() {
+            already_catalogued += 1;
+        } else {
+            new.push(p);
+        }
+    }
+    Ok((new, already_catalogued))
+}
+
+/// One file's probe outcome — the unit of work the parallel stage of the
+/// pipeline hands to the serial insert stage ([`insert_probed`]). Opaque
+/// beyond the source path: callers shuttle it, they don't interpret it.
+pub struct ProbedFile {
+    /// The file this probe came from.
+    pub path: PathBuf,
+    candidates: Vec<Candidate>,
+    failed: Vec<(PathBuf, String)>,
+    is_roll: bool,
+}
+
+/// Probe `paths` in parallel, handing each file to `sink` the moment it
+/// finishes — the streaming face of the pipeline's probe stage. It touches no
+/// catalog, so it can run on a worker thread while the catalog stays with the
+/// UI; per-file problems ride inside the [`ProbedFile`] rather than failing
+/// the run. `cancel` is checked before each file (a cooperative stop between
+/// files) — files already handed to `sink` are unaffected.
+pub fn probe_files(
+    paths: &[PathBuf],
+    rolls: RollPolicy,
+    cancel: &AtomicBool,
+    sink: &(dyn Fn(ProbedFile) + Sync),
+) {
+    paths.par_iter().for_each(|path| {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        sink(probe_file(path, rolls));
+    });
+}
+
+/// Probe one file into an insertable [`ProbedFile`]; a whole-file failure
+/// (unreadable, undecodable container) becomes its one failed entry.
+fn probe_file(path: &Path, rolls: RollPolicy) -> ProbedFile {
+    match probe_candidates(path, rolls) {
+        Ok((candidates, failed, is_roll)) => ProbedFile {
+            path: path.to_path_buf(),
+            candidates,
+            failed,
+            is_roll,
+        },
+        Err(reason) => ProbedFile {
+            path: path.to_path_buf(),
+            candidates: Vec::new(),
+            failed: vec![(path.to_path_buf(), reason)],
+            is_roll: false,
+        },
+    }
+}
+
+/// Fold one probed file into the catalog — the serial insert stage (SQLite is
+/// single-writer), deduping by (hash, frame): frames of one roll share the
+/// file's hash, so hash alone would treat every frame after the first as a
+/// duplicate. Updates `report` exactly as the blocking import functions do.
+pub fn insert_probed(catalog: &Catalog, file: ProbedFile, report: &mut ImportReport) -> Result<()> {
+    report.rolls_detected += usize::from(file.is_roll);
+    report.failed.extend(file.failed);
+    for cand in file.candidates {
+        if catalog
+            .find_by_hash_and_frame(&cand.new.content_hash, cand.new.frame_index)?
+            .is_some()
+        {
+            report.skipped_duplicates += 1;
+            continue;
+        }
+        let id = catalog.insert_asset(&cand.new)?;
+        report.imported.push(id);
+        report.roll_frames_imported += usize::from(cand.from_roll);
+    }
+    Ok(())
 }
 
 /// Probe a file into candidates — one per frame selected by `policy` — plus
