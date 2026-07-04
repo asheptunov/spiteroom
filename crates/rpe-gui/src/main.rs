@@ -87,6 +87,9 @@ struct RpeApp {
     status: String,
     /// Which channels the develop histogram draws.
     hist_view: HistogramView,
+    /// The asset the filmstrip last auto-scrolled into view, so a change of
+    /// active photo scrolls once instead of pinning the strip every frame.
+    filmstrip_scrolled: Option<AssetId>,
 }
 
 /// Configuration for a pending export, shown as a modal overlay (File →
@@ -226,6 +229,7 @@ impl RpeApp {
             roll_policy: rpe_catalog::RollPolicy::default(),
             status: String::new(),
             hist_view: HistogramView::default(),
+            filmstrip_scrolled: None,
         };
         app.reload_assets();
         app.status = format!("{} asset(s)", app.assets.len());
@@ -593,6 +597,15 @@ impl RpeApp {
             return;
         };
 
+        // Laid out first so the strip spans the window's full width, running
+        // under both the preview and the sidebar (Lightroom's filmstrip).
+        egui::Panel::bottom("filmstrip")
+            .resizable(false)
+            .exact_size(FILMSTRIP_HEIGHT)
+            .show_inside(ui, |ui| {
+                self.filmstrip(ui, ctx);
+            });
+
         egui::Panel::right("develop_panel")
             .resizable(true)
             .default_size(360.0)
@@ -679,6 +692,61 @@ impl RpeApp {
         self.write_through_crop();
         // …and, like a slider edit, snapshot for undo once the drag settles.
         self.record_history(ctx);
+    }
+
+    /// Bottom strip of thumbnails in library order (Lightroom's filmstrip):
+    /// click a cell to switch photos, ←/→ step through them (see
+    /// [`Self::handle_keys`]). Reuses the Library grid's lazily-cached thumbs.
+    /// When the active photo changes — keys, a cell click, or the grid — the
+    /// strip scrolls it into view once.
+    fn filmstrip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let active = self.session.active_id();
+        // Snapshot to avoid borrowing self in the loop (same as the grid).
+        let items: Vec<(AssetId, PathBuf, String)> = self
+            .assets
+            .iter()
+            .map(|a| (a.id, a.path.clone(), a.display_name()))
+            .collect();
+        egui::ScrollArea::horizontal().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (id, path, name) in items {
+                    let is_active = active == Some(id);
+                    let cell = egui::vec2(FILMSTRIP_HEIGHT * 1.4, FILMSTRIP_HEIGHT - 22.0);
+                    let resp = if let Some(tex) = self.images.thumb(ctx, id, &path) {
+                        let size = fit_size(tex.size_vec2(), cell);
+                        let img = egui::Image::new(SizedTexture::new(tex.id(), size))
+                            .maintain_aspect_ratio(true);
+                        ui.add(egui::Button::image(img).selected(is_active))
+                    } else {
+                        // No embedded preview — a labelled cell keeps the
+                        // strip navigable all the same.
+                        ui.add_sized(
+                            cell,
+                            egui::Button::new(truncate(&name, 12)).selected(is_active),
+                        )
+                    }
+                    .on_hover_text(&name);
+                    if is_active && self.filmstrip_scrolled != Some(id) {
+                        resp.scroll_to_me(Some(egui::Align::Center));
+                        self.filmstrip_scrolled = Some(id);
+                    }
+                    if resp.clicked() {
+                        self.session.set_active(id);
+                    }
+                }
+            });
+        });
+    }
+
+    /// Step the active photo by `delta` in library order (filmstrip arrows).
+    /// The next frame's [`Self::sync_working`] swaps the edit buffer, undo
+    /// history, and crop mode over to the new photo.
+    fn navigate(&mut self, delta: isize) {
+        if let Some(active) = self.session.active_id() {
+            if let Some(next) = neighbor(&self.assets, active, delta) {
+                self.session.set_active(next);
+            }
+        }
     }
 
     /// Drive and draw the crop overlay over the full-frame preview at
@@ -1393,6 +1461,15 @@ impl RpeApp {
             return;
         };
 
+        // A focused text box (the import path) owns the keyboard: shortcuts
+        // (undo/redo, ratings, flags, crop, ←/→ navigation) must not fire
+        // while the user is typing — Cmd/Ctrl+Z there edits the text, not the
+        // develop history. Buttons keep focus after a click, so this checks
+        // for a *text edit* specifically, not any focused widget.
+        if ctx.text_edit_focused() {
+            return;
+        }
+
         // Undo/redo: Cmd/Ctrl+Z, and Cmd/Ctrl+Shift+Z (or Cmd/Ctrl+Y) to redo.
         // Works in crop mode too — every settled crop/straighten gesture is
         // its own history step (Lightroom-style), and the overlay follows.
@@ -1456,6 +1533,13 @@ impl RpeApp {
             if i.key_pressed(Key::R) {
                 self.enter_crop_mode();
             }
+            // Filmstrip navigation: step to the previous/next photo.
+            if i.key_pressed(Key::ArrowLeft) {
+                self.navigate(-1);
+            }
+            if i.key_pressed(Key::ArrowRight) {
+                self.navigate(1);
+            }
         });
     }
 }
@@ -1479,6 +1563,19 @@ const FINE_ADJUST_SCALE: f32 = 0.2;
 /// Horizontal space (px) reserved to the right of a slider rail for its value
 /// box and text label, so the rail itself can fill the rest of the pane.
 const SLIDER_LABEL_RESERVE: f32 = 140.0;
+
+/// Height (px) of the Develop filmstrip panel; cells are sized from it.
+const FILMSTRIP_HEIGHT: f32 = 88.0;
+
+/// The asset `delta` steps away from `active` in `assets` order (the order the
+/// Library grid shows). `None` when `active` isn't in the list or the step
+/// walks off an end — navigation stops there rather than wrapping.
+fn neighbor(assets: &[Asset], active: AssetId, delta: isize) -> Option<AssetId> {
+    let idx = assets.iter().position(|a| a.id == active)?;
+    idx.checked_add_signed(delta)
+        .and_then(|i| assets.get(i))
+        .map(|a| a.id)
+}
 
 /// A develop adjustment slider with three ergonomic extras over a bare
 /// [`egui::Slider`]: **double-click resets** to `default`, holding Shift (`fine`)
@@ -2056,5 +2153,131 @@ mod smoke {
         assert_eq!(app.history.undo.len(), 1, "one drag = one undo step");
         app.undo();
         assert_eq!(app.working.exposure, 0.0);
+    }
+
+    /// A [`fake_asset`] variant at a distinct path/hash so several can coexist
+    /// in one catalog (import dedups on both).
+    fn fake_asset_n(n: usize) -> NewAsset {
+        let mut a = fake_asset();
+        a.path = format!("/photos/{n}.arw").into();
+        a.filename = format!("{n}.arw");
+        a.content_hash = format!("hash-{n}");
+        a
+    }
+
+    /// An app in Develop with `n` photos, active on the first.
+    fn app_with_photos(n: usize) -> (RpeApp, Vec<rpe_catalog::AssetId>) {
+        let cat = Catalog::open_in_memory().unwrap();
+        let ids: Vec<_> = (0..n)
+            .map(|i| cat.insert_asset(&fake_asset_n(i)).unwrap())
+            .collect();
+        let mut app = RpeApp::new(cat);
+        app.session.set_active(ids[0]);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        (app, ids)
+    }
+
+    #[test]
+    fn navigation_walks_library_order_and_stops_at_the_ends() {
+        let (mut app, ids) = app_with_photos(3);
+
+        app.navigate(1);
+        assert_eq!(app.session.active_id(), Some(ids[1]));
+        app.navigate(1);
+        assert_eq!(app.session.active_id(), Some(ids[2]));
+        app.navigate(1); // last photo: stay put, don't wrap
+        assert_eq!(app.session.active_id(), Some(ids[2]));
+
+        app.navigate(-1);
+        app.navigate(-1);
+        assert_eq!(app.session.active_id(), Some(ids[0]));
+        app.navigate(-1); // first photo: stay put
+        assert_eq!(app.session.active_id(), Some(ids[0]));
+    }
+
+    #[test]
+    fn navigation_swaps_the_edit_buffer_and_resets_history() {
+        let (mut app, ids) = app_with_photos(2);
+
+        // Edit photo 0 (a settled slider drag) and enter crop mode.
+        app.working.exposure = 1.25;
+        app.save_working();
+        app.commit_edit();
+        app.enter_crop_mode();
+
+        // Step to photo 1: fresh buffer, fresh history, crop mode dropped.
+        app.navigate(1);
+        app.sync_working();
+        assert_eq!(app.working_id, Some(ids[1]));
+        assert_eq!(app.working.exposure, 0.0);
+        assert!(app.history.undo.is_empty());
+        assert!(app.crop_edit.is_none());
+
+        // ...and back: photo 0's persisted edit comes back with it.
+        app.navigate(-1);
+        app.sync_working();
+        assert_eq!(app.working.exposure, 1.25);
+    }
+
+    /// Headless harness rendering the pieces photo navigation flows through —
+    /// the Develop key handler, an import-path text box (for the typing
+    /// guard), and the filmstrip — with real pointer/keyboard input.
+    fn filmstrip_harness(app: RpeApp) -> egui_kittest::Harness<'static, RpeApp> {
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.sync_working();
+                app.handle_keys(&ctx);
+                ui.add(egui::TextEdit::singleline(&mut app.import_path).hint_text("import path"));
+                app.filmstrip(ui, &ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(640.0, 220.0));
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn filmstrip_click_and_arrows_switch_photos_but_not_while_typing() {
+        use egui_kittest::kittest::Queryable;
+        let (app, ids) = app_with_photos(3);
+        let mut harness = filmstrip_harness(app);
+
+        // Click the third photo's cell. (Fake paths have no embedded preview,
+        // so cells render as buttons labelled with the filename.)
+        harness.get_by_label("2.arw").click();
+        harness.run();
+        assert_eq!(harness.state().session.active_id(), Some(ids[2]));
+
+        // Arrow keys step through the strip.
+        harness.key_press(egui::Key::ArrowLeft);
+        harness.run();
+        assert_eq!(harness.state().session.active_id(), Some(ids[1]));
+        harness.key_press(egui::Key::ArrowRight);
+        harness.run();
+        assert_eq!(harness.state().session.active_id(), Some(ids[2]));
+
+        // While a text box has focus, plain-key shortcuts must not fire:
+        // arrows stay in the text box and digits don't rate the photo.
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness.key_press(egui::Key::ArrowLeft);
+        harness.run();
+        harness.key_press(egui::Key::Num3);
+        harness.run();
+        assert_eq!(
+            harness.state().session.active_id(),
+            Some(ids[2]),
+            "typing must not navigate"
+        );
+        assert_eq!(
+            harness.state().asset(ids[2]).unwrap().cull.rating,
+            0,
+            "typing must not rate"
+        );
     }
 }
