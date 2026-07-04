@@ -38,6 +38,14 @@ enum Command {
         /// unpack every frame as its own asset, keep only the first, or skip.
         #[arg(long, value_enum, default_value_t = RollArg::Unpack)]
         rolls: RollArg,
+        /// Copy files into this folder first and catalogue the copies
+        /// (Lightroom's Copy; default is Add — reference files in place).
+        #[arg(long, value_name = "DIR")]
+        copy_to: Option<PathBuf>,
+        /// With --copy-to: put copies directly in the folder instead of the
+        /// default dated YYYY/YYYY-MM-DD/ layout.
+        #[arg(long, requires = "copy_to")]
+        flat: bool,
     },
     /// Re-check originals on disk and flag any that are now missing (or have
     /// reappeared). Never reads pixels or modifies originals.
@@ -213,7 +221,19 @@ fn main() -> Result<()> {
             dir,
             no_recursive,
             rolls,
-        } => cmd_import(&catalog, &dir, !no_recursive, rolls.into()),
+            copy_to,
+            flat,
+        } => {
+            let handling = match copy_to {
+                Some(dest) => rpe_catalog::FileHandling::Copy { dest, dated: !flat },
+                None => rpe_catalog::FileHandling::Add,
+            };
+            let options = rpe_catalog::ImportOptions {
+                rolls: rolls.into(),
+                handling,
+            };
+            cmd_import(&catalog, &dir, !no_recursive, options)
+        }
         Command::Rescan => cmd_rescan(&catalog),
         Command::Relink { dir } => cmd_relink(&catalog, &dir),
         Command::List(args) => cmd_list(&catalog, &args),
@@ -283,18 +303,27 @@ impl From<RollArg> for RollPolicy {
     }
 }
 
-fn cmd_import(catalog: &Catalog, dir: &Path, recursive: bool, rolls: RollPolicy) -> Result<()> {
+fn cmd_import(
+    catalog: &Catalog,
+    dir: &Path,
+    recursive: bool,
+    options: rpe_catalog::ImportOptions,
+) -> Result<()> {
     println!(
         "importing from {} (recursive={recursive})...",
         dir.display()
     );
-    let report = rpe_catalog::import_dir_with(catalog, dir, recursive, rolls)?;
+    let rolls = options.rolls;
+    let report = rpe_catalog::import_dir_with(catalog, dir, recursive, options)?;
     println!(
         "imported {}, skipped {} duplicate(s), {} failed",
         report.imported_count(),
         report.skipped_duplicates,
         report.failed.len()
     );
+    if report.copied > 0 {
+        println!("  {} file(s) copied to the destination", report.copied);
+    }
     if report.rolls_detected > 0 {
         println!(
             "  {} roll file(s) detected ({:?}): {} frame(s) imported",

@@ -93,6 +93,8 @@ struct RpeApp {
     /// Roll-file (burst CR3) handling, remembered across imports and seeded
     /// into each new import dialog.
     roll_policy: rpe_catalog::RollPolicy,
+    /// File handling (Add vs Copy + destination), remembered the same way.
+    file_handling: rpe_catalog::FileHandling,
     status: String,
     /// Which channels the develop histogram draws.
     hist_view: HistogramView,
@@ -131,6 +133,12 @@ struct ImportOverlay {
     recursive: bool,
     /// Roll-burst handling for this import.
     rolls: rpe_catalog::RollPolicy,
+    /// Copy files into a destination instead of referencing them in place.
+    copy: bool,
+    /// Copy destination folder as picked/typed.
+    copy_dest: String,
+    /// Lay copies out in dated subfolders (`YYYY/YYYY-MM-DD/`).
+    dated: bool,
     /// The scan: each supported file with its checked state. Files already in
     /// the catalog scan in unchecked and can't be checked.
     rows: Vec<(rpe_catalog::ScanCandidate, bool)>,
@@ -256,6 +264,7 @@ impl RpeApp {
             import_overlay: None,
             importer: Importer::default(),
             roll_policy: rpe_catalog::RollPolicy::default(),
+            file_handling: rpe_catalog::FileHandling::default(),
             status: String::new(),
             hist_view: HistogramView::default(),
             filmstrip_scrolled: None,
@@ -405,10 +414,19 @@ impl RpeApp {
     /// picker when one is available (manual path entry inside the dialog is
     /// the universal fallback).
     fn open_import_overlay(&mut self) {
+        let (copy, copy_dest, dated) = match &self.file_handling {
+            rpe_catalog::FileHandling::Add => (false, String::new(), true),
+            rpe_catalog::FileHandling::Copy { dest, dated } => {
+                (true, dest.display().to_string(), *dated)
+            }
+        };
         let mut ov = ImportOverlay {
             dir: String::new(),
             recursive: true,
             rolls: self.roll_policy,
+            copy,
+            copy_dest,
+            dated,
             rows: Vec::new(),
             scanned: false,
             error: None,
@@ -460,11 +478,28 @@ impl RpeApp {
             .map(|(c, _)| c.path.clone())
             .collect();
         self.roll_policy = ov.rolls;
-        match rpe_catalog::split_new_paths(&self.session.catalog, picked) {
-            Ok((to_probe, already_catalogued)) => {
+        self.file_handling = if ov.copy {
+            rpe_catalog::FileHandling::Copy {
+                dest: PathBuf::from(ov.copy_dest.trim()),
+                dated: ov.dated,
+            }
+        } else {
+            rpe_catalog::FileHandling::Add
+        };
+        let options = rpe_catalog::ImportOptions {
+            rolls: ov.rolls,
+            handling: self.file_handling.clone(),
+        };
+        let kickoff = rpe_catalog::split_new_paths(&self.session.catalog, picked).and_then(
+            |(to_probe, already_catalogued)| {
+                let plan = rpe_catalog::ProbePlan::new(&self.session.catalog, options)?;
+                Ok((to_probe, already_catalogued, plan))
+            },
+        );
+        match kickoff {
+            Ok((to_probe, already_catalogued, plan)) => {
                 self.status = format!("importing {} file(s)…", to_probe.len());
-                self.importer
-                    .start(ctx, to_probe, ov.rolls, already_catalogued);
+                self.importer.start(ctx, to_probe, plan, already_catalogued);
             }
             Err(e) => self.status = format!("import failed: {e}"),
         }
@@ -499,8 +534,13 @@ fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool) -> String 
     } else {
         String::new()
     };
+    let copied = if report.copied > 0 {
+        format!(", copied {} file(s)", report.copied)
+    } else {
+        String::new()
+    };
     format!(
-        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}",
+        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}",
         report.imported_count(),
         report.skipped_duplicates,
         report.failed.len()
@@ -1202,6 +1242,43 @@ impl RpeApp {
                         }
                         ui.separator();
 
+                        // --- file handling (Add vs Copy) ---
+                        ui.label("File handling");
+                        egui::ComboBox::from_id_salt("import_handling")
+                            .selected_text(if ov.copy {
+                                "copy to a folder"
+                            } else {
+                                "add in place"
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut ov.copy, false, "add in place");
+                                ui.selectable_value(&mut ov.copy, true, "copy to a folder");
+                            })
+                            .response
+                            .on_hover_text(
+                                "Add references photos where they are; Copy first copies \
+                                 them into a destination folder (e.g. off an SD card) and \
+                                 catalogues the copies. Sources are never modified.",
+                            );
+                        if ov.copy {
+                            ui.horizontal(|ui| {
+                                if ui.button("📁 Destination…").clicked() {
+                                    if let Some(dir) = platform::pick_folder() {
+                                        ov.copy_dest = dir.display().to_string();
+                                    }
+                                }
+                            });
+                            ui.add(
+                                egui::TextEdit::singleline(&mut ov.copy_dest)
+                                    .hint_text("copy destination folder"),
+                            );
+                            ui.checkbox(&mut ov.dated, "Dated subfolders")
+                                .on_hover_text(
+                                    "Lay copies out as YYYY/YYYY-MM-DD/ by capture date",
+                                );
+                        }
+                        ui.separator();
+
                         // --- selection summary + bulk toggles ---
                         let total = ov.rows.len();
                         let selected = ov.rows.iter().filter(|(_, c)| *c).count();
@@ -1234,13 +1311,16 @@ impl RpeApp {
                         ui.separator();
 
                         ui.horizontal(|ui| {
+                            let needs_dest = ov.copy && ov.copy_dest.trim().is_empty();
                             if ui
                                 .add_enabled(
-                                    selected > 0 && !import_busy,
+                                    selected > 0 && !import_busy && !needs_dest,
                                     egui::Button::new("Import"),
                                 )
                                 .on_hover_text(if import_busy {
                                     "An import is already running"
+                                } else if needs_dest {
+                                    "Pick a copy destination first"
                                 } else {
                                     "Import the checked photos in the background"
                                 })
@@ -2660,6 +2740,9 @@ mod smoke {
             dir: dir.display().to_string(),
             recursive: true,
             rolls: rpe_catalog::RollPolicy::Unpack,
+            copy: false,
+            copy_dest: String::new(),
+            dated: true,
             rows: Vec::new(),
             scanned: false,
             error: None,
@@ -2809,6 +2892,114 @@ mod smoke {
         assert!(
             harness.state().import_overlay.is_some(),
             "dialog stays open; the click was ignored"
+        );
+    }
+
+    /// Copy mode end-to-end through the real background pipeline: the copy
+    /// lands under the destination, the catalog points at it (not the
+    /// source), and the choice is remembered for the next dialog.
+    #[test]
+    fn copy_mode_imports_copies_through_the_background_pipeline() {
+        let Some(roll) = rpe_core::test_support::fixtures_or_skip(&["canon_r6ii_roll.CR3"])
+            .map(|mut v| v.remove(0))
+        else {
+            return;
+        };
+        let src = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        std::fs::copy(&roll, src.path().join("IMG_0001.CR3")).unwrap();
+
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut app = RpeApp::new(cat);
+        let mut ov = scanned_overlay(&mut app, src.path());
+        ov.rolls = rpe_catalog::RollPolicy::First;
+        ov.copy = true;
+        ov.copy_dest = dest.path().display().to_string();
+
+        app.import_checked(&egui::Context::default(), &ov);
+        pump_import_until_done(&mut app);
+
+        assert!(
+            app.status.contains("copied 1 file(s)"),
+            "status reports the copy: {}",
+            app.status
+        );
+        assert_eq!(app.assets.len(), 1);
+        let path = &app.assets[0].path;
+        assert!(
+            path.starts_with(dest.path()) && path.is_file(),
+            "catalog points at the landed copy: {}",
+            path.display()
+        );
+        assert!(
+            matches!(app.file_handling, rpe_catalog::FileHandling::Copy { .. }),
+            "the choice is remembered for the next dialog"
+        );
+    }
+
+    /// Choosing Copy without a destination disables Import; filling the
+    /// destination re-enables it.
+    #[test]
+    fn copy_mode_ui_requires_a_destination() {
+        use egui_kittest::kittest::Queryable;
+        let src = import_source();
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut app = RpeApp::new(cat);
+        let mut ov = scanned_overlay(&mut app, src.path());
+        ov.copy = true;
+        ov.copy_dest = String::new();
+        app.import_overlay = Some(ov);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.import_overlay_ui(&ctx);
+                app.pump_import();
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(900.0, 600.0));
+        harness.run();
+
+        // No destination: the Import click is ignored (button disabled).
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Import")
+            .click();
+        harness.run();
+        assert!(
+            harness.state().import_overlay.is_some(),
+            "dialog stays open without a copy destination"
+        );
+
+        // With a destination the same click goes through.
+        let dest = tempfile::tempdir().unwrap();
+        harness
+            .state_mut()
+            .import_overlay
+            .as_mut()
+            .unwrap()
+            .copy_dest = dest.path().display().to_string();
+        harness.run();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Import")
+            .click();
+        // Garbage files fail probing, but the import still runs and closes
+        // the dialog — step until the worker finishes.
+        for _ in 0..1000 {
+            harness.step();
+            if !harness.state().importer.is_busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(
+            harness.state().import_overlay.is_none(),
+            "dialog closes once a destination is set"
+        );
+        assert!(
+            harness.state().status.contains("2 failed"),
+            "garbage sources fail probing before any copy: {}",
+            harness.state().status
         );
     }
 

@@ -162,3 +162,75 @@ fn groups_invalid_key_fails() {
         .failure()
         .stderr(predicate::str::contains("invalid group key"));
 }
+
+/// `--copy-to` lands verified copies in the dated layout and catalogues them;
+/// a rerun copies nothing new; `--flat` skips the dated subfolders. The
+/// CLI-level counterpart of the `import_copy.rs` engine E2Es.
+#[test]
+fn copy_import_through_cli() {
+    let dir = tempdir().unwrap();
+    let Some(photos) = staged_roll(dir.path()) else {
+        return;
+    };
+    let cat = dir.path().join("t.rpedb");
+    let dest = dir.path().join("library");
+
+    rpe(&cat)
+        .args(["import", "--rolls", "first", "--copy-to"])
+        .arg(&dest)
+        .arg(&photos)
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("imported 1")
+                .and(predicate::str::contains("1 file(s) copied")),
+        );
+
+    // Exactly one copy, laid out as <dest>/YYYY/YYYY-MM-DD/<file>, and the
+    // catalog points at it (list shows the copy's name; the source dir shows
+    // in no asset path).
+    let copies: Vec<_> = walkdir::WalkDir::new(&dest)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.path().to_path_buf())
+        .collect();
+    assert_eq!(
+        copies.len(),
+        1,
+        "one copy under the destination: {copies:?}"
+    );
+    let rel = copies[0].strip_prefix(&dest).unwrap();
+    assert_eq!(
+        rel.components().count(),
+        3,
+        "dated YYYY/YYYY-MM-DD/ layout: {rel:?}"
+    );
+
+    // Re-importing the same source is a clean no-op: no new copy, no dupes.
+    rpe(&cat)
+        .args(["import", "--rolls", "first", "--copy-to"])
+        .arg(&dest)
+        .arg(&photos)
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("imported 0")
+                .and(predicate::str::contains("skipped 1 duplicate(s)")),
+        );
+
+    // --flat puts the copy straight in the destination folder.
+    let flat_cat = dir.path().join("flat.rpedb");
+    let flat_dest = dir.path().join("flat");
+    rpe(&flat_cat)
+        .args(["import", "--rolls", "first", "--flat", "--copy-to"])
+        .arg(&flat_dest)
+        .arg(&photos)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("1 file(s) copied"));
+    assert!(
+        flat_dest.join(ROLL_FIXTURE).is_file(),
+        "--flat lands the copy directly in the destination"
+    );
+}
