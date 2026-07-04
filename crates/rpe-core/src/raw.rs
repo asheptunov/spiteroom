@@ -189,6 +189,9 @@ fn map_metadata(md: &rawler::decoders::RawMetadata, raw: &RawImage) -> ImageMeta
     let active_area = raw
         .active_area
         .map(|r| [r.p.x as u32, r.p.y as u32, r.d.w as u32, r.d.h as u32]);
+    let crop_area = raw
+        .crop_area
+        .map(|r| [r.p.x as u32, r.p.y as u32, r.d.w as u32, r.d.h as u32]);
 
     let gps = exif.gps.as_ref().and_then(|g| {
         let lat = dms_to_decimal(g.gps_latitude?, g.gps_latitude_ref.as_deref());
@@ -219,6 +222,7 @@ fn map_metadata(md: &rawler::decoders::RawMetadata, raw: &RawImage) -> ImageMeta
         wb_coeffs,
         color_matrix,
         active_area,
+        crop_area,
         gps,
         copyright: exif.copyright.clone(),
         artist: exif.artist.clone(),

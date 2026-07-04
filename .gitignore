@@ -36,3 +36,6 @@ Cargo.lock.bak
 *.rpedb-shm
 *.rpedb-wal
 /test-output/
+
+# Claude Code session-local settings
+.claude/settings.local.json

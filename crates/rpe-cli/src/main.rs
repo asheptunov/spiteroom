@@ -639,6 +639,7 @@ fn cmd_render(
     }
     let renderer = CpuRenderer {
         histogram_bins: bins,
+        ..Default::default()
     };
     let params = match max_dim {
         Some(d) => RenderParams::for_max_dim(&decoded, d),

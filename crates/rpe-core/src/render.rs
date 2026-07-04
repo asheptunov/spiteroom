@@ -30,6 +30,7 @@
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::calibration::{Calibration, MonotoneSpline, BASE_CURVE_XS};
 use crate::color;
 use crate::develop::{DevelopSettings, Profile, WhiteBalance};
 use crate::error::Result;
@@ -250,12 +251,17 @@ pub trait Renderer {
 /// Reference CPU renderer: a straightforward, parallelized scanline pipeline.
 pub struct CpuRenderer {
     pub histogram_bins: usize,
+    /// The look/slider-response constants the pipeline renders with. The
+    /// default is the committed Lightroom-parity fit; only the calibration
+    /// fitter (`examples/calibrate.rs`) supplies anything else.
+    pub calibration: Calibration,
 }
 
 impl Default for CpuRenderer {
     fn default() -> Self {
         CpuRenderer {
             histogram_bins: 256,
+            calibration: Calibration::default(),
         }
     }
 }
@@ -267,24 +273,30 @@ impl Renderer for CpuRenderer {
         settings: &DevelopSettings,
         params: &RenderParams,
     ) -> Result<RenderOutput> {
-        let image = render_image(raw, settings, params);
+        let image = render_image(raw, settings, &self.calibration, params);
         let histogram =
             Histogram::from_samples(&raw.samples, raw.metadata.white_level, self.histogram_bins);
         Ok(RenderOutput {
             image,
-            plan: build_plan(settings),
+            plan: build_plan(settings, &self.calibration),
             histogram,
         })
     }
 }
 
-/// The valid sensor rectangle `(x, y, w, h)` to render: the active area if the
-/// decoder reported one, else the full mosaic.
+/// The sensor rectangle `(x, y, w, h)` to render: the camera's recommended
+/// crop when the decoder reported one (what in-camera JPEGs and Lightroom
+/// show — e.g. 8640×5760 on a sensor whose active area is 8672×5784), else
+/// the valid active area, else the full mosaic.
 fn roi(raw: &DecodedRaw) -> (usize, usize, usize, usize) {
-    match raw.metadata.active_area {
-        Some([x, y, w, h]) if w > 0 && h > 0 => (x as usize, y as usize, w as usize, h as usize),
-        _ => (0, 0, raw.width, raw.height),
-    }
+    [raw.metadata.crop_area, raw.metadata.active_area]
+        .into_iter()
+        .flatten()
+        .find(|&[x, y, w, h]| {
+            w > 0 && h > 0 && (x + w) as usize <= raw.width && (y + h) as usize <= raw.height
+        })
+        .map(|[x, y, w, h]| (x as usize, y as usize, w as usize, h as usize))
+        .unwrap_or((0, 0, raw.width, raw.height))
 }
 
 /// White-balance multipliers [r, g, b] to apply in linear camera space.
@@ -468,37 +480,6 @@ impl<'a> Frame<'a> {
 /// is 4× finer than 8-bit output, so the lookup adds no visible banding.
 const TONE_LUT_SIZE: usize = 1024;
 
-/// How far a full blacks/whites slider shifts the black/white point (levels).
-const LEVELS_RANGE: f32 = 0.25;
-/// Peak lift a full highlights/shadows slider applies within its region.
-const REGION_STRENGTH: f32 = 0.3;
-
-/// Base camera-profile **baseline exposure** (EV), applied in linear light on
-/// every render so the default look isn't a flat scene-linear→sRGB image (which
-/// reads far duller/darker than a camera-matched render). Analogous to a DNG
-/// profile's `BaselineExposure`. With [`BASE_CONTRAST`] this is the "look" the
-/// user sliders sit on top of; both were fit to minimize the perceptual
-/// difference against Lightroom's default render of the `samples/DSC00121`
-/// reference (see the `parity` module and `rpe parity`). Refine as more
-/// reference pairs are added; a real per-camera profile is the deeper fix (#18).
-const BASE_EXPOSURE_EV: f32 = 0.9;
-/// Base camera-profile **contrast**: strength of the medium-contrast S-curve
-/// baked into the tone LUT under the user's tonal sliders (0 = none, 1 = full
-/// smoothstep). Per-channel, so it also adds the gentle saturation a camera look
-/// carries. Fit alongside [`BASE_EXPOSURE_EV`].
-const BASE_CONTRAST: f32 = 0.6;
-
-/// The base-profile tone curve: a medium-contrast S-curve at [`BASE_CONTRAST`],
-/// expressed as a [`ToneCurve`] so the curve shape stays defined in one place.
-/// Endpoints fixed (0→0, 1→1), mid-gray a near-fixed point. Applied before the
-/// user's `ToneCurve`, which composes on top as deltas.
-fn base_tone_curve() -> ToneCurve {
-    ToneCurve {
-        contrast: BASE_CONTRAST,
-        ..ToneCurve::default()
-    }
-}
-
 /// Smooth 0→1 ramp between `a` and `b` (the classic `3t²−2t³` Hermite step).
 #[inline]
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -507,19 +488,21 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 }
 
 /// Parametric tone curve assembled from the basic sliders, all normalized to
-/// [-1,1]. Applied to each (gamma-encoded) channel; identity when every slider
-/// is zero (its `Default`), so it composes cleanly atop the base profile curve.
-#[derive(Default)]
+/// [-1,1], with the response scales taken from the [`Calibration`]. Applied to
+/// each (gamma-encoded) channel; inactive when every slider is zero, so it
+/// composes cleanly atop the base profile curve.
 struct ToneCurve {
     contrast: f32,
     highlights: f32,
     shadows: f32,
     whites: f32,
     blacks: f32,
+    levels_range: f32,
+    region_strength: f32,
 }
 
 impl ToneCurve {
-    fn from_settings(s: &DevelopSettings) -> Option<ToneCurve> {
+    fn from_settings(s: &DevelopSettings, calib: &Calibration) -> Option<ToneCurve> {
         let any = [s.contrast, s.highlights, s.shadows, s.whites, s.blacks]
             .iter()
             .any(|&v| v != 0.0);
@@ -529,6 +512,8 @@ impl ToneCurve {
             shadows: s.shadows / 100.0,
             whites: s.whites / 100.0,
             blacks: s.blacks / 100.0,
+            levels_range: calib.levels_range,
+            region_strength: calib.region_strength,
         })
     }
 
@@ -536,13 +521,13 @@ impl ToneCurve {
     /// → region lift (highlights/shadows) → contrast S-curve.
     fn apply(&self, v: f32) -> f32 {
         // 1. Levels: blacks lift/crush the floor, whites pull the ceiling.
-        let bp = -self.blacks * LEVELS_RANGE;
-        let wp = 1.0 - self.whites * LEVELS_RANGE;
+        let bp = -self.blacks * self.levels_range;
+        let wp = 1.0 - self.whites * self.levels_range;
         let mut v = ((v - bp) / (wp - bp).max(1e-3)).clamp(0.0, 1.0);
         // 2. Region-weighted lift; +brightens, −recovers. Weights are localized
         // to each end so midtones stay put.
-        v += self.highlights * REGION_STRENGTH * smoothstep(0.5, 0.9, v);
-        v += self.shadows * REGION_STRENGTH * (1.0 - smoothstep(0.1, 0.5, v));
+        v += self.highlights * self.region_strength * smoothstep(0.5, 0.9, v);
+        v += self.shadows * self.region_strength * (1.0 - smoothstep(0.1, 0.5, v));
         let v = v.clamp(0.0, 1.0);
         // 3. Contrast: lerp toward a smoothstep S-curve around 0.5 (+contrast),
         // or toward its analytic inverse (−contrast).
@@ -556,28 +541,52 @@ impl ToneCurve {
     }
 }
 
-/// Saturation/vibrance, normalized to [-1,1]. Identity when both are zero.
+/// Chroma adjustments: the user's saturation/vibrance sliders (normalized to
+/// [-1,1]) composed with the base profile's chroma gain and chroma-by-luma
+/// curve. Inactive when the sliders are zero and the profile terms neutral.
 struct ColorAdjust {
     saturation: f32,
     vibrance: f32,
+    /// Base-profile chroma gain (from [`Calibration::base_chroma`]).
+    chroma_gain: f32,
+    /// Base-profile chroma-by-luma gains ([`Calibration::chroma_by_luma`]).
+    chroma_by_luma: [f32; 4],
 }
 
 impl ColorAdjust {
-    fn from_settings(s: &DevelopSettings) -> Option<ColorAdjust> {
-        (s.saturation != 0.0 || s.vibrance != 0.0).then_some(ColorAdjust {
-            saturation: s.saturation / 100.0,
-            vibrance: s.vibrance / 100.0,
-        })
+    fn from_settings(
+        s: &DevelopSettings,
+        chroma_gain: f32,
+        chroma_by_luma: [f32; 4],
+    ) -> Option<ColorAdjust> {
+        (s.saturation != 0.0
+            || s.vibrance != 0.0
+            || chroma_gain != 1.0
+            || chroma_by_luma != [1.0; 4])
+            .then_some(ColorAdjust {
+                saturation: s.saturation / 100.0,
+                vibrance: s.vibrance / 100.0,
+                chroma_gain,
+                chroma_by_luma,
+            })
     }
 
     /// Scale chroma around luma. Vibrance is weighted by `1 − current_sat` so it
-    /// spares already-saturated pixels; saturation is uniform.
+    /// spares already-saturated pixels; saturation is uniform; the profile's
+    /// chroma-by-luma curve is sampled piecewise-linearly at the pixel's luma.
     fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
         let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         let mx = rgb[0].max(rgb[1]).max(rgb[2]);
         let mn = rgb[0].min(rgb[1]).min(rgb[2]);
         let cur_sat = if mx > 1e-4 { (mx - mn) / mx } else { 0.0 };
-        let f = (1.0 + self.vibrance * (1.0 - cur_sat)) * (1.0 + self.saturation);
+        let t = (luma.clamp(0.0, 1.0) * 3.0).min(2.999);
+        let (i, f) = (t as usize, t - t.floor());
+        let by_luma =
+            self.chroma_by_luma[i] + (self.chroma_by_luma[i + 1] - self.chroma_by_luma[i]) * f;
+        let f = self.chroma_gain
+            * by_luma
+            * (1.0 + self.vibrance * (1.0 - cur_sat))
+            * (1.0 + self.saturation);
         std::array::from_fn(|i| (luma + (rgb[i] - luma) * f).clamp(0.0, 1.0))
     }
 }
@@ -586,6 +595,7 @@ impl ColorAdjust {
 fn render_image(
     raw: &DecodedRaw,
     settings: &DevelopSettings,
+    calib: &Calibration,
     params: &RenderParams,
 ) -> RenderedImage {
     let (x0, y0, rw, rh) = roi(raw);
@@ -594,29 +604,55 @@ fn render_image(
     let out_h = (rh / ds).max(1);
 
     let frame = Frame::new(raw);
-    let wb = effective_wb(raw, settings);
-    // The base look (baseline exposure + base tone curve) comes from the
-    // selected profile; Linear bypasses it entirely.
-    let (base_ev, base_tone) = match settings.profile {
-        Profile::Camera => (BASE_EXPOSURE_EV, Some(base_tone_curve())),
-        Profile::Linear => (0.0, None),
+    let mut wb = effective_wb(raw, settings);
+    if settings.profile == Profile::Camera {
+        // The profile's WB trim corrects the camera-pipeline cast (reported
+        // neutrals + matrix vs Lightroom's profile); part of the base look, so
+        // Linear renders the camera's own neutrals untouched.
+        wb[0] *= calib.wb_trim[0];
+        wb[2] *= calib.wb_trim[1];
+    }
+    // The base look (baseline exposure + base tone curve + chroma terms)
+    // comes from the selected profile; Linear bypasses it entirely.
+    let (base_ev, base_tone, base_chroma, chroma_by_luma) = match settings.profile {
+        Profile::Camera => (
+            calib.base_exposure_ev,
+            Some(MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve)),
+            calib.base_chroma,
+            calib.chroma_by_luma,
+        ),
+        Profile::Linear => (0.0, None, 1.0, [1.0; 4]),
     };
     // Baseline exposure plus the user's exposure slider, in linear light.
     let exposure_gain = 2.0f32.powf(base_ev + settings.exposure);
-    let cam2rgb = color::cam_to_srgb(&raw.metadata.color_matrix);
+    // Camera→sRGB with the profile's look matrix composed in (Linear bypasses
+    // the look matrix along with the rest of the base look).
+    let cam2rgb = match settings.profile {
+        Profile::Camera => color::mat3_mul(
+            &calib.look_matrix,
+            &color::cam_to_srgb(&raw.metadata.color_matrix),
+        ),
+        Profile::Linear => color::cam_to_srgb(&raw.metadata.color_matrix),
+    };
     // Tone LUT: the profile's base curve with the user's `ToneCurve` (when any
     // tonal slider is non-zero) composed on top as a delta; skipped entirely
     // when neither contributes. Color adjust is applied per pixel and
     // short-circuits at defaults.
-    let slider_tone = ToneCurve::from_settings(settings);
-    let curves: Vec<&ToneCurve> = base_tone.iter().chain(&slider_tone).collect();
-    let tone_lut: Option<[f32; TONE_LUT_SIZE]> = (!curves.is_empty()).then(|| {
-        std::array::from_fn(|i| {
-            let v = i as f32 / (TONE_LUT_SIZE - 1) as f32;
-            curves.iter().fold(v, |v, c| c.apply(v))
-        })
-    });
-    let color_adj = ColorAdjust::from_settings(settings);
+    let slider_tone = ToneCurve::from_settings(settings, calib);
+    let tone_lut: Option<[f32; TONE_LUT_SIZE]> = (base_tone.is_some() || slider_tone.is_some())
+        .then(|| {
+            std::array::from_fn(|i| {
+                let mut v = i as f32 / (TONE_LUT_SIZE - 1) as f32;
+                if let Some(spline) = &base_tone {
+                    v = spline.eval(v).clamp(0.0, 1.0);
+                }
+                if let Some(tone) = &slider_tone {
+                    v = tone.apply(v);
+                }
+                v
+            })
+        });
+    let color_adj = ColorAdjust::from_settings(settings, base_chroma, chroma_by_luma);
 
     let mut rgba = vec![0u8; out_w * out_h * 4];
     rgba.par_chunks_mut(out_w * 4)
@@ -720,7 +756,7 @@ fn apply_geometry(
 
 /// Describe the pipeline given current settings — which stages run, which are
 /// stubs, and what each would do with these adjustments.
-fn build_plan(settings: &DevelopSettings) -> RenderPlan {
+fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
     use RenderStage::*;
     use StageStatus::*;
 
@@ -762,7 +798,8 @@ fn build_plan(settings: &DevelopSettings) -> RenderPlan {
             status: Implemented,
             note: match settings.profile {
                 Profile::Camera => format!(
-                    "camera base look: {BASE_EXPOSURE_EV:+.2}EV baseline + medium-contrast curve"
+                    "camera base look: {:+.2}EV baseline + fitted base tone curve",
+                    calib.base_exposure_ev
                 ),
                 Profile::Linear => "linear: no base look".to_string(),
             },
@@ -863,7 +900,7 @@ mod tests {
 
     #[test]
     fn plan_marks_implemented_and_planned() {
-        let plan = build_plan(&DevelopSettings::default());
+        let plan = build_plan(&DevelopSettings::default(), &Calibration::default());
         let implemented = plan
             .steps
             .iter()
@@ -914,6 +951,7 @@ mod tests {
             wb_coeffs: wb,
             color_matrix: IDENTITY_CM,
             active_area,
+            crop_area: None,
             gps: None,
             copyright: None,
             artist: None,
@@ -980,12 +1018,22 @@ mod tests {
         assert_eq!((out.image.width, out.image.height), (4, 8));
     }
 
+    /// Settings that bypass the base look: the fitted Camera profile is
+    /// deliberately not hue-neutral (WB trim + look matrix), so pipeline
+    /// -neutrality tests (demosaic/CFA correctness) render Linear.
+    fn linear_settings() -> DevelopSettings {
+        DevelopSettings {
+            profile: Profile::Linear,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn uniform_mosaic_renders_neutral_gray() {
         // Identity color matrix + neutral WB: a flat mosaic must come out with
         // R == G == B at every pixel (the normalize/invert chain is hue-neutral).
         let raw = synth_raw(8, 8, 1000, [1.0; 4], None, |_, _| 300);
-        let out = render(&raw, &DevelopSettings::default(), &RenderParams::full());
+        let out = render(&raw, &linear_settings(), &RenderParams::full());
         for px in out.image.rgba.chunks_exact(4) {
             assert!(
                 px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1,
@@ -1006,7 +1054,7 @@ mod tests {
         // three colors (a regression here would leave a channel at 0 = colored).
         let mut raw = synth_raw(12, 12, 1000, [1.0; 4], None, |_, _| 300);
         raw.metadata.cfa_pattern = XTRANS.into();
-        let out = render(&raw, &DevelopSettings::default(), &RenderParams::full());
+        let out = render(&raw, &linear_settings(), &RenderParams::full());
         assert_eq!((out.image.width, out.image.height), (12, 12));
         for px in out.image.rgba.chunks_exact(4) {
             assert!(
@@ -1024,7 +1072,7 @@ mod tests {
         raw.metadata.cfa_pattern = XTRANS.into();
         let out = render(
             &raw,
-            &DevelopSettings::default(),
+            &linear_settings(),
             &RenderParams::for_max_dim(&raw, 8),
         );
         for px in out.image.rgba.chunks_exact(4) {
@@ -1152,18 +1200,22 @@ mod tests {
 
     // Raw fills that land clearly below / above the tone-curve pivot *after* the
     // base-profile baseline exposure, so the slider-direction tests below aren't
-    // masked by clipping. Re-check if `BASE_EXPOSURE_EV` changes materially.
+    // masked by clipping. Re-check if `Calibration::base_exposure_ev` changes
+    // materially.
     const DARK_FILL: u16 = 80;
     const BRIGHT_FILL: u16 = 350;
 
     #[test]
     fn base_profile_curve_keeps_endpoints_and_pivot() {
-        let base = base_tone_curve();
-        assert!(base.apply(0.0).abs() < 1e-6);
-        assert!((base.apply(1.0) - 1.0).abs() < 1e-6);
-        assert!((base.apply(0.5) - 0.5).abs() < 1e-3, "mid-gray ~fixed");
+        let calib = Calibration::default();
+        let base = MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve);
+        let apply = |v: f32| base.eval(v);
+        assert!(apply(0.0).abs() < 1e-6);
+        assert!((apply(1.0) - 1.0).abs() < 1e-6);
+        // The fitted curve isn't pinned at the pivot, but mid-gray stays close.
+        assert!((apply(0.5) - 0.5).abs() < 0.05, "mid-gray ~fixed");
         // Adds contrast: darkens below the pivot, brightens above.
-        assert!(base.apply(0.25) < 0.25 && base.apply(0.75) > 0.75);
+        assert!(apply(0.25) < 0.25 && apply(0.75) > 0.75);
     }
 
     #[test]
