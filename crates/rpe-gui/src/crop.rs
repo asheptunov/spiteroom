@@ -1,8 +1,10 @@
-//! Crop-mode overlay: the geometry of the draggable crop rectangle and how a
-//! pointer drag reshapes it. Coordinates are normalized [0,1] relative to the
-//! *oriented* preview image (the same space `rpe_core::Crop` lives in), so the
-//! rect maps straight onto the full-frame preview the develop view draws while
-//! crop mode is active.
+//! Crop-mode overlay: the geometry of the draggable crop rectangle, how a
+//! pointer drag reshapes it, and the straighten (rotation) math — angle
+//! fitting so the crop's rotated footprint stays inside the frame, corner
+//! rotate-zone hit-testing, and the ruler line's angle correction. Coordinates
+//! are normalized [0,1] relative to the *oriented* preview image (the same
+//! space `rpe_core::Crop` lives in), so the rect maps straight onto the
+//! full-frame preview the develop view draws while crop mode is active.
 //!
 //! These are stateless operations over a [`Crop`] and the on-screen image rect
 //! (handle hit-testing, drag application with bounds/min-size clamping,
@@ -24,6 +26,19 @@ pub const HANDLE_HIT_RADIUS: f32 = 16.0;
 
 /// Side length of a drawn handle marker, in screen pixels.
 pub const HANDLE_DRAW_SIZE: f32 = 9.0;
+
+/// Straighten range, degrees either side of level (Lightroom's crop-mode
+/// limit; anything past 45° is better expressed as a 90° orientation turn).
+pub const MAX_STRAIGHTEN: f32 = 45.0;
+
+/// Outer reach of a corner rotate zone, in screen pixels: a press outside the
+/// crop rect but within this distance of a corner starts a rotation drag.
+/// Resize handles win the inner band (callers try [`pick_handle`] first).
+pub const ROTATE_HIT_RADIUS: f32 = 40.0;
+
+/// Minimum on-screen ruler-line length, in pixels, for a straighten line to
+/// carry a readable direction; shorter lines are discarded as pointer noise.
+pub const MIN_RULER_LEN: f32 = 8.0;
 
 /// A crop aspect-ratio constraint the resize handles honor when the crop is
 /// locked, expressed as a width:height *pixel* ratio. The normalized rect that
@@ -384,6 +399,211 @@ pub fn flip_crossed(
     (pixel_ratio > 1.0 && th > tw * FLIP_GRACE) || (pixel_ratio < 1.0 && tw > th * FLIP_GRACE)
 }
 
+// ---- straighten (rotation) geometry -------------------------------------
+//
+// The engine samples the crop rect *rotated by `angle` about its own center*
+// (see `rpe_core::geometry::apply_crop_straighten`), so that rotated footprint
+// — not the stored axis-aligned rect — is what must stay inside the image for
+// the crop to have no black corners. Rotation is physical (pixel space), so
+// the image's pixel aspect enters every footprint computation.
+
+/// Normalized half-extents `(ex, ey)` of the axis-aligned bounding box of the
+/// crop footprint: the `width`×`height` rect rotated by `angle` degrees about
+/// its center in pixel space, mapped back to normalized coordinates.
+fn rotated_half_extents(width: f32, height: f32, angle: f32, img_aspect: f32) -> (f32, f32) {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let (sin, cos) = (sin.abs(), cos.abs());
+    let hw = width * img_aspect / 2.0;
+    let hh = height / 2.0;
+    ((hw * cos + hh * sin) / img_aspect, hw * sin + hh * cos)
+}
+
+/// Whether `crop`'s rotated footprint lies inside the image frame — the
+/// no-black-corners invariant every crop-mode mutation must preserve.
+pub fn fits_rotated(crop: &Crop, img_aspect: f32) -> bool {
+    let (ex, ey) = rotated_half_extents(crop.width, crop.height, crop.angle, img_aspect);
+    let cx = crop.x + crop.width / 2.0;
+    let cy = crop.y + crop.height / 2.0;
+    const EPS: f32 = 1e-4;
+    cx - ex >= -EPS && cx + ex <= 1.0 + EPS && cy - ey >= -EPS && cy + ey <= 1.0 + EPS
+}
+
+/// Largest same-shaped version of `base` whose footprint at `angle` fits the
+/// frame, with `angle` stored on the result. The rect shrinks about its own
+/// center as the angle grows; if that would push the smaller dimension below
+/// [`MIN_CROP`] (a rect wedged near an edge), it stops shrinking there and
+/// slides inward instead. It never grows beyond `base` — but because a rotate
+/// gesture re-fits from the same `base` every frame, sweeping the angle back
+/// toward level grows the rect back rather than ratcheting it smaller.
+pub fn fit_angle(base: Crop, angle: f32, img_aspect: f32) -> Crop {
+    let mut crop = base;
+    crop.angle = angle;
+    let (ex, ey) = rotated_half_extents(crop.width, crop.height, angle, img_aspect);
+    let cx = crop.x + crop.width / 2.0;
+    let cy = crop.y + crop.height / 2.0;
+    // Largest scale that fits about the fixed center…
+    let s_center = (cx / ex)
+        .min((1.0 - cx) / ex)
+        .min(cy / ey)
+        .min((1.0 - cy) / ey);
+    // …floored so the smaller dimension never drops below MIN_CROP…
+    let s_floor = MIN_CROP / crop.width.min(crop.height);
+    // …but never more than could fit anywhere in the frame, or than base.
+    let s_max = (0.5 / ex).min(0.5 / ey);
+    let s = s_center.max(s_floor).min(s_max).clamp(0.0, 1.0);
+    crop.width *= s;
+    crop.height *= s;
+    let (ex, ey) = (ex * s, ey * s);
+    let cx = cx.clamp(ex, (1.0 - ex).max(ex));
+    let cy = cy.clamp(ey, (1.0 - ey).max(ey));
+    crop.x = cx - crop.width / 2.0;
+    crop.y = cy - crop.height / 2.0;
+    crop
+}
+
+/// Translate `crop` by a normalized delta, clamped so its rotated footprint
+/// stays inside the image. At zero angle this is exactly the axis-aligned
+/// clamp [`apply_drag`] performs for [`Handle::Move`]; with a straighten
+/// angle the footprint is wider than the rect, so the clamp engages sooner.
+pub fn move_clamped(mut crop: Crop, dx: f32, dy: f32, img_aspect: f32) -> Crop {
+    let (ex, ey) = rotated_half_extents(crop.width, crop.height, crop.angle, img_aspect);
+    let cx = (crop.x + crop.width / 2.0 + dx).clamp(ex, (1.0 - ex).max(ex));
+    let cy = (crop.y + crop.height / 2.0 + dy).clamp(ey, (1.0 - ey).max(ey));
+    crop.x = cx - crop.width / 2.0;
+    crop.y = cy - crop.height / 2.0;
+    crop
+}
+
+/// Apply a pointer drag to `crop` for `handle`, honoring every constraint at
+/// once: the optional normalized ratio lock `k`, the axis-aligned image
+/// bounds, and — when a straighten angle is set — the rotated-footprint
+/// invariant. [`Handle::Move`] translates with the footprint-aware clamp.
+/// Resize handles take the full delta if the result's footprint fits, else
+/// each axis alone, so a corner drag slides along the rotated bound rather
+/// than sticking (at zero angle the first candidate always fits, so this is
+/// exactly [`apply_drag`] / [`apply_drag_ratio`]).
+pub fn drag(crop: Crop, handle: Handle, dx: f32, dy: f32, k: Option<f32>, img_aspect: f32) -> Crop {
+    if handle == Handle::Move {
+        return move_clamped(crop, dx, dy, img_aspect);
+    }
+    let apply = |dx: f32, dy: f32| match k {
+        Some(k) => apply_drag_ratio(crop, handle, dx, dy, k),
+        None => apply_drag(crop, handle, dx, dy),
+    };
+    [(dx, dy), (dx, 0.0), (0.0, dy)]
+        .into_iter()
+        .map(|(dx, dy)| apply(dx, dy))
+        .find(|c| fits_rotated(c, img_aspect))
+        .unwrap_or(crop)
+}
+
+/// True if a press at `pointer` lands in a corner rotate zone: outside the
+/// crop rect but within [`ROTATE_HIT_RADIUS`] of one of its corners. Callers
+/// try [`pick_handle`] first, so the resize handles own the inner band.
+pub fn pick_rotate(img: egui::Rect, crop: &Crop, pointer: egui::Pos2) -> bool {
+    let r = crop_screen_rect(img, crop);
+    if r.contains(pointer) {
+        return false;
+    }
+    [
+        r.left_top(),
+        r.right_top(),
+        r.left_bottom(),
+        r.right_bottom(),
+    ]
+    .into_iter()
+    .any(|c| c.distance(pointer) <= ROTATE_HIT_RADIUS)
+}
+
+/// Screen angle of `p` about `center`, in degrees: 0° points right and
+/// positive sweeps clockwise (y-down screen coordinates) — the same
+/// clockwise-positive convention as `Crop.angle`.
+pub fn pointer_angle(center: egui::Pos2, p: egui::Pos2) -> f32 {
+    (p.y - center.y).atan2(p.x - center.x).to_degrees()
+}
+
+/// Shortest signed sweep from screen angle `from` to `to`, in (-180, 180].
+pub fn angle_delta(from: f32, to: f32) -> f32 {
+    let d = (to - from) % 360.0;
+    if d > 180.0 {
+        d - 360.0
+    } else if d <= -180.0 {
+        d + 360.0
+    } else {
+        d
+    }
+}
+
+/// The straighten correction for a ruler line drawn from `a` to `b` on
+/// screen: the amount to *add* to `Crop.angle` (degrees, clockwise-positive)
+/// so the drawn feature becomes axis-aligned — horizontal or vertical,
+/// whichever is nearer, so the deviation is always within ±45°. `None` when
+/// the line is too short to read a direction from. Because the preview is
+/// drawn rotated by the current angle, the correction is purely relative:
+/// it composes with whatever straightening is already applied.
+pub fn ruler_correction(a: egui::Pos2, b: egui::Pos2) -> Option<f32> {
+    let v = b - a;
+    if v.length() < MIN_RULER_LEN {
+        return None;
+    }
+    let alpha = v.y.atan2(v.x).to_degrees();
+    // Deviation from the nearest 90° multiple, in [-45, 45]. Rotating the
+    // image by an extra δ sweeps the feature's screen angle by +δ, so the
+    // correction that zeroes the deviation is its negation.
+    let beta = alpha - 90.0 * (alpha / 90.0).round();
+    Some(-beta)
+}
+
+/// Paint the rotate affordance at pointer `p`: a short arc curving about
+/// `center` (the crop center) with an arrowhead at each end — Lightroom's
+/// corner-rotate cursor. There is no OS rotate cursor, so the caller hides
+/// the pointer ([`egui::CursorIcon::None`]) and this glyph stands in for it;
+/// it's drawn white over a dark underlay so it reads against any image.
+pub fn paint_rotate_cursor(painter: &egui::Painter, center: egui::Pos2, p: egui::Pos2) {
+    let v = p - center;
+    let radius = v.length();
+    if radius < 1.0 {
+        return;
+    }
+    // Arc through `p` on the circle about `center`, ~36px of arc length,
+    // capped so a tight radius can't wrap it into a ring.
+    let half = (18.0 / radius).min(0.6);
+    let theta = v.y.atan2(v.x);
+    const SEGMENTS: usize = 12;
+    let arc: Vec<egui::Pos2> = (0..=SEGMENTS)
+        .map(|i| {
+            let a = theta - half + 2.0 * half * i as f32 / SEGMENTS as f32;
+            center + radius * egui::vec2(a.cos(), a.sin())
+        })
+        .collect();
+    // Arrowheads: wings sweep back from each tip along the arc's tangent.
+    let wings = |tip_angle: f32, outward: f32| {
+        let tip = center + radius * egui::vec2(tip_angle.cos(), tip_angle.sin());
+        // Tangent pointing away from the arc, i.e. the arrow's direction.
+        let t = outward * egui::vec2(-tip_angle.sin(), tip_angle.cos());
+        let wing = |deg: f32| {
+            let (sin, cos) = deg.to_radians().sin_cos();
+            tip - 7.0 * egui::vec2(t.x * cos - t.y * sin, t.x * sin + t.y * cos)
+        };
+        [[tip, wing(25.0)], [tip, wing(-25.0)]]
+    };
+    let ends = [wings(theta - half, -1.0), wings(theta + half, 1.0)];
+
+    // Dark underlay first, then the white glyph on top.
+    for (width, color) in [
+        (3.5, egui::Color32::from_black_alpha(180)),
+        (1.5, egui::Color32::WHITE),
+    ] {
+        let stroke = egui::Stroke::new(width, color);
+        painter.add(egui::Shape::line(arc.clone(), stroke));
+        for end in ends {
+            for seg in end {
+                painter.line_segment(seg, stroke);
+            }
+        }
+    }
+}
+
 /// The mouse cursor that signals what a handle does.
 pub fn cursor_for(handle: Handle) -> egui::CursorIcon {
     use egui::CursorIcon as C;
@@ -456,23 +676,35 @@ pub fn pick_handle(img: egui::Rect, crop: &Crop, pointer: egui::Pos2) -> Option<
     r.contains(pointer).then_some(Handle::Move)
 }
 
-/// Paint the crop overlay: dim the margin outside the crop, outline the crop,
-/// draw a rule-of-thirds grid inside it, and mark the eight resize handles.
-pub fn paint(painter: &egui::Painter, img: egui::Rect, crop: &Crop) {
+/// Paint the crop overlay: dim everything in `bounds` outside the crop,
+/// outline the crop, draw a grid inside it — rule-of-thirds normally, a fine
+/// alignment grid while `straightening` so features can be lined up against
+/// it — and mark the eight resize handles. `bounds` is the whole preview
+/// area rather than just the image rect: a straightened preview is drawn
+/// rotated on screen and pokes outside the image rect, so the dim must cover
+/// the full panel.
+pub fn paint(
+    painter: &egui::Painter,
+    img: egui::Rect,
+    crop: &Crop,
+    bounds: egui::Rect,
+    straightening: bool,
+) {
     let r = crop_screen_rect(img, crop);
     let dim = egui::Color32::from_black_alpha(120);
+    let outer = bounds.union(img);
 
-    // Four bands covering img \ crop.
+    // Four bands covering outer \ crop.
     for band in [
-        egui::Rect::from_min_max(img.left_top(), egui::pos2(img.right(), r.top())),
-        egui::Rect::from_min_max(egui::pos2(img.left(), r.bottom()), img.right_bottom()),
+        egui::Rect::from_min_max(outer.left_top(), egui::pos2(outer.right(), r.top())),
+        egui::Rect::from_min_max(egui::pos2(outer.left(), r.bottom()), outer.right_bottom()),
         egui::Rect::from_min_max(
-            egui::pos2(img.left(), r.top()),
+            egui::pos2(outer.left(), r.top()),
             egui::pos2(r.left(), r.bottom()),
         ),
         egui::Rect::from_min_max(
             egui::pos2(r.right(), r.top()),
-            egui::pos2(img.right(), r.bottom()),
+            egui::pos2(outer.right(), r.bottom()),
         ),
     ] {
         if band.is_positive() {
@@ -480,10 +712,11 @@ pub fn paint(painter: &egui::Painter, img: egui::Rect, crop: &Crop) {
         }
     }
 
-    // Thirds grid.
-    let grid = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(90));
-    for i in 1..=2 {
-        let f = i as f32 / 3.0;
+    // Grid: thirds normally; a dense grid during a straighten gesture.
+    let (n, alpha) = if straightening { (10, 60) } else { (3, 90) };
+    let grid = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(alpha));
+    for i in 1..n {
+        let f = i as f32 / n as f32;
         let x = r.left() + f * r.width();
         let y = r.top() + f * r.height();
         painter.line_segment([egui::pos2(x, r.top()), egui::pos2(x, r.bottom())], grid);
@@ -751,6 +984,144 @@ mod tests {
         let f3 = flip_fit(f2, 1.5);
         assert!((f3.width - f.width).abs() < 1e-6);
         assert!((f3.height - f.height).abs() < 1e-6);
+    }
+
+    // ---- straighten geometry ----
+
+    #[test]
+    fn fits_rotated_accounts_for_angle() {
+        let c = crop(0.0, 0.0, 1.0, 1.0);
+        assert!(fits_rotated(&c, 1.0));
+        let mut tilted = c;
+        tilted.angle = 10.0;
+        assert!(
+            !fits_rotated(&tilted, 1.0),
+            "a full-frame crop can't rotate without spilling outside"
+        );
+    }
+
+    #[test]
+    fn fit_angle_shrinks_about_center_and_fits() {
+        let base = crop(0.0, 0.0, 1.0, 1.0);
+        let f = fit_angle(base, 45.0, 1.0);
+        assert_eq!(f.angle, 45.0);
+        assert!(fits_rotated(&f, 1.0));
+        // Center held; a square at 45° shrinks by exactly 1/√2.
+        assert!((f.x + f.width / 2.0 - 0.5).abs() < 1e-4);
+        assert!((f.y + f.height / 2.0 - 0.5).abs() < 1e-4);
+        assert!((f.width - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3);
+        assert!((f.height - f.width).abs() < 1e-6, "shape preserved");
+    }
+
+    #[test]
+    fn fit_angle_from_base_grows_back_at_level() {
+        let base = crop(0.1, 0.2, 0.8, 0.6);
+        let tilted = fit_angle(base, 30.0, 1.5);
+        assert!(fits_rotated(&tilted, 1.5));
+        assert!(tilted.width < base.width, "tilting shrinks");
+        // Re-fitting the same base at 0° restores it exactly: within one
+        // rotate gesture, sweeping back toward level un-shrinks the rect.
+        let back = fit_angle(base, 0.0, 1.5);
+        assert!((back.x - base.x).abs() < 1e-6);
+        assert!((back.y - base.y).abs() < 1e-6);
+        assert!((back.width - base.width).abs() < 1e-6);
+        assert!((back.height - base.height).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fit_angle_slides_a_cornered_rect_instead_of_collapsing() {
+        // A min-size rect wedged in the image corner: center-held shrinking
+        // would collapse it below MIN_CROP, so it holds size and slides inward.
+        let base = crop(0.0, 0.0, MIN_CROP, MIN_CROP);
+        let f = fit_angle(base, 45.0, 1.0);
+        assert!(fits_rotated(&f, 1.0));
+        assert!((f.width - MIN_CROP).abs() < 1e-6, "size held at the floor");
+        assert!(f.x > 0.0 && f.y > 0.0, "slid inward off the corner");
+    }
+
+    #[test]
+    fn move_clamped_stops_at_the_rotated_footprint() {
+        // At level it matches the plain Move clamp…
+        let c = crop(0.3, 0.3, 0.4, 0.4);
+        let m = move_clamped(c, 5.0, 0.0, 1.0);
+        assert!((m.x - 0.6).abs() < 1e-6);
+        // …tilted 45°, the footprint is √2 wider, so it stops sooner.
+        let mut tilted = c;
+        tilted.angle = 45.0;
+        let m = move_clamped(tilted, 5.0, 0.0, 1.0);
+        let ex = 0.4 * std::f32::consts::FRAC_1_SQRT_2;
+        assert!((m.x + 0.2 - (1.0 - ex)).abs() < 1e-4);
+        assert!(fits_rotated(&m, 1.0));
+    }
+
+    #[test]
+    fn drag_matches_plain_apply_at_level() {
+        let c = crop(0.2, 0.2, 0.6, 0.6);
+        assert_eq!(
+            drag(c, Handle::Right, -0.2, 0.0, None, 1.0),
+            apply_drag(c, Handle::Right, -0.2, 0.0)
+        );
+        // Move goes through the center-based clamp, so allow float round-off.
+        let (m, a) = (
+            drag(c, Handle::Move, 0.1, 0.0, None, 1.0),
+            apply_drag(c, Handle::Move, 0.1, 0.0),
+        );
+        assert!((m.x - a.x).abs() < 1e-6 && (m.y - a.y).abs() < 1e-6);
+        assert_eq!((m.width, m.height), (a.width, a.height));
+    }
+
+    #[test]
+    fn drag_stops_a_resize_at_the_rotated_footprint() {
+        // A tilted crop being widened grows only until its footprint touches
+        // the frame, then holds — never producing black corners.
+        let mut c = fit_angle(crop(0.25, 0.25, 0.5, 0.5), 20.0, 1.0);
+        for _ in 0..100 {
+            c = drag(c, Handle::Right, 0.01, 0.0, None, 1.0);
+        }
+        assert!(fits_rotated(&c, 1.0));
+        assert!(c.width > 0.5, "grew until the rotated bound");
+        assert!(c.x + c.width < 1.0, "stopped short of the frame edge");
+    }
+
+    #[test]
+    fn ruler_correction_levels_to_the_nearest_axis() {
+        // Nearly horizontal, sloping down-right on screen → the image must
+        // turn counter-clockwise (negative) to level it.
+        let c = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(100.0, 10.0)).unwrap();
+        assert!((c - (-5.71)).abs() < 0.05);
+        // Nearly vertical, leaning right → clockwise (positive) to plumb.
+        let c = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(10.0, 100.0)).unwrap();
+        assert!((c - 5.71).abs() < 0.05);
+        // Only the line matters, not the stroke direction.
+        let a = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(100.0, 10.0)).unwrap();
+        let b = ruler_correction(egui::pos2(100.0, 10.0), egui::pos2(0.0, 0.0)).unwrap();
+        assert!((a - b).abs() < 1e-4);
+        // Too short to read a direction from.
+        assert!(ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(3.0, 2.0)).is_none());
+    }
+
+    #[test]
+    fn angle_delta_takes_the_short_way_around() {
+        assert!((angle_delta(10.0, 30.0) - 20.0).abs() < 1e-4);
+        assert!((angle_delta(30.0, 10.0) + 20.0).abs() < 1e-4);
+        // Across the ±180 seam.
+        assert!((angle_delta(170.0, -170.0) - 20.0).abs() < 1e-4);
+        assert!((angle_delta(-170.0, 170.0) + 20.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn pick_rotate_only_outside_near_corners() {
+        let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        let c = crop(0.4, 0.4, 0.2, 0.2); // screen rect (40,40)-(60,60)
+                                          // Outside the top-left corner, past the resize handle's reach:
+                                          // rotate zone, and pick_handle doesn't claim it.
+        let p = egui::pos2(20.0, 25.0); // ~25px from (40,40)
+        assert_eq!(pick_handle(img, &c, p), None);
+        assert!(pick_rotate(img, &c, p));
+        // Inside the rect is Move territory, never rotate.
+        assert!(!pick_rotate(img, &c, egui::pos2(50.0, 50.0)));
+        // Far out on the margin: nothing.
+        assert!(!pick_rotate(img, &c, egui::pos2(5.0, 95.0)));
     }
 
     #[test]
