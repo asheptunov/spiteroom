@@ -2,28 +2,46 @@
 //! background thread, so dragging sliders updates the preview without blocking
 //! the UI.
 //!
-//! The worker caches the decoded RAW per asset/path (decode is the expensive
-//! part) and *coalesces* rapid edits - while a render runs, queued requests are
-//! drained and only the most recent settings are rendered. Each request carries
-//! a monotonic `generation` so the UI ignores results from edits that have
-//! since been superseded.
+//! Three things keep a slider drag responsive (issue #83):
+//!
+//!   * **Cached demosaic head.** The worker decodes the RAW once, then caches
+//!     the *edit-invariant* [`WorkingImage`] (demosaic output) per resolution.
+//!     A tone/color/exposure/WB edit only re-runs the cheap settings-dependent
+//!     tail ([`CpuRenderer::render_working`]), skipping the expensive demosaic.
+//!   * **Proxy-then-full.** While edits keep arriving (an active drag) the
+//!     worker renders a small low-res proxy for instant feedback; once edits
+//!     settle it refines to the full-resolution pass.
+//!   * **Coalescing + cancellation.** Queued requests are drained to the newest,
+//!     and each in-flight render carries a cancel flag the UI trips the moment a
+//!     newer edit supersedes it — so the worker never finishes a render nobody
+//!     will show.
+//!
+//! The worker also caches the decoded RAW per asset/path (decode is the
+//! expensive part), and each request carries a monotonic `generation` so the UI
+//! ignores results from edits that have since been superseded.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
 use std::thread;
 
 use egui::{Context, TextureHandle};
 use rpe_catalog::AssetId;
 use rpe_core::{
-    decode, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage, Renderer,
-    RgbHistogram,
+    decode, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage, RgbHistogram,
+    WorkingImage,
 };
 
 use crate::textures::rgba_to_texture;
 
-/// Longest-side cap for the interactive preview render (downsampled for
-/// speed), used when the view hasn't asked for a specific resolution yet.
+/// Longest-side cap for the full-quality interactive render, used when the view
+/// hasn't asked for a specific resolution yet.
 const PREVIEW_MAX_DIM: usize = 1600;
+
+/// Longest-side cap for the fast proxy pass shown mid-drag. Smaller = snappier
+/// interim feedback; the full pass follows once edits settle.
+const PROXY_MAX_DIM: usize = 800;
 
 /// Bin count for the develop histogram (one per 8-bit output level).
 const HISTOGRAM_BINS: usize = 256;
@@ -37,12 +55,16 @@ struct Request {
     /// Explicit render downsample (the zoomed view knows how much resolution
     /// it needs); `None` falls back to the [`PREVIEW_MAX_DIM`] cap.
     downsample: Option<usize>,
+    /// Tripped by the UI when a newer edit supersedes this one, so an in-flight
+    /// render abandons instead of finishing work nobody will show.
+    cancel: Arc<AtomicBool>,
 }
 
 /// A finished render coming back from the worker. The histogram is computed on
 /// the worker thread (off the UI) so it's free for the view to draw each frame.
 /// The downsample actually used lets the UI recover full-resolution dimensions
-/// (`rendered x downsample`) for the zoom readout.
+/// (`rendered x downsample`) for the zoom readout. A single request can yield
+/// two responses (proxy then full), both tagged with the same `generation`.
 struct Response {
     generation: u64,
     result: Result<(RenderedImage, RgbHistogram, usize), String>,
@@ -84,6 +106,8 @@ pub struct LivePreview {
     generation: u64,
     in_flight: bool,
     error: Option<String>,
+    /// Cancel flag for the in-flight request; tripped when a newer edit supersedes.
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl LivePreview {
@@ -109,15 +133,22 @@ impl LivePreview {
         };
         if self.requested.as_ref() != Some(&desired) && !self.shown_suffices(&desired) {
             self.generation += 1;
+            // Abandon the previous in-flight render — it's now superseded.
+            if let Some(c) = &self.cancel {
+                c.store(true, Ordering::Relaxed);
+            }
+            let cancel = Arc::new(AtomicBool::new(false));
             let req = Request {
                 generation: self.generation,
                 id,
                 path: desired.path.clone(),
                 settings: settings.clone(),
                 downsample,
+                cancel: cancel.clone(),
             };
             if let Some(w) = &self.worker {
                 if w.tx.send(req).is_ok() {
+                    self.cancel = Some(cancel);
                     self.requested = Some(desired);
                     self.in_flight = true;
                     self.error = None;
@@ -188,6 +219,8 @@ impl LivePreview {
     }
 
     /// Drain finished renders, uploading the newest non-stale one as a texture.
+    /// Both the proxy and full passes of the current generation land here; each
+    /// replaces the previous texture, so the view refines proxy → full in place.
     fn poll(&mut self, ctx: &Context) {
         let Some(w) = &self.worker else {
             return;
@@ -240,60 +273,342 @@ impl LivePreview {
     }
 }
 
-/// Background render loop: decode (cached per asset/path) ? render ? reply.
+/// Per-asset worker caches: the decoded RAW (decode is the costly one-time step)
+/// and up to two demosaic heads — the proxy- and full-resolution
+/// [`WorkingImage`]s — reused across edits so a slider drag only re-runs the
+/// cheap tail. Heads are keyed by downsample; switching assets clears them.
+#[derive(Default)]
+struct Caches {
+    decoded: Option<(AssetId, DecodedRaw)>,
+    heads: Vec<(AssetId, usize, WorkingImage)>,
+}
+
+impl Caches {
+    /// Decode `id` if it isn't already cached; clears stale heads on a switch.
+    fn ensure_decoded(&mut self, id: AssetId, path: &Path) -> Result<(), String> {
+        if self.decoded.as_ref().map(|(i, _)| *i) != Some(id) {
+            let decoded = decode(path).map_err(|e| e.to_string())?;
+            self.decoded = Some((id, decoded));
+            self.heads.clear();
+        }
+        Ok(())
+    }
+
+    fn decoded(&self) -> &DecodedRaw {
+        &self.decoded.as_ref().expect("decoded ensured").1
+    }
+}
+
+/// Background render loop: decode (cached) → proxy pass → full pass, coalescing
+/// and cancelling superseded work.
 fn worker_loop(rx: Receiver<Request>, tx: Sender<Response>, ctx: Context) {
     let renderer = CpuRenderer::default();
-    let mut cache: Option<(AssetId, PathBuf, DecodedRaw)> = None;
-    while let Ok(mut req) = rx.recv() {
+    let mut caches = Caches::default();
+    let mut pending: Option<Request> = None;
+
+    loop {
+        let mut req = match pending.take() {
+            Some(r) => r,
+            None => match rx.recv() {
+                Ok(r) => r,
+                Err(_) => break, // UI gone
+            },
+        };
         // Coalesce: skip ahead to the most recent queued request.
         while let Ok(newer) = rx.try_recv() {
             req = newer;
         }
-        let result = render_one(&renderer, &mut cache, &req);
-        if tx
-            .send(Response {
+
+        // Decode (cached). A decode failure is reported; then wait for the next.
+        if let Err(e) = caches.ensure_decoded(req.id, &req.path) {
+            let _ = tx.send(Response {
                 generation: req.generation,
-                result,
-            })
-            .is_err()
-        {
-            break; // UI gone
+                result: Err(e),
+            });
+            ctx.request_repaint();
+            continue;
         }
-        ctx.request_repaint();
+
+        // Target resolution: the view's explicit downsample (e.g. a zoomed-in
+        // pass) when it asked for one, else the full-quality cap. The proxy is a
+        // coarser pass shown first for instant feedback; when the target is
+        // already that coarse (small image / zoomed way out) there's no proxy.
+        let full_ds = match req.downsample {
+            Some(n) => n.max(1),
+            None => RenderParams::for_max_dim(caches.decoded(), PREVIEW_MAX_DIM).downsample,
+        };
+        let proxy_ds =
+            full_ds.max(RenderParams::for_max_dim(caches.decoded(), PROXY_MAX_DIM).downsample);
+
+        // Proxy pass: a fast, low-res render for instant feedback while dragging.
+        if proxy_ds != full_ds {
+            match render_pass(&renderer, &mut caches, &req, proxy_ds) {
+                Some(result) => {
+                    if tx
+                        .send(Response {
+                            generation: req.generation,
+                            result,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+                None => continue, // cancelled — a newer edit is already waiting
+            }
+
+            // If a newer edit already arrived, stay responsive: skip the full
+            // pass and go straight to it instead of refining stale pixels.
+            match rx.try_recv() {
+                Ok(newer) => {
+                    pending = Some(newer);
+                    continue;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+
+        // Full pass: the settled, full-quality render (or the only pass when the
+        // target was already coarse enough that no proxy was worthwhile).
+        match render_pass(&renderer, &mut caches, &req, full_ds) {
+            Some(result) => {
+                if tx
+                    .send(Response {
+                        generation: req.generation,
+                        result,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+            None => continue, // cancelled mid-render; loop back to the newer edit
+        }
     }
 }
 
-fn render_one(
+/// Render a single pass at downsample `ds`: reuse (or build + cache) the
+/// demosaic head for that resolution, then run only the settings-dependent tail.
+/// Returns `None` if the request was cancelled mid-render. The decoded RAW must
+/// already be cached; the `Result` carries any render error. The returned
+/// `usize` echoes `ds` so the UI can recover full-resolution dimensions.
+fn render_pass(
     renderer: &CpuRenderer,
-    cache: &mut Option<(AssetId, PathBuf, DecodedRaw)>,
+    caches: &mut Caches,
     req: &Request,
-) -> Result<(RenderedImage, RgbHistogram, usize), String> {
-    if cache
-        .as_ref()
-        .is_none_or(|(id, path, _)| *id != req.id || path != &req.path)
+    ds: usize,
+) -> Option<Result<(RenderedImage, RgbHistogram, usize), String>> {
+    let cancel = Some(req.cancel.as_ref());
+
+    // Build (and cache) the demosaic head for this resolution if we lack it.
+    if !caches
+        .heads
+        .iter()
+        .any(|(i, d, _)| *i == req.id && *d == ds)
     {
-        let decoded = decode(&req.path).map_err(|e| e.to_string())?;
-        *cache = Some((req.id, req.path.clone(), decoded));
+        let params = RenderParams { downsample: ds };
+        let head = renderer.working_image(caches.decoded(), &params, cancel)?;
+        // Keep only the active asset's heads, capped at the two resolutions used.
+        caches.heads.retain(|(i, _, _)| *i == req.id);
+        if caches.heads.len() >= 2 {
+            caches.heads.remove(0);
+        }
+        caches.heads.push((req.id, ds, head));
     }
-    let decoded = &cache.as_ref().expect("just populated").2;
-    let params = match req.downsample {
-        Some(downsample) => RenderParams {
-            downsample: downsample.max(1),
-        },
-        None => RenderParams::for_max_dim(decoded, PREVIEW_MAX_DIM),
-    };
-    renderer
-        .render(decoded, &req.settings, &params)
-        .map(|out| {
-            let hist = out.image.histogram(HISTOGRAM_BINS);
-            (out.image, hist, params.downsample)
-        })
-        .map_err(|e| e.to_string())
+
+    let decoded = &caches.decoded.as_ref().expect("decoded ensured").1;
+    let head = &caches
+        .heads
+        .iter()
+        .find(|(i, d, _)| *i == req.id && *d == ds)
+        .expect("head just ensured")
+        .2;
+    let image = renderer.render_working(head, decoded, &req.settings, cancel)?;
+    let hist = image.histogram(HISTOGRAM_BINS);
+    Some(Ok((image, hist, ds)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    use rpe_core::test_support::fixtures_or_skip;
+
+    const ID: AssetId = 1;
+
+    fn edit(exposure: f32) -> DevelopSettings {
+        DevelopSettings {
+            exposure,
+            ..Default::default()
+        }
+    }
+
+    /// Install a fake worker so `update` doesn't spawn a thread; hand back the
+    /// UI→worker request channel (to inspect what was sent) and the worker→UI
+    /// response sender (to feed responses in).
+    fn headless() -> (LivePreview, Receiver<Request>, Sender<Response>) {
+        let (req_tx, req_rx) = mpsc::channel::<Request>();
+        let (resp_tx, resp_rx) = mpsc::channel::<Response>();
+        let lp = LivePreview {
+            worker: Some(Worker {
+                tx: req_tx,
+                rx: resp_rx,
+            }),
+            ..Default::default()
+        };
+        (lp, req_rx, resp_tx)
+    }
+
+    #[test]
+    fn a_burst_of_edits_bumps_generation_and_cancels_the_previous() {
+        let ctx = Context::default();
+        let (mut lp, req_rx, _resp_tx) = headless();
+        let path = Path::new("unused.raw");
+
+        for i in 0..4 {
+            lp.update(&ctx, ID, path, &edit(i as f32 * 0.1), None);
+        }
+
+        let reqs: Vec<_> = req_rx.try_iter().collect();
+        assert_eq!(reqs.len(), 4, "one request per distinct edit");
+        for w in reqs.windows(2) {
+            assert!(
+                w[1].generation > w[0].generation,
+                "generations strictly increase"
+            );
+            assert!(
+                w[0].cancel.load(Ordering::Relaxed),
+                "a superseded request is cancelled"
+            );
+        }
+        assert!(
+            !reqs.last().unwrap().cancel.load(Ordering::Relaxed),
+            "the newest request stays live"
+        );
+    }
+
+    #[test]
+    fn unchanged_settings_send_no_new_request() {
+        let ctx = Context::default();
+        let (mut lp, req_rx, _resp_tx) = headless();
+        let path = Path::new("unused.raw");
+        let s = edit(0.2);
+        lp.update(&ctx, ID, path, &s, None);
+        lp.update(&ctx, ID, path, &s, None);
+        lp.update(&ctx, ID, path, &s, None);
+        assert_eq!(
+            req_rx.try_iter().count(),
+            1,
+            "identical edits coalesce to one request"
+        );
+    }
+
+    #[test]
+    fn stale_responses_are_ignored() {
+        let ctx = Context::default();
+        let (mut lp, _req_rx, resp_tx) = headless();
+        lp.generation = 5;
+        // A response for an old generation must not become the shown texture.
+        let img = RenderedImage {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+        };
+        let hist = img.histogram(HISTOGRAM_BINS);
+        resp_tx
+            .send(Response {
+                generation: 2,
+                result: Ok((img, hist, 1)),
+            })
+            .unwrap();
+        lp.poll(&ctx);
+        assert!(
+            lp.texture_for(ID, Path::new("unused.raw")).is_none(),
+            "stale generation is dropped"
+        );
+        assert!(lp.error().is_none());
+    }
+
+    /// End-to-end worker behaviour on a real RAW: a burst of edits converges to
+    /// the newest generation, and that generation is delivered proxy-first then
+    /// refined to full resolution (issue #83's acceptance criteria).
+    #[test]
+    fn worker_delivers_proxy_then_full_and_converges_to_newest() {
+        let Some(paths) = fixtures_or_skip(&["canon.CR2"]) else {
+            return;
+        };
+        let path = paths[0].clone();
+        let ctx = Context::default();
+        let (req_tx, req_rx) = mpsc::channel::<Request>();
+        let (resp_tx, resp_rx) = mpsc::channel::<Response>();
+        let handle = thread::spawn(move || worker_loop(req_rx, resp_tx, ctx));
+
+        // Fire a burst, superseding (cancelling) each previous request.
+        const LAST: u64 = 6;
+        let mut prev: Option<Arc<AtomicBool>> = None;
+        for gen in 1..=LAST {
+            let cancel = Arc::new(AtomicBool::new(false));
+            if let Some(c) = &prev {
+                c.store(true, Ordering::Relaxed);
+            }
+            req_tx
+                .send(Request {
+                    generation: gen,
+                    id: ID,
+                    path: path.clone(),
+                    settings: edit(gen as f32 * 0.05),
+                    downsample: None,
+                    cancel: cancel.clone(),
+                })
+                .unwrap();
+            prev = Some(cancel);
+        }
+
+        // Collect responses for the newest generation until we see its full pass.
+        let mut gen_last: Vec<usize> = Vec::new(); // longest side of each such image
+        let mut max_gen = 0;
+        loop {
+            let resp = resp_rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("worker should respond");
+            max_gen = max_gen.max(resp.generation);
+            if let Ok((img, _, _)) = &resp.result {
+                if resp.generation == LAST {
+                    let longest = img.width.max(img.height);
+                    gen_last.push(longest);
+                    // The full pass (longest > proxy cap) is the last we need.
+                    if longest > PROXY_MAX_DIM {
+                        break;
+                    }
+                }
+            }
+        }
+        drop(req_tx); // let the worker exit
+        let _ = handle.join();
+
+        assert_eq!(
+            max_gen, LAST,
+            "the burst converges to the newest generation"
+        );
+        assert!(
+            gen_last.len() >= 2,
+            "newest generation delivered in two passes, got {gen_last:?}"
+        );
+        assert!(
+            gen_last[0] <= PROXY_MAX_DIM,
+            "first pass is the low-res proxy, got {}",
+            gen_last[0]
+        );
+        assert!(
+            *gen_last.last().unwrap() > PROXY_MAX_DIM,
+            "final pass refines to full resolution, got {}",
+            gen_last.last().unwrap()
+        );
+    }
 
     #[test]
     fn request_key_is_path_sensitive() {
