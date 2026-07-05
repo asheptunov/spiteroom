@@ -4,6 +4,13 @@
 //!
 //! Returns a plain RGBA8 buffer ([`PreviewImage`]) so views don't depend on the
 //! `image` crate or `rawler` directly.
+//!
+//! The embedded JPEG is stored in the sensor's native orientation with a
+//! separate EXIF Orientation tag (the camera never rotates the pixels), and
+//! `image`'s JPEG loader ignores that tag — so the raw preview comes back
+//! unrotated. We apply the RAW's EXIF orientation here, the same one the render
+//! pipeline applies to the demosaiced sensor image, so previews and rendered
+//! images agree (a portrait shot shows portrait everywhere).
 
 use std::path::Path;
 
@@ -11,6 +18,8 @@ use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
 
 use crate::error::{CoreError, Result};
+use crate::geometry::apply_orientation;
+use crate::metadata::Orientation;
 
 /// A decoded preview as a tightly-packed RGBA8 buffer.
 #[derive(Debug, Clone)]
@@ -44,12 +53,73 @@ pub fn embedded_preview(path: &Path) -> Result<Option<PreviewImage>> {
             .thumbnail_image(&src, &params)
             .map_err(|e| CoreError::Decode(e.to_string()))?);
 
+    // The photo's EXIF orientation — the same value `raw::map_metadata` feeds
+    // the render pipeline. Missing/unreadable metadata falls back to `Normal`
+    // (an unrotated preview), never a hard error: a preview is worth showing
+    // even if we can't orient it.
+    let orientation = decoder
+        .raw_metadata(&src, &params)
+        .ok()
+        .and_then(|md| md.exif.orientation)
+        .map(Orientation::from_exif)
+        .unwrap_or_default();
+
     Ok(dynimg.map(|img| {
         let rgba = img.to_rgba8();
-        PreviewImage {
-            width: rgba.width(),
-            height: rgba.height(),
-            rgba: rgba.into_raw(),
-        }
+        let (width, height) = (rgba.width(), rgba.height());
+        orient_preview(rgba.into_raw(), width, height, orientation)
     }))
+}
+
+/// Build a [`PreviewImage`] from a tightly-packed RGBA8 buffer, applying the
+/// EXIF `orientation`. `Orientation::Normal` is a zero-copy passthrough;
+/// otherwise the buffer is rotated/mirrored (and its dimensions possibly
+/// swapped) exactly as the render pipeline orients the sensor image.
+fn orient_preview(
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    orientation: Orientation,
+) -> PreviewImage {
+    if orientation == Orientation::Normal {
+        return PreviewImage {
+            width,
+            height,
+            rgba,
+        };
+    }
+    let (rgba, w, h) = apply_orientation(&rgba, width as usize, height as usize, orientation);
+    PreviewImage {
+        width: w as u32,
+        height: h as u32,
+        rgba,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normal_orientation_is_a_passthrough() {
+        // 2×1 image, two distinct pixels.
+        let rgba = vec![1, 2, 3, 255, 4, 5, 6, 255];
+        let p = orient_preview(rgba.clone(), 2, 1, Orientation::Normal);
+        assert_eq!((p.width, p.height), (2, 1));
+        assert_eq!(p.rgba, rgba, "Normal leaves the buffer untouched");
+    }
+
+    #[test]
+    fn rotate90_swaps_dimensions_and_matches_apply_orientation() {
+        // A landscape 2×1 turned 90° must come back portrait (1×2), with the
+        // exact reorientation the render pipeline uses (already tested in
+        // geometry.rs — here we pin that orient_preview delegates to it).
+        let rgba = vec![10, 10, 10, 255, 20, 20, 20, 255];
+        let p = orient_preview(rgba.clone(), 2, 1, Orientation::Rotate90);
+        assert_eq!((p.width, p.height), (1, 2), "aspect swaps on a 90° turn");
+
+        let (want, w, h) = apply_orientation(&rgba, 2, 1, Orientation::Rotate90);
+        assert_eq!((p.width as usize, p.height as usize), (w, h));
+        assert_eq!(p.rgba, want, "pixels reoriented exactly like the render");
+    }
 }
