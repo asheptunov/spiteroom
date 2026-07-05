@@ -53,6 +53,27 @@ Regenerate with:
 python3 scripts/make-roll-fixture.py 'Canon - EOS R6 Mark II - 3:2.cr3' canon_r6ii_roll.CR3 3
 ```
 
+## Lightroom reference renders (parity fixtures)
+
+The parity gate's references are Lightroom Classic exports of `DSC00121.ARW`
+produced by the repo owner (private, like the ARW itself):
+
+- `DSC00121-lightroom-defaults-rendered.jpg` — Adobe Color defaults, full
+  resolution (the original parity fixture).
+- `DSC00121-lr-<slider><value>.png` — single-slider sweeps on top of defaults
+  (exposure ±1..3 EV; contrast/highlights/shadows/whites/blacks/vibrance/
+  saturation ±25/50/100; temp at 3500/4500/6500/7500 K; tint −23..+37 around
+  the as-shot 5500 K +7). The release carries **compact 1024px PNGs**,
+  downscaled from the full-res exports with
+  `crates/rpe-core/examples/prep_reference.rs` — the parity metric's own
+  linear-light resize, so scores against the PNG match scores against the
+  original export. The full-res JPEGs stay with the repo owner; regenerate
+  the PNGs from them if the prep tool's resize ever changes.
+
+The sample-name → develop-settings table is
+`rpe_core::test_support::lr_sweep_cases`; keep it, the export set, and the
+release assets in sync.
+
 ## Adding a fixture
 
 1. Pick a small **CC0** sample from raw.pixls.us for the format. A normal

@@ -19,6 +19,7 @@ use std::time::Instant;
 
 use rpe_core::parity::Reference;
 use rpe_core::render::Renderer;
+use rpe_core::test_support;
 use rpe_core::{
     decode, Calibration, CpuRenderer, DecodedRaw, DevelopSettings, ParityOptions, RenderParams,
 };
@@ -59,6 +60,10 @@ fn main() {
     let raw_path = samples.join(RAW_FIXTURE);
     eprintln!("decoding {} ...", raw_path.display());
     let raw = decode(&raw_path).expect("decode RAW fixture");
+    let wb = raw.metadata.wb_coeffs;
+    let (t0, tint0) =
+        rpe_core::color::estimate_temp_tint(&raw.metadata.color_matrix, [wb[0], wb[1], wb[2]]);
+    eprintln!("as-shot temp/tint estimate: {t0:.0}K {tint0:+.1} (Lightroom reads 5500K +7)");
     let params = if full_res {
         RenderParams::full()
     } else {
@@ -74,7 +79,22 @@ fn main() {
 }
 
 fn mode_names() -> Vec<&'static str> {
-    vec!["base", "chroma"]
+    vec![
+        "report",
+        "base",
+        "chroma",
+        "exposure",
+        "contrast",
+        "highlights",
+        "shadows",
+        "whites",
+        "blacks",
+        "saturation",
+        "vibrance",
+        "wb",
+        "dehaze",
+        "mono",
+    ]
 }
 
 /// One (settings, reference export) scoring pair.
@@ -83,6 +103,43 @@ struct Case {
     settings: DevelopSettings,
     reference: Reference,
 }
+
+fn wb_settings(temp: f32, tint: f32) -> DevelopSettings {
+    DevelopSettings {
+        white_balance: rpe_core::WhiteBalance::Custom {
+            temperature: temp,
+            tint,
+        },
+        ..Default::default()
+    }
+}
+
+/// The sweep cases for one named family — the shared table from
+/// `test_support` (also used by the CI parity gate), loaded as references.
+fn family_cases(samples: &Path, family: &str) -> Vec<Case> {
+    let cases = test_support::lr_sweep_cases(Some(family));
+    assert!(!cases.is_empty(), "unknown family '{family}'");
+    cases
+        .into_iter()
+        .map(|(file, settings)| load_case(samples, &file, settings))
+        .collect()
+}
+
+/// Every slider family that has sweep exports.
+const ALL_FAMILIES: [&str; 12] = [
+    "exposure",
+    "contrast",
+    "highlights",
+    "shadows",
+    "whites",
+    "blacks",
+    "vibrance",
+    "saturation",
+    "temp",
+    "tint",
+    "dehaze",
+    "mono",
+];
 
 fn load_case(samples: &Path, file: &str, settings: DevelopSettings) -> Case {
     let path = samples.join(file);
@@ -156,6 +213,21 @@ fn run_mode(
     calib: Calibration,
     dump_diff: Option<&Path>,
 ) -> Calibration {
+    // 'report' scores everything at the current calibration without fitting.
+    if mode == "report" {
+        println!("\n=== report: defaults + all slider sweeps at current calibration ===");
+        let mut cases = vec![load_case(
+            samples,
+            "DSC00121-lightroom-defaults-rendered.jpg",
+            DevelopSettings::default(),
+        )];
+        for family in ALL_FAMILIES {
+            cases.extend(family_cases(samples, family));
+        }
+        report(raw, params, &cases, &calib, dump_diff);
+        return calib;
+    }
+
     let (cases, encode, decode_params): (Vec<Case>, Vec<f32>, Decoder) = match mode {
         // The base profile: everything a defaults render goes through —
         // baseline EV, the 6 interior base-curve knots, chroma gain, WB trim,
@@ -207,6 +279,205 @@ fn run_mode(
                     .windows(2)
                     .map(|w| (w[0] - w[1]).max(0.0) * 100.0)
                     .sum();
+                (c, penalty)
+            });
+            (cases, x0, dec)
+        }
+        // Exposure highlight shoulder (2 params: knee, softness), fit on the
+        // EV sweep *plus* defaults (the shoulder is always on, so it must not
+        // trade defaults parity for +EV parity).
+        "exposure" => {
+            let mut cases = family_cases(samples, "exposure");
+            cases.push(load_case(
+                samples,
+                "DSC00121-lightroom-defaults-rendered.jpg",
+                DevelopSettings::default(),
+            ));
+            let x0 = calib.exposure_shoulder.to_vec();
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.exposure_shoulder = [x[0].clamp(0.05, 1.0), x[1].max(0.0)];
+                (c, 0.0)
+            });
+            (cases, x0, dec)
+        }
+        // Contrast response scale [neg, pos].
+        "contrast" => {
+            let cases = family_cases(samples, "contrast");
+            let x0 = calib.contrast_scale.to_vec();
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.contrast_scale = [x[0], x[1]];
+                (c, 0.0)
+            });
+            (cases, x0, dec)
+        }
+        // Highlights strength [neg, pos] + region window [lo, hi] + response
+        // gamma.
+        "highlights" => {
+            let cases = family_cases(samples, "highlights");
+            let mut x0 = [calib.highlights_strength, calib.highlights_window].concat();
+            x0.push(calib.tone_gamma[0]);
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.highlights_strength = [x[0], x[1]];
+                let (lo, hi) = (x[2].clamp(0.0, 0.95), x[3].clamp(0.05, 1.0));
+                c.highlights_window = [lo.min(hi - 0.05), hi];
+                c.tone_gamma[0] = x[4].clamp(0.2, 3.0);
+                (c, 0.0)
+            });
+            (cases, x0, dec)
+        }
+        // Shadows strength [neg, pos] + region window [lo, hi] + response
+        // gamma.
+        "shadows" => {
+            let cases = family_cases(samples, "shadows");
+            let mut x0 = [calib.shadows_strength, calib.shadows_window].concat();
+            x0.push(calib.tone_gamma[1]);
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.shadows_strength = [x[0], x[1]];
+                let (lo, hi) = (x[2].clamp(0.0, 0.95), x[3].clamp(0.05, 1.0));
+                c.shadows_window = [lo.min(hi - 0.05), hi];
+                c.tone_gamma[1] = x[4].clamp(0.2, 3.0);
+                (c, 0.0)
+            });
+            (cases, x0, dec)
+        }
+        // Whites / blacks level ranges [neg, pos] + response gamma.
+        "whites" => {
+            let cases = family_cases(samples, "whites");
+            let mut x0 = calib.whites_range.to_vec();
+            x0.push(calib.tone_gamma[2]);
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.whites_range = [x[0], x[1]];
+                c.tone_gamma[2] = x[2].clamp(0.2, 3.0);
+                (c, 0.0)
+            });
+            (cases, x0, dec)
+        }
+        "blacks" => {
+            let cases = family_cases(samples, "blacks");
+            let mut x0 = calib.blacks_range.to_vec();
+            x0.push(calib.tone_gamma[3]);
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.blacks_range = [x[0], x[1]];
+                c.tone_gamma[3] = x[2].clamp(0.2, 3.0);
+                (c, 0.0)
+            });
+            (cases, x0, dec)
+        }
+        // Saturation response: per-sign scale + gamma.
+        "saturation" => {
+            let cases = family_cases(samples, "saturation");
+            let x0 = [calib.saturation_scale, calib.saturation_gamma].concat();
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.saturation_scale = [x[0].max(0.0), x[1].max(0.0)];
+                c.saturation_gamma = [x[2].clamp(0.2, 3.0), x[3].clamp(0.2, 3.0)];
+                (c, 0.0)
+            });
+            (cases, x0, dec)
+        }
+        // Vibrance response: per-sign scale, saturation-weight exponent, and
+        // the gray-target lerp (luma → max channel).
+        "vibrance" => {
+            let cases = family_cases(samples, "vibrance");
+            let mut x0 = calib.vibrance_scale.to_vec();
+            x0.push(calib.vibrance_sat_weight);
+            x0.push(calib.vibrance_luma_target);
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.vibrance_scale = [x[0].max(0.0), x[1].max(0.0)];
+                c.vibrance_sat_weight = x[2].clamp(0.0, 4.0);
+                c.vibrance_luma_target = x[3].clamp(0.0, 1.0);
+                (c, 0.0)
+            });
+            (cases, x0, dec)
+        }
+        // Custom-WB unit gains (temp in mired space, tint) and estimator-vs-
+        // Lightroom label biases, fit over the temp + tint sweeps plus the
+        // as-shot anchor (dialing Lightroom's as-shot temp/tint must
+        // reproduce the defaults render).
+        "wb" => {
+            let mut cases = family_cases(samples, "temp");
+            cases.extend(family_cases(samples, "tint"));
+            cases.push(load_case(
+                samples,
+                "DSC00121-lightroom-defaults-rendered.jpg",
+                wb_settings(
+                    test_support::DSC00121_AS_SHOT.0,
+                    test_support::DSC00121_AS_SHOT.1,
+                ),
+            ));
+            // Seed the label biases from the known LR reading of this file so
+            // the fit starts near the anchor-consistent solution.
+            let wb = raw.metadata.wb_coeffs;
+            let (t0, tint0) = rpe_core::color::estimate_temp_tint(
+                &raw.metadata.color_matrix,
+                [wb[0], wb[1], wb[2]],
+            );
+            let seed_temp_bias = if calib.wb_temp_bias_mired == 0.0 {
+                1e6 / test_support::DSC00121_AS_SHOT.0 - 1e6 / t0
+            } else {
+                calib.wb_temp_bias_mired
+            };
+            let seed_tint_bias = if calib.wb_tint_bias == 0.0 {
+                test_support::DSC00121_AS_SHOT.1 - tint0
+            } else {
+                calib.wb_tint_bias
+            };
+            let x0 = vec![
+                calib.wb_temp_gain,
+                calib.wb_tint_gain,
+                seed_temp_bias,
+                seed_tint_bias,
+            ];
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.wb_temp_gain = x[0].clamp(0.05, 20.0);
+                c.wb_tint_gain = x[1].clamp(0.05, 20.0);
+                c.wb_temp_bias_mired = x[2];
+                c.wb_tint_bias = x[3];
+                (c, 0.0)
+            });
+            (cases, x0, dec)
+        }
+        // Dehaze response: per-direction strength + chroma coupling.
+        "dehaze" => {
+            let cases = family_cases(samples, "dehaze");
+            let mut x0 = calib.dehaze_strength.to_vec();
+            x0.push(calib.dehaze_chroma);
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.dehaze_strength = [x[0].clamp(0.0, 0.9), x[1].clamp(0.0, 0.9)];
+                c.dehaze_chroma = x[2].clamp(-2.0, 2.0);
+                (c, 0.0)
+            });
+            (cases, x0, dec)
+        }
+        // Monochrome profile: channel-mixer weights (b = 1 − r − g at use via
+        // normalization) + exposure offset.
+        "mono" => {
+            let cases = family_cases(samples, "mono");
+            let x0 = vec![
+                calib.mono_weights[0],
+                calib.mono_weights[1],
+                calib.mono_weights[2],
+                calib.mono_exposure_offset_ev,
+            ];
+            let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
+                let mut c = base.clone();
+                c.mono_weights = [x[0].max(0.0), x[1].max(0.0), x[2].max(0.0)];
+                c.mono_exposure_offset_ev = x[3].clamp(-2.0, 2.0);
+                // Degenerate all-zero weights would divide by ~0 at use.
+                let penalty = if x[0] + x[1] + x[2] < 0.05 {
+                    100.0
+                } else {
+                    0.0
+                };
                 (c, penalty)
             });
             (cases, x0, dec)

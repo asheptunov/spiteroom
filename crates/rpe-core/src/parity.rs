@@ -199,6 +199,21 @@ fn diff_from_lab(cw: u32, ch: u32, ours: &[[f32; 3]], theirs: &[[f32; 3]]) -> Rg
     out
 }
 
+/// Downscale a reference render for storage as a compact fixture, using the
+/// **same linear-light Triangle resize** the comparison itself uses — so
+/// scoring against the prepared copy gives (nearly) the same numbers as
+/// scoring against the full-resolution original, at a fraction of the bytes.
+/// `max_dim` should stay comfortably above [`ParityOptions::compare_dim`].
+pub fn prepare_reference(reference: &RgbImage, max_dim: u32) -> RgbImage {
+    let (w, h) = compare_size(reference.width(), reference.height(), max_dim);
+    let lin = resize_linear(&reference_to_linear(reference), w, h);
+    let mut out = RgbImage::new(w, h);
+    for (dst, src) in out.pixels_mut().zip(lin.pixels()) {
+        *dst = Rgb(src.0.map(|c| (color::srgb_gamma(c) * 255.0 + 0.5) as u8));
+    }
+    out
+}
+
 /// Per-pixel CIELAB of a linear-light image.
 fn to_lab(img: &LinearImage) -> Vec<[f32; 3]> {
     img.pixels()

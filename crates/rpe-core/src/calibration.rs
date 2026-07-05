@@ -53,27 +53,134 @@ pub struct Calibration {
     /// camera-reported neutrals + color matrix and Lightroom's profile.
     pub wb_trim: [f32; 2],
 
-    /// How far a full blacks/whites slider shifts the black/white point.
-    pub levels_range: f32,
-    /// Peak lift a full highlights/shadows slider applies within its region.
-    pub region_strength: f32,
+    /// Highlight shoulder on the linear-light value after exposure gain: a
+    /// rational soft knee `[start, softness]` compressing values above
+    /// `start` (instead of running straight into the hard clip), matching
+    /// Lightroom's highlight rolloff under +EV. Softness 0 disables it.
+    pub exposure_shoulder: [f32; 2],
+    /// Contrast slider response scale `[neg, pos]`: multiplies the normalized
+    /// slider value before the S-curve blend (per sign — Lightroom's − reach
+    /// differs from its +). Strengths above 1 compose the S-curve onto
+    /// itself, so the response keeps growing past a full blend.
+    pub contrast_scale: [f32; 2],
+    /// Response exponent on the normalized slider value `|v|` for
+    /// [highlights, shadows, whites, blacks]: 1 = linear response, <1 = the
+    /// slider does most of its work early, >1 = late. Lightroom's tonal
+    /// sliders are not linear in effect across their range.
+    pub tone_gamma: [f32; 4],
+    /// Peak lift a full highlights slider applies `[neg, pos]`.
+    pub highlights_strength: [f32; 2],
+    /// The highlight region's smoothstep window `[lo, hi]` on the display
+    /// value — where the lift fades in.
+    pub highlights_window: [f32; 2],
+    /// Peak lift a full shadows slider applies `[neg, pos]`.
+    pub shadows_strength: [f32; 2],
+    /// The shadow region's smoothstep window `[lo, hi]` — where the lift
+    /// fades *out*.
+    pub shadows_window: [f32; 2],
+    /// How far a full whites slider shifts the white point `[neg, pos]`.
+    pub whites_range: [f32; 2],
+    /// How far a full blacks slider shifts the black point `[neg, pos]`.
+    pub blacks_range: [f32; 2],
+
+    /// Saturation slider response `[neg, pos]`: chroma factor is
+    /// `1 + sign·scale·|v|^gamma` with `v` the normalized slider value.
+    pub saturation_scale: [f32; 2],
+    /// Saturation response exponents `[neg, pos]`.
+    pub saturation_gamma: [f32; 2],
+    /// Vibrance slider response `[neg, pos]` (like saturation but weighted
+    /// away from already-saturated pixels).
+    pub vibrance_scale: [f32; 2],
+    /// Exponent on the `(1 − current saturation)` vibrance weight: higher
+    /// spares saturated pixels more aggressively.
+    pub vibrance_sat_weight: f32,
+    /// Where vibrance's gray target sits between Rec.709 luma (0) and the max
+    /// channel / HSV value (1). Lightroom's vibrance visibly changes
+    /// *lightness* when desaturating — its gray target is not the luma our
+    /// saturation slider preserves — and this lerp lets the fit find it.
+    pub vibrance_luma_target: f32,
+
+    /// Dehaze slider response `[neg, pos]`: how much haze a full slider adds
+    /// (−, airlight blend `v' = v(1−d) + d`) or removes (+, airlight
+    /// subtraction `v' = (v−d)/(1−d)`), applied in linear light.
+    pub dehaze_strength: [f32; 2],
+    /// Chroma gain per unit of positive dehaze (Lightroom's dehaze visibly
+    /// saturates as it cuts haze; negative dehaze desaturates by the same
+    /// factor mirrored).
+    pub dehaze_chroma: f32,
+
+    /// Monochrome profile channel-mixer weights (linear sRGB → gray),
+    /// normalized to sum 1 at use. Rec.709 luma would be neutral; the fit
+    /// matches Lightroom's Adobe Monochrome mix.
+    pub mono_weights: [f32; 3],
+    /// Extra baseline exposure (EV) the Monochrome profile applies on top of
+    /// the camera base look (B&W profiles typically render a touch brighter).
+    pub mono_exposure_offset_ev: f32,
+
+    /// Custom-WB **temperature gain**: scales the user's mired offset from
+    /// the as-shot label before it drives the illuminant model, mapping
+    /// Lightroom's Kelvin scale onto ours. 1.0 = trust the CCT model as-is.
+    pub wb_temp_gain: f32,
+    /// Custom-WB **tint gain**: same for the tint axis (LR tint units per
+    /// model tint unit).
+    pub wb_tint_gain: f32,
+    /// Mired offset between what our CCT-model inversion estimates for the
+    /// as-shot multipliers and what Lightroom *labels* the same white balance
+    /// (our estimator reads this sensor's neutrals cooler than LR does). The
+    /// user's Kelvin value is interpreted against the corrected label, so
+    /// dialing in LR's as-shot numbers reproduces the as-shot render.
+    pub wb_temp_bias_mired: f32,
+    /// Same label correction for the tint axis, in tint units.
+    pub wb_tint_bias: f32,
+}
+
+impl Calibration {
+    /// Pick the `[neg, pos]` response entry for a signed, normalized slider
+    /// value.
+    pub fn signed(pair: [f32; 2], v: f32) -> f32 {
+        if v < 0.0 {
+            pair[0]
+        } else {
+            pair[1]
+        }
+    }
 }
 
 impl Default for Calibration {
     fn default() -> Self {
         Calibration {
-            base_exposure_ev: 0.887,
-            base_curve: [0.0, 0.0160, 0.1793, 0.3834, 0.5901, 0.7649, 0.8719, 1.0],
+            base_exposure_ev: 0.8855,
+            base_curve: [0.0, 0.0163, 0.1792, 0.3841, 0.5908, 0.7662, 0.8774, 1.0],
             look_matrix: [
-                [0.9929, 0.0076, -0.0005],
-                [-0.0107, 1.0107, 0.0],
-                [0.0553, 0.0069, 0.9378],
+                [1.0009, -0.0005, -0.0004],
+                [-0.0121, 1.0087, 0.0034],
+                [0.0569, 0.0066, 0.9365],
             ],
-            base_chroma: 1.0019,
-            chroma_by_luma: [1.0273, 0.9718, 1.0214, 1.2434],
-            wb_trim: [1.0095, 1.0030],
-            levels_range: 0.25,
-            region_strength: 0.3,
+            base_chroma: 1.0024,
+            chroma_by_luma: [1.0357, 0.9686, 1.0274, 1.2762],
+            wb_trim: [1.0097, 1.0027],
+            exposure_shoulder: [0.599, 2.096],
+            contrast_scale: [1.1532, 1.2690],
+            tone_gamma: [0.8448, 1.0182, 1.5478, 1.4347],
+            highlights_strength: [0.0497, 0.0552],
+            highlights_window: [0.0, 1.0],
+            shadows_strength: [0.0701, 0.0705],
+            shadows_window: [0.0, 1.0],
+            whites_range: [0.0794, 0.1891],
+            blacks_range: [0.2325, 0.1363],
+            saturation_scale: [1.0574, 1.5533],
+            saturation_gamma: [0.9158, 1.0520],
+            vibrance_scale: [1.3034, 1.2268],
+            vibrance_sat_weight: 0.3511,
+            vibrance_luma_target: 0.6,
+            dehaze_strength: [0.15, 0.15],
+            dehaze_chroma: 0.3,
+            mono_weights: [0.2126, 0.7152, 0.0722],
+            mono_exposure_offset_ev: 0.0,
+            wb_temp_gain: 1.0,
+            wb_tint_gain: 1.0,
+            wb_temp_bias_mired: 0.0,
+            wb_tint_bias: 0.0,
         }
     }
 }

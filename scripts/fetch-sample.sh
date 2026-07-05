@@ -81,6 +81,18 @@ for name in "${NAMED[@]}"; do
   fi
 done
 
+# Slider-sweep reference renders: compact PNGs prepared from the Lightroom
+# single-slider exports by crates/rpe-core/examples/prep_reference.rs (see
+# samples/SOURCES.md). Fetched as one glob; they gate the sweep half of the
+# parity test (crates/rpe-core/tests/parity_samples.rs).
+if ls "$DEST_DIR"/DSC00121-lr-*.png >/dev/null 2>&1; then
+  echo "present: DSC00121-lr-*.png (slider-sweep references)"
+elif gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "DSC00121-lr-*.png" --dir "$DEST_DIR" 2>/dev/null; then
+  echo "fetched: slider-sweep references"
+else
+  echo "WARNING: no slider-sweep references (the sweep parity checks will skip)" >&2
+fi
+
 echo "fixtures ready: $present/${#FORMATS[@]} formats in $DEST_DIR"
 if [[ ${#missing[@]} -gt 0 ]]; then
   echo "WARNING: no fixture for: ${missing[*]} (their format's tests will skip)" >&2

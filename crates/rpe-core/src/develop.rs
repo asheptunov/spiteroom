@@ -59,6 +59,9 @@ pub enum Profile {
     /// The camera-matched base look: baseline exposure + base tone curve.
     #[default]
     Camera,
+    /// Black & white: the camera base look with a fitted channel-mixer
+    /// grayscale conversion (Lightroom's Adobe Monochrome analogue).
+    Monochrome,
     /// No base look — the bare scene-linear→sRGB render. A flat starting
     /// point, and an honest view of the sensor data.
     Linear,
@@ -67,13 +70,14 @@ pub enum Profile {
 impl Profile {
     /// Every profile, in display order — drives the GUI dropdown and the parse
     /// error hint, so new entries are automatically listed everywhere.
-    pub const ALL: [Profile; 2] = [Profile::Camera, Profile::Linear];
+    pub const ALL: [Profile; 3] = [Profile::Camera, Profile::Monochrome, Profile::Linear];
 
     /// Canonical lowercase name: the serde wire form (must match
     /// `rename_all = "snake_case"` above) and the CLI parse/print form.
     pub fn name(self) -> &'static str {
         match self {
             Profile::Camera => "camera",
+            Profile::Monochrome => "monochrome",
             Profile::Linear => "linear",
         }
     }
@@ -156,6 +160,11 @@ pub struct DevelopSettings {
     pub vibrance: f32,
     pub saturation: f32,
 
+    /// Dehaze, -100..=100 (+ cuts haze, − adds it). `#[serde(default)]` so
+    /// catalogs predating the field load as 0.
+    #[serde(default)]
+    pub dehaze: f32,
+
     /// Geometry. `None` crop means full frame; orientation override rotates on
     /// top of the EXIF orientation (e.g. user-applied 90° turns).
     pub crop: Option<Crop>,
@@ -176,6 +185,7 @@ impl Default for DevelopSettings {
             blacks: 0.0,
             vibrance: 0.0,
             saturation: 0.0,
+            dehaze: 0.0,
             crop: None,
             orientation: None,
         }

@@ -300,19 +300,38 @@ fn roi(raw: &DecodedRaw) -> (usize, usize, usize, usize) {
 }
 
 /// White-balance multipliers [r, g, b] to apply in linear camera space.
-fn effective_wb(raw: &DecodedRaw, settings: &DevelopSettings) -> [f32; 3] {
+///
+/// Custom WB is **anchored at the as-shot estimate**: we invert the CCT model
+/// to find what temp/tint the camera's as-shot multipliers read as, then apply
+/// the user's setting as a *relative* move from there — so dialing in exactly
+/// the as-shot temp/tint reproduces the as-shot render (the Lightroom
+/// semantic, and the fix for the "As-shot renders cooler than reported"
+/// mismatch, #38). The calibration's gains map Lightroom's slider units onto
+/// the model's.
+fn effective_wb(raw: &DecodedRaw, settings: &DevelopSettings, calib: &Calibration) -> [f32; 3] {
     let c = raw.metadata.wb_coeffs;
+    let as_shot = [c[0], c[1], c[2]];
     match settings.white_balance {
-        WhiteBalance::AsShot => [c[0], c[1], c[2]],
-        // Custom WB: derive the multipliers that neutralize the chosen
-        // temperature/tint illuminant. The white point's camera response is
-        // `color_matrix · XYZ_white` (color_matrix is XYZ→camera); the
-        // green-normalized neutralizing multipliers are `cam_green / cam[c]`.
+        WhiteBalance::AsShot => as_shot,
         WhiteBalance::Custom { temperature, tint } => {
-            let white = color::cct_to_xyz(temperature, tint);
-            let cam = color::mat3_apply(&raw.metadata.color_matrix, white);
-            let g = cam[1].max(1e-4);
-            [g / cam[0].max(1e-4), 1.0, g / cam[2].max(1e-4)]
+            let m = &raw.metadata.color_matrix;
+            let (t0, tint0) = color::estimate_temp_tint(m, as_shot);
+            // What this white balance is *labeled* on the user's scale: our
+            // model estimate corrected by the fitted estimator-vs-Lightroom
+            // label bias. The user's setting is an offset from that label —
+            // in mired (temp) and tint units — scaled by the fitted unit
+            // gains and applied to the model's own anchor.
+            let label_mired = 1e6 / t0 + calib.wb_temp_bias_mired;
+            let label_tint = tint0 + calib.wb_tint_bias;
+            let mired = (1e6 / t0) + calib.wb_temp_gain * (1e6 / temperature - label_mired);
+            let tint = tint0 + calib.wb_tint_gain * (tint - label_tint);
+            let anchor = color::wb_multipliers_for(m, t0, tint0);
+            let moved = color::wb_multipliers_for(m, 1e6 / mired.max(20.0), tint);
+            [
+                as_shot[0] * moved[0] / anchor[0].max(1e-4),
+                as_shot[1],
+                as_shot[2] * moved[2] / anchor[2].max(1e-4),
+            ]
         }
     }
 }
@@ -488,7 +507,8 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 }
 
 /// Parametric tone curve assembled from the basic sliders, all normalized to
-/// [-1,1], with the response scales taken from the [`Calibration`]. Applied to
+/// [-1,1], with per-slider response scales/windows taken from the
+/// [`Calibration`] (fit per family against the Lightroom sweeps). Applied to
 /// each (gamma-encoded) channel; inactive when every slider is zero, so it
 /// composes cleanly atop the base profile curve.
 struct ToneCurve {
@@ -497,8 +517,7 @@ struct ToneCurve {
     shadows: f32,
     whites: f32,
     blacks: f32,
-    levels_range: f32,
-    region_strength: f32,
+    calib: Calibration,
 }
 
 impl ToneCurve {
@@ -512,32 +531,54 @@ impl ToneCurve {
             shadows: s.shadows / 100.0,
             whites: s.whites / 100.0,
             blacks: s.blacks / 100.0,
-            levels_range: calib.levels_range,
-            region_strength: calib.region_strength,
+            calib: calib.clone(),
         })
     }
 
     /// Map one display-referred value through the curve: levels (blacks/whites)
     /// → region lift (highlights/shadows) → contrast S-curve.
     fn apply(&self, v: f32) -> f32 {
+        let c = &self.calib;
+        // Fitted response shaping: sign(x)·|x|^gamma per tonal slider.
+        let shaped = |x: f32, gamma: f32| x.signum() * x.abs().powf(gamma);
+        let hi = shaped(self.highlights, c.tone_gamma[0]);
+        let sh = shaped(self.shadows, c.tone_gamma[1]);
+        let wh = shaped(self.whites, c.tone_gamma[2]);
+        let bl = shaped(self.blacks, c.tone_gamma[3]);
         // 1. Levels: blacks lift/crush the floor, whites pull the ceiling.
-        let bp = -self.blacks * self.levels_range;
-        let wp = 1.0 - self.whites * self.levels_range;
+        let bp = -bl * Calibration::signed(c.blacks_range, bl);
+        let wp = 1.0 - wh * Calibration::signed(c.whites_range, wh);
         let mut v = ((v - bp) / (wp - bp).max(1e-3)).clamp(0.0, 1.0);
         // 2. Region-weighted lift; +brightens, −recovers. Weights are localized
         // to each end so midtones stay put.
-        v += self.highlights * self.region_strength * smoothstep(0.5, 0.9, v);
-        v += self.shadows * self.region_strength * (1.0 - smoothstep(0.1, 0.5, v));
+        v += hi
+            * Calibration::signed(c.highlights_strength, hi)
+            * smoothstep(c.highlights_window[0], c.highlights_window[1], v);
+        v += sh
+            * Calibration::signed(c.shadows_strength, sh)
+            * (1.0 - smoothstep(c.shadows_window[0], c.shadows_window[1], v));
         let v = v.clamp(0.0, 1.0);
-        // 3. Contrast: lerp toward a smoothstep S-curve around 0.5 (+contrast),
-        // or toward its analytic inverse (−contrast).
-        let c = self.contrast;
-        let target = if c >= 0.0 {
-            smoothstep(0.0, 1.0, v)
-        } else {
-            0.5 - ((1.0 - 2.0 * v).clamp(-1.0, 1.0).asin() / 3.0).sin()
+        // 3. Contrast: blend toward a smoothstep S-curve around 0.5
+        // (+contrast) or its analytic inverse (−contrast), scaled by the
+        // fitted per-sign response. Above a full blend (strength > 1) the
+        // curve composes onto itself so the response keeps growing.
+        let strength =
+            (self.contrast * Calibration::signed(c.contrast_scale, self.contrast)).clamp(-2.0, 2.0);
+        let curve = |v: f32| -> f32 {
+            if strength >= 0.0 {
+                smoothstep(0.0, 1.0, v)
+            } else {
+                0.5 - ((1.0 - 2.0 * v).clamp(-1.0, 1.0).asin() / 3.0).sin()
+            }
         };
-        (v + (target - v) * c.abs()).clamp(0.0, 1.0)
+        let s = strength.abs();
+        let v = if s <= 1.0 {
+            v + (curve(v) - v) * s
+        } else {
+            let once = curve(v);
+            once + (curve(once) - once) * (s - 1.0)
+        };
+        v.clamp(0.0, 1.0)
     }
 }
 
@@ -551,6 +592,7 @@ struct ColorAdjust {
     chroma_gain: f32,
     /// Base-profile chroma-by-luma gains ([`Calibration::chroma_by_luma`]).
     chroma_by_luma: [f32; 4],
+    calib: Calibration,
 }
 
 impl ColorAdjust {
@@ -558,6 +600,7 @@ impl ColorAdjust {
         s: &DevelopSettings,
         chroma_gain: f32,
         chroma_by_luma: [f32; 4],
+        calib: &Calibration,
     ) -> Option<ColorAdjust> {
         (s.saturation != 0.0
             || s.vibrance != 0.0
@@ -568,13 +611,17 @@ impl ColorAdjust {
                 vibrance: s.vibrance / 100.0,
                 chroma_gain,
                 chroma_by_luma,
+                calib: calib.clone(),
             })
     }
 
-    /// Scale chroma around luma. Vibrance is weighted by `1 − current_sat` so it
-    /// spares already-saturated pixels; saturation is uniform; the profile's
-    /// chroma-by-luma curve is sampled piecewise-linearly at the pixel's luma.
+    /// Scale chroma around luma. Vibrance is weighted by `(1 − current_sat)^w`
+    /// so it spares already-saturated pixels (fitted exponent `w`); saturation
+    /// is uniform; both slider responses are `1 + sign·scale·|v|^gamma` with
+    /// fitted per-sign scales. The profile's chroma-by-luma curve is sampled
+    /// piecewise-linearly at the pixel's luma.
     fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let c = &self.calib;
         let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         let mx = rgb[0].max(rgb[1]).max(rgb[2]);
         let mn = rgb[0].min(rgb[1]).min(rgb[2]);
@@ -583,11 +630,27 @@ impl ColorAdjust {
         let (i, f) = (t as usize, t - t.floor());
         let by_luma =
             self.chroma_by_luma[i] + (self.chroma_by_luma[i + 1] - self.chroma_by_luma[i]) * f;
-        let f = self.chroma_gain
-            * by_luma
-            * (1.0 + self.vibrance * (1.0 - cur_sat))
-            * (1.0 + self.saturation);
-        std::array::from_fn(|i| (luma + (rgb[i] - luma) * f).clamp(0.0, 1.0))
+        let sat = self.saturation;
+        let sat_f = 1.0
+            + sat.signum()
+                * Calibration::signed(c.saturation_scale, sat)
+                * sat.abs().powf(Calibration::signed(c.saturation_gamma, sat));
+        let vib = self.vibrance;
+        let vib_f = 1.0
+            + vib.signum()
+                * Calibration::signed(c.vibrance_scale, vib)
+                * vib.abs()
+                * (1.0 - cur_sat).powf(c.vibrance_sat_weight.max(0.0));
+        let f = (self.chroma_gain * by_luma * vib_f * sat_f).max(0.0);
+        // Gray target: luma for the profile/saturation terms; vibrance pulls
+        // it toward the max channel by the fitted amount (Lightroom's
+        // vibrance changes lightness as it desaturates, plain luma doesn't).
+        let target = if vib != 0.0 {
+            luma + (mx - luma) * c.vibrance_luma_target.clamp(0.0, 1.0)
+        } else {
+            luma
+        };
+        std::array::from_fn(|i| (target + (rgb[i] - target) * f).clamp(0.0, 1.0))
     }
 }
 
@@ -604,7 +667,7 @@ fn render_image(
     let out_h = (rh / ds).max(1);
 
     let frame = Frame::new(raw);
-    let mut wb = effective_wb(raw, settings);
+    let mut wb = effective_wb(raw, settings, calib);
     if settings.profile == Profile::Camera {
         // The profile's WB trim corrects the camera-pipeline cast (reported
         // neutrals + matrix vs Lightroom's profile); part of the base look, so
@@ -613,22 +676,42 @@ fn render_image(
         wb[2] *= calib.wb_trim[1];
     }
     // The base look (baseline exposure + base tone curve + chroma terms)
-    // comes from the selected profile; Linear bypasses it entirely.
+    // comes from the selected profile; Linear bypasses it entirely, and
+    // Monochrome is the camera look plus a channel-mixer gray conversion.
     let (base_ev, base_tone, base_chroma, chroma_by_luma) = match settings.profile {
-        Profile::Camera => (
-            calib.base_exposure_ev,
+        Profile::Camera | Profile::Monochrome => (
+            calib.base_exposure_ev
+                + if settings.profile == Profile::Monochrome {
+                    calib.mono_exposure_offset_ev
+                } else {
+                    0.0
+                },
             Some(MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve)),
             calib.base_chroma,
             calib.chroma_by_luma,
         ),
         Profile::Linear => (0.0, None, 1.0, [1.0; 4]),
     };
+    // Monochrome: normalized channel-mixer weights applied in linear sRGB.
+    let mono: Option<[f32; 3]> = (settings.profile == Profile::Monochrome).then(|| {
+        let w = calib.mono_weights;
+        let sum = (w[0] + w[1] + w[2]).max(1e-4);
+        [w[0] / sum, w[1] / sum, w[2] / sum]
+    });
+    // Dehaze (airlight model, linear light): + removes haze, − adds it. The
+    // signed amount picks the per-direction fitted strength.
+    let dehaze_amt = {
+        let v = settings.dehaze / 100.0;
+        (v * Calibration::signed(calib.dehaze_strength, v)).clamp(-0.9, 0.9)
+    };
+    // Dehaze also moves saturation (haze desaturates; cutting it saturates).
+    let base_chroma = base_chroma * (1.0 + calib.dehaze_chroma * (settings.dehaze / 100.0));
     // Baseline exposure plus the user's exposure slider, in linear light.
     let exposure_gain = 2.0f32.powf(base_ev + settings.exposure);
     // Camera→sRGB with the profile's look matrix composed in (Linear bypasses
     // the look matrix along with the rest of the base look).
     let cam2rgb = match settings.profile {
-        Profile::Camera => color::mat3_mul(
+        Profile::Camera | Profile::Monochrome => color::mat3_mul(
             &calib.look_matrix,
             &color::cam_to_srgb(&raw.metadata.color_matrix),
         ),
@@ -638,6 +721,25 @@ fn render_image(
     // tonal slider is non-zero) composed on top as a delta; skipped entirely
     // when neither contributes. Color adjust is applied per pixel and
     // short-circuits at defaults.
+    // Highlight shoulder (part of the camera look): soft-knee the linear
+    // value into the clip instead of slamming into it, like Lightroom's
+    // rolloff under +EV. Inactive at softness 0 and for Linear.
+    let [knee, soft] = match settings.profile {
+        Profile::Camera | Profile::Monochrome => calib.exposure_shoulder,
+        Profile::Linear => [1.0, 0.0],
+    };
+    let shoulder = move |p: [f32; 3]| -> [f32; 3] {
+        if soft <= 0.0 {
+            return p;
+        }
+        p.map(|v| {
+            if v > knee {
+                knee + (v - knee) / (1.0 + soft * (v - knee))
+            } else {
+                v
+            }
+        })
+    };
     let slider_tone = ToneCurve::from_settings(settings, calib);
     let tone_lut: Option<[f32; TONE_LUT_SIZE]> = (base_tone.is_some() || slider_tone.is_some())
         .then(|| {
@@ -652,7 +754,7 @@ fn render_image(
                 v
             })
         });
-    let color_adj = ColorAdjust::from_settings(settings, base_chroma, chroma_by_luma);
+    let color_adj = ColorAdjust::from_settings(settings, base_chroma, chroma_by_luma, calib);
 
     let mut rgba = vec![0u8; out_w * out_h * 4];
     rgba.par_chunks_mut(out_w * 4)
@@ -673,8 +775,23 @@ fn render_image(
                     cam[1] * wb[1] * exposure_gain,
                     cam[2] * wb[2] * exposure_gain,
                 ];
-                // Camera-native → linear sRGB, gamut-clip, gamma encode.
-                let srgb = color::clip_highlights(color::mat3_apply(&cam2rgb, lin));
+                // Camera-native → linear sRGB, then the linear-light look
+                // stages: mono mix, dehaze, shoulder, gamut-clip.
+                let mut srgb = color::mat3_apply(&cam2rgb, lin);
+                if let Some(w) = &mono {
+                    let y = w[0] * srgb[0] + w[1] * srgb[1] + w[2] * srgb[2];
+                    srgb = [y, y, y];
+                }
+                if dehaze_amt > 0.0 {
+                    // Airlight subtraction: haze is scattered white light;
+                    // removing `d` of it deepens blacks and restores range.
+                    srgb = srgb.map(|v| (v - dehaze_amt) / (1.0 - dehaze_amt));
+                } else if dehaze_amt < 0.0 {
+                    // Adding haze: blend toward the (white) airlight.
+                    let d = -dehaze_amt;
+                    srgb = srgb.map(|v| v * (1.0 - d) + d);
+                }
+                let srgb = color::clip_highlights(shoulder(srgb));
                 // Display-referred tone + color adjustments.
                 let mut disp = [
                     color::srgb_gamma(srgb[0]),
@@ -801,6 +918,10 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
                     "camera base look: {:+.2}EV baseline + fitted base tone curve",
                     calib.base_exposure_ev
                 ),
+                Profile::Monochrome => format!(
+                    "monochrome: camera base look {:+.2}EV + channel-mixer B&W",
+                    calib.base_exposure_ev + calib.mono_exposure_offset_ev
+                ),
                 Profile::Linear => "linear: no base look".to_string(),
             },
         },
@@ -821,8 +942,8 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
             stage: ColorAdjustments,
             status: Implemented,
             note: format!(
-                "vibrance {:+.0}, saturation {:+.0}",
-                settings.vibrance, settings.saturation
+                "vibrance {:+.0}, saturation {:+.0}, dehaze {:+.0}",
+                settings.vibrance, settings.saturation, settings.dehaze
             ),
         },
         RenderStep {
@@ -1318,8 +1439,11 @@ mod tests {
             saturation: -100.0,
             ..Default::default()
         });
+        // +25, not +100: the fitted +saturation response is strong enough
+        // that a full boost clips this pixel's red to 255, which *narrows*
+        // the spread — the direction check needs an unclipped boost.
         let boosted = spread(&DevelopSettings {
-            saturation: 100.0,
+            saturation: 25.0,
             ..Default::default()
         });
         assert_eq!(gray, 0, "−100 saturation is grayscale");
@@ -1328,14 +1452,17 @@ mod tests {
 
     #[test]
     fn vibrance_boosts_chroma() {
-        let raw = synth_raw(8, 8, 1000, [1.3, 1.0, 1.1, 1.0], None, |_, _| 300);
+        // Dim fill + mild boost: the fitted vibrance response clips a bright
+        // pixel's dominant channel at full strength, which would mask the
+        // spread widening this asserts.
+        let raw = synth_raw(8, 8, 1000, [1.3, 1.0, 1.1, 1.0], None, |_, _| 150);
         let spread = |s: &DevelopSettings| {
             let px = render(&raw, s, &RenderParams::full()).image.rgba;
             px[0].abs_diff(px[2])
         };
         let base = spread(&DevelopSettings::default());
         let vibrant = spread(&DevelopSettings {
-            vibrance: 100.0,
+            vibrance: 40.0,
             ..Default::default()
         });
         assert!(vibrant > base, "+vibrance widens channel spread");
