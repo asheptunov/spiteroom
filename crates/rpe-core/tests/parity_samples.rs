@@ -31,7 +31,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use rpe_core::render::Renderer;
-use rpe_core::test_support::{fixtures_or_skip, lr_sweep_cases, samples_dir, LR_DEFAULTS_REF};
+use rpe_core::test_support::{
+    fixtures_or_skip, lr_sweep_cases, ratchet, samples_dir, RatchetCheck, LR_DEFAULTS_REF,
+};
 use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, RenderParams};
 
 /// Absolute slack on each metric before a change counts as a regression —
@@ -148,23 +150,22 @@ fn parity_does_not_regress() {
             ));
             continue;
         };
-        let checks = [
-            ("ΔE mean", report.delta_e_mean, base.delta_e_mean),
-            ("tone (ΔL* RMS)", report.luma_rms, base.luma_rms),
-            ("color (Δa*b* RMS)", report.chroma_rms, base.chroma_rms),
-        ];
-        for (name, actual, baseline) in checks {
-            if actual > baseline + TOLERANCE {
-                failures.push(format!(
-                    "{key}: {name} regressed: {actual:.3} vs baseline {baseline:.3} (+{TOLERANCE} tolerance)"
-                ));
-            } else if actual + TOLERANCE < baseline {
-                println!(
-                    "{key}: {name} improved: {actual:.3} vs baseline {baseline:.3} — \
-                     regenerate the baseline (RPE_UPDATE_BASELINE=1) to ratchet the gain."
-                );
-            }
-        }
+        let check = |name, actual, baseline| RatchetCheck {
+            name,
+            actual,
+            baseline,
+            tolerance: TOLERANCE,
+            higher_is_worse: true,
+        };
+        ratchet(
+            key,
+            &[
+                check("ΔE mean", report.delta_e_mean, base.delta_e_mean),
+                check("tone (ΔL* RMS)", report.luma_rms, base.luma_rms),
+                check("color (Δa*b* RMS)", report.chroma_rms, base.chroma_rms),
+            ],
+            &mut failures,
+        );
     }
     assert!(
         failures.is_empty(),

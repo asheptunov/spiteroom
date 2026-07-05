@@ -150,8 +150,14 @@ fn delta_e(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// ΔE that maps to full white in [`diff_from_lab`] (a large, obvious difference).
 const DIFF_FULL_SCALE: f32 = 25.0;
 
-/// Summarize the per-pixel Lab difference into a [`ParityReport`].
-fn report_from_lab(cw: u32, ch: u32, ours: &[[f32; 3]], theirs: &[[f32; 3]]) -> ParityReport {
+/// Summarize the per-pixel Lab difference into a [`ParityReport`]. Shared with
+/// the `micro` crop metrics, which compare 1:1 instead of at a common size.
+pub(crate) fn report_from_lab(
+    cw: u32,
+    ch: u32,
+    ours: &[[f32; 3]],
+    theirs: &[[f32; 3]],
+) -> ParityReport {
     let n = ours.len().max(1) as f32;
     let mut sum_de = 0.0f32;
     let mut sum_dl2 = 0.0f32;

@@ -291,6 +291,13 @@ pub fn linear_srgb_to_lab(rgb: [f32; 3]) -> [f32; 3] {
     xyz_to_lab(mat3_apply(&SRGB_TO_XYZ_D65, rgb))
 }
 
+/// An sRGB-encoded 8-bit pixel straight to CIELAB — the one-pixel composition
+/// of [`srgb_linearize`] and [`linear_srgb_to_lab`], for scoring display
+/// images perceptually without a linear intermediate (the `micro` metrics).
+pub fn srgb8_to_lab(p: [u8; 3]) -> [f32; 3] {
+    linear_srgb_to_lab(p.map(|c| srgb_linearize(c as f32 / 255.0)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
