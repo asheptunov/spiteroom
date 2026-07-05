@@ -21,7 +21,8 @@ use rpe_core::{
 
 use crate::textures::rgba_to_texture;
 
-/// Longest-side cap for the interactive preview render (downsampled for speed).
+/// Longest-side cap for the interactive preview render (downsampled for
+/// speed), used when the view hasn't asked for a specific resolution yet.
 const PREVIEW_MAX_DIM: usize = 1600;
 
 /// Bin count for the develop histogram (one per 8-bit output level).
@@ -33,13 +34,18 @@ struct Request {
     id: AssetId,
     path: PathBuf,
     settings: DevelopSettings,
+    /// Explicit render downsample (the zoomed view knows how much resolution
+    /// it needs); `None` falls back to the [`PREVIEW_MAX_DIM`] cap.
+    downsample: Option<usize>,
 }
 
 /// A finished render coming back from the worker. The histogram is computed on
 /// the worker thread (off the UI) so it's free for the view to draw each frame.
+/// The downsample actually used lets the UI recover full-resolution dimensions
+/// (`rendered × downsample`) for the zoom readout.
 struct Response {
     generation: u64,
-    result: Result<(RenderedImage, RgbHistogram), String>,
+    result: Result<(RenderedImage, RgbHistogram, usize), String>,
 }
 
 /// The background render worker's UI-side handles.
@@ -57,30 +63,45 @@ pub struct LivePreview {
     texture: Option<TextureHandle>,
     /// Histogram of the currently-shown render (matches `texture`/`shown`).
     histogram: Option<RgbHistogram>,
+    /// Full-resolution pixel size of the shown render (rendered dims × the
+    /// downsample used) — the zoom view's reference for 100%.
+    full_size: Option<egui::Vec2>,
+    /// Downsample of the shown render, to skip re-renders that would only
+    /// produce a *coarser* image than the one on screen.
+    shown_downsample: Option<usize>,
     /// The asset the current `texture` reflects.
     shown: Option<AssetId>,
-    /// (asset, settings) of the latest request we sent.
-    requested: Option<(AssetId, DevelopSettings)>,
+    /// (asset, settings, downsample) of the latest request we sent.
+    requested: Option<(AssetId, DevelopSettings, Option<usize>)>,
     generation: u64,
     in_flight: bool,
     error: Option<String>,
 }
 
 impl LivePreview {
-    /// Render `settings` for `id` if they've changed, and absorb any finished
-    /// render. Call once per frame from the develop view.
-    pub fn update(&mut self, ctx: &Context, id: AssetId, path: &Path, settings: &DevelopSettings) {
+    /// Render `settings` for `id` at `downsample` (`None`: the default
+    /// resolution cap) if anything changed, and absorb any finished render.
+    /// Call once per frame from the develop view.
+    pub fn update(
+        &mut self,
+        ctx: &Context,
+        id: AssetId,
+        path: &Path,
+        settings: &DevelopSettings,
+        downsample: Option<usize>,
+    ) {
         self.ensure_worker(ctx);
         self.poll(ctx);
 
-        let desired = (id, settings.clone());
-        if self.requested.as_ref() != Some(&desired) {
+        let desired = (id, settings.clone(), downsample);
+        if self.requested.as_ref() != Some(&desired) && !self.shown_suffices(&desired) {
             self.generation += 1;
             let req = Request {
                 generation: self.generation,
                 id,
                 path: path.to_path_buf(),
                 settings: settings.clone(),
+                downsample,
             };
             if let Some(w) = &self.worker {
                 if w.tx.send(req).is_ok() {
@@ -115,9 +136,32 @@ impl LivePreview {
         }
     }
 
+    /// Full-resolution pixel size of the shown render for `id`, if any — what
+    /// the zoom view treats as 100%.
+    pub fn full_size_for(&self, id: AssetId) -> Option<egui::Vec2> {
+        match self.shown {
+            Some(sid) if sid == id => self.full_size,
+            _ => None,
+        }
+    }
+
     /// Whether a render is currently in flight.
     pub fn is_rendering(&self) -> bool {
         self.in_flight
+    }
+
+    /// Whether the shown render already covers `desired`: same asset and
+    /// settings, at least as fine as the downsample asked for. Zooming *out*
+    /// then asks for nothing new — painting downscales the finer texture for
+    /// free, and a re-render would only produce a worse image.
+    fn shown_suffices(&self, desired: &(AssetId, DevelopSettings, Option<usize>)) -> bool {
+        let (id, settings, downsample) = desired;
+        let Some(want) = downsample else {
+            return false;
+        };
+        matches!(&self.requested, Some((rid, rs, _)) if rid == id && rs == settings)
+            && self.shown == Some(*id)
+            && self.shown_downsample.is_some_and(|have| have <= *want)
     }
 
     /// The last render error, if the most recent attempt failed.
@@ -136,7 +180,7 @@ impl LivePreview {
             }
             self.in_flight = false;
             match resp.result {
-                Ok((img, hist)) => {
+                Ok((img, hist, downsample)) => {
                     // One reused texture slot (single active asset); the old
                     // handle drops when replaced, so it's intentionally not
                     // keyed per asset like the thumbnail store is.
@@ -147,7 +191,12 @@ impl LivePreview {
                         &img.rgba,
                     ));
                     self.histogram = Some(hist);
-                    self.shown = self.requested.as_ref().map(|(id, _)| *id);
+                    self.full_size = Some(egui::vec2(
+                        (img.width * downsample) as f32,
+                        (img.height * downsample) as f32,
+                    ));
+                    self.shown_downsample = Some(downsample);
+                    self.shown = self.requested.as_ref().map(|(id, ..)| *id);
                     // `error` was already cleared when this request was sent.
                 }
                 Err(e) => self.error = Some(e),
@@ -197,18 +246,23 @@ fn render_one(
     renderer: &CpuRenderer,
     cache: &mut Option<(AssetId, DecodedRaw)>,
     req: &Request,
-) -> Result<(RenderedImage, RgbHistogram), String> {
+) -> Result<(RenderedImage, RgbHistogram, usize), String> {
     if cache.as_ref().map(|(id, _)| *id) != Some(req.id) {
         let decoded = decode(&req.path).map_err(|e| e.to_string())?;
         *cache = Some((req.id, decoded));
     }
     let decoded = &cache.as_ref().expect("just populated").1;
-    let params = RenderParams::for_max_dim(decoded, PREVIEW_MAX_DIM);
+    let params = match req.downsample {
+        Some(downsample) => RenderParams {
+            downsample: downsample.max(1),
+        },
+        None => RenderParams::for_max_dim(decoded, PREVIEW_MAX_DIM),
+    };
     renderer
         .render(decoded, &req.settings, &params)
         .map(|out| {
             let hist = out.image.histogram(HISTOGRAM_BINS);
-            (out.image, hist)
+            (out.image, hist, params.downsample)
         })
         .map_err(|e| e.to_string())
 }
