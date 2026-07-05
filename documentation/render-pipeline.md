@@ -185,7 +185,18 @@ a single table lookup per channel — 4× finer than 8-bit output, so no banding
 The LUT carries the profile's base curve (when the profile has one) with the
 slider `ToneCurve` composed on top (when any tonal slider is non-zero), and is
 skipped entirely when neither contributes — so a Linear-profile render at
-default sliders is a true passthrough. Vibrance/saturation (`ColorAdjust`)
+default sliders is a true passthrough.
+
+**Dehaze** also lives in the LUT, between the base curve and the slider curve:
+positive values subtract a fitted (white) airlight veil `(v − d)/(1 − d)`,
+negative ones blend it back in, and a fitted S-contrast term rebalances the
+slope either way. A chroma coupling rides on the profile's chroma gain so
+cutting haze saturates the image like Lightroom's dehaze does. **Monochrome**
+is the camera base look plus a fitted channel-mixer gray conversion (composed
+into the color matrix as three identical weight rows) and a small extra
+baseline EV — B&W profiles render a touch brighter.
+
+Vibrance/saturation (`ColorAdjust`)
 then scale chroma around luma — responses `1 + sign·scale·|v|^gamma` with
 fitted per-sign scales, vibrance weighted by `(1 − current_sat)^w` to spare
 already-saturated pixels — and short-circuit at defaults. Output is quantized
