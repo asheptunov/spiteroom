@@ -143,6 +143,27 @@ no pattern is hard-coded. Two reconstruction paths, chosen by
   to a full pattern period for non-Bayer sensors so every color is covered).
   Fast, parallel-friendly, and artifact-free — ideal for an interactive preview.
 
+### Built-in chroma noise reduction
+
+Full-res renders run an always-on **chroma NR** pass right after demosaic, in
+linear camera RGB (`denoise.rs`) — the counterpart of Lightroom's default
+Color NR = 25, which is why LR shows no chroma speckle even with "no
+denoising" applied (#89). Quarter-resolution `Y/Cr/Cb` planes are built over
+the roi by block averaging (a 50MP frame → ~3MP planes, never a full-res
+intermediate); the chroma planes are smoothed by a **guided filter** with the
+luma plane as edge guide (chroma edges luma can see survive; speckle it can't
+explain is flattened); the hot loop recombines each pixel's **own** luma with
+the smoothed chroma, bilinearly sampled. Luma noise is deliberately left
+alone, matching Lightroom (its luminance NR defaults to 0 — grain stays,
+color speckle goes). Strength/radius/epsilon live in `Calibration`
+(`chroma_nr_*`, fit by `calibrate -- nr` against 1:1 crops of the LR exports
+— see *micro-detail metrics* below); the pass applies regardless of the
+Profile (LR's Color NR is a Detail-panel default, not a profile component)
+and is skipped when downsampling, where block averaging already suppresses
+the speckle a preview can't resolve. Placed **before** white balance so it
+sits in the edit-invariant pipeline head (#83's planned preview cache) and
+its fixed strength stays meaningful under any WB/exposure.
+
 3-color RGB mosaics (Bayer, X-Trans) develop fully; 4-color sensors (RGBE/CYGM),
 linear (already-demosaiced) files, and subsampled **sRAW/mRAW** variants (which
 decode to 3 components per pixel — `ImageMetadata::cpp != 1` — even though the
