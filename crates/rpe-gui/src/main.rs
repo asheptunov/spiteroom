@@ -1895,6 +1895,7 @@ impl RpeApp {
         // --- Profile (the base look everything else sits on) ---
         let profile_label = |p: Profile| match p {
             Profile::Camera => "Camera default",
+            Profile::Monochrome => "Monochrome (B&W)",
             Profile::Linear => "Linear (none)",
         };
         let before = self.working.profile;
@@ -1931,7 +1932,10 @@ impl RpeApp {
             }
         });
         if is_custom {
-            changed |= slider(ui, "Temp (K)", &mut temp, 2000.0..=12000.0, 5500.0, fine);
+            // Lightroom's Kelvin range for this body; the slider helper maps
+            // wide unipolar ranges logarithmically like Lightroom's temp
+            // control, so mid-drag sensitivity stays usable near daylight.
+            changed |= slider(ui, "Temp (K)", &mut temp, 2000.0..=50000.0, 5500.0, fine);
             changed |= slider(ui, "Tint", &mut tint, -150.0..=150.0, 0.0, fine);
         }
         if changed {
@@ -2004,6 +2008,7 @@ impl RpeApp {
             d.saturation,
             fine,
         );
+        edited |= slider(ui, "Dehaze", &mut w.dehaze, -100.0..=100.0, d.dehaze, fine);
         if edited {
             self.save_working();
         }
@@ -2250,6 +2255,10 @@ fn slider(
     // Bipolar sliders (those that can go negative, e.g. ±100 adjustments) show an
     // explicit '+' on positives; unipolar ones (e.g. Temp in Kelvin) don't.
     let signed = lo < 0.0;
+    // Wide unipolar ranges (only Temp today) get a log mapping, like
+    // Lightroom's temperature control — linear would cram 2000–8000K, where
+    // photos actually live, into the first sliver of travel.
+    let logarithmic = !signed && lo > 0.0 && hi / lo >= 10.0;
     // Per-slider key for the drag anchor we stash across frames.
     let anchor_id = ui.id().with(label);
     let mut anchor: Option<(f64, f64)> = ui.memory(|m| m.data.get_temp(anchor_id));
@@ -2276,6 +2285,7 @@ fn slider(
             *value as f64
         })
         .text(label)
+        .logarithmic(logarithmic)
         .custom_formatter(move |n, decimals| {
             // Match egui's default formatting, but on bipolar sliders show an
             // explicit '+' on positives (it already shows '-' on negatives).
@@ -2648,6 +2658,7 @@ mod smoke {
             wb_coeffs: [2.0, 1.0, 1.7, 1.0],
             color_matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             active_area: None,
+            crop_area: None,
             gps: None,
             copyright: None,
             artist: None,

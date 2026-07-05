@@ -66,8 +66,58 @@ pub fn compare(
     reference: &RgbImage,
     opts: &ParityOptions,
 ) -> ParityReport {
-    let (cw, ch, ours, theirs) = aligned_lab(rendered, reference, opts);
-    report_from_lab(cw, ch, &ours, &theirs)
+    Reference::new(reference, opts).score(rendered)
+}
+
+/// A reference render pre-aligned for repeated scoring: decoded to linear,
+/// resized to the comparison size, and converted to Lab **once**. Use this
+/// (instead of [`compare`]) when scoring many renders against the same
+/// reference — e.g. the calibration fitter's inner loop — where re-aligning
+/// the reference would dominate the cost.
+pub struct Reference {
+    cw: u32,
+    ch: u32,
+    lab: Vec<[f32; 3]>,
+}
+
+impl Reference {
+    pub fn new(reference: &RgbImage, opts: &ParityOptions) -> Reference {
+        let (cw, ch) = compare_size(reference.width(), reference.height(), opts.compare_dim);
+        let lin = resize_linear(&reference_to_linear(reference), cw, ch);
+        Reference {
+            cw,
+            ch,
+            lab: to_lab(&lin),
+        }
+    }
+
+    /// Comparison size `(width, height)` this reference was aligned to.
+    pub fn compare_size(&self) -> (u32, u32) {
+        (self.cw, self.ch)
+    }
+
+    /// Score one rendered image against this reference.
+    pub fn score(&self, rendered: &RenderedImage) -> ParityReport {
+        report_from_lab(self.cw, self.ch, &self.rendered_lab(rendered), &self.lab)
+    }
+
+    /// [`Self::score`] plus the ΔE heatmap, aligning the render only once.
+    pub fn score_with_diff(&self, rendered: &RenderedImage) -> (ParityReport, RgbImage) {
+        let ours = self.rendered_lab(rendered);
+        (
+            report_from_lab(self.cw, self.ch, &ours, &self.lab),
+            diff_from_lab(self.cw, self.ch, &ours, &self.lab),
+        )
+    }
+
+    /// The render, aligned to this reference's comparison size, in Lab.
+    fn rendered_lab(&self, rendered: &RenderedImage) -> Vec<[f32; 3]> {
+        to_lab(&resize_linear(
+            &rendered_to_linear(rendered),
+            self.cw,
+            self.ch,
+        ))
+    }
 }
 
 /// A grayscale ΔE heatmap at the comparison size: brighter = larger perceptual
@@ -78,8 +128,8 @@ pub fn diff_image(
     reference: &RgbImage,
     opts: &ParityOptions,
 ) -> RgbImage {
-    let (cw, ch, ours, theirs) = aligned_lab(rendered, reference, opts);
-    diff_from_lab(cw, ch, &ours, &theirs)
+    let r = Reference::new(reference, opts);
+    diff_from_lab(r.cw, r.ch, &r.rendered_lab(rendered), &r.lab)
 }
 
 /// Both [`compare`] and [`diff_image`] in one pass — aligns (decode + resize +
@@ -89,10 +139,7 @@ pub fn compare_with_diff(
     reference: &RgbImage,
     opts: &ParityOptions,
 ) -> (ParityReport, RgbImage) {
-    let (cw, ch, ours, theirs) = aligned_lab(rendered, reference, opts);
-    let report = report_from_lab(cw, ch, &ours, &theirs);
-    let diff = diff_from_lab(cw, ch, &ours, &theirs);
-    (report, diff)
+    Reference::new(reference, opts).score_with_diff(rendered)
 }
 
 /// ΔE76: Euclidean distance between two CIELAB triples.
@@ -153,22 +200,26 @@ fn diff_from_lab(cw: u32, ch: u32, ours: &[[f32; 3]], theirs: &[[f32; 3]]) -> Rg
     out
 }
 
-/// Decode both images to linear light, resize to a common size, and convert to
-/// per-pixel CIELAB. Returns `(width, height, ours, theirs)` with matching lengths.
-fn aligned_lab(
-    rendered: &RenderedImage,
-    reference: &RgbImage,
-    opts: &ParityOptions,
-) -> (u32, u32, Vec<[f32; 3]>, Vec<[f32; 3]>) {
-    let (cw, ch) = compare_size(reference.width(), reference.height(), opts.compare_dim);
-    let ours = resize_linear(&rendered_to_linear(rendered), cw, ch);
-    let theirs = resize_linear(&reference_to_linear(reference), cw, ch);
-    let to_lab = |img: &LinearImage| -> Vec<[f32; 3]> {
-        img.pixels()
-            .map(|p| color::linear_srgb_to_lab(p.0))
-            .collect()
-    };
-    (cw, ch, to_lab(&ours), to_lab(&theirs))
+/// Downscale a reference render for storage as a compact fixture, using the
+/// **same linear-light Triangle resize** the comparison itself uses — so
+/// scoring against the prepared copy gives (nearly) the same numbers as
+/// scoring against the full-resolution original, at a fraction of the bytes.
+/// `max_dim` should stay comfortably above [`ParityOptions::compare_dim`].
+pub fn prepare_reference(reference: &RgbImage, max_dim: u32) -> RgbImage {
+    let (w, h) = compare_size(reference.width(), reference.height(), max_dim);
+    let lin = resize_linear(&reference_to_linear(reference), w, h);
+    let mut out = RgbImage::new(w, h);
+    for (dst, src) in out.pixels_mut().zip(lin.pixels()) {
+        *dst = Rgb(src.0.map(|c| (color::srgb_gamma(c) * 255.0 + 0.5) as u8));
+    }
+    out
+}
+
+/// Per-pixel CIELAB of a linear-light image.
+fn to_lab(img: &LinearImage) -> Vec<[f32; 3]> {
+    img.pixels()
+        .map(|p| color::linear_srgb_to_lab(p.0))
+        .collect()
 }
 
 /// Comparison size: the reference aspect ratio scaled so its longer side is
@@ -273,5 +324,45 @@ mod tests {
     fn compare_size_preserves_aspect_and_never_upscales() {
         assert_eq!(compare_size(8640, 5760, 512), (512, 341));
         assert_eq!(compare_size(100, 50, 512), (100, 50)); // smaller than dim
+    }
+
+    #[test]
+    fn diff_heatmap_is_black_when_identical_and_bright_when_far_off() {
+        let ours = solid_rendered(64, 48, [120, 80, 200]);
+        let opts = ParityOptions::default();
+        let (r, diff) = compare_with_diff(&ours, &solid_reference(64, 48, [120, 80, 200]), &opts);
+        assert!(r.delta_e_mean < 1e-3, "{r:?}");
+        assert!(diff.pixels().all(|p| p.0[0] <= 1), "identical → black map");
+        let diff = diff_image(&ours, &solid_reference(64, 48, [10, 200, 30]), &opts);
+        assert!(
+            diff.pixels().all(|p| p.0[0] > 50),
+            "gross error → bright map"
+        );
+    }
+
+    #[test]
+    fn reference_reports_its_comparison_size_and_scores_like_compare() {
+        let ours = solid_rendered(100, 75, [200, 50, 50]);
+        let theirs = solid_reference(800, 600, [200, 50, 50]);
+        let opts = ParityOptions::default();
+        let r = Reference::new(&theirs, &opts);
+        assert_eq!(r.compare_size(), (512, 384));
+        let (score, _) = r.score_with_diff(&ours);
+        assert!(score.delta_e_mean < 1.0, "{score:?}");
+    }
+
+    #[test]
+    fn prepared_reference_scores_like_the_full_resolution_original() {
+        let ours = solid_rendered(100, 75, [90, 140, 60]);
+        let full = solid_reference(1600, 1200, [80, 130, 70]);
+        let prepared = prepare_reference(&full, 1024);
+        assert_eq!((prepared.width(), prepared.height()), (1024, 768));
+        let opts = ParityOptions::default();
+        let a = compare(&ours, &full, &opts);
+        let b = compare(&ours, &prepared, &opts);
+        assert!(
+            (a.delta_e_mean - b.delta_e_mean).abs() < 0.1,
+            "{a:?} vs {b:?}"
+        );
     }
 }

@@ -49,19 +49,28 @@ When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
 - **PR gate** — required "How to verify / reproduce" section; and source changes
   must come with test changes or an explicit `no-e2e: <reason>` (see
   `scripts/pr_gate.py`).
-- **Parity non-regression** — the default render is scored against a Lightroom
-  reference export (CIELAB, split into tone/color; see
-  `documentation/render-pipeline.md`) and **ratcheted** against
-  `crates/rpe-core/tests/parity_baseline.json`: any metric drifting above its
-  committed baseline (+ small tolerance) fails. Improvements pass; intentional
-  trade-offs update the baseline in the same PR, so the regression is a
-  reviewable diff.
+- **Parity non-regression** — the default render (full-res) **and every
+  Lightroom single-slider sweep** (preview-res; exposure, contrast,
+  highlights/shadows, whites/blacks, vibrance/saturation, temp/tint) are
+  scored against their Lightroom reference exports (CIELAB, split into
+  tone/color; see `documentation/render-pipeline.md`) and **ratcheted**
+  against `crates/rpe-core/tests/parity_baseline.json`: any metric drifting
+  above its committed baseline (+ small tolerance) fails. Improvements pass;
+  intentional trade-offs regenerate the baseline in the same PR
+  (`RPE_UPDATE_BASELINE=1 cargo test -p rpe-core --release --test
+  parity_samples -- --ignored`), so the regression is a reviewable diff. The
+  sweep-to-settings table lives in `rpe_core::test_support::lr_sweep_cases`;
+  the render constants those cases pin are fit offline by
+  `crates/rpe-core/examples/calibrate.rs` (see its module docs).
 
 ## Test fixtures
 
 Decode/render tests need a real RAW, and the parity gate needs its Lightroom
-reference render. Both fixtures — the 54 MB Sony A1 II sample and its 22 MB
-Lightroom-defaults JPEG — are **not** in git (large, not redistributable). They
+reference renders. The fixtures — the 54 MB Sony A1 II sample, its 22 MB
+Lightroom-defaults JPEG, and the compact per-slider sweep references
+(`DSC00121-lr-*.png`, ~1 MB each, downscaled from the full Lightroom exports
+by `crates/rpe-core/examples/prep_reference.rs` using the parity metric's own
+linear-light resize) — are **not** in git (large, not redistributable). They
 live as assets on a **private GitHub Release** (`test-fixtures` tag) and are
 fetched by `scripts/fetch-sample.sh`:
 

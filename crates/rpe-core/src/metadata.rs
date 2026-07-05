@@ -157,6 +157,13 @@ pub struct ImageMetadata {
     #[serde(default)]
     pub active_area: Option<ActiveArea>,
 
+    /// The camera's recommended crop rectangle `[x, y, w, h]` (absolute sensor
+    /// coordinates) — what in-camera JPEGs and Lightroom render, typically a
+    /// hair smaller than the active area. `None` for catalogs that predate the
+    /// field or decoders that don't report one.
+    #[serde(default)]
+    pub crop_area: Option<ActiveArea>,
+
     pub gps: Option<GpsCoord>,
 
     pub copyright: Option<String>,
@@ -260,6 +267,7 @@ mod tests {
             wb_coeffs: [1.0; 4],
             color_matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             active_area: None,
+            crop_area: None,
             gps: None,
             copyright: None,
             artist: None,

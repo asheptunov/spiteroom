@@ -59,6 +59,9 @@ pub enum Profile {
     /// The camera-matched base look: baseline exposure + base tone curve.
     #[default]
     Camera,
+    /// Black & white: the camera base look with a fitted channel-mixer
+    /// grayscale conversion (Lightroom's Adobe Monochrome analogue).
+    Monochrome,
     /// No base look — the bare scene-linear→sRGB render. A flat starting
     /// point, and an honest view of the sensor data.
     Linear,
@@ -67,13 +70,14 @@ pub enum Profile {
 impl Profile {
     /// Every profile, in display order — drives the GUI dropdown and the parse
     /// error hint, so new entries are automatically listed everywhere.
-    pub const ALL: [Profile; 2] = [Profile::Camera, Profile::Linear];
+    pub const ALL: [Profile; 3] = [Profile::Camera, Profile::Monochrome, Profile::Linear];
 
     /// Canonical lowercase name: the serde wire form (must match
     /// `rename_all = "snake_case"` above) and the CLI parse/print form.
     pub fn name(self) -> &'static str {
         match self {
             Profile::Camera => "camera",
+            Profile::Monochrome => "monochrome",
             Profile::Linear => "linear",
         }
     }
@@ -156,6 +160,11 @@ pub struct DevelopSettings {
     pub vibrance: f32,
     pub saturation: f32,
 
+    /// Dehaze, -100..=100 (+ cuts haze, − adds it). `#[serde(default)]` so
+    /// catalogs predating the field load as 0.
+    #[serde(default)]
+    pub dehaze: f32,
+
     /// Geometry. `None` crop means full frame; orientation override rotates on
     /// top of the EXIF orientation (e.g. user-applied 90° turns).
     pub crop: Option<Crop>,
@@ -176,6 +185,7 @@ impl Default for DevelopSettings {
             blacks: 0.0,
             vibrance: 0.0,
             saturation: 0.0,
+            dehaze: 0.0,
             crop: None,
             orientation: None,
         }
@@ -191,6 +201,28 @@ impl DevelopSettings {
     /// Reset to defaults (clears all edits).
     pub fn reset(&mut self) {
         *self = DevelopSettings::default();
+    }
+
+    /// Set one numeric develop control by name — the single name→field map
+    /// shared by the CLI's `--set` and the Lightroom sweep table, so a new
+    /// slider can't reach one consumer and silently miss the other. Returns
+    /// `false` for unknown names (callers pick their own error policy).
+    pub fn set_slider(&mut self, name: &str, v: f32) -> bool {
+        match name {
+            "exposure" => self.exposure = v,
+            "contrast" => self.contrast = v,
+            "highlights" => self.highlights = v,
+            "shadows" => self.shadows = v,
+            "whites" => self.whites = v,
+            "blacks" => self.blacks = v,
+            "vibrance" => self.vibrance = v,
+            "saturation" => self.saturation = v,
+            "dehaze" => self.dehaze = v,
+            "temperature" => self.white_balance = self.white_balance.with_temperature(v),
+            "tint" => self.white_balance = self.white_balance.with_tint(v),
+            _ => return false,
+        }
+        true
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
@@ -209,6 +241,47 @@ mod tests {
     #[test]
     fn default_is_identity() {
         assert!(DevelopSettings::default().is_identity());
+    }
+
+    #[test]
+    fn set_slider_reaches_every_control_and_rejects_unknown() {
+        let mut s = DevelopSettings::default();
+        for name in [
+            "exposure",
+            "contrast",
+            "highlights",
+            "shadows",
+            "whites",
+            "blacks",
+            "vibrance",
+            "saturation",
+            "dehaze",
+        ] {
+            assert!(s.set_slider(name, 42.0), "unknown slider '{name}'");
+        }
+        assert_eq!(
+            [
+                s.exposure,
+                s.contrast,
+                s.highlights,
+                s.shadows,
+                s.whites,
+                s.blacks,
+                s.vibrance,
+                s.saturation,
+                s.dehaze
+            ],
+            [42.0; 9]
+        );
+        assert!(s.set_slider("temperature", 6500.0) && s.set_slider("tint", 12.0));
+        assert_eq!(
+            s.white_balance,
+            WhiteBalance::Custom {
+                temperature: 6500.0,
+                tint: 12.0
+            }
+        );
+        assert!(!s.set_slider("bogus", 1.0));
     }
 
     #[test]

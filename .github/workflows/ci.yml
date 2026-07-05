@@ -111,11 +111,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/fetch-sample.sh
       - name: Parity non-regression vs committed baseline
-        # Renders the sample RAW at defaults, scores it against the Lightroom
+        # Renders the sample RAW at defaults (full-res) plus every Lightroom
+        # single-slider sweep (preview res), scores each against its Lightroom
         # reference (CIELAB, split into tone/color), and fails if any metric
         # drifts above crates/rpe-core/tests/parity_baseline.json + tolerance.
-        # RPE_REQUIRE_SAMPLES turns a missing-fixture skip into a failure so
-        # the gate can't silently pass.
+        # --release: the sweep is ~60 renders of a 50MP RAW; debug would take
+        # tens of minutes. RPE_REQUIRE_SAMPLES turns a missing-fixture skip
+        # into a failure so the gate can't silently pass.
         env:
           RPE_REQUIRE_SAMPLES: 1
-        run: cargo test -p rpe-core --test parity_samples -- --ignored --nocapture
+        run: cargo test -p rpe-core --release --test parity_samples -- --ignored --nocapture

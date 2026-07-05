@@ -115,9 +115,9 @@ enum Command {
         reference: PathBuf,
         /// Develop adjustments as `field=value` (repeatable), e.g.
         /// `--set exposure=1.0 --set contrast=50`. Fields: exposure, contrast,
-        /// highlights, shadows, whites, blacks, vibrance, saturation,
-        /// temperature, tint, profile (camera|linear). Omit for a defaults
-        /// render.
+        /// highlights, shadows, whites, blacks, vibrance, saturation, dehaze,
+        /// temperature, tint, profile (camera|monochrome|linear). Omit for a
+        /// defaults render.
         #[arg(long = "set", value_name = "FIELD=VALUE")]
         set: Vec<String>,
         /// Longer side both images are resized to before comparison.
@@ -170,7 +170,8 @@ enum DevelopAction {
     #[command(allow_negative_numbers = true)]
     Set {
         id: i64,
-        /// Base profile: `camera` (default look) or `linear` (no base look).
+        /// Base profile: `camera` (default look), `monochrome` (B&W), or
+        /// `linear` (no base look).
         #[arg(long)]
         profile: Option<Profile>,
         #[arg(long)]
@@ -189,6 +190,8 @@ enum DevelopAction {
         vibrance: Option<f32>,
         #[arg(long)]
         saturation: Option<f32>,
+        #[arg(long)]
+        dehaze: Option<f32>,
         /// Custom white-balance temperature in Kelvin.
         #[arg(long)]
         wb_temp: Option<f32>,
@@ -555,6 +558,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             blacks,
             vibrance,
             saturation,
+            dehaze,
             wb_temp,
             wb_tint,
             wb_asshot,
@@ -589,6 +593,9 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             }
             if let Some(v) = saturation {
                 d.saturation = v;
+            }
+            if let Some(v) = dehaze {
+                d.dehaze = v;
             }
             if wb_asshot {
                 d.white_balance = WhiteBalance::AsShot;
@@ -639,6 +646,7 @@ fn cmd_render(
     }
     let renderer = CpuRenderer {
         histogram_bins: bins,
+        ..Default::default()
     };
     let params = match max_dim {
         Some(d) => RenderParams::for_max_dim(&decoded, d),
@@ -753,18 +761,8 @@ fn apply_set(settings: &mut DevelopSettings, set: &[String]) -> Result<()> {
             .trim()
             .parse()
             .with_context(|| format!("parsing value in --set '{entry}'"))?;
-        match field {
-            "exposure" => settings.exposure = v,
-            "contrast" => settings.contrast = v,
-            "highlights" => settings.highlights = v,
-            "shadows" => settings.shadows = v,
-            "whites" => settings.whites = v,
-            "blacks" => settings.blacks = v,
-            "vibrance" => settings.vibrance = v,
-            "saturation" => settings.saturation = v,
-            "temperature" => settings.white_balance = settings.white_balance.with_temperature(v),
-            "tint" => settings.white_balance = settings.white_balance.with_tint(v),
-            other => return Err(anyhow!("unknown --set field '{other}'")),
+        if !settings.set_slider(field, v) {
+            return Err(anyhow!("unknown --set field '{field}'"));
         }
     }
     Ok(())
@@ -799,6 +797,7 @@ fn print_develop(d: &DevelopSettings) {
     f("blacks", d.blacks);
     f("vibrance", d.vibrance);
     f("saturation", d.saturation);
+    f("dehaze", d.dehaze);
     if let Some(c) = d.crop {
         if !c.is_full_frame() {
             println!(

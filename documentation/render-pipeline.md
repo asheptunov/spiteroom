@@ -47,20 +47,47 @@ develop pane — Lightroom's Profile picker): **Camera default** applies the bas
 look and is the default; **Linear** bypasses the stage for the bare
 scene-linear→sRGB render (a flat starting point, and an honest view of the
 sensor data). Real per-camera profiles (#18) become further entries. The Camera
-default look is:
+default look — every constant of which lives in **`Calibration`**
+(`calibration.rs`) and was **fit against Lightroom reference exports** by
+`examples/calibrate.rs` — is:
 
-- **Baseline exposure** (`BASE_EXPOSURE_EV`) — a linear gain folded in with the
+- **Baseline exposure** (`base_exposure_ev`) — a linear gain folded in with the
   user's exposure slider, analogous to a DNG profile's `BaselineExposure`.
-- **Base tone curve** (`base_tone`, strength `BASE_CONTRAST`) — a medium-
-  contrast S-curve in display space with fixed endpoints. It's per-channel, so
-  it also carries the gentle saturation a camera look has.
+- **Base tone curve** (`base_curve`) — a monotone cubic spline through fixed
+  knot positions (`BASE_CURVE_XS`), applied per display-referred channel (so it
+  also carries the gentle saturation a camera look has).
+- **Look matrix** (`look_matrix`) — a rows-sum-to-1 3×3 refinement composed
+  onto the camera→sRGB matrix in linear light; redistributes hue/saturation
+  while keeping neutrals neutral (the counterpart of a DCP profile's hue/sat
+  table).
+- **Chroma trims** (`base_chroma`, `chroma_by_luma`) — a global chroma gain
+  plus a luma-dependent one (camera renderers roll saturation off toward
+  clipping and mute it in shadows).
+- **WB trim** (`wb_trim`) — small R/B multipliers absorbing the cast between
+  the camera-reported neutrals + matrix and Lightroom's profile.
+- **Highlight shoulder** (`exposure_shoulder`) — a rational soft knee on the
+  linear value before the hard clip, matching Lightroom's rolloff under +EV.
 
 The user's tonal sliders are **deltas on top of this base** — the base curve and
 the slider `ToneCurve` are composed into one LUT (base first), so a default
-render shows the profile look and sliders move relative to it. Both constants
-were fit by minimizing the perceptual difference against a Lightroom reference
-(see *Parity* below); a real per-camera profile (DCP / look table) is the deeper
-follow-up (issue #18).
+render shows the profile look and sliders move relative to it. The slider
+**responses** (per-sign strengths, region windows, response exponents — see
+`Calibration`'s slider fields) were fit family-by-family against Lightroom
+exports of single-slider sweeps, so "contrast +50" here means what it means in
+Lightroom, within the parity tolerances the CI gate ratchets. A real per-camera
+profile (DCP / look table) is the deeper follow-up (issue #18).
+
+### Calibration workflow (refitting the constants)
+
+`cargo run --release -p rpe-core --example calibrate -- <modes>` decodes
+`samples/DSC00121.ARW` once, renders candidate calibrations at preview
+resolution, scores each against the matching Lightroom export with the parity
+metric, and minimizes mean ΔE with Nelder–Mead. Modes fit parameter subsets
+(`base`, `chroma`, `exposure`, `contrast`, `highlights`, `shadows`, `whites`,
+`blacks`, `saturation`, `vibrance`, `wb`); `report` scores everything without
+fitting. Paste the printed struct into `Calibration::default`, regenerate
+`tests/parity_baseline.json` (`RPE_UPDATE_BASELINE=1`, see `docs/TESTING.md`),
+and commit both.
 
 ### Parity (measuring "close to Lightroom")
 
@@ -132,26 +159,48 @@ than shifting color. Finally the sRGB transfer function (`srgb_gamma`, the
 standard piecewise 2.4 curve) encodes linear light to display values.
 
 **White balance.** *As-shot* uses the camera's recorded multipliers. *Custom*
-takes a temperature (Kelvin) + tint: `color::cct_to_xyz` finds the Planckian
-white point (Kim et al.'s CCT→chromaticity approximation), and the neutralizing
-camera multipliers are the reciprocal of that white's camera response
-(`color_matrix · XYZ_white`), normalized to green. Higher Kelvin → warmer image
-(matching the Lightroom convention).
+takes a temperature (Kelvin) + tint and is **anchored at the as-shot
+estimate**: `color::estimate_temp_tint` inverts the CCT model
+(`color::cct_to_xyz`, Kim et al.'s Planckian approximation, through
+`color_matrix`) to find what temp/tint the as-shot multipliers read as, and
+the user's setting is applied as a *relative* move from there (in mired for
+temperature) — so dialing in the as-shot numbers reproduces the as-shot
+render, the Lightroom semantic. The `Calibration`'s `wb_temp_gain` /
+`wb_tint_gain` map Lightroom's slider units onto the model's, and
+`wb_temp_bias_mired` / `wb_tint_bias` correct our estimator's systematic
+disagreement with Lightroom's labeling for this sensor. Higher Kelvin →
+warmer image (the Lightroom convention).
 
 ### Tone & color
 Done in **display-referred** space (after gamma), where the sliders behave
 predictably. The five tonal sliders compose one curve (`ToneCurve`): blacks/
 whites remap the endpoints (levels), highlights/shadows lift or recover each end
 via localized smoothstep weights, and contrast blends toward an S-curve (or its
-analytic inverse for negative contrast). This is **composed onto the base
-profile curve** (base first) and **baked once into a 1024-entry LUT** per render,
-so the hot loop is a single table lookup per channel — 4× finer than 8-bit
-output, so no banding. The LUT carries the profile's base curve (when the
-profile has one) with the slider `ToneCurve` composed on top (when any tonal
-slider is non-zero), and is skipped entirely when neither contributes — so a
-Linear-profile render at default sliders is a true passthrough. Vibrance/saturation (`ColorAdjust`) then scale chroma around luma, with
-vibrance weighted by `1 − current_sat` to spare already-saturated pixels, and
-short-circuit when both are zero. Output is quantized to 8-bit RGBA.
+analytic inverse for negative contrast; past a full blend the curve composes
+onto itself). Each slider's reach — per-sign strength/range, region window,
+response exponent — comes from the fitted `Calibration`, so the numbers track
+Lightroom's. The curve is **composed onto the base profile curve** (base
+first) and **baked once into a 1024-entry LUT** per render, so the hot loop is
+a single table lookup per channel — 4× finer than 8-bit output, so no banding.
+The LUT carries the profile's base curve (when the profile has one) with the
+slider `ToneCurve` composed on top (when any tonal slider is non-zero), and is
+skipped entirely when neither contributes — so a Linear-profile render at
+default sliders is a true passthrough.
+
+**Dehaze** also lives in the LUT, between the base curve and the slider curve:
+positive values subtract a fitted (white) airlight veil `(v − d)/(1 − d)`,
+negative ones blend it back in, and a fitted S-contrast term rebalances the
+slope either way. A chroma coupling rides on the profile's chroma gain so
+cutting haze saturates the image like Lightroom's dehaze does. **Monochrome**
+is the camera base look plus a fitted channel-mixer gray conversion (composed
+into the color matrix as three identical weight rows) and a small extra
+baseline EV — B&W profiles render a touch brighter.
+
+Vibrance/saturation (`ColorAdjust`)
+then scale chroma around luma — responses `1 + sign·scale·|v|^gamma` with
+fitted per-sign scales, vibrance weighted by `(1 − current_sat)^w` to spare
+already-saturated pixels — and short-circuit at defaults. Output is quantized
+to 8-bit RGBA.
 
 ### Resolution (why previews are fast)
 A 50MP full-res develop takes ~1–2s. An interactive preview doesn't need full

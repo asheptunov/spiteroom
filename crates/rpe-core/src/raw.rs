@@ -48,6 +48,21 @@ pub struct DecodedRaw {
     pub height: usize,
     /// One sample per photosite (CFA/Bayer mosaic), already in u16.
     pub samples: Vec<u16>,
+    /// Lazily computed [`Self::as_shot_temp_tint`] (the CCT-model grid search
+    /// is ~ms of work; renders re-run per slider tick, so cache per image).
+    pub as_shot_estimate: OnceLock<(f32, f32)>,
+}
+
+impl DecodedRaw {
+    /// The `(temperature K, tint)` the as-shot white balance reads as through
+    /// the CCT model inversion ([`crate::color::estimate_temp_tint`]),
+    /// computed once per image and cached.
+    pub fn as_shot_temp_tint(&self) -> (f32, f32) {
+        *self.as_shot_estimate.get_or_init(|| {
+            let c = self.metadata.wb_coeffs;
+            crate::color::estimate_temp_tint(&self.metadata.color_matrix, [c[0], c[1], c[2]])
+        })
+    }
 }
 
 /// Run a decoder-facing closure, converting decoder **panics** into decode
@@ -164,6 +179,7 @@ fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
         width: raw.width,
         height: raw.height,
         samples,
+        as_shot_estimate: OnceLock::new(),
     })
 }
 
@@ -186,9 +202,9 @@ fn map_metadata(md: &rawler::decoders::RawMetadata, raw: &RawImage) -> ImageMeta
     let black_levels = raw.blacklevel.as_vec();
     let wb_coeffs = sanitize_wb(raw.wb_coeffs);
     let color_matrix = map_color_matrix(raw);
-    let active_area = raw
-        .active_area
-        .map(|r| [r.p.x as u32, r.p.y as u32, r.d.w as u32, r.d.h as u32]);
+    let rect = |r: rawler::imgop::Rect| [r.p.x as u32, r.p.y as u32, r.d.w as u32, r.d.h as u32];
+    let active_area = raw.active_area.map(rect);
+    let crop_area = raw.crop_area.map(rect);
 
     let gps = exif.gps.as_ref().and_then(|g| {
         let lat = dms_to_decimal(g.gps_latitude?, g.gps_latitude_ref.as_deref());
@@ -219,6 +235,7 @@ fn map_metadata(md: &rawler::decoders::RawMetadata, raw: &RawImage) -> ImageMeta
         wb_coeffs,
         color_matrix,
         active_area,
+        crop_area,
         gps,
         copyright: exif.copyright.clone(),
         artist: exif.artist.clone(),
