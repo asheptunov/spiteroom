@@ -325,4 +325,44 @@ mod tests {
         assert_eq!(compare_size(8640, 5760, 512), (512, 341));
         assert_eq!(compare_size(100, 50, 512), (100, 50)); // smaller than dim
     }
+
+    #[test]
+    fn diff_heatmap_is_black_when_identical_and_bright_when_far_off() {
+        let ours = solid_rendered(64, 48, [120, 80, 200]);
+        let opts = ParityOptions::default();
+        let (r, diff) = compare_with_diff(&ours, &solid_reference(64, 48, [120, 80, 200]), &opts);
+        assert!(r.delta_e_mean < 1e-3, "{r:?}");
+        assert!(diff.pixels().all(|p| p.0[0] <= 1), "identical → black map");
+        let diff = diff_image(&ours, &solid_reference(64, 48, [10, 200, 30]), &opts);
+        assert!(
+            diff.pixels().all(|p| p.0[0] > 50),
+            "gross error → bright map"
+        );
+    }
+
+    #[test]
+    fn reference_reports_its_comparison_size_and_scores_like_compare() {
+        let ours = solid_rendered(100, 75, [200, 50, 50]);
+        let theirs = solid_reference(800, 600, [200, 50, 50]);
+        let opts = ParityOptions::default();
+        let r = Reference::new(&theirs, &opts);
+        assert_eq!(r.compare_size(), (512, 384));
+        let (score, _) = r.score_with_diff(&ours);
+        assert!(score.delta_e_mean < 1.0, "{score:?}");
+    }
+
+    #[test]
+    fn prepared_reference_scores_like_the_full_resolution_original() {
+        let ours = solid_rendered(100, 75, [90, 140, 60]);
+        let full = solid_reference(1600, 1200, [80, 130, 70]);
+        let prepared = prepare_reference(&full, 1024);
+        assert_eq!((prepared.width(), prepared.height()), (1024, 768));
+        let opts = ParityOptions::default();
+        let a = compare(&ours, &full, &opts);
+        let b = compare(&ours, &prepared, &opts);
+        assert!(
+            (a.delta_e_mean - b.delta_e_mean).abs() < 0.1,
+            "{a:?} vs {b:?}"
+        );
+    }
 }

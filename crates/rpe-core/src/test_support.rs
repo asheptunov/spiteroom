@@ -135,3 +135,38 @@ pub fn lr_sweep_cases(family: Option<&str>) -> Vec<(String, DevelopSettings)> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweep_families_partition_the_full_table() {
+        let all = lr_sweep_cases(None);
+        assert_eq!(all.len(), 65);
+        let by_family: usize = LR_SWEEP_FAMILIES
+            .iter()
+            .map(|f| {
+                let cases = lr_sweep_cases(Some(f));
+                assert!(!cases.is_empty(), "family '{f}' generates no cases");
+                cases.len()
+            })
+            .sum();
+        assert_eq!(by_family, all.len(), "families must partition the table");
+        assert!(lr_sweep_cases(Some("bogus")).is_empty());
+    }
+
+    #[test]
+    fn custom_wb_settings_only_touches_white_balance() {
+        assert_eq!(
+            custom_wb_settings(6500.0, 12.0),
+            DevelopSettings {
+                white_balance: WhiteBalance::Custom {
+                    temperature: 6500.0,
+                    tint: 12.0
+                },
+                ..Default::default()
+            }
+        );
+    }
+}

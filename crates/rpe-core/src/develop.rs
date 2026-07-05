@@ -244,6 +244,47 @@ mod tests {
     }
 
     #[test]
+    fn set_slider_reaches_every_control_and_rejects_unknown() {
+        let mut s = DevelopSettings::default();
+        for name in [
+            "exposure",
+            "contrast",
+            "highlights",
+            "shadows",
+            "whites",
+            "blacks",
+            "vibrance",
+            "saturation",
+            "dehaze",
+        ] {
+            assert!(s.set_slider(name, 42.0), "unknown slider '{name}'");
+        }
+        assert_eq!(
+            [
+                s.exposure,
+                s.contrast,
+                s.highlights,
+                s.shadows,
+                s.whites,
+                s.blacks,
+                s.vibrance,
+                s.saturation,
+                s.dehaze
+            ],
+            [42.0; 9]
+        );
+        assert!(s.set_slider("temperature", 6500.0) && s.set_slider("tint", 12.0));
+        assert_eq!(
+            s.white_balance,
+            WhiteBalance::Custom {
+                temperature: 6500.0,
+                tint: 12.0
+            }
+        );
+        assert!(!s.set_slider("bogus", 1.0));
+    }
+
+    #[test]
     fn wb_helpers_seed_and_preserve_axes() {
         // From As-shot, setting one axis seeds the other from CUSTOM_WB_SEED.
         assert_eq!(
