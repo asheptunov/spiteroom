@@ -2,7 +2,8 @@
 //! a real-decode test gated on the sample ARW being present.
 
 use rpe_catalog::{
-    filter, group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, NewAsset, SortKey, SortOrder,
+    filter, folder_tree, group, sort, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy,
+    NewAsset, SortKey, SortOrder,
 };
 use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
 
@@ -182,6 +183,94 @@ fn filter_sort_group() {
     assert_eq!(groups.iter().map(|g| g.assets.len()).sum::<usize>(), 3);
 }
 
+#[test]
+fn folder_tree_and_filtering_are_derived_from_asset_paths() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let birds = cat
+        .insert_asset(&new_asset(
+            "/library/2026/birds/a.arw",
+            "h-a",
+            "2026-06-13T08:00:00",
+            100,
+        ))
+        .unwrap();
+    let _mammals = cat
+        .insert_asset(&new_asset(
+            "/library/2026/mammals/b.arw",
+            "h-b",
+            "2026-06-14T09:00:00",
+            800,
+        ))
+        .unwrap();
+    let missing = cat
+        .insert_asset(&new_asset(
+            "/offline/card/c.arw",
+            "h-c",
+            "2026-06-15T10:00:00",
+            400,
+        ))
+        .unwrap();
+    let unknown = cat
+        .insert_asset(&new_asset("loose.arw", "h-d", "2026-06-16T11:00:00", 200))
+        .unwrap();
+    cat.set_missing(missing, true).unwrap();
+
+    let assets = cat.all_assets().unwrap();
+    let folders = folder_tree(&assets);
+    let library = folders
+        .iter()
+        .find(|f| f.path.as_deref() == Some(std::path::Path::new("/library")))
+        .expect("root library folder is represented");
+    assert_eq!(library.total_assets, 2, "parent folders count descendants");
+    assert_eq!(
+        library.direct_assets, 0,
+        "only direct photos count as direct"
+    );
+    assert!(!library.contains_missing());
+
+    let offline = folders
+        .iter()
+        .find(|f| f.path.as_deref() == Some(std::path::Path::new("/offline")))
+        .expect("missing folder ancestor is represented");
+    assert_eq!(offline.missing_assets, 1);
+    assert!(offline.contains_missing());
+
+    let unknown_folder = folders
+        .iter()
+        .find(|f| f.path.is_none())
+        .expect("assets without a parent path are grouped separately");
+    assert_eq!(unknown_folder.total_assets, 1);
+    assert!(!unknown_folder.contains_missing());
+
+    let by_parent = filter(
+        assets.clone(),
+        &Filter {
+            folder: Some(FolderFilter::known("/library/2026")),
+            ..Default::default()
+        },
+    );
+    assert_eq!(by_parent.len(), 2, "folder filters include descendants");
+
+    let by_leaf = filter(
+        assets.clone(),
+        &Filter {
+            folder: Some(FolderFilter::known("/library/2026/birds")),
+            ..Default::default()
+        },
+    );
+    assert_eq!(by_leaf.len(), 1);
+    assert_eq!(by_leaf[0].id, birds);
+
+    let unknown_only = filter(
+        assets,
+        &Filter {
+            folder: Some(FolderFilter::Unknown),
+            ..Default::default()
+        },
+    );
+    assert_eq!(unknown_only.len(), 1);
+    assert_eq!(unknown_only[0].id, unknown);
+}
 /// Decodes the real sample if it is present (skips when the gitignored fixture
 /// is absent; `RPE_REQUIRE_SAMPLES` — set in CI, which fetches it — makes
 /// absence a failure instead, so a broken fetch can't silently pass).

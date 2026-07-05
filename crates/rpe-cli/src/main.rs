@@ -10,7 +10,8 @@ use anyhow::{anyhow, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use rpe_catalog::{
-    group, sort, Catalog, ColorLabel, Filter, Flag, GroupBy, RollPolicy, SortKey, SortOrder,
+    group, sort, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, RollPolicy, SortKey,
+    SortOrder,
 };
 use rpe_core::render::{Renderer, StageStatus};
 use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance};
@@ -59,7 +60,7 @@ enum Command {
     Info { id: i64 },
     /// Group assets by an attribute and print counts.
     Groups {
-        /// One of: date, rating, label, flag, make, model, lens, tag.
+        /// One of: date, rating, label, flag, make, model, lens, tag, folder.
         by: String,
     },
     /// Catalog summary statistics.
@@ -154,6 +155,9 @@ struct ListArgs {
     /// Only photos with missing originals.
     #[arg(long)]
     missing: bool,
+    /// Only photos in this folder or one of its subfolders.
+    #[arg(long, value_name = "DIR")]
+    folder: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -377,6 +381,7 @@ fn cmd_list(catalog: &Catalog, args: &ListArgs) -> Result<()> {
         model: args.model.clone(),
         edited: if args.edited { Some(true) } else { None },
         missing: if args.missing { Some(true) } else { None },
+        folder: args.folder.clone().map(FolderFilter::Known),
     };
     let sort_key =
         SortKey::parse(&args.sort).ok_or_else(|| anyhow!("invalid sort key '{}'", args.sort))?;

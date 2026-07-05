@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use egui::load::SizedTexture;
 
-use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, Flag, Module, Session};
+use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, Flag, FolderFilter, Module, Session};
 use rpe_core::{
     Crop, DevelopSettings, ExportFormat, Profile, RgbHistogram, WhiteBalance, DEFAULT_JPEG_QUALITY,
 };
@@ -77,6 +77,8 @@ struct RpeApp {
     export_dialog: Option<ExportDialog>,
     /// In-memory snapshot of the catalog, kept in sync with edits.
     assets: Vec<Asset>,
+    /// Folder currently selected in the Library sidebar; `None` means all photos.
+    folder_filter: Option<FolderFilter>,
     /// Develop adjustments for the active asset (the edit buffer).
     working: DevelopSettings,
     working_id: Option<AssetId>,
@@ -257,6 +259,7 @@ impl RpeApp {
             exporter: Exporter::default(),
             export_dialog: None,
             assets: Vec::new(),
+            folder_filter: None,
             working: DevelopSettings::default(),
             working_id: None,
             history: EditHistory::default(),
@@ -287,6 +290,42 @@ impl RpeApp {
         self.assets.iter_mut().find(|a| a.id == id)
     }
 
+    fn folder_matches(&self, asset: &Asset) -> bool {
+        self.folder_filter
+            .as_ref()
+            .is_none_or(|folder| folder.matches(asset))
+    }
+
+    fn visible_asset_ids(&self) -> Vec<AssetId> {
+        self.assets
+            .iter()
+            .filter(|a| self.folder_matches(a))
+            .map(|a| a.id)
+            .collect()
+    }
+
+    fn visible_items(&self) -> Vec<(AssetId, PathBuf)> {
+        self.assets
+            .iter()
+            .filter(|a| self.folder_matches(a))
+            .map(|a| (a.id, a.path.clone()))
+            .collect()
+    }
+
+    fn set_folder_filter(&mut self, filter: Option<FolderFilter>) {
+        self.folder_filter = filter;
+        let visible = self.visible_asset_ids();
+        if visible.is_empty() {
+            self.session.select(Vec::new());
+        } else if self
+            .session
+            .active_id()
+            .is_some_and(|id| !visible.contains(&id))
+        {
+            self.session.set_active(visible[0]);
+        }
+        self.filmstrip_scrolled = None;
+    }
     /// Ensure the edit buffer matches the active asset.
     fn sync_working(&mut self) {
         let active = self.session.active_id();
@@ -659,24 +698,75 @@ impl RpeApp {
     }
 
     fn library_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        egui::Panel::left("library_folders")
+            .resizable(true)
+            .default_size(260.0)
+            .size_range(200.0..=420.0)
+            .show_inside(ui, |ui| self.folder_sidebar(ui));
+
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.assets.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label("Catalog is empty — enter a folder path above and click Import.");
+                    ui.label("Catalog is empty - choose Import to add photos.");
                 });
                 return;
             }
+
+            let items = self.visible_items();
+            if items.is_empty() {
+                ui.centered_and_justified(|ui| {
+                    ui.label("No photos in the selected folder.");
+                });
+                return;
+            }
+
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let active = self.session.active_id();
-                    // Snapshot the (id, path) list to avoid borrowing self in the loop.
-                    let items: Vec<(AssetId, PathBuf)> =
-                        self.assets.iter().map(|a| (a.id, a.path.clone())).collect();
                     for (id, path) in items {
                         self.thumb_cell(ui, ctx, id, &path, active == Some(id));
                     }
                 });
             });
+        });
+    }
+
+    fn folder_sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Folders");
+        ui.add_space(4.0);
+        let all_label = format!("All Photos ({})", self.assets.len());
+        if ui
+            .selectable_label(self.folder_filter.is_none(), all_label)
+            .clicked()
+        {
+            self.set_folder_filter(None);
+        }
+        ui.separator();
+
+        let folders = rpe_catalog::folder_tree(&self.assets);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for folder in folders {
+                ui.horizontal(|ui| {
+                    ui.add_space(folder.depth as f32 * 14.0);
+                    let selected = self.folder_filter.as_ref() == Some(&folder.filter());
+                    let mut label = format!("{} ({})", folder.label, folder.total_assets);
+                    if folder.contains_missing() {
+                        label.push_str(" !");
+                    }
+                    let hover = folder
+                        .path
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "Assets with no known parent folder".to_string());
+                    if ui
+                        .selectable_label(selected, label)
+                        .on_hover_text(hover)
+                        .clicked()
+                    {
+                        self.set_folder_filter(Some(folder.filter()));
+                    }
+                });
+            }
         });
     }
 
@@ -838,6 +928,7 @@ impl RpeApp {
         let items: Vec<(AssetId, PathBuf, String)> = self
             .assets
             .iter()
+            .filter(|a| self.folder_matches(a))
             .map(|a| (a.id, a.path.clone(), a.display_name()))
             .collect();
         egui::ScrollArea::horizontal().show(ui, |ui| {
@@ -876,7 +967,8 @@ impl RpeApp {
     /// history, and crop mode over to the new photo.
     fn navigate(&mut self, delta: isize) {
         if let Some(active) = self.session.active_id() {
-            if let Some(next) = neighbor(&self.assets, active, delta) {
+            let visible = self.visible_asset_ids();
+            if let Some(next) = neighbor(&visible, active, delta) {
                 self.session.set_active(next);
             }
         }
@@ -1932,11 +2024,11 @@ const FILMSTRIP_HEIGHT: f32 = 88.0;
 /// The asset `delta` steps away from `active` in `assets` order (the order the
 /// Library grid shows). `None` when `active` isn't in the list or the step
 /// walks off an end — navigation stops there rather than wrapping.
-fn neighbor(assets: &[Asset], active: AssetId, delta: isize) -> Option<AssetId> {
-    let idx = assets.iter().position(|a| a.id == active)?;
+fn neighbor(assets: &[AssetId], active: AssetId, delta: isize) -> Option<AssetId> {
+    let idx = assets.iter().position(|id| *id == active)?;
     idx.checked_add_signed(delta)
         .and_then(|i| assets.get(i))
-        .map(|a| a.id)
+        .copied()
 }
 
 /// How many *new* import-grid thumbnails may decode in one frame. Cached ones
@@ -2636,6 +2728,33 @@ mod smoke {
         assert_eq!(app.session.active_id(), Some(ids[0]));
     }
 
+    #[test]
+    fn folder_filter_limits_visible_assets_and_navigation() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut bird0 = fake_asset_n(0);
+        bird0.path = "/library/birds/0.arw".into();
+        let id0 = cat.insert_asset(&bird0).unwrap();
+        let mut mammal = fake_asset_n(1);
+        mammal.path = "/library/mammals/1.arw".into();
+        let id1 = cat.insert_asset(&mammal).unwrap();
+        let mut bird2 = fake_asset_n(2);
+        bird2.path = "/library/birds/2.arw".into();
+        let id2 = cat.insert_asset(&bird2).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.session.set_active(id1);
+        app.session.enter_module(Module::Develop);
+        app.set_folder_filter(Some(FolderFilter::known("/library/birds")));
+
+        assert_eq!(app.visible_asset_ids(), vec![id0, id2]);
+        assert_eq!(app.session.active_id(), Some(id0));
+        app.navigate(1);
+        assert_eq!(app.session.active_id(), Some(id2));
+        app.navigate(1);
+        assert_eq!(app.session.active_id(), Some(id2));
+        app.navigate(-1);
+        assert_eq!(app.session.active_id(), Some(id0));
+    }
     #[test]
     fn navigation_swaps_the_edit_buffer_and_resets_history() {
         let (mut app, ids) = app_with_photos(2);

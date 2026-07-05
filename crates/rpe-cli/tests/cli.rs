@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
 use predicates::prelude::*;
+use rpe_catalog::{Catalog, NewAsset};
+use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
 use tempfile::tempdir;
 
 /// `rpe --catalog <path> ...` against a throwaway catalog.
@@ -18,6 +20,46 @@ fn rpe(catalog: &Path) -> Command {
 }
 
 const ROLL_FIXTURE: &str = "canon_r6ii_roll.CR3";
+fn fake_metadata(captured_at: &str) -> ImageMetadata {
+    ImageMetadata {
+        make: "Sony".into(),
+        model: "ILCE-1M2".into(),
+        lens: None,
+        iso: Some(100),
+        shutter_speed: Some(1.0 / 250.0),
+        aperture: Some(4.0),
+        focal_length: Some(50.0),
+        captured_at: Some(captured_at.into()),
+        orientation: Orientation::Normal,
+        width: 8000,
+        height: 5000,
+        cfa_pattern: "RGGB".into(),
+        cpp: 1,
+        bits_per_sample: 16,
+        white_level: 15360,
+        black_levels: vec![512.0; 4],
+        wb_coeffs: [2.0, 1.0, 1.7, 1.0],
+        color_matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        active_area: None,
+        gps: None,
+        copyright: None,
+        artist: None,
+    }
+}
+
+fn insert_synthetic_asset(cat: &Catalog, path: &str, hash: &str, captured_at: &str) {
+    cat.insert_asset(&NewAsset {
+        path: path.into(),
+        filename: path.rsplit('/').next().unwrap().to_string(),
+        content_hash: hash.into(),
+        file_size: 10_000,
+        captured_at: Some(captured_at.into()),
+        metadata: fake_metadata(captured_at),
+        develop: DevelopSettings::default(),
+        frame_index: 0,
+    })
+    .unwrap();
+}
 
 /// A temp photo dir holding one copy of the roll fixture, or `None` to skip.
 fn staged_roll(dir: &Path) -> Option<PathBuf> {
@@ -152,6 +194,45 @@ fn roll_policy_flags_through_cli() {
         );
 }
 
+#[test]
+fn list_can_filter_by_folder_subtree_and_group_by_folder() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    let cat = Catalog::open(&cat_path).unwrap();
+    insert_synthetic_asset(
+        &cat,
+        "/library/2026/birds/a.arw",
+        "hash-a",
+        "2026-06-13T08:00:00",
+    );
+    insert_synthetic_asset(
+        &cat,
+        "/library/2026/mammals/b.arw",
+        "hash-b",
+        "2026-06-14T09:00:00",
+    );
+    insert_synthetic_asset(&cat, "/library/2025/c.arw", "hash-c", "2025-06-14T09:00:00");
+    drop(cat);
+
+    rpe(&cat_path)
+        .args(["list", "--folder", "/library/2026"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("a.arw")
+                .and(predicate::str::contains("b.arw"))
+                .and(predicate::str::contains("c.arw").not()),
+        );
+
+    rpe(&cat_path)
+        .args(["groups", "folder"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("/library/2026/birds")
+                .and(predicate::str::contains("/library/2026/mammals")),
+        );
+}
 #[test]
 fn groups_invalid_key_fails() {
     let dir = tempdir().unwrap();
