@@ -121,3 +121,56 @@ jobs:
         env:
           RPE_REQUIRE_SAMPLES: 1
         run: cargo test -p rpe-core --release --test parity_samples -- --ignored --nocapture
+
+  bench:
+    # Records decode/render timings each run (issue #19). Intentionally
+    # non-gating: CI runners are noisy, and there's no committed baseline to
+    # compare against, so hard-failing on a slowdown would be flaky. It lays the
+    # measurement foundation — the criterion output is uploaded as an artifact,
+    # and a `time:` summary is written to the job summary — so a regression is
+    # visible in review; automated alerting can be layered on later.
+    name: bench (decode + render timings)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache test fixtures
+        uses: actions/cache@v4
+        with:
+          path: samples
+          key: test-fixtures-${{ hashFiles('scripts/fetch-sample.sh') }}
+      - name: Fetch test fixtures from private release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/fetch-sample.sh
+      - name: Run decode + render benchmarks
+        # Bounded sampling keeps the job to ~1-2 min while still producing
+        # stable point estimates; a saved baseline lets a follow-up run compare.
+        # RPE_REQUIRE_SAMPLES so a broken fixture fetch fails here rather than
+        # silently benching nothing.
+        env:
+          RPE_REQUIRE_SAMPLES: 1
+        run: |
+          cargo bench -p rpe-core --bench pipeline -- \
+            --warm-up-time 1 --measurement-time 3 --sample-size 10 \
+            --save-baseline ci | tee bench.log
+      - name: Timing summary
+        if: always()
+        run: |
+          {
+            echo "### Decode + render timings"
+            echo '```'
+            grep -E '^\S|time:' bench.log | grep -B1 'time:' || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload criterion results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-criterion
+          path: |
+            bench.log
+            target/criterion
+          if-no-files-found: ignore

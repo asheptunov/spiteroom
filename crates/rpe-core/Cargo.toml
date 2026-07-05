@@ -21,3 +21,9 @@ rayon.workspace = true
 image = { workspace = true, features = ["png"] }
 # Orientation E2E writes a patched RAW copy to a temp dir (preview_orientation.rs).
 tempfile = "3"
+# Decode/render microbenchmarks (benches/pipeline.rs).
+criterion = { workspace = true }
+
+[[bench]]
+name = "pipeline"
+harness = false
