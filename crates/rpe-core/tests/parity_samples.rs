@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use rpe_core::render::Renderer;
-use rpe_core::test_support::{fixtures_or_skip, lr_sweep_cases, samples_dir};
+use rpe_core::test_support::{fixtures_or_skip, lr_sweep_cases, samples_dir, LR_DEFAULTS_REF};
 use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, RenderParams};
 
 /// Absolute slack on each metric before a change counts as a regression —
@@ -63,9 +63,7 @@ fn resolve_reference(file: &str) -> Option<PathBuf> {
 #[test]
 #[ignore = "heavy full-res decode; needs samples/ fixtures (scripts/fetch-sample.sh)"]
 fn parity_does_not_regress() {
-    let Some(paths) =
-        fixtures_or_skip(&["DSC00121.ARW", "DSC00121-lightroom-defaults-rendered.jpg"])
-    else {
+    let Some(paths) = fixtures_or_skip(&["DSC00121.ARW", LR_DEFAULTS_REF]) else {
         return;
     };
     let decoded = rpe_core::decode(&paths[0]).expect("decode RAW");

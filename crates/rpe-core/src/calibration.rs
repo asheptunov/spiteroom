@@ -94,16 +94,15 @@ pub struct Calibration {
     /// Exponent on the `(1 − current saturation)` vibrance weight: higher
     /// spares saturated pixels more aggressively.
     pub vibrance_sat_weight: f32,
-    /// Where vibrance's gray target sits between Rec.709 luma (0) and the max
-    /// channel / HSV value (1). Lightroom's vibrance visibly changes
-    /// *lightness* when desaturating — its gray target is not the luma our
-    /// saturation slider preserves — and this lerp lets the fit find it.
-    pub vibrance_luma_target: f32,
 
-    /// Dehaze slider response `[neg, pos]`: how much haze a full slider adds
-    /// (−, airlight blend `v' = v(1−d) + d`) or removes (+, airlight
-    /// subtraction `v' = (v−d)/(1−d)`), applied in linear light.
+    /// Dehaze slider response `[neg, pos]`: how much (white) airlight veil a
+    /// full slider blends in (−, `v' = v(1−d) + d`) or subtracts out (+,
+    /// `v' = (v−d)/(1−d)`), applied **display-referred** in the tone LUT.
     pub dehaze_strength: [f32; 2],
+    /// S-contrast blended in per unit of dehaze, on top of the veil term.
+    /// The fit lands negative: the veil add/subtract already over-rotates
+    /// contrast relative to Lightroom, so this term relaxes it back.
+    pub dehaze_contrast: f32,
     /// Chroma gain per unit of positive dehaze (Lightroom's dehaze visibly
     /// saturates as it cuts haze; negative dehaze desaturates by the same
     /// factor mirrored).
@@ -170,17 +169,17 @@ impl Default for Calibration {
             blacks_range: [0.2325, 0.1363],
             saturation_scale: [1.0574, 1.5533],
             saturation_gamma: [0.9158, 1.0520],
-            vibrance_scale: [1.3034, 1.2268],
-            vibrance_sat_weight: 0.3511,
-            vibrance_luma_target: 0.6,
-            dehaze_strength: [0.15, 0.15],
-            dehaze_chroma: 0.3,
-            mono_weights: [0.2126, 0.7152, 0.0722],
-            mono_exposure_offset_ev: 0.0,
-            wb_temp_gain: 1.0,
-            wb_tint_gain: 1.0,
-            wb_temp_bias_mired: 0.0,
-            wb_tint_bias: 0.0,
+            vibrance_scale: [1.2896, 1.2122],
+            vibrance_sat_weight: 0.3348,
+            dehaze_strength: [0.3906, 0.2148],
+            dehaze_contrast: -0.8264,
+            dehaze_chroma: 0.6506,
+            mono_weights: [0.2487, 0.6207, 0.0],
+            mono_exposure_offset_ev: 0.0444,
+            wb_temp_gain: 0.9174,
+            wb_tint_gain: 1.2346,
+            wb_temp_bias_mired: -23.26,
+            wb_tint_bias: -8.14,
         }
     }
 }
@@ -239,7 +238,8 @@ impl MonotoneSpline {
         if x >= self.xs[n - 1] {
             return self.ys[n - 1];
         }
-        // Knot count is tiny (6); a linear scan beats binary search setup.
+        // Knot count is tiny (8 for the base curve); a linear scan beats
+        // binary search setup.
         let i = (0..n - 1).find(|&i| x < self.xs[i + 1]).unwrap_or(n - 2);
         let h = self.xs[i + 1] - self.xs[i];
         let t = (x - self.xs[i]) / h;

@@ -29,7 +29,7 @@ const RAW_FIXTURE: &str = "DSC00121.ARW";
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut samples = PathBuf::from("samples");
+    let mut samples = test_support::samples_dir();
     let mut max_dim: usize = 1024;
     let mut full_res = false;
     let mut dump_diff: Option<PathBuf> = None;
@@ -46,23 +46,21 @@ fn main() {
                     "usage: calibrate [--samples DIR] [--max-dim N] [--full-res] \
                      [--dump-diff DIR] MODE..."
                 );
-                eprintln!("modes: {}", mode_names().join(", "));
+                eprintln!("modes: {}", MODE_NAMES.join(", "));
                 return;
             }
             m => modes.push(m.to_string()),
         }
     }
     if modes.is_empty() {
-        eprintln!("no fit mode given; modes: {}", mode_names().join(", "));
+        eprintln!("no fit mode given; modes: {}", MODE_NAMES.join(", "));
         std::process::exit(2);
     }
 
     let raw_path = samples.join(RAW_FIXTURE);
     eprintln!("decoding {} ...", raw_path.display());
     let raw = decode(&raw_path).expect("decode RAW fixture");
-    let wb = raw.metadata.wb_coeffs;
-    let (t0, tint0) =
-        rpe_core::color::estimate_temp_tint(&raw.metadata.color_matrix, [wb[0], wb[1], wb[2]]);
+    let (t0, tint0) = raw.as_shot_temp_tint();
     eprintln!("as-shot temp/tint estimate: {t0:.0}K {tint0:+.1} (Lightroom reads 5500K +7)");
     let params = if full_res {
         RenderParams::full()
@@ -78,40 +76,29 @@ fn main() {
     println!("{calib:#?}");
 }
 
-fn mode_names() -> Vec<&'static str> {
-    vec![
-        "report",
-        "base",
-        "chroma",
-        "exposure",
-        "contrast",
-        "highlights",
-        "shadows",
-        "whites",
-        "blacks",
-        "saturation",
-        "vibrance",
-        "wb",
-        "dehaze",
-        "mono",
-    ]
-}
+/// Every fit mode `run_mode` accepts.
+const MODE_NAMES: &[&str] = &[
+    "report",
+    "base",
+    "chroma",
+    "exposure",
+    "contrast",
+    "highlights",
+    "shadows",
+    "whites",
+    "blacks",
+    "saturation",
+    "vibrance",
+    "wb",
+    "dehaze",
+    "mono",
+];
 
 /// One (settings, reference export) scoring pair.
 struct Case {
     name: String,
     settings: DevelopSettings,
     reference: Reference,
-}
-
-fn wb_settings(temp: f32, tint: f32) -> DevelopSettings {
-    DevelopSettings {
-        white_balance: rpe_core::WhiteBalance::Custom {
-            temperature: temp,
-            tint,
-        },
-        ..Default::default()
-    }
 }
 
 /// The sweep cases for one named family — the shared table from
@@ -125,21 +112,11 @@ fn family_cases(samples: &Path, family: &str) -> Vec<Case> {
         .collect()
 }
 
-/// Every slider family that has sweep exports.
-const ALL_FAMILIES: [&str; 12] = [
-    "exposure",
-    "contrast",
-    "highlights",
-    "shadows",
-    "whites",
-    "blacks",
-    "vibrance",
-    "saturation",
-    "temp",
-    "tint",
-    "dehaze",
-    "mono",
-];
+/// The Lightroom-defaults export scored against `settings` (the base-profile
+/// anchor case several modes share).
+fn defaults_case(samples: &Path, settings: DevelopSettings) -> Case {
+    load_case(samples, test_support::LR_DEFAULTS_REF, settings)
+}
 
 fn load_case(samples: &Path, file: &str, settings: DevelopSettings) -> Case {
     let path = samples.join(file);
@@ -216,12 +193,8 @@ fn run_mode(
     // 'report' scores everything at the current calibration without fitting.
     if mode == "report" {
         println!("\n=== report: defaults + all slider sweeps at current calibration ===");
-        let mut cases = vec![load_case(
-            samples,
-            "DSC00121-lightroom-defaults-rendered.jpg",
-            DevelopSettings::default(),
-        )];
-        for family in ALL_FAMILIES {
+        let mut cases = vec![defaults_case(samples, DevelopSettings::default())];
+        for family in test_support::LR_SWEEP_FAMILIES {
             cases.extend(family_cases(samples, family));
         }
         report(raw, params, &cases, &calib, dump_diff);
@@ -234,11 +207,7 @@ fn run_mode(
         // and the look matrix's 6 off-diagonals (diagonals keep rows at 1 so
         // neutrals stay neutral).
         "base" => {
-            let cases = vec![load_case(
-                samples,
-                "DSC00121-lightroom-defaults-rendered.jpg",
-                DevelopSettings::default(),
-            )];
+            let cases = vec![defaults_case(samples, DevelopSettings::default())];
             let x0 = {
                 let c = &calib;
                 let m = &c.look_matrix;
@@ -288,11 +257,7 @@ fn run_mode(
         // trade defaults parity for +EV parity).
         "exposure" => {
             let mut cases = family_cases(samples, "exposure");
-            cases.push(load_case(
-                samples,
-                "DSC00121-lightroom-defaults-rendered.jpg",
-                DevelopSettings::default(),
-            ));
+            cases.push(defaults_case(samples, DevelopSettings::default()));
             let x0 = calib.exposure_shoulder.to_vec();
             let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
                 let mut c = base.clone();
@@ -381,18 +346,15 @@ fn run_mode(
             });
             (cases, x0, dec)
         }
-        // Vibrance response: per-sign scale, saturation-weight exponent, and
-        // the gray-target lerp (luma → max channel).
+        // Vibrance response: per-sign scale and saturation-weight exponent.
         "vibrance" => {
             let cases = family_cases(samples, "vibrance");
             let mut x0 = calib.vibrance_scale.to_vec();
             x0.push(calib.vibrance_sat_weight);
-            x0.push(calib.vibrance_luma_target);
             let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
                 let mut c = base.clone();
                 c.vibrance_scale = [x[0].max(0.0), x[1].max(0.0)];
                 c.vibrance_sat_weight = x[2].clamp(0.0, 4.0);
-                c.vibrance_luma_target = x[3].clamp(0.0, 1.0);
                 (c, 0.0)
             });
             (cases, x0, dec)
@@ -404,21 +366,16 @@ fn run_mode(
         "wb" => {
             let mut cases = family_cases(samples, "temp");
             cases.extend(family_cases(samples, "tint"));
-            cases.push(load_case(
+            cases.push(defaults_case(
                 samples,
-                "DSC00121-lightroom-defaults-rendered.jpg",
-                wb_settings(
+                test_support::custom_wb_settings(
                     test_support::DSC00121_AS_SHOT.0,
                     test_support::DSC00121_AS_SHOT.1,
                 ),
             ));
             // Seed the label biases from the known LR reading of this file so
             // the fit starts near the anchor-consistent solution.
-            let wb = raw.metadata.wb_coeffs;
-            let (t0, tint0) = rpe_core::color::estimate_temp_tint(
-                &raw.metadata.color_matrix,
-                [wb[0], wb[1], wb[2]],
-            );
+            let (t0, tint0) = raw.as_shot_temp_tint();
             let seed_temp_bias = if calib.wb_temp_bias_mired == 0.0 {
                 1e6 / test_support::DSC00121_AS_SHOT.0 - 1e6 / t0
             } else {
@@ -445,15 +402,18 @@ fn run_mode(
             });
             (cases, x0, dec)
         }
-        // Dehaze response: per-direction strength + chroma coupling.
+        // Dehaze response: per-direction veil strength, S-contrast coupling,
+        // chroma coupling.
         "dehaze" => {
             let cases = family_cases(samples, "dehaze");
             let mut x0 = calib.dehaze_strength.to_vec();
+            x0.push(calib.dehaze_contrast);
             x0.push(calib.dehaze_chroma);
             let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
                 let mut c = base.clone();
                 c.dehaze_strength = [x[0].clamp(0.0, 0.9), x[1].clamp(0.0, 0.9)];
-                c.dehaze_chroma = x[2].clamp(-2.0, 2.0);
+                c.dehaze_contrast = x[2].clamp(-2.0, 2.0);
+                c.dehaze_chroma = x[3].clamp(-2.0, 2.0);
                 (c, 0.0)
             });
             (cases, x0, dec)
@@ -486,11 +446,7 @@ fn run_mode(
         // after 'base' — stacked low-dimensional Nelder–Mead fits converge
         // better than one big joint fit.
         "chroma" => {
-            let cases = vec![load_case(
-                samples,
-                "DSC00121-lightroom-defaults-rendered.jpg",
-                DevelopSettings::default(),
-            )];
+            let cases = vec![defaults_case(samples, DevelopSettings::default())];
             let x0 = calib.chroma_by_luma.to_vec();
             let dec: Decoder = Box::new(|x: &[f32], base: &Calibration| {
                 let mut c = base.clone();
@@ -501,7 +457,7 @@ fn run_mode(
         }
         other => panic!(
             "unknown fit mode '{other}' (modes: {})",
-            mode_names().join(", ")
+            MODE_NAMES.join(", ")
         ),
     };
 
@@ -513,11 +469,10 @@ fn run_mode(
         let (c, penalty) = decode_params(x, &calib);
         score(raw, params, &cases, &c) + penalty
     };
-    let best = nelder_mead(&objective, &encode, 1200, 1e-4);
+    let (best, evals) = nelder_mead(&objective, &encode, 1200, 1e-4);
     let (fitted, _) = decode_params(&best, &calib);
     println!(
-        "\n=== mode '{mode}': after ({} evals, {:.1}s) ===",
-        NM_EVALS.with(|e| *e.borrow()),
+        "\n=== mode '{mode}': after ({evals} evals, {:.1}s) ===",
         started.elapsed().as_secs_f32()
     );
     report(raw, params, &cases, &fitted, dump_diff);
@@ -526,16 +481,18 @@ fn run_mode(
 
 type Decoder = Box<dyn Fn(&[f32], &Calibration) -> (Calibration, f32)>;
 
-thread_local! {
-    static NM_EVALS: std::cell::RefCell<usize> = const { std::cell::RefCell::new(0) };
-}
-
 /// Plain Nelder–Mead downhill simplex (reflection/expansion/contraction/
 /// shrink) — small, dependency-free, and plenty for <20 smooth parameters.
-fn nelder_mead(f: &dyn Fn(&[f32]) -> f32, x0: &[f32], max_iter: usize, tol: f32) -> Vec<f32> {
-    NM_EVALS.with(|e| *e.borrow_mut() = 0);
+/// Returns the best point and the number of objective evaluations.
+fn nelder_mead(
+    f: &dyn Fn(&[f32]) -> f32,
+    x0: &[f32],
+    max_iter: usize,
+    tol: f32,
+) -> (Vec<f32>, usize) {
+    let evals = std::cell::Cell::new(0usize);
     let eval = |x: &[f32]| -> f32 {
-        NM_EVALS.with(|e| *e.borrow_mut() += 1);
+        evals.set(evals.get() + 1);
         f(x)
     };
     let n = x0.len();
@@ -595,5 +552,5 @@ fn nelder_mead(f: &dyn Fn(&[f32]) -> f32, x0: &[f32], max_iter: usize, tol: f32)
         }
     }
     simplex.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-    simplex[0].0.clone()
+    (simplex[0].0.clone(), evals.get())
 }
