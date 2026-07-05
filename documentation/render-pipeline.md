@@ -128,11 +128,16 @@ no pattern is hard-coded. Two reconstruction paths, chosen by
 `RenderParams::downsample`:
 
 - **Full resolution (`downsample == 1`).** For a 2×2 Bayer sensor this is
-  classic **bilinear** interpolation: each output pixel keeps its own CFA color
-  and averages same-colored neighbors in the 3×3 window (edges clamp). For
-  larger repeats (e.g. X-Trans) a 3×3 window can miss a color, so it averages a
-  pattern-sized centered block instead — softer, but guaranteed to see all
-  three colors.
+  **gradient-corrected linear** interpolation (Malvar–He–Cutler): bilinear
+  estimates plus a Laplacian correction from the pixel's own channel via fixed
+  5×5 kernels, which substantially cuts the zipper / false-color artifacts
+  plain bilinear leaves on fine detail (#89). The kernels are applied by
+  mosaic geometry (`plane_at`), so all four Bayer orders share the code path;
+  the ≤2px mosaic edge band falls back to plain bilinear (each output pixel
+  keeps its own CFA color and averages same-colored 3×3 neighbors). For
+  larger repeats (e.g. X-Trans) a small window can miss a color, so it
+  averages a pattern-sized centered block instead — softer, but guaranteed to
+  see all three colors.
 - **Downsampled (`downsample == n ≥ 2`) — block average.** Each output pixel
   averages all photosites of each color within an `n×n` block (the window grows
   to a full pattern period for non-Bayer sensors so every color is covered).
