@@ -18,3 +18,5 @@ rayon.workspace = true
 [dev-dependencies]
 # Integration tests load reference renders (e.g. the parity sample JPEG).
 image.workspace = true
+# Orientation E2E writes a patched RAW copy to a temp dir (preview_orientation.rs).
+tempfile = "3"
