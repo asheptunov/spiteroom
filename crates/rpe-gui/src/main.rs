@@ -16,6 +16,7 @@ mod import;
 mod platform;
 mod tasks;
 mod textures;
+mod zoom;
 
 use std::path::PathBuf;
 
@@ -32,6 +33,7 @@ use export::{ExportOutcome, Exporter};
 use import::{ImportOutcome, Importer};
 use tasks::TaskStatus;
 use textures::ImageStore;
+use zoom::PreviewZoom;
 
 fn main() -> eframe::Result<()> {
     platform::prepare();
@@ -62,7 +64,12 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "RawPhotoEditor",
         options,
-        Box::new(|_cc| Ok(Box::new(RpeApp::new(catalog)))),
+        Box::new(|cc| {
+            // Ctrl+= / Ctrl+- zoom the develop *image*, not the whole UI —
+            // egui's built-in UI scaling would otherwise eat those keys.
+            cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+            Ok(Box::new(RpeApp::new(catalog)))
+        }),
     )
 }
 
@@ -87,6 +94,8 @@ struct RpeApp {
     /// Active crop-mode session (Develop only), entered with `R`. While present
     /// the preview renders full-frame and a draggable crop rect is overlaid.
     crop_edit: Option<CropEdit>,
+    /// Develop preview zoom/pan — pure view state, never part of the edit.
+    zoom: PreviewZoom,
     /// Open import dialog (📂 Import…), if any.
     import_overlay: Option<ImportOverlay>,
     /// Background import of the dialog's checked files (probes on a worker
@@ -264,6 +273,7 @@ impl RpeApp {
             working_id: None,
             history: EditHistory::default(),
             crop_edit: None,
+            zoom: PreviewZoom::default(),
             import_overlay: None,
             importer: Importer::default(),
             roll_policy: rpe_catalog::RollPolicy::default(),
@@ -337,6 +347,9 @@ impl RpeApp {
             self.working_id = active;
             // Crop mode is per-photo; drop it when the active asset changes.
             self.crop_edit = None;
+            // The zoom mode and level carry over (Lightroom-style: stepping
+            // through photos at 1:1 stays at 1:1) but the pan doesn't.
+            self.zoom.recenter();
             // Undo history doesn't cross assets — rebase it on the new buffer.
             self.history = EditHistory {
                 asset: active,
@@ -844,15 +857,29 @@ impl RpeApp {
                 return;
             };
             // While cropping, render the full frame (crop disabled) so the rect
-            // can be dragged back out to the original bounds; commit re-applies it.
+            // can be dragged back out to the original bounds; commit re-applies
+            // it — at the default resolution cap, since crop mode pins the view
+            // to fit. Otherwise the zoom picks the downsample it needs — but
+            // only once a real render has reported full resolution: sizing off
+            // the embedded-JPEG stand-in would kick off a needlessly fine
+            // render on every photo switch.
             let cropping = self.crop_edit.is_some();
-            if cropping {
-                let mut full_frame = self.working.clone();
-                full_frame.crop = None;
-                self.preview.update(ctx, active_id, &path, &full_frame);
+            let full_frame;
+            let (settings, downsample) = if cropping {
+                full_frame = DevelopSettings {
+                    crop: None,
+                    ..self.working.clone()
+                };
+                (&full_frame, None)
             } else {
-                self.preview.update(ctx, active_id, &path, &self.working);
-            }
+                let downsample = self
+                    .preview
+                    .full_size_for(active_id)
+                    .and(self.zoom.render_downsample());
+                (&self.working, downsample)
+            };
+            self.preview
+                .update(ctx, active_id, &path, settings, downsample);
             let rendering = self.preview.is_rendering();
             let err = self.preview.error().map(str::to_string);
             // Show the live render; until it lands, fall back to the embedded JPEG.
@@ -863,32 +890,7 @@ impl RpeApp {
                 .or_else(|| self.images.preview(ctx, active_id, &path));
 
             if let Some(tex) = tex {
-                // Manual layout (rather than centered_and_justified) so we always
-                // know the exact on-screen image rect; crop mode maps its rect and
-                // handles onto it.
-                let avail = ui.available_size();
-                let size = fit_size(tex.size_vec2(), avail);
-                let (area, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
-                let img_rect = egui::Rect::from_center_size(area.center(), size);
-                let mut image =
-                    egui::Image::new(SizedTexture::new(tex.id(), size)).maintain_aspect_ratio(true);
-                // A straighten angle previews live: the full-frame image is
-                // drawn rotated on screen about the crop center — the same
-                // pivot and clockwise-positive convention as the engine — so
-                // the axis-aligned crop rect frames exactly what the final
-                // render will contain.
-                if let Some(c) = self.crop_edit.as_ref().map(|e| e.crop) {
-                    if c.angle != 0.0 {
-                        image = image.rotate(
-                            c.angle.to_radians(),
-                            egui::vec2(c.x + c.width / 2.0, c.y + c.height / 2.0),
-                        );
-                    }
-                }
-                image.paint_at(ui, img_rect);
-                if cropping {
-                    self.crop_interact_and_paint(ui, ctx, img_rect, area);
-                }
+                self.preview_image(ui, ctx, active_id, &tex);
             } else if let Some(e) = &err {
                 ui.centered_and_justified(|ui| {
                     ui.colored_label(egui::Color32::LIGHT_RED, format!("render failed: {e}"))
@@ -915,6 +917,113 @@ impl RpeApp {
         self.write_through_crop();
         // …and, like a slider edit, snapshot for undo once the drag settles.
         self.record_history(ctx);
+    }
+
+    /// Draw the develop preview and the zoom readout strip beneath it. The
+    /// image sits under the zoom/pan view state, laid out manually (rather
+    /// than centered_and_justified) so the exact on-screen rect is always
+    /// known. Interactions match Lightroom's: a click toggles fit ↔ zoom into
+    /// the clicked point, dragging pans a zoomed image, and Ctrl+scroll (or
+    /// pinch) zooms about the pointer. Crop mode instead pins the view to fit
+    /// — its overlay maps the crop rect and handles onto the fitted rect —
+    /// and owns the pointer.
+    fn preview_image(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        id: AssetId,
+        tex: &egui::TextureHandle,
+    ) {
+        let cropping = self.crop_edit.is_some();
+        let mut avail = ui.available_size();
+        avail.y = (avail.y - ZOOM_BAR_HEIGHT).max(0.0);
+        let sense = if cropping {
+            egui::Sense::hover()
+        } else {
+            egui::Sense::click_and_drag()
+        };
+        let (area, resp) = ui.allocate_exact_size(avail, sense);
+
+        // Until the live render lands the embedded JPEG stands in; its native
+        // size is the best available guess at full resolution.
+        let full = self
+            .preview
+            .full_size_for(id)
+            .unwrap_or_else(|| tex.size_vec2());
+        let ppp = ctx.pixels_per_point();
+
+        // Gestures first, against the geometry cached at the last paint, so
+        // this frame's rect already reflects this frame's pan/zoom.
+        if !cropping {
+            let dragging = resp.dragged_by(egui::PointerButton::Primary);
+            if dragging {
+                self.zoom.pan(resp.drag_delta());
+            }
+            if resp.clicked() {
+                self.zoom.toggle(resp.interact_pointer_pos());
+            }
+            if resp.hovered() {
+                let factor = ui.input(|i| i.zoom_delta());
+                if factor != 1.0 {
+                    self.zoom.zoom_by(factor, resp.hover_pos());
+                }
+            }
+            let cursor = if self.zoom.is_fit() {
+                egui::CursorIcon::ZoomIn
+            } else if dragging {
+                egui::CursorIcon::Grabbing
+            } else {
+                egui::CursorIcon::Grab
+            };
+            resp.on_hover_cursor(cursor);
+        }
+
+        let (img_rect, percent, fitted) = if cropping {
+            let percent = zoom::fit_scale(full, area.size()) * ppp * 100.0;
+            (zoom::fit_rect(area, full), percent, true)
+        } else {
+            let rect = self.zoom.image_rect(area, full, ppp);
+            (
+                rect,
+                self.zoom.percent().unwrap_or(100.0),
+                self.zoom.is_fit(),
+            )
+        };
+
+        let mut image = egui::Image::new(SizedTexture::new(tex.id(), img_rect.size()));
+        // A straighten angle previews live: the full-frame image is drawn
+        // rotated on screen about the crop center — the same pivot and
+        // clockwise-positive convention as the engine — so the axis-aligned
+        // crop rect frames exactly what the final render will contain.
+        if let Some(c) = self.crop_edit.as_ref().map(|e| e.crop) {
+            if c.angle != 0.0 {
+                image = image.rotate(
+                    c.angle.to_radians(),
+                    egui::vec2(c.x + c.width / 2.0, c.y + c.height / 2.0),
+                );
+            }
+        }
+        // A zoomed (or rotated) image pokes past its area; clip so it can't
+        // paint over the readout strip or neighboring panels.
+        ui.scope(|ui| {
+            ui.set_clip_rect(area.intersect(ui.clip_rect()));
+            image.paint_at(ui, img_rect);
+        });
+        if cropping {
+            self.crop_interact_and_paint(ui, ctx, img_rect, area);
+        }
+
+        ui.vertical_centered(|ui| {
+            let label = if fitted {
+                format!("Fit · {percent:.0}%")
+            } else {
+                format!("{percent:.0}%")
+            };
+            ui.label(egui::RichText::new(label).weak()).on_hover_text(
+                "Ctrl+scroll or Ctrl+= / Ctrl+- zooms · click or Space toggles fit ↔ zoom · \
+                 drag pans",
+            );
+        });
     }
 
     /// Bottom strip of thumbnails in library order (Lightroom's filmstrip):
@@ -1994,6 +2103,18 @@ impl RpeApp {
             if i.key_pressed(Key::ArrowRight) {
                 self.navigate(1);
             }
+            // Preview zoom (view-only, never an edit): Cmd/Ctrl+= and
+            // Cmd/Ctrl+- step about the view center; Space toggles fit ↔ the
+            // remembered level, zooming into the pointer (Lightroom-style).
+            if i.modifiers.command && (i.key_pressed(Key::Equals) || i.key_pressed(Key::Plus)) {
+                self.zoom.zoom_by(zoom::KEY_STEP, None);
+            }
+            if i.modifiers.command && i.key_pressed(Key::Minus) {
+                self.zoom.zoom_by(1.0 / zoom::KEY_STEP, None);
+            }
+            if i.key_pressed(Key::Space) {
+                self.zoom.toggle(i.pointer.latest_pos());
+            }
         });
     }
 }
@@ -2020,6 +2141,9 @@ const SLIDER_LABEL_RESERVE: f32 = 140.0;
 
 /// Height (px) of the Develop filmstrip panel; cells are sized from it.
 const FILMSTRIP_HEIGHT: f32 = 88.0;
+
+/// Height (pt) of the zoom readout strip under the develop preview.
+const ZOOM_BAR_HEIGHT: f32 = 22.0;
 
 /// The asset `delta` steps away from `active` in `assets` order (the order the
 /// Library grid shows). `None` when `active` isn't in the list or the step
@@ -2252,8 +2376,8 @@ fn fit_size(tex: egui::Vec2, bounds: egui::Vec2) -> egui::Vec2 {
     if tex.x <= 0.0 || tex.y <= 0.0 {
         return bounds;
     }
-    let scale = (bounds.x / tex.x).min(bounds.y / tex.y).min(1.0);
-    egui::vec2(tex.x * scale, tex.y * scale)
+    // Thumbnails never upscale (unlike the preview's fit, which must).
+    tex * zoom::fit_scale(tex, bounds).min(1.0)
 }
 
 fn stars(n: u8) -> String {
