@@ -14,33 +14,55 @@ const THUMB_MAX_WIDTH: u32 = 256;
 #[derive(Default)]
 pub struct ImageStore {
     /// `None` means we tried and there was no preview (don't retry every frame).
-    thumbs: HashMap<AssetId, Option<TextureHandle>>,
-    previews: HashMap<AssetId, Option<TextureHandle>>,
+    thumbs: HashMap<AssetId, CachedTexture>,
+    previews: HashMap<AssetId, CachedTexture>,
     /// Thumbs for files not (yet) in the catalog — the import dialog's grid —
     /// keyed by path since there's no asset id before import.
     path_thumbs: HashMap<PathBuf, Option<TextureHandle>>,
+}
+
+#[derive(Clone)]
+struct CachedTexture {
+    path: PathBuf,
+    handle: Option<TextureHandle>,
 }
 
 impl ImageStore {
     /// Get (loading once) a downscaled thumbnail texture for an asset.
     pub fn thumb(&mut self, ctx: &Context, id: AssetId, path: &Path) -> Option<TextureHandle> {
         if let Some(slot) = self.thumbs.get(&id) {
-            return slot.clone();
+            if slot.path == path {
+                return slot.handle.clone();
+            }
         }
         let handle = load_preview(path)
             .map(|p| downscale(&p, THUMB_MAX_WIDTH))
             .map(|p| upload(ctx, &format!("thumb-{id}"), &p));
-        self.thumbs.insert(id, handle.clone());
+        self.thumbs.insert(
+            id,
+            CachedTexture {
+                path: path.to_path_buf(),
+                handle: handle.clone(),
+            },
+        );
         handle
     }
 
     /// Get (loading once) the full-resolution preview texture for an asset.
     pub fn preview(&mut self, ctx: &Context, id: AssetId, path: &Path) -> Option<TextureHandle> {
         if let Some(slot) = self.previews.get(&id) {
-            return slot.clone();
+            if slot.path == path {
+                return slot.handle.clone();
+            }
         }
         let handle = load_preview(path).map(|p| upload(ctx, &format!("preview-{id}"), &p));
-        self.previews.insert(id, handle.clone());
+        self.previews.insert(
+            id,
+            CachedTexture {
+                path: path.to_path_buf(),
+                handle: handle.clone(),
+            },
+        );
         handle
     }
 
@@ -121,5 +143,40 @@ fn downscale(src: &PreviewImage, max_width: u32) -> PreviewImage {
         width: dst_w,
         height: dst_h,
         rgba,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asset_thumb_negative_cache_is_path_sensitive() {
+        let ctx = Context::default();
+        let id = 7;
+        let old_path = Path::new("/missing/old.arw");
+        let new_path = Path::new("/missing/new.arw");
+        let mut images = ImageStore::default();
+
+        assert!(images.thumb(&ctx, id, old_path).is_none());
+        assert_eq!(images.thumbs.get(&id).unwrap().path, old_path);
+
+        assert!(images.thumb(&ctx, id, new_path).is_none());
+        assert_eq!(images.thumbs.get(&id).unwrap().path, new_path);
+    }
+
+    #[test]
+    fn asset_preview_negative_cache_is_path_sensitive() {
+        let ctx = Context::default();
+        let id = 7;
+        let old_path = Path::new("/missing/old.arw");
+        let new_path = Path::new("/missing/new.arw");
+        let mut images = ImageStore::default();
+
+        assert!(images.preview(&ctx, id, old_path).is_none());
+        assert_eq!(images.previews.get(&id).unwrap().path, old_path);
+
+        assert!(images.preview(&ctx, id, new_path).is_none());
+        assert_eq!(images.previews.get(&id).unwrap().path, new_path);
     }
 }

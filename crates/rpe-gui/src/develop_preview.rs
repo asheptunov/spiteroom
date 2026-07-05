@@ -2,8 +2,8 @@
 //! background thread, so dragging sliders updates the preview without blocking
 //! the UI.
 //!
-//! The worker caches the decoded RAW per asset (decode is the expensive part)
-//! and *coalesces* rapid edits — while a render runs, queued requests are
+//! The worker caches the decoded RAW per asset/path (decode is the expensive
+//! part) and *coalesces* rapid edits - while a render runs, queued requests are
 //! drained and only the most recent settings are rendered. Each request carries
 //! a monotonic `generation` so the UI ignores results from edits that have
 //! since been superseded.
@@ -42,7 +42,7 @@ struct Request {
 /// A finished render coming back from the worker. The histogram is computed on
 /// the worker thread (off the UI) so it's free for the view to draw each frame.
 /// The downsample actually used lets the UI recover full-resolution dimensions
-/// (`rendered × downsample`) for the zoom readout.
+/// (`rendered x downsample`) for the zoom readout.
 struct Response {
     generation: u64,
     result: Result<(RenderedImage, RgbHistogram, usize), String>,
@@ -54,8 +54,16 @@ struct Worker {
     rx: Receiver<Response>,
 }
 
+#[derive(Clone, PartialEq)]
+struct RequestKey {
+    id: AssetId,
+    path: PathBuf,
+    settings: DevelopSettings,
+    downsample: Option<usize>,
+}
+
 /// Drives the live preview: requests renders as edits change and exposes the
-/// latest texture. Created lazily — the worker thread starts on first use, so a
+/// latest texture. Created lazily - the worker thread starts on first use, so a
 /// headless [`Default`] instance (e.g. in tests) spawns nothing.
 #[derive(Default)]
 pub struct LivePreview {
@@ -63,16 +71,16 @@ pub struct LivePreview {
     texture: Option<TextureHandle>,
     /// Histogram of the currently-shown render (matches `texture`/`shown`).
     histogram: Option<RgbHistogram>,
-    /// Full-resolution pixel size of the shown render (rendered dims × the
-    /// downsample used) — the zoom view's reference for 100%.
+    /// Full-resolution pixel size of the shown render (rendered dims x the
+    /// downsample used) - the zoom view's reference for 100%.
     full_size: Option<egui::Vec2>,
     /// Downsample of the shown render, to skip re-renders that would only
     /// produce a *coarser* image than the one on screen.
     shown_downsample: Option<usize>,
-    /// The asset the current `texture` reflects.
-    shown: Option<AssetId>,
-    /// (asset, settings, downsample) of the latest request we sent.
-    requested: Option<(AssetId, DevelopSettings, Option<usize>)>,
+    /// The asset/path the current `texture` reflects.
+    shown: Option<(AssetId, PathBuf)>,
+    /// The latest request we sent.
+    requested: Option<RequestKey>,
     generation: u64,
     in_flight: bool,
     error: Option<String>,
@@ -93,13 +101,18 @@ impl LivePreview {
         self.ensure_worker(ctx);
         self.poll(ctx);
 
-        let desired = (id, settings.clone(), downsample);
+        let desired = RequestKey {
+            id,
+            path: path.to_path_buf(),
+            settings: settings.clone(),
+            downsample,
+        };
         if self.requested.as_ref() != Some(&desired) && !self.shown_suffices(&desired) {
             self.generation += 1;
             let req = Request {
                 generation: self.generation,
                 id,
-                path: path.to_path_buf(),
+                path: desired.path.clone(),
                 settings: settings.clone(),
                 downsample,
             };
@@ -112,7 +125,7 @@ impl LivePreview {
             }
         }
 
-        // Repaint until the worker answers — channel sends don't wake egui on
+        // Repaint until the worker answers - channel sends don't wake egui on
         // their own (the worker also nudges us via `request_repaint`).
         if self.in_flight {
             ctx.request_repaint();
@@ -121,26 +134,26 @@ impl LivePreview {
 
     /// The rendered texture for `id`, or `None` if we haven't produced one for
     /// this asset yet (the caller can fall back to the embedded JPEG).
-    pub fn texture_for(&self, id: AssetId) -> Option<&TextureHandle> {
-        match self.shown {
-            Some(sid) if sid == id => self.texture.as_ref(),
+    pub fn texture_for(&self, id: AssetId, path: &Path) -> Option<&TextureHandle> {
+        match &self.shown {
+            Some((sid, shown_path)) if *sid == id && shown_path == path => self.texture.as_ref(),
             _ => None,
         }
     }
 
     /// The histogram of the currently-shown render for `id`, if any.
-    pub fn histogram(&self, id: AssetId) -> Option<&RgbHistogram> {
-        match self.shown {
-            Some(sid) if sid == id => self.histogram.as_ref(),
+    pub fn histogram(&self, id: AssetId, path: &Path) -> Option<&RgbHistogram> {
+        match &self.shown {
+            Some((sid, shown_path)) if *sid == id && shown_path == path => self.histogram.as_ref(),
             _ => None,
         }
     }
 
-    /// Full-resolution pixel size of the shown render for `id`, if any — what
+    /// Full-resolution pixel size of the shown render for `id`, if any - what
     /// the zoom view treats as 100%.
-    pub fn full_size_for(&self, id: AssetId) -> Option<egui::Vec2> {
-        match self.shown {
-            Some(sid) if sid == id => self.full_size,
+    pub fn full_size_for(&self, id: AssetId, path: &Path) -> Option<egui::Vec2> {
+        match &self.shown {
+            Some((sid, shown_path)) if *sid == id && shown_path == path => self.full_size,
             _ => None,
         }
     }
@@ -150,18 +163,23 @@ impl LivePreview {
         self.in_flight
     }
 
-    /// Whether the shown render already covers `desired`: same asset and
+    /// Whether the shown render already covers `desired`: same asset/path and
     /// settings, at least as fine as the downsample asked for. Zooming *out*
-    /// then asks for nothing new — painting downscales the finer texture for
+    /// then asks for nothing new - painting downscales the finer texture for
     /// free, and a re-render would only produce a worse image.
-    fn shown_suffices(&self, desired: &(AssetId, DevelopSettings, Option<usize>)) -> bool {
-        let (id, settings, downsample) = desired;
-        let Some(want) = downsample else {
+    fn shown_suffices(&self, desired: &RequestKey) -> bool {
+        let Some(want) = desired.downsample else {
             return false;
         };
-        matches!(&self.requested, Some((rid, rs, _)) if rid == id && rs == settings)
-            && self.shown == Some(*id)
-            && self.shown_downsample.is_some_and(|have| have <= *want)
+        self.requested.as_ref().is_some_and(|requested| {
+            requested.id == desired.id
+                && requested.path == desired.path
+                && requested.settings == desired.settings
+        }) && self
+            .shown
+            .as_ref()
+            .is_some_and(|(id, path)| *id == desired.id && path == &desired.path)
+            && self.shown_downsample.is_some_and(|have| have <= want)
     }
 
     /// The last render error, if the most recent attempt failed.
@@ -196,7 +214,10 @@ impl LivePreview {
                         (img.height * downsample) as f32,
                     ));
                     self.shown_downsample = Some(downsample);
-                    self.shown = self.requested.as_ref().map(|(id, ..)| *id);
+                    self.shown = self
+                        .requested
+                        .as_ref()
+                        .map(|key| (key.id, key.path.clone()));
                     // `error` was already cleared when this request was sent.
                 }
                 Err(e) => self.error = Some(e),
@@ -219,10 +240,10 @@ impl LivePreview {
     }
 }
 
-/// Background render loop: decode (cached per asset) → render → reply.
+/// Background render loop: decode (cached per asset/path) ? render ? reply.
 fn worker_loop(rx: Receiver<Request>, tx: Sender<Response>, ctx: Context) {
     let renderer = CpuRenderer::default();
-    let mut cache: Option<(AssetId, DecodedRaw)> = None;
+    let mut cache: Option<(AssetId, PathBuf, DecodedRaw)> = None;
     while let Ok(mut req) = rx.recv() {
         // Coalesce: skip ahead to the most recent queued request.
         while let Ok(newer) = rx.try_recv() {
@@ -244,14 +265,17 @@ fn worker_loop(rx: Receiver<Request>, tx: Sender<Response>, ctx: Context) {
 
 fn render_one(
     renderer: &CpuRenderer,
-    cache: &mut Option<(AssetId, DecodedRaw)>,
+    cache: &mut Option<(AssetId, PathBuf, DecodedRaw)>,
     req: &Request,
 ) -> Result<(RenderedImage, RgbHistogram, usize), String> {
-    if cache.as_ref().map(|(id, _)| *id) != Some(req.id) {
+    if cache
+        .as_ref()
+        .is_none_or(|(id, path, _)| *id != req.id || path != &req.path)
+    {
         let decoded = decode(&req.path).map_err(|e| e.to_string())?;
-        *cache = Some((req.id, decoded));
+        *cache = Some((req.id, req.path.clone(), decoded));
     }
-    let decoded = &cache.as_ref().expect("just populated").1;
+    let decoded = &cache.as_ref().expect("just populated").2;
     let params = match req.downsample {
         Some(downsample) => RenderParams {
             downsample: downsample.max(1),
@@ -265,4 +289,28 @@ fn render_one(
             (out.image, hist, params.downsample)
         })
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_key_is_path_sensitive() {
+        let settings = DevelopSettings::default();
+        let old = RequestKey {
+            id: 7,
+            path: PathBuf::from("/missing/old.arw"),
+            settings: settings.clone(),
+            downsample: Some(4),
+        };
+        let new = RequestKey {
+            id: 7,
+            path: PathBuf::from("/recovered/new.arw"),
+            settings,
+            downsample: Some(4),
+        };
+
+        assert!(old != new);
+    }
 }

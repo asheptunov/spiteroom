@@ -24,6 +24,9 @@ pub use query::{
     filter, folder_tree, group, sort, Filter, FolderFilter, FolderNode, Group, GroupBy, SortKey,
     SortOrder,
 };
-pub use rescan::{relink, rescan, RelinkReport, RescanReport};
+pub use rescan::{
+    relink, relink_with, rescan, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget,
+    RescanReport,
+};
 pub use session::{Module, Session};
 pub use store::{Catalog, NewAsset};

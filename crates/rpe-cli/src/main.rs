@@ -10,8 +10,8 @@ use anyhow::{anyhow, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use rpe_catalog::{
-    group, sort, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, RollPolicy, SortKey,
-    SortOrder,
+    group, sort, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, RelinkOptions,
+    RelinkSearch, RelinkTarget, RollPolicy, SortKey, SortOrder,
 };
 use rpe_core::render::{Renderer, StageStatus};
 use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance};
@@ -51,9 +51,8 @@ enum Command {
     /// Re-check originals on disk and flag any that are now missing (or have
     /// reappeared). Never reads pixels or modifies originals.
     Rescan,
-    /// Re-point assets flagged missing to moved/renamed copies found under
-    /// <dir>, matched by content hash.
-    Relink { dir: PathBuf },
+    /// Re-point missing originals to moved/renamed copies, matched by content hash.
+    Relink(RelinkArgs),
     /// List catalogued assets, with optional filtering and sorting.
     List(ListArgs),
     /// Show full metadata + develop settings for one asset.
@@ -127,6 +126,25 @@ enum Command {
         #[arg(long)]
         diff: Option<PathBuf>,
     },
+}
+
+#[derive(Args)]
+struct RelinkArgs {
+    /// Search this replacement folder recursively. Omit when using --file.
+    #[arg(value_name = "DIR")]
+    dir: Option<PathBuf>,
+    /// Hash this replacement file. With fan-out enabled, also search its parent folder.
+    #[arg(long, value_name = "FILE")]
+    file: Option<PathBuf>,
+    /// Only recover missing assets currently under this catalog folder path.
+    #[arg(long, value_name = "OLD_DIR")]
+    folder: Option<PathBuf>,
+    /// Only recover this missing asset unless fan-out is enabled.
+    #[arg(long, value_name = "ID")]
+    asset: Option<i64>,
+    /// Do not recover sibling folders/photos found near the selected replacement.
+    #[arg(long)]
+    no_fan_out: bool,
 }
 
 #[derive(Args)]
@@ -242,7 +260,7 @@ fn main() -> Result<()> {
             cmd_import(&catalog, &dir, !no_recursive, options)
         }
         Command::Rescan => cmd_rescan(&catalog),
-        Command::Relink { dir } => cmd_relink(&catalog, &dir),
+        Command::Relink(args) => cmd_relink(&catalog, &args),
         Command::List(args) => cmd_list(&catalog, &args),
         Command::Info { id } => cmd_info(&catalog, id),
         Command::Groups { by } => cmd_groups(&catalog, &by),
@@ -360,16 +378,45 @@ fn cmd_rescan(catalog: &Catalog) -> Result<()> {
     Ok(())
 }
 
-fn cmd_relink(catalog: &Catalog, dir: &Path) -> Result<()> {
-    println!("relinking missing originals from {} ...", dir.display());
-    let report = rpe_catalog::relink(catalog, dir)?;
+fn cmd_relink(catalog: &Catalog, args: &RelinkArgs) -> Result<()> {
+    let search = match (&args.dir, &args.file) {
+        (Some(_), Some(_)) => return Err(anyhow!("use either <DIR> or --file, not both")),
+        (Some(dir), None) => RelinkSearch::Directory(dir.clone()),
+        (None, Some(file)) => RelinkSearch::File(file.clone()),
+        (None, None) => return Err(anyhow!("relink requires <DIR> or --file <FILE>")),
+    };
+    let target = match (&args.folder, args.asset) {
+        (Some(_), Some(_)) => return Err(anyhow!("use either --folder or --asset, not both")),
+        (Some(folder), None) => RelinkTarget::Folder(folder.clone()),
+        (None, Some(id)) => RelinkTarget::Asset(id),
+        (None, None) => RelinkTarget::AllMissing,
+    };
+    let search_label = match &search {
+        RelinkSearch::Directory(dir) => dir.display().to_string(),
+        RelinkSearch::File(file) => file.display().to_string(),
+    };
+    let options = RelinkOptions {
+        target,
+        search,
+        fan_out: !args.no_fan_out,
+    };
     println!(
-        "relink: {} re-pointed, {} still missing",
+        "relinking missing originals from {} (fan-out={}) ...",
+        search_label, options.fan_out
+    );
+    let report = rpe_catalog::relink_with(catalog, &options)?;
+    println!(
+        "relink: {} re-pointed, {} still missing, {} not searched, {} candidate(s) hashed",
         report.relinked.len(),
-        report.still_missing.len()
+        report.still_missing.len(),
+        report.not_searched,
+        report.candidates_hashed
     );
     for (id, path) in &report.relinked {
         println!("  asset {id} -> {}", path.display());
+    }
+    for id in &report.still_missing {
+        println!("  still missing: asset {id}");
     }
     Ok(())
 }

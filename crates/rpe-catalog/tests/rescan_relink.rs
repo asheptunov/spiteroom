@@ -4,7 +4,10 @@
 
 use std::path::Path;
 
-use rpe_catalog::{relink, rescan, AssetId, Catalog, NewAsset};
+use rpe_catalog::{
+    relink, relink_with, rescan, AssetId, Catalog, NewAsset, RelinkOptions, RelinkSearch,
+    RelinkTarget,
+};
 use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
 use sha2::{Digest, Sha256};
 
@@ -198,4 +201,196 @@ fn relink_ignores_non_raw_files_with_matching_bytes() {
     let r = relink(&cat, dir.path()).unwrap();
     assert!(r.relinked.is_empty());
     assert_eq!(r.still_missing, vec![id]);
+}
+
+#[test]
+fn scoped_relink_repairs_wsl_corrupted_folder_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+
+    let old_root = Path::new("/mnt/c/Users/andri/Documents/RawPhotoEditor/samples");
+    let old_a = old_root.join("DSC00121.ARW");
+    let old_b = old_root.join("DSC00122.ARW");
+    let bytes_a = b"sony-a1ii-sample-a";
+    let bytes_b = b"sony-a1ii-sample-b";
+    let hash_a = format!("{:x}", Sha256::digest(bytes_a));
+    let hash_b = format!("{:x}", Sha256::digest(bytes_b));
+    let a = insert_at(&cat, &old_a, &hash_a);
+    let b = insert_at(&cat, &old_b, &hash_b);
+    cat.set_missing(a, true).unwrap();
+    cat.set_missing(b, true).unwrap();
+
+    let windows_root = dir
+        .path()
+        .join("Users/andri/Documents/RawPhotoEditor/samples");
+    std::fs::create_dir_all(&windows_root).unwrap();
+    let new_a = windows_root.join("DSC00121.ARW");
+    let new_b = windows_root.join("DSC00122.ARW");
+    write_raw(&new_a, bytes_a);
+    write_raw(&new_b, bytes_b);
+
+    let report = relink_with(
+        &cat,
+        &RelinkOptions {
+            target: RelinkTarget::Folder(old_root.to_path_buf()),
+            search: RelinkSearch::Directory(windows_root.clone()),
+            fan_out: true,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        report.relinked,
+        vec![(a, new_a.clone()), (b, new_b.clone())]
+    );
+    assert!(report.still_missing.is_empty());
+    assert_eq!(cat.get(a).unwrap().unwrap().path, new_a);
+    assert_eq!(cat.get(b).unwrap().unwrap().path, new_b);
+}
+
+#[test]
+fn folder_relink_can_fan_out_to_sibling_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+
+    let birds_old = dir.path().join("old_drive/2026/birds/a.arw");
+    let mammals_old = dir.path().join("old_drive/2026/mammals/b.arw");
+    let flowers_old = dir.path().join("old_drive/2026/flowers/c.arw");
+    let hash_a = format!("{:x}", Sha256::digest(b"birds"));
+    let hash_b = format!("{:x}", Sha256::digest(b"mammals"));
+    let hash_c = format!("{:x}", Sha256::digest(b"flowers"));
+    let a = insert_at(&cat, &birds_old, &hash_a);
+    let b = insert_at(&cat, &mammals_old, &hash_b);
+    let c = insert_at(&cat, &flowers_old, &hash_c);
+    for id in [a, b, c] {
+        cat.set_missing(id, true).unwrap();
+    }
+
+    let new_root = dir.path().join("new_drive/2026");
+    let birds_new = new_root.join("birds/a.arw");
+    let mammals_new = new_root.join("mammals/b.arw");
+    std::fs::create_dir_all(birds_new.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(mammals_new.parent().unwrap()).unwrap();
+    write_raw(&birds_new, b"birds");
+    write_raw(&mammals_new, b"mammals");
+
+    let report = relink_with(
+        &cat,
+        &RelinkOptions {
+            target: RelinkTarget::Folder(birds_old.parent().unwrap().to_path_buf()),
+            search: RelinkSearch::Directory(new_root),
+            fan_out: true,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(report.relinked, vec![(a, birds_new), (b, mammals_new)]);
+    assert_eq!(report.still_missing, vec![c]);
+    assert!(!cat.get(a).unwrap().unwrap().missing);
+    assert!(!cat.get(b).unwrap().unwrap().missing);
+    assert!(cat.get(c).unwrap().unwrap().missing);
+}
+
+#[test]
+fn folder_relink_without_fan_out_stays_in_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+
+    let birds_old = dir.path().join("old/2026/birds/a.arw");
+    let mammals_old = dir.path().join("old/2026/mammals/b.arw");
+    let hash_a = format!("{:x}", Sha256::digest(b"a"));
+    let hash_b = format!("{:x}", Sha256::digest(b"b"));
+    let a = insert_at(&cat, &birds_old, &hash_a);
+    let b = insert_at(&cat, &mammals_old, &hash_b);
+    cat.set_missing(a, true).unwrap();
+    cat.set_missing(b, true).unwrap();
+
+    let new_root = dir.path().join("new/2026");
+    let new_a = new_root.join("birds/a.arw");
+    let new_b = new_root.join("mammals/b.arw");
+    std::fs::create_dir_all(new_a.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(new_b.parent().unwrap()).unwrap();
+    write_raw(&new_a, b"a");
+    write_raw(&new_b, b"b");
+
+    let report = relink_with(
+        &cat,
+        &RelinkOptions {
+            target: RelinkTarget::Folder(birds_old.parent().unwrap().to_path_buf()),
+            search: RelinkSearch::Directory(new_root),
+            fan_out: false,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(report.relinked, vec![(a, new_a)]);
+    assert!(report.still_missing.is_empty());
+    assert_eq!(report.not_searched, 0);
+    assert!(
+        cat.get(b).unwrap().unwrap().missing,
+        "sibling was not touched"
+    );
+}
+
+#[test]
+fn single_photo_file_relink_can_recover_siblings_from_parent_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+
+    let old_a = dir.path().join("gone/a.arw");
+    let old_b = dir.path().join("gone/b.arw");
+    let hash_a = format!("{:x}", Sha256::digest(b"a"));
+    let hash_b = format!("{:x}", Sha256::digest(b"b"));
+    let a = insert_at(&cat, &old_a, &hash_a);
+    let b = insert_at(&cat, &old_b, &hash_b);
+    cat.set_missing(a, true).unwrap();
+    cat.set_missing(b, true).unwrap();
+
+    let found = dir.path().join("found");
+    std::fs::create_dir_all(&found).unwrap();
+    let new_a = found.join("renamed-a.arw");
+    let new_b = found.join("renamed-b.arw");
+    write_raw(&new_a, b"a");
+    write_raw(&new_b, b"b");
+
+    let report = relink_with(
+        &cat,
+        &RelinkOptions {
+            target: RelinkTarget::Asset(a),
+            search: RelinkSearch::File(new_a.clone()),
+            fan_out: true,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(report.relinked, vec![(a, new_a), (b, new_b)]);
+    assert!(report.still_missing.is_empty());
+}
+
+#[test]
+fn single_photo_file_relink_rejects_wrong_file_by_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+
+    let old = dir.path().join("gone/a.arw");
+    let hash = format!("{:x}", Sha256::digest(b"expected"));
+    let id = insert_at(&cat, &old, &hash);
+    cat.set_missing(id, true).unwrap();
+
+    let wrong = dir.path().join("wrong.arw");
+    write_raw(&wrong, b"different bytes with plausible name");
+
+    let report = relink_with(
+        &cat,
+        &RelinkOptions {
+            target: RelinkTarget::Asset(id),
+            search: RelinkSearch::File(wrong),
+            fan_out: false,
+        },
+    )
+    .unwrap();
+
+    assert!(report.relinked.is_empty());
+    assert_eq!(report.still_missing, vec![id]);
+    assert!(cat.get(id).unwrap().unwrap().missing);
 }
