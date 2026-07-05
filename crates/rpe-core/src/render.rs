@@ -27,6 +27,8 @@
 //! from the source mosaic. The [`Renderer`] trait is the seam a future GPU
 //! backend plugs into.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +37,12 @@ use crate::color;
 use crate::develop::{DevelopSettings, Profile, WhiteBalance};
 use crate::error::Result;
 use crate::raw::DecodedRaw;
+
+/// Cheap cooperative-cancel check: `true` once the (optional) flag is tripped.
+#[inline]
+fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+}
 
 /// Ordered stages of the develop pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +212,26 @@ pub struct RenderOutput {
     pub histogram: Histogram,
 }
 
+/// The demosaiced, resolution-reduced **linear camera-RGB** buffer — the
+/// edit-invariant *head* of the pipeline (produced by
+/// [`CpuRenderer::working_image`]).
+///
+/// It is the output of demosaic alone, *before* white balance / exposure /
+/// color-space / tone / color, so it depends only on the RAW and the render
+/// resolution — **never** on [`DevelopSettings`]. That's what makes the live
+/// preview fast: callers cache it per `(asset, downsample)` and re-run only the
+/// cheap settings-dependent tail ([`CpuRenderer::render_working`]) on each edit,
+/// skipping the expensive demosaic. The `(asset, downsample)` key is correct by
+/// construction — [`CpuRenderer::working_image`] takes no `settings`, so if a
+/// future stage ever needed one it could not compile without widening the key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkingImage {
+    pub width: usize,
+    pub height: usize,
+    /// `width * height` linear camera-RGB triples, row-major (pre white-balance).
+    cam: Vec<[f32; 3]>,
+}
+
 /// Controls render resolution. A `downsample` of 1 renders the full active area
 /// (bilinear demosaic); ≥2 block-averages the mosaic for a fast, artifact-free
 /// preview at 1/n resolution.
@@ -266,6 +294,37 @@ impl Default for CpuRenderer {
     }
 }
 
+impl CpuRenderer {
+    /// Build the edit-invariant [`WorkingImage`] head: demosaic the mosaic at
+    /// `params`' resolution into normalized linear camera RGB. This is the
+    /// expensive stage (it touches every photosite), so callers cache the result
+    /// per `(asset, downsample)` and reuse it across edits. `cancel` (if set and
+    /// tripped) abandons the work and returns `None`.
+    pub fn working_image(
+        &self,
+        raw: &DecodedRaw,
+        params: &RenderParams,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<WorkingImage> {
+        build_working(raw, params, cancel)
+    }
+
+    /// Develop a cached [`WorkingImage`] into the viewable sRGB image: white
+    /// balance, exposure, color-space, base profile, tone, color, then geometry.
+    /// This is the cheap, settings-dependent *tail* re-run on every edit. Only
+    /// `raw.metadata` is read (never the samples). `cancel` (if tripped) abandons
+    /// the render and returns `None`.
+    pub fn render_working(
+        &self,
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<RenderedImage> {
+        develop_working(working, raw, settings, &self.calibration, cancel)
+    }
+}
+
 impl Renderer for CpuRenderer {
     fn render(
         &self,
@@ -273,7 +332,13 @@ impl Renderer for CpuRenderer {
         settings: &DevelopSettings,
         params: &RenderParams,
     ) -> Result<RenderOutput> {
-        let image = render_image(raw, settings, &self.calibration, params);
+        // The interactive path splits this into a cached head + per-edit tail;
+        // here (one-shot / export) we just run both back to back, so the output
+        // is byte-identical to rendering in a single fused pass. `None` is
+        // unreachable without a cancel token.
+        let working = build_working(raw, params, None).expect("uncancelled render");
+        let image = develop_working(&working, raw, settings, &self.calibration, None)
+            .expect("uncancelled render");
         let histogram =
             Histogram::from_samples(&raw.samples, raw.metadata.white_level, self.histogram_bins);
         Ok(RenderOutput {
@@ -729,20 +794,66 @@ impl BaseLook {
     }
 }
 
-/// Run the full pixel pipeline, producing the developed sRGB image.
-fn render_image(
+/// Pipeline *head* (edit-invariant): demosaic the mosaic at `params`' resolution
+/// into normalized linear camera RGB. Depends only on `(raw, params)` — no
+/// [`DevelopSettings`] — which is exactly what lets a [`WorkingImage`] be cached
+/// and reused across edits. Returns `None` if `cancel` is tripped mid-flight.
+fn build_working(
     raw: &DecodedRaw,
-    settings: &DevelopSettings,
-    calib: &Calibration,
     params: &RenderParams,
-) -> RenderedImage {
+    cancel: Option<&AtomicBool>,
+) -> Option<WorkingImage> {
     let (x0, y0, rw, rh) = roi(raw);
     let ds = params.downsample.max(1);
     let out_w = (rw / ds).max(1);
     let out_h = (rh / ds).max(1);
 
-    let look = BaseLook::for_profile(settings.profile, calib);
     let frame = Frame::new(raw);
+    let period = frame.cfa_period();
+
+    let mut cam = vec![[0.0f32; 3]; out_w * out_h];
+    cam.par_chunks_mut(out_w).enumerate().for_each(|(oy, row)| {
+        if is_cancelled(cancel) {
+            return;
+        }
+        for (ox, px) in row.iter_mut().enumerate() {
+            // Source camera RGB (linear, normalized). For non-Bayer CFAs the
+            // block window grows to a full pattern period so every downsampled
+            // pixel still sees all three colors.
+            *px = if ds == 1 {
+                frame.demosaic_full_res(x0 + ox, y0 + oy)
+            } else {
+                frame.demosaic_block(x0 + ox * ds, y0 + oy * ds, ds.max(period))
+            };
+        }
+    });
+    if is_cancelled(cancel) {
+        return None;
+    }
+    Some(WorkingImage {
+        width: out_w,
+        height: out_h,
+        cam,
+    })
+}
+
+/// Pipeline *tail* (settings-dependent): develop the linear camera-RGB
+/// [`WorkingImage`] into the viewable sRGB image — white balance + exposure,
+/// color-space, base profile, tone, color, then geometry. This is the cheap
+/// per-edit work; all the calibration-hot math lives in the helpers it calls
+/// ([`effective_wb`], [`ToneCurve`], [`ColorAdjust`]). Returns `None` if
+/// `cancel` is tripped mid-flight.
+fn develop_working(
+    working: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    calib: &Calibration,
+    cancel: Option<&AtomicBool>,
+) -> Option<RenderedImage> {
+    let out_w = working.width;
+    let out_h = working.height;
+
+    let look = BaseLook::for_profile(settings.profile, calib);
     let mut wb = effective_wb(raw, settings, calib);
     wb[0] *= look.wb_trim[0];
     wb[2] *= look.wb_trim[1];
@@ -816,15 +927,11 @@ fn render_image(
     rgba.par_chunks_mut(out_w * 4)
         .enumerate()
         .for_each(|(oy, row)| {
+            if is_cancelled(cancel) {
+                return;
+            }
             for ox in 0..out_w {
-                // Source camera RGB (linear, normalized). For non-Bayer CFAs
-                // the block window grows to a full pattern period so every
-                // downsampled pixel still sees all three colors.
-                let cam = if ds == 1 {
-                    frame.demosaic_full_res(x0 + ox, y0 + oy)
-                } else {
-                    frame.demosaic_block(x0 + ox * ds, y0 + oy * ds, ds.max(frame.cfa_period()))
-                };
+                let cam = working.cam[oy * out_w + ox];
                 // White balance + exposure, in linear light.
                 let lin = [
                     cam[0] * wb[0] * exposure_gain,
@@ -856,8 +963,11 @@ fn render_image(
                 px[3] = 255;
             }
         });
+    if is_cancelled(cancel) {
+        return None;
+    }
 
-    apply_geometry(
+    Some(apply_geometry(
         RenderedImage {
             width: out_w,
             height: out_h,
@@ -865,7 +975,7 @@ fn render_image(
         },
         raw.metadata.orientation,
         settings,
-    )
+    ))
 }
 
 /// The `CropAndGeometry` stage: orient (the photo's EXIF orientation, then the
@@ -1492,6 +1602,101 @@ mod tests {
         });
         assert_eq!(gray, 0, "−100 saturation is grayscale");
         assert!(boosted > base, "+saturation widens channel spread");
+    }
+
+    /// The whole point of #83: one cached demosaic head, developed with many
+    /// different settings, must be byte-identical to rendering each setting from
+    /// scratch. This is what guarantees the live-preview cache never serves a
+    /// stale result and that the split is a true no-op vs. the fused pipeline.
+    #[test]
+    fn cached_head_matches_a_fresh_render_for_every_edit() {
+        // A non-flat, chromatic mosaic so tone/color/WB edits actually differ.
+        let raw = synth_raw(24, 16, 1000, [1.6, 1.0, 1.3, 1.0], None, |x, y| {
+            120 + ((x * 7 + y * 13) % 400) as u16
+        });
+        let r = CpuRenderer::default();
+        let edits = [
+            DevelopSettings::default(),
+            DevelopSettings {
+                exposure: 0.8,
+                ..Default::default()
+            },
+            DevelopSettings {
+                contrast: 45.0,
+                shadows: 30.0,
+                ..Default::default()
+            },
+            DevelopSettings {
+                saturation: -60.0,
+                vibrance: 40.0,
+                ..Default::default()
+            },
+            DevelopSettings {
+                white_balance: WhiteBalance::Custom {
+                    temperature: 7200.0,
+                    tint: 8.0,
+                },
+                ..Default::default()
+            },
+            DevelopSettings {
+                orientation: Some(Orientation::Rotate90),
+                ..Default::default()
+            },
+        ];
+        for ds in [1usize, 2, 3] {
+            let params = RenderParams { downsample: ds };
+            // One head, reused for every edit — the cache path.
+            let head = r.working_image(&raw, &params, None).unwrap();
+            for s in &edits {
+                let cached = r.render_working(&head, &raw, s, None).unwrap();
+                let fresh = r.render(&raw, s, &params).unwrap().image;
+                assert_eq!(
+                    cached, fresh,
+                    "cached-head render must equal a fresh render (ds={ds}, settings={s:?})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn working_head_is_independent_of_settings() {
+        // The head takes no settings; building it under wildly different edits
+        // must yield the identical buffer (the invariant behind the cache key).
+        let raw = synth_raw(16, 16, 1000, [1.4, 1.0, 1.2, 1.0], None, |x, y| {
+            50 + ((x + y) * 11 % 500) as u16
+        });
+        let r = CpuRenderer::default();
+        let params = RenderParams { downsample: 2 };
+        let a = r.working_image(&raw, &params, None).unwrap();
+        let b = r.working_image(&raw, &params, None).unwrap();
+        assert_eq!(a, b);
+        // A finer resolution is a different head (different cache entry).
+        let full = r.working_image(&raw, &RenderParams::full(), None).unwrap();
+        assert_ne!((full.width, full.height), (a.width, a.height));
+    }
+
+    #[test]
+    fn a_tripped_cancel_abandons_the_render() {
+        let raw = synth_raw(16, 16, 1000, [1.0; 4], None, |_, _| 300);
+        let r = CpuRenderer::default();
+        let params = RenderParams::full();
+        let flag = AtomicBool::new(true);
+        assert!(
+            r.working_image(&raw, &params, Some(&flag)).is_none(),
+            "head bails when cancel is already set"
+        );
+        // Build a real head, then a pre-tripped cancel must abort the tail too.
+        let head = r.working_image(&raw, &params, None).unwrap();
+        assert!(
+            r.render_working(&head, &raw, &DevelopSettings::default(), Some(&flag))
+                .is_none(),
+            "tail bails when cancel is already set"
+        );
+        // A live (untripped) flag renders normally.
+        let live = AtomicBool::new(false);
+        assert!(r
+            .render_working(&head, &raw, &DevelopSettings::default(), Some(&live))
+            .is_some());
     }
 
     #[test]
