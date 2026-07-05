@@ -928,7 +928,7 @@ impl RpeApp {
             // Show the live render; until it lands, fall back to the embedded JPEG.
             let tex = self
                 .preview
-                .texture_for(active_id)
+                .texture_for(active_id, &path)
                 .cloned()
                 .or_else(|| self.images.preview(ctx, active_id, &path));
 
@@ -1835,7 +1835,10 @@ impl RpeApp {
             ui.selectable_value(&mut self.hist_view, HistogramView::Luma, "Luma");
             ui.selectable_value(&mut self.hist_view, HistogramView::Rgb, "RGB");
         });
-        if let Some(hist) = self.preview.histogram(id) {
+        let hist = self
+            .asset(id)
+            .and_then(|a| self.preview.histogram(id, &a.path));
+        if let Some(hist) = hist {
             draw_histogram(ui, hist, self.hist_view);
         } else {
             // No render yet — keep the layout stable with an empty frame.

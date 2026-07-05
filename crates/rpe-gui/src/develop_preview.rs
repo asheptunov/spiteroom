@@ -48,6 +48,13 @@ struct Worker {
     rx: Receiver<Response>,
 }
 
+#[derive(Clone, PartialEq)]
+struct RequestKey {
+    id: AssetId,
+    path: PathBuf,
+    settings: DevelopSettings,
+}
+
 /// Drives the live preview: requests renders as edits change and exposes the
 /// latest texture. Created lazily — the worker thread starts on first use, so a
 /// headless [`Default`] instance (e.g. in tests) spawns nothing.
@@ -57,10 +64,10 @@ pub struct LivePreview {
     texture: Option<TextureHandle>,
     /// Histogram of the currently-shown render (matches `texture`/`shown`).
     histogram: Option<RgbHistogram>,
-    /// The asset the current `texture` reflects.
-    shown: Option<AssetId>,
-    /// (asset, settings) of the latest request we sent.
-    requested: Option<(AssetId, DevelopSettings)>,
+    /// The asset/path the current `texture` reflects.
+    shown: Option<(AssetId, PathBuf)>,
+    /// The latest request we sent.
+    requested: Option<RequestKey>,
     generation: u64,
     in_flight: bool,
     error: Option<String>,
@@ -73,13 +80,17 @@ impl LivePreview {
         self.ensure_worker(ctx);
         self.poll(ctx);
 
-        let desired = (id, settings.clone());
+        let desired = RequestKey {
+            id,
+            path: path.to_path_buf(),
+            settings: settings.clone(),
+        };
         if self.requested.as_ref() != Some(&desired) {
             self.generation += 1;
             let req = Request {
                 generation: self.generation,
                 id,
-                path: path.to_path_buf(),
+                path: desired.path.clone(),
                 settings: settings.clone(),
             };
             if let Some(w) = &self.worker {
@@ -100,17 +111,17 @@ impl LivePreview {
 
     /// The rendered texture for `id`, or `None` if we haven't produced one for
     /// this asset yet (the caller can fall back to the embedded JPEG).
-    pub fn texture_for(&self, id: AssetId) -> Option<&TextureHandle> {
-        match self.shown {
-            Some(sid) if sid == id => self.texture.as_ref(),
+    pub fn texture_for(&self, id: AssetId, path: &Path) -> Option<&TextureHandle> {
+        match &self.shown {
+            Some((sid, shown_path)) if *sid == id && shown_path == path => self.texture.as_ref(),
             _ => None,
         }
     }
 
     /// The histogram of the currently-shown render for `id`, if any.
-    pub fn histogram(&self, id: AssetId) -> Option<&RgbHistogram> {
-        match self.shown {
-            Some(sid) if sid == id => self.histogram.as_ref(),
+    pub fn histogram(&self, id: AssetId, path: &Path) -> Option<&RgbHistogram> {
+        match &self.shown {
+            Some((sid, shown_path)) if *sid == id && shown_path == path => self.histogram.as_ref(),
             _ => None,
         }
     }
@@ -147,7 +158,10 @@ impl LivePreview {
                         &img.rgba,
                     ));
                     self.histogram = Some(hist);
-                    self.shown = self.requested.as_ref().map(|(id, _)| *id);
+                    self.shown = self
+                        .requested
+                        .as_ref()
+                        .map(|key| (key.id, key.path.clone()));
                     // `error` was already cleared when this request was sent.
                 }
                 Err(e) => self.error = Some(e),
@@ -173,7 +187,7 @@ impl LivePreview {
 /// Background render loop: decode (cached per asset) → render → reply.
 fn worker_loop(rx: Receiver<Request>, tx: Sender<Response>, ctx: Context) {
     let renderer = CpuRenderer::default();
-    let mut cache: Option<(AssetId, DecodedRaw)> = None;
+    let mut cache: Option<(AssetId, PathBuf, DecodedRaw)> = None;
     while let Ok(mut req) = rx.recv() {
         // Coalesce: skip ahead to the most recent queued request.
         while let Ok(newer) = rx.try_recv() {
@@ -195,14 +209,17 @@ fn worker_loop(rx: Receiver<Request>, tx: Sender<Response>, ctx: Context) {
 
 fn render_one(
     renderer: &CpuRenderer,
-    cache: &mut Option<(AssetId, DecodedRaw)>,
+    cache: &mut Option<(AssetId, PathBuf, DecodedRaw)>,
     req: &Request,
 ) -> Result<(RenderedImage, RgbHistogram), String> {
-    if cache.as_ref().map(|(id, _)| *id) != Some(req.id) {
+    if cache
+        .as_ref()
+        .is_none_or(|(id, path, _)| *id != req.id || path != &req.path)
+    {
         let decoded = decode(&req.path).map_err(|e| e.to_string())?;
-        *cache = Some((req.id, decoded));
+        *cache = Some((req.id, req.path.clone(), decoded));
     }
-    let decoded = &cache.as_ref().expect("just populated").1;
+    let decoded = &cache.as_ref().expect("just populated").2;
     let params = RenderParams::for_max_dim(decoded, PREVIEW_MAX_DIM);
     renderer
         .render(decoded, &req.settings, &params)
@@ -211,4 +228,26 @@ fn render_one(
             (out.image, hist)
         })
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_key_is_path_sensitive() {
+        let settings = DevelopSettings::default();
+        let old = RequestKey {
+            id: 7,
+            path: PathBuf::from("/missing/old.arw"),
+            settings: settings.clone(),
+        };
+        let new = RequestKey {
+            id: 7,
+            path: PathBuf::from("/recovered/new.arw"),
+            settings,
+        };
+
+        assert!(old != new);
+    }
 }
