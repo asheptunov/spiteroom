@@ -10,6 +10,7 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use rpe_catalog::{Catalog, NewAsset};
 use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
+use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
 /// `rpe --catalog <path> ...` against a throwaway catalog.
@@ -45,6 +46,31 @@ fn fake_metadata(captured_at: &str) -> ImageMetadata {
         copyright: None,
         artist: None,
     }
+}
+
+fn write_raw(path: &Path, bytes: &[u8]) -> String {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, bytes).unwrap();
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn insert_missing_asset(cat: &Catalog, path: &Path, hash: &str, captured_at: &str) -> i64 {
+    let id = cat
+        .insert_asset(&NewAsset {
+            path: path.into(),
+            filename: path.file_name().unwrap().to_string_lossy().to_string(),
+            content_hash: hash.into(),
+            file_size: 10_000,
+            captured_at: Some(captured_at.into()),
+            metadata: fake_metadata(captured_at),
+            develop: DevelopSettings::default(),
+            frame_index: 0,
+        })
+        .unwrap();
+    cat.set_missing(id, true).unwrap();
+    id
 }
 
 fn insert_synthetic_asset(cat: &Catalog, path: &str, hash: &str, captured_at: &str) {
@@ -314,4 +340,178 @@ fn copy_import_through_cli() {
         flat_dest.join(ROLL_FIXTURE).is_file(),
         "--flat lands the copy directly in the destination"
     );
+}
+
+#[test]
+fn relink_cli_repairs_wsl_style_catalog_paths() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    let cat = Catalog::open(&cat_path).unwrap();
+
+    let old_root = Path::new("/mnt/c/Users/andri/Documents/RawPhotoEditor/samples");
+    let hash_a = format!("{:x}", Sha256::digest(b"a"));
+    let hash_b = format!("{:x}", Sha256::digest(b"b"));
+    let a = insert_missing_asset(
+        &cat,
+        &old_root.join("DSC00121.ARW"),
+        &hash_a,
+        "2026-06-13T08:00:00",
+    );
+    let b = insert_missing_asset(
+        &cat,
+        &old_root.join("DSC00122.ARW"),
+        &hash_b,
+        "2026-06-13T08:01:00",
+    );
+    drop(cat);
+
+    let new_root = dir
+        .path()
+        .join("native/Users/andri/Documents/RawPhotoEditor/samples");
+    let new_a = new_root.join("DSC00121.ARW");
+    let new_b = new_root.join("DSC00122.ARW");
+    write_raw(&new_a, b"a");
+    write_raw(&new_b, b"b");
+
+    rpe(&cat_path)
+        .args(["relink", "--folder"])
+        .arg(old_root)
+        .arg(&new_root)
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("2 re-pointed")
+                .and(predicate::str::contains("0 still missing"))
+                .and(predicate::str::contains(format!("asset {a} ->")))
+                .and(predicate::str::contains(format!("asset {b} ->"))),
+        );
+
+    rpe(&cat_path)
+        .args(["list", "--missing"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("no matching assets"));
+}
+
+#[test]
+fn relink_cli_single_file_fans_out_to_sibling_photo() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    let cat = Catalog::open(&cat_path).unwrap();
+    let hash_a = format!("{:x}", Sha256::digest(b"a"));
+    let hash_b = format!("{:x}", Sha256::digest(b"b"));
+    let a = insert_missing_asset(
+        &cat,
+        &dir.path().join("gone/a.arw"),
+        &hash_a,
+        "2026-06-13T08:00:00",
+    );
+    let b = insert_missing_asset(
+        &cat,
+        &dir.path().join("gone/b.arw"),
+        &hash_b,
+        "2026-06-13T08:01:00",
+    );
+    drop(cat);
+
+    let found = dir.path().join("found");
+    let new_a = found.join("renamed-a.arw");
+    let new_b = found.join("renamed-b.arw");
+    write_raw(&new_a, b"a");
+    write_raw(&new_b, b"b");
+
+    rpe(&cat_path)
+        .args(["relink", "--asset", &a.to_string(), "--file"])
+        .arg(&new_a)
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("2 re-pointed")
+                .and(predicate::str::contains(format!("asset {a} ->")))
+                .and(predicate::str::contains(format!("asset {b} ->"))),
+        );
+}
+
+#[test]
+fn relink_cli_no_fan_out_leaves_sibling_missing() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    let cat = Catalog::open(&cat_path).unwrap();
+    let hash_a = format!("{:x}", Sha256::digest(b"a"));
+    let hash_b = format!("{:x}", Sha256::digest(b"b"));
+    let a = insert_missing_asset(
+        &cat,
+        &dir.path().join("gone/a.arw"),
+        &hash_a,
+        "2026-06-13T08:00:00",
+    );
+    let _b = insert_missing_asset(
+        &cat,
+        &dir.path().join("gone/b.arw"),
+        &hash_b,
+        "2026-06-13T08:01:00",
+    );
+    drop(cat);
+
+    let found = dir.path().join("found");
+    let new_a = found.join("a.arw");
+    let new_b = found.join("b.arw");
+    write_raw(&new_a, b"a");
+    write_raw(&new_b, b"b");
+
+    rpe(&cat_path)
+        .args([
+            "relink",
+            "--asset",
+            &a.to_string(),
+            "--no-fan-out",
+            "--file",
+        ])
+        .arg(&new_a)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("1 re-pointed"));
+
+    rpe(&cat_path)
+        .args(["list", "--missing"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("b.arw").and(predicate::str::contains("a.arw").not()));
+}
+
+#[test]
+fn relink_cli_wrong_file_keeps_asset_missing() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    let cat = Catalog::open(&cat_path).unwrap();
+    let expected = format!("{:x}", Sha256::digest(b"expected"));
+    let id = insert_missing_asset(
+        &cat,
+        &dir.path().join("gone/a.arw"),
+        &expected,
+        "2026-06-13T08:00:00",
+    );
+    drop(cat);
+
+    let wrong = dir.path().join("wrong/a.arw");
+    write_raw(&wrong, b"not expected");
+
+    rpe(&cat_path)
+        .args([
+            "relink",
+            "--asset",
+            &id.to_string(),
+            "--no-fan-out",
+            "--file",
+        ])
+        .arg(&wrong)
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("0 re-pointed")
+                .and(predicate::str::contains("1 still missing"))
+                .and(predicate::str::contains(format!(
+                    "still missing: asset {id}"
+                ))),
+        );
 }

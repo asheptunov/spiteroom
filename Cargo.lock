@@ -3500,6 +3500,7 @@ dependencies = [
  "predicates",
  "rpe-catalog",
  "rpe-core",
+ "sha2",
  "tempfile",
  "walkdir",
 ]

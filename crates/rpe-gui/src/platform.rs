@@ -68,13 +68,27 @@ fn prefer_x11_under_wsl() {}
 #[cfg(not(target_os = "linux"))]
 pub fn pick_folder() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Import folder")
+        .set_title("Choose folder")
         .pick_folder()
 }
 
 #[cfg(target_os = "linux")]
 pub fn pick_folder() -> Option<PathBuf> {
-    zenity_path(&["--file-selection", "--directory", "--title=Import folder"])
+    zenity_path(&["--file-selection", "--directory", "--title=Choose folder"])
+}
+
+/// Open a native file-selection dialog, returning the chosen file. Used for
+/// relinking one missing photo to a specific replacement original.
+#[cfg(not(target_os = "linux"))]
+pub fn pick_file() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Find missing photo")
+        .pick_file()
+}
+
+#[cfg(target_os = "linux")]
+pub fn pick_file() -> Option<PathBuf> {
+    zenity_path(&["--file-selection", "--title=Find missing photo"])
 }
 
 /// Run `zenity` with `args` and return the path it printed, or `None` if the

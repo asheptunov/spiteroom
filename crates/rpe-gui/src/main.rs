@@ -22,7 +22,10 @@ use std::path::PathBuf;
 use eframe::egui;
 use egui::load::SizedTexture;
 
-use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, Flag, FolderFilter, Module, Session};
+use rpe_catalog::{
+    Asset, AssetId, Catalog, ColorLabel, Flag, FolderFilter, Module, RelinkOptions, RelinkReport,
+    RelinkSearch, RelinkTarget, Session,
+};
 use rpe_core::{
     Crop, DevelopSettings, ExportFormat, Profile, RgbHistogram, WhiteBalance, DEFAULT_JPEG_QUALITY,
 };
@@ -325,6 +328,55 @@ impl RpeApp {
             self.session.set_active(visible[0]);
         }
         self.filmstrip_scrolled = None;
+    }
+
+    fn relink_missing_folder(&mut self, old_folder: PathBuf) {
+        if let Some(new_folder) = platform::pick_folder() {
+            self.run_relink(RelinkOptions {
+                target: RelinkTarget::Folder(old_folder),
+                search: RelinkSearch::Directory(new_folder),
+                fan_out: true,
+            });
+        }
+    }
+
+    fn relink_missing_asset_from_file(&mut self, id: AssetId) {
+        if let Some(file) = platform::pick_file() {
+            self.run_relink(RelinkOptions {
+                target: RelinkTarget::Asset(id),
+                search: RelinkSearch::File(file),
+                fan_out: true,
+            });
+        }
+    }
+
+    fn relink_missing_asset_from_folder(&mut self, id: AssetId) {
+        if let Some(folder) = platform::pick_folder() {
+            self.run_relink(RelinkOptions {
+                target: RelinkTarget::Asset(id),
+                search: RelinkSearch::Directory(folder),
+                fan_out: true,
+            });
+        }
+    }
+
+    fn run_relink(&mut self, options: RelinkOptions) {
+        match rpe_catalog::relink_with(&self.session.catalog, &options) {
+            Ok(report) => self.apply_relink_report(report),
+            Err(e) => self.status = format!("relink failed: {e}"),
+        }
+    }
+
+    fn apply_relink_report(&mut self, report: RelinkReport) {
+        let relinked = report.relinked.len();
+        let still_missing = report.still_missing.len();
+        let candidates = report.candidates_hashed;
+        self.reload_assets();
+        let filter = self.folder_filter.clone();
+        self.set_folder_filter(filter);
+        self.status = format!(
+            "relinked {relinked}, {still_missing} still missing ({candidates} candidate(s) checked)"
+        );
     }
     /// Ensure the edit buffer matches the active asset.
     fn sync_working(&mut self) {
@@ -758,12 +810,19 @@ impl RpeApp {
                         .as_ref()
                         .map(|p| p.display().to_string())
                         .unwrap_or_else(|| "Assets with no known parent folder".to_string());
-                    if ui
-                        .selectable_label(selected, label)
-                        .on_hover_text(hover)
-                        .clicked()
-                    {
+                    let response = ui.selectable_label(selected, label).on_hover_text(hover);
+                    if response.clicked() {
                         self.set_folder_filter(Some(folder.filter()));
+                    }
+                    if let Some(path) = folder.path.clone() {
+                        if folder.contains_missing() {
+                            response.context_menu(|ui| {
+                                if ui.button("Find missing folder...").clicked() {
+                                    ui.close();
+                                    self.relink_missing_folder(path.clone());
+                                }
+                            });
+                        }
                     }
                 });
             }
@@ -781,16 +840,27 @@ impl RpeApp {
         let cell_w = 210.0;
         ui.allocate_ui(egui::vec2(cell_w, 200.0), |ui| {
             ui.vertical(|ui| {
-                let clicked = if let Some(tex) = self.images.thumb(ctx, id, path) {
+                let response = if let Some(tex) = self.images.thumb(ctx, id, path) {
                     let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
                     let img = egui::Image::new(SizedTexture::new(tex.id(), size))
                         .maintain_aspect_ratio(true);
                     ui.add(egui::Button::image(img).selected(is_active))
-                        .clicked()
                 } else {
                     ui.add_sized(egui::vec2(cell_w, 150.0), egui::Button::new("(no preview)"))
-                        .clicked()
                 };
+                let clicked = response.clicked();
+                if self.asset(id).is_some_and(|a| a.missing) {
+                    response.context_menu(|ui| {
+                        if ui.button("Find missing photo...").clicked() {
+                            ui.close();
+                            self.relink_missing_asset_from_file(id);
+                        }
+                        if ui.button("Find missing folder...").clicked() {
+                            ui.close();
+                            self.relink_missing_asset_from_folder(id);
+                        }
+                    });
+                }
 
                 if let Some(a) = self.asset(id) {
                     ui.label(truncate(&a.display_name(), 26));
@@ -2755,6 +2825,62 @@ mod smoke {
         app.navigate(-1);
         assert_eq!(app.session.active_id(), Some(id0));
     }
+    #[test]
+    fn relink_report_reloads_repaired_paths_and_status() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut asset = fake_asset_n(0);
+        asset.path = "/missing/a.arw".into();
+        asset.filename = "a.arw".into();
+        let id = cat.insert_asset(&asset).unwrap();
+        cat.set_missing(id, true).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        let repaired = PathBuf::from("/recovered/a.arw");
+        app.session.catalog.relink_path(id, &repaired).unwrap();
+        app.apply_relink_report(RelinkReport {
+            relinked: vec![(id, repaired.clone())],
+            still_missing: Vec::new(),
+            not_searched: 0,
+            candidates_hashed: 1,
+        });
+
+        let asset = app.asset(id).unwrap();
+        assert_eq!(asset.path, repaired);
+        assert!(!asset.missing);
+        assert!(app.status.contains("relinked 1"));
+        assert!(app.status.contains("0 still missing"));
+    }
+
+    #[test]
+    fn relink_report_preserves_folder_filter_after_reload() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut bird = fake_asset_n(0);
+        bird.path = "/library/birds/a.arw".into();
+        let bird_id = cat.insert_asset(&bird).unwrap();
+        cat.set_missing(bird_id, true).unwrap();
+        let mut mammal = fake_asset_n(1);
+        mammal.path = "/library/mammals/b.arw".into();
+        let mammal_id = cat.insert_asset(&mammal).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.session.set_active(mammal_id);
+        app.set_folder_filter(Some(FolderFilter::known("/library/birds")));
+        assert_eq!(app.session.active_id(), Some(bird_id));
+
+        let repaired = PathBuf::from("/library/birds/recovered-a.arw");
+        app.session.catalog.relink_path(bird_id, &repaired).unwrap();
+        app.apply_relink_report(RelinkReport {
+            relinked: vec![(bird_id, repaired)],
+            still_missing: Vec::new(),
+            not_searched: 0,
+            candidates_hashed: 1,
+        });
+
+        assert_eq!(app.visible_asset_ids(), vec![bird_id]);
+        assert_eq!(app.session.active_id(), Some(bird_id));
+        assert!(!app.asset(bird_id).unwrap().missing);
+    }
+
     #[test]
     fn navigation_swaps_the_edit_buffer_and_resets_history() {
         let (mut app, ids) = app_with_photos(2);
