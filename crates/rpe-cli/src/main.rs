@@ -761,19 +761,8 @@ fn apply_set(settings: &mut DevelopSettings, set: &[String]) -> Result<()> {
             .trim()
             .parse()
             .with_context(|| format!("parsing value in --set '{entry}'"))?;
-        match field {
-            "exposure" => settings.exposure = v,
-            "contrast" => settings.contrast = v,
-            "highlights" => settings.highlights = v,
-            "shadows" => settings.shadows = v,
-            "whites" => settings.whites = v,
-            "blacks" => settings.blacks = v,
-            "vibrance" => settings.vibrance = v,
-            "saturation" => settings.saturation = v,
-            "dehaze" => settings.dehaze = v,
-            "temperature" => settings.white_balance = settings.white_balance.with_temperature(v),
-            "tint" => settings.white_balance = settings.white_balance.with_tint(v),
-            other => return Err(anyhow!("unknown --set field '{other}'")),
+        if !settings.set_slider(field, v) {
+            return Err(anyhow!("unknown --set field '{field}'"));
         }
     }
     Ok(())

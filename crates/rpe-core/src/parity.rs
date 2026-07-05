@@ -128,7 +128,8 @@ pub fn diff_image(
     reference: &RgbImage,
     opts: &ParityOptions,
 ) -> RgbImage {
-    Reference::new(reference, opts).score_with_diff(rendered).1
+    let r = Reference::new(reference, opts);
+    diff_from_lab(r.cw, r.ch, &r.rendered_lab(rendered), &r.lab)
 }
 
 /// Both [`compare`] and [`diff_image`] in one pass — aligns (decode + resize +

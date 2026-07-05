@@ -203,6 +203,28 @@ impl DevelopSettings {
         *self = DevelopSettings::default();
     }
 
+    /// Set one numeric develop control by name — the single name→field map
+    /// shared by the CLI's `--set` and the Lightroom sweep table, so a new
+    /// slider can't reach one consumer and silently miss the other. Returns
+    /// `false` for unknown names (callers pick their own error policy).
+    pub fn set_slider(&mut self, name: &str, v: f32) -> bool {
+        match name {
+            "exposure" => self.exposure = v,
+            "contrast" => self.contrast = v,
+            "highlights" => self.highlights = v,
+            "shadows" => self.shadows = v,
+            "whites" => self.whites = v,
+            "blacks" => self.blacks = v,
+            "vibrance" => self.vibrance = v,
+            "saturation" => self.saturation = v,
+            "dehaze" => self.dehaze = v,
+            "temperature" => self.white_balance = self.white_balance.with_temperature(v),
+            "tint" => self.white_balance = self.white_balance.with_tint(v),
+            _ => return false,
+        }
+        true
+    }
+
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
     }
