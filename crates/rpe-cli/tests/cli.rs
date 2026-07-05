@@ -42,6 +42,7 @@ fn fake_metadata(captured_at: &str) -> ImageMetadata {
         wb_coeffs: [2.0, 1.0, 1.7, 1.0],
         color_matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         active_area: None,
+        crop_area: None,
         gps: None,
         copyright: None,
         artist: None,

@@ -8,6 +8,7 @@
 //! Persistence, cataloguing, and culling live in the `rpe-catalog` crate, which
 //! depends on this one.
 
+pub mod calibration;
 pub mod color;
 pub mod develop;
 pub mod error;
@@ -21,6 +22,7 @@ pub mod render;
 #[doc(hidden)]
 pub mod test_support;
 
+pub use calibration::Calibration;
 pub use develop::{Crop, DevelopSettings, Profile, WhiteBalance};
 pub use error::{CoreError, Result};
 pub use export::{ExportFormat, DEFAULT_JPEG_QUALITY};

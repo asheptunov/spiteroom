@@ -89,12 +89,10 @@ pub fn cam_to_srgb(xyz_to_cam: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
     invert3(&rgb_to_cam).unwrap_or(crate::metadata::IDENTITY_COLOR_MATRIX)
 }
 
-/// The white point of a Planckian black-body at color temperature `temp_k`, as
-/// an XYZ triple normalized to Y = 1. Uses Kim et al.'s cubic-spline CCT→(x,y)
-/// chromaticity approximation (accurate 1667–25000K), with `tint`
-/// (-150..150, +magenta/−green) nudging the green axis.
+/// CIE 1931 (x, y) chromaticity of a Planckian black-body at `temp_k`, via
+/// Kim et al.'s cubic-spline CCT approximation (accurate 1667–25000K).
 #[allow(clippy::excessive_precision)]
-pub fn cct_to_xyz(temp_k: f32, tint: f32) -> [f32; 3] {
+fn planckian_xy(temp_k: f32) -> (f32, f32) {
     let t = temp_k.clamp(1667.0, 25000.0);
     let (t2, t3) = (t * t, t * t * t);
     let x = if t < 4000.0 {
@@ -110,9 +108,112 @@ pub fn cct_to_xyz(temp_k: f32, tint: f32) -> [f32; 3] {
     } else {
         3.0817580 * x3 - 5.87338670 * x2 + 3.75112997 * x - 0.37001483
     };
-    // Tint shifts green/magenta along y (+tint = magenta = less green = lower y).
-    let y = (y - tint / 150.0 * 0.05).max(1e-4);
+    (x, y)
+}
+
+/// One tint unit's offset along the locus normal, in u′v′ (≈ Duv units).
+/// ±150 tint spans ≈ ∓0.05 Duv — the ballpark of editors' green↔magenta
+/// range; the calibration's `wb_tint_gain` scales it exactly onto Lightroom's.
+const TINT_DUV_PER_UNIT: f32 = 0.05 / 150.0;
+
+/// The white point of a Planckian black-body at color temperature `temp_k`, as
+/// an XYZ triple normalized to Y = 1. `tint` moves the point **perpendicular
+/// to the Planckian locus in CIE u′v′** (the colorimetric Duv axis — the same
+/// green↔magenta direction Lightroom's tint slider walks). Sign convention
+/// matches the slider: the value describes the light the photo is *assumed*
+/// to have been shot under, so **+tint = greener illuminant**, whose
+/// neutralization pushes the rendered image magenta (like Lightroom's +tint);
+/// −tint the reverse.
+pub fn cct_to_xyz(temp_k: f32, tint: f32) -> [f32; 3] {
+    let (x, y) = planckian_xy(temp_k);
+    // To u′v′, where "perpendicular to the locus" is perceptually meaningful.
+    let to_uv = |x: f32, y: f32| -> (f32, f32) {
+        let d = -2.0 * x + 12.0 * y + 3.0;
+        (4.0 * x / d, 9.0 * y / d)
+    };
+    let (u, v) = to_uv(x, y);
+    // Locus tangent by central difference in mired (stable at both ends).
+    let mired = 1e6 / temp_k.clamp(1667.0, 25000.0);
+    let (x_lo, y_lo) = planckian_xy(1e6 / (mired + 5.0));
+    let (x_hi, y_hi) = planckian_xy(1e6 / (mired - 5.0).max(20.0));
+    let (u_lo, v_lo) = to_uv(x_lo, y_lo);
+    let (u_hi, v_hi) = to_uv(x_hi, y_hi);
+    let (tu, tv) = (u_hi - u_lo, v_hi - v_lo);
+    let len = (tu * tu + tv * tv).sqrt().max(1e-9);
+    // Rotating the (warm→cool) tangent by +90° points below the locus (the
+    // magenta side, −Duv); +tint assumes a *greener* illuminant, so it walks
+    // the opposite way.
+    let (nu, nv) = (-tv / len, tu / len);
+    let duv = -tint * TINT_DUV_PER_UNIT;
+    let (u, v) = (u + nu * duv, v + nv * duv);
+    // Back to xy, then XYZ at Y = 1.
+    let d = 6.0 * u - 16.0 * v + 12.0;
+    let x = 9.0 * u / d;
+    let y = (4.0 * v / d).max(1e-4);
     [x / y, 1.0, (1.0 - x - y) / y]
+}
+
+/// Neutralizing WB multipliers `[r, 1, b]` (green-normalized) for a Planckian
+/// illuminant at `(temp_k, tint)` through an XYZ→camera matrix: the camera's
+/// response to that white is `matrix · XYZ`, and the multipliers invert it.
+pub fn wb_multipliers_for(xyz_to_cam: &[[f32; 3]; 3], temp_k: f32, tint: f32) -> [f32; 3] {
+    let cam = mat3_apply(xyz_to_cam, cct_to_xyz(temp_k, tint));
+    let g = cam[1].max(1e-4);
+    [g / cam[0].max(1e-4), 1.0, g / cam[2].max(1e-4)]
+}
+
+/// Estimate the `(temperature, tint)` whose neutralizing multipliers best
+/// match the camera's as-shot multipliers — the inverse of
+/// [`wb_multipliers_for`], i.e. what "As Shot" reads as on a temp/tint scale.
+/// Coarse log-spaced grid over 2000–50000 K × −150..150 tint, then one local
+/// refinement pass. Distance is measured on log multiplier ratios, which is
+/// symmetric in over/under-correction.
+pub fn estimate_temp_tint(xyz_to_cam: &[[f32; 3]; 3], as_shot: [f32; 3]) -> (f32, f32) {
+    let target = [
+        (as_shot[0].max(1e-4) / as_shot[1].max(1e-4)).ln(),
+        (as_shot[2].max(1e-4) / as_shot[1].max(1e-4)).ln(),
+    ];
+    let dist = |temp: f32, tint: f32| -> f32 {
+        let m = wb_multipliers_for(xyz_to_cam, temp, tint);
+        (m[0].ln() - target[0]).powi(2) + (m[2].ln() - target[1]).powi(2)
+    };
+    // Coarse grid in mired (linear perceptual spacing for CCT).
+    let (mut best_t, mut best_tint, mut best_d) = (5500.0f32, 0.0f32, f32::INFINITY);
+    let (mired_lo, mired_hi) = (1e6 / 50000.0, 1e6 / 2000.0);
+    for i in 0..=120 {
+        let mired = mired_lo + (mired_hi - mired_lo) * i as f32 / 120.0;
+        let temp = 1e6 / mired;
+        for j in 0..=60 {
+            let tint = -150.0 + 300.0 * j as f32 / 60.0;
+            let d = dist(temp, tint);
+            if d < best_d {
+                (best_t, best_tint, best_d) = (temp, tint, d);
+            }
+        }
+    }
+    // Local refinement: shrink a mired/tint window around the grid winner,
+    // carrying the incumbent distance so only candidates are evaluated.
+    let (mut mired, mut tint, mut cur) = (1e6 / best_t, best_tint, best_d);
+    let (mut mstep, mut tstep) = ((mired_hi - mired_lo) / 120.0, 5.0f32);
+    for _ in 0..24 {
+        let mut improved = false;
+        for (dm, dt) in [(mstep, 0.0), (-mstep, 0.0), (0.0, tstep), (0.0, -tstep)] {
+            let (m2, t2) = (
+                (mired + dm).clamp(mired_lo, mired_hi),
+                (tint + dt).clamp(-150.0, 150.0),
+            );
+            let d2 = dist(1e6 / m2, t2);
+            if d2 < cur {
+                (mired, tint, cur) = (m2, t2, d2);
+                improved = true;
+            }
+        }
+        if !improved {
+            mstep *= 0.5;
+            tstep *= 0.5;
+        }
+    }
+    (1e6 / mired, tint)
 }
 
 /// Clip an out-of-gamut / over-range linear sRGB triple back into [0,1] while
@@ -265,12 +366,14 @@ mod tests {
 
     #[test]
     fn cct_tint_shifts_green() {
-        // +tint (magenta) lowers the green chromaticity vs −tint (green).
+        // The tint value describes the assumed illuminant, Lightroom-style:
+        // +tint = greener light (higher y chromaticity), whose neutralization
+        // then pushes the *image* magenta.
         let y = |tint| {
             let xyz = cct_to_xyz(5500.0, tint);
             1.0 / (xyz[0] + 1.0 + xyz[2])
         };
-        assert!(y(120.0) < y(-120.0));
+        assert!(y(120.0) > y(-120.0));
     }
 
     #[test]
