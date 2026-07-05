@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::calibration::{Calibration, MonotoneSpline, BASE_CURVE_XS};
 use crate::color;
+use crate::denoise;
 use crate::develop::{DevelopSettings, Profile, WhiteBalance};
 use crate::error::Result;
 use crate::raw::DecodedRaw;
@@ -52,6 +53,7 @@ pub enum RenderStage {
     LevelsNormalize,
     WhiteBalance,
     Demosaic,
+    NoiseReduction,
     ColorSpaceTransform,
     CameraProfile,
     ToneAndContrast,
@@ -69,6 +71,7 @@ impl RenderStage {
             LevelsNormalize,
             WhiteBalance,
             Demosaic,
+            NoiseReduction,
             ColorSpaceTransform,
             CameraProfile,
             ToneAndContrast,
@@ -330,7 +333,7 @@ impl CpuRenderer {
         params: &RenderParams,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
-        build_working(raw, params, cancel)
+        build_working(raw, params, cancel, &self.calibration)
     }
 
     /// Develop a cached [`WorkingImage`] into the viewable sRGB image: white
@@ -360,7 +363,8 @@ impl Renderer for CpuRenderer {
         // here (one-shot / export) we just run both back to back, so the output
         // is byte-identical to rendering in a single fused pass. `None` is
         // unreachable without a cancel token.
-        let working = build_working(raw, params, None).expect("uncancelled render");
+        let working =
+            build_working(raw, params, None, &self.calibration).expect("uncancelled render");
         let image = develop_working(&working, raw, settings, &self.calibration, None)
             .expect("uncancelled render");
         let histogram =
@@ -889,8 +893,10 @@ fn build_working(
     raw: &DecodedRaw,
     params: &RenderParams,
     cancel: Option<&AtomicBool>,
+    calib: &Calibration,
 ) -> Option<WorkingImage> {
-    let (mut x0, mut y0, mut rw, mut rh) = roi(raw);
+    let full_roi = roi(raw);
+    let (mut x0, mut y0, mut rw, mut rh) = full_roi;
     // A region render shifts the origin and shrinks the extent; everything
     // downstream (demosaic sampling, downsampling, tail, geometry) is
     // unchanged, so the output is pixel-identical to the same rect of a
@@ -911,6 +917,32 @@ fn build_working(
     let frame = Frame::new(raw);
     let period = frame.cfa_period();
 
+    // Built-in chroma NR (#89), part of the edit-invariant head — the preview
+    // cache includes it for free (strength is calibration, not a setting; the
+    // as-shot gains are metadata). Prepared over the whole roi (cheap at
+    // quarter res, and region renders then see identical planes — no
+    // crop-halo bookkeeping) and applied per pixel right after demosaic.
+    // Skipped when downsampling: block averaging already attenuates the
+    // speckle a preview can't resolve. Applies regardless of Profile, like
+    // Lightroom's default Color NR (a Detail-panel default, not a profile
+    // component).
+    let nr = if ds == 1 {
+        let block = 4usize.max(period);
+        // As-shot gains align the pass's neutral axis with actual grays (see
+        // denoise::ChromaNr::wb) while staying edit-invariant.
+        let c = raw.metadata.wb_coeffs;
+        let g = if c[1] > 1e-6 { c[1] } else { 1.0 };
+        let nr_wb = [(c[0] / g).clamp(0.1, 10.0), (c[2] / g).clamp(0.1, 10.0)];
+        denoise::ChromaNr::build(full_roi, nr_wb, calib, |mx, my| {
+            frame.demosaic_block(mx, my, block)
+        })
+    } else {
+        None
+    };
+    if is_cancelled(cancel) {
+        return None;
+    }
+
     let mut cam = vec![[0.0f32; 3]; out_w * out_h];
     cam.par_chunks_mut(out_w).enumerate().for_each(|(oy, row)| {
         if is_cancelled(cancel) {
@@ -920,10 +952,15 @@ fn build_working(
             // Source camera RGB (linear, normalized). For non-Bayer CFAs the
             // block window grows to a full pattern period so every downsampled
             // pixel still sees all three colors.
-            *px = if ds == 1 {
+            let p = if ds == 1 {
                 frame.demosaic_full_res(x0 + ox, y0 + oy)
             } else {
                 frame.demosaic_block(x0 + ox * ds, y0 + oy * ds, ds.max(period))
+            };
+            // Built-in chroma NR: pixel's own luma, smoothed chroma.
+            *px = match &nr {
+                Some(nr) => nr.apply(x0 + ox, y0 + oy, p),
+                None => p,
             };
         }
     });
@@ -1159,6 +1196,14 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
             note: "gradient-corrected linear MHC (full-res) / block-average (preview)".to_string(),
         },
         RenderStep {
+            stage: NoiseReduction,
+            status: Implemented,
+            note: format!(
+                "built-in chroma NR, strength {:.2} (full-res only; luma untouched)",
+                calib.chroma_nr_strength
+            ),
+        },
+        RenderStep {
             stage: ColorSpaceTransform,
             status: Implemented,
             note: "camera native -> sRGB via color matrix".to_string(),
@@ -1281,7 +1326,7 @@ mod tests {
             .filter(|s| s.status == StageStatus::Implemented)
             .count();
         // Every stage — including crop/geometry — produces real output now.
-        assert_eq!(implemented, 10);
+        assert_eq!(implemented, 11);
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
     }
 
@@ -1494,6 +1539,54 @@ mod tests {
                 "expected gray on downsampled X-Trans, got {px:?}"
             );
         }
+    }
+
+    #[test]
+    fn built_in_chroma_nr_flattens_speckle_but_strength_zero_keeps_it() {
+        // Chroma speckle straight on the mosaic: R sites lifted, B sites cut
+        // by a deterministic per-pixel noise, G sites clean — demosaiced,
+        // that's color noise with flat luma. The default (NR on) render must
+        // come out far more neutral than a strength-0 render of the same
+        // mosaic. Linear profile so base-look chroma trims don't interfere.
+        let mut state = 99u32;
+        let mut noise = vec![0i32; 64 * 64];
+        for n in noise.iter_mut() {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            *n = ((state >> 8) % 200) as i32 - 100;
+        }
+        let raw = synth_raw(64, 64, 1000, [1.0; 4], None, |x, y| {
+            let n = noise[y * 64 + x];
+            let v = match (x % 2, y % 2) {
+                (0, 0) => 500 + n, // R site (RGGB)
+                (1, 1) => 500 - n, // B site
+                _ => 500,          // G sites
+            };
+            v.clamp(0, 1000) as u16
+        });
+        let mean_rb_spread = |strength: f32| -> f32 {
+            let renderer = CpuRenderer {
+                calibration: Calibration {
+                    chroma_nr_strength: strength,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let out = renderer
+                .render(&raw, &linear_settings(), &RenderParams::full())
+                .unwrap();
+            let sum: f32 = out
+                .image
+                .rgba
+                .chunks_exact(4)
+                .map(|px| (px[0] as f32 - px[2] as f32).abs())
+                .sum();
+            sum / (out.image.width * out.image.height) as f32
+        };
+        let (denoised, raw_spread) = (mean_rb_spread(1.0), mean_rb_spread(0.0));
+        assert!(
+            denoised < raw_spread / 3.0,
+            "chroma NR should flatten speckle: {denoised:.2} vs {raw_spread:.2} without"
+        );
     }
 
     #[test]
