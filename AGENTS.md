@@ -32,6 +32,14 @@ task requires that exact area.
 - When source under `crates/*/src` changes, add or update tests unless the PR
   can justify `no-e2e: <reason>`.
 
+## GUI Input Bindings
+
+- Do not add ad-hoc GUI shortcut handling in views. Add a semantic action and
+  default binding in `crates/rpe-gui/src/keymap.rs`, then dispatch that action
+  from the app.
+- If a new mouse or modifier gesture should be user-configurable, extend the
+  same input-binding framework rather than hard-coding the gesture at the call
+  site. If it is intentionally not configurable, leave a short local rationale.
 ## Verification
 
 Run the narrowest useful checks first, then broaden when risk warrants:
