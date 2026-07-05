@@ -54,10 +54,6 @@ independent working trees, indexes, and branches.
 
 - **One lane = one worktree = one branch = one issue.** Keep a session's context to its
   own lane; do not peek at or build another lane's worktree.
-- **Lane worktrees live on the native Linux fs** under `/home/andriy/rpe-lanes/<lane>`,
-  never on `/mnt/c` (9p is slow for build I/O, and lanes don't need Windows visibility).
-  The primary `/mnt/c/.../RawPhotoEditor` checkout stays put — it's the human's QA/merge
-  checkout.
 - **Each lane gets its own `target-dir`** via a per-worktree `.cargo/config.toml`. This is
   the only real contention point: a *shared* target-dir makes concurrent `cargo build`/`test`
   block on cargo's build lock, silently serializing the lanes. Per-lane dirs avoid that.
@@ -66,32 +62,38 @@ independent working trees, indexes, and branches.
   is read by cargo on every invocation. It is gitignored (`/.cargo/`), so it never dirties the
   tree or leaks into the PR.
 
-### Create a lane (run from the main checkout)
+### Create a lane
 
-```bash
-LANE=issue-NN                                    # short slug, e.g. issue-31 or wb-tint
-WT=/home/andriy/rpe-lanes/$LANE
-git worktree add -b lane/$LANE "$WT" main
-mkdir -p "$WT/.cargo"
-cat > "$WT/.cargo/config.toml" <<EOF
-[build]
-target-dir = "/home/andriy/.cache/rpe-target-$LANE"
-EOF
-# Then launch a new Claude session with cwd = $WT
+Use the `EnterWorktree` tool — it creates the worktree under `.claude/worktrees/<name>` on
+branch `worktree-<name>`. After entering, **immediately** write a worktree-local cargo config
+to avoid sharing the main target-dir:
+
+```powershell
+$lane = "issue-NN"   # short slug, e.g. issue-39-slider-calibration
+New-Item -ItemType Directory -Force .cargo
+Set-Content .cargo\config.toml "[build]`ntarget-dir = `"C:/Users/andri/.cache/rpe-target-$lane`""
+```
+
+Then rename the branch from `worktree-<name>` to the repo's `feat/issue-NN-…` convention:
+
+```powershell
+git branch -m worktree-$lane feat/$lane
 ```
 
 ### Tear down a lane (after the PR merges)
 
-```bash
-LANE=issue-NN
-git worktree remove /home/andriy/rpe-lanes/$LANE
-git branch -d lane/$LANE
-rm -rf /home/andriy/.cache/rpe-target-$LANE      # reclaim disk (optional)
+Use `ExitWorktree` to leave the worktree, then from the main checkout:
+
+```powershell
+$lane = "issue-NN"
+git worktree remove .claude\worktrees\$lane
+git branch -d feat/$lane
+Remove-Item -Recurse -Force "C:\Users\andri\.cache\rpe-target-$lane"   # optional, reclaim disk
 ```
 
 ### Notes
 
 - The human serializes QA + merge. After lane A merges, rebase the other open lanes on the
-  updated `main` (`git -C <wt> rebase main`) before continuing — ordinary small-conflict territory.
-- If a lane runs the GUI, two instances can both open windows under WSLg, but watch for fixed
+  updated `main` (`git rebase main` from within the lane) before continuing.
+- If a lane runs the GUI, two instances can both open windows, but watch for fixed
   config/cache paths that both instances would read/write; parameterize per lane if it matters.
