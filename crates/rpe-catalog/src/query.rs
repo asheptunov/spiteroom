@@ -3,6 +3,9 @@
 //! so grouping by arbitrary metadata stays simple; can move into SQL later if
 //! catalogs grow large.
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
 use crate::model::{Asset, ColorLabel, Flag};
 
 /// Criteria for narrowing a set of assets. All set fields must match (AND).
@@ -14,6 +17,8 @@ pub struct Filter {
     pub tag: Option<String>,
     pub make: Option<String>,
     pub model: Option<String>,
+    /// Restrict to a folder subtree (or assets with no known parent folder).
+    pub folder: Option<FolderFilter>,
     /// `Some(true)` = only edited, `Some(false)` = only unedited.
     pub edited: Option<bool>,
     pub missing: Option<bool>,
@@ -51,6 +56,11 @@ impl Filter {
                 return false;
             }
         }
+        if let Some(folder) = &self.folder {
+            if !folder.matches(a) {
+                return false;
+            }
+        }
         if let Some(edited) = self.edited {
             if a.is_edited() != edited {
                 return false;
@@ -68,6 +78,159 @@ impl Filter {
 /// Apply a filter, returning the matching assets (consumes the input).
 pub fn filter(assets: Vec<Asset>, f: &Filter) -> Vec<Asset> {
     assets.into_iter().filter(|a| f.matches(a)).collect()
+}
+
+/// A folder selection used by catalog views.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderFilter {
+    /// Assets whose parent folder is `path` or below it.
+    Known(PathBuf),
+    /// Assets whose path has no usable parent folder.
+    Unknown,
+}
+
+impl FolderFilter {
+    pub fn known(path: impl Into<PathBuf>) -> Self {
+        FolderFilter::Known(path.into())
+    }
+
+    pub fn matches(&self, asset: &Asset) -> bool {
+        match self {
+            FolderFilter::Known(folder) => asset_folder(asset)
+                .as_deref()
+                .is_some_and(|parent| parent == folder || parent.starts_with(folder)),
+            FolderFilter::Unknown => asset_folder(asset).is_none(),
+        }
+    }
+}
+
+/// One row in the Library folder sidebar. Rows are sorted so parents appear
+/// before descendants; `total_assets` is recursive so clicking a parent shows
+/// all photos below it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderNode {
+    /// `None` is the explicit "(unknown folder)" bucket.
+    pub path: Option<PathBuf>,
+    pub label: String,
+    pub depth: usize,
+    pub direct_assets: usize,
+    pub total_assets: usize,
+    pub missing_assets: usize,
+}
+
+impl FolderNode {
+    pub fn filter(&self) -> FolderFilter {
+        match &self.path {
+            Some(path) => FolderFilter::Known(path.clone()),
+            None => FolderFilter::Unknown,
+        }
+    }
+
+    /// A known folder with any missing original below it. Unknown folders are
+    /// distinct from known-but-missing folders and never count as missing here.
+    pub fn contains_missing(&self) -> bool {
+        self.path.is_some() && self.missing_assets > 0
+    }
+}
+
+/// Build a nested folder summary from asset paths. The catalog stores original
+/// file paths, not mutable folder records, so folder organization is derived
+/// from each asset's parent path and can be rebuilt cheaply for views.
+pub fn folder_tree(assets: &[Asset]) -> Vec<FolderNode> {
+    #[derive(Default)]
+    struct Counts {
+        direct: usize,
+        total: usize,
+        missing: usize,
+    }
+
+    let mut by_folder: BTreeMap<PathBuf, Counts> = BTreeMap::new();
+    let mut unknown = Counts::default();
+
+    for asset in assets {
+        let Some(folder) = asset_folder(asset) else {
+            unknown.direct += 1;
+            unknown.total += 1;
+            unknown.missing += usize::from(asset.missing);
+            continue;
+        };
+
+        by_folder.entry(folder.clone()).or_default().direct += 1;
+        for ancestor in folder_ancestors(&folder) {
+            let counts = by_folder.entry(ancestor).or_default();
+            counts.total += 1;
+            counts.missing += usize::from(asset.missing);
+        }
+    }
+
+    let mut out: Vec<FolderNode> = by_folder
+        .into_iter()
+        .map(|(path, counts)| FolderNode {
+            label: folder_label(&path),
+            depth: folder_depth(&path),
+            path: Some(path),
+            direct_assets: counts.direct,
+            total_assets: counts.total,
+            missing_assets: counts.missing,
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        a.path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_lowercase())
+            .cmp(&b.path.as_ref().map(|p| p.to_string_lossy().to_lowercase()))
+    });
+
+    if unknown.total > 0 {
+        out.push(FolderNode {
+            path: None,
+            label: "(unknown folder)".into(),
+            depth: 0,
+            direct_assets: unknown.direct,
+            total_assets: unknown.total,
+            missing_assets: unknown.missing,
+        });
+    }
+    out
+}
+
+fn asset_folder(asset: &Asset) -> Option<PathBuf> {
+    asset
+        .path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+}
+
+fn folder_ancestors(folder: &Path) -> Vec<PathBuf> {
+    let mut ancestors = Vec::new();
+    let mut current = Some(folder);
+    while let Some(path) = current {
+        if has_named_component(path) {
+            ancestors.push(path.to_path_buf());
+        }
+        current = path.parent().filter(|p| !p.as_os_str().is_empty());
+    }
+    ancestors
+}
+
+fn has_named_component(path: &Path) -> bool {
+    path.components()
+        .any(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+fn folder_label(path: &Path) -> String {
+    path.file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+fn folder_depth(path: &Path) -> usize {
+    path.components()
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+        .count()
+        .saturating_sub(1)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +302,7 @@ pub enum GroupBy {
     Model,
     Lens,
     Tag,
+    Folder,
 }
 
 impl GroupBy {
@@ -152,6 +316,7 @@ impl GroupBy {
             "model" | "camera" => Some(GroupBy::Model),
             "lens" => Some(GroupBy::Lens),
             "tag" | "tags" | "keyword" => Some(GroupBy::Tag),
+            "folder" | "folders" | "directory" | "dir" => Some(GroupBy::Folder),
             _ => None,
         }
     }
@@ -199,6 +364,9 @@ pub fn group(assets: Vec<Asset>, by: GroupBy) -> Vec<Group> {
                     a.cull.tags.clone()
                 }
             }
+            GroupBy::Folder => vec![asset_folder(&a)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "(unknown folder)".to_string())],
         };
         for k in keys {
             map.entry(k).or_default().push(a.clone());

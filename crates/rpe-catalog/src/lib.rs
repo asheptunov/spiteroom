@@ -20,7 +20,10 @@ pub use import::{
     ScanCandidate,
 };
 pub use model::{Asset, AssetId, ColorLabel, CullState, Flag};
-pub use query::{filter, group, sort, Filter, Group, GroupBy, SortKey, SortOrder};
+pub use query::{
+    filter, folder_tree, group, sort, Filter, FolderFilter, FolderNode, Group, GroupBy, SortKey,
+    SortOrder,
+};
 pub use rescan::{relink, rescan, RelinkReport, RescanReport};
 pub use session::{Module, Session};
 pub use store::{Catalog, NewAsset};
