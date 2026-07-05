@@ -747,9 +747,17 @@ impl RpeApp {
                         });
                     }
                     if self.exporter.is_busy() {
+                        // Determinate, phase-labelled progress (#60): e.g.
+                        // "Exporting — Rendering" with the bar at that phase's
+                        // weight. Falls back to a bare "Exporting" spinner until
+                        // the first phase is reported.
+                        let label = match self.exporter.phase_label() {
+                            Some(phase) => format!("Exporting — {phase}"),
+                            None => "Exporting".into(),
+                        };
                         active.push(TaskStatus {
-                            label: "Exporting".into(),
-                            progress: None,
+                            label,
+                            progress: self.exporter.progress(),
                             cancelable: false,
                         });
                     }
