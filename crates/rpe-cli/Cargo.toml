@@ -25,3 +25,6 @@ predicates = "3"
 tempfile = "3"
 walkdir.workspace = true
 sha2.workspace = true
+# Golden CLI transcripts (tests/cmd/*.trycmd) — the owner-facing, readable
+# record of the command surface. Regenerate with `TRYCMD=overwrite`.
+trycmd = "1"
