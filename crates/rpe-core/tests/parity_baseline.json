@@ -1,8 +1,8 @@
 {
   "DSC00121": {
-    "delta_e_mean": 0.78,
+    "delta_e_mean": 0.83,
     "luma_rms": 0.43,
-    "chroma_rms": 0.84
+    "chroma_rms": 0.98
   },
   "DSC00121-lr-blacks+100": {
     "delta_e_mean": 4.4,
