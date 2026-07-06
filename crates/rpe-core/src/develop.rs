@@ -1,7 +1,8 @@
 //! Non-destructive edit model. [`DevelopSettings`] is a pure, serializable
 //! description of adjustments. It never touches pixels itself — the render
-//! pipeline interprets it. Every field defaults to an identity (no-op) value,
-//! so a freshly imported photo has `DevelopSettings::default()` applied.
+//! pipeline interprets it. Every field defaults to an identity (no-op) value —
+//! except [`Sharpen`], whose default is Lightroom's capture sharpening — so a
+//! freshly imported photo has `DevelopSettings::default()` applied.
 
 use serde::{Deserialize, Serialize};
 
@@ -104,6 +105,37 @@ impl std::fmt::Display for Profile {
     }
 }
 
+/// Detail-panel sharpening (Lightroom's Detail panel). `radius` is in
+/// **full-resolution pixels**: renders at reduced resolution scale it down, so
+/// a fit-view preview shows sharpening subtly while 1:1 shows the full effect
+/// (as Lightroom does).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Sharpen {
+    /// Overall strength, 0..=150; 0 disables the pass entirely.
+    pub amount: f32,
+    /// Unsharp-mask radius (Gaussian sigma), 0.5..=3.0 full-res pixels.
+    pub radius: f32,
+    /// High-frequency emphasis, 0..=100: low compresses strong edges (halo
+    /// suppression), high boosts fine texture toward the raw high-pass.
+    pub detail: f32,
+    /// Edge-mask threshold, 0..=100: 0 sharpens everywhere; higher restricts
+    /// sharpening to increasingly strong edges.
+    pub masking: f32,
+}
+
+impl Default for Sharpen {
+    /// Lightroom's raw-file Detail defaults (amount 40, radius 1.0, detail 25,
+    /// masking 0) — the capture sharpening every raw receives by default.
+    fn default() -> Self {
+        Sharpen {
+            amount: 40.0,
+            radius: 1.0,
+            detail: 25.0,
+            masking: 0.0,
+        }
+    }
+}
+
 /// A crop rectangle in normalized [0,1] coordinates relative to the oriented
 /// image, plus a straightening angle in degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -165,6 +197,11 @@ pub struct DevelopSettings {
     #[serde(default)]
     pub dehaze: f32,
 
+    /// Detail-panel sharpening. `#[serde(default)]` so catalogs predating the
+    /// field load with the Lightroom capture-sharpening defaults.
+    #[serde(default)]
+    pub sharpen: Sharpen,
+
     /// Geometry. `None` crop means full frame; orientation override rotates on
     /// top of the EXIF orientation (e.g. user-applied 90° turns).
     pub crop: Option<Crop>,
@@ -186,6 +223,7 @@ impl Default for DevelopSettings {
             vibrance: 0.0,
             saturation: 0.0,
             dehaze: 0.0,
+            sharpen: Sharpen::default(),
             crop: None,
             orientation: None,
         }
@@ -218,6 +256,10 @@ impl DevelopSettings {
             "vibrance" => self.vibrance = v,
             "saturation" => self.saturation = v,
             "dehaze" => self.dehaze = v,
+            "sharpen_amount" => self.sharpen.amount = v,
+            "sharpen_radius" => self.sharpen.radius = v,
+            "sharpen_detail" => self.sharpen.detail = v,
+            "sharpen_masking" => self.sharpen.masking = v,
             "temperature" => self.white_balance = self.white_balance.with_temperature(v),
             "tint" => self.white_balance = self.white_balance.with_tint(v),
             _ => return false,
@@ -273,6 +315,23 @@ mod tests {
             ],
             [42.0; 9]
         );
+        for name in [
+            "sharpen_amount",
+            "sharpen_radius",
+            "sharpen_detail",
+            "sharpen_masking",
+        ] {
+            assert!(s.set_slider(name, 7.0), "unknown slider '{name}'");
+        }
+        assert_eq!(
+            (
+                s.sharpen.amount,
+                s.sharpen.radius,
+                s.sharpen.detail,
+                s.sharpen.masking
+            ),
+            (7.0, 7.0, 7.0, 7.0)
+        );
         assert!(s.set_slider("temperature", 6500.0) && s.set_slider("tint", 12.0));
         assert_eq!(
             s.white_balance,
@@ -327,6 +386,41 @@ mod tests {
         let back = DevelopSettings::from_json(&old).unwrap();
         assert_eq!(back.profile, Profile::Camera);
         assert!(back.is_identity());
+    }
+
+    #[test]
+    fn sharpen_defaults_to_lr_capture_sharpening_in_old_json() {
+        // The committed defaults are Lightroom's raw-file Detail defaults…
+        let d = Sharpen::default();
+        assert_eq!(
+            (d.amount, d.radius, d.detail, d.masking),
+            (40.0, 1.0, 25.0, 0.0)
+        );
+
+        // …and catalogs serialized before the field existed load those same
+        // defaults (not zeros), so old photos pick up capture sharpening too.
+        let json = DevelopSettings::default().to_json().unwrap();
+        let stripped = strip_sharpen_object(&json);
+        assert!(
+            !stripped.contains("sharpen"),
+            "field should be stripped: {stripped}"
+        );
+        let back = DevelopSettings::from_json(&stripped).unwrap();
+        assert_eq!(back.sharpen, Sharpen::default());
+        assert!(back.is_identity());
+    }
+
+    /// Remove the serialized `"sharpen":{…}` object from a settings JSON.
+    fn strip_sharpen_object(json: &str) -> String {
+        let start = json.find("\"sharpen\":").expect("sharpen serialized");
+        let open = json[start..].find('{').unwrap() + start;
+        let close = json[open..].find('}').unwrap() + open;
+        // Also drop the trailing comma after the object.
+        let mut out = String::new();
+        out.push_str(&json[..start]);
+        let rest = &json[close + 1..];
+        out.push_str(rest.strip_prefix(',').unwrap_or(rest));
+        out
     }
 
     #[test]

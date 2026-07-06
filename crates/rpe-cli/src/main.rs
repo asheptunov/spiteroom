@@ -115,6 +115,7 @@ enum Command {
         /// Develop adjustments as `field=value` (repeatable), e.g.
         /// `--set exposure=1.0 --set contrast=50`. Fields: exposure, contrast,
         /// highlights, shadows, whites, blacks, vibrance, saturation, dehaze,
+        /// sharpen_amount, sharpen_radius, sharpen_detail, sharpen_masking,
         /// temperature, tint, profile (camera|monochrome|linear). Omit for a
         /// defaults render.
         #[arg(long = "set", value_name = "FIELD=VALUE")]

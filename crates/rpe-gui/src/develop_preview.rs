@@ -55,6 +55,9 @@ struct Request {
     /// Explicit render downsample (the zoomed view knows how much resolution
     /// it needs); `None` falls back to the [`PREVIEW_MAX_DIM`] cap.
     downsample: Option<usize>,
+    /// Render the sharpening mask overlay instead of the photo (the Detail
+    /// panel's held-modifier Masking preview).
+    sharpen_mask: bool,
     /// Tripped by the UI when a newer edit supersedes this one, so an in-flight
     /// render abandons instead of finishing work nobody will show.
     cancel: Arc<AtomicBool>,
@@ -82,6 +85,7 @@ struct RequestKey {
     path: PathBuf,
     settings: DevelopSettings,
     downsample: Option<usize>,
+    sharpen_mask: bool,
 }
 
 /// Drives the live preview: requests renders as edits change and exposes the
@@ -113,7 +117,8 @@ pub struct LivePreview {
 impl LivePreview {
     /// Render `settings` for `id` at `downsample` (`None`: the default
     /// resolution cap) if anything changed, and absorb any finished render.
-    /// Call once per frame from the develop view.
+    /// `sharpen_mask` swaps the photo for the sharpening mask overlay while
+    /// held. Call once per frame from the develop view.
     pub fn update(
         &mut self,
         ctx: &Context,
@@ -121,6 +126,7 @@ impl LivePreview {
         path: &Path,
         settings: &DevelopSettings,
         downsample: Option<usize>,
+        sharpen_mask: bool,
     ) {
         self.ensure_worker(ctx);
         self.poll(ctx);
@@ -130,6 +136,7 @@ impl LivePreview {
             path: path.to_path_buf(),
             settings: settings.clone(),
             downsample,
+            sharpen_mask,
         };
         if self.requested.as_ref() != Some(&desired) && !self.shown_suffices(&desired) {
             self.generation += 1;
@@ -144,6 +151,7 @@ impl LivePreview {
                 path: desired.path.clone(),
                 settings: settings.clone(),
                 downsample,
+                sharpen_mask,
                 cancel: cancel.clone(),
             };
             if let Some(w) = &self.worker {
@@ -206,6 +214,7 @@ impl LivePreview {
             requested.id == desired.id
                 && requested.path == desired.path
                 && requested.settings == desired.settings
+                && requested.sharpen_mask == desired.sharpen_mask
         }) && self
             .shown
             .as_ref()
@@ -426,7 +435,11 @@ fn render_pass(
         .find(|(i, d, _)| *i == req.id && *d == ds)
         .expect("head just ensured")
         .2;
-    let image = renderer.render_working(head, decoded, &req.settings, cancel)?;
+    let image = if req.sharpen_mask {
+        renderer.render_sharpen_mask(head, decoded, &req.settings, cancel)?
+    } else {
+        renderer.render_working(head, decoded, &req.settings, cancel)?
+    };
     let hist = image.histogram(HISTOGRAM_BINS);
     Some(Ok((image, hist, ds)))
 }
@@ -470,7 +483,7 @@ mod tests {
         let path = Path::new("unused.raw");
 
         for i in 0..4 {
-            lp.update(&ctx, ID, path, &edit(i as f32 * 0.1), None);
+            lp.update(&ctx, ID, path, &edit(i as f32 * 0.1), None, false);
         }
 
         let reqs: Vec<_> = req_rx.try_iter().collect();
@@ -497,9 +510,9 @@ mod tests {
         let (mut lp, req_rx, _resp_tx) = headless();
         let path = Path::new("unused.raw");
         let s = edit(0.2);
-        lp.update(&ctx, ID, path, &s, None);
-        lp.update(&ctx, ID, path, &s, None);
-        lp.update(&ctx, ID, path, &s, None);
+        lp.update(&ctx, ID, path, &s, None, false);
+        lp.update(&ctx, ID, path, &s, None, false);
+        lp.update(&ctx, ID, path, &s, None, false);
         assert_eq!(
             req_rx.try_iter().count(),
             1,
@@ -562,6 +575,7 @@ mod tests {
                     path: path.clone(),
                     settings: edit(gen as f32 * 0.05),
                     downsample: None,
+                    sharpen_mask: false,
                     cancel: cancel.clone(),
                 })
                 .unwrap();
@@ -618,12 +632,14 @@ mod tests {
             path: PathBuf::from("/missing/old.arw"),
             settings: settings.clone(),
             downsample: Some(4),
+            sharpen_mask: false,
         };
         let new = RequestKey {
             id: 7,
             path: PathBuf::from("/recovered/new.arw"),
             settings,
             downsample: Some(4),
+            sharpen_mask: false,
         };
 
         assert!(old != new);

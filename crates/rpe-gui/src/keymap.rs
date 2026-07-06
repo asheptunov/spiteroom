@@ -161,6 +161,9 @@ impl FromStr for Action {
 pub enum MouseGesture {
     FineAdjust,
     RulerStraighten,
+    /// Hold while dragging the Detail panel's Masking slider to preview the
+    /// sharpening edge mask (Lightroom's alt-drag overlay).
+    SharpenMaskPreview,
 }
 
 impl MouseGesture {
@@ -168,6 +171,7 @@ impl MouseGesture {
         match self {
             MouseGesture::FineAdjust => "Fine-adjust drag",
             MouseGesture::RulerStraighten => "Ruler straighten drag",
+            MouseGesture::SharpenMaskPreview => "Sharpen mask preview drag",
         }
     }
 }
@@ -261,6 +265,12 @@ impl ModifierBinding {
     const fn shift() -> Self {
         Self {
             modifiers: Modifiers::SHIFT,
+        }
+    }
+
+    const fn alt() -> Self {
+        Self {
+            modifiers: Modifiers::ALT,
         }
     }
 
@@ -526,6 +536,12 @@ const DEFAULT_GESTURE_BINDINGS: &[GestureBindingDef] = &[
         context: InputContext::Crop,
         gesture: MouseGesture::RulerStraighten,
         default: ModifierBinding::command(),
+    },
+    GestureBindingDef {
+        id: "develop.sharpen-mask-preview",
+        context: InputContext::Develop,
+        gesture: MouseGesture::SharpenMaskPreview,
+        default: ModifierBinding::alt(),
     },
 ];
 
@@ -992,6 +1008,16 @@ mod tests {
     fn config_can_clear_mouse_modifier_gestures() {
         let km = Keymap::from_config("develop.fine-adjust = None\n").unwrap();
         assert!(!km.gesture_active(MouseGesture::FineAdjust, Modifiers::SHIFT));
+    }
+
+    #[test]
+    fn sharpen_mask_preview_defaults_to_alt_and_is_rebindable() {
+        let km = Keymap::default();
+        assert!(km.gesture_active(MouseGesture::SharpenMaskPreview, Modifiers::ALT));
+        assert!(!km.gesture_active(MouseGesture::SharpenMaskPreview, Modifiers::SHIFT));
+
+        let km = Keymap::from_config("develop.sharpen-mask-preview = Shift\n").unwrap();
+        assert!(km.gesture_active(MouseGesture::SharpenMaskPreview, Modifiers::SHIFT));
     }
 
     #[test]

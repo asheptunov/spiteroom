@@ -108,6 +108,20 @@ pub struct Calibration {
     /// factor mirrored).
     pub dehaze_chroma: f32,
 
+    /// Sharpening gain per unit of normalized amount (`amount/100`): the
+    /// unsharp-mask strength a slider at 100 applies to the luma high-pass.
+    /// 1.0 = classic USM percentage semantics; to be fit against Lightroom's
+    /// Detail-panel response (#90).
+    pub sharpen_scale: f32,
+    /// Soft-knee width (display units) compressing the luma high-pass at
+    /// detail 0 — caps halo overshoot on strong edges. The detail slider
+    /// blends from this compressed signal back to the raw high-pass.
+    pub sharpen_detail_knee: f32,
+    /// Blurred-luma gradient magnitude (display units/pixel) treated as a
+    /// "full" edge by the masking threshold: masking 100 keeps only edges
+    /// this strong.
+    pub sharpen_mask_gradient: f32,
+
     /// Monochrome profile channel-mixer weights (linear sRGB → gray),
     /// normalized to sum 1 at use. Rec.709 luma would be neutral; the fit
     /// matches Lightroom's Adobe Monochrome mix.
@@ -174,6 +188,9 @@ impl Default for Calibration {
             dehaze_strength: [0.3906, 0.2148],
             dehaze_contrast: -0.8264,
             dehaze_chroma: 0.6506,
+            sharpen_scale: 1.0,
+            sharpen_detail_knee: 0.05,
+            sharpen_mask_gradient: 0.3,
             mono_weights: [0.2487, 0.6207, 0.0],
             mono_exposure_offset_ev: 0.0444,
             wb_temp_gain: 0.9174,
