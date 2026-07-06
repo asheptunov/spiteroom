@@ -1193,8 +1193,14 @@ impl RpeApp {
             let before_settings = DevelopSettings::default();
             if compare.needs_before() {
                 // The before view always shows the photo, never the mask.
-                self.before_preview
-                    .update(ctx, active_id, &path, &before_settings, downsample, false);
+                self.before_preview.update(
+                    ctx,
+                    active_id,
+                    &path,
+                    &before_settings,
+                    downsample,
+                    false,
+                );
             }
 
             let rendering = self.preview.is_rendering()
