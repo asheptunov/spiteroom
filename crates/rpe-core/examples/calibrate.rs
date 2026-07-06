@@ -79,6 +79,7 @@ fn main() {
 /// Every fit mode `run_mode` accepts.
 const MODE_NAMES: &[&str] = &[
     "report",
+    "nr",
     "base",
     "chroma",
     "exposure",
@@ -190,6 +191,12 @@ fn run_mode(
     calib: Calibration,
     dump_diff: Option<&Path>,
 ) -> Calibration {
+    // 'nr' scores 1:1 crops (rpe_core::micro), not resized references — the
+    // parity metric literally can't see the noise being fit — so it has its
+    // own case type and objective instead of the shared Case/score path.
+    if mode == "nr" {
+        return fit_nr(raw, samples, calib);
+    }
     // 'report' scores everything at the current calibration without fitting.
     if mode == "report" {
         println!("\n=== report: defaults + all slider sweeps at current calibration ===");
@@ -480,6 +487,172 @@ fn run_mode(
 }
 
 type Decoder = Box<dyn Fn(&[f32], &Calibration) -> (Calibration, f32)>;
+
+/// Fit the built-in chroma NR (`chroma_nr_strength` + `chroma_nr_epsilon`;
+/// radius stays at its default — its rounding would hand Nelder–Mead a
+/// stepwise objective) against **1:1 full-res crops** of the Lightroom
+/// defaults exports (`test_support::MICRO_CROPS`, region-rendered in
+/// milliseconds). LR's export carries its default Color NR = 25, so the crop
+/// ΔE lands the fit where Lightroom lands. Missing fixtures (e.g. the robin
+/// pair) skip their crops with a warning.
+fn fit_nr(dove: &DecodedRaw, samples: &Path, calib: Calibration) -> Calibration {
+    use rpe_core::micro;
+
+    struct NrCase {
+        name: &'static str,
+        /// Index into `extra_raws`; `None` is the dove `main` already decoded.
+        raw_idx: Option<usize>,
+        rect: (u32, u32, u32, u32),
+        reference: image::RgbImage,
+        origin: (u32, u32),
+    }
+    // Fixtures beyond the dove, each decoded once.
+    let mut extra_raws: Vec<(String, DecodedRaw)> = Vec::new();
+
+    let renderer_for = |c: &Calibration| CpuRenderer {
+        calibration: c.clone(),
+        ..Default::default()
+    };
+    let render_case = |extra_raws: &[(String, DecodedRaw)],
+                       case: &NrCase,
+                       c: &Calibration|
+     -> rpe_core::render::RenderedImage {
+        let raw = case.raw_idx.map_or(dove, |i| &extra_raws[i].1);
+        let (x, y, w, h) = case.rect;
+        renderer_for(c)
+            .render(
+                raw,
+                &DevelopSettings::default(),
+                &RenderParams::for_region(x as usize, y as usize, w as usize, h as usize),
+            )
+            .expect("render region")
+            .image
+    };
+
+    let mut cases: Vec<NrCase> = Vec::new();
+    for crop in test_support::MICRO_CROPS {
+        let raw_path = samples.join(crop.raw);
+        let ref_path = samples.join(crop.reference);
+        if !raw_path.exists() || !ref_path.exists() {
+            eprintln!("skipping {}: fixture missing", crop.key);
+            continue;
+        }
+        let raw_idx = if crop.raw == RAW_FIXTURE {
+            None
+        } else {
+            Some(match extra_raws.iter().position(|(n, _)| n == crop.raw) {
+                Some(i) => i,
+                None => {
+                    eprintln!("decoding {} ...", raw_path.display());
+                    extra_raws.push((crop.raw.to_string(), decode(&raw_path).expect("decode")));
+                    extra_raws.len() - 1
+                }
+            })
+        };
+        eprintln!("loading reference {} ...", ref_path.display());
+        let reference = image::open(&ref_path).expect("load reference").to_rgb8();
+        cases.push(NrCase {
+            name: crop.key,
+            raw_idx,
+            rect: crop.rect,
+            reference,
+            origin: (crop.rect.0, crop.rect.1),
+        });
+    }
+    if cases.is_empty() {
+        eprintln!("no micro-crop fixtures present; nothing to fit");
+        return calib;
+    }
+    // Register each crop once: registration is L*-only and the NR never
+    // touches luma, so the origin is calibration-independent.
+    for case in &mut cases {
+        let rendered = render_case(&extra_raws, case, &calib);
+        case.origin = micro::register_origin(&rendered, &case.reference, case.origin, 3);
+    }
+
+    // Global-parity guard: crops don't cover the frame, and chroma smoothing
+    // can bleed color across edges the luma guide can't see — visible in the
+    // 512px defaults metric even though noise itself averages out there.
+    // Score the full-res defaults render too and penalize any regression
+    // past the NR-off floor, so the fit can't buy crop wins with a global
+    // cast. (Full-res because the preview path skips NR entirely.)
+    let defaults_ref = Reference::new(
+        &image::open(samples.join(test_support::LR_DEFAULTS_REF))
+            .expect("load defaults reference")
+            .to_rgb8(),
+        &ParityOptions::default(),
+    );
+    let defaults_de = |c: &Calibration| -> f32 {
+        let out = renderer_for(c)
+            .render(dove, &DevelopSettings::default(), &RenderParams::full())
+            .expect("render defaults");
+        defaults_ref.score(&out.image).delta_e_mean
+    };
+    let de_floor = {
+        let mut off = calib.clone();
+        off.chroma_nr_strength = 0.0;
+        defaults_de(&off)
+    };
+    eprintln!("defaults 512px ΔE floor (NR off): {de_floor:.3}");
+
+    let report_nr = |c: &Calibration| -> f32 {
+        let mut sum = 0.0;
+        for case in &cases {
+            let rendered = render_case(&extra_raws, case, c);
+            let par = micro::compare_crop(&rendered, &case.reference, case.origin);
+            let ours = micro::measure(&rendered);
+            let (x, y, w, h) = (case.origin.0, case.origin.1, case.rect.2, case.rect.3);
+            let theirs = micro::measure_reference(
+                &image::imageops::crop_imm(&case.reference, x, y, w, h).to_image(),
+            );
+            println!(
+                "  {:20} ΔE {:5.2} | noise {:5.2} (LR {:5.2}) false-color {:5.2} (LR {:5.2}) \
+                 acutance {:5.2} (LR {:5.2})",
+                case.name,
+                par.delta_e_mean,
+                ours.chroma_noise,
+                theirs.chroma_noise,
+                ours.false_color,
+                theirs.false_color,
+                ours.luma_acutance,
+                theirs.luma_acutance,
+            );
+            sum += par.delta_e_mean;
+        }
+        sum / cases.len() as f32
+    };
+
+    println!("\n=== mode 'nr': before ===");
+    report_nr(&calib);
+
+    let started = Instant::now();
+    let objective = |x: &[f32]| -> f32 {
+        let mut c = calib.clone();
+        c.chroma_nr_strength = x[0].clamp(0.0, 1.0);
+        c.chroma_nr_epsilon = x[1].exp().clamp(1e-8, 1.0);
+        let mut sum = 0.0;
+        for case in &cases {
+            let rendered = render_case(&extra_raws, case, &c);
+            sum += micro::compare_crop(&rendered, &case.reference, case.origin).delta_e_mean;
+        }
+        // Weight sized so a barely-visible global regression (~0.05 ΔE)
+        // costs about as much as a real crop-level win (~0.5 ΔE) buys —
+        // strong enough to veto a cast, weak enough not to freeze the fit.
+        let global = (defaults_de(&c) - de_floor).max(0.0);
+        sum / cases.len() as f32 + 10.0 * global
+    };
+    let x0 = vec![calib.chroma_nr_strength, calib.chroma_nr_epsilon.ln()];
+    let (best, evals) = nelder_mead(&objective, &x0, 200, 1e-4);
+    let mut fitted = calib.clone();
+    fitted.chroma_nr_strength = best[0].clamp(0.0, 1.0);
+    fitted.chroma_nr_epsilon = best[1].exp().clamp(1e-8, 1.0);
+    println!(
+        "\n=== mode 'nr': after ({evals} evals, {:.1}s) ===",
+        started.elapsed().as_secs_f32()
+    );
+    report_nr(&fitted);
+    fitted
+}
 
 /// Plain Nelder–Mead downhill simplex (reflection/expansion/contraction/
 /// shrink) — small, dependency-free, and plenty for <20 smooth parameters.
