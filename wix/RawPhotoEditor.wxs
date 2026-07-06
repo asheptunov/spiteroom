@@ -1,0 +1,57 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <?define Manufacturer = "RawPhotoEditor" ?>
+  <?define ProductName = "RawPhotoEditor" ?>
+
+  <Package
+    Name="$(var.ProductName)"
+    Language="1033"
+    Version="$(var.ProductVersion)"
+    Manufacturer="$(var.Manufacturer)"
+    UpgradeCode="{9F852E2B-0F46-4D28-A4D4-109A7C639693}">
+    <SummaryInformation Description="RawPhotoEditor Windows installer" Manufacturer="$(var.Manufacturer)" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of RawPhotoEditor is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="ARPPRODUCTICON" Value="RawPhotoEditorIcon" />
+    <Icon Id="RawPhotoEditorIcon" SourceFile="$(var.SourceExe)" />
+
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="wix\License.rtf" />
+
+    <Feature Id="MainFeature" Title="RawPhotoEditor" Level="1">
+      <ComponentGroupRef Id="ApplicationComponents" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="RawPhotoEditor" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="RawPhotoEditor" />
+    </StandardDirectory>
+  </Fragment>
+
+  <Fragment>
+    <ComponentGroup Id="ApplicationComponents" Directory="INSTALLFOLDER">
+      <Component Id="GuiExecutable" Guid="{19F99F57-2BBD-4D51-A040-F1BFCE190F22}" Bitness="always64">
+        <File Id="RawPhotoEditorExe" Source="$(var.SourceExe)" KeyPath="yes" />
+        <Shortcut
+          Id="StartMenuShortcut"
+          Directory="ApplicationProgramsFolder"
+          Name="RawPhotoEditor"
+          Description="Launch RawPhotoEditor"
+          Target="[#RawPhotoEditorExe]"
+          WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveStartMenuFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue
+          Root="HKLM"
+          Key="Software\RawPhotoEditor\RawPhotoEditor"
+          Name="installed"
+          Type="integer"
+          Value="1" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

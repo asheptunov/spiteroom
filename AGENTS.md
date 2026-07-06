@@ -5,10 +5,16 @@ tree as shared: inspect `git status` before editing, preserve unrelated local
 changes, and avoid touching files already modified by another agent unless the
 task requires that exact area.
 
+All bug fixes and feature work must happen on a dedicated branch in an isolated
+worktree, not directly in the main checkout. The expected end state for code,
+docs, workflow, and release-system changes is a PR unless the user explicitly
+asks for local-only work.
+
 ## Start Here
 
 - Read `CLAUDE.md` for repo-specific agent workflow, especially PR gates and
-  parallel worktree notes.
+  parallel worktree notes. Before editing, create or enter the dedicated
+  worktree/branch for the active issue or feature.
 - Read `CONTRIBUTING.md` and `docs/TESTING.md` before changing behavior.
 - Use `documentation/README.md` as the entry point for architecture and render
   pipeline docs.

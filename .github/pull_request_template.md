@@ -25,6 +25,10 @@ Closes #
 <!-- If you intentionally added no tests, justify here (uncomment and edit):
 no-e2e: -->
 
+## Changelog
+
+- [ ] `CHANGELOG.md` updated for user-facing changes, or not needed because:
+
 ## Notes
 
 <!-- Screenshots, perf numbers, follow-ups, anything else. -->

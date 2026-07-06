@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! `rpe-gui` — native GUI for RawPhotoEditor.
 //!
 //! It's a thin view over the headless engine: a [`Session`] owns the catalog and
@@ -9,17 +11,22 @@
 //! the active RAW through the real pipeline on a background thread, falling back
 //! to the camera's embedded JPEG until the first render lands.
 
+mod app_paths;
 mod crop;
 mod develop_preview;
 mod export;
 mod import;
 mod keymap;
+mod logging;
 mod platform;
 mod tasks;
 mod textures;
 mod zoom;
 
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use eframe::egui;
 use egui::load::SizedTexture;
@@ -46,21 +53,33 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
+    logging::init(app_paths::logs_dir());
     platform::prepare();
 
     let catalog_path = std::env::args()
         .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("catalog.rpedb"));
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(app_paths::catalog_path);
+
+    if let Err(e) = ensure_catalog_parent(&catalog_path) {
+        logging::log_line(format!(
+            "failed to create catalog directory for {}: {e}",
+            catalog_path.display()
+        ));
+        std::process::exit(1);
+    }
 
     let catalog = match Catalog::open(&catalog_path) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("failed to open catalog {}: {e}", catalog_path.display());
+            logging::log_line(format!(
+                "failed to open catalog {}: {e}",
+                catalog_path.display()
+            ));
             std::process::exit(1);
         }
     };
-    eprintln!("opened catalog: {}", catalog_path.display());
+    logging::log_line(format!("opened catalog: {}", catalog_path.display()));
 
     let options = eframe::NativeOptions {
         // See `platform::renderer` for the cross-platform backend rationale.
@@ -81,6 +100,13 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(RpeApp::new(catalog)))
         }),
     )
+}
+
+fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(())
 }
 
 struct RpeApp {
@@ -3050,6 +3076,14 @@ mod smoke {
     use super::*;
     use rpe_catalog::{Catalog, Module, NewAsset};
     use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
+
+    #[test]
+    fn ensure_catalog_parent_creates_missing_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = root.path().join("missing").join("catalog.rpedb");
+        ensure_catalog_parent(&catalog).unwrap();
+        assert!(catalog.parent().unwrap().is_dir());
+    }
 
     #[test]
     fn fine_adjust_scales_cursor_travel() {

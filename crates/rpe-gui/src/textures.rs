@@ -97,7 +97,7 @@ fn load_preview(path: &Path) -> Option<PreviewImage> {
     match rpe_core::embedded_preview(path) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("preview load failed for {}: {e}", path.display());
+            crate::logging::log_line(format!("preview load failed for {}: {e}", path.display()));
             None
         }
     }
