@@ -237,6 +237,10 @@ pub struct RenderOutput {
 pub struct WorkingImage {
     pub width: usize,
     pub height: usize,
+    /// The downsample this head was demosaiced at. Resolution-dependent
+    /// passes (sharpening) scale by this rather than inferring it from
+    /// `width` — a region render's width says nothing about its resolution.
+    downsample: usize,
     /// `width * height` linear camera-RGB triples, row-major (pre white-balance).
     cam: Vec<[f32; 3]>,
 }
@@ -351,7 +355,7 @@ impl CpuRenderer {
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedImage> {
-        develop_working(working, raw, settings, &self.calibration, cancel)
+        develop_working(working, raw, settings, &self.calibration, None, cancel)
     }
 
     /// Render the sharpening **edge-mask visualization** instead of the photo:
@@ -368,7 +372,7 @@ impl CpuRenderer {
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedImage> {
         let image = develop_display(working, raw, settings, &self.calibration, cancel)?;
-        let mask = match SharpenPass::for_mask(settings, &self.calibration, working, raw) {
+        let mask = match SharpenPass::for_mask(settings, &self.calibration, working) {
             Some(pass) => pass.mask_image(&image, cancel)?,
             // Amount 0: the pass is off, nothing would be sharpened.
             None => RenderedImage {
@@ -391,8 +395,44 @@ impl Renderer for CpuRenderer {
         // here (one-shot / export) we just run both back to back, so the output
         // is byte-identical to rendering in a single fused pass. `None` is
         // unreachable without a cancel token.
-        let working = build_working(raw, params, None).expect("uncancelled render");
-        let image = develop_working(&working, raw, settings, &self.calibration, None)
+        //
+        // Spatial passes read a neighborhood, so a region render pads the
+        // requested rect by their support and trims after the passes —
+        // keeping region output pixel-identical to the same rect of a
+        // whole-frame render. The pad decision lives here (not in
+        // build_working) because it needs the settings, and the head must
+        // stay settings-free for the GUI's edit-invariant cache.
+        let pad = spatial_support(settings, params.downsample);
+        let (params, trim) = match params.region {
+            Some((rx, ry, w, h)) if pad > 0 => {
+                let ds = params.downsample.max(1);
+                // Pad backward by whole output pixels (multiples of ds) so the
+                // padded render's downsample grid stays aligned with the
+                // unpadded one; the forward pad needs no such care (trim cuts
+                // whatever it adds).
+                let back_x = rx.min(pad * ds) / ds * ds;
+                let back_y = ry.min(pad * ds) / ds * ds;
+                let padded = RenderParams {
+                    downsample: params.downsample,
+                    region: Some((
+                        rx - back_x,
+                        ry - back_y,
+                        w + back_x + pad * ds,
+                        h + back_y + pad * ds,
+                    )),
+                };
+                // Trim in output pixels: skip the back-pad, keep the extent
+                // the unpadded render would have produced.
+                let (_, _, roi_w, roi_h) = roi(raw);
+                let (_, _, rw, rh) = clamp_region(roi_w, roi_h, rx, ry, w, h);
+                let out_w = (rw / ds).max(1);
+                let out_h = (rh / ds).max(1);
+                (padded, Some((back_x / ds, back_y / ds, out_w, out_h)))
+            }
+            _ => (*params, None),
+        };
+        let working = build_working(raw, &params, None).expect("uncancelled render");
+        let image = develop_working(&working, raw, settings, &self.calibration, trim, None)
             .expect("uncancelled render");
         let histogram =
             Histogram::from_samples(&raw.samples, raw.metadata.white_level, self.histogram_bins);
@@ -820,9 +860,8 @@ impl SharpenPass {
         s: &DevelopSettings,
         calib: &Calibration,
         working: &WorkingImage,
-        raw: &DecodedRaw,
     ) -> Option<SharpenPass> {
-        Self::resolve(s, calib, working, raw).filter(|p| p.sigma >= MIN_SHARPEN_SIGMA)
+        Self::resolve(s, calib, working).filter(|p| p.sigma >= MIN_SHARPEN_SIGMA)
     }
 
     /// The pass for the **mask overlay**: `None` only at amount 0; the sigma
@@ -832,9 +871,8 @@ impl SharpenPass {
         s: &DevelopSettings,
         calib: &Calibration,
         working: &WorkingImage,
-        raw: &DecodedRaw,
     ) -> Option<SharpenPass> {
-        Self::resolve(s, calib, working, raw).map(|mut p| {
+        Self::resolve(s, calib, working).map(|mut p| {
             p.sigma = p.sigma.max(MIN_SHARPEN_SIGMA);
             p
         })
@@ -842,25 +880,19 @@ impl SharpenPass {
 
     /// Shared resolution of settings + calibration into pass parameters, with
     /// the sigma left unclamped. The radius is expressed in full-resolution
-    /// pixels, so it's scaled by this render's effective downsample
-    /// (recovered as roi width / working width — the head carries no explicit
-    /// factor).
+    /// pixels, so it's scaled by the head's recorded downsample (a region
+    /// render's *width* says nothing about its resolution).
     fn resolve(
         s: &DevelopSettings,
         calib: &Calibration,
         working: &WorkingImage,
-        raw: &DecodedRaw,
     ) -> Option<SharpenPass> {
         let sh = &s.sharpen;
-        if sh.amount <= 0.0 {
-            return None;
-        }
-        let (_, _, rw, _) = roi(raw);
-        let render_scale = working.width as f32 / rw.max(1) as f32;
+        let sigma = sharpen_sigma(sh, working.downsample)?;
         let t = (sh.masking / 100.0).clamp(0.0, 1.0);
         Some(SharpenPass {
             gain: sh.amount / 100.0 * calib.sharpen_scale,
-            sigma: sh.radius * render_scale.min(1.0),
+            sigma,
             detail: (sh.detail / 100.0).clamp(0.0, 1.0),
             knee: calib.sharpen_detail_knee.max(1e-3),
             // Quadratic slider response: early travel masks only the flattest
@@ -993,9 +1025,40 @@ impl SharpenPass {
     }
 }
 
-/// Separable Gaussian blur of a single plane (clamped edges). Kernel half-
-/// width is `ceil(3σ)`, so small preview sigmas stay cheap and full-res
-/// export sigmas (≤3) stay bounded. Returns `None` if cancelled.
+/// The total neighborhood (in output pixels) the settings-dependent spatial
+/// passes read at `downsample` — what a region render must over-render by for
+/// its pixels to match a whole-frame render. Today that's just sharpening:
+/// the Gaussian kernel half-width (matching [`gaussian_blur`]) plus one for
+/// the masking gradient, 0 when the pass wouldn't run at this resolution
+/// (same gating as [`SharpenPass::for_render`]). A new spatial pass adds its
+/// support here rather than inventing another region mechanism. (Chroma NR
+/// is region-safe by construction — it smooths planes computed over the full
+/// roi — so it contributes nothing.)
+fn spatial_support(s: &DevelopSettings, downsample: usize) -> usize {
+    match sharpen_sigma(&s.sharpen, downsample) {
+        Some(sigma) if sigma >= MIN_SHARPEN_SIGMA => gaussian_half_width(sigma) + 1,
+        _ => 0,
+    }
+}
+
+/// The sharpen pass's Gaussian sigma at `downsample` — the full-resolution
+/// radius scaled to this render's resolution — or `None` when sharpening is
+/// off. Shared by [`SharpenPass::resolve`] and [`spatial_support`] so their
+/// gating can't drift apart.
+fn sharpen_sigma(sh: &crate::develop::Sharpen, downsample: usize) -> Option<f32> {
+    (sh.amount > 0.0).then(|| sh.radius / downsample.max(1) as f32)
+}
+
+/// Half-width of the Gaussian kernel [`gaussian_blur`] builds for `sigma`:
+/// `ceil(3σ)`, so small preview sigmas stay cheap and full-res export sigmas
+/// (≤3) stay bounded. [`spatial_support`] pads region renders by this, so the
+/// two must stay in lockstep.
+fn gaussian_half_width(sigma: f32) -> usize {
+    (3.0 * sigma).ceil().max(1.0) as usize
+}
+
+/// Separable Gaussian blur of a single plane (clamped edges). Returns `None`
+/// if cancelled.
 fn gaussian_blur(
     src: &[f32],
     w: usize,
@@ -1003,7 +1066,7 @@ fn gaussian_blur(
     sigma: f32,
     cancel: Option<&AtomicBool>,
 ) -> Option<Vec<f32>> {
-    let half = (3.0 * sigma).ceil().max(1.0) as i64;
+    let half = gaussian_half_width(sigma) as i64;
     let kernel: Vec<f32> = (-half..=half)
         .map(|k| (-((k * k) as f32) / (2.0 * sigma * sigma)).exp())
         .collect();
@@ -1129,13 +1192,11 @@ fn build_working(
     // unchanged, so the output is pixel-identical to the same rect of a
     // whole-frame render.
     if let Some((rx, ry, w, h)) = params.region {
-        let rx = rx.min(rw.saturating_sub(1));
-        let ry = ry.min(rh.saturating_sub(1));
+        let (rx, ry, w, h) = clamp_region(rw, rh, rx, ry, w, h);
         x0 += rx;
         y0 += ry;
-        // The smaller of the requested extent and the space left in the roi.
-        rw = (rw - rx).min(w);
-        rh = (rh - ry).min(h);
+        rw = w;
+        rh = h;
     }
     let ds = params.downsample.max(1);
     let out_w = (rw / ds).max(1);
@@ -1166,6 +1227,7 @@ fn build_working(
     Some(WorkingImage {
         width: out_w,
         height: out_h,
+        downsample: ds,
         cam,
     })
 }
@@ -1173,19 +1235,70 @@ fn build_working(
 /// Pipeline *tail* (settings-dependent): develop the linear camera-RGB
 /// [`WorkingImage`] into the viewable sRGB image — white balance + exposure,
 /// color-space, base profile, tone, color, then sharpening and geometry.
-/// Returns `None` if `cancel` is tripped mid-flight.
+/// `trim` (output pixels, applied post-sharpen, pre-geometry) is how region
+/// renders recover the requested rect after over-rendering by the spatial
+/// passes' support (see [`CpuRenderer::render`]); whole-frame callers pass
+/// `None`. Returns `None` if `cancel` is tripped mid-flight.
 fn develop_working(
     working: &WorkingImage,
     raw: &DecodedRaw,
     settings: &DevelopSettings,
     calib: &Calibration,
+    trim: Option<(usize, usize, usize, usize)>,
     cancel: Option<&AtomicBool>,
 ) -> Option<RenderedImage> {
     let mut image = develop_display(working, raw, settings, calib, cancel)?;
-    if let Some(pass) = SharpenPass::for_render(settings, calib, working, raw) {
+    if let Some(pass) = SharpenPass::for_render(settings, calib, working) {
         pass.apply(&mut image, cancel)?;
     }
+    if let Some((tx, ty, tw, th)) = trim {
+        image = crop_rendered(image, tx, ty, tw, th);
+    }
     Some(apply_geometry(image, raw.metadata.orientation, settings))
+}
+
+/// Clamp a requested region rect into a `(w, h)` extent: the origin is pulled
+/// inside, the size shrunk to the space left. Shared by [`build_working`] and
+/// the region pad/trim in [`CpuRenderer::render`], which must agree on the
+/// clamped extent for the trim to recover exactly the unpadded output.
+fn clamp_region(
+    ext_w: usize,
+    ext_h: usize,
+    rx: usize,
+    ry: usize,
+    w: usize,
+    h: usize,
+) -> (usize, usize, usize, usize) {
+    let rx = rx.min(ext_w.saturating_sub(1));
+    let ry = ry.min(ext_h.saturating_sub(1));
+    (rx, ry, (ext_w - rx).min(w), (ext_h - ry).min(h))
+}
+
+/// Copy the `(tx, ty, tw, th)` rect out of `image` (clamped to its bounds).
+fn crop_rendered(
+    image: RenderedImage,
+    tx: usize,
+    ty: usize,
+    tw: usize,
+    th: usize,
+) -> RenderedImage {
+    let tx = tx.min(image.width.saturating_sub(1));
+    let ty = ty.min(image.height.saturating_sub(1));
+    let tw = tw.min(image.width - tx);
+    let th = th.min(image.height - ty);
+    if (tx, ty, tw, th) == (0, 0, image.width, image.height) {
+        return image;
+    }
+    let mut rgba = Vec::with_capacity(tw * th * 4);
+    for y in ty..ty + th {
+        let row = (y * image.width + tx) * 4;
+        rgba.extend_from_slice(&image.rgba[row..row + tw * 4]);
+    }
+    RenderedImage {
+        width: tw,
+        height: th,
+        rgba,
+    }
 }
 
 /// The display-referred develop up to (excluding) sharpening and geometry:
@@ -2147,6 +2260,36 @@ mod tests {
     }
 
     #[test]
+    fn region_renders_sharpen_at_their_true_resolution() {
+        // The sigma comes from the head's recorded downsample, not its width:
+        // a narrow full-res region must still sharpen (inferring the scale
+        // from the width used to collapse the sigma and silently skip the
+        // pass, so region-based metrics measured an unsharpened pipeline).
+        let raw = step_raw();
+        let region = RenderParams::for_region(8, 4, 8, 8); // spans the edge
+        let on = render(
+            &raw,
+            &sharpen_settings(Sharpen {
+                amount: 150.0,
+                ..Default::default()
+            }),
+            &region,
+        );
+        let off = render(
+            &raw,
+            &sharpen_settings(Sharpen {
+                amount: 0.0,
+                ..Default::default()
+            }),
+            &region,
+        );
+        assert_ne!(
+            on.image, off.image,
+            "sharpening must apply inside a full-res region render"
+        );
+    }
+
+    #[test]
     fn sharpening_overshoots_at_edges_and_leaves_flat_areas_alone() {
         let raw = step_raw();
         let off = sharpen_settings(Sharpen {
@@ -2251,7 +2394,10 @@ mod tests {
         // pass is skipped, so the render must be byte-identical to amount 0
         // (Lightroom likewise only shows sharpening near 1:1).
         let raw = step_raw();
-        let p = RenderParams { downsample: 4 };
+        let p = RenderParams {
+            downsample: 4,
+            ..Default::default()
+        };
         let on = render(
             &raw,
             &sharpen_settings(Sharpen {
