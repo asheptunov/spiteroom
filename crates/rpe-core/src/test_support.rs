@@ -42,6 +42,57 @@ pub fn fixtures_or_skip(names: &[&str]) -> Option<Vec<PathBuf>> {
 /// reference (all sweeps below vary one slider away from this render).
 pub const LR_DEFAULTS_REF: &str = "DSC00121-lightroom-defaults-rendered.jpg";
 
+/// The high-ISO robin (`DSC08132.ARW`) and its Lightroom defaults export —
+/// the chroma-noise reference pair for the micro-detail gate (#89): LR's
+/// default color NR leaves it speckle-free (luma grain remains), ours doesn't.
+pub const ROBIN_RAW: &str = "DSC08132.ARW";
+pub const ROBIN_LR_DEFAULTS_REF: &str = "DSC08132-lightroom-defaults-rendered.jpg";
+
+/// A named full-resolution crop scored by the micro-detail gate
+/// (`tests/micro_samples.rs`) with `crate::micro`'s 1:1 and no-reference
+/// metrics — the artifacts the resizing parity metric can't see.
+pub struct MicroCrop {
+    /// Baseline key (`tests/micro_baseline.json`).
+    pub key: &'static str,
+    /// RAW fixture and its full-res Lightroom defaults export.
+    pub raw: &'static str,
+    pub reference: &'static str,
+    /// `(x, y, w, h)` in final output pixels. These fixtures are upright
+    /// (orientation Normal), so output pixels == roi pixels and the rect can
+    /// drive both the region render and the reference crop.
+    pub rect: (u32, u32, u32, u32),
+}
+
+/// The micro-detail crop table: for each reference photo, one crop where fine
+/// repeating texture invites demosaic false color / moiré, and one flat
+/// (defocused) crop where any high-pass chroma is pure noise speckle.
+pub const MICRO_CROPS: &[MicroCrop] = &[
+    MicroCrop {
+        key: "DSC00121-feather",
+        raw: "DSC00121.ARW",
+        reference: LR_DEFAULTS_REF,
+        rect: (2950, 1950, 512, 512), // wing feathers: the #89 moiré exhibit
+    },
+    MicroCrop {
+        key: "DSC00121-flatbg",
+        raw: "DSC00121.ARW",
+        reference: LR_DEFAULTS_REF,
+        rect: (6400, 1200, 512, 512), // smooth bokeh: base-ISO noise floor
+    },
+    MicroCrop {
+        key: "DSC08132-breast",
+        raw: ROBIN_RAW,
+        reference: ROBIN_LR_DEFAULTS_REF,
+        rect: (3550, 2950, 512, 512), // breast feathers: high-ISO fine detail
+    },
+    MicroCrop {
+        key: "DSC08132-flatbg",
+        raw: ROBIN_RAW,
+        reference: ROBIN_LR_DEFAULTS_REF,
+        rect: (6800, 2400, 512, 512), // smooth bokeh: the #89 chroma-speckle exhibit
+    },
+];
+
 /// As-shot temp/tint of the `DSC00121` reference as Lightroom reports it —
 /// the Lightroom slider sweeps vary temp/tint about these values, so the
 /// Custom-WB parity cases anchor here.
@@ -64,6 +115,45 @@ pub const LR_SWEEP_FAMILIES: &[&str] = &[
     "dehaze",
     "mono",
 ];
+
+/// One ratcheted metric for the baseline gates (`tests/parity_samples.rs`,
+/// `tests/micro_samples.rs`): `actual` vs the committed `baseline`, with
+/// `tolerance` slack and an explicit better-direction.
+pub struct RatchetCheck {
+    pub name: &'static str,
+    pub actual: f32,
+    pub baseline: f32,
+    pub tolerance: f32,
+    /// `false` for scores where bigger is better (e.g. acutance), which
+    /// ratchet as a lower bound instead.
+    pub higher_is_worse: bool,
+}
+
+/// Evaluate one case's [`RatchetCheck`]s: regressions append a message to
+/// `failures`; improvements print the "regenerate the baseline" nudge.
+pub fn ratchet(key: &str, checks: &[RatchetCheck], failures: &mut Vec<String>) {
+    for c in checks {
+        let over = c.actual > c.baseline + c.tolerance;
+        let under = c.actual + c.tolerance < c.baseline;
+        let (regressed, improved) = if c.higher_is_worse {
+            (over, under)
+        } else {
+            (under, over)
+        };
+        if regressed {
+            failures.push(format!(
+                "{key}: {} regressed: {:.3} vs baseline {:.3} (±{} tolerance)",
+                c.name, c.actual, c.baseline, c.tolerance
+            ));
+        } else if improved {
+            println!(
+                "{key}: {} improved: {:.3} vs baseline {:.3} — regenerate the \
+                 baseline (RPE_UPDATE_BASELINE=1) to ratchet the gain.",
+                c.name, c.actual, c.baseline
+            );
+        }
+    }
+}
 
 /// Custom-WB develop settings at `(temperature, tint)`, defaults elsewhere.
 pub fn custom_wb_settings(temperature: f32, tint: f32) -> DevelopSettings {
@@ -154,6 +244,33 @@ mod tests {
             .sum();
         assert_eq!(by_family, all.len(), "families must partition the table");
         assert!(lr_sweep_cases(Some("bogus")).is_empty());
+    }
+
+    #[test]
+    fn ratchet_respects_tolerance_and_direction() {
+        let check = |actual, higher_is_worse| RatchetCheck {
+            name: "m",
+            actual,
+            baseline: 1.0,
+            tolerance: 0.1,
+            higher_is_worse,
+        };
+        let failures_for = |c: RatchetCheck| {
+            let mut f = Vec::new();
+            ratchet("case", &[c], &mut f);
+            f
+        };
+        // Within tolerance either way: no failure.
+        assert!(failures_for(check(1.05, true)).is_empty());
+        assert!(failures_for(check(0.95, false)).is_empty());
+        // Higher-is-worse regresses above, improves below.
+        assert_eq!(failures_for(check(1.2, true)).len(), 1);
+        assert!(failures_for(check(0.8, true)).is_empty());
+        // Lower bound (higher is better) flips both directions.
+        assert_eq!(failures_for(check(0.8, false)).len(), 1);
+        assert!(failures_for(check(1.2, false)).is_empty());
+        // Messages carry the case key and metric name.
+        assert!(failures_for(check(1.2, true))[0].starts_with("case: m regressed"));
     }
 
     #[test]

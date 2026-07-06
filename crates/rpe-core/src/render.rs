@@ -224,13 +224,15 @@ pub struct RenderOutput {
 /// [`CpuRenderer::working_image`]).
 ///
 /// It is the output of demosaic alone, *before* white balance / exposure /
-/// color-space / tone / color, so it depends only on the RAW and the render
-/// resolution — **never** on [`DevelopSettings`]. That's what makes the live
-/// preview fast: callers cache it per `(asset, downsample)` and re-run only the
-/// cheap settings-dependent tail ([`CpuRenderer::render_working`]) on each edit,
-/// skipping the expensive demosaic. The `(asset, downsample)` key is correct by
-/// construction — [`CpuRenderer::working_image`] takes no `settings`, so if a
-/// future stage ever needed one it could not compile without widening the key.
+/// color-space / tone / color, so it depends only on the RAW and the
+/// [`RenderParams`] (resolution + optional region) — **never** on
+/// [`DevelopSettings`]. That's what makes the live preview fast: callers
+/// cache it per `(asset, downsample, region)` and re-run only the cheap
+/// settings-dependent tail ([`CpuRenderer::render_working`]) on each edit,
+/// skipping the expensive demosaic. The key is correct by construction —
+/// [`CpuRenderer::working_image`] takes no `settings`, so if a future stage
+/// ever needed one it could not compile without widening the key. (The GUI
+/// caches per `(asset, downsample)`; it never sets a region.)
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkingImage {
     pub width: usize,
@@ -245,11 +247,21 @@ pub struct WorkingImage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderParams {
     pub downsample: usize,
+    /// Develop only this `(x, y, w, h)` sub-rectangle of the rendered area
+    /// (sensor pixels, relative to the roi origin, **before** orientation and
+    /// crop geometry). A full-res 512px crop renders in milliseconds where the
+    /// whole 50MP frame takes seconds — this is what makes per-crop metrics
+    /// (`micro`) and their fitting loops affordable. Clamped to the roi;
+    /// `None` renders everything.
+    pub region: Option<(usize, usize, usize, usize)>,
 }
 
 impl Default for RenderParams {
     fn default() -> Self {
-        RenderParams { downsample: 1 }
+        RenderParams {
+            downsample: 1,
+            region: None,
+        }
     }
 }
 
@@ -269,7 +281,18 @@ impl RenderParams {
         } else {
             longest.div_ceil(max_dim).max(1)
         };
-        RenderParams { downsample }
+        RenderParams {
+            downsample,
+            ..Default::default()
+        }
+    }
+
+    /// Full-resolution render of one sub-rectangle (see [`Self::region`]).
+    pub fn for_region(x: usize, y: usize, w: usize, h: usize) -> Self {
+        RenderParams {
+            region: Some((x, y, w, h)),
+            ..Default::default()
+        }
     }
 }
 
@@ -1100,7 +1123,20 @@ fn build_working(
     params: &RenderParams,
     cancel: Option<&AtomicBool>,
 ) -> Option<WorkingImage> {
-    let (x0, y0, rw, rh) = roi(raw);
+    let (mut x0, mut y0, mut rw, mut rh) = roi(raw);
+    // A region render shifts the origin and shrinks the extent; everything
+    // downstream (demosaic sampling, downsampling, tail, geometry) is
+    // unchanged, so the output is pixel-identical to the same rect of a
+    // whole-frame render.
+    if let Some((rx, ry, w, h)) = params.region {
+        let rx = rx.min(rw.saturating_sub(1));
+        let ry = ry.min(rh.saturating_sub(1));
+        x0 += rx;
+        y0 += ry;
+        // The smaller of the requested extent and the space left in the roi.
+        rw = (rw - rx).min(w);
+        rh = (rh - ry).min(h);
+    }
     let ds = params.downsample.max(1);
     let out_w = (rw / ds).max(1);
     let out_h = (rh / ds).max(1);
@@ -1581,6 +1617,44 @@ mod tests {
     }
 
     #[test]
+    fn region_render_matches_the_same_rect_of_a_full_render() {
+        // Non-uniform content so a mislocated region couldn't pass by luck.
+        let raw = synth_raw(16, 16, 1000, [1.0; 4], None, |x, y| {
+            (100 + x * 37 + y * 53) as u16
+        });
+        let full = render(&raw, &DevelopSettings::default(), &RenderParams::full());
+        let (rx, ry, rw, rh) = (5, 3, 7, 9);
+        let region = render(
+            &raw,
+            &DevelopSettings::default(),
+            &RenderParams::for_region(rx, ry, rw, rh),
+        );
+        assert_eq!((region.image.width, region.image.height), (rw, rh));
+        for y in 0..rh {
+            for x in 0..rw {
+                let f = ((ry + y) * full.image.width + rx + x) * 4;
+                let r = (y * rw + x) * 4;
+                assert_eq!(
+                    full.image.rgba[f..f + 4],
+                    region.image.rgba[r..r + 4],
+                    "pixel ({x},{y}) differs from the full render"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn region_is_clamped_to_the_roi() {
+        let raw = synth_raw(8, 8, 1000, [1.0; 4], None, |_, _| 250);
+        let out = render(
+            &raw,
+            &DevelopSettings::default(),
+            &RenderParams::for_region(6, 6, 100, 100),
+        );
+        assert_eq!((out.image.width, out.image.height), (2, 2));
+    }
+
+    #[test]
     fn crop_changes_output_dims() {
         let raw = synth_raw(8, 8, 1000, [1.0; 4], None, |_, _| 250);
         let settings = DevelopSettings {
@@ -1757,7 +1831,10 @@ mod tests {
         let out = render(
             &raw,
             &DevelopSettings::default(),
-            &RenderParams { downsample: 2 },
+            &RenderParams {
+                downsample: 2,
+                ..Default::default()
+            },
         );
         assert_eq!((out.image.width, out.image.height), (4, 4));
         assert_eq!(out.image.rgba.len(), 4 * 4 * 4);
@@ -1788,7 +1865,10 @@ mod tests {
         let half = render(
             &raw,
             &DevelopSettings::default(),
-            &RenderParams { downsample: 2 },
+            &RenderParams {
+                downsample: 2,
+                ..Default::default()
+            },
         );
         assert_eq!(&full.image.rgba[0..3], &half.image.rgba[0..3]);
     }
@@ -1970,7 +2050,10 @@ mod tests {
             },
         ];
         for ds in [1usize, 2, 3] {
-            let params = RenderParams { downsample: ds };
+            let params = RenderParams {
+                downsample: ds,
+                ..Default::default()
+            };
             // One head, reused for every edit — the cache path.
             let head = r.working_image(&raw, &params, None).unwrap();
             for s in &edits {
@@ -1992,7 +2075,10 @@ mod tests {
             50 + ((x + y) * 11 % 500) as u16
         });
         let r = CpuRenderer::default();
-        let params = RenderParams { downsample: 2 };
+        let params = RenderParams {
+            downsample: 2,
+            ..Default::default()
+        };
         let a = r.working_image(&raw, &params, None).unwrap();
         let b = r.working_image(&raw, &params, None).unwrap();
         assert_eq!(a, b);

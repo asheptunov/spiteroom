@@ -418,7 +418,10 @@ fn render_pass(
         .iter()
         .any(|(i, d, _)| *i == req.id && *d == ds)
     {
-        let params = RenderParams { downsample: ds };
+        let params = RenderParams {
+            downsample: ds,
+            ..Default::default()
+        };
         let head = renderer.working_image(caches.decoded(), &params, cancel)?;
         // Keep only the active asset's heads, capped at the two resolutions used.
         caches.heads.retain(|(i, _, _)| *i == req.id);

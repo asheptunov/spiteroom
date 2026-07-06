@@ -1,0 +1,26 @@
+{
+  "DSC00121-feather": {
+    "delta_e_mean": 8.42,
+    "chroma_noise": 3.41,
+    "false_color": 11.41,
+    "luma_acutance": 24.02
+  },
+  "DSC00121-flatbg": {
+    "delta_e_mean": 2.19,
+    "chroma_noise": 1.36,
+    "false_color": 1.51,
+    "luma_acutance": 3.03
+  },
+  "DSC08132-breast": {
+    "delta_e_mean": 13.39,
+    "chroma_noise": 7.66,
+    "false_color": 8.75,
+    "luma_acutance": 19.96
+  },
+  "DSC08132-flatbg": {
+    "delta_e_mean": 12.51,
+    "chroma_noise": 8.01,
+    "false_color": 8.94,
+    "luma_acutance": 17.23
+  }
+}

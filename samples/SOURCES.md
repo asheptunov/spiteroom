@@ -12,6 +12,7 @@ is recorded here as good practice.
 | Asset in release   | Format | Camera              | CFA            | Source (raw.pixls.us) | License |
 |--------------------|--------|---------------------|----------------|-----------------------|---------|
 | `DSC00121.ARW`     | ARW    | Sony (baseline)     | Bayer          | private (repo owner)  | —       |
+| `DSC08132.ARW`     | ARW **(high ISO)** | Sony    | Bayer          | private (repo owner)  | —       |
 | `canon.CR2`        | CR2    | Canon PowerShot S2 IS | RGGB (Bayer) | getfile.php id 2664   | CC0     |
 | `canon_r6.CR3`     | CR3    | Canon EOS R6        | RGGB (Bayer)   | getfile.php id 4659   | CC0     |
 | `nikon_d2h.NEF`    | NEF    | Nikon D2H           | GBRG (Bayer)   | getfile.php id 5632   | CC0     |
@@ -73,6 +74,13 @@ produced by the repo owner (private, like the ARW itself):
 The sample-name → develop-settings table is
 `rpe_core::test_support::lr_sweep_cases`; keep it, the export set, and the
 release assets in sync.
+
+The **micro-detail gate** (`tests/micro_samples.rs`, #89) adds a second
+reference pair: `DSC08132.ARW`, a **high-ISO** shot whose Lightroom defaults
+export (`DSC08132-lightroom-defaults-rendered.jpg`, full resolution, same
+export recipe as the DSC00121 one) is speckle-free thanks to LR's default
+color noise reduction — the target our built-in NR is scored against. Its
+crop rectangles live in `rpe_core::test_support::MICRO_CROPS`.
 
 ## Adding a fixture
 

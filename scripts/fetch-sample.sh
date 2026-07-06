@@ -32,17 +32,21 @@ FORMATS=(ARW CR2 CR3 NEF RAF DNG)
 # import in roll_import.rs, see samples/SOURCES.md for how it was built).
 NAMED=(
   "DSC00121-lightroom-defaults-rendered.jpg"
+  "DSC08132.ARW"
+  "DSC08132-lightroom-defaults-rendered.jpg"
   "nikon_d810_sraw.NEF"
   "canon_r6ii_roll.CR3"
 )
 
 mkdir -p "$DEST_DIR"
 
-# Do we already have a file with this extension (either case)?
+# Do we already have a file with this extension (either case)? (One glob per
+# compgen call: a multi-pattern `ls` fails whenever any single pattern has no
+# match, misreporting present fixtures as missing.)
 have_ext() {
   local lc
   lc="$(echo "$1" | tr '[:upper:]' '[:lower:]')"
-  ls "$DEST_DIR"/*."$1" "$DEST_DIR"/*."$lc" >/dev/null 2>&1
+  compgen -G "$DEST_DIR/*.$1" >/dev/null || compgen -G "$DEST_DIR/*.$lc" >/dev/null
 }
 
 present=0

@@ -62,12 +62,24 @@ When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
   sweep-to-settings table lives in `rpe_core::test_support::lr_sweep_cases`;
   the render constants those cases pin are fit offline by
   `crates/rpe-core/examples/calibrate.rs` (see its module docs).
+- **Micro-detail non-regression** — the parity metric resizes to ~512px, which
+  deliberately absorbs the artifacts noise-control work (#89) targets. The
+  companion gate (`crates/rpe-core/tests/micro_samples.rs`) scores
+  full-resolution 512px crops (`rpe_core::test_support::MICRO_CROPS`, rendered
+  via `RenderParams::region` in milliseconds) with `rpe_core::micro`: a 1:1
+  crop ΔE against the full-res Lightroom export plus no-reference
+  `chroma_noise` / `false_color` / `luma_acutance` scores, ratcheted against
+  `crates/rpe-core/tests/micro_baseline.json` under the same
+  `RPE_UPDATE_BASELINE=1` regeneration policy (`luma_acutance` ratchets as a
+  lower bound — denoising can't pay for its wins by blurring luma).
 
 ## Test fixtures
 
 Decode/render tests need a real RAW, and the parity gate needs its Lightroom
 reference renders. The fixtures — the 54 MB Sony A1 II sample, its 22 MB
-Lightroom-defaults JPEG, and the compact per-slider sweep references
+Lightroom-defaults JPEG, the high-ISO pair for the micro-detail gate
+(`DSC08132.ARW` + its full-res defaults export), and the compact per-slider
+sweep references
 (`DSC00121-lr-*.png`, ~1 MB each, downscaled from the full Lightroom exports
 by `crates/rpe-core/examples/prep_reference.rs` using the parity metric's own
 linear-light resize) — are **not** in git (large, not redistributable). They
