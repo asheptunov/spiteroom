@@ -211,6 +211,18 @@ enum DevelopAction {
         saturation: Option<f32>,
         #[arg(long)]
         dehaze: Option<f32>,
+        /// Sharpening amount, 0-150 (default 40, Lightroom capture sharpening).
+        #[arg(long)]
+        sharpen_amount: Option<f32>,
+        /// Sharpening radius in full-res pixels, 0.5-3.0.
+        #[arg(long)]
+        sharpen_radius: Option<f32>,
+        /// Sharpening detail (halo suppression vs texture), 0-100.
+        #[arg(long)]
+        sharpen_detail: Option<f32>,
+        /// Sharpening edge mask threshold, 0-100 (0 sharpens everywhere).
+        #[arg(long)]
+        sharpen_masking: Option<f32>,
         /// Custom white-balance temperature in Kelvin.
         #[arg(long)]
         wb_temp: Option<f32>,
@@ -607,6 +619,10 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             vibrance,
             saturation,
             dehaze,
+            sharpen_amount,
+            sharpen_radius,
+            sharpen_detail,
+            sharpen_masking,
             wb_temp,
             wb_tint,
             wb_asshot,
@@ -644,6 +660,18 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             }
             if let Some(v) = dehaze {
                 d.dehaze = v;
+            }
+            if let Some(v) = sharpen_amount {
+                d.sharpen.amount = v;
+            }
+            if let Some(v) = sharpen_radius {
+                d.sharpen.radius = v;
+            }
+            if let Some(v) = sharpen_detail {
+                d.sharpen.detail = v;
+            }
+            if let Some(v) = sharpen_masking {
+                d.sharpen.masking = v;
             }
             if wb_asshot {
                 d.white_balance = WhiteBalance::AsShot;
@@ -846,6 +874,13 @@ fn print_develop(d: &DevelopSettings) {
     f("vibrance", d.vibrance);
     f("saturation", d.saturation);
     f("dehaze", d.dehaze);
+    if d.sharpen != rpe_core::Sharpen::default() {
+        let s = d.sharpen;
+        println!(
+            "  sharpen       : amount {:.0}, radius {:.1}, detail {:.0}, masking {:.0}",
+            s.amount, s.radius, s.detail, s.masking
+        );
+    }
     if let Some(c) = d.crop {
         if !c.is_full_frame() {
             println!(
