@@ -1,0 +1,24 @@
+# Automated dependency updates (issue #20). Dependabot opens PRs for outdated
+# crates and GitHub Actions; the CI + cargo-deny gates vet each one.
+version: 2
+updates:
+  # Rust crates.
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    # Batch low-risk patch/minor bumps into one PR to cut review noise; majors
+    # come as their own PRs so they get a closer look.
+    groups:
+      cargo-minor:
+        update-types:
+          - minor
+          - patch
+
+  # GitHub Actions used by the workflows (checkout, rust-cache, install-action…).
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
