@@ -8,28 +8,64 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
-- Initial release process: curated changelog, release checklist, and Windows
-  installer automation.
-- Installed GUI launches now write app logs and panic reports under the user's
+- Import: Lightroom-style import dialog with a thumbnail selection grid and
+  per-import options.
+- Import: imports run in the background with a progress bar and cancel; the
+  library fills in live.
+- Import: optional copy-to-folder file handling with dated subfolders,
+  verified copies, and duplicate detection (same bytes are never copied twice).
+- Import: burst/roll files (e.g. CR3 rolls) unpack into per-frame photos.
+- Import: corrupt or partial files are reported and skipped instead of
+  breaking the import.
+- Library: folder sidebar mirroring where photos live on disk; the grid,
+  filmstrip, and arrow-key navigation follow the selected folder.
+- Library: relink missing originals — point at a moved file or folder and
+  sibling photos are recovered by content match.
+- Develop: raw develop pipeline (demosaic → white balance → color → tone →
+  output) calibrated against Lightroom reference renders.
+- Develop: exposure, contrast, highlights/shadows, whites/blacks,
+  vibrance/saturation, temperature/tint, and dehaze sliders; Color and
+  Monochrome profiles.
+- Develop: Detail panel with capture sharpening on by default
+  (amount/radius/detail/masking) and an Alt-drag masking overlay.
+- Develop: crop with draggable rectangle, aspect-ratio presets with lock and
+  flip, and straighten via corner rotate or ruler line.
+- Develop: live preview with zoom and pan — fit ↔ 1:1 toggle, Ctrl+wheel /
+  pinch zoom, click to zoom into a point.
+- Develop: before/after compare — hold `\` for before, plus wipe and split
+  views.
+- Develop: live histogram (luma + RGB), undo/redo for all adjustments,
+  double-click slider reset, and Shift fine-adjust.
+- Develop: filmstrip with arrow-key photo navigation.
+- Export: full-resolution JPEG export with labelled, determinate progress.
+- Keyboard shortcuts are rebindable through a keymap config file.
+- Raw formats: Sony ARW, Canon CR2/CR3, Nikon NEF, Fujifilm RAF (X-Trans),
+  and DNG.
+- Windows and macOS GUI builds; first Windows MSI installer with Start Menu
+  entry and clean upgrades.
+- Installed GUI launches write app logs and panic reports under the user's
   local app data logs directory.
 
 ### Fixed
 
+- Portrait photos: thumbnails and previews now honor the camera's EXIF
+  orientation instead of showing sideways.
+- White balance: "As shot" and an equivalent custom temperature/tint now
+  render the same.
 - Develop photo scrubbing now preserves zoom across preview/render swaps and
   advances one photo per discrete mouse-wheel tick.
-- Installed Windows builds now create the default catalog under the user's local
+- Installed Windows builds create the default catalog under the user's local
   app data directory instead of trying to write beside the executable.
 - Windows release builds use the GUI subsystem so normal app launches do not
   open a terminal window.
+
+### Performance
+
+- Slider drags re-render only the settings-dependent part of the pipeline, so
+  the preview tracks smoothly even on large raws.
 
 ### Known limitations
 
 - Windows installers are unsigned until code-signing credentials are added.
 - Updates are manual: install newer versions from GitHub Releases.
 - macOS packaging and a first-run catalog selector are planned follow-ups.
-
-## 0.1.0 - TBD
-
-### Added
-
-- First Windows installer release for RawPhotoEditor.
