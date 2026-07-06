@@ -838,30 +838,7 @@ fn config_path() -> Option<PathBuf> {
 }
 
 fn default_config_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .map(|p| p.join("RawPhotoEditor"))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::env::var_os("HOME").map(PathBuf::from).map(|p| {
-            p.join("Library")
-                .join("Application Support")
-                .join("RawPhotoEditor")
-        })
-    }
-    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-    {
-        if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
-            Some(PathBuf::from(dir).join("raw-photo-editor"))
-        } else {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .map(|p| p.join(".config").join("raw-photo-editor"))
-        }
-    }
+    crate::app_paths::config_dir()
 }
 
 fn backup_path(path: &Path) -> PathBuf {

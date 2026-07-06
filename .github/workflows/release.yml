@@ -1,0 +1,138 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "SemVer version to dry-run, without leading v"
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  verify:
+    name: release gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install Rust
+        run: rustup toolchain install stable --component rustfmt,clippy --profile minimal
+      - name: System deps (egui/eframe build)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache test fixtures
+        uses: actions/cache@v4
+        with:
+          path: samples
+          key: test-fixtures-${{ hashFiles('scripts/fetch-sample.sh') }}
+      - name: Fetch test fixtures from private release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/fetch-sample.sh
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets
+      - name: Test workspace
+        env:
+          RPE_REQUIRE_SAMPLES: 1
+        run: cargo test --workspace
+      - name: Parity non-regression vs committed baseline
+        env:
+          RPE_REQUIRE_SAMPLES: 1
+        run: cargo test -p rpe-core --release --test parity_samples -- --ignored --nocapture
+
+  windows-msi:
+    name: Windows MSI
+    runs-on: windows-2025
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "push") {
+            $tag = "${{ github.ref_name }}"
+            if ($tag -notmatch '^v(?<version>\d+\.\d+\.\d+)$') {
+              throw "Release tags must be named vX.Y.Z; got $tag"
+            }
+            $version = $Matches.version
+          } else {
+            $version = "${{ inputs.version }}"
+            if ($version -notmatch '^\d+\.\d+\.\d+$') {
+              throw "Manual release dry-run version must be X.Y.Z; got $version"
+            }
+          }
+
+          $cargoToml = Get-Content Cargo.toml -Raw
+          if ($cargoToml -notmatch '(?ms)^\[workspace\.package\].*?^version\s*=\s*"(?<workspace>[^"]+)"') {
+            throw "Could not find workspace.package version in Cargo.toml"
+          }
+          if ($Matches.workspace -ne $version) {
+            throw "Cargo.toml workspace version $($Matches.workspace) does not match release version $version"
+          }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Install WiX Toolset
+        run: dotnet tool install --global wix --version 7.0.0
+      - name: Build GUI
+        run: cargo build -p rpe-gui --release
+      - name: Build MSI
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
+          $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
+          New-Item -ItemType Directory -Force "target\wix" | Out-Null
+          wix build -acceptEula wix7 -arch x64 `
+            -d ProductVersion=$version `
+            -d SourceExe=$sourceExe `
+            -ext WixToolset.UI.wixext `
+            -out "target\wix\RawPhotoEditor-$version-x64.msi" `
+            "wix\RawPhotoEditor.wxs"
+      - name: Extract release notes
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $changelog = Get-Content CHANGELOG.md -Raw
+          $pattern = "(?ms)^## $([regex]::Escape($version))(?:\s+-[^\r\n]*)?\r?\n(?<body>.*?)(?=^##\s|\z)"
+          if ($changelog -notmatch $pattern) {
+            throw "CHANGELOG.md has no section for $version"
+          }
+          $body = $Matches.body.Trim()
+          if (-not $body) {
+            throw "CHANGELOG.md section for $version is empty"
+          }
+          $notes = "RawPhotoEditor $version`n`n$body`n`nNote: this Windows installer is unsigned. Windows may show an unknown publisher warning."
+          $notes | Set-Content -Path "target\wix\release-notes.md" -Encoding utf8
+      - name: Upload MSI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-photo-editor-windows-msi
+          path: |
+            target/wix/*.msi
+            target/wix/release-notes.md
+          if-no-files-found: error
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: target/wix/release-notes.md
+          files: target/wix/*.msi
+          prerelease: false

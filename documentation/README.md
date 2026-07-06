@@ -10,6 +10,7 @@ flow, algorithms) — not every function. For task tracking see
 | --- | --- |
 | [architecture.md](architecture.md) | Crate layout, the engine/view split, how a photo flows from disk to screen. |
 | [render-pipeline.md](render-pipeline.md) | How a RAW mosaic becomes a viewable sRGB image: stages, data structures, algorithms. |
+| [../docs/RELEASING.md](../docs/RELEASING.md) | How app versions, changelog entries, and release artifacts are produced. |
 
 > Keep these current as the code changes — they're the first point of contact
 > for understanding the codebase, so a stale doc is worse than none.

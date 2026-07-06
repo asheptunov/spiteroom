@@ -15,6 +15,11 @@ enforces that it is.
 4. Open a PR into `main`. Fill in the PR template (see **PR requirements**).
 5. CI must be green and the PR approved; merge is **squash**.
 
+User-facing changes should update `CHANGELOG.md` under `Unreleased`, or the PR
+should explain why no changelog entry is needed. Releases are cut from SemVer
+tags (`vX.Y.Z`) and published through the process in
+[`docs/RELEASING.md`](docs/RELEASING.md).
+
 **Enforcement on `main`:** the repo is private on a free plan, where GitHub's
 mechanical branch protection/rulesets aren't available. So enforcement is by
 **convention**: CI runs and is visible on every PR (don't merge red), `CODEOWNERS`
@@ -60,6 +65,12 @@ required manual repro.
 The **parity** check gates render changes on non-regression vs a Lightroom
 reference, ratcheted against `crates/rpe-core/tests/parity_baseline.json` —
 see [`docs/TESTING.md`](docs/TESTING.md) for the policy.
+
+## Releases
+
+See [`docs/RELEASING.md`](docs/RELEASING.md). The first app release target is a
+Windows MSI attached to a GitHub Release. Installers are unsigned until signing
+credentials are added, and updates are manual by installing a newer release.
 
 ## Testing layers
 

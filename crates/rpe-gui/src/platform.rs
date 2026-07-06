@@ -47,9 +47,9 @@ fn prefer_x11_under_wsl() {
     let has_x11 = std::env::var_os("DISPLAY").is_some();
     if is_wsl && !opted_out && has_x11 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
         std::env::remove_var("WAYLAND_DISPLAY");
-        eprintln!(
+        crate::logging::log_line(
             "WSL detected: using the X11/XWayland backend (resize-stable). \
-             Set RPE_KEEP_WAYLAND=1 to keep Wayland."
+             Set RPE_KEEP_WAYLAND=1 to keep Wayland.",
         );
     }
 }
