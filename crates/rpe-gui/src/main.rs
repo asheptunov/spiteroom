@@ -149,6 +149,10 @@ struct RpeApp {
     status: String,
     /// Which channels the develop histogram draws.
     hist_view: HistogramView,
+    /// Show the sharpening edge-mask overlay instead of the photo this frame
+    /// (the Masking slider is being dragged with the mask-preview modifier
+    /// held). Recomputed by the develop panel every frame.
+    sharpen_mask_view: bool,
     /// The asset the filmstrip last auto-scrolled into view, so a change of
     /// active photo scrolls once instead of pinning the strip every frame.
     filmstrip_scrolled: Option<AssetId>,
@@ -490,6 +494,7 @@ impl RpeApp {
             file_handling: rpe_catalog::FileHandling::default(),
             status: String::new(),
             hist_view: HistogramView::default(),
+            sharpen_mask_view: false,
             filmstrip_scrolled: None,
             keymap: keymap_report.keymap,
             settings_overlay: None,
@@ -1173,8 +1178,12 @@ impl RpeApp {
                     .and(self.zoom.render_downsample());
                 (&self.working, downsample)
             };
+            // While the Masking slider is alt-dragged, show the edge-mask
+            // overlay in place of the photo (never during crop mode, which
+            // needs the real frame under its rect).
+            let mask_view = self.sharpen_mask_view && !cropping;
             self.preview
-                .update(ctx, active_id, &path, settings, downsample);
+                .update(ctx, active_id, &path, settings, downsample, mask_view);
 
             let compare = if cropping {
                 BeforeAfter::default()
@@ -1183,8 +1192,15 @@ impl RpeApp {
             };
             let before_settings = DevelopSettings::default();
             if compare.needs_before() {
-                self.before_preview
-                    .update(ctx, active_id, &path, &before_settings, downsample);
+                // The before view always shows the photo, never the mask.
+                self.before_preview.update(
+                    ctx,
+                    active_id,
+                    &path,
+                    &before_settings,
+                    downsample,
+                    false,
+                );
             }
 
             let rendering = self.preview.is_rendering()
@@ -2668,6 +2684,53 @@ impl RpeApp {
             fine,
         );
         edited |= slider(ui, "Dehaze", &mut w.dehaze, -100.0..=100.0, d.dehaze, fine);
+
+        // --- Detail (sharpening) ---
+        // Lightroom's Detail panel, with its raw-file defaults pre-applied
+        // (capture sharpening). Holding the mask-preview modifier (Alt) while
+        // dragging Masking swaps the preview for the edge-mask overlay:
+        // white = sharpened, black = suppressed.
+        ui.separator();
+        ui.label("Detail");
+        edited |= slider(
+            ui,
+            "Amount",
+            &mut w.sharpen.amount,
+            0.0..=150.0,
+            d.sharpen.amount,
+            fine,
+        );
+        edited |= slider(
+            ui,
+            "Radius",
+            &mut w.sharpen.radius,
+            0.5..=3.0,
+            d.sharpen.radius,
+            fine,
+        );
+        edited |= slider(
+            ui,
+            "Detail",
+            &mut w.sharpen.detail,
+            0.0..=100.0,
+            d.sharpen.detail,
+            fine,
+        );
+        let (masking_changed, masking_resp) = slider_with_response(
+            ui,
+            "Masking",
+            &mut w.sharpen.masking,
+            0.0..=100.0,
+            d.sharpen.masking,
+            fine,
+        );
+        edited |= masking_changed;
+        let mask_gesture = ui.input(|i| {
+            self.keymap
+                .gesture_active(MouseGesture::SharpenMaskPreview, i.modifiers)
+        });
+        self.sharpen_mask_view = mask_gesture && masking_resp.is_pointer_button_down_on();
+
         if edited {
             self.save_working();
         }
@@ -2892,6 +2955,20 @@ fn slider(
     default: f32,
     fine: bool,
 ) -> bool {
+    slider_with_response(ui, label, value, range, default, fine).0
+}
+
+/// [`slider`], additionally handing back the rail's [`egui::Response`] — for
+/// callers that key behavior off the interaction itself (e.g. the Masking
+/// slider's held-modifier mask overlay).
+fn slider_with_response(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    default: f32,
+    fine: bool,
+) -> (bool, egui::Response) {
     let before = *value;
     let (lo, hi) = (*range.start() as f64, *range.end() as f64);
     // Bipolar sliders (those that can go negative, e.g. ±100 adjustments) show an
@@ -2957,7 +3034,7 @@ fn slider(
         *value = default;
         changed = true;
     }
-    changed
+    (changed, resp)
 }
 
 /// Fine-adjustment step: advance the drag's anchor value by a scaled fraction of
@@ -3364,6 +3441,35 @@ mod smoke {
 
         // In-memory snapshot stays in sync with the catalog.
         assert!(app.asset(id).unwrap().is_edited());
+    }
+
+    #[test]
+    fn sharpen_edits_persist_and_default_to_capture_sharpening() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let id = cat.insert_asset(&fake_asset()).unwrap();
+        let mut app = RpeApp::new(cat);
+        app.session.set_active(id);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+
+        // A fresh photo carries Lightroom's raw Detail defaults, not zeros.
+        assert_eq!(app.working.sharpen, rpe_core::Sharpen::default());
+        assert_eq!(app.working.sharpen.amount, 40.0);
+
+        // A Detail slider edit persists like any other develop adjustment.
+        app.working.sharpen.masking = 55.0;
+        app.save_working();
+        assert_eq!(
+            app.session
+                .catalog
+                .get(id)
+                .unwrap()
+                .unwrap()
+                .develop
+                .sharpen
+                .masking,
+            55.0
+        );
     }
 
     fn app_in_develop() -> (RpeApp, rpe_catalog::AssetId) {

@@ -23,7 +23,7 @@ pub mod render;
 pub mod test_support;
 
 pub use calibration::Calibration;
-pub use develop::{Crop, DevelopSettings, Profile, WhiteBalance};
+pub use develop::{Crop, DevelopSettings, Profile, Sharpen, WhiteBalance};
 pub use error::{CoreError, Result};
 pub use export::{ExportFormat, DEFAULT_JPEG_QUALITY};
 pub use metadata::{CfaColor, GpsCoord, ImageMetadata, Orientation};

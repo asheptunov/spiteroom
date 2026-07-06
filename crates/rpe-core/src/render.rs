@@ -15,7 +15,12 @@
 //!      base curve in a single LUT.
 //!   7. **Color** — vibrance / saturation (chroma scaled around luma).
 //!   8. **Output** — sRGB gamma encode to 8-bit RGBA.
-//!   9. **Crop/geometry** — orientation (EXIF + user override), straighten, and
+//!   9. **Sharpen** — the Detail panel: a luma-only unsharp mask on the
+//!      display-referred RGBA, with soft-knee halo compression (detail) and an
+//!      edge mask (masking). On by default (Lightroom capture-sharpening
+//!      parity); its radius is in full-res pixels, so downsampled previews
+//!      show it proportionally softer.
+//!  10. **Crop/geometry** — orientation (EXIF + user override), straighten, and
 //!      crop on the gamma-encoded RGBA; a no-op at default settings.
 //!
 //! Tone and color operate on the gamma-encoded (display-referred) value; the
@@ -55,6 +60,7 @@ pub enum RenderStage {
     CameraProfile,
     ToneAndContrast,
     ColorAdjustments,
+    Sharpen,
     CropAndGeometry,
     Output,
 }
@@ -72,6 +78,7 @@ impl RenderStage {
             CameraProfile,
             ToneAndContrast,
             ColorAdjustments,
+            Sharpen,
             CropAndGeometry,
             Output,
         ]
@@ -322,6 +329,31 @@ impl CpuRenderer {
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedImage> {
         develop_working(working, raw, settings, &self.calibration, cancel)
+    }
+
+    /// Render the sharpening **edge-mask visualization** instead of the photo:
+    /// white where sharpening applies at these settings, black where the
+    /// masking threshold suppresses it (Lightroom's alt-drag Masking overlay).
+    /// All-white at masking 0; all-black at amount 0 (nothing is sharpened).
+    /// Geometry (orientation/crop) is applied so the overlay registers with
+    /// the normal preview. `cancel` semantics match [`Self::render_working`].
+    pub fn render_sharpen_mask(
+        &self,
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<RenderedImage> {
+        let image = develop_display(working, raw, settings, &self.calibration, cancel)?;
+        let mask = match SharpenPass::for_mask(settings, &self.calibration, working, raw) {
+            Some(pass) => pass.mask_image(&image, cancel)?,
+            // Amount 0: the pass is off, nothing would be sharpened.
+            None => RenderedImage {
+                rgba: [0, 0, 0, 255].repeat(image.width * image.height),
+                ..image
+            },
+        };
+        Some(apply_geometry(mask, raw.metadata.orientation, settings))
     }
 }
 
@@ -729,6 +761,271 @@ impl ColorAdjust {
     }
 }
 
+/// Below this Gaussian sigma (in render pixels) the blur kernel is a
+/// near-identity and the unsharp mask would vanish, so the photo render skips
+/// the pass outright — matching Lightroom, where sharpening is only visible
+/// near 1:1. The mask *overlay* instead clamps up to it (Lightroom shows the
+/// masking overlay at any zoom).
+const MIN_SHARPEN_SIGMA: f32 = 0.35;
+
+/// The Detail-panel sharpening pass, resolved from settings + calibration at
+/// one render's resolution: a **luma-only unsharp mask** over the final
+/// display-referred RGBA. The high-pass is soft-knee compressed (halo
+/// suppression) and blended back toward raw by `detail`; `masking` gates the
+/// whole delta behind an edge mask built from the blurred luma's gradient.
+struct SharpenPass {
+    /// Unsharp-mask gain: `amount/100 · sharpen_scale`.
+    gain: f32,
+    /// Gaussian sigma at this render's resolution (full-res radius scaled by
+    /// the render's downsample, clamped to [`MIN_SHARPEN_SIGMA`]).
+    sigma: f32,
+    /// Blend 0..=1 from the knee-compressed high-pass (0) to the raw one (1).
+    detail: f32,
+    /// Soft-knee width in display units ([`Calibration::sharpen_detail_knee`]).
+    knee: f32,
+    /// Edge-mask gradient threshold; `None` when masking is 0 (mask
+    /// everywhere 1, and the smoothstep window would be degenerate at 0).
+    mask_threshold: Option<f32>,
+}
+
+impl SharpenPass {
+    /// The pass for the **photo render**: `None` when it's off (amount 0) or
+    /// when this render's resolution puts the sigma below
+    /// [`MIN_SHARPEN_SIGMA`] — a downsampled preview where full-res
+    /// sharpening wouldn't survive the scaling anyway.
+    fn for_render(
+        s: &DevelopSettings,
+        calib: &Calibration,
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+    ) -> Option<SharpenPass> {
+        Self::resolve(s, calib, working, raw).filter(|p| p.sigma >= MIN_SHARPEN_SIGMA)
+    }
+
+    /// The pass for the **mask overlay**: `None` only at amount 0; the sigma
+    /// is clamped up to [`MIN_SHARPEN_SIGMA`] so the overlay stays computable
+    /// (and useful) at any preview resolution.
+    fn for_mask(
+        s: &DevelopSettings,
+        calib: &Calibration,
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+    ) -> Option<SharpenPass> {
+        Self::resolve(s, calib, working, raw).map(|mut p| {
+            p.sigma = p.sigma.max(MIN_SHARPEN_SIGMA);
+            p
+        })
+    }
+
+    /// Shared resolution of settings + calibration into pass parameters, with
+    /// the sigma left unclamped. The radius is expressed in full-resolution
+    /// pixels, so it's scaled by this render's effective downsample
+    /// (recovered as roi width / working width — the head carries no explicit
+    /// factor).
+    fn resolve(
+        s: &DevelopSettings,
+        calib: &Calibration,
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+    ) -> Option<SharpenPass> {
+        let sh = &s.sharpen;
+        if sh.amount <= 0.0 {
+            return None;
+        }
+        let (_, _, rw, _) = roi(raw);
+        let render_scale = working.width as f32 / rw.max(1) as f32;
+        let t = (sh.masking / 100.0).clamp(0.0, 1.0);
+        Some(SharpenPass {
+            gain: sh.amount / 100.0 * calib.sharpen_scale,
+            sigma: sh.radius * render_scale.min(1.0),
+            detail: (sh.detail / 100.0).clamp(0.0, 1.0),
+            knee: calib.sharpen_detail_knee.max(1e-3),
+            // Quadratic slider response: early travel masks only the flattest
+            // areas, matching Lightroom's gentle onset.
+            mask_threshold: (t > 0.0).then_some(t * t * calib.sharpen_mask_gradient),
+        })
+    }
+
+    /// The pass's working planes for `image`: its Rec.709 luma, the
+    /// Gaussian-blurred luma, and the masking weights (`None` at masking 0 —
+    /// weight 1 everywhere). Shared by the photo apply and the mask overlay.
+    /// Returns `None` if cancelled.
+    #[allow(clippy::type_complexity)]
+    fn planes(
+        &self,
+        image: &RenderedImage,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<(Vec<f32>, Vec<f32>, Option<Vec<f32>>)> {
+        let (w, h) = (image.width, image.height);
+        let luma: Vec<f32> = image
+            .rgba
+            .par_chunks_exact(4)
+            .map(|px| {
+                (0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32) / 255.0
+            })
+            .collect();
+        let blurred = gaussian_blur(&luma, w, h, self.sigma, cancel)?;
+        let weights = match self.mask_threshold {
+            Some(t) => Some(self.mask_weights(&blurred, w, h, t, cancel)?),
+            None => None,
+        };
+        Some((luma, blurred, weights))
+    }
+
+    /// Per-pixel sharpening weights in [0,1] from masking threshold `t`: the
+    /// blurred luma's gradient magnitude through a soft threshold window, so
+    /// the mask fades in around edges instead of switching hard. Returns
+    /// `None` if cancelled.
+    fn mask_weights(
+        &self,
+        blurred: &[f32],
+        w: usize,
+        h: usize,
+        t: f32,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Vec<f32>> {
+        let mut weights = vec![0.0f32; w * h];
+        weights.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            if is_cancelled(cancel) {
+                return;
+            }
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(h - 1);
+            for (x, wt) in row.iter_mut().enumerate() {
+                let x0 = x.saturating_sub(1);
+                let x1 = (x + 1).min(w - 1);
+                let dx = blurred[y * w + x1] - blurred[y * w + x0];
+                let dy = blurred[y1 * w + x] - blurred[y0 * w + x];
+                let grad = (dx * dx + dy * dy).sqrt() * 0.5;
+                *wt = smoothstep(0.5 * t, 1.5 * t, grad);
+            }
+        });
+        if is_cancelled(cancel) {
+            return None;
+        }
+        Some(weights)
+    }
+
+    /// Sharpen `image` in place: add the (masked, knee-compressed) luma
+    /// high-pass equally to R, G and B — a luma-only move that leaves chroma
+    /// differences untouched. Returns `None` if cancelled.
+    fn apply(&self, image: &mut RenderedImage, cancel: Option<&AtomicBool>) -> Option<()> {
+        let w = image.width;
+        let (luma, blurred, weights) = self.planes(image, cancel)?;
+        image
+            .rgba
+            .par_chunks_mut(w * 4)
+            .enumerate()
+            .for_each(|(y, row)| {
+                if is_cancelled(cancel) {
+                    return;
+                }
+                for x in 0..w {
+                    let i = y * w + x;
+                    let hp = luma[i] - blurred[i];
+                    // Soft-knee compression caps halo overshoot on strong
+                    // edges; `detail` blends back toward the raw high-pass.
+                    let soft = hp / (1.0 + hp.abs() / self.knee);
+                    let hp = soft + (hp - soft) * self.detail;
+                    let m = weights.as_ref().map_or(1.0, |ws| ws[i]);
+                    let d = self.gain * m * hp * 255.0;
+                    if d != 0.0 {
+                        for c in &mut row[x * 4..x * 4 + 3] {
+                            *c = (*c as f32 + d).clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
+            });
+        if is_cancelled(cancel) {
+            return None;
+        }
+        Some(())
+    }
+
+    /// The masking overlay: sharpening weights rendered as a grayscale image
+    /// (white = sharpened, black = suppressed). Returns `None` if cancelled.
+    fn mask_image(
+        &self,
+        image: &RenderedImage,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<RenderedImage> {
+        let (w, h) = (image.width, image.height);
+        let (_, _, weights) = self.planes(image, cancel)?;
+        let rgba = match weights {
+            Some(ws) => ws
+                .iter()
+                .flat_map(|&m| {
+                    let v = (m * 255.0 + 0.5) as u8;
+                    [v, v, v, 255]
+                })
+                .collect(),
+            // Masking 0: everything is sharpened — solid white.
+            None => [255, 255, 255, 255].repeat(w * h),
+        };
+        Some(RenderedImage {
+            width: w,
+            height: h,
+            rgba,
+        })
+    }
+}
+
+/// Separable Gaussian blur of a single plane (clamped edges). Kernel half-
+/// width is `ceil(3σ)`, so small preview sigmas stay cheap and full-res
+/// export sigmas (≤3) stay bounded. Returns `None` if cancelled.
+fn gaussian_blur(
+    src: &[f32],
+    w: usize,
+    h: usize,
+    sigma: f32,
+    cancel: Option<&AtomicBool>,
+) -> Option<Vec<f32>> {
+    let half = (3.0 * sigma).ceil().max(1.0) as i64;
+    let kernel: Vec<f32> = (-half..=half)
+        .map(|k| (-((k * k) as f32) / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let norm: f32 = kernel.iter().sum();
+    let kernel: Vec<f32> = kernel.into_iter().map(|v| v / norm).collect();
+
+    // Horizontal pass…
+    let mut tmp = vec![0.0f32; w * h];
+    tmp.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        if is_cancelled(cancel) {
+            return;
+        }
+        for (x, out) in row.iter_mut().enumerate() {
+            let mut acc = 0.0;
+            for (k, wt) in kernel.iter().enumerate() {
+                let xx = (x as i64 + k as i64 - half).clamp(0, w as i64 - 1) as usize;
+                acc += src[y * w + xx] * wt;
+            }
+            *out = acc;
+        }
+    });
+    if is_cancelled(cancel) {
+        return None;
+    }
+    // …then vertical.
+    let mut out = vec![0.0f32; w * h];
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        if is_cancelled(cancel) {
+            return;
+        }
+        for (x, o) in row.iter_mut().enumerate() {
+            let mut acc = 0.0;
+            for (k, wt) in kernel.iter().enumerate() {
+                let yy = (y as i64 + k as i64 - half).clamp(0, h as i64 - 1) as usize;
+                acc += tmp[yy * w + x] * wt;
+            }
+            *o = acc;
+        }
+    });
+    if is_cancelled(cancel) {
+        return None;
+    }
+    Some(out)
+}
+
 /// The profile-derived base look: every per-profile constant the pixel
 /// pipeline consumes, resolved by one `match` so the profiles' differences
 /// read side by side instead of scattering through `render_image`. Linear is
@@ -839,11 +1136,29 @@ fn build_working(
 
 /// Pipeline *tail* (settings-dependent): develop the linear camera-RGB
 /// [`WorkingImage`] into the viewable sRGB image — white balance + exposure,
-/// color-space, base profile, tone, color, then geometry. This is the cheap
-/// per-edit work; all the calibration-hot math lives in the helpers it calls
-/// ([`effective_wb`], [`ToneCurve`], [`ColorAdjust`]). Returns `None` if
-/// `cancel` is tripped mid-flight.
+/// color-space, base profile, tone, color, then sharpening and geometry.
+/// Returns `None` if `cancel` is tripped mid-flight.
 fn develop_working(
+    working: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    calib: &Calibration,
+    cancel: Option<&AtomicBool>,
+) -> Option<RenderedImage> {
+    let mut image = develop_display(working, raw, settings, calib, cancel)?;
+    if let Some(pass) = SharpenPass::for_render(settings, calib, working, raw) {
+        pass.apply(&mut image, cancel)?;
+    }
+    Some(apply_geometry(image, raw.metadata.orientation, settings))
+}
+
+/// The display-referred develop up to (excluding) sharpening and geometry:
+/// white balance + exposure, color-space, base profile, tone, color. The
+/// cheap per-edit work; all the calibration-hot math lives in the helpers it
+/// calls ([`effective_wb`], [`ToneCurve`], [`ColorAdjust`]). Split out so the
+/// sharpen-mask overlay can develop the same pixels the photo render sees.
+/// Returns `None` if `cancel` is tripped mid-flight.
+fn develop_display(
     working: &WorkingImage,
     raw: &DecodedRaw,
     settings: &DevelopSettings,
@@ -967,15 +1282,11 @@ fn develop_working(
         return None;
     }
 
-    Some(apply_geometry(
-        RenderedImage {
-            width: out_w,
-            height: out_h,
-            rgba,
-        },
-        raw.metadata.orientation,
-        settings,
-    ))
+    Some(RenderedImage {
+        width: out_w,
+        height: out_h,
+        rgba,
+    })
 }
 
 /// The `CropAndGeometry` stage: orient (the photo's EXIF orientation, then the
@@ -1100,6 +1411,21 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
             ),
         },
         RenderStep {
+            stage: Sharpen,
+            status: Implemented,
+            note: if settings.sharpen.amount > 0.0 {
+                format!(
+                    "luma unsharp mask: amount {:.0}, radius {:.1}, detail {:.0}, masking {:.0}",
+                    settings.sharpen.amount,
+                    settings.sharpen.radius,
+                    settings.sharpen.detail,
+                    settings.sharpen.masking
+                )
+            } else {
+                "off (amount 0)".to_string()
+            },
+        },
+        RenderStep {
             stage: CropAndGeometry,
             status: Implemented,
             note: {
@@ -1181,7 +1507,7 @@ mod tests {
             .filter(|s| s.status == StageStatus::Implemented)
             .count();
         // Every stage — including crop/geometry — produces real output now.
-        assert_eq!(implemented, 10);
+        assert_eq!(implemented, 11);
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
     }
 
@@ -1697,6 +2023,186 @@ mod tests {
         assert!(r
             .render_working(&head, &raw, &DevelopSettings::default(), Some(&live))
             .is_some());
+    }
+
+    use crate::develop::Sharpen;
+
+    /// A vertical step edge (dark left half, bright right half), rendered
+    /// Linear so the base look doesn't reshape tones under the assertions.
+    fn step_raw() -> DecodedRaw {
+        synth_raw(
+            24,
+            16,
+            1000,
+            [1.0; 4],
+            None,
+            |x, _| {
+                if x < 12 {
+                    100
+                } else {
+                    600
+                }
+            },
+        )
+    }
+
+    fn sharpen_settings(sharpen: Sharpen) -> DevelopSettings {
+        DevelopSettings {
+            profile: Profile::Linear,
+            sharpen,
+            ..Default::default()
+        }
+    }
+
+    /// Red channel at (x, y) of a full-res render.
+    fn red_px(raw: &DecodedRaw, s: &DevelopSettings, x: usize, y: usize) -> u8 {
+        let img = render(raw, s, &RenderParams::full()).image;
+        img.rgba[(y * img.width + x) * 4]
+    }
+
+    #[test]
+    fn sharpening_overshoots_at_edges_and_leaves_flat_areas_alone() {
+        let raw = step_raw();
+        let off = sharpen_settings(Sharpen {
+            amount: 0.0,
+            ..Default::default()
+        });
+        let on = sharpen_settings(Sharpen {
+            amount: 150.0,
+            ..Default::default()
+        });
+        // Classic unsharp-mask signature at the edge (x = 11|12, mid row):
+        // undershoot on the dark side, overshoot on the bright side.
+        assert!(
+            red_px(&raw, &on, 10, 8) < red_px(&raw, &off, 10, 8),
+            "dark side of the edge should undershoot"
+        );
+        assert!(
+            red_px(&raw, &on, 13, 8) > red_px(&raw, &off, 13, 8),
+            "bright side of the edge should overshoot"
+        );
+        // Far from the edge the high-pass is zero: flat areas are untouched.
+        assert_eq!(red_px(&raw, &on, 2, 8), red_px(&raw, &off, 2, 8));
+        assert_eq!(red_px(&raw, &on, 21, 8), red_px(&raw, &off, 21, 8));
+    }
+
+    #[test]
+    fn masking_suppresses_sharpening_below_the_edge_threshold() {
+        let raw = step_raw();
+        let off = render(
+            &raw,
+            &sharpen_settings(Sharpen {
+                amount: 0.0,
+                ..Default::default()
+            }),
+            &RenderParams::full(),
+        )
+        .image;
+        let diff_vs_off = |masking: f32| -> u8 {
+            let img = render(
+                &raw,
+                &sharpen_settings(Sharpen {
+                    amount: 150.0,
+                    masking,
+                    ..Default::default()
+                }),
+                &RenderParams::full(),
+            )
+            .image;
+            img.rgba
+                .iter()
+                .zip(&off.rgba)
+                .map(|(&a, &b)| a.abs_diff(b))
+                .max()
+                .unwrap()
+        };
+        let unmasked = diff_vs_off(0.0);
+        let masked = diff_vs_off(100.0);
+        assert!(unmasked >= 5, "unmasked sharpening must move edge pixels");
+        assert!(
+            masked < unmasked,
+            "masking 100 must suppress this soft edge: masked {masked} vs unmasked {unmasked}"
+        );
+    }
+
+    #[test]
+    fn sharpen_mask_overlay_is_white_unmasked_black_when_off() {
+        let raw = step_raw();
+        let r = CpuRenderer::default();
+        let head = r.working_image(&raw, &RenderParams::full(), None).unwrap();
+        let overlay = |sharpen: Sharpen| {
+            r.render_sharpen_mask(&head, &raw, &sharpen_settings(sharpen), None)
+                .unwrap()
+        };
+
+        // Masking 0: everything is sharpened — an all-white overlay.
+        let white = overlay(Sharpen::default());
+        assert!(white.rgba.chunks_exact(4).all(|px| px[0] == 255));
+
+        // Amount 0: the pass is off — an all-black overlay.
+        let black = overlay(Sharpen {
+            amount: 0.0,
+            ..Default::default()
+        });
+        assert!(black.rgba.chunks_exact(4).all(|px| px[0] == 0));
+
+        // Masking 100: flat areas go dark (suppressed) — e.g. the corner.
+        let masked = overlay(Sharpen {
+            masking: 100.0,
+            ..Default::default()
+        });
+        assert_eq!(masked.rgba[0], 0, "flat corner is masked out");
+        // The overlay is grayscale (R == G == B) and registers with the render.
+        assert_eq!((masked.width, masked.height), (white.width, white.height));
+        for px in masked.rgba.chunks_exact(4) {
+            assert!(px[0] == px[1] && px[1] == px[2]);
+        }
+    }
+
+    #[test]
+    fn downsampled_previews_skip_sharpening_like_lightroom() {
+        // radius 1.0 at downsample 4 → sigma 0.25 < MIN_SHARPEN_SIGMA: the
+        // pass is skipped, so the render must be byte-identical to amount 0
+        // (Lightroom likewise only shows sharpening near 1:1).
+        let raw = step_raw();
+        let p = RenderParams { downsample: 4 };
+        let on = render(
+            &raw,
+            &sharpen_settings(Sharpen {
+                amount: 150.0,
+                ..Default::default()
+            }),
+            &p,
+        );
+        let off = render(
+            &raw,
+            &sharpen_settings(Sharpen {
+                amount: 0.0,
+                ..Default::default()
+            }),
+            &p,
+        );
+        assert_eq!(on.image, off.image);
+    }
+
+    #[test]
+    fn sharpen_cancel_bails_between_passes() {
+        let raw = step_raw();
+        let r = CpuRenderer::default();
+        let head = r.working_image(&raw, &RenderParams::full(), None).unwrap();
+        let tripped = AtomicBool::new(true);
+        assert!(r
+            .render_sharpen_mask(&head, &raw, &DevelopSettings::default(), Some(&tripped))
+            .is_none());
+    }
+
+    #[test]
+    fn gaussian_blur_preserves_a_flat_plane() {
+        let flat = vec![0.4f32; 8 * 6];
+        let out = gaussian_blur(&flat, 8, 6, 1.0, None).unwrap();
+        for v in out {
+            assert!((v - 0.4).abs() < 1e-5);
+        }
     }
 
     #[test]
