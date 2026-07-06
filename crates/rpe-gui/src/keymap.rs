@@ -52,6 +52,8 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ToggleZoom,
+    ToggleBeforeAfter,
+    HoldBefore,
     Rate(u8),
     Flag(Flag),
 }
@@ -70,6 +72,8 @@ impl Action {
             Action::ZoomIn => "Zoom in".into(),
             Action::ZoomOut => "Zoom out".into(),
             Action::ToggleZoom => "Toggle zoom".into(),
+            Action::ToggleBeforeAfter => "Toggle before/after".into(),
+            Action::HoldBefore => "Hold before".into(),
             Action::Rate(stars) => format!("Rate {stars}"),
             Action::Flag(Flag::Pick) => "Flag pick".into(),
             Action::Flag(Flag::Reject) => "Flag reject".into(),
@@ -87,6 +91,8 @@ impl Action {
             | Action::ZoomIn
             | Action::ZoomOut
             | Action::ToggleZoom
+            | Action::ToggleBeforeAfter
+            | Action::HoldBefore
             | Action::Rate(_)
             | Action::Flag(_) => InputContext::Develop,
         }
@@ -107,6 +113,8 @@ impl fmt::Display for Action {
             Action::ZoomIn => f.write_str("zoom-in"),
             Action::ZoomOut => f.write_str("zoom-out"),
             Action::ToggleZoom => f.write_str("toggle-zoom"),
+            Action::ToggleBeforeAfter => f.write_str("toggle-before-after"),
+            Action::HoldBefore => f.write_str("hold-before"),
             Action::Rate(stars) => write!(f, "rate-{stars}"),
             Action::Flag(Flag::Pick) => f.write_str("flag-pick"),
             Action::Flag(Flag::Reject) => f.write_str("flag-reject"),
@@ -131,6 +139,8 @@ impl FromStr for Action {
             "zoom-in" => return Ok(Action::ZoomIn),
             "zoom-out" => return Ok(Action::ZoomOut),
             "toggle-zoom" => return Ok(Action::ToggleZoom),
+            "toggle-before-after" => return Ok(Action::ToggleBeforeAfter),
+            "hold-before" => return Ok(Action::HoldBefore),
             "flag-pick" => return Ok(Action::Flag(Flag::Pick)),
             "flag-reject" => return Ok(Action::Flag(Flag::Reject)),
             "flag-unflag" => return Ok(Action::Flag(Flag::Unflagged)),
@@ -203,7 +213,12 @@ impl fmt::Display for Chord {
         if has_any_modifier(self.modifiers) {
             f.write_str("+")?;
         }
-        f.write_str(self.key.name())
+        let key = if self.key == Key::Backslash {
+            "\\"
+        } else {
+            self.key.name()
+        };
+        f.write_str(key)
     }
 }
 
@@ -220,7 +235,11 @@ impl FromStr for Chord {
             if key.is_some() {
                 return Err(format!("more than one key in chord: {s:?}"));
             }
-            key = Some(Key::from_name(token).ok_or_else(|| format!("unknown key: {token:?}"))?);
+            key = Some(if token == "\\" {
+                Key::Backslash
+            } else {
+                Key::from_name(token).ok_or_else(|| format!("unknown key: {token:?}"))?
+            });
         }
         let key = key.ok_or_else(|| format!("no key in chord: {s:?}"))?;
         Ok(Chord { modifiers, key })
@@ -331,7 +350,7 @@ pub struct KeyBindingDef {
     pub id: &'static str,
     pub context: InputContext,
     pub action: Action,
-    default: Chord,
+    default: Option<Chord>,
 }
 
 #[derive(Clone, Copy)]
@@ -347,139 +366,151 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         id: "app.undo",
         context: InputContext::App,
         action: Action::Undo,
-        default: Chord::command(Key::Z),
+        default: Some(Chord::command(Key::Z)),
     },
     KeyBindingDef {
         id: "app.redo",
         context: InputContext::App,
         action: Action::Redo,
-        default: Chord::command_shift(Key::Z),
+        default: Some(Chord::command_shift(Key::Z)),
     },
     KeyBindingDef {
         id: "app.redo-alt",
         context: InputContext::App,
         action: Action::Redo,
-        default: Chord::command(Key::Y),
+        default: Some(Chord::command(Key::Y)),
     },
     KeyBindingDef {
         id: "develop.rate-0",
         context: InputContext::Develop,
         action: Action::Rate(0),
-        default: Chord::key(Key::Num0),
+        default: Some(Chord::key(Key::Num0)),
     },
     KeyBindingDef {
         id: "develop.rate-1",
         context: InputContext::Develop,
         action: Action::Rate(1),
-        default: Chord::key(Key::Num1),
+        default: Some(Chord::key(Key::Num1)),
     },
     KeyBindingDef {
         id: "develop.rate-2",
         context: InputContext::Develop,
         action: Action::Rate(2),
-        default: Chord::key(Key::Num2),
+        default: Some(Chord::key(Key::Num2)),
     },
     KeyBindingDef {
         id: "develop.rate-3",
         context: InputContext::Develop,
         action: Action::Rate(3),
-        default: Chord::key(Key::Num3),
+        default: Some(Chord::key(Key::Num3)),
     },
     KeyBindingDef {
         id: "develop.rate-4",
         context: InputContext::Develop,
         action: Action::Rate(4),
-        default: Chord::key(Key::Num4),
+        default: Some(Chord::key(Key::Num4)),
     },
     KeyBindingDef {
         id: "develop.rate-5",
         context: InputContext::Develop,
         action: Action::Rate(5),
-        default: Chord::key(Key::Num5),
+        default: Some(Chord::key(Key::Num5)),
     },
     KeyBindingDef {
         id: "develop.flag-pick",
         context: InputContext::Develop,
         action: Action::Flag(Flag::Pick),
-        default: Chord::key(Key::P),
+        default: Some(Chord::key(Key::P)),
     },
     KeyBindingDef {
         id: "develop.flag-reject",
         context: InputContext::Develop,
         action: Action::Flag(Flag::Reject),
-        default: Chord::key(Key::X),
+        default: Some(Chord::key(Key::X)),
     },
     KeyBindingDef {
         id: "develop.flag-unflag",
         context: InputContext::Develop,
         action: Action::Flag(Flag::Unflagged),
-        default: Chord::key(Key::U),
+        default: Some(Chord::key(Key::U)),
     },
     KeyBindingDef {
         id: "develop.enter-crop",
         context: InputContext::Develop,
         action: Action::EnterCropMode,
-        default: Chord::key(Key::R),
+        default: Some(Chord::key(Key::R)),
     },
     KeyBindingDef {
         id: "develop.previous-photo",
         context: InputContext::Develop,
         action: Action::NavigatePrevious,
-        default: Chord::key(Key::ArrowLeft),
+        default: Some(Chord::key(Key::ArrowLeft)),
     },
     KeyBindingDef {
         id: "develop.next-photo",
         context: InputContext::Develop,
         action: Action::NavigateNext,
-        default: Chord::key(Key::ArrowRight),
+        default: Some(Chord::key(Key::ArrowRight)),
     },
     KeyBindingDef {
         id: "develop.zoom-in",
         context: InputContext::Develop,
         action: Action::ZoomIn,
-        default: Chord::command(Key::Equals),
+        default: Some(Chord::command(Key::Equals)),
     },
     KeyBindingDef {
         id: "develop.zoom-in-alt",
         context: InputContext::Develop,
         action: Action::ZoomIn,
-        default: Chord::command_shift(Key::Plus),
+        default: Some(Chord::command_shift(Key::Plus)),
     },
     KeyBindingDef {
         id: "develop.zoom-out",
         context: InputContext::Develop,
         action: Action::ZoomOut,
-        default: Chord::command(Key::Minus),
+        default: Some(Chord::command(Key::Minus)),
     },
     KeyBindingDef {
         id: "develop.toggle-zoom",
         context: InputContext::Develop,
         action: Action::ToggleZoom,
-        default: Chord::key(Key::Space),
+        default: Some(Chord::key(Key::Space)),
+    },
+    KeyBindingDef {
+        id: "develop.toggle-before-after",
+        context: InputContext::Develop,
+        action: Action::ToggleBeforeAfter,
+        default: None,
+    },
+    KeyBindingDef {
+        id: "develop.hold-before",
+        context: InputContext::Develop,
+        action: Action::HoldBefore,
+        default: Some(Chord::key(Key::Backslash)),
     },
     KeyBindingDef {
         id: "crop.commit",
         context: InputContext::Crop,
         action: Action::CropCommit,
-        default: Chord::key(Key::Enter),
+        default: Some(Chord::key(Key::Enter)),
     },
     KeyBindingDef {
         id: "crop.commit-alt",
         context: InputContext::Crop,
         action: Action::CropCommit,
-        default: Chord::key(Key::R),
+        default: Some(Chord::key(Key::R)),
     },
     KeyBindingDef {
         id: "crop.cancel",
         context: InputContext::Crop,
         action: Action::CropCancel,
-        default: Chord::key(Key::Escape),
+        default: Some(Chord::key(Key::Escape)),
     },
     KeyBindingDef {
         id: "crop.flip-ratio",
         context: InputContext::Crop,
         action: Action::CropFlipRatio,
-        default: Chord::key(Key::X),
+        default: Some(Chord::key(Key::X)),
     },
 ];
 
@@ -522,10 +553,7 @@ pub struct LoadReport {
 impl Default for Keymap {
     fn default() -> Self {
         Keymap {
-            chords: DEFAULT_KEY_BINDINGS
-                .iter()
-                .map(|d| Some(d.default))
-                .collect(),
+            chords: DEFAULT_KEY_BINDINGS.iter().map(|d| d.default).collect(),
             gesture_modifiers: DEFAULT_GESTURE_BINDINGS
                 .iter()
                 .map(|d| Some(d.default))
@@ -637,7 +665,10 @@ impl Keymap {
                 context: def.context,
                 label: def.action.label(),
                 binding: chord.map(|chord| chord.to_string()),
-                default_binding: def.default.to_string(),
+                default_binding: def
+                    .default
+                    .map(|chord| chord.to_string())
+                    .unwrap_or_else(|| "None".into()),
                 is_alternate: def.id.ends_with("-alt"),
             })
             .collect();
@@ -669,6 +700,19 @@ impl Keymap {
 
     pub fn actions(&self, context: InputContext, input: &InputState) -> Vec<Action> {
         self.actions_for(context, input.modifiers, |k| input.key_pressed(k))
+    }
+
+    pub fn action_active(&self, context: InputContext, input: &InputState, action: Action) -> bool {
+        DEFAULT_KEY_BINDINGS
+            .iter()
+            .zip(&self.chords)
+            .filter(|(def, _)| def.action == action)
+            .any(|(def, chord)| {
+                (def.context == InputContext::App || def.context == context)
+                    && chord.is_some_and(|chord| {
+                        input.modifiers.matches_exact(chord.modifiers) && input.key_down(chord.key)
+                    })
+            })
     }
 
     pub fn gesture_active(&self, gesture: MouseGesture, modifiers: Modifiers) -> bool {
@@ -866,6 +910,8 @@ mod tests {
             Action::ZoomIn,
             Action::ZoomOut,
             Action::ToggleZoom,
+            Action::ToggleBeforeAfter,
+            Action::HoldBefore,
             Action::Rate(0),
             Action::Rate(5),
             Action::Flag(Flag::Pick),
@@ -904,6 +950,27 @@ mod tests {
             assert_eq!(binding.to_string(), s, "round-trip {s:?}");
         }
         assert!("Q".parse::<ModifierBinding>().is_err());
+    }
+
+    #[test]
+    fn default_before_after_bindings_match_issue_contract() {
+        let km = Keymap::default();
+        assert!(km
+            .entries()
+            .into_iter()
+            .find(|entry| entry.id == "develop.toggle-before-after")
+            .unwrap()
+            .binding
+            .is_none());
+        assert_eq!(
+            km.entries()
+                .into_iter()
+                .find(|entry| entry.id == "develop.hold-before")
+                .unwrap()
+                .binding
+                .as_deref(),
+            Some("\\")
+        );
     }
 
     #[test]

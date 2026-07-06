@@ -88,6 +88,10 @@ struct RpeApp {
     images: ImageStore,
     /// Live-rendered develop preview (renders on a background thread).
     preview: LivePreview,
+    /// Separate render lane for comparison views that need the unedited source.
+    before_preview: LivePreview,
+    /// View-only before/after comparison shell state.
+    before_after: BeforeAfter,
     /// Full-resolution export of the active image (encodes on a background thread).
     exporter: Exporter,
     /// Open export-configuration overlay (File → Export), if any.
@@ -282,6 +286,70 @@ enum HistogramView {
     Rgb,
 }
 
+/// Which comparison shell is active. The shell is intentionally separate from
+/// the image roles, so later culling views can reuse wipe/split with A/B assets.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum ComparisonShell {
+    #[default]
+    Single,
+    Wipe,
+    Split,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DisplayImage {
+    After,
+    Before,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct BeforeAfter {
+    shell: ComparisonShell,
+    toggled_before: bool,
+    holding_before: bool,
+    wipe: f32,
+}
+
+impl Default for BeforeAfter {
+    fn default() -> Self {
+        Self {
+            shell: ComparisonShell::Single,
+            toggled_before: false,
+            holding_before: false,
+            wipe: 0.5,
+        }
+    }
+}
+
+struct PreviewFrame<'a> {
+    id: AssetId,
+    path: &'a std::path::Path,
+    after_tex: &'a egui::TextureHandle,
+    before_tex: Option<egui::TextureHandle>,
+    compare: BeforeAfter,
+}
+
+impl BeforeAfter {
+    fn display(self) -> DisplayImage {
+        if self.holding_before || self.toggled_before {
+            DisplayImage::Before
+        } else {
+            DisplayImage::After
+        }
+    }
+
+    fn needs_before(self) -> bool {
+        self.display() == DisplayImage::Before || self.shell != ComparisonShell::Single
+    }
+
+    fn set_shell(&mut self, shell: ComparisonShell) {
+        self.shell = shell;
+        if shell != ComparisonShell::Single {
+            self.toggled_before = false;
+        }
+    }
+}
+
 /// In-progress crop-mode state. Holds the rectangle and straighten angle
 /// being edited (a full [`Crop`]) and what gesture the current pointer drag
 /// is performing. Edits write through to `working.crop` as they settle (see
@@ -379,6 +447,8 @@ impl RpeApp {
             session: Session::new(catalog),
             images: ImageStore::default(),
             preview: LivePreview::default(),
+            before_preview: LivePreview::default(),
+            before_after: BeforeAfter::default(),
             exporter: Exporter::default(),
             export_dialog: None,
             assets: Vec::new(),
@@ -1079,23 +1149,62 @@ impl RpeApp {
             };
             self.preview
                 .update(ctx, active_id, &path, settings, downsample);
-            let rendering = self.preview.is_rendering();
-            let err = self.preview.error().map(str::to_string);
+
+            let compare = if cropping {
+                BeforeAfter::default()
+            } else {
+                self.before_after
+            };
+            let before_settings = DevelopSettings::default();
+            if compare.needs_before() {
+                self.before_preview
+                    .update(ctx, active_id, &path, &before_settings, downsample);
+            }
+
+            let rendering = self.preview.is_rendering()
+                || (compare.needs_before() && self.before_preview.is_rendering());
+            let err = self
+                .preview
+                .error()
+                .or_else(|| {
+                    compare
+                        .needs_before()
+                        .then(|| self.before_preview.error())
+                        .flatten()
+                })
+                .map(str::to_string);
             // Show the live render; until it lands, fall back to the embedded JPEG.
-            let tex = self
+            let fallback = self.images.preview(ctx, active_id, &path);
+            let after_tex = self
                 .preview
                 .texture_for(active_id, &path)
                 .cloned()
-                .or_else(|| self.images.preview(ctx, active_id, &path));
+                .or_else(|| fallback.clone());
+            let before_tex = compare.needs_before().then(|| {
+                self.before_preview
+                    .texture_for(active_id, &path)
+                    .cloned()
+                    .or_else(|| fallback.clone())
+            });
 
-            if let Some(tex) = tex {
-                self.preview_image(ui, ctx, active_id, &path, &tex);
+            if let Some(after_tex) = after_tex {
+                self.preview_image(
+                    ui,
+                    ctx,
+                    PreviewFrame {
+                        id: active_id,
+                        path: &path,
+                        after_tex: &after_tex,
+                        before_tex: before_tex.flatten(),
+                        compare,
+                    },
+                );
             } else if let Some(e) = &err {
                 ui.centered_and_justified(|ui| {
                     ui.colored_label(egui::Color32::LIGHT_RED, format!("render failed: {e}"))
                 });
             } else {
-                ui.centered_and_justified(|ui| ui.label("(rendering…)"));
+                ui.centered_and_justified(|ui| ui.label("(rendering...)"));
             }
 
             if rendering {
@@ -1126,14 +1235,14 @@ impl RpeApp {
     /// pinch) zooms about the pointer. Crop mode instead pins the view to fit
     /// — its overlay maps the crop rect and handles onto the fitted rect —
     /// and owns the pointer.
-    fn preview_image(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &egui::Context,
-        id: AssetId,
-        path: &std::path::Path,
-        tex: &egui::TextureHandle,
-    ) {
+    fn preview_image(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, frame: PreviewFrame<'_>) {
+        let PreviewFrame {
+            id,
+            path,
+            after_tex,
+            before_tex,
+            compare,
+        } = frame;
         let cropping = self.crop_edit.is_some();
         let mut avail = ui.available_size();
         avail.y = (avail.y - ZOOM_BAR_HEIGHT).max(0.0);
@@ -1149,33 +1258,42 @@ impl RpeApp {
         let full = self
             .preview
             .full_size_for(id, path)
-            .unwrap_or_else(|| tex.size_vec2());
+            .unwrap_or_else(|| after_tex.size_vec2());
         let ppp = ctx.pixels_per_point();
 
         // Gestures first, against the geometry cached at the last paint, so
         // this frame's rect already reflects this frame's pan/zoom.
         if !cropping {
             let dragging = resp.dragged_by(egui::PointerButton::Primary);
-            if dragging {
-                self.zoom.pan(resp.drag_delta());
-            }
-            if resp.clicked() {
-                self.zoom.toggle(resp.interact_pointer_pos());
-            }
-            if resp.hovered() {
-                let factor = ui.input(|i| i.zoom_delta());
-                if factor != 1.0 {
-                    self.zoom.zoom_by(factor, resp.hover_pos());
+            match compare.shell {
+                ComparisonShell::Single => {
+                    if dragging {
+                        self.zoom.pan(resp.drag_delta());
+                    }
+                    if resp.clicked() {
+                        self.zoom.toggle(resp.interact_pointer_pos());
+                    }
+                    if resp.hovered() {
+                        let factor = ui.input(|i| i.zoom_delta());
+                        if factor != 1.0 {
+                            self.zoom.zoom_by(factor, resp.hover_pos());
+                        }
+                    }
+                    let cursor = if self.zoom.is_fit() {
+                        egui::CursorIcon::ZoomIn
+                    } else if dragging {
+                        egui::CursorIcon::Grabbing
+                    } else {
+                        egui::CursorIcon::Grab
+                    };
+                    resp.clone().on_hover_cursor(cursor);
                 }
+                ComparisonShell::Wipe => {
+                    resp.clone()
+                        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+                }
+                ComparisonShell::Split => {}
             }
-            let cursor = if self.zoom.is_fit() {
-                egui::CursorIcon::ZoomIn
-            } else if dragging {
-                egui::CursorIcon::Grabbing
-            } else {
-                egui::CursorIcon::Grab
-            };
-            resp.on_hover_cursor(cursor);
         }
 
         let (img_rect, percent, fitted) = if cropping {
@@ -1190,7 +1308,7 @@ impl RpeApp {
             )
         };
 
-        let mut image = egui::Image::new(SizedTexture::new(tex.id(), img_rect.size()));
+        let mut image = egui::Image::new(SizedTexture::new(after_tex.id(), img_rect.size()));
         // A straighten angle previews live: the full-frame image is drawn
         // rotated on screen about the crop center — the same pivot and
         // clockwise-positive convention as the engine — so the axis-aligned
@@ -1207,8 +1325,74 @@ impl RpeApp {
         // paint over the readout strip or neighboring panels.
         ui.scope(|ui| {
             ui.set_clip_rect(area.intersect(ui.clip_rect()));
-            image.paint_at(ui, img_rect);
+            match (compare.shell, before_tex.as_ref()) {
+                (_, None) => {
+                    image.paint_at(ui, img_rect);
+                }
+                (ComparisonShell::Single, _) if compare.display() == DisplayImage::After => {
+                    image.paint_at(ui, img_rect);
+                }
+                (ComparisonShell::Single, Some(before)) => {
+                    egui::Image::new(SizedTexture::new(before.id(), img_rect.size()))
+                        .paint_at(ui, img_rect);
+                    comparison_badge(ui, img_rect.left_top(), "Before");
+                }
+                (ComparisonShell::Wipe, Some(before)) => {
+                    image.paint_at(ui, img_rect);
+                    let split_x = img_rect.left() + img_rect.width() * compare.wipe;
+                    let before_clip = egui::Rect::from_min_max(
+                        img_rect.min,
+                        egui::pos2(split_x, img_rect.bottom()),
+                    );
+                    ui.scope(|ui| {
+                        ui.set_clip_rect(before_clip.intersect(area).intersect(ui.clip_rect()));
+                        egui::Image::new(SizedTexture::new(before.id(), img_rect.size()))
+                            .paint_at(ui, img_rect);
+                    });
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(split_x, img_rect.top()),
+                            egui::pos2(split_x, img_rect.bottom()),
+                        ],
+                        egui::Stroke::new(2.0, egui::Color32::WHITE),
+                    );
+                    let handle = egui::pos2(split_x, img_rect.center().y);
+                    ui.painter()
+                        .circle_filled(handle, 8.0, egui::Color32::from_black_alpha(170));
+                    ui.painter().circle_stroke(
+                        handle,
+                        8.0,
+                        egui::Stroke::new(2.0, egui::Color32::WHITE),
+                    );
+                    comparison_badge(ui, img_rect.left_top(), "Before");
+                    comparison_badge(ui, egui::pos2(split_x + 8.0, img_rect.top()), "After");
+                }
+                (ComparisonShell::Split, Some(before)) => {
+                    let gap = 12.0;
+                    let half = (area.width() - gap).max(0.0) / 2.0;
+                    let left_area =
+                        egui::Rect::from_min_size(area.min, egui::vec2(half, area.height()));
+                    let right_area = egui::Rect::from_min_size(
+                        egui::pos2(left_area.right() + gap, area.top()),
+                        egui::vec2(half, area.height()),
+                    );
+                    let left_rect = zoom::fit_rect(left_area, full);
+                    let right_rect = zoom::fit_rect(right_area, full);
+                    egui::Image::new(SizedTexture::new(before.id(), left_rect.size()))
+                        .paint_at(ui, left_rect);
+                    egui::Image::new(SizedTexture::new(after_tex.id(), right_rect.size()))
+                        .paint_at(ui, right_rect);
+                    comparison_badge(ui, left_rect.left_top(), "Before");
+                    comparison_badge(ui, right_rect.left_top(), "After");
+                }
+            }
         });
+        if !cropping && compare.shell == ComparisonShell::Wipe && resp.dragged() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                self.before_after.wipe =
+                    ((pos.x - img_rect.left()) / img_rect.width()).clamp(0.0, 1.0);
+            }
+        }
         if cropping {
             self.crop_interact_and_paint(ui, ctx, img_rect, area);
         }
@@ -2184,6 +2368,48 @@ impl RpeApp {
         ui.label(egui::RichText::new("Develop").strong());
         ui.small("Edits live-render the preview and persist to the catalog.");
 
+        ui.separator();
+        ui.label(egui::RichText::new("Compare").strong());
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(self.before_after.shell == ComparisonShell::Single, "Single")
+                .clicked()
+            {
+                self.before_after.set_shell(ComparisonShell::Single);
+            }
+            if ui
+                .selectable_label(self.before_after.shell == ComparisonShell::Wipe, "Wipe")
+                .clicked()
+            {
+                self.before_after.set_shell(ComparisonShell::Wipe);
+            }
+            if ui
+                .selectable_label(self.before_after.shell == ComparisonShell::Split, "Split")
+                .clicked()
+            {
+                self.before_after.set_shell(ComparisonShell::Split);
+            }
+        });
+        if self.before_after.shell == ComparisonShell::Single {
+            let label = if self.before_after.toggled_before {
+                "Show after"
+            } else {
+                "Show before"
+            };
+            if ui
+                .button(label)
+                .on_hover_text("Toggle the develop preview between edited and unedited")
+                .clicked()
+            {
+                self.before_after.toggled_before = !self.before_after.toggled_before;
+            }
+        } else if self.before_after.toggled_before {
+            self.before_after.toggled_before = false;
+        }
+        if self.before_after.shell == ComparisonShell::Wipe {
+            ui.add(egui::Slider::new(&mut self.before_after.wipe, 0.0..=1.0).show_value(false));
+        }
+
         // --- Geometry ---
         ui.horizontal(|ui| {
             ui.label("Crop");
@@ -2439,6 +2665,7 @@ impl RpeApp {
         // A focused text box owns the keyboard: shortcuts must not fire while
         // the user is typing.
         if ctx.text_edit_focused() {
+            self.before_after.holding_before = false;
             return;
         }
 
@@ -2447,6 +2674,8 @@ impl RpeApp {
         } else {
             InputContext::Develop
         };
+        self.before_after.holding_before =
+            ctx.input(|i| self.keymap.action_active(context, i, Action::HoldBefore));
         let actions = ctx.input(|i| self.keymap.actions(context, i));
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         for action in actions {
@@ -2462,11 +2691,30 @@ impl RpeApp {
                 Action::ZoomIn => self.zoom.zoom_by(zoom::KEY_STEP, None),
                 Action::ZoomOut => self.zoom.zoom_by(1.0 / zoom::KEY_STEP, None),
                 Action::ToggleZoom => self.zoom.toggle(pointer),
+                Action::ToggleBeforeAfter => {
+                    if self.before_after.shell == ComparisonShell::Single {
+                        self.before_after.toggled_before = !self.before_after.toggled_before;
+                    }
+                }
+                Action::HoldBefore => {}
                 Action::Rate(stars) => self.set_rating(id, stars),
                 Action::Flag(flag) => self.set_flag(id, flag),
             }
         }
     }
+}
+
+fn comparison_badge(ui: &egui::Ui, pos: egui::Pos2, label: &str) {
+    let rect = egui::Rect::from_min_size(pos + egui::vec2(8.0, 8.0), egui::vec2(58.0, 22.0));
+    ui.painter()
+        .rect_filled(rect, 4.0, egui::Color32::from_black_alpha(170));
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(12.0),
+        egui::Color32::WHITE,
+    );
 }
 
 fn settings_binding_cell(ui: &mut egui::Ui, row: &mut KeybindingEdit, binding_width: f32) {
@@ -3135,6 +3383,28 @@ mod smoke {
         // Esc reverts to the crop from entry (none), as a real edit.
         app.cancel_crop();
         assert_eq!(app.working.crop, None);
+    }
+
+    #[test]
+    fn before_after_state_models_hold_toggle_and_shells_separately() {
+        let mut state = BeforeAfter::default();
+        assert_eq!(state.display(), DisplayImage::After);
+        assert!(!state.needs_before());
+
+        state.holding_before = true;
+        assert_eq!(state.display(), DisplayImage::Before);
+        assert!(state.needs_before());
+
+        state.holding_before = false;
+        state.toggled_before = true;
+        assert_eq!(state.display(), DisplayImage::Before);
+
+        state.set_shell(ComparisonShell::Wipe);
+        assert_eq!(state.display(), DisplayImage::After);
+        assert!(state.needs_before());
+
+        state.set_shell(ComparisonShell::Split);
+        assert!(state.needs_before());
     }
 
     #[test]
