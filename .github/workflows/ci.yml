@@ -57,8 +57,9 @@ jobs:
       - name: Test + collect coverage
         # Coverage gate scopes to the engine crates (rpe-core, rpe-catalog) where
         # logic lives. The binary/UI crates (rpe-cli, rpe-gui) are verified by E2E
-        # tests, the headless GUI smoke test, egui_kittest (planned), and the
-        # enforced manual repro — line coverage there is low-signal.
+        # tests, the headless GUI smoke test, the egui_kittest interaction tests
+        # (which run as part of this workspace test run), and the enforced manual
+        # repro — line coverage there is low-signal.
         # RPE_REQUIRE_SAMPLES: fixtures were just fetched, so fixture-gated
         # tests must run — a broken fetch fails here instead of silently
         # skipping those tests.
@@ -121,6 +122,16 @@ jobs:
         env:
           RPE_REQUIRE_SAMPLES: 1
         run: cargo test -p rpe-core --release --test parity_samples -- --ignored --nocapture
+      - name: Micro-detail non-regression vs committed baseline
+        # Full-res 512px crops (RenderParams::region makes them cheap) scored
+        # for 1:1 ΔE vs the Lightroom export plus no-reference chroma-noise /
+        # false-color / acutance, ratcheted against
+        # crates/rpe-core/tests/micro_baseline.json (same regeneration policy
+        # as the parity baseline). The pr-gate check enforces that ignored
+        # suites like this one stay wired into a workflow.
+        env:
+          RPE_REQUIRE_SAMPLES: 1
+        run: cargo test -p rpe-core --release --test micro_samples -- --ignored --nocapture
 
   bench:
     # Records decode/render timings each run (issue #19). Intentionally

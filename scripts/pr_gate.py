@@ -1,18 +1,32 @@
 #!/usr/bin/env python3
 """PR quality gate (runs in CI on pull_request).
 
-Enforces two things we agreed must hold for every PR:
+Enforces what we agreed must hold for every PR:
 
 1. The PR body contains a non-empty "How to verify / reproduce" section, so a
    reviewer (or the owner) can exercise the feature without reading the code.
-2. If engine/source code changed, the PR must either change tests too OR carry
-   an explicit justification line `no-e2e: <reason>`. This makes skipping tests
-   a logged, deliberate choice rather than a silent omission.
+2. If a crate's source changed, the PR must change tests *in that same crate*
+   OR carry an explicit justification line `no-e2e: <reason>`. Per-crate
+   matching stops a GUI PR from satisfying the rule with an engine test (or
+   vice versa); the justification keeps skipping tests a logged, deliberate
+   choice rather than a silent omission.
+3. Every `#[ignore]`-gated integration suite under `crates/*/tests/` must be
+   invoked by name somewhere in `.github/workflows/*.yml`. Ignored suites only
+   run when a workflow asks for them explicitly — a harness merged without CI
+   wiring is a gate that never gates (this happened: `micro_samples` shipped
+   documented-as-enforced but was never wired in).
+4. User-facing PRs (title `feat|fix|perf`) that touch crate code must update
+   `CHANGELOG.md` OR carry `no-changelog: <reason>` — release notes are
+   curated per-PR, not reconstructed at release time.
 
 Inputs come from the environment (set by the workflow):
+  PR_TITLE       - the pull request title
   PR_BODY        - the pull request description
   CHANGED_FILES  - newline-separated list of changed file paths
-  TEST_DIFF_HITS - count of added lines that look like test markers (#[test] etc.)
+  TEST_DIFF_HITS - per-crate counts of added test-marker lines, one
+                   `crates/<name>=<count>` per line
+
+Rule 3 additionally reads the checked-out tree (workflows + test files).
 
 Exit code is non-zero (failing the check) if any rule is violated.
 """
@@ -21,13 +35,16 @@ from __future__ import annotations
 import os
 import re
 import sys
+from pathlib import Path
 
-SRC_RE = re.compile(r"^crates/[^/]+/src/.+\.rs$")
+SRC_RE = re.compile(r"^(crates/[^/]+)/src/.+\.rs$")
 TESTFILE_RE = re.compile(r"(^|/)(tests?/|.+_test\.rs$|.+\.trycmd$)")
 VERIFY_HEADER_RE = re.compile(
     r"^#{1,6}\s*how to (verify|reproduce).*$", re.IGNORECASE | re.MULTILINE
 )
 JUSTIFY_RE = re.compile(r"^\s*no-e2e:\s*\S+", re.IGNORECASE | re.MULTILINE)
+NO_CHANGELOG_RE = re.compile(r"^\s*no-changelog:\s*\S+", re.IGNORECASE | re.MULTILINE)
+USER_FACING_TITLE_RE = re.compile(r"^(feat|fix|perf)\b")
 
 
 def section_body(body: str, header_match: re.Match) -> str:
@@ -38,10 +55,45 @@ def section_body(body: str, header_match: re.Match) -> str:
     return body[start:end].strip()
 
 
+def parse_test_hits(raw: str) -> dict[str, int]:
+    """`crates/<name>=<count>` lines → {crate: count}. Tolerates junk lines."""
+    hits: dict[str, int] = {}
+    for line in raw.splitlines():
+        crate, sep, count = line.strip().partition("=")
+        if sep and count.isdigit():
+            hits[crate] = int(count)
+    return hits
+
+
+def crates_missing_tests(changed: list[str], test_hits: dict[str, int]) -> list[str]:
+    """Crates with src changes but no test changes in the same crate."""
+    src_crates = {m.group(1) for f in changed if (m := SRC_RE.match(f))}
+    return sorted(
+        crate
+        for crate in src_crates
+        if not any(f.startswith(crate + "/") and TESTFILE_RE.search(f) for f in changed)
+        and test_hits.get(crate, 0) == 0
+    )
+
+
+def unwired_ignored_suites(root: Path) -> list[str]:
+    """`#[ignore]` suites under crates/*/tests/ not named by any workflow."""
+    workflows = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((root / ".github" / "workflows").glob("*.yml"))
+    )
+    return [
+        t.as_posix()
+        for t in sorted(root.glob("crates/*/tests/*.rs"))
+        if "#[ignore" in t.read_text(encoding="utf-8") and t.stem not in workflows
+    ]
+
+
 def main() -> int:
+    title = os.environ.get("PR_TITLE", "") or ""
     body = os.environ.get("PR_BODY", "") or ""
     changed = [f.strip() for f in os.environ.get("CHANGED_FILES", "").splitlines() if f.strip()]
-    test_diff_hits = int(os.environ.get("TEST_DIFF_HITS", "0") or "0")
+    test_hits = parse_test_hits(os.environ.get("TEST_DIFF_HITS", ""))
 
     failures: list[str] = []
 
@@ -54,15 +106,38 @@ def main() -> int:
     elif not section_body(body, m):
         failures.append("The 'How to verify / reproduce' section is empty — add concrete steps/commands.")
 
-    # Rule 2: source changed => tests changed OR explicit justification.
-    src_changed = [f for f in changed if SRC_RE.match(f)]
-    tests_changed = any(TESTFILE_RE.search(f) for f in changed) or test_diff_hits > 0
-    justified = bool(JUSTIFY_RE.search(body))
-    if src_changed and not tests_changed and not justified:
+    # Rule 2: per-crate — source changed => tests changed in the same crate,
+    # OR explicit justification.
+    missing = crates_missing_tests(changed, test_hits)
+    if missing and not JUSTIFY_RE.search(body):
         failures.append(
-            "Source changed under crates/*/src but no tests were added/changed.\n"
-            "    Add unit/E2E tests, or justify with a line in the PR body:\n"
+            f"Source changed in {', '.join(missing)} but no tests changed in the same crate(s).\n"
+            "    Add unit/E2E tests where the change lives, or justify with a line in the PR body:\n"
             "      no-e2e: <reason, e.g. 'pure refactor, covered by existing X'>"
+        )
+
+    # Rule 3: every #[ignore] integration suite must be wired into a workflow.
+    unwired = unwired_ignored_suites(Path.cwd())
+    if unwired:
+        failures.append(
+            "Ignored integration suite(s) not invoked by any .github/workflows/*.yml:\n"
+            + "".join(f"      {t}\n" for t in unwired)
+            + "    Ignored tests only run when a workflow names them (cargo test --test <name> -- --ignored).\n"
+            "    Wire the suite into CI in this same PR — a gate CI never runs protects nothing."
+        )
+
+    # Rule 4: user-facing PRs touching crate code must update the changelog,
+    # OR say why not.
+    needs_changelog = (
+        USER_FACING_TITLE_RE.match(title.strip())
+        and any(f.startswith("crates/") for f in changed)
+        and "CHANGELOG.md" not in changed
+    )
+    if needs_changelog and not NO_CHANGELOG_RE.search(body):
+        failures.append(
+            "User-facing PR (feat/fix/perf) with no CHANGELOG.md entry.\n"
+            "    Add a succinct bullet under 'Unreleased', or justify with a line in the PR body:\n"
+            "      no-changelog: <reason, e.g. 'not user-observable; internal plumbing'>"
         )
 
     if failures:

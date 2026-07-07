@@ -39,3 +39,4 @@ Cargo.lock.bak
 
 # Claude Code session-local settings
 .claude/settings.local.json
+__pycache__/

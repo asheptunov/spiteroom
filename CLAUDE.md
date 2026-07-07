@@ -11,12 +11,19 @@ The gate script (`scripts/pr_gate.py`) rejects the PR unless:
 1. **`## How to verify`** (or `## How to reproduce`) section exists and is
    non-empty — put concrete CLI commands or GUI click-through steps here,
    not vague prose.
-2. **Tests or justification** — if any `crates/*/src/*.rs` file changed, the PR
-   must *either* add/modify test files (or add `#[test]` lines in the diff)
-   *or* include a justification line anywhere in the body:
+2. **Tests or justification, per crate** — for each crate with changed
+   `crates/<name>/src/*.rs` files, the PR must *either* add/modify tests in
+   that same crate (test files, or added `#[test]` lines in its diff) *or*
+   include a justification line anywhere in the body:
    ```
    no-e2e: <reason, e.g. 'pure refactor, covered by existing smoke tests'>
    ```
+3. **Ignored suites stay wired** — every `#[ignore]`-gated suite under
+   `crates/*/tests/` must be invoked by name in some `.github/workflows/*.yml`.
+   A new harness lands with its CI wiring in the same PR.
+4. **Changelog for user-facing PRs** — a `feat`/`fix`/`perf` title touching
+   `crates/` must update `CHANGELOG.md` (succinct bullet under `Unreleased`)
+   or include `no-changelog: <reason>` in the body.
 
 The gate re-runs on every push, so fixing the description after the fact works —
 just `gh pr edit <N> --body "..."`.

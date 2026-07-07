@@ -34,8 +34,16 @@ The **PR gate** check fails your PR unless:
 - The **"How to verify / reproduce"** section is filled with concrete steps
   (CLI commands and/or GUI click-through). This is how features get verified
   without reading the diff.
-- Source changed under `crates/*/src` **and** tests changed too — _or_ you add a
-  justification line in the PR body: `no-e2e: <reason>`.
+- For each crate with changes under `crates/<name>/src`, tests changed **in
+  that same crate** too — _or_ you add a justification line in the PR body:
+  `no-e2e: <reason>`.
+- Every `#[ignore]`-gated suite under `crates/*/tests/` is invoked by name in
+  some workflow under `.github/workflows/`. Ignored suites only run when a
+  workflow asks for them, so **a test harness and its CI wiring ship in the
+  same PR** — otherwise the "gate" never gates.
+- A user-facing PR (`feat`/`fix`/`perf` title touching `crates/`) updates
+  `CHANGELOG.md` under `Unreleased` — _or_ says why not:
+  `no-changelog: <reason>`.
 
 **End-to-end tests are the default, not a bonus** (by convention — the gate
 can't judge test *shape*). A behavior change ships with a test at the
@@ -106,3 +114,12 @@ Independent issues (e.g. across `core` vs `gui`) can be developed concurrently,
 including by separate agents in isolated git worktrees, each opening its own PR.
 The crate boundaries keep conflicts low; coordinate on shared types via the
 issue tracker.
+
+**Stacked PRs (B based on A, C based on B):** merge bottom-up, and **delete
+each head branch as its PR merges** — GitHub only retargets the next PR in the
+stack onto `main` when its base branch is deleted. Merging an upper PR while
+it still targets an already-merged (undeleted) stack branch marks it "merged"
+without its commits ever reaching `main`. (This happened to #95/#96; repo now
+has auto-delete-on-merge enabled, but verify the base flipped to `main` before
+merging each stacked PR.) After any near-simultaneous merges, check the CI run
+on `main` itself — two individually-green PRs can conflict semantically.
