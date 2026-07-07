@@ -174,3 +174,25 @@ jobs:
             bench.log
             target/criterion
           if-no-files-found: ignore
+
+  cli-transcripts:
+    # Golden CLI transcripts (tests/cmd/*.trycmd) must match the *current* `rpe`
+    # command surface. `cargo test` already fails on drift; this job additionally
+    # regenerates them and fails on any diff, so a change to the command shapes
+    # can't land without someone consciously running `TRYCMD=overwrite` and
+    # committing the result — an explicit ACK of the new CLI contract.
+    name: CLI transcripts up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Regenerate transcripts from the current CLI
+        run: TRYCMD=overwrite cargo test -p rpe-cli --test cli_trycmd
+      - name: Fail if the committed transcripts are stale
+        run: |
+          if ! git diff --exit-code crates/rpe-cli/tests/cmd/; then
+            echo "::error::CLI command shapes changed but tests/cmd/*.trycmd weren't updated. Run 'TRYCMD=overwrite cargo test -p rpe-cli --test cli_trycmd' and commit the result to ACK the new command surface."
+            exit 1
+          fi

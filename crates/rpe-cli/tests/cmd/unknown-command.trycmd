@@ -1,0 +1,10 @@
+```
+$ rpe frobnicate
+? 2
+error: unrecognized subcommand 'frobnicate'
+
+Usage: rpe [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+
+```

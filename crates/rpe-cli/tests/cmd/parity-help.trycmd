@@ -1,0 +1,18 @@
+```
+$ rpe parity --help
+Render a RAW file directly (no catalog) and score its parity against a reference render (e.g. a Lightroom export of the same RAW). Reports a CIELAB difference split into tone (ΔL*) and color (Δa*b*) components
+
+Usage: rpe parity [OPTIONS] <RAW> <REFERENCE>
+
+Arguments:
+  <RAW>        Path to the source RAW file
+  <REFERENCE>  Path to the reference render (sRGB image, e.g. a Lightroom JPEG)
+
+Options:
+      --catalog <CATALOG>          Path to the catalog database [default: catalog.rpedb]
+      --set <FIELD=VALUE>          Develop adjustments as `field=value` (repeatable), e.g. `--set exposure=1.0 --set contrast=50`. Fields: exposure, contrast, highlights, shadows, whites, blacks, vibrance, saturation, dehaze, sharpen_amount, sharpen_radius, sharpen_detail, sharpen_masking, temperature, tint, profile (camera|monochrome|linear). Omit for a defaults render
+      --compare-dim <COMPARE_DIM>  Longer side both images are resized to before comparison [default: 512]
+      --diff <DIFF>                Write a grayscale ΔE heatmap (brighter = larger difference) here
+  -h, --help                       Print help
+
+```

@@ -1,0 +1,31 @@
+```
+$ rpe
+? 2
+RawPhotoEditor engine CLI
+
+Usage: rpe [OPTIONS] <COMMAND>
+
+Commands:
+  import   Import RAW files from a directory into the catalog
+  rescan   Re-check originals on disk and flag any that are now missing (or have reappeared). Never reads pixels or modifies originals
+  relink   Re-point missing originals to moved/renamed copies, matched by content hash
+  list     List catalogued assets, with optional filtering and sorting
+  info     Show full metadata + develop settings for one asset
+  groups   Group assets by an attribute and print counts
+  stats    Catalog summary statistics
+  rate     Set a star rating (0-5)
+  flag     Set the pick/reject flag (pick | reject | none)
+  label    Set a color label (none | red | yellow | green | blue | purple)
+  tag      Add or remove a tag
+  note     Set (or clear) the free-text note
+  develop  View or change develop settings
+  render   Render an asset through the develop pipeline: report the plan + histogram, and optionally write the developed image to a PNG
+  parity   Render a RAW file directly (no catalog) and score its parity against a reference render (e.g. a Lightroom export of the same RAW). Reports a CIELAB difference split into tone (ΔL*) and color (Δa*b*) components
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --catalog <CATALOG>  Path to the catalog database [default: catalog.rpedb]
+  -h, --help               Print help
+  -V, --version            Print version
+
+```
