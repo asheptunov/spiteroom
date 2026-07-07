@@ -43,12 +43,20 @@ When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
 - **Diff coverage ≥ 80%** — changed lines must be covered (`diff-cover` against
   the base branch). **Scope: the engine crates** (`rpe-core`, `rpe-catalog`);
   the binary/UI crates (`rpe-cli`, `rpe-gui`) are excluded from line coverage and
-  instead verified by E2E tests, the headless GUI smoke test, `egui_kittest`
-  (planned), and the enforced manual repro. Forces tests to exist for new engine
-  code.
-- **PR gate** — required "How to verify / reproduce" section; and source changes
-  must come with test changes or an explicit `no-e2e: <reason>` (see
-  `scripts/pr_gate.py`).
+  instead verified by E2E tests, the headless GUI smoke test, the `egui_kittest`
+  interaction tests (in-tree, run with the workspace tests), and the enforced
+  manual repro. Forces tests to exist for new engine code.
+- **PR gate** (`scripts/pr_gate.py`) —
+  - required "How to verify / reproduce" section;
+  - source changes in a crate must come with test changes **in that same
+    crate** or an explicit `no-e2e: <reason>` (a GUI PR can't satisfy the rule
+    with an engine test);
+  - every `#[ignore]`-gated suite under `crates/*/tests/` must be invoked by
+    name in some `.github/workflows/*.yml` — ignored suites only run when a
+    workflow asks, so a harness without CI wiring is a gate that never gates.
+    **Ship the harness and its CI wiring in the same PR.**
+  - user-facing PRs (`feat|fix|perf` titles touching `crates/`) must update
+    `CHANGELOG.md` or say `no-changelog: <reason>`.
 - **Parity non-regression** — the default render (full-res) **and every
   Lightroom single-slider sweep** (preview-res; exposure, contrast,
   highlights/shadows, whites/blacks, vibrance/saturation, temp/tint) are
@@ -102,7 +110,11 @@ release targets are macOS/Windows.
 
 ## Planned
 
-- `trycmd` CLI transcript suite (the readable regression surface).
-- `egui_kittest` headless interaction + visual snapshot tests (tracked issue).
-- Render reference-image snapshots once the real pipeline exists.
-- `criterion` benchmarks + perf-regression tracking (performance is a goal).
+- `trycmd` CLI transcript suite (the readable regression surface) — #17.
+- `egui_kittest` **visual snapshot** tests — #16 (the *interaction* half
+  shipped: see the kittest harnesses in `crates/rpe-gui/src/main.rs` and
+  `tasks.rs`).
+- Gating perf-regression alerts on top of the `bench` CI job's criterion
+  baselines (#19 shipped the job; it is deliberately non-gating so far).
+- Windows release validation beyond MSI build (the macOS/Windows CI matrix,
+  #15).

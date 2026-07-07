@@ -53,6 +53,10 @@ jobs:
         env:
           RPE_REQUIRE_SAMPLES: 1
         run: cargo test -p rpe-core --release --test parity_samples -- --ignored --nocapture
+      - name: Micro-detail non-regression vs committed baseline
+        env:
+          RPE_REQUIRE_SAMPLES: 1
+        run: cargo test -p rpe-core --release --test micro_samples -- --ignored --nocapture
 
   windows-msi:
     name: Windows MSI

@@ -1,9 +1,14 @@
 # Agent Guidance
 
-This repository may also be worked on by Claude in parallel. Treat the working
-tree as shared: inspect `git status` before editing, preserve unrelated local
-changes, and avoid touching files already modified by another agent unless the
-task requires that exact area.
+Single source of truth for agent workflow in this repo. Claude reads it via the
+`@AGENTS.md` import in `CLAUDE.md`; Codex and other agents read this file
+directly. Keep all shared guidance here — do not add substantive rules to
+`CLAUDE.md`, or the two will drift.
+
+This repository may be worked on by multiple agents in parallel. Treat the
+working tree as shared: inspect `git status` before editing, preserve unrelated
+local changes, and avoid touching files already modified by another agent unless
+the task requires that exact area.
 
 All bug fixes and feature work must happen on a dedicated branch in an isolated
 worktree, not directly in the main checkout. The expected end state for code,
@@ -12,12 +17,11 @@ asks for local-only work.
 
 ## Start Here
 
-- Read `CLAUDE.md` for repo-specific agent workflow, especially PR gates and
-  parallel worktree notes. Before editing, create or enter the dedicated
-  worktree/branch for the active issue or feature.
 - Read `CONTRIBUTING.md` and `docs/TESTING.md` before changing behavior.
 - Use `documentation/README.md` as the entry point for architecture and render
   pipeline docs.
+- Before editing, create or enter the dedicated worktree/branch for the active
+  issue or feature (see **Parallel work lanes** below).
 
 ## Project Shape
 
@@ -46,6 +50,7 @@ asks for local-only work.
 - If a new mouse or modifier gesture should be user-configurable, extend the
   same input-binding framework rather than hard-coding the gesture at the call
   site. If it is intentionally not configurable, leave a short local rationale.
+
 ## Verification
 
 Run the narrowest useful checks first, then broaden when risk warrants:
@@ -60,8 +65,111 @@ cargo fmt --all --check
 Render/color changes have extra parity expectations. See `docs/TESTING.md` for
 the Lightroom parity gate and `crates/rpe-core/tests/parity_baseline.json`.
 
-## PR Notes
+## Opening PRs
 
-PR descriptions must include a concrete `## How to verify` or
-`## How to reproduce` section. If engine source changed without tests, include
-`no-e2e: <reason>`.
+CI has two independent jobs; both must be green before merging.
+
+### PR gate (description quality)
+
+The gate script (`scripts/pr_gate.py`) rejects the PR unless:
+
+1. **`## How to verify`** (or `## How to reproduce`) section exists and is
+   non-empty — put concrete CLI commands or GUI click-through steps here,
+   not vague prose.
+2. **Tests or justification, per crate** — for each crate with changed
+   `crates/<name>/src/*.rs` files, the PR must *either* add/modify tests in
+   that same crate (test files, or added `#[test]` lines in its diff) *or*
+   include a justification line anywhere in the body:
+   ```
+   no-e2e: <reason, e.g. 'pure refactor, covered by existing smoke tests'>
+   ```
+3. **Ignored suites stay wired** — every `#[ignore]`-gated suite under
+   `crates/*/tests/` must be invoked by name in some `.github/workflows/*.yml`.
+   A new harness lands with its CI wiring in the same PR.
+4. **Changelog for user-facing PRs** — a `feat`/`fix`/`perf` title touching
+   `crates/` must update `CHANGELOG.md` (succinct bullet under `Unreleased`)
+   or include `no-changelog: <reason>` in the body.
+5. **`CLAUDE.md` stays a stub** — it must import this file (`@AGENTS.md`) and
+   carry no `##` guidance of its own. Add shared rules *here*, not there, so
+   Claude and other agents never drift.
+
+The gate re-runs on every push, so fixing the description after the fact works —
+just `gh pr edit <N> --body "..."`.
+
+### CI (build + tests)
+
+- `cargo fmt --check` and `cargo clippy --workspace` (warnings = errors).
+- All `cargo test --workspace` tests pass.
+- Engine crates (`rpe-core`, `rpe-catalog`) need **≥ 80 % line coverage** on
+  the diff (`cargo-llvm-cov` + `diff-cover`). Binary crates (`rpe-cli`,
+  `rpe-gui`) are excluded from line coverage; they rely on smoke tests and the
+  manual repro in `## How to verify`.
+
+### Minimal PR body template
+
+```markdown
+## Summary
+<what changed and why>
+
+no-e2e: <reason>          ← include when no tests were added/changed
+
+## How to verify
+<concrete steps — CLI commands or GUI click-through>
+```
+
+## Parallel work lanes (git worktrees)
+
+Multiple agent sessions can work different issues concurrently without
+contending, each in its own git worktree. The worktrees share one `.git` object
+store but have independent working trees, indexes, and branches.
+
+### Invariants
+
+- **One lane = one worktree = one branch = one issue.** Keep a session's context
+  to its own lane; do not peek at or build another lane's worktree.
+- **Each lane gets its own `target-dir`** via a per-worktree
+  `.cargo/config.toml`. This is the only real contention point: a *shared*
+  target-dir makes concurrent `cargo build`/`test` block on cargo's build lock,
+  silently serializing the lanes. Per-lane dirs avoid that.
+- **Use a config *file*, not the `CARGO_TARGET_DIR` env var.** An agent's shell
+  may not persist env vars between commands, so an exported var can be dropped on
+  the next build. `.cargo/config.toml` is read by cargo on every invocation. It
+  is gitignored (`/.cargo/`), so it never dirties the tree or leaks into the PR.
+
+### Create a lane
+
+Create the worktree under `.claude/worktrees/<name>`, then **immediately** write
+a worktree-local cargo config so it doesn't share the main target-dir:
+
+```powershell
+$lane = "issue-NN"   # short slug, e.g. issue-39-slider-calibration
+git worktree add ".claude/worktrees/$lane" -b "feat/$lane"
+New-Item -ItemType Directory -Force ".claude/worktrees/$lane/.cargo"
+Set-Content ".claude/worktrees/$lane/.cargo/config.toml" `
+  "[build]`ntarget-dir = `"C:/Users/andri/.cache/rpe-target-$lane`""
+```
+
+Use the repo's `feat/issue-NN-…` / `fix/issue-NN-…` branch convention. (Claude
+Code sessions can use the `EnterWorktree` tool, which creates the worktree on a
+`worktree-<name>` branch; rename it with `git branch -m worktree-$lane
+feat/$lane` afterward.)
+
+### Tear down a lane (after the PR merges)
+
+From the main checkout:
+
+```powershell
+$lane = "issue-NN"
+git worktree remove ".claude/worktrees/$lane"
+git branch -d "feat/$lane"
+Remove-Item -Recurse -Force "C:/Users/andri/.cache/rpe-target-$lane"   # optional, reclaim disk
+```
+
+### Notes
+
+- The human serializes QA + merge. After lane A merges, rebase the other open
+  lanes on the updated `main` (`git rebase main` from within the lane) before
+  continuing.
+- If a lane runs the GUI, two instances can both open windows, but watch for
+  fixed config/cache paths that both instances would read/write; parameterize
+  per lane if it matters.
