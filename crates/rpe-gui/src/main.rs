@@ -156,6 +156,9 @@ struct RpeApp {
     /// The asset the filmstrip last auto-scrolled into view, so a change of
     /// active photo scrolls once instead of pinning the strip every frame.
     filmstrip_scrolled: Option<AssetId>,
+    /// Residual point-based wheel motion toward the next photo, kept so high-
+    /// resolution scroll devices scrub one image at a time without overshoot.
+    preview_wheel_points: f32,
     /// Keyboard bindings loaded from the user profile, with defaults as fallback.
     keymap: Keymap,
     /// Open Settings overlay (File > Settings), if any.
@@ -352,8 +355,7 @@ impl Default for BeforeAfter {
 }
 
 struct PreviewFrame<'a> {
-    id: AssetId,
-    path: &'a std::path::Path,
+    full: egui::Vec2,
     after_tex: &'a egui::TextureHandle,
     before_tex: Option<egui::TextureHandle>,
     compare: BeforeAfter,
@@ -496,6 +498,7 @@ impl RpeApp {
             hist_view: HistogramView::default(),
             sharpen_mask_view: false,
             filmstrip_scrolled: None,
+            preview_wheel_points: 0.0,
             keymap: keymap_report.keymap,
             settings_overlay: None,
         };
@@ -1230,12 +1233,16 @@ impl RpeApp {
             });
 
             if let Some(after_tex) = after_tex {
+                let full = self
+                    .preview
+                    .full_size_for(active_id, &path)
+                    .or_else(|| self.asset(active_id).map(asset_preview_full_size))
+                    .unwrap_or_else(|| after_tex.size_vec2());
                 self.preview_image(
                     ui,
                     ctx,
                     PreviewFrame {
-                        id: active_id,
-                        path: &path,
+                        full,
                         after_tex: &after_tex,
                         before_tex: before_tex.flatten(),
                         compare,
@@ -1279,8 +1286,7 @@ impl RpeApp {
     /// and owns the pointer.
     fn preview_image(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, frame: PreviewFrame<'_>) {
         let PreviewFrame {
-            id,
-            path,
+            full,
             after_tex,
             before_tex,
             compare,
@@ -1295,12 +1301,6 @@ impl RpeApp {
         };
         let (area, resp) = ui.allocate_exact_size(avail, sense);
 
-        // Until the live render lands the embedded JPEG stands in; its native
-        // size is the best available guess at full resolution.
-        let full = self
-            .preview
-            .full_size_for(id, path)
-            .unwrap_or_else(|| after_tex.size_vec2());
         let ppp = ctx.pixels_per_point();
 
         // Gestures first, against the geometry cached at the last paint, so
@@ -1319,6 +1319,9 @@ impl RpeApp {
                         let factor = ui.input(|i| i.zoom_delta());
                         if factor != 1.0 {
                             self.zoom.zoom_by(factor, resp.hover_pos());
+                        }
+                        if let Some(delta) = ui.input(|i| self.preview_wheel_navigation_delta(i)) {
+                            self.navigate(delta);
                         }
                     }
                     let cursor = if self.zoom.is_fit() {
@@ -1445,8 +1448,9 @@ impl RpeApp {
             } else {
                 format!("{percent:.0}%")
             };
-            ui.label(egui::RichText::new(label).weak())
-                .on_hover_text("Scroll zooms · click toggles fit/zoom · drag pans");
+            ui.label(egui::RichText::new(label).weak()).on_hover_text(
+                "Wheel changes photo | Ctrl+wheel zooms | click toggles fit/zoom | drag pans",
+            );
         });
     }
 
@@ -1464,33 +1468,36 @@ impl RpeApp {
             .filter(|a| self.folder_matches(a))
             .map(|a| (a.id, a.path.clone(), a.display_name()))
             .collect();
-        egui::ScrollArea::horizontal().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (id, path, name) in items {
-                    let is_active = active == Some(id);
-                    let cell = egui::vec2(FILMSTRIP_HEIGHT * 1.4, FILMSTRIP_HEIGHT - 22.0);
-                    let resp = if let Some(tex) = self.images.thumb(ctx, id, &path) {
-                        let size = fit_size(tex.size_vec2(), cell);
-                        let img = egui::Image::new(SizedTexture::new(tex.id(), size))
-                            .maintain_aspect_ratio(true);
-                        ui.add(egui::Button::image(img).selected(is_active))
-                    } else {
-                        // No embedded preview — a labelled cell keeps the
-                        // strip navigable all the same.
-                        ui.add_sized(
-                            cell,
-                            egui::Button::new(truncate(&name, 12)).selected(is_active),
-                        )
+        ui.scope(|ui| {
+            ui.style_mut().always_scroll_the_only_direction = true;
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (id, path, name) in items {
+                        let is_active = active == Some(id);
+                        let cell = egui::vec2(FILMSTRIP_HEIGHT * 1.4, FILMSTRIP_HEIGHT - 22.0);
+                        let resp = if let Some(tex) = self.images.thumb(ctx, id, &path) {
+                            let size = fit_size(tex.size_vec2(), cell);
+                            let img = egui::Image::new(SizedTexture::new(tex.id(), size))
+                                .maintain_aspect_ratio(true);
+                            ui.add(egui::Button::image(img).selected(is_active))
+                        } else {
+                            // No embedded preview — a labelled cell keeps the
+                            // strip navigable all the same.
+                            ui.add_sized(
+                                cell,
+                                egui::Button::new(truncate(&name, 12)).selected(is_active),
+                            )
+                        }
+                        .on_hover_text(&name);
+                        if is_active && self.filmstrip_scrolled != Some(id) {
+                            resp.scroll_to_me(Some(egui::Align::Center));
+                            self.filmstrip_scrolled = Some(id);
+                        }
+                        if resp.clicked() {
+                            self.session.set_active(id);
+                        }
                     }
-                    .on_hover_text(&name);
-                    if is_active && self.filmstrip_scrolled != Some(id) {
-                        resp.scroll_to_me(Some(egui::Align::Center));
-                        self.filmstrip_scrolled = Some(id);
-                    }
-                    if resp.clicked() {
-                        self.session.set_active(id);
-                    }
-                }
+                });
             });
         });
     }
@@ -1505,6 +1512,53 @@ impl RpeApp {
                 self.session.set_active(next);
             }
         }
+    }
+
+    fn preview_wheel_navigation_delta(&mut self, input: &egui::InputState) -> Option<isize> {
+        if input.modifiers.any() {
+            self.preview_wheel_points = 0.0;
+            return None;
+        }
+
+        let mut steps = 0isize;
+        let mut saw_point_event = false;
+        for event in &input.events {
+            let egui::Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            if modifiers.any() || delta.y == 0.0 {
+                continue;
+            }
+            match unit {
+                egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
+                    steps += wheel_step_from_lines(delta.y);
+                }
+                egui::MouseWheelUnit::Point => {
+                    saw_point_event = true;
+                    self.preview_wheel_points -= delta.y;
+                }
+            }
+        }
+
+        if steps != 0 {
+            self.preview_wheel_points = 0.0;
+            return Some(steps);
+        }
+
+        if saw_point_event {
+            let steps = consume_point_wheel_steps(&mut self.preview_wheel_points);
+            if steps != 0 {
+                return Some(steps);
+            }
+        }
+
+        None
     }
 
     /// Drive and draw the crop overlay over the full-frame preview at
@@ -2793,6 +2847,39 @@ impl RpeApp {
     }
 }
 
+fn asset_preview_full_size(asset: &Asset) -> egui::Vec2 {
+    let size = egui::vec2(asset.metadata.width as f32, asset.metadata.height as f32);
+    if asset.metadata.orientation.swaps_dimensions() {
+        egui::vec2(size.y, size.x)
+    } else {
+        size
+    }
+}
+
+fn wheel_step_from_lines(delta_y: f32) -> isize {
+    if delta_y < 0.0 {
+        1
+    } else if delta_y > 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+fn consume_point_wheel_steps(points: &mut f32) -> isize {
+    const POINTS_PER_PHOTO: f32 = 120.0;
+
+    let mut steps = 0isize;
+    while *points >= POINTS_PER_PHOTO {
+        steps += 1;
+        *points -= POINTS_PER_PHOTO;
+    }
+    while *points <= -POINTS_PER_PHOTO {
+        steps -= 1;
+        *points += POINTS_PER_PHOTO;
+    }
+    steps
+}
 fn comparison_badge(ui: &egui::Ui, pos: egui::Pos2, label: &str) {
     let rect = egui::Rect::from_min_size(pos + egui::vec2(8.0, 8.0), egui::vec2(58.0, 22.0));
     ui.painter()
@@ -3625,6 +3712,37 @@ mod smoke {
         (app, ids)
     }
 
+    #[test]
+    fn preview_wheel_navigation_uses_one_step_per_line_wheel_event() {
+        assert_eq!(wheel_step_from_lines(-3.0), 1);
+        assert_eq!(wheel_step_from_lines(3.0), -1);
+        assert_eq!(wheel_step_from_lines(0.0), 0);
+    }
+
+    #[test]
+    fn point_wheel_steps_accumulate_until_a_photo_boundary() {
+        let mut points = 60.0;
+        assert_eq!(consume_point_wheel_steps(&mut points), 0);
+        assert_eq!(points, 60.0);
+
+        points += 60.0;
+        assert_eq!(consume_point_wheel_steps(&mut points), 1);
+        assert_eq!(points, 0.0);
+
+        points = -240.0;
+        assert_eq!(consume_point_wheel_steps(&mut points), -2);
+        assert_eq!(points, 0.0);
+    }
+
+    #[test]
+    fn asset_preview_full_size_respects_orientation() {
+        let (app, ids) = app_with_photos(1);
+        let mut asset = app.asset(ids[0]).unwrap().clone();
+        asset.metadata.width = 6000;
+        asset.metadata.height = 4000;
+        asset.metadata.orientation = rpe_core::Orientation::Rotate90;
+        assert_eq!(asset_preview_full_size(&asset), egui::vec2(4000.0, 6000.0));
+    }
     #[test]
     fn navigation_walks_library_order_and_stops_at_the_ends() {
         let (mut app, ids) = app_with_photos(3);

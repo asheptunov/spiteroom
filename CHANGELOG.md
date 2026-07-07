@@ -15,6 +15,8 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- Develop photo scrubbing now preserves zoom across preview/render swaps and
+  advances one photo per discrete mouse-wheel tick.
 - Installed Windows builds now create the default catalog under the user's local
   app data directory instead of trying to write beside the executable.
 - Windows release builds use the GUI subsystem so normal app launches do not
