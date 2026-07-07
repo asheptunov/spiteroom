@@ -78,7 +78,7 @@ pub fn config_dir_from(
 ) -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        return app_data.map(PathBuf::from).map(|p| p.join(APP_DIR));
+        app_data.map(PathBuf::from).map(|p| p.join(APP_DIR))
     }
 
     #[cfg(target_os = "macos")]
