@@ -7,6 +7,7 @@ Usage: rpe [OPTIONS] <COMMAND>
 
 Commands:
   import   Import RAW files from a directory into the catalog
+  catalog  Catalog maintenance: info, integrity checks, backups, and recovery
   rescan   Re-check originals on disk and flag any that are now missing (or have reappeared). Never reads pixels or modifies originals
   relink   Re-point missing originals to moved/renamed copies, matched by content hash
   list     List catalogued assets, with optional filtering and sorting

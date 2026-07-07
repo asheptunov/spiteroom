@@ -33,4 +33,4 @@ pub use rescan::{
     RescanReport,
 };
 pub use session::{Module, Session};
-pub use store::{Catalog, NewAsset, OpenReport};
+pub use store::{peek, Catalog, CatalogPeek, NewAsset, OpenReport};

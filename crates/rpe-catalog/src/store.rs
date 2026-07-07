@@ -12,6 +12,36 @@ use crate::error::{CatalogError, Result};
 use crate::integrity::{self, IntegrityReport};
 use crate::model::{Asset, AssetId, ColorLabel, CullState, Flag};
 
+/// A side-effect-free peek at a catalog file's schema version and asset
+/// count. Unlike [`Catalog::open`], this never migrates, backs up, or
+/// creates the file, so it's safe to call on a catalog that's corrupt or
+/// from a newer build (e.g. for `rpe catalog info`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatalogPeek {
+    pub schema_version: i32,
+    /// `None` if the file doesn't have an `assets` table yet (empty catalog)
+    /// or couldn't be read.
+    pub asset_count: Option<i64>,
+}
+
+pub fn peek(catalog_path: impl AsRef<Path>) -> Result<CatalogPeek> {
+    let conn = Connection::open_with_flags(
+        catalog_path.as_ref(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let schema_version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    // `assets` may not exist yet (fresh/empty catalog) or the table may be
+    // unreadable if the file is corrupt; either way, report `None` rather
+    // than failing the whole peek over a count.
+    let asset_count = conn
+        .query_row("SELECT COUNT(*) FROM assets", [], |r| r.get(0))
+        .ok();
+    Ok(CatalogPeek {
+        schema_version,
+        asset_count,
+    })
+}
+
 /// The data needed to catalogue a newly discovered file.
 #[derive(Debug, Clone)]
 pub struct NewAsset {

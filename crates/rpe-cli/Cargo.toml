@@ -15,6 +15,7 @@ rpe-core.workspace = true
 rpe-catalog.workspace = true
 clap.workspace = true
 anyhow.workspace = true
+chrono.workspace = true
 # `png` is additive over the workspace's image features so `rpe render --out`
 # can write developed previews to disk.
 image = { workspace = true, features = ["png"] }
