@@ -44,6 +44,10 @@ The **PR gate** check fails your PR unless:
 - A user-facing PR (`feat`/`fix`/`perf` title touching `crates/`) updates
   `CHANGELOG.md` under `Unreleased` — _or_ says why not:
   `no-changelog: <reason>`.
+- `CLAUDE.md` stays a stub that imports `AGENTS.md` (`@AGENTS.md`) and adds no
+  `##` guidance sections of its own. All shared agent guidance lives in
+  `AGENTS.md` so Claude and other agents read one source; putting rules back
+  into `CLAUDE.md` is how the two drift.
 
 **End-to-end tests are the default, not a bonus** (by convention — the gate
 can't judge test *shape*). A behavior change ships with a test at the

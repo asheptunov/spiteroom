@@ -89,6 +89,9 @@ The gate script (`scripts/pr_gate.py`) rejects the PR unless:
 4. **Changelog for user-facing PRs** — a `feat`/`fix`/`perf` title touching
    `crates/` must update `CHANGELOG.md` (succinct bullet under `Unreleased`)
    or include `no-changelog: <reason>` in the body.
+5. **`CLAUDE.md` stays a stub** — it must import this file (`@AGENTS.md`) and
+   carry no `##` guidance of its own. Add shared rules *here*, not there, so
+   Claude and other agents never drift.
 
 The gate re-runs on every push, so fixing the description after the fact works —
 just `gh pr edit <N> --body "..."`.

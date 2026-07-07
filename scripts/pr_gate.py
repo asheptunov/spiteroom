@@ -18,6 +18,10 @@ Enforces what we agreed must hold for every PR:
 4. User-facing PRs (title `feat|fix|perf`) that touch crate code must update
    `CHANGELOG.md` OR carry `no-changelog: <reason>` — release notes are
    curated per-PR, not reconstructed at release time.
+5. `CLAUDE.md` stays a stub that imports `AGENTS.md` and holds no guidance of
+   its own. Agent guidance is unified in `AGENTS.md` (the cross-agent standard)
+   so Claude and other agents read one source and don't drift; a `##` section
+   creeping back into `CLAUDE.md` is that drift starting.
 
 Inputs come from the environment (set by the workflow):
   PR_TITLE       - the pull request title
@@ -26,7 +30,7 @@ Inputs come from the environment (set by the workflow):
   TEST_DIFF_HITS - per-crate counts of added test-marker lines, one
                    `crates/<name>=<count>` per line
 
-Rule 3 additionally reads the checked-out tree (workflows + test files).
+Rules 3 and 5 additionally read the checked-out tree.
 
 Exit code is non-zero (failing the check) if any rule is violated.
 """
@@ -89,6 +93,26 @@ def unwired_ignored_suites(root: Path) -> list[str]:
     ]
 
 
+def claude_md_not_a_stub(root: Path) -> str | None:
+    """Reason `CLAUDE.md` is no longer a pure stub, or None if it is fine.
+
+    A stub imports `AGENTS.md` (`@AGENTS.md`) and carries no `##` guidance
+    sections of its own — all shared guidance lives in `AGENTS.md`.
+    """
+    path = root / "CLAUDE.md"
+    if not path.exists():
+        return None  # no CLAUDE.md at all is fine; nothing to drift
+    text = path.read_text(encoding="utf-8")
+    if not re.search(r"^\s*@AGENTS\.md\s*$", text, re.MULTILINE):
+        return "CLAUDE.md must import AGENTS.md with an '@AGENTS.md' line."
+    if re.search(r"^#{2,6}\s", text, re.MULTILINE):
+        return (
+            "CLAUDE.md has a '##' section — put shared agent guidance in AGENTS.md "
+            "instead and keep CLAUDE.md a stub that imports it."
+        )
+    return None
+
+
 def main() -> int:
     title = os.environ.get("PR_TITLE", "") or ""
     body = os.environ.get("PR_BODY", "") or ""
@@ -138,6 +162,16 @@ def main() -> int:
             "User-facing PR (feat/fix/perf) with no CHANGELOG.md entry.\n"
             "    Add a succinct bullet under 'Unreleased', or justify with a line in the PR body:\n"
             "      no-changelog: <reason, e.g. 'not user-observable; internal plumbing'>"
+        )
+
+    # Rule 5: CLAUDE.md stays a stub that imports the unified AGENTS.md.
+    drift = claude_md_not_a_stub(Path.cwd())
+    if drift:
+        failures.append(
+            drift
+            + "\n    Shared agent guidance is unified in AGENTS.md so Claude and other "
+            "agents read one source.\n"
+            "    CLAUDE.md should be just a heading, an intro line, and '@AGENTS.md'."
         )
 
     if failures:

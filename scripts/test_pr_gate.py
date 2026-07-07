@@ -101,6 +101,33 @@ with tempfile.TemporaryDirectory() as d:
     )
 
 
+# --- Rule 5: CLAUDE.md must stay a stub that imports AGENTS.md --------------
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    stub = "# Project guidance\n\nGuidance lives in AGENTS.md.\n\n@AGENTS.md\n"
+    (root / "CLAUDE.md").write_text(stub)
+    check("stub CLAUDE.md passes", pr_gate.claude_md_not_a_stub(root) is None)
+
+    # A reintroduced guidance section is rejected.
+    (root / "CLAUDE.md").write_text(stub + "\n## Opening PRs\n\ndo X\n")
+    check(
+        "section in CLAUDE.md rejected",
+        pr_gate.claude_md_not_a_stub(root) is not None,
+    )
+
+    # Missing the import is rejected even with no sections.
+    (root / "CLAUDE.md").write_text("# Project guidance\n\njust prose\n")
+    check(
+        "missing @AGENTS.md import rejected",
+        pr_gate.claude_md_not_a_stub(root) is not None,
+    )
+
+with tempfile.TemporaryDirectory() as d:
+    # No CLAUDE.md at all is fine (nothing to drift).
+    check("absent CLAUDE.md ok", pr_gate.claude_md_not_a_stub(Path(d)) is None)
+
+
 # --- Section parsing --------------------------------------------------------
 
 m = pr_gate.VERIFY_HEADER_RE.search("## How to verify\n\n")
