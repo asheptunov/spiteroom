@@ -1,3 +1,5 @@
+use crate::integrity::IntegrityReport;
+
 /// Errors from the catalog layer.
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
@@ -17,9 +19,17 @@ pub enum CatalogError {
     AssetNotFound(i64),
 
     #[error(
-        "catalog schema version {0} is newer than this build supports (v{1});          upgrade rpe to open this catalog"
+        "catalog schema version {0} is newer than this build supports (v{1}); \
+         upgrade rpe to open this catalog, or restore an older backup from the \
+         catalog's backups/ directory"
     )]
     SchemaTooNew(i32, i32),
+
+    #[error("catalog has no on-disk path; in-memory catalogs cannot be backed up")]
+    NoBackupPath,
+
+    #[error("catalog integrity check failed: {0:?}")]
+    IntegrityFailed(IntegrityReport),
 }
 
 pub type Result<T> = std::result::Result<T, CatalogError>;

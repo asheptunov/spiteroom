@@ -5,20 +5,24 @@
 //! original RAW files plus cached metadata, non-destructive edits and cull
 //! state). A [`Session`] models the headless interface stages a view binds to.
 
+pub mod backup;
 pub mod error;
 pub mod import;
+pub mod integrity;
 pub mod model;
 pub mod query;
 pub mod rescan;
 pub mod session;
 pub mod store;
 
+pub use backup::{list_backups, prune_backups, restore_backup, BackupInfo, BackupReason};
 pub use error::{CatalogError, Result};
 pub use import::{
     import_dir, import_dir_with, import_files, insert_probed, probe_files, scan_dir,
     split_new_paths, FileHandling, ImportOptions, ImportReport, ProbePlan, ProbedFile, RollPolicy,
     ScanCandidate,
 };
+pub use integrity::{Finding, IntegrityReport, Severity};
 pub use model::{Asset, AssetId, ColorLabel, CullState, Flag};
 pub use query::{
     filter, folder_tree, group, sort, Filter, FolderFilter, FolderNode, Group, GroupBy, SortKey,
@@ -29,4 +33,4 @@ pub use rescan::{
     RescanReport,
 };
 pub use session::{Module, Session};
-pub use store::{Catalog, NewAsset};
+pub use store::{Catalog, NewAsset, OpenReport};

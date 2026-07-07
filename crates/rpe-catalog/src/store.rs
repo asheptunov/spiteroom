@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use rpe_core::{DevelopSettings, ImageMetadata};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use crate::backup::{self, BackupInfo, BackupReason};
 use crate::error::{CatalogError, Result};
+use crate::integrity::{self, IntegrityReport};
 use crate::model::{Asset, AssetId, ColorLabel, CullState, Flag};
 
 /// The data needed to catalogue a newly discovered file.
@@ -33,35 +35,115 @@ const SCHEMA_VERSION: i32 = 1;
 /// A catalog database.
 pub struct Catalog {
     conn: Connection,
+    /// On-disk location, if any. `None` for [`Catalog::open_in_memory`]
+    /// catalogs, which skip backups (there's nothing to back up).
+    path: Option<PathBuf>,
+}
+
+/// What happened while opening a catalog: whether it was migrated, and
+/// whether a backup was taken along the way. Surfaced to callers (e.g. the
+/// GUI shows "catalog upgraded from vN; backup saved to …") so open-time
+/// side effects aren't silent.
+#[derive(Debug, Clone, Default)]
+pub struct OpenReport {
+    /// `Some(v)` if the catalog was migrated from schema version `v`.
+    pub migrated_from: Option<i32>,
+    /// The mandatory pre-migration backup, if a migration ran.
+    pub premigration_backup: Option<BackupInfo>,
+    /// A scheduled backup taken because the last one was stale, if any.
+    pub scheduled_backup: Option<BackupInfo>,
 }
 
 impl Catalog {
-    /// Open (creating if needed) a catalog at `path`.
+    /// Open (creating if needed) a catalog at `path`. Delegates to
+    /// [`Catalog::open_with_report`] and discards the report; use that
+    /// directly to learn whether a migration/backup happened.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let conn = Connection::open(path)?;
-        let cat = Catalog { conn };
+        let (cat, _report) = Self::open_with_report(path)?;
+        Ok(cat)
+    }
+
+    /// Open (creating if needed) a catalog at `path`, returning an
+    /// [`OpenReport`] describing any migration/backup that happened.
+    pub fn open_with_report(path: impl AsRef<Path>) -> Result<(Self, OpenReport)> {
+        let path = path.as_ref().to_path_buf();
+        let conn = Connection::open(&path)?;
+        let cat = Catalog {
+            conn,
+            path: Some(path),
+        };
+        let report = cat.init_schema()?;
+        Ok((cat, report))
+    }
+
+    /// In-memory catalog (used by tests). No path, so no backups are ever
+    /// taken for it.
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        let cat = Catalog { conn, path: None };
         cat.init_schema()?;
         Ok(cat)
     }
 
-    /// In-memory catalog (used by tests).
-    pub fn open_in_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory()?;
-        let cat = Catalog { conn };
-        cat.init_schema()?;
-        Ok(cat)
+    /// Take a backup of this catalog into its sibling `backups/` directory.
+    /// Fails with [`CatalogError::NoBackupPath`] for in-memory catalogs.
+    pub fn backup(&self, reason: BackupReason) -> Result<BackupInfo> {
+        let path = self.path.as_ref().ok_or(CatalogError::NoBackupPath)?;
+        backup::perform_backup(&self.conn, path, reason)
+    }
+
+    /// This catalog's on-disk path, if any (`None` for in-memory catalogs).
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// Quick integrity check, cheap enough to run on every open: `PRAGMA
+    /// quick_check` + `PRAGMA foreign_key_check`.
+    pub fn check_quick(&self) -> Result<IntegrityReport> {
+        integrity::check_quick(&self.conn)
+    }
+
+    /// Deep, on-demand integrity check: `PRAGMA integrity_check` plus
+    /// app-level row validation (JSON blobs parse, label/rating are valid).
+    /// Returns a structured report rather than pass/fail so a caller can
+    /// point at exactly which assets are affected.
+    pub fn check_deep(&self) -> Result<IntegrityReport> {
+        integrity::check_deep(&self.conn)
+    }
+
+    /// If the newest `scheduled` backup is missing or older than a day, take
+    /// one and prune stale backups. Best-effort: a failure here must not
+    /// block opening the catalog (only the mandatory pre-migration backup
+    /// can do that).
+    fn maybe_scheduled_backup(&self) -> Option<BackupInfo> {
+        let path = self.path.as_ref()?;
+        let backups = backup::list_backups(path).ok()?;
+        let newest_scheduled = backups.iter().find(|b| b.reason == BackupReason::Scheduled);
+        let stale = newest_scheduled.is_none_or(|b| {
+            chrono::Local::now().naive_local() - b.created_at > chrono::Duration::days(1)
+        });
+        let taken = if stale {
+            backup::perform_backup(&self.conn, path, BackupReason::Scheduled).ok()
+        } else {
+            None
+        };
+        // Reuse the listing already fetched above instead of re-scanning the
+        // backups directory.
+        let _ = backup::prune_backup_list(backups);
+        taken
     }
 
     /// Create or migrate the schema, versioned via `PRAGMA user_version`.
     /// Version 0 is both "empty database" and "legacy pre-versioning catalog"
     /// (they're distinguished by whether an `assets` table already exists).
     /// Catalogs newer than this build refuse to open rather than corrupt data.
-    fn init_schema(&self) -> Result<()> {
+    fn init_schema(&self) -> Result<OpenReport> {
         self.conn
             .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
         let version: i32 = self
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let mut report = OpenReport::default();
         match version {
             0 => {
                 let has_assets: bool = self.conn.query_row(
@@ -70,7 +152,16 @@ impl Catalog {
                     |r| r.get(0),
                 )?;
                 if has_assets {
+                    // Non-empty legacy catalog: back up before migrating.
+                    // In-memory catalogs (no path) skip this — nothing to
+                    // back up to, and tests use them throughout.
+                    if let Some(path) = &self.path {
+                        let info =
+                            backup::perform_backup(&self.conn, path, BackupReason::PreMigration)?;
+                        report.premigration_backup = Some(info);
+                    }
                     self.migrate_v0_to_v1()?;
+                    report.migrated_from = Some(0);
                 } else {
                     self.create_schema()?;
                 }
@@ -80,7 +171,14 @@ impl Catalog {
             SCHEMA_VERSION => {}
             newer => return Err(CatalogError::SchemaTooNew(newer, SCHEMA_VERSION)),
         }
-        Ok(())
+
+        let quick = self.check_quick()?;
+        if !quick.is_clean() {
+            return Err(CatalogError::IntegrityFailed(quick));
+        }
+
+        report.scheduled_backup = self.maybe_scheduled_backup();
+        Ok(report)
     }
 
     /// The current (v1) schema, created fresh.

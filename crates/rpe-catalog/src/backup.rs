@@ -1,0 +1,216 @@
+//! Catalog backups via the SQLite Online Backup API (safe against a live
+//! WAL-mode connection, unlike a raw file copy — see `docs/CATALOG-COMPAT.md`).
+//!
+//! Backups live in a `backups/` directory next to the catalog file, named
+//! `<stem>-<YYYYMMDD-HHMMSS>-<reason>.rpedb`. They are plain SQLite files: a
+//! user can rename one over the catalog by hand as a last resort.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use chrono::NaiveDateTime;
+use rusqlite::backup::Backup;
+use rusqlite::Connection;
+
+use crate::error::Result;
+
+/// Why a backup was taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupReason {
+    /// Taken automatically right before a schema migration runs.
+    PreMigration,
+    /// Taken automatically at open time when the newest scheduled backup is
+    /// stale (see [`crate::store::Catalog::open`]).
+    Scheduled,
+    /// Taken on explicit user request (GUI menu item, `rpe catalog backup`).
+    Manual,
+}
+
+impl BackupReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BackupReason::PreMigration => "premigration",
+            BackupReason::Scheduled => "scheduled",
+            BackupReason::Manual => "manual",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "premigration" => Some(BackupReason::PreMigration),
+            "scheduled" => Some(BackupReason::Scheduled),
+            "manual" => Some(BackupReason::Manual),
+            _ => None,
+        }
+    }
+}
+
+/// A backup file on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupInfo {
+    pub path: PathBuf,
+    pub reason: BackupReason,
+    /// Parsed from the filename (not the file's mtime — mtimes lie after
+    /// file copies, e.g. when a backup dir itself is copied).
+    pub created_at: NaiveDateTime,
+}
+
+/// Timestamp format used in backup filenames and parsed back out of them.
+const TIMESTAMP_FORMAT: &str = "%Y%m%d-%H%M%S";
+
+fn backups_dir(catalog_path: &Path) -> PathBuf {
+    catalog_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("backups")
+}
+
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+/// `path`'s file stem as `&str`, or `default` if it has none / isn't valid
+/// UTF-8 (e.g. a bare `..` or a non-Unicode path).
+fn stem_or<'a>(path: &'a Path, default: &'a str) -> &'a str {
+    path.file_stem().and_then(|s| s.to_str()).unwrap_or(default)
+}
+
+/// Take an online backup of `conn` (the catalog living at `catalog_path`) into
+/// the sibling `backups/` directory, creating it if needed.
+pub(crate) fn perform_backup(
+    conn: &Connection,
+    catalog_path: &Path,
+    reason: BackupReason,
+) -> Result<BackupInfo> {
+    let dir = backups_dir(catalog_path);
+    std::fs::create_dir_all(&dir)?;
+
+    let created_at = chrono::Local::now().naive_local();
+    let stem = stem_or(catalog_path, "catalog");
+    let filename = format!(
+        "{stem}-{}-{}.rpedb",
+        created_at.format(TIMESTAMP_FORMAT),
+        reason.as_str()
+    );
+    let dest = dir.join(filename);
+
+    {
+        let mut dst_conn = Connection::open(&dest)?;
+        let backup = Backup::new(conn, &mut dst_conn)?;
+        backup.run_to_completion(100, Duration::from_millis(50), None)?;
+    }
+
+    Ok(BackupInfo {
+        path: dest,
+        reason,
+        created_at,
+    })
+}
+
+fn parse_backup_file(path: &Path) -> Option<BackupInfo> {
+    if path.extension().and_then(|e| e.to_str()) != Some("rpedb") {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    // Parse from the right: `<catalog-stem>-<YYYYMMDD>-<HHMMSS>-<reason>`.
+    // rsplitn keeps the (possibly dashed) catalog stem intact as the remainder.
+    let mut parts = stem.rsplitn(4, '-');
+    let reason = BackupReason::parse(parts.next()?)?;
+    let time_str = parts.next()?;
+    let date_str = parts.next()?;
+    parts.next()?; // catalog stem, unused but required for the format to match
+    let created_at =
+        NaiveDateTime::parse_from_str(&format!("{date_str}-{time_str}"), TIMESTAMP_FORMAT).ok()?;
+    Some(BackupInfo {
+        path: path.to_path_buf(),
+        reason,
+        created_at,
+    })
+}
+
+/// List backups for the catalog at `catalog_path`, newest first. Tolerates
+/// unrelated files in the `backups/` directory (skips anything that doesn't
+/// match the naming scheme).
+pub fn list_backups(catalog_path: impl AsRef<Path>) -> Result<Vec<BackupInfo>> {
+    let dir = backups_dir(catalog_path.as_ref());
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        if let Some(info) = parse_backup_file(&entry?.path()) {
+            out.push(info);
+        }
+    }
+    out.sort_by_key(|b| std::cmp::Reverse(b.created_at));
+    Ok(out)
+}
+
+/// Prune old `scheduled` + `manual` backups, keeping the newest 10 combined.
+/// `premigration` backups are never pruned automatically (one per version
+/// bump, tiny in count). Returns the backups that were removed.
+pub fn prune_backups(catalog_path: impl AsRef<Path>) -> Result<Vec<BackupInfo>> {
+    prune_backup_list(list_backups(catalog_path.as_ref())?) // newest-first
+}
+
+/// Same as [`prune_backups`], but for a listing the caller already fetched
+/// (e.g. [`crate::store::Catalog`]'s open-time staleness check), avoiding a
+/// second directory scan.
+pub(crate) fn prune_backup_list(backups: Vec<BackupInfo>) -> Result<Vec<BackupInfo>> {
+    const KEEP: usize = 10;
+    let mut prunable: Vec<&BackupInfo> = backups
+        .iter()
+        .filter(|b| b.reason != BackupReason::PreMigration)
+        .collect();
+    let stale = if prunable.len() > KEEP {
+        prunable.split_off(KEEP)
+    } else {
+        Vec::new()
+    };
+    let mut removed = Vec::with_capacity(stale.len());
+    for info in stale {
+        std::fs::remove_file(&info.path)?;
+        removed.push(info.clone());
+    }
+    Ok(removed)
+}
+
+/// Restore `catalog_path` from `backup_path`. The catalog must NOT be open
+/// (every `Connection` to it dropped) — this is a plain file operation and
+/// doesn't coordinate with a live connection.
+///
+/// The existing file at `catalog_path` (if any), plus its `-wal`/`-shm`
+/// sidecars, are moved aside to `<stem>.corrupt-<ts>.<ext>` (never deleted)
+/// before the backup is copied into place. Returns the aside path.
+pub fn restore_backup(
+    catalog_path: impl AsRef<Path>,
+    backup_path: impl AsRef<Path>,
+) -> Result<PathBuf> {
+    let catalog_path = catalog_path.as_ref();
+    let backup_path = backup_path.as_ref();
+
+    let ts = chrono::Local::now().format(TIMESTAMP_FORMAT);
+    let stem = stem_or(catalog_path, "catalog");
+    let ext = catalog_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("rpedb");
+    let aside = catalog_path.with_file_name(format!("{stem}.corrupt-{ts}.{ext}"));
+
+    if catalog_path.exists() {
+        std::fs::rename(catalog_path, &aside)?;
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = sidecar_path(catalog_path, suffix);
+            if sidecar.exists() {
+                std::fs::rename(&sidecar, sidecar_path(&aside, suffix))?;
+            }
+        }
+    }
+
+    std::fs::copy(backup_path, catalog_path)?;
+    Ok(aside)
+}
