@@ -18,7 +18,9 @@ enforces that it is.
 User-facing changes should update `CHANGELOG.md` under `Unreleased`, or the PR
 should explain why no changelog entry is needed. Releases are cut from SemVer
 tags (`vX.Y.Z`) and published through the process in
-[`docs/RELEASING.md`](docs/RELEASING.md).
+[`docs/RELEASING.md`](docs/RELEASING.md). The current workspace version must
+have a matching non-empty `## X.Y.Z` section in `CHANGELOG.md`; CI validates
+this because the release workflow uses that section as GitHub Release notes.
 
 **Enforcement on `main`:** the repo is private on a free plan, where GitHub's
 mechanical branch protection/rulesets aren't available. So enforcement is by
@@ -48,6 +50,10 @@ The **PR gate** check fails your PR unless:
   `##` guidance sections of its own. All shared agent guidance lives in
   `AGENTS.md` so Claude and other agents read one source; putting rules back
   into `CLAUDE.md` is how the two drift.
+- The workspace package version has a matching non-empty `CHANGELOG.md`
+  `## X.Y.Z` section. User-facing PRs can keep adding bullets to `Unreleased`,
+  but a release-prep/backfill PR must promote those notes before the release
+  workflow can publish them.
 
 **End-to-end tests are the default, not a bonus** (by convention — the gate
 can't judge test *shape*). A behavior change ships with a test at the

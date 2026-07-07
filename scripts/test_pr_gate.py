@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_gate  # noqa: E402
+import release_metadata  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -127,6 +128,50 @@ with tempfile.TemporaryDirectory() as d:
     # No CLAUDE.md at all is fine (nothing to drift).
     check("absent CLAUDE.md ok", pr_gate.claude_md_not_a_stub(Path(d)) is None)
 
+
+# --- Rule 6: release metadata must match workspace version ------------------
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    (root / "Cargo.toml").write_text(
+        '[workspace.package]\nversion = "0.1.0"\n',
+        encoding="utf-8",
+    )
+    (root / "CHANGELOG.md").write_text(
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "No user-facing changes yet.\n\n"
+        "## 0.1.0 - 2026-07-07\n\n"
+        "### Added\n\n"
+        "- First release.\n",
+        encoding="utf-8",
+    )
+    check(
+        "release metadata valid",
+        release_metadata.validate(root, None)[0] == "0.1.0",
+    )
+
+    (root / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## Unreleased\n\n- First release.\n",
+        encoding="utf-8",
+    )
+    try:
+        release_metadata.validate(root, None)
+    except ValueError as exc:
+        check("release metadata missing version fails", "no section for 0.1.0" in str(exc))
+    else:
+        check("release metadata missing version fails", False)
+
+    (root / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## 0.1.0\n\n",
+        encoding="utf-8",
+    )
+    try:
+        release_metadata.validate(root, None)
+    except ValueError as exc:
+        check("release metadata empty section fails", "section for 0.1.0 is empty" in str(exc))
+    else:
+        check("release metadata empty section fails", False)
 
 # --- Section parsing --------------------------------------------------------
 

@@ -81,14 +81,7 @@ jobs:
             }
           }
 
-          $cargoToml = Get-Content Cargo.toml -Raw
-          if ($cargoToml -notmatch '(?ms)^\[workspace\.package\].*?^version\s*=\s*"(?<workspace>[^"]+)"') {
-            throw "Could not find workspace.package version in Cargo.toml"
-          }
-          if ($Matches.workspace -ne $version) {
-            throw "Cargo.toml workspace version $($Matches.workspace) does not match release version $version"
-          }
-
+          python scripts/release_metadata.py --version $version
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
@@ -114,17 +107,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ steps.version.outputs.version }}"
-          $changelog = Get-Content CHANGELOG.md -Raw
-          $pattern = "(?ms)^## $([regex]::Escape($version))(?:\s+-[^\r\n]*)?\r?\n(?<body>.*?)(?=^##\s|\z)"
-          if ($changelog -notmatch $pattern) {
-            throw "CHANGELOG.md has no section for $version"
-          }
-          $body = $Matches.body.Trim()
-          if (-not $body) {
-            throw "CHANGELOG.md section for $version is empty"
-          }
-          $notes = "RawPhotoEditor $version`n`n$body`n`nNote: this Windows installer is unsigned. Windows may show an unknown publisher warning."
-          $notes | Set-Content -Path "target\wix\release-notes.md" -Encoding utf8
+          python scripts/release_metadata.py --version $version --notes-out "target\wix\release-notes.md"
       - name: Upload MSI artifact
         uses: actions/upload-artifact@v4
         with:

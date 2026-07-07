@@ -10,7 +10,9 @@
     UpgradeCode="{9F852E2B-0F46-4D28-A4D4-109A7C639693}">
     <SummaryInformation Description="RawPhotoEditor Windows installer" Manufacturer="$(var.Manufacturer)" />
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of RawPhotoEditor is already installed." />
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of RawPhotoEditor is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Property Id="ARPPRODUCTICON" Value="RawPhotoEditorIcon" />
