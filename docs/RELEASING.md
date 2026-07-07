@@ -14,6 +14,10 @@ installer for `rpe-gui`. Installer builds use WiX Toolset 7 via `wix build`.
 - Bump minor versions for new user-facing features, workflow changes, or file
   format changes that remain backward-compatible.
 - Do not cut a release from a red `main`.
+- Before tagging or running a manual dry-run, `CHANGELOG.md` must contain a
+  non-empty `## X.Y.Z` section for the current workspace version. CI runs
+  `scripts/release_metadata.py` so this fails during PR review rather than
+  halfway through release packaging.
 - Windows installers are unsigned until signing credentials are available; note
   the expected Windows warning in release notes.
 
@@ -81,7 +85,9 @@ catalog testing. Keybindings still support `RPE_KEYBINDINGS` and
 The MSI `ProductVersion` is set from the release version and appears in Windows
 Installed apps. The installer uses a stable `UpgradeCode` plus `MajorUpgrade`,
 so installing a higher version removes the older installed product during the
-upgrade. Same-version repair/reinstall behavior is left to Windows Installer.
+upgrade. Same-version local dry-runs also replace earlier test installs instead
+of accumulating duplicate Installed apps entries.
+
 ## Dry-run packaging
 
 Use the release workflow's manual dispatch before the first real tag release:

@@ -6,6 +6,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+No user-facing changes yet.
+
+## 0.1.0 - 2026-07-07
+
 ### Added
 
 - Import: Lightroom-style import dialog with a thumbnail selection grid and

@@ -12,16 +12,17 @@ Enforces what we agreed must hold for every PR:
    choice rather than a silent omission.
 3. Every `#[ignore]`-gated integration suite under `crates/*/tests/` must be
    invoked by name somewhere in `.github/workflows/*.yml`. Ignored suites only
-   run when a workflow asks for them explicitly — a harness merged without CI
-   wiring is a gate that never gates (this happened: `micro_samples` shipped
-   documented-as-enforced but was never wired in).
+   run when a workflow asks for them explicitly - a harness merged without CI
+   wiring is a gate that never gates.
 4. User-facing PRs (title `feat|fix|perf`) that touch crate code must update
-   `CHANGELOG.md` OR carry `no-changelog: <reason>` — release notes are
+   `CHANGELOG.md` OR carry `no-changelog: <reason>` - release notes are
    curated per-PR, not reconstructed at release time.
 5. `CLAUDE.md` stays a stub that imports `AGENTS.md` and holds no guidance of
    its own. Agent guidance is unified in `AGENTS.md` (the cross-agent standard)
-   so Claude and other agents read one source and don't drift; a `##` section
-   creeping back into `CLAUDE.md` is that drift starting.
+   so Claude and other agents read one source and don't drift.
+6. The workspace package version has a matching non-empty `CHANGELOG.md`
+   release section. The release workflow extracts notes from `## X.Y.Z`, so
+   this catches release-prep drift before a tag/manual release run.
 
 Inputs come from the environment (set by the workflow):
   PR_TITLE       - the pull request title
@@ -30,7 +31,7 @@ Inputs come from the environment (set by the workflow):
   TEST_DIFF_HITS - per-crate counts of added test-marker lines, one
                    `crates/<name>=<count>` per line
 
-Rules 3 and 5 additionally read the checked-out tree.
+Rules 3, 5, and 6 additionally read the checked-out tree.
 
 Exit code is non-zero (failing the check) if any rule is violated.
 """
@@ -40,6 +41,8 @@ import os
 import re
 import sys
 from pathlib import Path
+
+import release_metadata
 
 SRC_RE = re.compile(r"^(crates/[^/]+)/src/.+\.rs$")
 TESTFILE_RE = re.compile(r"(^|/)(tests?/|.+_test\.rs$|.+\.trycmd$)")
@@ -174,6 +177,16 @@ def main() -> int:
             "    CLAUDE.md should be just a heading, an intro line, and '@AGENTS.md'."
         )
 
+    # Rule 6: current workspace version must be releasable.
+    try:
+        release_metadata.validate(Path.cwd(), None)
+    except ValueError as exc:
+        failures.append(
+            f"Release metadata is incomplete: {exc}\n"
+            "    Keep Cargo.toml [workspace.package].version aligned with a non-empty "
+            "CHANGELOG.md '## X.Y.Z' section. The release workflow uses that section "
+            "as the GitHub Release notes source."
+        )
     if failures:
         print("PR gate FAILED:\n")
         for f in failures:
