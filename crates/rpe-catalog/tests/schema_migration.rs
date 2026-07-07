@@ -1,43 +1,119 @@
-//! Schema versioning (v0 → v1, roll files #24). Builds a byte-for-byte legacy
-//! v0 catalog with raw SQL — exactly what pre-roll builds created — then opens
-//! it through `Catalog` and asserts the migration preserved everything.
+//! Schema versioning regression corpus (#97, roll files #24). One
+//! `tests/fixtures/schema_vN.sql` file per historical schema version — frozen,
+//! reviewable SQL, not a binary `.rpedb` — each carrying the same two assets
+//! and one tag exactly as that version stored them. The corpus test discovers
+//! every `schema_v*.sql` fixture from the directory itself and opens it
+//! through `Catalog`, asserting the same invariants regardless of starting
+//! version, so "regression test against older versions" grows by just
+//! dropping in a new fixture file — no separate list to remember to update.
+//! See docs/CATALOG-COMPAT.md for the process to follow when adding one.
 
 mod common;
 
-use common::{build_v0_catalog, V0_METADATA_JSON};
-use rpe_catalog::Catalog;
+use std::path::{Path, PathBuf};
+
+use common::V0_METADATA_JSON;
+use rpe_catalog::{Catalog, SCHEMA_VERSION};
 use rusqlite::{params, Connection};
 
-#[test]
-fn v0_catalog_migrates_preserving_assets_and_tags() {
+/// Every frozen fixture under `tests/fixtures/`, discovered from the
+/// directory itself rather than a hand-maintained list — so a fixture added
+/// per the `docs/CATALOG-COMPAT.md` checklist is automatically exercised
+/// instead of silently skipped if a contributor forgets to register it.
+fn discover_fixtures() -> Vec<String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()))
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("schema_v") && name.ends_with(".sql"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Build a temp catalog file from a fixture's SQL. Returns the `TempDir`
+/// guard alongside the path so the caller controls its lifetime.
+fn build_fixture_db(name: &str) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let db = tmp.path().join("legacy.rpedb");
-    build_v0_catalog(&db);
+    let db = tmp.path().join("fixture.rpedb");
+    let sql_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    let sql = std::fs::read_to_string(&sql_path)
+        .unwrap_or_else(|e| panic!("reading fixture {name}: {e}"));
+    common::load_sql_into(&db, &sql);
+    (tmp, db)
+}
 
-    // Opening runs the migration.
-    let cat = Catalog::open(&db).unwrap();
-    assert_eq!(cat.count().unwrap(), 2);
+/// Invariants every fixture must satisfy after opening, regardless of which
+/// historical version it started at.
+fn assert_invariants(cat: &Catalog, fixture: &str) {
+    assert_eq!(cat.count().unwrap(), 2, "{fixture}: asset count");
 
-    let a = cat.get(1).unwrap().expect("asset 1 survives migration");
-    assert_eq!(a.filename, "a.arw");
-    assert_eq!(a.frame_index, 0, "legacy assets are frame 0 of their file");
-    assert_eq!(a.cull.rating, 3);
-    assert_eq!(a.cull.notes.as_deref(), Some("keeper"));
+    let a = cat
+        .get(1)
+        .unwrap()
+        .unwrap_or_else(|| panic!("{fixture}: asset 1 missing"));
+    assert_eq!(a.filename, "a.arw", "{fixture}");
+    assert_eq!(a.frame_index, 0, "{fixture}: pre-roll assets are frame 0");
+    assert_eq!(a.cull.rating, 3, "{fixture}");
+    assert_eq!(a.cull.notes.as_deref(), Some("keeper"), "{fixture}");
     assert_eq!(
         a.cull.tags,
         vec!["trip".to_string()],
-        "tag links kept (ids preserved)"
+        "{fixture}: tag links kept (ids preserved)"
     );
-    assert_eq!(a.metadata.cpp, 1, "pre-cpp metadata defaults to mosaic");
+    assert_eq!(
+        a.metadata.cpp, 1,
+        "{fixture}: pre-cpp metadata defaults to mosaic"
+    );
 
-    // The migrated schema accepts a second frame of an existing path (the
-    // whole point of v1) but still rejects a duplicate (path, frame).
-    drop(cat);
+    let b = cat
+        .get(2)
+        .unwrap()
+        .unwrap_or_else(|| panic!("{fixture}: asset 2 missing"));
+    assert_eq!(b.filename, "b.cr3", "{fixture}");
+    assert_eq!(b.cull.rating, 0, "{fixture}");
+    assert!(b.cull.tags.is_empty(), "{fixture}");
+}
+
+#[test]
+fn all_historical_fixtures_upgrade_to_current_schema_intact() {
+    let fixtures = discover_fixtures();
+    assert!(!fixtures.is_empty(), "no schema_v*.sql fixtures found");
+
+    for fixture in &fixtures {
+        let (_tmp, db) = build_fixture_db(fixture);
+
+        // First open: migrates (if needed) and lands on the current version.
+        let cat = Catalog::open(&db).unwrap_or_else(|e| panic!("opening {fixture} failed: {e}"));
+        assert_invariants(&cat, fixture);
+        drop(cat);
+
+        let version: i32 = Connection::open(&db)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            version, SCHEMA_VERSION,
+            "{fixture} did not land on the current schema version"
+        );
+
+        // Second open: must be a no-op (no re-migration, no data loss).
+        let cat = Catalog::open(&db).unwrap_or_else(|e| panic!("reopening {fixture}: {e}"));
+        assert_invariants(&cat, fixture);
+    }
+}
+
+/// v1-specific behavior (not a cross-version invariant): the whole point of
+/// the v0→v1 migration is that a second frame of an existing path becomes
+/// legal, while a true duplicate (path, frame) still isn't.
+#[test]
+fn after_migrating_from_v0_the_schema_accepts_a_second_frame_of_the_same_path() {
+    let (_tmp, db) = build_fixture_db("schema_v0.sql");
+    drop(Catalog::open(&db).unwrap()); // migrate
+
     let conn = Connection::open(&db).unwrap();
-    let version: i32 = conn
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(version, 1);
     let insert_frame = |frame: i64| {
         conn.execute(
             r#"INSERT INTO assets
@@ -54,17 +130,6 @@ fn v0_catalog_migrates_preserving_assets_and_tags() {
     };
     insert_frame(1).expect("same path, new frame: allowed after migration");
     insert_frame(1).expect_err("duplicate (path, frame): still rejected");
-}
-
-#[test]
-fn reopening_a_migrated_catalog_is_a_noop() {
-    let tmp = tempfile::tempdir().unwrap();
-    let db = tmp.path().join("legacy.rpedb");
-    build_v0_catalog(&db);
-
-    drop(Catalog::open(&db).unwrap()); // migrate
-    let cat = Catalog::open(&db).unwrap(); // reopen at v1
-    assert_eq!(cat.count().unwrap(), 2);
 }
 
 #[test]

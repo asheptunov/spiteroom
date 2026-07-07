@@ -1,0 +1,146 @@
+# Catalog compatibility policy
+
+The catalog (`crates/rpe-catalog`, a SQLite file conventionally named
+`catalog.rpedb`) is versioned, backed up, and integrity-checked so that an app
+update never silently corrupts or loses a user's library. This doc is the
+process to follow when the schema or its data changes, plus the mechanisms
+that back it (#97).
+
+## Schema versioning
+
+- `PRAGMA user_version` (an integer SQLite stores in the file header) is the
+  catalog's schema version, tracked in code as `SCHEMA_VERSION` in
+  `crates/rpe-catalog/src/store.rs`.
+- Opening a catalog older than `SCHEMA_VERSION` runs its migrations
+  stepwise, oldest→newest (v0→v1→v2…), each in its own transaction, so any
+  historical catalog upgrades through the whole chain in one open.
+- Opening a catalog **newer** than `SCHEMA_VERSION` refuses outright
+  (`CatalogError::SchemaTooNew`) rather than risk misreading data the running
+  build doesn't understand. The error message points at the catalog's
+  `backups/` directory as the recovery path (an older build can't safely
+  downgrade a newer catalog in place).
+
+### When a SQL schema change is needed
+
+1. **Freeze the current schema** as `crates/rpe-catalog/tests/fixtures/schema_vN.sql`
+   before changing it, where `N` is the *current* `SCHEMA_VERSION` — a plain
+   SQL dump of `CREATE TABLE`/`CREATE INDEX` plus a couple of representative
+   seed rows, ending in `PRAGMA user_version = N;`. SQL text, not a binary
+   `.rpedb`, so the fixture is reviewable and diffable in the PR. See the
+   existing `schema_v0.sql` / `schema_v1.sql` for the shape.
+2. **Bump `SCHEMA_VERSION`** and write a `migrate_vN_to_vN+1` step in
+   `store.rs`, following the existing `migrate_v0_to_v1` (SQLite can't alter
+   constraints in place, so a constraint change means rebuild-the-table:
+   create the new shape, `INSERT ... SELECT` the old rows across preserving
+   ids, drop the old table, rename).
+3. **The fixture corpus test must pass for every historical fixture.**
+   `crates/rpe-catalog/tests/schema_migration.rs`'s
+   `all_historical_fixtures_upgrade_to_current_schema_intact` discovers every
+   `tests/fixtures/schema_v*.sql` file from the directory itself (no separate
+   list to update), opens each through `Catalog::open`, and asserts the same
+   invariants (asset count, field values, tag links) survive regardless of
+   starting version — this is the "regression test against older versions"
+   the schema-versioning acceptance criteria require. Dropping in the new
+   fixture file from step 1 is enough to enroll it.
+4. **The premigration backup is automatic** — `init_schema` takes one before
+   running any migration on a non-empty catalog (see below) — but a new hop
+   should still be covered by a test asserting it happened, the same way
+   `after_migrating_from_v0_the_schema_accepts_a_second_frame_of_the_same_path`
+   in `schema_migration.rs` and the `backup_recovery.rs` tests do for v0→v1.
+
+### JSON-blob fields (no version bump needed)
+
+`metadata_json` and `develop_json` are serde JSON, not SQL columns, so most
+field additions don't need a schema bump at all:
+
+- New fields get `#[serde(default)]` (`crates/rpe-core/src/develop.rs`,
+  `metadata.rs`), so an **older-schema catalog opened by a newer build**
+  loads fine — the field is just absent and defaults.
+- Never add `#[serde(deny_unknown_fields)]` to these types — that would make
+  a **newer-schema catalog opened by an older build** (e.g. after a rollback)
+  fail to parse rows instead of just ignoring fields it doesn't know yet.
+- This is exercised on every corpus test run: the fixture files' seed data
+  intentionally omits fields that postdate them (e.g. `cpp` on
+  `ImageMetadata`), so a missing field silently defaulting is asserted, not
+  assumed.
+
+## Backups
+
+Backups are plain SQLite files, taken via the [SQLite Online Backup
+API](https://www.sqlite.org/backup.html) (`rusqlite::backup::Backup`) rather
+than a raw file copy — safe against a live WAL-mode connection, and produces a
+consistent single-file snapshot with no `-wal`/`-shm` sidecars. A user can
+rename one over the catalog by hand as a last resort.
+
+- **Location**: `backups/` next to the catalog file.
+- **Naming**: `<stem>-<YYYYMMDD-HHMMSS>-<reason>.rpedb`, where `reason` is one
+  of:
+  - `premigration` — taken automatically, mandatory, right before any schema
+    migration runs. If the backup fails, the open fails too (no migrating
+    without a safety net). Never auto-pruned — one per version bump, tiny in
+    count.
+  - `scheduled` — taken automatically at open time when the newest scheduled
+    backup is missing or more than a day old. Open-time, not exit-time
+    (exit/crash hooks are unreliable). Best-effort: a failed scheduled backup
+    doesn't block opening.
+  - `manual` — taken on explicit user request (`rpe catalog backup`, GUI
+    "Back Up Catalog Now").
+- **Retention**: the newest 10 `scheduled` + `manual` backups combined are
+  kept; older ones are pruned automatically. `premigration` backups are
+  exempt.
+
+## Integrity checking
+
+Two tiers, both returning a structured `IntegrityReport` (a list of
+`Finding`s with severity, an optional asset id, and a message) rather than
+bare pass/fail, so a caller can point at exactly which asset is affected:
+
+- **Quick** (`Catalog::check_quick`) — `PRAGMA quick_check` +
+  `PRAGMA foreign_key_check`. Runs on **every open**; milliseconds on a
+  photo-catalog-sized DB. A failure here fails the open itself
+  (`CatalogError::IntegrityFailed`) rather than handing back a catalog that
+  looks open but is actually broken.
+- **Deep** (`Catalog::check_deep`) — quick check's PRAGMAs plus
+  `PRAGMA integrity_check` and app-level row validation (every
+  `metadata_json`/`develop_json` parses, `label` parses via
+  `ColorLabel::parse`, `rating` is in `0..=5`). On-demand only (`rpe catalog
+  check --deep`, GUI "Check Catalog Integrity…") — too slow to run on every
+  open at scale.
+
+## Recovery
+
+When a catalog fails to open, the recovery path is **restore from a backup**,
+not attempted SQLite salvage (`rusqlite` doesn't expose `.recover`; out of
+scope). The flow (`rpe_catalog::restore_backup`, `rpe catalog restore`, the
+GUI recovery screen):
+
+1. Move the existing file aside to `<stem>.corrupt-<ts>.<ext>` — **never
+   deleted** — along with its `-wal`/`-shm` sidecars if present.
+2. Copy the chosen backup (default: the newest) into place.
+3. Reopen.
+
+`restore_backup` is a free function, not a `Catalog` method: the catalog must
+already be closed (every `Connection` dropped) before calling it, since it's
+a plain file operation that doesn't coordinate with a live connection —
+important on Windows, where an open handle blocks the rename/copy outright.
+
+## Keybindings (a related, separately-handled case)
+
+User keybindings (`crates/rpe-gui/src/keymap.rs`) aren't a SQLite catalog, but
+follow the same "never silently lose user state" principle: `write_replaceable`
+writes a `.bak` alongside the config on every save, and `load_report()` falls
+back to it (then to defaults) with a user-visible warning if the primary file
+fails to parse. It predates and doesn't share code with the catalog backup
+system above — the two failure/recovery shapes (a growing SQLite file vs. a
+small config file rewritten in full each save) are different enough that a
+shared abstraction wouldn't simplify either.
+
+**Known asymmetry, not yet addressed:** `Keymap::from_config` (`keymap.rs`)
+rejects the *entire* file if any single line has a binding id the running
+build doesn't recognize (`normalize_binding_id`, `keymap.rs:832`). A config
+saved by a newer build can therefore fail outright on an older one after a
+rollback — falling back to `.bak`/defaults and losing every customization,
+not just the unrecognized one. Catalogs don't have this problem (JSON blobs
+default unknown-absent fields per the policy above); keybindings could adopt
+the same warn-and-skip-the-unknown-line shape, but that's a separate,
+optional change to `keymap.rs`, not covered by this policy doc.

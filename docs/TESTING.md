@@ -17,6 +17,12 @@ makes this achievable — every core feature is exercisable headlessly.
 The **CLI E2E suite** is the owner-facing regression surface: it runs the real
 binary the way a user would, and its assertions read like a session transcript.
 
+The catalog has its own layer of "does old data still work" coverage: a
+per-schema-version SQL fixture corpus in `crates/rpe-catalog/tests/fixtures/`
+that every historical version regression-tests against on every run. See
+[`CATALOG-COMPAT.md`](CATALOG-COMPAT.md) for the versioning/backup/recovery
+policy and the checklist for adding a fixture when the schema changes.
+
 ## The E2E rule
 
 **Test a change at the outermost layer it affects** — unit tests alone are only
