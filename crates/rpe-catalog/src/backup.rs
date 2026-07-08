@@ -2,8 +2,12 @@
 //! WAL-mode connection, unlike a raw file copy — see `docs/CATALOG-COMPAT.md`).
 //!
 //! Backups live in a `backups/` directory next to the catalog file, named
-//! `<stem>-<YYYYMMDD-HHMMSS>-<reason>.rpedb`. They are plain SQLite files: a
-//! user can rename one over the catalog by hand as a last resort.
+//! `<stem>-<YYYYMMDD-HHMMSS.ffffff>-<reason>.rpedb`. They are plain SQLite
+//! files: a user can rename one over the catalog by hand as a last resort.
+//! Sub-second precision matters: a "scheduled" backup at open and an
+//! immediately-following "manual" backup (e.g. a CLI test doing both in one
+//! run) can otherwise land in the same wall-clock second, and "restore
+//! defaults to the newest backup" needs a real, not tied, ordering.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -51,12 +55,25 @@ pub struct BackupInfo {
     pub path: PathBuf,
     pub reason: BackupReason,
     /// Parsed from the filename (not the file's mtime — mtimes lie after
-    /// file copies, e.g. when a backup dir itself is copied).
+    /// file copies, e.g. when a backup dir itself is copied). Carries
+    /// microsecond precision for unambiguous sorting; use
+    /// [`BackupInfo::created_at_display`] to show it to a user.
     pub created_at: NaiveDateTime,
 }
 
+impl BackupInfo {
+    /// `created_at` at whole-second precision, for CLI/GUI display — the
+    /// stored microseconds exist to break sort ties, not to be read by a
+    /// human.
+    pub fn created_at_display(&self) -> String {
+        self.created_at.format("%Y-%m-%d %H:%M:%S").to_string()
+    }
+}
+
 /// Timestamp format used in backup filenames and parsed back out of them.
-const TIMESTAMP_FORMAT: &str = "%Y%m%d-%H%M%S";
+/// Microsecond precision (not just whole seconds) so two backups taken
+/// moments apart still sort deterministically instead of tying.
+const TIMESTAMP_FORMAT: &str = "%Y%m%d-%H%M%S%.6f";
 
 fn backups_dir(catalog_path: &Path) -> PathBuf {
     catalog_path
@@ -146,7 +163,16 @@ pub fn list_backups(catalog_path: impl AsRef<Path>) -> Result<Vec<BackupInfo>> {
             out.push(info);
         }
     }
-    out.sort_by_key(|b| std::cmp::Reverse(b.created_at));
+    // Microsecond `created_at` collisions should be exceedingly rare, but a
+    // tie there must still resolve the same way every time rather than
+    // falling back to `read_dir`'s platform-dependent enumeration order —
+    // `restore` picking a different backup on a rerun of the exact same
+    // scenario would defeat the point of "newest" being well-defined.
+    out.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| a.path.cmp(&b.path))
+    });
     Ok(out)
 }
 

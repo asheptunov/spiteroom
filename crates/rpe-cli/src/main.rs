@@ -528,7 +528,7 @@ fn print_backups(backups: &[rpe_catalog::BackupInfo]) {
         println!(
             "    {:<12} {}  ({} ago)  {}",
             b.reason.as_str(),
-            b.created_at,
+            b.created_at_display(),
             format_age(now - b.created_at),
             b.path.display()
         );

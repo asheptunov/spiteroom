@@ -181,7 +181,7 @@ impl RecoveryScreen {
                                 ui.label(format!(
                                     "{:<12} {}  {}",
                                     backup.reason.as_str(),
-                                    backup.created_at,
+                                    backup.created_at_display(),
                                     backup.path.display()
                                 ));
                                 if ui.button("Restore from this backup").clicked() {
