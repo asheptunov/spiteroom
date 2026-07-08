@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread;
+use std::time::Instant;
 
 use egui::{Context, TextureHandle};
 use rpe_catalog::AssetId;
@@ -71,6 +72,9 @@ struct Request {
 struct Response {
     generation: u64,
     result: Result<(RenderedImage, RgbHistogram, usize), String>,
+    /// Wall-clock time of the render pass that produced this response (the
+    /// settings-dependent tail only, not decode), for the debug overlay.
+    render_ms: f32,
 }
 
 /// The background render worker's UI-side handles.
@@ -112,6 +116,12 @@ pub struct LivePreview {
     error: Option<String>,
     /// Cancel flag for the in-flight request; tripped when a newer edit supersedes.
     cancel: Option<Arc<AtomicBool>>,
+    /// Duration of the most recently accepted render pass, for the debug
+    /// overlay. When a generation lands in two passes (proxy then full) within
+    /// one `poll`, this ends up holding the full pass's duration, since it's
+    /// overwritten as responses drain in arrival order — that's intended, not
+    /// a bug to "fix" by keeping the proxy timing around.
+    last_render_ms: Option<f32>,
 }
 
 impl LivePreview {
@@ -202,6 +212,11 @@ impl LivePreview {
         self.in_flight
     }
 
+    /// Duration of the most recently accepted render pass, in milliseconds.
+    pub fn last_render_ms(&self) -> Option<f32> {
+        self.last_render_ms
+    }
+
     /// Whether the shown render already covers `desired`: same asset/path and
     /// settings, at least as fine as the downsample asked for. Zooming *out*
     /// then asks for nothing new - painting downscales the finer texture for
@@ -239,6 +254,7 @@ impl LivePreview {
                 continue; // superseded by a newer edit
             }
             self.in_flight = false;
+            self.last_render_ms = Some(resp.render_ms);
             match resp.result {
                 Ok((img, hist, downsample)) => {
                     // One reused texture slot (single active asset); the old
@@ -333,6 +349,7 @@ fn worker_loop(rx: Receiver<Request>, tx: Sender<Response>, ctx: Context) {
             let _ = tx.send(Response {
                 generation: req.generation,
                 result: Err(e),
+                render_ms: 0.0,
             });
             ctx.request_repaint();
             continue;
@@ -351,12 +368,14 @@ fn worker_loop(rx: Receiver<Request>, tx: Sender<Response>, ctx: Context) {
 
         // Proxy pass: a fast, low-res render for instant feedback while dragging.
         if proxy_ds != full_ds {
+            let started = Instant::now();
             match render_pass(&renderer, &mut caches, &req, proxy_ds) {
                 Some(result) => {
                     if tx
                         .send(Response {
                             generation: req.generation,
                             result,
+                            render_ms: started.elapsed().as_secs_f32() * 1000.0,
                         })
                         .is_err()
                     {
@@ -381,12 +400,14 @@ fn worker_loop(rx: Receiver<Request>, tx: Sender<Response>, ctx: Context) {
 
         // Full pass: the settled, full-quality render (or the only pass when the
         // target was already coarse enough that no proxy was worthwhile).
+        let started = Instant::now();
         match render_pass(&renderer, &mut caches, &req, full_ds) {
             Some(result) => {
                 if tx
                     .send(Response {
                         generation: req.generation,
                         result,
+                        render_ms: started.elapsed().as_secs_f32() * 1000.0,
                     })
                     .is_err()
                 {
@@ -539,6 +560,7 @@ mod tests {
             .send(Response {
                 generation: 2,
                 result: Ok((img, hist, 1)),
+                render_ms: 1.0,
             })
             .unwrap();
         lp.poll(&ctx);
@@ -593,6 +615,10 @@ mod tests {
                 .recv_timeout(Duration::from_secs(20))
                 .expect("worker should respond");
             max_gen = max_gen.max(resp.generation);
+            assert!(
+                resp.render_ms >= 0.0,
+                "every delivered response carries a real render duration"
+            );
             if let Ok((img, _, _)) = &resp.result {
                 if resp.generation == LAST {
                     let longest = img.width.max(img.height);
@@ -624,6 +650,48 @@ mod tests {
             *gen_last.last().unwrap() > PROXY_MAX_DIM,
             "final pass refines to full resolution, got {}",
             gen_last.last().unwrap()
+        );
+    }
+
+    #[test]
+    fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
+        let ctx = Context::default();
+        let (mut lp, _req_rx, resp_tx) = headless();
+        lp.generation = 1;
+
+        let frame = || {
+            let img = RenderedImage {
+                width: 1,
+                height: 1,
+                rgba: vec![0, 0, 0, 255],
+            };
+            let hist = img.histogram(HISTOGRAM_BINS);
+            Ok((img, hist, 1))
+        };
+
+        // Proxy pass lands first, then the full pass — both for the same
+        // generation, as a real drag settling would deliver them.
+        resp_tx
+            .send(Response {
+                generation: 1,
+                result: frame(),
+                render_ms: 5.0,
+            })
+            .unwrap();
+        resp_tx
+            .send(Response {
+                generation: 1,
+                result: frame(),
+                render_ms: 40.0,
+            })
+            .unwrap();
+
+        lp.poll(&ctx);
+
+        assert_eq!(
+            lp.last_render_ms(),
+            Some(40.0),
+            "when both passes drain in one poll, the later (full) pass's duration wins"
         );
     }
 
