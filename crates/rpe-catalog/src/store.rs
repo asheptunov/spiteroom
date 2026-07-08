@@ -60,7 +60,7 @@ pub struct NewAsset {
 /// Current catalog schema version, stored in SQLite's `PRAGMA user_version`.
 /// v0 = the original unversioned schema (one asset per file, `path` UNIQUE);
 /// v1 = roll-file support (`frame_index` column, `UNIQUE(path, frame_index)`).
-const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 1;
 
 /// A catalog database.
 pub struct Catalog {
