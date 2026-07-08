@@ -48,6 +48,11 @@ enum Command {
         #[arg(long, requires = "copy_to")]
         flat: bool,
     },
+    /// Catalog maintenance: info, integrity checks, backups, and recovery.
+    Catalog {
+        #[command(subcommand)]
+        action: CatalogAction,
+    },
     /// Re-check originals on disk and flag any that are now missing (or have
     /// reappeared). Never reads pixels or modifies originals.
     Rescan,
@@ -180,6 +185,34 @@ struct ListArgs {
 }
 
 #[derive(Subcommand)]
+enum CatalogAction {
+    /// Show the catalog's path, schema version, asset count, and known
+    /// backups. Reads the file directly rather than opening it, so it works
+    /// even on a corrupt or newer-schema catalog.
+    Info,
+    /// Run an integrity check: quick by default (every-open checks), or
+    /// `--deep` for the slower on-demand check plus per-row validation.
+    /// Prints any findings and exits 1 if the catalog isn't clean.
+    Check {
+        #[arg(long)]
+        deep: bool,
+    },
+    /// Take a manual backup now and print its path.
+    Backup,
+    /// List known backups, newest first.
+    Backups,
+    /// Restore the catalog from a backup (default: the newest one). The
+    /// existing file, if any, is moved aside rather than deleted. Refuses to
+    /// clobber a catalog that currently opens clean unless `--force`d.
+    Restore {
+        #[arg(long, value_name = "FILE")]
+        from: Option<PathBuf>,
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum DevelopAction {
     /// Print current develop settings.
     Show { id: i64 },
@@ -251,8 +284,15 @@ fn main() -> Result<()> {
         return cmd_parity(&raw, &reference, &set, compare_dim, diff.as_deref());
     }
 
-    let catalog = Catalog::open(&cli.catalog)
-        .with_context(|| format!("opening catalog {}", cli.catalog.display()))?;
+    // Catalog maintenance operates on the file directly for `info`/`backups`/
+    // `restore` (which must work on a corrupt or not-yet-existing catalog);
+    // `check`/`backup` open normally. None of this goes through the
+    // unconditional open below.
+    if let Command::Catalog { action } = cmd {
+        return cmd_catalog(&cli.catalog, action);
+    }
+
+    let catalog = open_catalog(&cli.catalog)?;
 
     match cmd {
         Command::Import {
@@ -320,6 +360,7 @@ fn main() -> Result<()> {
             max_dim,
         } => cmd_render(&catalog, id, bins, out.as_deref(), max_dim),
         Command::Parity { .. } => unreachable!("handled before catalog open"),
+        Command::Catalog { .. } => unreachable!("handled before catalog open"),
     }
 }
 
@@ -372,6 +413,140 @@ fn cmd_import(
         println!("  FAILED {}: {reason}", path.display());
     }
     Ok(())
+}
+
+fn open_catalog(path: &Path) -> Result<Catalog> {
+    Catalog::open(path).with_context(|| format!("opening catalog {}", path.display()))
+}
+
+fn cmd_catalog(path: &Path, action: CatalogAction) -> Result<()> {
+    match action {
+        CatalogAction::Info => cmd_catalog_info(path),
+        CatalogAction::Check { deep } => cmd_catalog_check(path, deep),
+        CatalogAction::Backup => cmd_catalog_backup(path),
+        CatalogAction::Backups => cmd_catalog_backups(path),
+        CatalogAction::Restore { from, force } => cmd_catalog_restore(path, from, force),
+    }
+}
+
+fn cmd_catalog_info(path: &Path) -> Result<()> {
+    println!("catalog: {}", path.display());
+    if !path.exists() {
+        println!("  (no catalog at this path yet)");
+    } else {
+        match rpe_catalog::peek(path) {
+            Ok(info) => {
+                println!("  schema version : {}", info.schema_version);
+                match info.asset_count {
+                    Some(n) => println!("  assets         : {n}"),
+                    None => println!("  assets         : unknown (no assets table)"),
+                }
+            }
+            Err(e) => println!("  (failed to read: {e})"),
+        }
+    }
+    print_backups(&rpe_catalog::list_backups(path)?);
+    Ok(())
+}
+
+fn cmd_catalog_check(path: &Path, deep: bool) -> Result<()> {
+    // A successful open() has already run (and passed) the quick check, so
+    // there's nothing further to do for the non-deep case.
+    let catalog = open_catalog(path)?;
+    if !deep {
+        println!("catalog is clean (quick check)");
+        return Ok(());
+    }
+    let report = catalog.check_deep()?;
+    if report.is_clean() {
+        println!("catalog is clean (deep check)");
+        return Ok(());
+    }
+    println!("{} finding(s) (deep check):", report.findings.len());
+    for f in &report.findings {
+        let severity = match f.severity {
+            rpe_catalog::Severity::Warning => "warning",
+            rpe_catalog::Severity::Error => "error",
+        };
+        match f.asset_id {
+            Some(id) => println!("  [{severity}] asset {id}: {}", f.message),
+            None => println!("  [{severity}] {}", f.message),
+        }
+    }
+    Err(anyhow!("{} integrity finding(s)", report.findings.len()))
+}
+
+fn cmd_catalog_backup(path: &Path) -> Result<()> {
+    let catalog = open_catalog(path)?;
+    let info = catalog.backup(rpe_catalog::BackupReason::Manual)?;
+    println!("backed up to {}", info.path.display());
+    Ok(())
+}
+
+fn cmd_catalog_backups(path: &Path) -> Result<()> {
+    print_backups(&rpe_catalog::list_backups(path)?);
+    Ok(())
+}
+
+fn cmd_catalog_restore(path: &Path, from: Option<PathBuf>, force: bool) -> Result<()> {
+    let backup_path = match from {
+        Some(p) => p,
+        None => {
+            rpe_catalog::list_backups(path)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow!("no backups found for {}", path.display()))?
+                .path
+        }
+    };
+    // Only refuse over an *existing* catalog that opens clean — restoring
+    // into a path with no catalog yet (e.g. the original was deleted
+    // outright) is always allowed.
+    if !force && path.exists() {
+        if let Ok(cat) = Catalog::open(path) {
+            drop(cat); // Windows: every Connection must close before the file move below.
+            return Err(anyhow!(
+                "catalog {} currently opens clean; use --force to restore over it",
+                path.display()
+            ));
+        }
+    }
+    let aside = rpe_catalog::restore_backup(path, &backup_path)?;
+    println!("restored {} from {}", path.display(), backup_path.display());
+    println!("previous catalog moved to {}", aside.display());
+    Ok(())
+}
+
+fn print_backups(backups: &[rpe_catalog::BackupInfo]) {
+    if backups.is_empty() {
+        println!("  backups        : none");
+        return;
+    }
+    println!("  backups        : {} known (newest first)", backups.len());
+    let now = chrono::Local::now().naive_local();
+    for b in backups {
+        println!(
+            "    {:<12} {}  ({} ago)  {}",
+            b.reason.as_str(),
+            b.created_at,
+            format_age(now - b.created_at),
+            b.path.display()
+        );
+    }
+}
+
+fn format_age(d: chrono::Duration) -> String {
+    let secs = d.num_seconds().max(0);
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    if days > 0 {
+        return format!("{days}d {hours}h");
+    }
+    let minutes = (secs % 3_600) / 60;
+    if hours > 0 {
+        return format!("{hours}h {minutes}m");
+    }
+    format!("{minutes}m")
 }
 
 fn cmd_rescan(catalog: &Catalog) -> Result<()> {

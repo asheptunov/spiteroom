@@ -480,6 +480,104 @@ fn relink_cli_no_fan_out_leaves_sibling_missing() {
         .stdout(predicate::str::contains("b.arw").and(predicate::str::contains("a.arw").not()));
 }
 
+/// Overwrite `path`'s bytes with garbage and drop any WAL sidecars, so it
+/// fails to open cleanly no matter what committed data lived in the sidecar.
+fn corrupt_catalog_file(path: &Path) {
+    std::fs::write(path, vec![0xffu8; 4096]).unwrap();
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let _ = std::fs::remove_file(sidecar);
+    }
+}
+
+#[test]
+fn catalog_info_reports_schema_version_and_backups() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    drop(Catalog::open(&cat_path).unwrap());
+
+    rpe(&cat_path)
+        .args(["catalog", "info"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("schema version : 1")
+                .and(predicate::str::contains("assets         : 0")),
+        );
+}
+
+#[test]
+fn catalog_backup_then_backups_lists_it() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    drop(Catalog::open(&cat_path).unwrap());
+
+    rpe(&cat_path)
+        .args(["catalog", "backup"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("backed up to"));
+
+    rpe(&cat_path)
+        .args(["catalog", "backups"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("manual"));
+}
+
+#[test]
+fn catalog_check_passes_clean_then_fails_on_corruption() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    drop(Catalog::open(&cat_path).unwrap());
+
+    rpe(&cat_path)
+        .args(["catalog", "check"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("catalog is clean"));
+
+    corrupt_catalog_file(&cat_path);
+
+    rpe(&cat_path).args(["catalog", "check"]).assert().failure();
+}
+
+#[test]
+fn catalog_restore_refuses_a_clean_catalog_then_recovers_a_corrupt_one() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    let cat = Catalog::open(&cat_path).unwrap();
+    insert_synthetic_asset(&cat, "/library/a.arw", "hash-a", "2026-06-13T08:00:00");
+    drop(cat);
+
+    rpe(&cat_path)
+        .args(["catalog", "backup"])
+        .assert()
+        .success();
+
+    // Refuses without --force while the catalog still opens clean.
+    rpe(&cat_path)
+        .args(["catalog", "restore"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--force"));
+
+    corrupt_catalog_file(&cat_path);
+
+    rpe(&cat_path)
+        .args(["catalog", "restore"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("restored").and(predicate::str::contains("moved to")));
+
+    rpe(&cat_path)
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("a.arw"));
+}
+
 #[test]
 fn relink_cli_wrong_file_keeps_asset_missing() {
     let dir = tempdir().unwrap();
