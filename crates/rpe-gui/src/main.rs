@@ -32,8 +32,9 @@ use eframe::egui;
 use egui::load::SizedTexture;
 
 use rpe_catalog::{
-    Asset, AssetId, Catalog, ColorLabel, Flag, FolderFilter, Module, RelinkOptions, RelinkReport,
-    RelinkSearch, RelinkTarget, Session,
+    Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, Flag, FolderFilter,
+    IntegrityReport, Module, OpenReport, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget,
+    Session, Severity,
 };
 use rpe_core::{
     Crop, DevelopSettings, ExportFormat, Profile, RgbHistogram, WhiteBalance, DEFAULT_JPEG_QUALITY,
@@ -69,17 +70,21 @@ fn main() -> eframe::Result<()> {
         std::process::exit(1);
     }
 
-    let catalog = match Catalog::open(&catalog_path) {
-        Ok(c) => c,
+    // A failed open no longer exits: the user gets a recovery screen (list
+    // backups, restore, retry) instead of the app silently vanishing.
+    let state = match Catalog::open_with_report(&catalog_path) {
+        Ok((catalog, report)) => {
+            logging::log_line(format!("opened catalog: {}", catalog_path.display()));
+            RpeAppState::Open(Box::new(RpeApp::new_with_report(catalog, report)))
+        }
         Err(e) => {
             logging::log_line(format!(
                 "failed to open catalog {}: {e}",
                 catalog_path.display()
             ));
-            std::process::exit(1);
+            RpeAppState::Recovery(RecoveryScreen::new(catalog_path, e.to_string()))
         }
     };
-    logging::log_line(format!("opened catalog: {}", catalog_path.display()));
 
     let options = eframe::NativeOptions {
         // See `platform::renderer` for the cross-platform backend rationale.
@@ -93,13 +98,124 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "RawPhotoEditor",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             // Ctrl+= / Ctrl+- zoom the develop *image*, not the whole UI —
             // egui's built-in UI scaling would otherwise eat those keys.
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-            Ok(Box::new(RpeApp::new(catalog)))
+            Ok(Box::new(state))
         }),
     )
+}
+
+/// Top-level app state: either a normally open catalog, or — replacing the
+/// old log-and-`exit(1)` behavior — a recovery screen offering to restore
+/// from a backup and retry.
+enum RpeAppState {
+    Open(Box<RpeApp>),
+    Recovery(RecoveryScreen),
+}
+
+impl eframe::App for RpeAppState {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        match self {
+            RpeAppState::Open(app) => app.ui(ui, frame),
+            RpeAppState::Recovery(screen) => match screen.ui(ui) {
+                RecoveryOutcome::None => {}
+                RecoveryOutcome::Recovered(catalog) => {
+                    *self = RpeAppState::Open(Box::new(RpeApp::new(catalog)));
+                }
+                // Same shutdown path as the OS close button / quit shortcut,
+                // rather than a raw process exit from inside a paint callback.
+                RecoveryOutcome::Quit => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+            },
+        }
+    }
+}
+
+/// Shown in place of the normal app when the catalog fails to open. Lists
+/// known backups (read directly off disk — no open catalog is needed) and
+/// offers to restore one and retry.
+struct RecoveryScreen {
+    catalog_path: PathBuf,
+    error: String,
+    backups: Vec<BackupInfo>,
+    restore_error: Option<String>,
+}
+
+enum RecoveryOutcome {
+    None,
+    Recovered(Catalog),
+    Quit,
+}
+
+impl RecoveryScreen {
+    fn new(catalog_path: PathBuf, error: String) -> Self {
+        let backups = rpe_catalog::list_backups(&catalog_path).unwrap_or_default();
+        Self {
+            catalog_path,
+            error,
+            backups,
+            restore_error: None,
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui) -> RecoveryOutcome {
+        let mut outcome = RecoveryOutcome::None;
+        ui.vertical_centered(|ui| {
+            ui.add_space(40.0);
+            ui.heading("Catalog couldn't be opened");
+            ui.label(format!("Path: {}", self.catalog_path.display()));
+            ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
+            ui.add_space(16.0);
+
+            if self.backups.is_empty() {
+                ui.label("No backups were found next to this catalog.");
+            } else {
+                ui.label("Restore from a backup (newest first):");
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        for backup in &self.backups {
+                            ui.horizontal(|ui| {
+                                ui.label(format!(
+                                    "{:<12} {}  {}",
+                                    backup.reason.as_str(),
+                                    backup.created_at_display(),
+                                    backup.path.display()
+                                ));
+                                if ui.button("Restore from this backup").clicked() {
+                                    match restore_and_reopen(&self.catalog_path, &backup.path) {
+                                        Ok(cat) => outcome = RecoveryOutcome::Recovered(cat),
+                                        Err(msg) => self.restore_error = Some(msg),
+                                    }
+                                }
+                            });
+                        }
+                    });
+            }
+
+            if let Some(err) = &self.restore_error {
+                ui.add_space(8.0);
+                ui.colored_label(egui::Color32::LIGHT_RED, err);
+            }
+
+            ui.add_space(16.0);
+            if ui.button("Quit").clicked() {
+                outcome = RecoveryOutcome::Quit;
+            }
+        });
+        outcome
+    }
+}
+
+/// Restore `catalog_path` from `backup_path` and reopen it, folding both
+/// steps' errors into one message for the recovery screen to display.
+fn restore_and_reopen(catalog_path: &Path, backup_path: &Path) -> Result<Catalog, String> {
+    rpe_catalog::restore_backup(catalog_path, backup_path)
+        .map_err(|e| format!("restore failed: {e}"))?;
+    Catalog::open(catalog_path)
+        .map_err(|e| format!("restored, but the catalog still won't open: {e}"))
 }
 
 fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
@@ -163,6 +279,8 @@ struct RpeApp {
     keymap: Keymap,
     /// Open Settings overlay (File > Settings), if any.
     settings_overlay: Option<SettingsOverlay>,
+    /// Open "Check Catalog Integrity…" results overlay, if any.
+    integrity_overlay: Option<IntegrityReport>,
 }
 
 /// Configuration for a pending export, shown as a modal overlay (File →
@@ -284,6 +402,7 @@ impl SettingsOverlay {
         Keymap::from_entries(&entries)
     }
 }
+
 /// State of the Import… dialog (Lightroom-style): a scanned source folder
 /// shown as a checkable thumbnail grid, plus the options applied on import.
 struct ImportOverlay {
@@ -501,6 +620,7 @@ impl RpeApp {
             preview_wheel_points: 0.0,
             keymap: keymap_report.keymap,
             settings_overlay: None,
+            integrity_overlay: None,
         };
         app.reload_assets();
         app.status = if let Some(warning) = keymap_warning {
@@ -508,6 +628,23 @@ impl RpeApp {
         } else {
             format!("{} asset(s)", app.assets.len())
         };
+        app
+    }
+
+    /// Like [`RpeApp::new`], but surfaces an [`OpenReport`] from
+    /// [`Catalog::open_with_report`] as a one-time status banner (e.g. "catalog
+    /// upgraded from v1; backup saved to …") so open-time side effects aren't
+    /// silent.
+    fn new_with_report(catalog: Catalog, report: OpenReport) -> Self {
+        let mut app = Self::new(catalog);
+        if let Some(v) = report.migrated_from {
+            let backup = report
+                .premigration_backup
+                .as_ref()
+                .map(|b| format!("; backup saved to {}", b.path.display()))
+                .unwrap_or_default();
+            app.status = format!("catalog upgraded from v{v}{backup}");
+        }
         app
     }
 
@@ -872,9 +1009,10 @@ fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool) -> String 
     )
 }
 
-impl eframe::App for RpeApp {
+impl RpeApp {
     // eframe 0.34 hands us the root `Ui` (not a `Context`); panels are shown
-    // with `show_inside(ui)`.
+    // with `show_inside(ui)`. Called from `RpeAppState`'s `eframe::App` impl —
+    // `RpeApp` itself only runs once a catalog is open.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.sync_working();
@@ -891,6 +1029,7 @@ impl eframe::App for RpeApp {
         self.import_overlay_ui(&ctx);
         self.export_overlay(&ctx);
         self.settings_overlay_ui(&ctx);
+        self.integrity_overlay_ui(&ctx);
         self.pump_import();
         if let Some(outcome) = self.exporter.poll() {
             self.status = match outcome {
@@ -902,9 +1041,7 @@ impl eframe::App for RpeApp {
             ctx.request_repaint();
         }
     }
-}
 
-impl RpeApp {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top_bar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
@@ -927,6 +1064,22 @@ impl RpeApp {
                     }
                     if ui.button("Settings...").clicked() {
                         self.open_settings_overlay();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .button("Back Up Catalog Now")
+                        .on_hover_text("Take a manual backup into the catalog's backups/ folder")
+                        .clicked()
+                    {
+                        self.status = match self.session.catalog.backup(BackupReason::Manual) {
+                            Ok(info) => format!("backed up to {}", info.path.display()),
+                            Err(e) => format!("backup failed: {e}"),
+                        };
+                        ui.close();
+                    }
+                    if ui.button("Check Catalog Integrity…").clicked() {
+                        self.open_integrity_overlay();
                         ui.close();
                     }
                 });
@@ -2347,6 +2500,59 @@ impl RpeApp {
             self.settings_overlay = Some(overlay);
         }
     }
+
+    /// Runs the deep integrity check (on-demand — not the quick check that
+    /// already ran at open) and opens the results as a modal.
+    fn open_integrity_overlay(&mut self) {
+        let report = match self.session.catalog.check_deep() {
+            Ok(report) => report,
+            Err(e) => {
+                self.status = format!("integrity check failed: {e}");
+                return;
+            }
+        };
+        self.integrity_overlay = Some(report);
+    }
+
+    fn integrity_overlay_ui(&mut self, ctx: &egui::Context) {
+        let Some(report) = &self.integrity_overlay else {
+            return;
+        };
+
+        let mut keep_open = true;
+        egui::Window::new("Catalog Integrity")
+            .collapsible(false)
+            .resizable(true)
+            .default_size(egui::vec2(640.0, 420.0))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut keep_open)
+            .show(ctx, |ui| {
+                if report.is_clean() {
+                    ui.label("No integrity issues found.");
+                } else {
+                    ui.label(format!("{} finding(s):", report.findings.len()));
+                    ui.separator();
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for f in &report.findings {
+                            let color = match f.severity {
+                                Severity::Error => egui::Color32::LIGHT_RED,
+                                Severity::Warning => egui::Color32::YELLOW,
+                            };
+                            let text = match f.asset_id {
+                                Some(id) => format!("asset {id}: {}", f.message),
+                                None => f.message.clone(),
+                            };
+                            ui.colored_label(color, text);
+                        }
+                    });
+                }
+            });
+
+        if !keep_open {
+            self.integrity_overlay = None;
+        }
+    }
+
     fn apply_settings_keybindings(&mut self, overlay: &mut SettingsOverlay) -> bool {
         overlay.error = None;
         overlay.message = None;
@@ -3247,6 +3453,44 @@ mod smoke {
         let catalog = root.path().join("missing").join("catalog.rpedb");
         ensure_catalog_parent(&catalog).unwrap();
         assert!(catalog.parent().unwrap().is_dir());
+    }
+
+    #[test]
+    fn recovery_screen_lists_known_backups_and_keeps_the_open_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("t.rpedb");
+        let cat = Catalog::open(&db).unwrap();
+        let info = cat.backup(BackupReason::Manual).unwrap();
+        drop(cat);
+
+        let screen = RecoveryScreen::new(db, "file is not a database".to_string());
+        assert_eq!(screen.error, "file is not a database");
+        // Opening a fresh catalog also takes a scheduled backup (none existed
+        // yet), so the manual one from above isn't the only one on disk.
+        assert!(screen.backups.iter().any(|b| b.path == info.path));
+    }
+
+    #[test]
+    fn new_with_report_surfaces_a_migration_banner() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("t.rpedb");
+        let cat = Catalog::open(&db).unwrap();
+        let backup_info = cat.backup(BackupReason::Manual).unwrap();
+        drop(cat);
+        let restored = Catalog::open_in_memory().unwrap();
+
+        let report = OpenReport {
+            migrated_from: Some(0),
+            premigration_backup: Some(backup_info.clone()),
+            scheduled_backup: None,
+        };
+        let app = RpeApp::new_with_report(restored, report);
+        assert!(app.status.contains("upgraded from v0"), "{}", app.status);
+        assert!(
+            app.status.contains(&backup_info.path.display().to_string()),
+            "{}",
+            app.status
+        );
     }
 
     #[test]

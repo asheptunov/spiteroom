@@ -15,6 +15,10 @@ No user-facing changes yet.
 - Catalog: `rpe catalog info/check/backup/backups/restore` — CLI commands to
   inspect schema version and backups, run an integrity check, take a manual
   backup, and recover a corrupted catalog from backup.
+- Catalog: a catalog that fails to open now shows a recovery screen (lists
+  backups, restores one, retries) instead of silently quitting; a successful
+  open that upgraded the schema shows a one-time banner naming the backup
+  taken; "Back Up Catalog Now" and "Check Catalog Integrity…" menu items.
 - Import: Lightroom-style import dialog with a thumbnail selection grid and
   per-import options.
 - Import: imports run in the background with a progress bar and cancel; the

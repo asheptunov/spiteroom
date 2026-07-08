@@ -136,6 +136,42 @@ fn retention_pruning_keeps_newest_ten_and_never_prunes_premigration() {
 }
 
 #[test]
+fn tied_timestamps_sort_the_same_way_every_time() {
+    // Two backups that would land on the exact same microsecond (e.g. a
+    // scheduled-at-open backup immediately followed by a manual one) must
+    // still order deterministically — "newest first" can't depend on
+    // `read_dir`'s platform-dependent enumeration order, or `restore`
+    // picking the newest backup would be non-reproducible.
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("catalog.rpedb");
+    let backups_dir = tmp.path().join("backups");
+    std::fs::create_dir_all(&backups_dir).unwrap();
+    let tied = "20260707-153012.482000";
+    std::fs::write(
+        backups_dir.join(format!("catalog-{tied}-scheduled.rpedb")),
+        b"x",
+    )
+    .unwrap();
+    std::fs::write(
+        backups_dir.join(format!("catalog-{tied}-manual.rpedb")),
+        b"x",
+    )
+    .unwrap();
+
+    let first = list_backups(&db).unwrap();
+    let second = list_backups(&db).unwrap();
+    assert_eq!(
+        first, second,
+        "listing the same tied backups twice must produce the same order"
+    );
+    assert_eq!(
+        first[0].reason,
+        BackupReason::Manual,
+        "on a tie, ordering falls back to path (\"manual\" < \"scheduled\")"
+    );
+}
+
+#[test]
 fn quick_check_passes_on_a_healthy_catalog() {
     let cat = Catalog::open_in_memory().unwrap();
     populate(&cat);
