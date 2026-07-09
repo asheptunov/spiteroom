@@ -46,7 +46,7 @@ jobs:
       - name: Cache test fixtures
         # Fixtures are immutable per release tag; key on the fetch script (it
         # names the fixture set) so the cache rolls when the set changes.
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: samples
           key: test-fixtures-${{ hashFiles('scripts/fetch-sample.sh') }}
@@ -103,7 +103,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
       - name: Cache test fixtures
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: samples
           key: test-fixtures-${{ hashFiles('scripts/fetch-sample.sh') }}
@@ -148,7 +148,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
       - name: Cache test fixtures
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: samples
           key: test-fixtures-${{ hashFiles('scripts/fetch-sample.sh') }}

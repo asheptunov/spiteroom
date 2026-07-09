@@ -35,7 +35,7 @@ jobs:
             libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
       - uses: Swatinem/rust-cache@v2
       - name: Cache test fixtures
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: samples
           key: test-fixtures-${{ hashFiles('scripts/fetch-sample.sh') }}
