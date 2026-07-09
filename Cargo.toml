@@ -30,6 +30,11 @@ sha2 = "0.10"
 # Misc
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 thiserror = "2"
+# Read-only XML parser for XMP sidecars (issue #14). Chosen over quick-xml
+# because sidecars are user-supplied: roxmltree is a safe, allocation-bounded
+# DOM parser with no active RustSec advisories, whereas quick-xml carries the
+# runtime DoS advisories deny.toml only tolerates for build-time wayland use.
+roxmltree = "0.20"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 
