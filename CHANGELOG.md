@@ -6,7 +6,13 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Added
+
+- Interop: read/write XMP sidecars (`<name>.xmp`) for Lightroom compatibility —
+  round-trips star rating (`xmp:Rating`), color label (`xmp:Label`), white
+  balance, the tone/color sliders, dehaze, Detail-panel sharpening, crop, and
+  orientation through Adobe's `crs:`/`tiff:` namespaces. Parsing accepts both
+  the attribute and element forms Lightroom emits and ignores unknown tags.
 
 ## 0.1.0 - 2026-07-07
 

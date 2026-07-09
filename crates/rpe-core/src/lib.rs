@@ -22,6 +22,7 @@ pub mod raw;
 pub mod render;
 #[doc(hidden)]
 pub mod test_support;
+pub mod xmp;
 
 pub use calibration::Calibration;
 pub use develop::{Crop, DevelopSettings, Profile, Sharpen, WhiteBalance};
