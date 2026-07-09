@@ -207,3 +207,25 @@ jobs:
             echo "::error::CLI command shapes changed but tests/cmd/*.trycmd weren't updated. Run 'TRYCMD=overwrite cargo test -p rpe-cli --test cli_trycmd' and commit the result to ACK the new command surface."
             exit 1
           fi
+
+  deny:
+    # Supply-chain policy (issue #20), driven by deny.toml. Doesn't compile the
+    # workspace — reads Cargo.lock + the RustSec DB — so it's fast and needs no
+    # system libs.
+    name: cargo-deny (supply chain)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@cargo-deny
+      # Deterministic gate: bans/licenses/sources change only when deps change,
+      # so a failure here is always actionable in the PR that caused it.
+      - name: Bans, licenses, sources
+        run: cargo deny check bans licenses sources
+      # Advisories are split out and non-blocking: the RustSec DB updates
+      # continuously, so a brand-new upstream advisory could otherwise red an
+      # unrelated PR. Surfaced here for triage (add to deny.toml `ignore` or
+      # bump the dep) without gating feature work.
+      - name: Advisories (informational)
+        continue-on-error: true
+        run: cargo deny check advisories
