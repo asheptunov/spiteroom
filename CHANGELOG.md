@@ -24,6 +24,13 @@ SemVer with `vX.Y.Z` Git tags.
 - macOS builds are ad-hoc signed and not notarized — first launch requires
   right-click → Open (or clearing the quarantine attribute).
 
+### Changed
+
+- Catalog: library filter/sort/paging now run in SQLite (`Catalog::query`),
+  pushing the filter — and, for the common sorts, the ordering and page — into
+  the database so large catalogs stay responsive without loading every asset
+  into memory. Results are identical to the previous in-memory behavior.
+
 ## 0.1.0 - 2026-07-07
 
 ### Added

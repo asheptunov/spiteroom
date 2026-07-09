@@ -10,7 +10,7 @@ use anyhow::{anyhow, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use rpe_catalog::{
-    group, sort, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, RelinkOptions,
+    group, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, QuerySpec, RelinkOptions,
     RelinkSearch, RelinkTarget, RollPolicy, SortKey, SortOrder,
 };
 use rpe_core::render::{Renderer, StageStatus};
@@ -629,8 +629,14 @@ fn cmd_list(catalog: &Catalog, args: &ListArgs) -> Result<()> {
         SortOrder::Asc
     };
 
-    let mut assets = rpe_catalog::filter(catalog.all_assets()?, &filter);
-    sort(&mut assets, sort_key, order);
+    // Push filter + sort into SQL (see `Catalog::query`) so this scales to
+    // catalogs too large to load fully in memory.
+    let spec = QuerySpec {
+        filter,
+        sort: Some((sort_key, order)),
+        page: None,
+    };
+    let assets = catalog.query(&spec)?;
 
     if assets.is_empty() {
         println!("(no matching assets)");

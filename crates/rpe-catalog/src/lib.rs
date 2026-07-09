@@ -25,8 +25,8 @@ pub use import::{
 pub use integrity::{Finding, IntegrityReport, Severity};
 pub use model::{Asset, AssetId, ColorLabel, CullState, Flag};
 pub use query::{
-    filter, folder_tree, group, sort, Filter, FolderFilter, FolderNode, Group, GroupBy, SortKey,
-    SortOrder,
+    filter, folder_tree, group, sort, Filter, FolderFilter, FolderNode, Group, GroupBy, Page,
+    QuerySpec, SortKey, SortOrder,
 };
 pub use rescan::{
     relink, relink_with, rescan, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget,

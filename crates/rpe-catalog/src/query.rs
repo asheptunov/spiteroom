@@ -1,8 +1,13 @@
 //! Filtering, sorting and grouping over catalogued assets. These drive what a
-//! catalog/library view would show. Operates in memory over loaded [`Asset`]s
-//! so grouping by arbitrary metadata stays simple; can move into SQL later if
-//! catalogs grow large.
+//! catalog/library view would show.
+//!
+//! The functions here ([`filter`], [`sort`], [`group`]) are the in-memory
+//! reference semantics. For catalogs too large to load fully, [`crate::Catalog::query`]
+//! runs the same [`Filter`]/sort/pagination against SQLite, pushing what it can
+//! into a `WHERE`/`ORDER BY`/`LIMIT` and falling back to these functions for the
+//! rest — so the two always agree. [`QuerySpec::apply`] is that shared oracle.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -384,4 +389,57 @@ fn non_empty(s: &str) -> String {
     } else {
         s.to_string()
     }
+}
+
+/// A window (page) of a query result: skip `offset` matches, then take up to
+/// `limit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Page {
+    pub offset: usize,
+    pub limit: usize,
+}
+
+/// A complete catalog query: [`Filter`], then an optional sort, then an optional
+/// page.
+///
+/// `sort == None` means the catalog's default order — capture time ascending
+/// with nulls last, then filename — the same order [`crate::Catalog::all_assets`]
+/// returns.
+#[derive(Debug, Clone, Default)]
+pub struct QuerySpec {
+    pub filter: Filter,
+    pub sort: Option<(SortKey, SortOrder)>,
+    pub page: Option<Page>,
+}
+
+impl QuerySpec {
+    /// Evaluate this query in memory over `assets`: filter, then sort, then page.
+    ///
+    /// This is the reference semantics — the oracle that the SQL-backed
+    /// [`crate::Catalog::query`] must reproduce. It is deliberately independent
+    /// of the input order (an unsorted `sort` still imposes the default order),
+    /// so the same result falls out regardless of how the rows were loaded.
+    pub fn apply(&self, assets: Vec<Asset>) -> Vec<Asset> {
+        let mut v = filter(assets, &self.filter);
+        match self.sort {
+            Some((key, order)) => sort(&mut v, key, order),
+            None => v.sort_by(default_order),
+        }
+        match self.page {
+            Some(p) => v.into_iter().skip(p.offset).take(p.limit).collect(),
+            None => v,
+        }
+    }
+}
+
+/// The catalog's default order: capture time ascending with nulls last, then
+/// filename (byte order). Mirrors `Catalog::all_assets`'s `ORDER BY`.
+pub(crate) fn default_order(a: &Asset, b: &Asset) -> Ordering {
+    // `false < true`, so a present capture time (is_none = false) sorts before a
+    // missing one — nulls last.
+    a.captured_at
+        .is_none()
+        .cmp(&b.captured_at.is_none())
+        .then_with(|| a.captured_at.cmp(&b.captured_at))
+        .then_with(|| a.filename.cmp(&b.filename))
 }
