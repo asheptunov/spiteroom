@@ -39,7 +39,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 
 # Benchmarking (dev-only)
-criterion = "0.5"
+criterion = "0.8"
 
 # Build profiles: optimize even in dev for the pixel-heavy paths so test runs
 # against real 50MP files stay snappy, without paying full release link times.
