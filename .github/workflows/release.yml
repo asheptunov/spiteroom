@@ -118,7 +118,7 @@ jobs:
           if-no-files-found: error
       - name: Publish GitHub Release
         if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           body_path: target/wix/release-notes.md
           files: target/wix/*.msi
