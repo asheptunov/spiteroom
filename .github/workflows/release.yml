@@ -109,7 +109,7 @@ jobs:
           $version = "${{ steps.version.outputs.version }}"
           python scripts/release_metadata.py --version $version --notes-out "target\wix\release-notes.md"
       - name: Upload MSI artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: raw-photo-editor-windows-msi
           path: |
