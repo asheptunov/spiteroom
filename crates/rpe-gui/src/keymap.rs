@@ -56,6 +56,7 @@ pub enum Action {
     HoldBefore,
     Rate(u8),
     Flag(Flag),
+    ToggleDebugOverlay,
 }
 
 impl Action {
@@ -78,12 +79,13 @@ impl Action {
             Action::Flag(Flag::Pick) => "Flag pick".into(),
             Action::Flag(Flag::Reject) => "Flag reject".into(),
             Action::Flag(Flag::Unflagged) => "Clear flag".into(),
+            Action::ToggleDebugOverlay => "Toggle debug overlay".into(),
         }
     }
 
     fn default_context(self) -> InputContext {
         match self {
-            Action::Undo | Action::Redo => InputContext::App,
+            Action::Undo | Action::Redo | Action::ToggleDebugOverlay => InputContext::App,
             Action::CropCommit | Action::CropCancel | Action::CropFlipRatio => InputContext::Crop,
             Action::EnterCropMode
             | Action::NavigatePrevious
@@ -119,6 +121,7 @@ impl fmt::Display for Action {
             Action::Flag(Flag::Pick) => f.write_str("flag-pick"),
             Action::Flag(Flag::Reject) => f.write_str("flag-reject"),
             Action::Flag(Flag::Unflagged) => f.write_str("flag-unflag"),
+            Action::ToggleDebugOverlay => f.write_str("toggle-debug-overlay"),
         }
     }
 }
@@ -144,6 +147,7 @@ impl FromStr for Action {
             "flag-pick" => return Ok(Action::Flag(Flag::Pick)),
             "flag-reject" => return Ok(Action::Flag(Flag::Reject)),
             "flag-unflag" => return Ok(Action::Flag(Flag::Unflagged)),
+            "toggle-debug-overlay" => return Ok(Action::ToggleDebugOverlay),
             _ => {}
         }
         if let Some(stars) = s.strip_prefix("rate-") {
@@ -389,6 +393,12 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::App,
         action: Action::Redo,
         default: Some(Chord::command(Key::Y)),
+    },
+    KeyBindingDef {
+        id: "app.toggle-debug-overlay",
+        context: InputContext::App,
+        action: Action::ToggleDebugOverlay,
+        default: Some(Chord::command_shift(Key::D)),
     },
     KeyBindingDef {
         id: "develop.rate-0",
@@ -910,6 +920,7 @@ mod tests {
             Action::Flag(Flag::Pick),
             Action::Flag(Flag::Reject),
             Action::Flag(Flag::Unflagged),
+            Action::ToggleDebugOverlay,
         ] {
             let s = action.to_string();
             assert_eq!(s.parse::<Action>().unwrap(), action, "round-trip {s:?}");
@@ -1063,6 +1074,27 @@ mod tests {
         assert_eq!(
             recovered.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Q),
             [Action::Flag(Flag::Pick)]
+        );
+    }
+
+    #[test]
+    fn debug_overlay_binding_has_a_default_and_does_not_collide() {
+        let def = DEFAULT_KEY_BINDINGS
+            .iter()
+            .find(|d| d.id == "app.toggle-debug-overlay")
+            .expect("app.toggle-debug-overlay must be registered");
+        assert_eq!(def.action, Action::ToggleDebugOverlay);
+        let chord = def.default.expect("must have a default chord");
+
+        let collisions: Vec<_> = DEFAULT_KEY_BINDINGS
+            .iter()
+            .filter(|other| other.id != def.id)
+            .filter(|other| other.default == Some(chord))
+            .map(|other| other.id)
+            .collect();
+        assert!(
+            collisions.is_empty(),
+            "{chord} already bound to {collisions:?}"
         );
     }
 

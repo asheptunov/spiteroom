@@ -281,6 +281,9 @@ struct RpeApp {
     settings_overlay: Option<SettingsOverlay>,
     /// Open "Check Catalog Integrity…" results overlay, if any.
     integrity_overlay: Option<IntegrityReport>,
+    /// Show the developer debug overlay (top-left). Session-only: resets to
+    /// `false` on every launch, toggled from Settings > Developer or a keybind.
+    debug_overlay: bool,
 }
 
 /// Configuration for a pending export, shown as a modal overlay (File →
@@ -306,10 +309,18 @@ impl ExportDialog {
 
 #[derive(Clone)]
 struct SettingsOverlay {
+    tab: SettingsTab,
     rows: Vec<KeybindingEdit>,
     message: Option<String>,
     error: Option<String>,
     confirm: Option<SettingsConfirm>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum SettingsTab {
+    #[default]
+    Keybindings,
+    Developer,
 }
 
 #[derive(Clone)]
@@ -332,6 +343,7 @@ enum SettingsConfirm {
 impl SettingsOverlay {
     fn from_keymap(keymap: &Keymap) -> Self {
         Self {
+            tab: SettingsTab::default(),
             rows: keymap
                 .entries()
                 .into_iter()
@@ -621,6 +633,7 @@ impl RpeApp {
             keymap: keymap_report.keymap,
             settings_overlay: None,
             integrity_overlay: None,
+            debug_overlay: false,
         };
         app.reload_assets();
         app.status = if let Some(warning) = keymap_warning {
@@ -1030,6 +1043,7 @@ impl RpeApp {
         self.export_overlay(&ctx);
         self.settings_overlay_ui(&ctx);
         self.integrity_overlay_ui(&ctx);
+        self.debug_overlay_ui(&ctx);
         self.pump_import();
         if let Some(outcome) = self.exporter.poll() {
             self.status = match outcome {
@@ -1552,7 +1566,7 @@ impl RpeApp {
                             egui::pos2(split_x, img_rect.top()),
                             egui::pos2(split_x, img_rect.bottom()),
                         ],
-                        egui::Stroke::new(2.0, egui::Color32::WHITE),
+                        egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
                     );
                     let handle = egui::pos2(split_x, img_rect.center().y);
                     ui.painter()
@@ -1560,7 +1574,7 @@ impl RpeApp {
                     ui.painter().circle_stroke(
                         handle,
                         8.0,
-                        egui::Stroke::new(2.0, egui::Color32::WHITE),
+                        egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
                     );
                     comparison_badge(ui, img_rect.left_top(), "Before");
                     comparison_badge(ui, egui::pos2(split_x + 8.0, img_rect.top()), "After");
@@ -1868,7 +1882,7 @@ impl RpeApp {
         if let Some(CropDrag::Ruler { start, current }) = edit.active {
             ui.painter().line_segment(
                 [start, current],
-                egui::Stroke::new(1.5, egui::Color32::WHITE),
+                egui::Stroke::new(1.5_f32, egui::Color32::WHITE),
             );
         }
         if let Some(p) = rotate_glyph_at {
@@ -2332,6 +2346,7 @@ impl RpeApp {
         let mut done = false;
         let mut cancel = false;
         let mut reset = false;
+        let mut toggle_debug: Option<bool> = None;
         let binding_width = (overlay.max_binding_chars() as f32 * 8.0).max(150.0);
 
         egui::Window::new("Settings")
@@ -2342,85 +2357,119 @@ impl RpeApp {
             .open(&mut keep_open)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let _ = ui.selectable_label(true, "Keybindings");
+                    if ui
+                        .selectable_label(overlay.tab == SettingsTab::Keybindings, "Keybindings")
+                        .clicked()
+                    {
+                        overlay.tab = SettingsTab::Keybindings;
+                    }
+                    if ui
+                        .selectable_label(overlay.tab == SettingsTab::Developer, "Developer")
+                        .clicked()
+                    {
+                        overlay.tab = SettingsTab::Developer;
+                    }
                 });
                 ui.separator();
 
-                let scroll_height = (ui.available_height() - 78.0).max(180.0);
-                egui::ScrollArea::vertical()
-                    .max_height(scroll_height)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for context in overlay.contexts() {
-                            ui.add_space(4.0);
-                            ui.heading(context);
-                            ui.separator();
-                            egui::Grid::new(format!("settings_keybindings_{context}"))
-                                .num_columns(5)
-                                .striped(true)
-                                .spacing([14.0, 6.0])
-                                .show(ui, |ui| {
-                                    ui.strong("Action");
-                                    ui.strong("Binding");
-                                    ui.strong("Alternate");
-                                    ui.strong("Default");
-                                    ui.strong("Id");
-                                    ui.end_row();
-
-                                    let mut i = 0;
-                                    while i < overlay.rows.len() {
-                                        if overlay.rows[i].context != context
-                                            || overlay.rows[i].is_alternate
-                                        {
-                                            i += 1;
-                                            continue;
-                                        }
-
-                                        let alt_idx =
-                                            overlay.rows.iter().enumerate().skip(i + 1).find_map(
-                                                |(idx, row)| {
-                                                    (row.context == context
-                                                        && row.action == overlay.rows[i].action
-                                                        && row.is_alternate)
-                                                        .then_some(idx)
-                                                },
-                                            );
-
-                                        if let Some(alt_idx) = alt_idx {
-                                            let (left, right) = overlay.rows.split_at_mut(alt_idx);
-                                            let primary = &mut left[i];
-                                            let alternate = &mut right[0];
-                                            ui.label(&primary.action);
-                                            settings_binding_cell(ui, primary, binding_width);
-                                            settings_binding_cell(ui, alternate, binding_width);
-                                            ui.monospace(&primary.default_chord);
-                                            ui.monospace(&primary.id);
+                match overlay.tab {
+                    SettingsTab::Keybindings => {
+                        let scroll_height = (ui.available_height() - 78.0).max(180.0);
+                        egui::ScrollArea::vertical()
+                            .max_height(scroll_height)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                for context in overlay.contexts() {
+                                    ui.add_space(4.0);
+                                    ui.heading(context);
+                                    ui.separator();
+                                    egui::Grid::new(format!("settings_keybindings_{context}"))
+                                        .num_columns(5)
+                                        .striped(true)
+                                        .spacing([14.0, 6.0])
+                                        .show(ui, |ui| {
+                                            ui.strong("Action");
+                                            ui.strong("Binding");
+                                            ui.strong("Alternate");
+                                            ui.strong("Default");
+                                            ui.strong("Id");
                                             ui.end_row();
-                                        } else {
-                                            let row = &mut overlay.rows[i];
-                                            ui.label(&row.action);
-                                            settings_binding_cell(ui, row, binding_width);
-                                            ui.label("");
-                                            ui.monospace(&row.default_chord);
-                                            ui.monospace(&row.id);
-                                            ui.end_row();
-                                        }
 
-                                        i += 1;
-                                    }
-                                });
+                                            let mut i = 0;
+                                            while i < overlay.rows.len() {
+                                                if overlay.rows[i].context != context
+                                                    || overlay.rows[i].is_alternate
+                                                {
+                                                    i += 1;
+                                                    continue;
+                                                }
+
+                                                let alt_idx = overlay
+                                                    .rows
+                                                    .iter()
+                                                    .enumerate()
+                                                    .skip(i + 1)
+                                                    .find_map(|(idx, row)| {
+                                                        (row.context == context
+                                                            && row.action == overlay.rows[i].action
+                                                            && row.is_alternate)
+                                                            .then_some(idx)
+                                                    });
+
+                                                if let Some(alt_idx) = alt_idx {
+                                                    let (left, right) =
+                                                        overlay.rows.split_at_mut(alt_idx);
+                                                    let primary = &mut left[i];
+                                                    let alternate = &mut right[0];
+                                                    ui.label(&primary.action);
+                                                    settings_binding_cell(
+                                                        ui,
+                                                        primary,
+                                                        binding_width,
+                                                    );
+                                                    settings_binding_cell(
+                                                        ui,
+                                                        alternate,
+                                                        binding_width,
+                                                    );
+                                                    ui.monospace(&primary.default_chord);
+                                                    ui.monospace(&primary.id);
+                                                    ui.end_row();
+                                                } else {
+                                                    let row = &mut overlay.rows[i];
+                                                    ui.label(&row.action);
+                                                    settings_binding_cell(ui, row, binding_width);
+                                                    ui.label("");
+                                                    ui.monospace(&row.default_chord);
+                                                    ui.monospace(&row.id);
+                                                    ui.end_row();
+                                                }
+
+                                                i += 1;
+                                            }
+                                        });
+                                }
+                            });
+
+                        if let Some(error) = &overlay.error {
+                            ui.colored_label(egui::Color32::LIGHT_RED, error);
+                        } else if let Some(message) = &overlay.message {
+                            ui.label(message);
                         }
-                    });
-
-                if let Some(error) = &overlay.error {
-                    ui.colored_label(egui::Color32::LIGHT_RED, error);
-                } else if let Some(message) = &overlay.message {
-                    ui.label(message);
+                    }
+                    SettingsTab::Developer => {
+                        let mut show_debug = self.debug_overlay;
+                        if ui.checkbox(&mut show_debug, "Show debug overlay").changed() {
+                            toggle_debug = Some(show_debug);
+                        }
+                    }
                 }
 
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button("Reset Defaults").clicked() {
+                    if overlay.tab == SettingsTab::Keybindings
+                        && ui.button("Reset Defaults").clicked()
+                    {
                         reset = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2436,6 +2485,10 @@ impl RpeApp {
                     });
                 });
             });
+
+        if let Some(show) = toggle_debug {
+            self.debug_overlay = show;
+        }
 
         let mut close_overlay = false;
         if reset {
@@ -3003,20 +3056,37 @@ impl RpeApp {
         }
     }
 
+    /// Dispatch keyboard shortcuts. `InputContext::App` actions (e.g. the
+    /// debug-overlay toggle) fire regardless of module or active asset;
+    /// Develop/Crop actions only fire in Develop with a photo selected.
+    ///
+    /// Note: `Action::Undo`/`Action::Redo` are also `InputContext::App` per
+    /// [`Action::default_context`], but are dispatched below in the
+    /// Develop-only loop rather than here, so they remain Develop-scoped as
+    /// they always have been — undo/redo has no meaning in the Library module
+    /// today (there's nothing to undo outside an edit session). Widening
+    /// their scope is a separate change; this function only adds a home for
+    /// App actions that genuinely are module-independent.
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        if self.session.module() != Module::Develop {
-            return;
-        }
-        let Some(id) = self.session.active_id() else {
-            return;
-        };
-
         // A focused text box owns the keyboard: shortcuts must not fire while
         // the user is typing.
         if ctx.text_edit_focused() {
             self.before_after.holding_before = false;
             return;
         }
+
+        for action in ctx.input(|i| self.keymap.actions(InputContext::App, i)) {
+            if action == Action::ToggleDebugOverlay {
+                self.debug_overlay = !self.debug_overlay;
+            }
+        }
+
+        if self.session.module() != Module::Develop {
+            return;
+        }
+        let Some(id) = self.session.active_id() else {
+            return;
+        };
 
         let context = if self.crop_edit.is_some() {
             InputContext::Crop
@@ -3048,8 +3118,85 @@ impl RpeApp {
                 Action::HoldBefore => {}
                 Action::Rate(stars) => self.set_rating(id, stars),
                 Action::Flag(flag) => self.set_flag(id, flag),
+                // Dispatched above, unconditionally, before the Develop gate.
+                Action::ToggleDebugOverlay => {}
             }
         }
+    }
+
+    /// Top-left developer overlay: frame timing, build/version metadata, and
+    /// memory use. Read-only (no interactive widgets), so it never steals
+    /// focus/clicks from the photo.
+    fn debug_overlay_ui(&mut self, ctx: &egui::Context) {
+        if !self.debug_overlay {
+            return;
+        }
+        // Without this, FPS/memory only update on input, not on a timer.
+        // Throttled (not every frame) so the overlay doesn't pin the app to
+        // continuous redraws for as long as it's open.
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+
+        let rows = self.debug_overlay_rows(ctx);
+        egui::Area::new(egui::Id::new("debug_overlay"))
+            .anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 48.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    for (label, value) in rows {
+                        if value.is_empty() {
+                            ui.strong(label);
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label(label);
+                                ui.monospace(value);
+                            });
+                        }
+                    }
+                });
+            });
+    }
+
+    /// Metric rows for the debug overlay, grouped under section headers (a
+    /// header row has an empty value). Adding a metric is just pushing another
+    /// row here — no new abstraction needed.
+    fn debug_overlay_rows(&self, ctx: &egui::Context) -> Vec<(String, String)> {
+        let mut rows = Vec::new();
+
+        rows.push(("Timing".into(), String::new()));
+        let dt = ctx.input(|i| i.stable_dt);
+        rows.push((
+            "frame".into(),
+            format!("{:.1} ms ({:.0} fps)", dt * 1000.0, 1.0 / dt),
+        ));
+        rows.push((
+            "render".into(),
+            match self.preview.last_render_ms() {
+                Some(ms) => format!("{ms:.1} ms"),
+                None => "n/a".into(),
+            },
+        ));
+
+        rows.push(("Build".into(), String::new()));
+        rows.push(("version".into(), env!("CARGO_PKG_VERSION").into()));
+        rows.push((
+            "profile".into(),
+            if cfg!(debug_assertions) {
+                "debug".into()
+            } else {
+                "release".into()
+            },
+        ));
+        rows.push(("git".into(), env!("RPE_GIT_SHA").into()));
+
+        rows.push(("Memory".into(), String::new()));
+        rows.push((
+            "mem".into(),
+            match memory_stats::memory_stats() {
+                Some(stats) => format!("{:.1} MiB", stats.physical_mem as f64 / (1024.0 * 1024.0)),
+                None => "n/a".into(),
+            },
+        ));
+
+        rows
     }
 }
 
@@ -3490,6 +3637,60 @@ mod smoke {
             app.status.contains(&backup_info.path.display().to_string()),
             "{}",
             app.status
+        );
+    }
+
+    #[test]
+    fn debug_overlay_rows_report_sections_and_version() {
+        let (app, _ids) = app_with_photos(1);
+        let ctx = egui::Context::default();
+        let rows = app.debug_overlay_rows(&ctx);
+
+        let headers: Vec<&str> = rows
+            .iter()
+            .filter(|(_, value)| value.is_empty())
+            .map(|(label, _)| label.as_str())
+            .collect();
+        assert_eq!(headers, ["Timing", "Build", "Memory"]);
+
+        let version = rows
+            .iter()
+            .find(|(label, _)| label == "version")
+            .map(|(_, value)| value.as_str());
+        assert_eq!(version, Some(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn debug_overlay_only_paints_while_enabled() {
+        use egui_kittest::kittest::Queryable;
+
+        let harness_for = |debug_overlay: bool| {
+            let (mut app, _ids) = app_with_photos(1);
+            app.debug_overlay = debug_overlay;
+            let mut harness = egui_kittest::Harness::new_ui_state(
+                |ui, app: &mut RpeApp| {
+                    let ctx = ui.ctx().clone();
+                    app.debug_overlay_ui(&ctx);
+                },
+                app,
+            );
+            // The overlay requests continuous repaint while visible (so
+            // FPS/memory stay live), which trips `run`'s runaway-repaint
+            // guard; a single `step` is enough to render one frame.
+            harness.step();
+            harness
+        };
+
+        let disabled = harness_for(false);
+        assert!(
+            disabled.query_by_label(env!("CARGO_PKG_VERSION")).is_none(),
+            "overlay must not render while disabled"
+        );
+
+        let enabled = harness_for(true);
+        assert!(
+            enabled.query_by_label(env!("CARGO_PKG_VERSION")).is_some(),
+            "overlay must render once enabled"
         );
     }
 

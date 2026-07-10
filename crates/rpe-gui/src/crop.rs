@@ -591,8 +591,8 @@ pub fn paint_rotate_cursor(painter: &egui::Painter, center: egui::Pos2, p: egui:
 
     // Dark underlay first, then the white glyph on top.
     for (width, color) in [
-        (3.5, egui::Color32::from_black_alpha(180)),
-        (1.5, egui::Color32::WHITE),
+        (3.5_f32, egui::Color32::from_black_alpha(180)),
+        (1.5_f32, egui::Color32::WHITE),
     ] {
         let stroke = egui::Stroke::new(width, color);
         painter.add(egui::Shape::line(arc.clone(), stroke));
@@ -714,7 +714,7 @@ pub fn paint(
 
     // Grid: thirds normally; a dense grid during a straighten gesture.
     let (n, alpha) = if straightening { (10, 60) } else { (3, 90) };
-    let grid = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(alpha));
+    let grid = egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(alpha));
     for i in 1..n {
         let f = i as f32 / n as f32;
         let x = r.left() + f * r.width();
@@ -727,7 +727,7 @@ pub fn paint(
     painter.rect_stroke(
         r,
         0.0,
-        egui::Stroke::new(1.5, egui::Color32::WHITE),
+        egui::Stroke::new(1.5_f32, egui::Color32::WHITE),
         egui::StrokeKind::Inside,
     );
 
