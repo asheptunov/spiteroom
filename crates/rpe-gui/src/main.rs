@@ -1566,7 +1566,7 @@ impl RpeApp {
                             egui::pos2(split_x, img_rect.top()),
                             egui::pos2(split_x, img_rect.bottom()),
                         ],
-                        egui::Stroke::new(2.0, egui::Color32::WHITE),
+                        egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
                     );
                     let handle = egui::pos2(split_x, img_rect.center().y);
                     ui.painter()
@@ -1574,7 +1574,7 @@ impl RpeApp {
                     ui.painter().circle_stroke(
                         handle,
                         8.0,
-                        egui::Stroke::new(2.0, egui::Color32::WHITE),
+                        egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
                     );
                     comparison_badge(ui, img_rect.left_top(), "Before");
                     comparison_badge(ui, egui::pos2(split_x + 8.0, img_rect.top()), "After");
@@ -1882,7 +1882,7 @@ impl RpeApp {
         if let Some(CropDrag::Ruler { start, current }) = edit.active {
             ui.painter().line_segment(
                 [start, current],
-                egui::Stroke::new(1.5, egui::Color32::WHITE),
+                egui::Stroke::new(1.5_f32, egui::Color32::WHITE),
             );
         }
         if let Some(p) = rotate_glyph_at {
