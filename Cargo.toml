@@ -34,7 +34,7 @@ thiserror = "2"
 # because sidecars are user-supplied: roxmltree is a safe, allocation-bounded
 # DOM parser with no active RustSec advisories, whereas quick-xml carries the
 # runtime DoS advisories deny.toml only tolerates for build-time wayland use.
-roxmltree = "0.20"
+roxmltree = "0.21"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 
