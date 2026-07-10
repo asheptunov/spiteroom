@@ -1,12 +1,16 @@
 # Automated dependency updates (issue #20). Dependabot opens PRs for outdated
 # crates and GitHub Actions; the CI + cargo-deny gates vet each one.
+#
+# Cadence is monthly and updates are batched to keep review noise low. A
+# security advisory still arrives as its own PR regardless of the `ignore` rules
+# below — those suppress routine version-bump PRs, not security updates.
 version: 2
 updates:
   # Rust crates.
   - package-ecosystem: cargo
     directory: "/"
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     # Batch low-risk patch/minor bumps into one PR to cut review noise; majors
     # come as their own PRs so they get a closer look.
@@ -15,10 +19,33 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # The egui/eframe GUI stack is upgraded deliberately: an egui 0.x "minor"
+      # bump is a breaking change that ripples across the whole GUI and its
+      # kittest harness (see #16). Let patch releases through, but don't nag with
+      # framework-version bumps — we take those on as their own tracked work.
+      - dependency-name: "egui*"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+      - dependency-name: "eframe"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+      # sha2 0.11 is a breaking API change to the content-hashing path; defer the
+      # major until it's done deliberately (patch/minor still flow).
+      - dependency-name: "sha2"
+        update-types:
+          - version-update:semver-major
 
   # GitHub Actions used by the workflows (checkout, rust-cache, install-action…).
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
+    # Batch action bumps into a single PR too, so they stop arriving one-by-one.
+    groups:
+      github-actions:
+        patterns:
+          - "*"
