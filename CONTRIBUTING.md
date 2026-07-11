@@ -134,6 +134,24 @@ scripts/ci-local.sh --list     # print the job names
 See the **Running CI locally** section of [`docs/TESTING.md`](docs/TESTING.md)
 for details (fixture fetch, required tools, the PR-gate reproduction).
 
+### Self-updating dev app (macOS)
+
+For a double-clickable dev build that tracks `main`, run:
+
+```bash
+scripts/make_selfupdating_macos_app.sh          # installs to /Applications
+scripts/make_selfupdating_macos_app.sh --out-dir ~/Applications
+```
+
+The generated `RawPhotoEditor.app` is a thin launcher, not a frozen binary: on
+each launch it fast-forwards *this* clone, rebuilds `rpe-gui` only if the source
+moved, then opens the fresh build — falling back to the last good build when
+offline or on a build error (update output goes to
+`~/Library/Logs/RawPhotoEditor-update.log`). The clone path is baked in at
+generation time, so re-run the script only to move the app or after relocating
+the clone. This is a maintainer convenience; the distributable, frozen bundle is
+still `scripts/make_macos_bundle.sh` (see [`docs/RELEASING.md`](docs/RELEASING.md)).
+
 ## Parallel / agent work
 
 Independent issues (e.g. across `core` vs `gui`) can be developed concurrently,
