@@ -430,6 +430,77 @@ impl Catalog {
         Ok(out)
     }
 
+    /// Run a [`QuerySpec`](crate::query::QuerySpec) against the catalog, pushing
+    /// the filter — and, when possible, the sort and page — into SQL so large
+    /// catalogs need not be loaded fully into memory. Results match
+    /// [`QuerySpec::apply`](crate::query::QuerySpec::apply) exactly.
+    ///
+    /// Fast path: when neither the `folder` nor `edited` predicate is set and the
+    /// sort is one SQLite can order by a column (default / capture / import /
+    /// rating), the whole query — `WHERE` + `ORDER BY` + `LIMIT`/`OFFSET` — runs
+    /// in SQLite, so only the requested page is materialized. Otherwise the
+    /// columnar `WHERE` still narrows the rows in SQL, and the exact semantics
+    /// (the `folder`/`edited` predicates, the Unicode-lowercased filename sort,
+    /// and the ISO/focal-length sorts that live in the metadata JSON) finish in
+    /// memory via `QuerySpec::apply`.
+    pub fn query(&self, spec: &crate::query::QuerySpec) -> Result<Vec<Asset>> {
+        let (where_sql, params) = build_where(&spec.filter);
+
+        let can_push_all = spec.filter.folder.is_none()
+            && spec.filter.edited.is_none()
+            && pushable_order(spec.sort).is_some();
+
+        if can_push_all {
+            let order = pushable_order(spec.sort).expect("pushable checked above");
+            let mut sql = format!("SELECT {COLS} FROM assets");
+            if !where_sql.is_empty() {
+                sql.push_str(" WHERE ");
+                sql.push_str(&where_sql);
+            }
+            sql.push_str(" ORDER BY ");
+            sql.push_str(order);
+            if let Some(p) = spec.page {
+                sql.push_str(&format!(" LIMIT {} OFFSET {}", p.limit, p.offset));
+            }
+            let assets = self.select_assets(&sql, &params)?;
+            return self.attach_tags_all(assets);
+        }
+
+        // General path: SQL narrows via the columnar WHERE; the exact result
+        // (including folder/edited and the in-memory sorts) is produced by
+        // `apply`. Tags are attached first because the in-memory `tag` predicate
+        // reads them.
+        let mut sql = format!("SELECT {COLS} FROM assets");
+        if !where_sql.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&where_sql);
+        }
+        let candidates = self.select_assets(&sql, &params)?;
+        let candidates = self.attach_tags_all(candidates)?;
+        Ok(spec.apply(candidates))
+    }
+
+    /// Run an asset SELECT with positional params and map every row to an
+    /// [`Asset`] (tags not attached — see [`Self::attach_tags_all`]).
+    fn select_assets(&self, sql: &str, params: &[rusqlite::types::Value]) -> Result<Vec<Asset>> {
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
+            self.row_to_asset(r)
+        })?;
+        let mut out = Vec::new();
+        for a in rows {
+            out.push(a?);
+        }
+        Ok(out)
+    }
+
+    fn attach_tags_all(&self, mut assets: Vec<Asset>) -> Result<Vec<Asset>> {
+        for a in &mut assets {
+            a.cull.tags = self.tags_for(a.id)?;
+        }
+        Ok(assets)
+    }
+
     // ---- mutations -------------------------------------------------------
 
     pub fn update_develop(&self, id: AssetId, settings: &DevelopSettings) -> Result<()> {
@@ -574,6 +645,81 @@ impl Catalog {
 const COLS: &str = "id, path, frame_index, filename, content_hash, file_size, imported_at, \
                     captured_at, metadata_json, develop_json, rating, flag, label, \
                     notes, missing";
+
+/// Build the SQL `WHERE` fragment (without the `WHERE` keyword) plus its bound
+/// parameters for the predicates that map onto columns or the metadata JSON.
+///
+/// The `folder` and `edited` predicates are deliberately *not* pushed: folder
+/// membership follows non-trivial path logic ([`crate::query::FolderFilter`]),
+/// and "edited" means the develop JSON differs from the identity — neither maps
+/// cleanly to an indexed column. They're applied in memory by `QuerySpec::apply`.
+/// String matches use `NOCASE`, which is ASCII-case-insensitive and so agrees
+/// with the in-memory `eq_ignore_ascii_case`.
+fn build_where(f: &crate::query::Filter) -> (String, Vec<rusqlite::types::Value>) {
+    use rusqlite::types::Value;
+    let mut clauses: Vec<String> = Vec::new();
+    let mut params: Vec<Value> = Vec::new();
+
+    if let Some(min) = f.min_rating {
+        clauses.push("rating >= ?".to_string());
+        params.push(Value::Integer(min as i64));
+    }
+    if let Some(flag) = f.flag {
+        clauses.push("flag = ?".to_string());
+        params.push(Value::Integer(flag.as_i64()));
+    }
+    if let Some(label) = f.label {
+        clauses.push("label = ?".to_string());
+        params.push(Value::Text(label.as_str().to_string()));
+    }
+    if let Some(tag) = &f.tag {
+        clauses.push(
+            "EXISTS (SELECT 1 FROM asset_tags at JOIN tags t ON t.id = at.tag_id \
+             WHERE at.asset_id = assets.id AND t.name = ? COLLATE NOCASE)"
+                .to_string(),
+        );
+        params.push(Value::Text(tag.clone()));
+    }
+    if let Some(make) = &f.make {
+        clauses.push("json_extract(metadata_json, '$.make') = ? COLLATE NOCASE".to_string());
+        params.push(Value::Text(make.clone()));
+    }
+    if let Some(model) = &f.model {
+        clauses.push("json_extract(metadata_json, '$.model') = ? COLLATE NOCASE".to_string());
+        params.push(Value::Text(model.clone()));
+    }
+    if let Some(missing) = f.missing {
+        clauses.push("missing = ?".to_string());
+        params.push(Value::Integer(missing as i64));
+    }
+
+    (clauses.join(" AND "), params)
+}
+
+/// The SQL `ORDER BY` fragment for a sort SQLite can reproduce byte-for-byte
+/// against the in-memory comparator, or `None` for sorts that must run in memory
+/// (filename is Unicode-lowercased; ISO / focal length live in the metadata
+/// JSON). `None` sort = the default `all_assets` order.
+///
+/// The filename tie-break uses the column's default `BINARY` collation, which
+/// equals Rust's `str` byte ordering; SQLite orders NULLs first on `ASC` / last
+/// on `DESC`, matching `Option::cmp` (`None < Some`) and its reversal.
+fn pushable_order(
+    sort: Option<(crate::query::SortKey, crate::query::SortOrder)>,
+) -> Option<&'static str> {
+    use crate::query::SortKey::*;
+    use crate::query::SortOrder::{Asc, Desc};
+    Some(match sort {
+        None => "captured_at IS NULL, captured_at, filename",
+        Some((CaptureTime, Asc)) => "captured_at ASC, filename ASC",
+        Some((CaptureTime, Desc)) => "captured_at DESC, filename DESC",
+        Some((ImportTime, Asc)) => "imported_at ASC, filename ASC",
+        Some((ImportTime, Desc)) => "imported_at DESC, filename DESC",
+        Some((Rating, Asc)) => "rating ASC, filename ASC",
+        Some((Rating, Desc)) => "rating DESC, filename DESC",
+        Some((Filename, _)) | Some((Iso, _)) | Some((FocalLength, _)) => return None,
+    })
+}
 
 fn from_serde(field: &str, e: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
