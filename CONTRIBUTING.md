@@ -118,6 +118,22 @@ cargo run -p rpe-cli -- --catalog /tmp/t.rpedb import ./samples
 cargo run -p rpe-gui -- /tmp/t.rpedb
 ```
 
+To reproduce the full CI suite on your machine — for when Actions minutes are
+exhausted, or to catch platform-specific failures the Linux runner can't (e.g. a
+`clippy` lint in a `#[cfg(target_os = "macos")]` branch) — run
+`scripts/ci-local.sh`, which mirrors the jobs in
+`.github/workflows/{ci,pr-gate}.yml`:
+
+```bash
+scripts/ci-local.sh            # every job (full CI parity)
+scripts/ci-local.sh --fast     # quick jobs only: lint gate deny transcripts test
+scripts/ci-local.sh lint gate  # just the named jobs, in order
+scripts/ci-local.sh --list     # print the job names
+```
+
+See the **Running CI locally** section of [`docs/TESTING.md`](docs/TESTING.md)
+for details (fixture fetch, required tools, the PR-gate reproduction).
+
 ## Parallel / agent work
 
 Independent issues (e.g. across `core` vs `gui`) can be developed concurrently,
