@@ -87,6 +87,27 @@ When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
   `RPE_UPDATE_BASELINE=1` regeneration policy (`luma_acutance` ratchets as a
   lower bound — denoising can't pay for its wins by blurring luma).
 
+## Running CI locally
+
+`scripts/ci-local.sh` reproduces the GitHub Actions jobs on your machine — for
+when Actions minutes are exhausted, or to catch platform-specific failures the
+Linux runner can't (see **Platforms** below). It mirrors the jobs in
+`.github/workflows/{ci,pr-gate}.yml`; keep it in sync when those change.
+
+```bash
+scripts/ci-local.sh            # every job (full CI parity)
+scripts/ci-local.sh --fast     # quick jobs only: lint gate deny transcripts test
+scripts/ci-local.sh lint gate  # just the named jobs, in order
+scripts/ci-local.sh --list     # print the job names
+```
+
+Iterate with `--fast` (or a single named job), then run the full set before
+pushing. The fixture jobs (`test`, `parity`, `bench`) fetch the private RAW
+fixtures via an authenticated `gh`. The `gate` job reads the open PR's
+title/body for the branch (falling back to the last commit subject if there's
+no PR yet). First run needs `cargo-llvm-cov`, `cargo-deny`, and `diff-cover`;
+the script names the install command when one is missing.
+
 ## Test fixtures
 
 Decode/render tests need a real RAW, and the parity gate needs its Lightroom
@@ -112,7 +133,9 @@ fetched by `scripts/fetch-sample.sh`:
 
 CI currently runs on **Linux only** (mirrors the dev environment, unblocks us).
 The macOS/Windows matrix is tracked as a separate issue, important because the
-release targets are macOS/Windows.
+release targets are macOS/Windows. Until then, `scripts/ci-local.sh` on a Mac is
+the way to catch macOS-only failures (e.g. a `clippy` lint in a
+`#[cfg(target_os = "macos")]` branch the Linux runner never compiles).
 
 ## Planned
 
