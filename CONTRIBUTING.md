@@ -118,6 +118,26 @@ cargo run -p rpe-cli -- --catalog /tmp/t.rpedb import ./samples
 cargo run -p rpe-gui -- /tmp/t.rpedb
 ```
 
+### Reproducing CI locally (`scripts/local-ci.sh`)
+
+GitHub Actions is the source of truth, but when it's unavailable you can run
+every gate on your machine:
+
+```bash
+scripts/local-ci.sh            # fmt, clippy, test(+coverage), parity, bench,
+                               # CLI transcripts, cargo-deny, PR-description gate
+scripts/local-ci.sh --fast     # skip the slow release parity + bench gates
+scripts/local-ci.sh fmt clippy # run only named gates (see --list)
+```
+
+It mirrors `.github/workflows/ci.yml` and the PR gate, reports PASS/FAIL/SKIP per
+gate, and exits non-zero if any required gate fails — so **while Actions is down,
+a green `local-ci.sh` is the merge signal.** Optional gates SKIP (not fail) when a
+tool is missing (`cargo-llvm-cov`, `diff-cover`, `cargo-deny`). The PR gate reads
+the PR body from `PR_BODY_FILE`/`.pr-body.md` if present, else the latest commit
+body; fixture-gated gates use `scripts/fetch-sample.sh` and skip cleanly without
+fixtures.
+
 ## Parallel / agent work
 
 Independent issues (e.g. across `core` vs `gui`) can be developed concurrently,
