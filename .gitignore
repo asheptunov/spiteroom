@@ -31,6 +31,12 @@ Cargo.lock.bak
 /samples/*.jpeg
 /samples/*.png
 
+# Coverage + bench outputs from CI or scripts/ci-local.sh (regenerated each run,
+# uploaded as CI artifacts; never committed)
+/cobertura.xml
+/diff-cover.md
+/bench.log
+
 # Catalog databases created during testing
 *.rpedb
 *.rpedb-shm
