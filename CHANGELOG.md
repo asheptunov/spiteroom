@@ -16,6 +16,13 @@ SemVer with `vX.Y.Z` Git tags.
 - GUI: developer debug overlay (top-left) showing frame timing/FPS, last
   render time, memory use, and build/version info. Toggle from Settings →
   Developer or Ctrl/Cmd+Shift+D.
+- macOS DMG installer (universal): drag RawPhotoEditor to Applications;
+  uninstall by moving it to the Trash.
+
+### Known limitations
+
+- macOS builds are ad-hoc signed and not notarized — first launch requires
+  right-click → Open (or clearing the quarantine attribute).
 
 ## 0.1.0 - 2026-07-07
 
@@ -88,4 +95,4 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Windows installers are unsigned until code-signing credentials are added.
 - Updates are manual: install newer versions from GitHub Releases.
-- macOS packaging and a first-run catalog selector are planned follow-ups.
+- A first-run catalog selector is a planned follow-up.

@@ -103,23 +103,100 @@ jobs:
             -ext WixToolset.UI.wixext `
             -out "target\wix\RawPhotoEditor-$version-x64.msi" `
             "wix\RawPhotoEditor.wxs"
-      - name: Extract release notes
-        shell: pwsh
-        run: |
-          $version = "${{ steps.version.outputs.version }}"
-          python scripts/release_metadata.py --version $version --notes-out "target\wix\release-notes.md"
       - name: Upload MSI artifact
         uses: actions/upload-artifact@v7
         with:
           name: raw-photo-editor-windows-msi
-          path: |
-            target/wix/*.msi
-            target/wix/release-notes.md
+          path: target/wix/*.msi
           if-no-files-found: error
+
+  macos-dmg:
+    name: macOS DMG
+    runs-on: macos-14
+    needs: verify
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve release version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            tag="${{ github.ref_name }}"
+            if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              echo "Release tags must be named vX.Y.Z; got $tag" >&2
+              exit 1
+            fi
+            version="${BASH_REMATCH[1]}"
+          else
+            version="${{ inputs.version }}"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Manual release dry-run version must be X.Y.Z; got $version" >&2
+              exit 1
+            fi
+          fi
+          python3 scripts/release_metadata.py --version "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build universal GUI binary
+        run: |
+          cargo build -p rpe-gui --release --target aarch64-apple-darwin
+          cargo build -p rpe-gui --release --target x86_64-apple-darwin
+          target_dir="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          mkdir -p target/universal
+          lipo -create \
+            "$target_dir/aarch64-apple-darwin/release/rpe-gui" \
+            "$target_dir/x86_64-apple-darwin/release/rpe-gui" \
+            -output target/universal/rpe-gui
+          lipo -archs target/universal/rpe-gui
+      - name: Build DMG
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          bash scripts/make_macos_bundle.sh \
+            --version "$version" \
+            --binary target/universal/rpe-gui \
+            --out-dir target/macos
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: raw-photo-editor-macos-dmg
+          path: target/macos/*.dmg
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [windows-msi, macos-dmg]
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve release version
+        id: version
+        run: |
+          tag="${{ github.ref_name }}"
+          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "Release tags must be named vX.Y.Z; got $tag" >&2
+            exit 1
+          fi
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+      - name: Extract release notes
+        run: |
+          python3 scripts/release_metadata.py \
+            --version "${{ steps.version.outputs.version }}" \
+            --notes-out release-notes.md
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: artifacts
       - name: Publish GitHub Release
-        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v3
         with:
-          body_path: target/wix/release-notes.md
-          files: target/wix/*.msi
+          body_path: release-notes.md
+          files: |
+            artifacts/raw-photo-editor-windows-msi/*.msi
+            artifacts/raw-photo-editor-macos-dmg/*.dmg
           prerelease: false

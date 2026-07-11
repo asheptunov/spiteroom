@@ -1,8 +1,10 @@
 # Releasing RawPhotoEditor
 
 This project ships user-facing builds from SemVer tags named `vX.Y.Z`. The
-first supported distribution channel is GitHub Releases with a Windows MSI
-installer for `rpe-gui`. Installer builds use WiX Toolset 7 via `wix build`.
+distribution channel is GitHub Releases, with two installer artifacts for
+`rpe-gui`: a Windows MSI (built with WiX Toolset 7 via `wix build`) and a macOS
+DMG (a universal `RawPhotoEditor.app` you drag to `/Applications`, assembled by
+`scripts/make_macos_bundle.sh`).
 
 ## Release policy
 
@@ -18,8 +20,11 @@ installer for `rpe-gui`. Installer builds use WiX Toolset 7 via `wix build`.
   non-empty `## X.Y.Z` section for the current workspace version. CI runs
   `scripts/release_metadata.py` so this fails during PR review rather than
   halfway through release packaging.
-- Windows installers are unsigned until signing credentials are available; note
-  the expected Windows warning in release notes.
+- Installers are unsigned/un-notarized until signing credentials are available;
+  note the expected first-launch warnings in release notes. Windows shows an
+  unknown-publisher warning; macOS Gatekeeper blocks the app on first launch
+  (open it with right-click → Open, or clear the quarantine attribute with
+  `xattr -dr com.apple.quarantine /Applications/RawPhotoEditor.app`).
 
 ## Changelog policy
 
@@ -70,6 +75,44 @@ Start-Process msiexec.exe -ArgumentList @("/x", $msi) -Wait
 You can also install by double-clicking the MSI and uninstall through Windows
 Installed apps.
 
+## Local DMG testing
+
+Local DMG builds run on macOS and use only the base toolchain (`lipo`,
+`codesign`, `hdiutil` ship with Xcode command-line tools). A single-arch local
+build is fine for testing the bundle; the release workflow produces the
+universal binary.
+
+```bash
+version="0.1.0"
+
+cargo build -p rpe-gui --release
+bash scripts/make_macos_bundle.sh \
+  --version "$version" \
+  --binary target/release/rpe-gui \
+  --out-dir target/macos
+```
+
+The script assembles `target/macos/dmg-stage/RawPhotoEditor.app` (ad-hoc
+signed), then produces
+`target/macos/RawPhotoEditor-$version-universal.dmg`. Verify it:
+
+```bash
+plutil -lint target/macos/dmg-stage/RawPhotoEditor.app/Contents/Info.plist
+codesign --verify --strict --verbose=2 target/macos/dmg-stage/RawPhotoEditor.app
+
+hdiutil attach "target/macos/RawPhotoEditor-$version-universal.dmg"
+ls /Volumes/RawPhotoEditor                        # RawPhotoEditor.app, Applications
+open /Volumes/RawPhotoEditor/RawPhotoEditor.app   # GUI launches
+hdiutil detach /Volumes/RawPhotoEditor
+```
+
+Install by dragging `RawPhotoEditor.app` onto the `Applications` symlink in the
+mounted volume. Because the app is ad-hoc signed and not notarized, macOS
+Gatekeeper blocks it on first launch: right-click the app → **Open**, or clear
+the quarantine attribute with
+`xattr -dr com.apple.quarantine /Applications/RawPhotoEditor.app`. Uninstall by
+dragging the app to the Trash (see per-user data below for full cleanup).
+
 ## Installed app data and upgrades
 
 The installed Windows GUI uses per-user writable locations:
@@ -77,6 +120,16 @@ The installed Windows GUI uses per-user writable locations:
 - Catalog and local app data: `%LOCALAPPDATA%\RawPhotoEditor\catalog.rpedb`
 - Logs and panic reports: `%LOCALAPPDATA%\RawPhotoEditor\logs\`
 - Keybindings and roaming settings: `%APPDATA%\RawPhotoEditor\keybindings.txt`
+
+The installed macOS GUI keeps all per-user state under one directory:
+
+- Catalog, logs, panic reports, and keybindings:
+  `~/Library/Application Support/RawPhotoEditor/` (catalog `catalog.rpedb`,
+  `logs/`, and keybindings).
+
+Uninstalling by dragging `RawPhotoEditor.app` to the Trash leaves that folder in
+place. Deleting `~/Library/Application Support/RawPhotoEditor/` is the full
+cleanup.
 
 The command-line catalog path remains available for development and explicit
 catalog testing. Keybindings still support `RPE_KEYBINDINGS` and
@@ -93,12 +146,16 @@ of accumulating duplicate Installed apps entries.
 Use the release workflow's manual dispatch before the first real tag release:
 
 1. Open the `Release` workflow in GitHub Actions.
-2. Run it with a SemVer version such as `0.1.0`; manual runs build artifacts without publishing a GitHub Release.
-3. Download the `raw-photo-editor-windows-msi` artifact.
-4. Install it on a clean Windows machine or VM.
-5. Confirm RawPhotoEditor starts from the Start Menu and appears in Windows
-   Installed apps.
-6. Uninstall it from Windows Installed apps and confirm the app is removed.
+2. Run it with a SemVer version such as `0.1.0`; manual runs build artifacts
+   without publishing a GitHub Release (the `publish` job is skipped).
+3. Confirm both the `raw-photo-editor-windows-msi` and
+   `raw-photo-editor-macos-dmg` artifacts are produced.
+4. Windows: download the MSI, install it on a clean Windows machine or VM,
+   confirm RawPhotoEditor starts from the Start Menu and appears in Windows
+   Installed apps, then uninstall it and confirm the app is removed.
+5. macOS: download the DMG, mount it, drag `RawPhotoEditor.app` to
+   `Applications`, launch it (right-click → Open on first launch), and confirm
+   it runs on both Apple Silicon and Intel; uninstall by moving it to the Trash.
 
 ## Tag release checklist
 
@@ -114,8 +171,9 @@ Use the release workflow's manual dispatch before the first real tag release:
    ```
 
 6. Watch the `Release` workflow.
-7. Confirm the GitHub Release contains the Windows MSI and the changelog notes.
-8. Smoke-test the published MSI on Windows.
+7. Confirm the GitHub Release contains both the Windows MSI and the macOS DMG
+   plus the changelog notes.
+8. Smoke-test the published MSI on Windows and the DMG on macOS.
 
 ## Rollback
 
