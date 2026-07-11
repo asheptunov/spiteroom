@@ -83,9 +83,8 @@ pub fn config_dir_from(
 
     #[cfg(target_os = "macos")]
     {
-        return home
-            .map(PathBuf::from)
-            .map(|p| p.join("Library").join("Application Support").join(APP_DIR));
+        home.map(PathBuf::from)
+            .map(|p| p.join("Library").join("Application Support").join(APP_DIR))
     }
 
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
