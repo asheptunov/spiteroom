@@ -1939,6 +1939,43 @@ mod tests {
     }
 
     #[test]
+    fn as_shot_equals_custom_at_calibrated_label() {
+        // #38: a Custom WB seeded with the calibrated as-shot *label* must
+        // produce the same neutralizing multipliers as As-shot — i.e.
+        // `Calibration::as_shot_wb_label` is the exact inverse of the Custom
+        // anchoring in `effective_wb`. This is what lets the develop UI show
+        // the as-shot temp/tint and seed Custom on switch without any visible
+        // change (the acceptance criterion "As-shot ↔ Custom is identical").
+        let raw = synth_raw(4, 4, 4095, [2.0, 1.0, 1.5, 1.0], None, |_, _| 1000);
+        let calib = Calibration::default();
+        let (t0, tint0) = raw.as_shot_temp_tint();
+        let (label_temp, label_tint) = calib.as_shot_wb_label(t0, tint0);
+
+        let as_shot = DevelopSettings {
+            white_balance: WhiteBalance::AsShot,
+            ..Default::default()
+        };
+        let custom = DevelopSettings {
+            white_balance: WhiteBalance::Custom {
+                temperature: label_temp,
+                tint: label_tint,
+            },
+            ..Default::default()
+        };
+
+        let wb_as_shot = effective_wb(&raw, &as_shot, &calib);
+        let wb_custom = effective_wb(&raw, &custom, &calib);
+        for i in 0..3 {
+            assert!(
+                (wb_as_shot[i] - wb_custom[i]).abs() < 1e-3,
+                "channel {i}: as-shot {} vs custom(label) {} should match",
+                wb_as_shot[i],
+                wb_custom[i]
+            );
+        }
+    }
+
+    #[test]
     fn downsample_halves_resolution() {
         let raw = synth_raw(8, 8, 1000, [1.0; 4], None, |_, _| 250);
         let out = render(

@@ -2903,9 +2903,28 @@ impl RpeApp {
         }
 
         // --- White balance ---
+        // The camera's as-shot WB as a Lightroom-scale (temperature, tint)
+        // label, so the panel can show the numbers in As-shot mode and seed
+        // Custom from them (#38). Uses `Calibration::default()` to match the
+        // preview renderer (`CpuRenderer::default()`); feeding this label into a
+        // Custom WB reproduces the As-shot render exactly (see
+        // `render::effective_wb` and its `as_shot_equals_custom_at_calibrated_label`
+        // test).
+        let (label_temp, label_tint) = self
+            .asset(id)
+            .map(|a| {
+                let c = a.metadata.wb_coeffs;
+                let (t0, tint0) = rpe_core::color::estimate_temp_tint(
+                    &a.metadata.color_matrix,
+                    [c[0], c[1], c[2]],
+                );
+                rpe_core::calibration::Calibration::default().as_shot_wb_label(t0, tint0)
+            })
+            .unwrap_or((5500.0, 0.0));
+
         let mut changed = false;
         let (mut is_custom, mut temp, mut tint) = match self.working.white_balance {
-            WhiteBalance::AsShot => (false, 5500.0_f32, 0.0_f32),
+            WhiteBalance::AsShot => (false, label_temp, label_tint),
             WhiteBalance::Custom { temperature, tint } => (true, temperature, tint),
         };
         ui.horizontal(|ui| {
@@ -2919,13 +2938,25 @@ impl RpeApp {
                 changed = true;
             }
         });
-        if is_custom {
-            // Lightroom's Kelvin range for this body; the slider helper maps
-            // wide unipolar ranges logarithmically like Lightroom's temp
-            // control, so mid-drag sensitivity stays usable near daylight.
-            changed |= slider(ui, "Temp (K)", &mut temp, 2000.0..=50000.0, 5500.0, fine);
-            changed |= slider(ui, "Tint", &mut tint, -150.0..=150.0, 0.0, fine);
+        // Temp/tint show in both modes (Lightroom always shows the numbers); in
+        // As-shot they display the camera's reading. Editing either converts to
+        // Custom, seeded from the as-shot label already loaded into temp/tint.
+        // The slider helper maps the wide Kelvin range logarithmically so
+        // mid-drag sensitivity stays usable near daylight; double-click resets
+        // to the as-shot value.
+        let temp_changed = slider(
+            ui,
+            "Temp (K)",
+            &mut temp,
+            2000.0..=50000.0,
+            label_temp,
+            fine,
+        );
+        let tint_changed = slider(ui, "Tint", &mut tint, -150.0..=150.0, label_tint, fine);
+        if (temp_changed || tint_changed) && !is_custom {
+            is_custom = true; // editing WB while As-shot converts to Custom, like Lightroom
         }
+        changed |= temp_changed || tint_changed;
         if changed {
             self.working.white_balance = if is_custom {
                 WhiteBalance::Custom {

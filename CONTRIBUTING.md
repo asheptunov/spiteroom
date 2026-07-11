@@ -6,14 +6,24 @@ enforces that it is.
 
 ## Workflow
 
-1. Pick/!create an issue. Work is tracked as **GitHub Issues** on the project
+1. Pick/create an issue. Work is tracked as **GitHub Issues** on the project
    board; milestones (M1, M2, …) set direction, `priority:P0..P2` orders within.
-2. Branch from `main`: `area/short-slug` (e.g. `render/demosaic`, `gui/filmstrip`).
-3. Commit using [Conventional Commits](https://www.conventionalcommits.org/)
+2. **Confirm the issue is still actionable before you start**, then comment
+   "in progress" on it so the board shows who's on what. Issues go stale: on a
+   fast-moving `main`, the work may have already been fixed, partially
+   implemented, or superseded by the time you pick it up. Re-read the issue
+   against the *current* code, not the description's premise — a plan built on a
+   stale premise wastes a lane. If it's already resolved, say so on the issue
+   with evidence (a test that shows it passing) and close it. If it's partially
+   done, scope your PR to the genuine remainder and note in the PR what already
+   landed. (Example: #38's render half was already fixed by the anchored-WB
+   work, so its PR covered only the remaining UI gap plus a regression test.)
+3. Branch from `main`: `area/short-slug` (e.g. `render/demosaic`, `gui/filmstrip`).
+4. Commit using [Conventional Commits](https://www.conventionalcommits.org/)
    (`feat:`, `fix:`, `perf:`, `refactor:`, `docs:`, `test:`, `chore:`). Keep the
    subject to one line.
-4. Open a PR into `main`. Fill in the PR template (see **PR requirements**).
-5. CI must be green and the PR approved; merge is **squash**.
+5. Open a PR into `main`. Fill in the PR template (see **PR requirements**).
+6. CI must be green and the PR approved; merge is **squash**.
 
 User-facing changes should update `CHANGELOG.md` under `Unreleased`, or the PR
 should explain why no changelog entry is needed. Releases are cut from SemVer

@@ -31,6 +31,13 @@ SemVer with `vX.Y.Z` Git tags.
   the database so large catalogs stay responsive without loading every asset
   into memory. Results are identical to the previous in-memory behavior.
 
+### Fixed
+
+- Develop: the white-balance panel now shows the camera's as-shot
+  temperature/tint in **both** As-shot and Custom modes (it previously showed a
+  placeholder 5500/0 and hid the sliders in As-shot). Switching to Custom seeds
+  from the as-shot reading, so As-shot ↔ Custom toggles with no visible change.
+
 ## 0.1.0 - 2026-07-07
 
 ### Added
