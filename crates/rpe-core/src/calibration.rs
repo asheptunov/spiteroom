@@ -157,6 +157,23 @@ impl Calibration {
             pair[1]
         }
     }
+
+    /// The white-balance **label** — `(temperature_K, tint)` on Lightroom's
+    /// scale — to show for a camera whose raw as-shot estimate is
+    /// `(temp0, tint0)` (from [`crate::color::estimate_temp_tint`]).
+    ///
+    /// Our CCT-model inversion reads the sensor's as-shot neutral cooler than
+    /// Lightroom labels it; this applies the fitted label correction
+    /// ([`Self::wb_temp_bias_mired`] / [`Self::wb_tint_bias`]) so the numbers
+    /// match what Lightroom reports. Feeding this label into a
+    /// [`crate::develop::WhiteBalance::Custom`] reproduces the As-shot render
+    /// exactly (it lands on the anchor in [`crate::render`]'s `effective_wb`),
+    /// so the develop UI uses it to display temp/tint in As-shot mode and to
+    /// seed Custom on switch — the toggle round-trips with no visible change.
+    pub fn as_shot_wb_label(&self, temp0: f32, tint0: f32) -> (f32, f32) {
+        let label_mired = 1e6 / temp0 + self.wb_temp_bias_mired;
+        (1e6 / label_mired.max(20.0), tint0 + self.wb_tint_bias)
+    }
 }
 
 impl Default for Calibration {
@@ -272,6 +289,27 @@ impl MonotoneSpline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn as_shot_wb_label_applies_the_fitted_bias() {
+        // The label is the raw estimate corrected by the fitted bias: in mired
+        // for temperature (`1e6/temp0 + wb_temp_bias_mired`) and additively for
+        // tint. A negative mired bias reads *warmer* (higher Kelvin) than the
+        // raw estimate.
+        let calib = Calibration::default();
+        let (temp0, tint0) = (5000.0_f32, 5.0_f32);
+        let (temp, tint) = calib.as_shot_wb_label(temp0, tint0);
+
+        let expect_mired = 1e6 / temp0 + calib.wb_temp_bias_mired;
+        assert!((1e6 / temp - expect_mired).abs() < 1e-2, "temp label mired");
+        assert!(
+            (tint - (tint0 + calib.wb_tint_bias)).abs() < 1e-4,
+            "tint label"
+        );
+        // Default bias is negative mired, so the label is warmer than the raw
+        // estimate.
+        assert!(temp > temp0, "negative mired bias should warm the label");
+    }
 
     #[test]
     fn spline_interpolates_knots_exactly() {
