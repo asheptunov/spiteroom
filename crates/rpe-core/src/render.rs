@@ -1764,8 +1764,9 @@ mod tests {
             .iter()
             .filter(|s| s.status == StageStatus::Implemented)
             .count();
-        // Every stage — including crop/geometry — produces real output now.
-        assert_eq!(implemented, 11);
+        // Every stage — including crop/geometry and the built-in chroma NR —
+        // produces real output now.
+        assert_eq!(implemented, 12);
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
     }
 
