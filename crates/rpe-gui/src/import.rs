@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::thread;
 
 use egui::Context;
-use rpe_catalog::{Catalog, ImportReport, ProbePlan, ProbedFile};
+use rpe_catalog::{Catalog, ImportId, ImportReport, ProbePlan, ProbedFile};
 
 /// The result of a finished import, surfaced once via [`Importer::pump`].
 pub enum ImportOutcome {
@@ -55,6 +55,9 @@ struct Job {
     done: usize,
     /// Running report, grown file by file as probes land.
     report: ImportReport,
+    /// The import event this run recorded, if any (see
+    /// [`rpe_catalog::Catalog::begin_import`]).
+    import_id: Option<ImportId>,
 }
 
 impl Importer {
@@ -81,8 +84,10 @@ impl Importer {
     /// path-deduped by [`rpe_catalog::split_new_paths`] — `already_catalogued`
     /// is that pre-flight's skip count, carried into the final report). The
     /// [`ProbePlan`] carries the run's options (and, for Copy mode, the hash
-    /// snapshot), so the worker needs no catalog. A no-op if one is already
-    /// running — callers gate on [`is_busy`].
+    /// snapshot), so the worker needs no catalog. `import_id` (from
+    /// [`rpe_catalog::Catalog::begin_import`], called by the caller before
+    /// `start`) stamps every asset this run inserts. A no-op if one is
+    /// already running — callers gate on [`is_busy`].
     ///
     /// [`is_busy`]: Importer::is_busy
     pub fn start(
@@ -91,6 +96,7 @@ impl Importer {
         paths: Vec<PathBuf>,
         plan: ProbePlan,
         already_catalogued: usize,
+        import_id: Option<ImportId>,
     ) {
         if self.in_flight.is_some() {
             return;
@@ -104,8 +110,10 @@ impl Importer {
             done: 0,
             report: ImportReport {
                 skipped_duplicates: already_catalogued,
+                import_id,
                 ..ImportReport::default()
             },
+            import_id,
         });
         let ctx = ctx.clone();
         thread::spawn(move || {
@@ -132,7 +140,9 @@ impl Importer {
                 Ok(file) => {
                     job.done += 1;
                     let before = job.report.imported_count();
-                    if let Err(e) = rpe_catalog::insert_probed(catalog, file, &mut job.report) {
+                    if let Err(e) =
+                        rpe_catalog::insert_probed(catalog, file, job.import_id, &mut job.report)
+                    {
                         job.cancel.store(true, Ordering::Relaxed);
                         self.in_flight = None;
                         pump.finished = Some(ImportOutcome::Failed(e.to_string()));
@@ -159,6 +169,16 @@ impl Importer {
 /// "worker": send probed files through it, drop it to end the stream.
 #[cfg(test)]
 pub fn hand_driven(total: usize) -> (Importer, mpsc::Sender<ProbedFile>, Arc<AtomicBool>) {
+    hand_driven_with_import(total, None)
+}
+
+/// Like [`hand_driven`], but with an explicit `import_id` so tests can assert
+/// it gets stamped onto inserted assets.
+#[cfg(test)]
+pub fn hand_driven_with_import(
+    total: usize,
+    import_id: Option<ImportId>,
+) -> (Importer, mpsc::Sender<ProbedFile>, Arc<AtomicBool>) {
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let importer = Importer {
@@ -167,7 +187,11 @@ pub fn hand_driven(total: usize) -> (Importer, mpsc::Sender<ProbedFile>, Arc<Ato
             cancel: cancel.clone(),
             total,
             done: 0,
-            report: ImportReport::default(),
+            report: ImportReport {
+                import_id,
+                ..ImportReport::default()
+            },
+            import_id,
         }),
     };
     (importer, tx, cancel)
@@ -187,6 +211,44 @@ mod tests {
             out.lock().unwrap().push(f)
         });
         out.into_inner().unwrap().remove(0)
+    }
+
+    /// Probe one real RAW (so it actually inserts, unlike `probed_garbage`)
+    /// into a `ProbedFile`, or `None` if the sample fixtures aren't present.
+    fn probed_real_sample() -> Option<ProbedFile> {
+        let path = rpe_core::test_support::fixtures_or_skip(&["canon.CR2"])?.remove(0);
+        let out = std::sync::Mutex::new(Vec::new());
+        let plan = ProbePlan::add(rpe_catalog::RollPolicy::Unpack);
+        rpe_catalog::probe_files(&[path], &plan, &AtomicBool::new(false), &|f| {
+            out.lock().unwrap().push(f)
+        });
+        Some(out.into_inner().unwrap().remove(0))
+    }
+
+    #[test]
+    fn pump_stamps_the_jobs_import_id_onto_inserted_assets() {
+        let Some(file) = probed_real_sample() else {
+            return;
+        };
+        let cat = Catalog::open_in_memory().unwrap();
+        let import_id = cat.begin_import(None).unwrap();
+        let (mut importer, tx, _cancel) = hand_driven_with_import(1, Some(import_id));
+
+        tx.send(file).unwrap();
+        importer.pump(&cat);
+        drop(tx);
+        let pump = importer.pump(&cat);
+        let Some(ImportOutcome::Done { report, .. }) = pump.finished else {
+            panic!("expected a Done outcome");
+        };
+        assert_eq!(report.import_id, Some(import_id));
+        assert_eq!(
+            report.imported_count(),
+            1,
+            "the real sample decodes and inserts"
+        );
+        let asset = cat.get(report.imported[0]).unwrap().unwrap();
+        assert_eq!(asset.import_id, Some(import_id));
     }
 
     #[test]
