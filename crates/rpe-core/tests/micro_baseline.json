@@ -1,26 +1,26 @@
 {
   "DSC00121-feather": {
-    "delta_e_mean": 4.08,
-    "chroma_noise": 1.48,
-    "false_color": 2.45,
-    "luma_acutance": 28.95
+    "delta_e_mean": 3.88,
+    "chroma_noise": 1.47,
+    "false_color": 2.53,
+    "luma_acutance": 33.16
   },
   "DSC00121-flatbg": {
-    "delta_e_mean": 0.82,
-    "chroma_noise": 0.49,
-    "false_color": 0.54,
-    "luma_acutance": 3.32
+    "delta_e_mean": 0.85,
+    "chroma_noise": 0.5,
+    "false_color": 0.55,
+    "luma_acutance": 4.3
   },
   "DSC08132-breast": {
-    "delta_e_mean": 7.46,
-    "chroma_noise": 3.4,
-    "false_color": 3.75,
-    "luma_acutance": 23.61
+    "delta_e_mean": 7.33,
+    "chroma_noise": 3.52,
+    "false_color": 3.91,
+    "luma_acutance": 27.52
   },
   "DSC08132-flatbg": {
-    "delta_e_mean": 2.57,
-    "chroma_noise": 1.08,
-    "false_color": 0.96,
-    "luma_acutance": 20.0
+    "delta_e_mean": 2.32,
+    "chroma_noise": 1.11,
+    "false_color": 0.98,
+    "luma_acutance": 23.83
   }
 }
