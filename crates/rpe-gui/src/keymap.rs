@@ -58,6 +58,8 @@ pub enum Action {
     Flag(Flag),
     ToggleDebugOverlay,
     OpenImport,
+    /// Develop: hide the surrounding panels and show only the image.
+    ToggleFullscreen,
 }
 
 impl Action {
@@ -82,6 +84,7 @@ impl Action {
             Action::Flag(Flag::Unflagged) => "Clear flag".into(),
             Action::ToggleDebugOverlay => "Toggle debug overlay".into(),
             Action::OpenImport => "Import photos".into(),
+            Action::ToggleFullscreen => "Toggle fullscreen".into(),
         }
     }
 
@@ -100,7 +103,8 @@ impl Action {
             | Action::ToggleBeforeAfter
             | Action::HoldBefore
             | Action::Rate(_)
-            | Action::Flag(_) => InputContext::Develop,
+            | Action::Flag(_)
+            | Action::ToggleFullscreen => InputContext::Develop,
         }
     }
 }
@@ -127,6 +131,7 @@ impl fmt::Display for Action {
             Action::Flag(Flag::Unflagged) => f.write_str("flag-unflag"),
             Action::ToggleDebugOverlay => f.write_str("toggle-debug-overlay"),
             Action::OpenImport => f.write_str("open-import"),
+            Action::ToggleFullscreen => f.write_str("toggle-fullscreen"),
         }
     }
 }
@@ -154,6 +159,7 @@ impl FromStr for Action {
             "flag-unflag" => return Ok(Action::Flag(Flag::Unflagged)),
             "toggle-debug-overlay" => return Ok(Action::ToggleDebugOverlay),
             "open-import" => return Ok(Action::OpenImport),
+            "toggle-fullscreen" => return Ok(Action::ToggleFullscreen),
             _ => {}
         }
         if let Some(stars) = s.strip_prefix("rate-") {
@@ -411,6 +417,12 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::App,
         action: Action::OpenImport,
         default: Some(Chord::command_shift(Key::I)),
+    },
+    KeyBindingDef {
+        id: "develop.toggle-fullscreen",
+        context: InputContext::Develop,
+        action: Action::ToggleFullscreen,
+        default: Some(Chord::key(Key::F)),
     },
     KeyBindingDef {
         id: "develop.rate-0",
@@ -934,6 +946,7 @@ mod tests {
             Action::Flag(Flag::Unflagged),
             Action::ToggleDebugOverlay,
             Action::OpenImport,
+            Action::ToggleFullscreen,
         ] {
             let s = action.to_string();
             assert_eq!(s.parse::<Action>().unwrap(), action, "round-trip {s:?}");
@@ -1129,6 +1142,24 @@ mod tests {
         assert!(
             collisions.is_empty(),
             "{chord} already bound to {collisions:?}"
+        );
+    }
+
+    #[test]
+    fn fullscreen_binding_defaults_to_f_in_develop() {
+        let def = DEFAULT_KEY_BINDINGS
+            .iter()
+            .find(|d| d.id == "develop.toggle-fullscreen")
+            .expect("develop.toggle-fullscreen must be registered");
+        assert_eq!(def.action, Action::ToggleFullscreen);
+        assert_eq!(def.context, InputContext::Develop);
+        assert_eq!(def.default, Some(Chord::key(Key::F)));
+
+        // Pressing F (no modifiers) in Develop resolves to the toggle.
+        let km = Keymap::default();
+        assert_eq!(
+            km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::F),
+            [Action::ToggleFullscreen]
         );
     }
 

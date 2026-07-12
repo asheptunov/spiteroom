@@ -8,6 +8,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- GUI: **fullscreen the image in Develop** — press `F` to hide the filmstrip and
+  controls sidebar and show only the photo edge-to-edge; press `F` again or
+  `Esc` to exit. The binding lives in the keymap (`develop.toggle-fullscreen`)
+  and is rebindable.
 - Interop: read/write XMP sidecars (`<name>.xmp`) for Lightroom compatibility —
   round-trips star rating (`xmp:Rating`), color label (`xmp:Label`), white
   balance, the tone/color sliders, dehaze, Detail-panel sharpening, crop, and

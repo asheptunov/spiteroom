@@ -298,6 +298,9 @@ struct RpeApp {
     /// The asset the filmstrip last auto-scrolled into view, so a change of
     /// active photo scrolls once instead of pinning the strip every frame.
     filmstrip_scrolled: Option<AssetId>,
+    /// Develop: when true, hide the filmstrip and controls sidebar and show
+    /// only the image (distraction-free). Toggled with `F`, exited with `Esc`.
+    develop_fullscreen: bool,
     /// Residual point-based wheel motion toward the next photo, kept so high-
     /// resolution scroll devices scrub one image at a time without overshoot.
     preview_wheel_points: f32,
@@ -657,6 +660,7 @@ impl RpeApp {
             hist_view: HistogramView::default(),
             sharpen_mask_view: false,
             filmstrip_scrolled: None,
+            develop_fullscreen: false,
             preview_wheel_points: 0.0,
             keymap: keymap_report.keymap,
             settings_overlay: None,
@@ -1402,28 +1406,33 @@ impl RpeApp {
 
     fn develop_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(active_id) = self.session.active_id() else {
+            self.develop_fullscreen = false;
             self.session.enter_module(Module::Library);
             return;
         };
 
-        // Laid out first so the strip spans the window's full width, running
-        // under both the preview and the sidebar (Lightroom's filmstrip).
-        egui::Panel::bottom("filmstrip")
-            .resizable(false)
-            .exact_size(FILMSTRIP_HEIGHT)
-            .show_inside(ui, |ui| {
-                self.filmstrip(ui, ctx);
-            });
-
-        egui::Panel::right("develop_panel")
-            .resizable(true)
-            .default_size(360.0)
-            .size_range(300.0..=560.0)
-            .show_inside(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.develop_controls(ui, active_id);
+        // Fullscreen shows only the image: skip the filmstrip and the controls
+        // sidebar so the CentralPanel below fills the window.
+        if !self.develop_fullscreen {
+            // Laid out first so the strip spans the window's full width, running
+            // under both the preview and the sidebar (Lightroom's filmstrip).
+            egui::Panel::bottom("filmstrip")
+                .resizable(false)
+                .exact_size(FILMSTRIP_HEIGHT)
+                .show_inside(ui, |ui| {
+                    self.filmstrip(ui, ctx);
                 });
-            });
+
+            egui::Panel::right("develop_panel")
+                .resizable(true)
+                .default_size(360.0)
+                .size_range(300.0..=560.0)
+                .show_inside(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        self.develop_controls(ui, active_id);
+                    });
+                });
+        }
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             let Some(path) = self.asset(active_id).map(|a| a.path.clone()) else {
@@ -3255,10 +3264,20 @@ impl RpeApp {
                 Action::HoldBefore => {}
                 Action::Rate(stars) => self.set_rating(id, stars),
                 Action::Flag(flag) => self.set_flag(id, flag),
+                Action::ToggleFullscreen => {
+                    self.develop_fullscreen = !self.develop_fullscreen;
+                }
                 // Dispatched above, unconditionally, before the Develop gate.
                 Action::ToggleDebugOverlay => {}
                 Action::OpenImport => {}
             }
+        }
+
+        // Esc dismisses fullscreen (a modal-style exit, so it's handled here
+        // rather than as a rebindable binding — Esc is crop-cancel in Crop
+        // context). Only consumes the key while actually fullscreen.
+        if self.develop_fullscreen && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.develop_fullscreen = false;
         }
     }
 
@@ -3830,6 +3849,43 @@ mod smoke {
             enabled.query_by_label(env!("CARGO_PKG_VERSION")).is_some(),
             "overlay must render once enabled"
         );
+    }
+
+    #[test]
+    fn f_toggles_develop_fullscreen_and_esc_exits() {
+        let (mut app, ids) = app_with_photos(1);
+        app.session.set_active(ids[0]);
+        app.session.enter_module(Module::Develop);
+        assert!(!app.develop_fullscreen);
+
+        // Drive the real key-handling path so the keymap binding, dispatch, and
+        // state flip are all exercised end to end.
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.handle_keys(&ctx);
+            },
+            app,
+        );
+
+        // F enters fullscreen; pressing it again exits.
+        harness.key_press(egui::Key::F);
+        harness.step();
+        assert!(harness.state().develop_fullscreen, "F enters fullscreen");
+        harness.key_press(egui::Key::F);
+        harness.step();
+        assert!(
+            !harness.state().develop_fullscreen,
+            "F again exits fullscreen"
+        );
+
+        // Esc dismisses fullscreen too.
+        harness.key_press(egui::Key::F);
+        harness.step();
+        assert!(harness.state().develop_fullscreen);
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(!harness.state().develop_fullscreen, "Esc exits fullscreen");
     }
 
     #[test]
