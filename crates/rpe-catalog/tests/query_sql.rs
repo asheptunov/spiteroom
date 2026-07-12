@@ -9,8 +9,8 @@
 //! in-memory general path (folder/edited/filename/ISO sorts) are exercised.
 
 use rpe_catalog::{
-    Asset, AssetId, Catalog, ColorLabel, Filter, Flag, FolderFilter, NewAsset, Page, QuerySpec,
-    SortKey, SortOrder,
+    Asset, AssetId, Catalog, ColorLabel, Filter, Flag, FolderFilter, ImportFilter, NewAsset, Page,
+    QuerySpec, SortKey, SortOrder,
 };
 use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
 
@@ -75,6 +75,7 @@ fn insert(cat: &Catalog, s: &Seed) -> AssetId {
         metadata: md,
         develop,
         frame_index: 0,
+        import_id: None,
     };
     let id = cat.insert_asset(&na).unwrap();
     if s.rating > 0 {
@@ -471,6 +472,7 @@ fn scales_to_a_large_catalog() {
             metadata: md,
             develop: DevelopSettings::default(),
             frame_index: 0,
+            import_id: None,
         };
         let id = cat.insert_asset(&na).unwrap();
         cat.set_rating(id, (i % 6) as u8).unwrap();
@@ -493,4 +495,60 @@ fn scales_to_a_large_catalog() {
     let want = s.apply(cat.all_assets().unwrap());
     assert_eq!(ids(&got), ids(&want));
     assert_eq!(got.len(), 25);
+}
+
+/// `ImportFilter::Known`/`Untracked` (#77) must agree between the SQL fast
+/// path and the in-memory oracle: the predicate is columnar (`import_id`), so
+/// it's expected to hit `Catalog::query`'s fully-pushed path just like
+/// `min_rating`/`flag`/etc.
+#[test]
+fn import_filter_matches_in_memory() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let tracked_id = cat.begin_import(None).unwrap();
+    let other_id = cat.begin_import(None).unwrap();
+
+    let seed = |path: &str, import_id: Option<i64>| {
+        let na = NewAsset {
+            path: path.into(),
+            filename: path.rsplit('/').next().unwrap().to_string(),
+            content_hash: format!("hash-{path}"),
+            file_size: 1000,
+            captured_at: None,
+            metadata: fake_metadata("Sony", "ILCE-1", Some(100), Some(35.0)),
+            develop: DevelopSettings::default(),
+            frame_index: 0,
+            import_id,
+        };
+        cat.insert_asset(&na).unwrap();
+    };
+    seed("/a/img_01.arw", Some(tracked_id));
+    seed("/a/img_02.arw", Some(tracked_id));
+    seed("/b/img_03.arw", Some(other_id));
+    seed("/c/img_04.arw", None);
+
+    let known_spec = spec(
+        Filter {
+            import: Some(ImportFilter::Known(tracked_id)),
+            ..Default::default()
+        },
+        None,
+        None,
+    );
+    check(&cat, &known_spec);
+    assert_eq!(
+        known_spec.apply(cat.all_assets().unwrap()).len(),
+        2,
+        "both assets from the tracked import, not the other one"
+    );
+
+    let untracked_spec = spec(
+        Filter {
+            import: Some(ImportFilter::Untracked),
+            ..Default::default()
+        },
+        None,
+        None,
+    );
+    check(&cat, &untracked_spec);
+    assert_eq!(untracked_spec.apply(cat.all_assets().unwrap()).len(), 1);
 }

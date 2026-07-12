@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 /// Stable identifier of an asset within a catalog (SQLite rowid).
 pub type AssetId = i64;
 
+/// Stable identifier of an import event within a catalog (SQLite rowid).
+pub type ImportId = i64;
+
 /// Lightroom-style pick/reject flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Flag {
@@ -112,6 +115,11 @@ pub struct Asset {
     pub file_size: u64,
     /// When this asset was imported into the catalog (RFC3339).
     pub imported_at: String,
+    /// The import run that catalogued this asset, if tracked. `None` for
+    /// assets from catalogs that predate import tracking (the "(untracked)"
+    /// fallback group) or imported via a call site with no single source.
+    #[serde(default)]
+    pub import_id: Option<ImportId>,
     /// Capture time parsed from metadata (RFC3339-ish, no tz), if available.
     pub captured_at: Option<String>,
 

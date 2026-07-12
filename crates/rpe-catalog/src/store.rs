@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use crate::backup::{self, BackupInfo, BackupReason};
 use crate::error::{CatalogError, Result};
 use crate::integrity::{self, IntegrityReport};
-use crate::model::{Asset, AssetId, ColorLabel, CullState, Flag};
+use crate::model::{Asset, AssetId, ColorLabel, CullState, Flag, ImportId};
 
 /// A side-effect-free peek at a catalog file's schema version and asset
 /// count. Unlike [`Catalog::open`], this never migrates, backs up, or
@@ -55,12 +55,31 @@ pub struct NewAsset {
     /// 0-based frame within the file. 0 for ordinary RAWs; roll files (burst
     /// CR3s) unpack into one asset per frame, all sharing path + content_hash.
     pub frame_index: u32,
+    /// The import run that's cataloguing this asset, if any.
+    pub import_id: Option<ImportId>,
+}
+
+/// One import run, recorded so its assets can be found as a group later. Only
+/// imports that end up owning at least one asset are ever listed (see
+/// [`Catalog::list_imports`]) — a run that imports nothing (all duplicates,
+/// all failed, cancelled) simply never appears, so there's nothing to clean up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportInfo {
+    pub id: ImportId,
+    /// RFC3339 local timestamp, like `assets.imported_at`. Display-only —
+    /// never used for ordering (same-second imports are common in tests and
+    /// fast successive runs); order by `id` instead.
+    pub started_at: String,
+    /// The directory this run imported from, if known.
+    pub source: Option<String>,
+    pub asset_count: u64,
 }
 
 /// Current catalog schema version, stored in SQLite's `PRAGMA user_version`.
 /// v0 = the original unversioned schema (one asset per file, `path` UNIQUE);
-/// v1 = roll-file support (`frame_index` column, `UNIQUE(path, frame_index)`).
-pub const SCHEMA_VERSION: i32 = 1;
+/// v1 = roll-file support (`frame_index` column, `UNIQUE(path, frame_index)`);
+/// v2 = import tracking (`imports` table, `assets.import_id`).
+pub const SCHEMA_VERSION: i32 = 2;
 
 /// A catalog database.
 pub struct Catalog {
@@ -167,6 +186,11 @@ impl Catalog {
     /// Version 0 is both "empty database" and "legacy pre-versioning catalog"
     /// (they're distinguished by whether an `assets` table already exists).
     /// Catalogs newer than this build refuse to open rather than corrupt data.
+    ///
+    /// Any version below [`SCHEMA_VERSION`] runs every missing step in order
+    /// (v0→v1, v1→v2, …) in one open, per `docs/CATALOG-COMPAT.md`. The
+    /// mandatory pre-migration backup happens once, before the first step, for
+    /// any on-disk catalog that already has an `assets` table.
     fn init_schema(&self) -> Result<OpenReport> {
         self.conn
             .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
@@ -174,32 +198,38 @@ impl Catalog {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let mut report = OpenReport::default();
-        match version {
-            0 => {
-                let has_assets: bool = self.conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='assets')",
-                    [],
-                    |r| r.get(0),
-                )?;
-                if has_assets {
-                    // Non-empty legacy catalog: back up before migrating.
-                    // In-memory catalogs (no path) skip this — nothing to
-                    // back up to, and tests use them throughout.
-                    if let Some(path) = &self.path {
-                        let info =
-                            backup::perform_backup(&self.conn, path, BackupReason::PreMigration)?;
-                        report.premigration_backup = Some(info);
-                    }
-                    self.migrate_v0_to_v1()?;
-                    report.migrated_from = Some(0);
-                } else {
-                    self.create_schema()?;
+        if version > SCHEMA_VERSION {
+            return Err(CatalogError::SchemaTooNew(version, SCHEMA_VERSION));
+        }
+        if version < SCHEMA_VERSION {
+            let has_assets: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='assets')",
+                [],
+                |r| r.get(0),
+            )?;
+            if has_assets {
+                // Non-empty legacy catalog: back up before migrating. In-memory
+                // catalogs (no path) skip this — nothing to back up to, and
+                // tests use them throughout.
+                if let Some(path) = &self.path {
+                    let info =
+                        backup::perform_backup(&self.conn, path, BackupReason::PreMigration)?;
+                    report.premigration_backup = Some(info);
                 }
-                self.conn
-                    .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+                let mut from = version;
+                if from == 0 {
+                    self.migrate_v0_to_v1()?;
+                    from = 1;
+                }
+                if from == 1 {
+                    self.migrate_v1_to_v2()?;
+                }
+                report.migrated_from = Some(version);
+            } else {
+                self.create_schema()?;
             }
-            SCHEMA_VERSION => {}
-            newer => return Err(CatalogError::SchemaTooNew(newer, SCHEMA_VERSION)),
+            self.conn
+                .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
         }
 
         let quick = self.check_quick()?;
@@ -211,10 +241,16 @@ impl Catalog {
         Ok(report)
     }
 
-    /// The current (v1) schema, created fresh.
+    /// The current (v2) schema, created fresh.
     fn create_schema(&self) -> Result<()> {
         self.conn.execute_batch(
             r#"
+            CREATE TABLE IF NOT EXISTS imports (
+                id         INTEGER PRIMARY KEY,
+                started_at TEXT NOT NULL,
+                source     TEXT
+            );
+
             CREATE TABLE IF NOT EXISTS assets (
                 id            INTEGER PRIMARY KEY,
                 path          TEXT NOT NULL,
@@ -231,12 +267,14 @@ impl Catalog {
                 label         TEXT NOT NULL DEFAULT 'none',
                 notes         TEXT,
                 missing       INTEGER NOT NULL DEFAULT 0,
+                import_id     INTEGER REFERENCES imports(id),
                 UNIQUE (path, frame_index)
             );
 
             CREATE INDEX IF NOT EXISTS idx_assets_hash     ON assets(content_hash);
             CREATE INDEX IF NOT EXISTS idx_assets_captured ON assets(captured_at);
             CREATE INDEX IF NOT EXISTS idx_assets_rating   ON assets(rating);
+            CREATE INDEX IF NOT EXISTS idx_assets_import   ON assets(import_id);
 
             CREATE TABLE IF NOT EXISTS tags (
                 id   INTEGER PRIMARY KEY,
@@ -306,6 +344,31 @@ impl Catalog {
         Ok(())
     }
 
+    /// v1 → v2: add the `imports` table and a nullable `assets.import_id` FK.
+    /// Purely additive (new table, new column with a NULL default), so unlike
+    /// `migrate_v0_to_v1` this needs no table rebuild — every existing asset's
+    /// `import_id` becomes NULL, i.e. "(untracked)".
+    fn migrate_v1_to_v2(&self) -> Result<()> {
+        self.conn.execute_batch(
+            r#"
+            BEGIN;
+
+            CREATE TABLE imports (
+                id         INTEGER PRIMARY KEY,
+                started_at TEXT NOT NULL,
+                source     TEXT
+            );
+
+            ALTER TABLE assets ADD COLUMN import_id INTEGER REFERENCES imports(id);
+
+            CREATE INDEX idx_assets_import ON assets(import_id);
+
+            COMMIT;
+            "#,
+        )?;
+        Ok(())
+    }
+
     /// Number of catalogued assets.
     pub fn count(&self) -> Result<u64> {
         let n: i64 = self
@@ -323,8 +386,8 @@ impl Catalog {
         self.conn.execute(
             r#"INSERT INTO assets
                (path, frame_index, filename, content_hash, file_size, imported_at,
-                captured_at, metadata_json, develop_json)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
+                captured_at, metadata_json, develop_json, import_id)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,
             params![
                 a.path.to_string_lossy(),
                 a.frame_index,
@@ -335,9 +398,58 @@ impl Catalog {
                 a.captured_at,
                 metadata_json,
                 develop_json,
+                a.import_id,
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Record the start of an import run, returning its id. Called once up
+    /// front (before any file is probed/inserted) so every asset the run
+    /// catalogues — including ones inserted after a crash mid-run — can carry
+    /// this id. The row is never deleted: a run that ends up importing
+    /// nothing (all duplicates, all failed, cancelled) simply never appears in
+    /// [`Catalog::list_imports`], which only surfaces imports owning ≥1 asset.
+    pub fn begin_import(&self, source: Option<&Path>) -> Result<ImportId> {
+        let started_at = chrono::Local::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT INTO imports (started_at, source) VALUES (?1, ?2)",
+            params![started_at, source.map(|p| p.to_string_lossy().to_string())],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Imports that own at least one asset, newest first. Ordered by `id`
+    /// (never `started_at`): two imports can share a timestamp (fast
+    /// successive runs, tests), and a tie there must not be able to reorder or
+    /// merge two distinct events.
+    pub fn list_imports(&self) -> Result<Vec<ImportInfo>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT i.id, i.started_at, i.source, COUNT(a.id)
+             FROM imports i JOIN assets a ON a.import_id = i.id
+             GROUP BY i.id
+             ORDER BY i.id DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ImportInfo {
+                id: r.get(0)?,
+                started_at: r.get(1)?,
+                source: r.get(2)?,
+                asset_count: r.get::<_, i64>(3)? as u64,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Assets with no import event: legacy catalogs migrated from before
+    /// import tracking, plus any asset inserted with no known source.
+    pub fn count_untracked(&self) -> Result<u64> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM assets WHERE import_id IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n as u64)
     }
 
     pub fn find_by_path(&self, path: impl AsRef<Path>) -> Result<Option<Asset>> {
@@ -625,6 +737,7 @@ impl Catalog {
             content_hash: r.get("content_hash")?,
             file_size: r.get::<_, i64>("file_size")? as u64,
             imported_at: r.get("imported_at")?,
+            import_id: r.get("import_id")?,
             captured_at: r.get("captured_at")?,
             metadata,
             develop,
@@ -644,7 +757,7 @@ impl Catalog {
 /// names consistently.
 const COLS: &str = "id, path, frame_index, filename, content_hash, file_size, imported_at, \
                     captured_at, metadata_json, develop_json, rating, flag, label, \
-                    notes, missing";
+                    notes, missing, import_id";
 
 /// Build the SQL `WHERE` fragment (without the `WHERE` keyword) plus its bound
 /// parameters for the predicates that map onto columns or the metadata JSON.
@@ -691,6 +804,17 @@ fn build_where(f: &crate::query::Filter) -> (String, Vec<rusqlite::types::Value>
     if let Some(missing) = f.missing {
         clauses.push("missing = ?".to_string());
         params.push(Value::Integer(missing as i64));
+    }
+    if let Some(import) = &f.import {
+        match import {
+            crate::query::ImportFilter::Known(id) => {
+                clauses.push("import_id = ?".to_string());
+                params.push(Value::Integer(*id));
+            }
+            crate::query::ImportFilter::Untracked => {
+                clauses.push("import_id IS NULL".to_string());
+            }
+        }
     }
 
     (clauses.join(" AND "), params)

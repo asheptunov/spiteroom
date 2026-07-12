@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::build_v0_catalog;
+use common::{build_v0_catalog, build_v1_catalog};
 use rpe_catalog::{list_backups, prune_backups, restore_backup, BackupReason, Catalog};
 use rusqlite::Connection;
 
@@ -20,6 +20,7 @@ fn populate(cat: &Catalog) {
         metadata,
         develop: DevelopSettings::default(),
         frame_index: 0,
+        import_id: None,
     })
     .unwrap();
 }
@@ -46,27 +47,43 @@ fn in_memory_catalogs_cannot_be_backed_up() {
     assert!(err.to_string().contains("in-memory"));
 }
 
-#[test]
-fn opening_a_legacy_catalog_migrates_and_leaves_a_premigration_backup() {
-    let tmp = tempfile::tempdir().unwrap();
-    let db = tmp.path().join("legacy.rpedb");
-    build_v0_catalog(&db);
-
-    let (cat, report) = Catalog::open_with_report(&db).unwrap();
-    assert_eq!(report.migrated_from, Some(0));
+/// Open `build` at `db`, assert the mandatory pre-migration backup ran from
+/// `from_version` and preserved that version's schema on disk, and return the
+/// live catalog (still open) plus the backup's info for version-specific
+/// follow-up asserts.
+fn assert_premigration_backup(
+    db: &std::path::Path,
+    build: fn(&std::path::Path),
+    from_version: i32,
+) -> (Catalog, rpe_catalog::BackupInfo) {
+    build(db);
+    let (cat, report) = Catalog::open_with_report(db).unwrap();
+    assert_eq!(report.migrated_from, Some(from_version));
     let backup_info = report
         .premigration_backup
         .expect("a premigration backup was taken");
     assert_eq!(backup_info.reason, BackupReason::PreMigration);
     assert_eq!(cat.count().unwrap(), 2);
-    drop(cat);
 
-    // The backup itself is untouched v0 data: still at user_version 0.
+    // The backup itself is untouched: still at the old schema version.
     let backup_conn = Connection::open(&backup_info.path).unwrap();
     let version: i32 = backup_conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 0, "premigration backup preserves the old schema");
+    assert_eq!(
+        version, from_version,
+        "premigration backup preserves the old schema"
+    );
+
+    (cat, backup_info)
+}
+
+#[test]
+fn opening_a_legacy_catalog_migrates_and_leaves_a_premigration_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("legacy.rpedb");
+    let (cat, _backup_info) = assert_premigration_backup(&db, build_v0_catalog, 0);
+    drop(cat);
 
     // Opening also takes a scheduled backup (none existed yet), so both a
     // premigration and a scheduled backup are on disk afterward.
@@ -76,6 +93,21 @@ fn opening_a_legacy_catalog_migrates_and_leaves_a_premigration_backup() {
         .iter()
         .any(|b| b.reason == BackupReason::PreMigration));
     assert!(backups.iter().any(|b| b.reason == BackupReason::Scheduled));
+}
+
+/// The generalized-backup change (hoisted out of the v0 branch, #77): a v1
+/// catalog (not just v0) also gets a mandatory pre-migration backup when it
+/// upgrades to the current schema.
+#[test]
+fn opening_a_v1_catalog_migrates_and_leaves_a_premigration_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("v1.rpedb");
+    let (cat, _backup_info) = assert_premigration_backup(&db, build_v1_catalog, 1);
+    assert_eq!(
+        cat.count_untracked().unwrap(),
+        2,
+        "pre-existing v1 assets have no import event"
+    );
 }
 
 #[test]

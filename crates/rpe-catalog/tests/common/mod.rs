@@ -34,3 +34,11 @@ pub fn load_sql_into(path: &std::path::Path, sql: &str) {
 pub fn build_v0_catalog(path: &std::path::Path) {
     load_sql_into(path, include_str!("../fixtures/schema_v0.sql"));
 }
+
+/// Build a byte-for-byte legacy v1 catalog at `path` — two assets, one tag,
+/// no import tracking yet. Loads `tests/fixtures/schema_v1.sql`, so this and
+/// the corpus test can never drift apart.
+#[allow(dead_code)]
+pub fn build_v1_catalog(path: &std::path::Path) {
+    load_sql_into(path, include_str!("../fixtures/schema_v1.sql"));
+}

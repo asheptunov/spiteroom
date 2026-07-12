@@ -1,0 +1,11 @@
+```
+$ rpe imports --help
+List import events (newest first), with counts and source folders
+
+Usage: rpe[EXE] imports [OPTIONS]
+
+Options:
+      --catalog <CATALOG>  Path to the catalog database [default: catalog.rpedb]
+  -h, --help               Print help
+
+```

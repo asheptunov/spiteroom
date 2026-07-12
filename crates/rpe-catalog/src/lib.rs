@@ -23,14 +23,14 @@ pub use import::{
     ScanCandidate,
 };
 pub use integrity::{Finding, IntegrityReport, Severity};
-pub use model::{Asset, AssetId, ColorLabel, CullState, Flag};
+pub use model::{Asset, AssetId, ColorLabel, CullState, Flag, ImportId};
 pub use query::{
-    filter, folder_tree, group, sort, Filter, FolderFilter, FolderNode, Group, GroupBy, Page,
-    QuerySpec, SortKey, SortOrder,
+    filter, folder_tree, group, sort, Filter, FolderFilter, FolderNode, Group, GroupBy,
+    ImportFilter, Page, QuerySpec, SortKey, SortOrder,
 };
 pub use rescan::{
     relink, relink_with, rescan, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget,
     RescanReport,
 };
 pub use session::{Module, Session};
-pub use store::{peek, Catalog, CatalogPeek, NewAsset, OpenReport, SCHEMA_VERSION};
+pub use store::{peek, Catalog, CatalogPeek, ImportInfo, NewAsset, OpenReport, SCHEMA_VERSION};

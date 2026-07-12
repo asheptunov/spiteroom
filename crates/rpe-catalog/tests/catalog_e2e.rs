@@ -49,6 +49,7 @@ fn new_asset(path: &str, hash: &str, captured: &str, iso: u32) -> NewAsset {
         metadata: md,
         develop: DevelopSettings::default(),
         frame_index: 0,
+        import_id: None,
     }
 }
 

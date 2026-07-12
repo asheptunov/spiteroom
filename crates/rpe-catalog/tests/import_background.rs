@@ -40,7 +40,7 @@ fn split_pipeline_import(cat: &Catalog, paths: Vec<PathBuf>, rolls: RollPolicy) 
     let mut probed = probed.into_inner().unwrap();
     probed.sort_by(|a, b| a.path.cmp(&b.path)); // arrival order is nondeterministic
     for file in probed {
-        insert_probed(cat, file, &mut report).unwrap();
+        insert_probed(cat, file, None, &mut report).unwrap();
     }
     report
 }
