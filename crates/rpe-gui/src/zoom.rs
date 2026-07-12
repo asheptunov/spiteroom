@@ -20,6 +20,12 @@ pub const MAX_ZOOM: f32 = 2.0;
 /// Multiplicative step for the Ctrl+= / Ctrl+- hotkeys.
 pub const KEY_STEP: f32 = 1.25;
 
+/// Breathing room, in UI points, kept between the fit image and the viewport
+/// edge on every side — so a floating hint (e.g. the crop-mode label) always
+/// has a margin to sit in instead of overlapping the image. Only insets the
+/// *fit* computation; explicit zoom past fit still fills/overflows normally.
+pub const FIT_GUTTER: f32 = 32.0;
+
 /// Last-painted geometry: everything needed to map between viewport points
 /// and image pixels.
 #[derive(Clone, Copy)]
@@ -169,7 +175,7 @@ impl PreviewZoom {
         if self.zoomed {
             self.level / frame.ppp
         } else {
-            fit_scale(frame.full, frame.viewport.size())
+            fit_scale_gutter(frame.full, frame.viewport.size())
         }
     }
 
@@ -201,10 +207,22 @@ pub fn fit_scale(src: Vec2, bounds: Vec2) -> f32 {
     (bounds.x / src.x).min(bounds.y / src.y)
 }
 
-/// The centered aspect-fit rect for a `full`-pixel image in `viewport` — the
-/// same geometry the fit mode paints, for callers pinned to fit (crop mode).
+/// [`fit_scale`], with `bounds` inset by [`FIT_GUTTER`] on every side so the
+/// fit image never touches the viewport edge. Degrades gracefully (rather
+/// than inverting) when `bounds` is smaller than the gutter would allow.
+pub fn fit_scale_gutter(src: Vec2, bounds: Vec2) -> f32 {
+    let inset = (bounds - Vec2::splat(2.0 * FIT_GUTTER)).max(Vec2::splat(1.0));
+    fit_scale(src, inset)
+}
+
+/// The centered aspect-fit rect for a `full`-pixel image in `viewport`,
+/// gutter-inset — the same geometry the fit mode paints, for callers that
+/// always show the whole frame (crop mode, the split before/after compare).
 pub fn fit_rect(viewport: Rect, full: Vec2) -> Rect {
-    Rect::from_center_size(viewport.center(), full * fit_scale(full, viewport.size()))
+    Rect::from_center_size(
+        viewport.center(),
+        full * fit_scale_gutter(full, viewport.size()),
+    )
 }
 
 #[cfg(test)]
@@ -228,9 +246,13 @@ mod tests {
         let mut z = PreviewZoom::default();
         let vp = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
         let rect = z.image_rect(vp, Vec2::new(4000.0, 3000.0), 1.0);
-        assert_eq!(rect, vp); // same aspect: fit is exactly the viewport
-        assert!((z.percent().unwrap() - 20.0).abs() < 1e-3);
-        assert_eq!(z.render_downsample(), Some(5));
+        // Same aspect: fit is centered and inset by the gutter on every side.
+        assert_eq!(rect.center(), vp.center());
+        assert!(vp.contains_rect(rect) && rect != vp);
+        let expected_scale = fit_scale_gutter(Vec2::new(4000.0, 3000.0), vp.size());
+        assert!((z.percent().unwrap() - expected_scale * 100.0).abs() < 1e-3);
+        let expected_downsample = (1.0 / expected_scale).floor().max(1.0) as usize;
+        assert_eq!(z.render_downsample(), Some(expected_downsample));
     }
 
     #[test]
@@ -238,17 +260,22 @@ mod tests {
         let mut z = PreviewZoom::default();
         let vp = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
         let rect = z.image_rect(vp, Vec2::new(400.0, 300.0), 1.0);
-        assert_eq!(rect, vp); // scaled 2×, not capped at 1:1
-        assert!((z.percent().unwrap() - 200.0).abs() < 1e-3);
+        // Still upscaled well past 1:1, just inset by the gutter.
+        assert_eq!(rect.center(), vp.center());
+        let expected_scale = fit_scale_gutter(Vec2::new(400.0, 300.0), vp.size());
+        assert!((z.percent().unwrap() - expected_scale * 100.0).abs() < 1e-3);
+        assert!(expected_scale > 1.0);
     }
 
     #[test]
     fn percent_accounts_for_display_scale() {
         let mut z = PreviewZoom::default();
         let vp = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
-        z.image_rect(vp, Vec2::new(4000.0, 3000.0), 2.0);
-        // 0.2 points per image px × 2 device px per point = 40%.
-        assert!((z.percent().unwrap() - 40.0).abs() < 1e-3);
+        let full = Vec2::new(4000.0, 3000.0);
+        z.image_rect(vp, full, 2.0);
+        // points per image px (gutter-inset fit) × 2 device px per point.
+        let expected = fit_scale_gutter(full, vp.size()) * 2.0 * 100.0;
+        assert!((z.percent().unwrap() - expected).abs() < 1e-3);
     }
 
     #[test]
@@ -256,20 +283,22 @@ mod tests {
         let mut z = painted();
         let vp = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
         let full = Vec2::new(4000.0, 3000.0);
-        // Fit rect == viewport, so the anchor's image point is easy to name:
-        // (600, 150)pt is (3000, 750)px in image space.
+        // The anchor's image point, computed from the (gutter-inset) fit rect
+        // painted by `painted()`.
+        let fit_rect_before = z.image_rect(vp, full, 1.0);
         let anchor = pos2(600.0, 150.0);
+        let anchor_image_point = (anchor - fit_rect_before.min) / fit_rect_before.size();
         z.toggle(Some(anchor));
         assert!(!z.is_fit());
         assert!((z.percent().unwrap() - 100.0).abs() < 1e-3);
         let rect = z.image_rect(vp, full, 1.0);
         let under_anchor = (anchor - rect.min) / rect.size();
-        assert!((under_anchor.x - 3000.0 / 4000.0).abs() < 1e-3);
-        assert!((under_anchor.y - 750.0 / 3000.0).abs() < 1e-3);
+        assert!((under_anchor.x - anchor_image_point.x).abs() < 1e-3);
+        assert!((under_anchor.y - anchor_image_point.y).abs() < 1e-3);
         // And back to fit.
         z.toggle(None);
         assert!(z.is_fit());
-        assert_eq!(z.image_rect(vp, full, 1.0), vp);
+        assert_eq!(z.image_rect(vp, full, 1.0), fit_rect_before);
     }
 
     #[test]
@@ -304,9 +333,10 @@ mod tests {
         let mut z = painted();
         let vp = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
         let full = Vec2::new(4000.0, 3000.0);
+        let fit_rect_before = z.image_rect(vp, full, 1.0);
         z.pan(Vec2::new(100.0, 100.0));
         // Fit: unmoved.
-        assert_eq!(z.image_rect(vp, full, 1.0), vp);
+        assert_eq!(z.image_rect(vp, full, 1.0), fit_rect_before);
         // Zoomed out below fit: smaller-than-viewport image stays centered.
         z.zoom_by(0.5, None);
         z.pan(Vec2::new(100.0, 100.0));
@@ -331,5 +361,26 @@ mod tests {
         z.zoom_by(0.4, None); // 40%
         assert_eq!(z.render_downsample(), Some(2));
         assert_eq!(PreviewZoom::default().render_downsample(), None);
+    }
+
+    #[test]
+    fn fit_scale_gutter_insets_bounds() {
+        let src = Vec2::new(4000.0, 3000.0);
+        let bounds = Vec2::new(800.0, 600.0);
+        let plain = fit_scale(src, bounds);
+        let gutter = fit_scale_gutter(src, bounds);
+        assert!(gutter < plain, "gutter version insets the image");
+        // The constraining axis leaves at least FIT_GUTTER of margin per side.
+        let margin = (bounds.y - src.y * gutter) / 2.0;
+        assert!(margin >= FIT_GUTTER - 1e-3);
+    }
+
+    #[test]
+    fn fit_scale_gutter_degrades_on_tiny_viewport() {
+        let src = Vec2::new(4000.0, 3000.0);
+        // Smaller than 2*FIT_GUTTER on both axes.
+        let bounds = Vec2::new(40.0, 30.0);
+        let scale = fit_scale_gutter(src, bounds);
+        assert!(scale.is_finite() && scale > 0.0);
     }
 }

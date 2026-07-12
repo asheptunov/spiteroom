@@ -556,6 +556,30 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         action: Action::CropFlipRatio,
         default: Some(Chord::key(Key::X)),
     },
+    KeyBindingDef {
+        id: "crop.zoom-in",
+        context: InputContext::Crop,
+        action: Action::ZoomIn,
+        default: Some(Chord::command(Key::Equals)),
+    },
+    KeyBindingDef {
+        id: "crop.zoom-in-alt",
+        context: InputContext::Crop,
+        action: Action::ZoomIn,
+        default: Some(Chord::command_shift(Key::Plus)),
+    },
+    KeyBindingDef {
+        id: "crop.zoom-out",
+        context: InputContext::Crop,
+        action: Action::ZoomOut,
+        default: Some(Chord::command(Key::Minus)),
+    },
+    KeyBindingDef {
+        id: "crop.toggle-zoom",
+        context: InputContext::Crop,
+        action: Action::ToggleZoom,
+        default: Some(Chord::key(Key::Space)),
+    },
 ];
 
 const DEFAULT_GESTURE_BINDINGS: &[GestureBindingDef] = &[
@@ -1077,6 +1101,30 @@ mod tests {
             km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::X),
             [Action::CropFlipRatio]
         );
+    }
+
+    #[test]
+    fn crop_context_has_zoom_bindings() {
+        let km = Keymap::default();
+        assert_eq!(
+            km.actions_for(InputContext::Crop, Modifiers::COMMAND, |k| k == Key::Equals),
+            [Action::ZoomIn]
+        );
+        assert_eq!(
+            km.actions_for(InputContext::Crop, Modifiers::COMMAND, |k| k == Key::Minus),
+            [Action::ZoomOut]
+        );
+        assert_eq!(
+            km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::Space),
+            [Action::ToggleZoom]
+        );
+    }
+
+    #[test]
+    fn default_keymap_validates() {
+        Keymap::default()
+            .validate()
+            .expect("default keybindings must not collide within a context");
     }
 
     #[test]

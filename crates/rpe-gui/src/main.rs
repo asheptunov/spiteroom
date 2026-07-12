@@ -600,6 +600,10 @@ enum CropDrag {
         start: egui::Pos2,
         current: egui::Pos2,
     },
+    /// Panning the (possibly zoomed-in) view: a press that hit neither a
+    /// handle, the move-anchor, nor a rotate zone. Disambiguates "drag the
+    /// crop rect" (via the center move-anchor) from "pan the view".
+    Pan,
 }
 
 /// The `DevelopSettings` representation of an edited crop rect: a full-frame,
@@ -1449,25 +1453,24 @@ impl RpeApp {
             };
             // While cropping, render the full frame (crop disabled) so the rect
             // can be dragged back out to the original bounds; commit re-applies
-            // it — at the default resolution cap, since crop mode pins the view
-            // to fit. Otherwise the zoom picks the downsample it needs — but
-            // only once a real render has reported full resolution: sizing off
-            // the embedded-JPEG stand-in would kick off a needlessly fine
-            // render on every photo switch.
+            // it. The downsample still follows the live zoom — only once a real
+            // render has reported full resolution: sizing off the embedded-JPEG
+            // stand-in would kick off a needlessly fine render on every photo
+            // switch.
             let cropping = self.crop_edit.is_some();
             let full_frame;
-            let (settings, downsample) = if cropping {
+            let downsample = self
+                .preview
+                .full_size_for(active_id, &path)
+                .and(self.zoom.render_downsample());
+            let settings = if cropping {
                 full_frame = DevelopSettings {
                     crop: None,
                     ..self.working.clone()
                 };
-                (&full_frame, None)
+                &full_frame
             } else {
-                let downsample = self
-                    .preview
-                    .full_size_for(active_id, &path)
-                    .and(self.zoom.render_downsample());
-                (&self.working, downsample)
+                &self.working
             };
             // While the Masking slider is alt-dragged, show the edge-mask
             // overlay in place of the photo (never during crop mode, which
@@ -1564,6 +1567,19 @@ impl RpeApp {
         self.record_history(ctx);
     }
 
+    /// Ctrl+scroll (or pinch) zoom about the pointer, while `resp` is
+    /// hovered. Shared by the ordinary preview gesture set and crop mode,
+    /// which otherwise routes pointer interaction through its own overlay.
+    fn zoom_on_scroll(&mut self, ui: &egui::Ui, resp: &egui::Response) {
+        if !resp.hovered() {
+            return;
+        }
+        let factor = ui.input(|i| i.zoom_delta());
+        if factor != 1.0 {
+            self.zoom.zoom_by(factor, resp.hover_pos());
+        }
+    }
+
     /// Draw the develop preview and the zoom readout strip beneath it. The
     /// image sits under the zoom/pan view state, laid out manually (rather
     /// than centered_and_justified) so the exact on-screen rect is always
@@ -1592,8 +1608,15 @@ impl RpeApp {
         let ppp = ctx.pixels_per_point();
 
         // Gestures first, against the geometry cached at the last paint, so
-        // this frame's rect already reflects this frame's pan/zoom.
-        if !cropping {
+        // this frame's rect already reflects this frame's pan/zoom. In crop
+        // mode `resp` is hover-only (the crop overlay owns the drag/click
+        // pointer below), but Ctrl+scroll still zooms about the pointer —
+        // the rest of the non-crop gesture set (click-to-toggle, drag-to-pan,
+        // the zoom/grab cursor) is superseded by the crop overlay's own
+        // handling.
+        if cropping {
+            self.zoom_on_scroll(ui, &resp);
+        } else {
             let dragging = resp.dragged_by(egui::PointerButton::Primary);
             match compare.shell {
                 ComparisonShell::Single => {
@@ -1603,11 +1626,8 @@ impl RpeApp {
                     if resp.clicked() {
                         self.zoom.toggle(resp.interact_pointer_pos());
                     }
+                    self.zoom_on_scroll(ui, &resp);
                     if resp.hovered() {
-                        let factor = ui.input(|i| i.zoom_delta());
-                        if factor != 1.0 {
-                            self.zoom.zoom_by(factor, resp.hover_pos());
-                        }
                         if let Some(delta) = ui.input(|i| self.preview_wheel_navigation_delta(i)) {
                             self.navigate(delta);
                         }
@@ -1629,10 +1649,7 @@ impl RpeApp {
             }
         }
 
-        let (img_rect, percent, fitted) = if cropping {
-            let percent = zoom::fit_scale(full, area.size()) * ppp * 100.0;
-            (zoom::fit_rect(area, full), percent, true)
-        } else {
+        let (img_rect, percent, fitted) = {
             let rect = self.zoom.image_rect(area, full, ppp);
             (
                 rect,
@@ -1886,25 +1903,31 @@ impl RpeApp {
             // time a drag registers the pointer has already moved past egui's
             // drag threshold, which would miss the handle it was pressed on
             // (the hover cursor and the grab must agree on the same spot).
-            edit.active = ctx.input(|i| i.pointer.press_origin()).and_then(|p| {
+            edit.active = ctx.input(|i| i.pointer.press_origin()).map(|p| {
                 if ruler_armed && img_rect.contains(p) {
-                    Some(CropDrag::Ruler {
+                    CropDrag::Ruler {
                         start: p,
                         current: p,
-                    })
+                    }
                 } else if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
-                    Some(CropDrag::Resize(h))
+                    CropDrag::Resize(h)
                 } else if crop::pick_rotate(img_rect, &edit.crop, p) {
                     let center = crop::crop_screen_rect(img_rect, &edit.crop).center();
-                    Some(CropDrag::Rotate {
+                    CropDrag::Rotate {
                         base: edit.crop,
                         start_ptr: crop::pointer_angle(center, p),
-                    })
+                    }
                 } else {
-                    None
+                    // Empty/dimmed space, or the crop interior off the
+                    // move-anchor: pans the (possibly zoomed) view instead of
+                    // moving the rect.
+                    CropDrag::Pan
                 }
             });
         }
+        // A pan drags the view, not the crop-edit state, so it's applied
+        // outside `edit`'s borrow.
+        let mut pan_delta = None;
         if resp.dragged() {
             match edit.active {
                 Some(CropDrag::Resize(h)) => {
@@ -1959,8 +1982,12 @@ impl RpeApp {
                         edit.active = Some(CropDrag::Ruler { start, current: p });
                     }
                 }
+                Some(CropDrag::Pan) => pan_delta = Some(resp.drag_delta()),
                 None => {}
             }
+        }
+        if let Some(delta) = pan_delta {
+            self.zoom.pan(delta);
         }
         if resp.drag_stopped() {
             if let Some(CropDrag::Ruler { start, current }) = edit.active {
@@ -1974,8 +2001,11 @@ impl RpeApp {
         }
         // Cursor affordance for whatever a press would grab. Rotation has no
         // OS cursor, so in a rotate zone (and mid-rotation) the pointer is
-        // hidden and the arc glyph painted below stands in for it.
+        // hidden and the arc glyph painted below stands in for it. Elsewhere
+        // in the dimmed margin or unclaimed interior, a pan is on offer —
+        // matching the ordinary (non-crop) develop view's grab cursor.
         let rotating = matches!(edit.active, Some(CropDrag::Rotate { .. }));
+        let panning = matches!(edit.active, Some(CropDrag::Pan));
         let mut rotate_glyph_at = rotating.then(|| resp.interact_pointer_pos()).flatten();
         if let Some(p) = resp.hover_pos() {
             let icon = if rotating {
@@ -1987,8 +2017,10 @@ impl RpeApp {
             } else if crop::pick_rotate(img_rect, &edit.crop, p) {
                 rotate_glyph_at = Some(p);
                 Some(egui::CursorIcon::None)
+            } else if panning {
+                Some(egui::CursorIcon::Grabbing)
             } else {
-                None
+                Some(egui::CursorIcon::Grab)
             };
             if let Some(icon) = icon {
                 ui.output_mut(|o| o.cursor_icon = icon);

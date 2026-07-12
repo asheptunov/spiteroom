@@ -52,6 +52,10 @@ SemVer with `vX.Y.Z` Git tags.
   from the as-shot reading, so As-shot ↔ Custom toggles with no visible change.
 - GUI: Import moved into File → Import… (Ctrl/Cmd+Shift+I); opening it now
   shows the import dialog directly instead of launching the folder picker.
+- Develop: crop mode now supports zoom and pan (Ctrl+scroll, Ctrl+=/-, Space)
+  instead of being locked to fit; drag the crop rect's center anchor to move
+  it, drag elsewhere to pan. The preview also keeps a gutter around the fit
+  image in every mode, so the crop hint no longer overlaps the top handle.
 
 ## 0.1.0 - 2026-07-07
 

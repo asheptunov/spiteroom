@@ -27,6 +27,12 @@ pub const HANDLE_HIT_RADIUS: f32 = 16.0;
 /// Side length of a drawn handle marker, in screen pixels.
 pub const HANDLE_DRAW_SIZE: f32 = 9.0;
 
+/// Pointer grab distance for the move-anchor at the crop rect's center, in
+/// screen pixels. Larger than [`HANDLE_DRAW_SIZE`] so the marker is easy to
+/// grab; interior clicks outside this radius fall through to a view pan
+/// instead of moving the rect (see [`pick_handle`]).
+pub const MOVE_ANCHOR_HIT_RADIUS: f32 = 24.0;
+
 /// Straighten range, degrees either side of level (Lightroom's crop-mode
 /// limit; anything past 45° is better expressed as a 90° orientation turn).
 pub const MAX_STRAIGHTEN: f32 = 45.0;
@@ -634,8 +640,10 @@ pub fn crop_screen_rect(img: egui::Rect, crop: &Crop) -> egui::Rect {
 /// [`HANDLE_HIT_RADIUS`] of the corner point (checked first, so it takes
 /// priority in the shared zone); an **edge** grabs within that perpendicular
 /// distance anywhere along its length — not just at the drawn midpoint marker,
-/// so the whole side is draggable. Otherwise [`Handle::Move`] inside the crop,
-/// or `None` on the dimmed margin.
+/// so the whole side is draggable. Otherwise [`Handle::Move`] within
+/// [`MOVE_ANCHOR_HIT_RADIUS`] of the rect's center — the move-anchor — or
+/// `None` for the rest of the interior, which is pannable view, not a move
+/// gesture.
 pub fn pick_handle(img: egui::Rect, crop: &Crop, pointer: egui::Pos2) -> Option<Handle> {
     let r = crop_screen_rect(img, crop);
     const R: f32 = HANDLE_HIT_RADIUS;
@@ -673,7 +681,7 @@ pub fn pick_handle(img: egui::Rect, crop: &Crop, pointer: egui::Pos2) -> Option<
         return Some(Handle::Bottom);
     }
 
-    r.contains(pointer).then_some(Handle::Move)
+    (r.center().distance(pointer) <= MOVE_ANCHOR_HIT_RADIUS).then_some(Handle::Move)
 }
 
 /// Paint the crop overlay: dim everything in `bounds` outside the crop,
@@ -741,6 +749,19 @@ pub fn paint(
             egui::Color32::WHITE,
         );
     }
+
+    // Move-anchor marker: a small circle at the rect's center, marking the
+    // one spot that grabs Handle::Move rather than panning the view.
+    painter.circle_filled(
+        r.center(),
+        HANDLE_DRAW_SIZE / 2.0,
+        egui::Color32::from_black_alpha(180),
+    );
+    painter.circle_stroke(
+        r.center(),
+        HANDLE_DRAW_SIZE / 2.0,
+        egui::Stroke::new(1.5_f32, egui::Color32::WHITE),
+    );
 }
 
 #[cfg(test)]
@@ -811,20 +832,76 @@ mod tests {
 
     #[test]
     fn pick_prefers_handle_then_move_then_none() {
-        let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
-        let c = crop(0.2, 0.2, 0.6, 0.6); // screen rect (20,20)-(80,80)
-                                          // Near the top-left corner handle at (20,20).
+        // A rect large enough that its interior has room clear of both the
+        // corner/edge hit bands and the move-anchor's grace radius.
+        let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
+        let c = crop(0.1, 0.1, 0.7, 0.7); // screen rect (40,40)-(320,320), center (180,180)
+                                          // Near the top-left corner handle at (40,40).
         assert_eq!(
-            pick_handle(img, &c, egui::pos2(22.0, 23.0)),
+            pick_handle(img, &c, egui::pos2(42.0, 43.0)),
             Some(Handle::TopLeft)
         );
-        // Interior → Move.
+        // Center (the move-anchor) → Move.
         assert_eq!(
-            pick_handle(img, &c, egui::pos2(50.0, 50.0)),
+            pick_handle(img, &c, egui::pos2(180.0, 180.0)),
             Some(Handle::Move)
         );
+        // Interior but off-center, clear of the move-anchor's grace radius →
+        // nothing (falls through to a view pan, not a rect move).
+        assert_eq!(pick_handle(img, &c, egui::pos2(100.0, 100.0)), None);
         // On the dimmed margin → nothing.
         assert_eq!(pick_handle(img, &c, egui::pos2(5.0, 5.0)), None);
+    }
+
+    #[test]
+    fn move_anchor_grabbed_only_near_center() {
+        let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
+        let c = crop(0.1, 0.1, 0.7, 0.7); // screen rect (40,40)-(320,320), center (180,180)
+        assert_eq!(
+            pick_handle(img, &c, egui::pos2(180.0, 180.0)),
+            Some(Handle::Move)
+        );
+        assert_eq!(
+            pick_handle(
+                img,
+                &c,
+                egui::pos2(180.0 + MOVE_ANCHOR_HIT_RADIUS - 1.0, 180.0)
+            ),
+            Some(Handle::Move)
+        );
+        // Just outside the grace radius, still well inside the rect.
+        assert_eq!(
+            pick_handle(
+                img,
+                &c,
+                egui::pos2(180.0 + MOVE_ANCHOR_HIT_RADIUS + 1.0, 180.0)
+            ),
+            None
+        );
+        assert_eq!(pick_handle(img, &c, egui::pos2(100.0, 100.0)), None);
+    }
+
+    #[test]
+    fn corner_and_edge_still_win_over_move_anchor() {
+        // A crop rect narrow enough that the move-anchor's grace radius
+        // (centered at (50,35)) reaches all the way to the top and bottom
+        // edges, but wide enough that a point on the top edge, off to the
+        // side, clears both corners' HANDLE_HIT_RADIUS. Edge/corner must
+        // still win over Move in the overlap.
+        let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        let c = crop(0.2, 0.25, 0.6, 0.2); // screen rect (20,25)-(80,45), center (50,35)
+                                           // Top-left corner: within the corner radius (and also within the
+                                           // move-anchor's grace radius from the center) — corner wins.
+        assert_eq!(
+            pick_handle(img, &c, egui::pos2(21.0, 26.0)),
+            Some(Handle::TopLeft)
+        );
+        // On the top edge, far from either corner (50,25) but still within
+        // MOVE_ANCHOR_HIT_RADIUS of the center (50,35) — edge wins over Move.
+        assert_eq!(
+            pick_handle(img, &c, egui::pos2(50.0, 25.0)),
+            Some(Handle::Top)
+        );
     }
 
     #[test]
