@@ -33,8 +33,8 @@ use egui::load::SizedTexture;
 
 use rpe_catalog::{
     Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, Flag, FolderFilter,
-    IntegrityReport, Module, OpenReport, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget,
-    Session, Severity,
+    ImportFilter, ImportInfo, IntegrityReport, Module, OpenReport, RelinkOptions, RelinkReport,
+    RelinkSearch, RelinkTarget, Session, Severity,
 };
 use rpe_core::{
     Crop, DevelopSettings, ExportFormat, Profile, RgbHistogram, WhiteBalance, DEFAULT_JPEG_QUALITY,
@@ -225,6 +225,26 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// One active Library sidebar selection. `None` (not part of this enum —
+/// see [`RpeApp::library_filter`]) means "All Photos". The sidebar has one
+/// section per variant; selecting a row in either section replaces whatever
+/// was active, so folder and import selections are mutually exclusive by
+/// construction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LibraryFilter {
+    Folder(FolderFilter),
+    Import(ImportFilter),
+}
+
+impl LibraryFilter {
+    fn matches(&self, asset: &Asset) -> bool {
+        match self {
+            LibraryFilter::Folder(f) => f.matches(asset),
+            LibraryFilter::Import(f) => f.matches(asset),
+        }
+    }
+}
+
 struct RpeApp {
     session: Session,
     images: ImageStore,
@@ -240,8 +260,14 @@ struct RpeApp {
     export_dialog: Option<ExportDialog>,
     /// In-memory snapshot of the catalog, kept in sync with edits.
     assets: Vec<Asset>,
-    /// Folder currently selected in the Library sidebar; `None` means all photos.
-    folder_filter: Option<FolderFilter>,
+    /// Folder or import currently selected in the Library sidebar; `None`
+    /// means all photos.
+    library_filter: Option<LibraryFilter>,
+    /// Cached `list_imports()`/`count_untracked()` for the sidebar's Imports
+    /// section, refreshed in [`Self::reload_assets`] so the per-frame sidebar
+    /// render never queries the catalog directly.
+    imports: Vec<ImportInfo>,
+    untracked_count: u64,
     /// Develop adjustments for the active asset (the edit buffer).
     working: DevelopSettings,
     working_id: Option<AssetId>,
@@ -615,7 +641,9 @@ impl RpeApp {
             exporter: Exporter::default(),
             export_dialog: None,
             assets: Vec::new(),
-            folder_filter: None,
+            library_filter: None,
+            imports: Vec::new(),
+            untracked_count: 0,
             working: DevelopSettings::default(),
             working_id: None,
             history: EditHistory::default(),
@@ -664,6 +692,8 @@ impl RpeApp {
     fn reload_assets(&mut self) {
         self.assets = self.session.catalog.all_assets().unwrap_or_default();
         self.images.clear();
+        self.imports = self.session.catalog.list_imports().unwrap_or_default();
+        self.untracked_count = self.session.catalog.count_untracked().unwrap_or(0);
     }
 
     fn asset(&self, id: AssetId) -> Option<&Asset> {
@@ -674,16 +704,16 @@ impl RpeApp {
         self.assets.iter_mut().find(|a| a.id == id)
     }
 
-    fn folder_matches(&self, asset: &Asset) -> bool {
-        self.folder_filter
+    fn filter_matches(&self, asset: &Asset) -> bool {
+        self.library_filter
             .as_ref()
-            .is_none_or(|folder| folder.matches(asset))
+            .is_none_or(|f| f.matches(asset))
     }
 
     fn visible_asset_ids(&self) -> Vec<AssetId> {
         self.assets
             .iter()
-            .filter(|a| self.folder_matches(a))
+            .filter(|a| self.filter_matches(a))
             .map(|a| a.id)
             .collect()
     }
@@ -691,13 +721,13 @@ impl RpeApp {
     fn visible_items(&self) -> Vec<(AssetId, PathBuf)> {
         self.assets
             .iter()
-            .filter(|a| self.folder_matches(a))
+            .filter(|a| self.filter_matches(a))
             .map(|a| (a.id, a.path.clone()))
             .collect()
     }
 
-    fn set_folder_filter(&mut self, filter: Option<FolderFilter>) {
-        self.folder_filter = filter;
+    fn set_library_filter(&mut self, filter: Option<LibraryFilter>) {
+        self.library_filter = filter;
         let visible = self.visible_asset_ids();
         if visible.is_empty() {
             self.session.select(Vec::new());
@@ -753,8 +783,8 @@ impl RpeApp {
         let still_missing = report.still_missing.len();
         let candidates = report.candidates_hashed;
         self.reload_assets();
-        let filter = self.folder_filter.clone();
-        self.set_folder_filter(filter);
+        let filter = self.library_filter.clone();
+        self.set_library_filter(filter);
         self.status = format!(
             "relinked {relinked}, {still_missing} still missing ({candidates} candidate(s) checked)"
         );
@@ -965,16 +995,19 @@ impl RpeApp {
             rolls: ov.rolls,
             handling: self.file_handling.clone(),
         };
+        let scanned_dir = PathBuf::from(ov.dir.trim());
         let kickoff = rpe_catalog::split_new_paths(&self.session.catalog, picked).and_then(
             |(to_probe, already_catalogued)| {
                 let plan = rpe_catalog::ProbePlan::new(&self.session.catalog, options)?;
-                Ok((to_probe, already_catalogued, plan))
+                let import_id = self.session.catalog.begin_import(Some(&scanned_dir))?;
+                Ok((to_probe, already_catalogued, plan, import_id))
             },
         );
         match kickoff {
-            Ok((to_probe, already_catalogued, plan)) => {
+            Ok((to_probe, already_catalogued, plan, import_id)) => {
                 self.status = format!("importing {} file(s)…", to_probe.len());
-                self.importer.start(ctx, to_probe, plan, already_catalogued);
+                self.importer
+                    .start(ctx, to_probe, plan, already_catalogued, Some(import_id));
             }
             Err(e) => self.status = format!("import failed: {e}"),
         }
@@ -1020,6 +1053,25 @@ fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool) -> String 
         report.skipped_duplicates,
         report.failed.len()
     )
+}
+
+/// Sidebar row label for one import event: `YYYY-MM-DD HH:MM — <folder> (N)`,
+/// or without the `— <folder>` part when no source was recorded. `<folder>`
+/// is the source path's last component (falling back to the full string for
+/// a path with none, e.g. a drive root).
+fn import_row_label(info: &ImportInfo) -> String {
+    let when = info.started_at.get(..16).unwrap_or(&info.started_at);
+    let when = when.replacen('T', " ", 1);
+    match &info.source {
+        Some(source) => {
+            let folder = std::path::Path::new(source)
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_else(|| source.clone());
+            format!("{when} — {folder} ({})", info.asset_count)
+        }
+        None => format!("{when} ({})", info.asset_count),
+    }
 }
 
 impl RpeApp {
@@ -1166,7 +1218,7 @@ impl RpeApp {
             .resizable(true)
             .default_size(260.0)
             .size_range(200.0..=420.0)
-            .show_inside(ui, |ui| self.folder_sidebar(ui));
+            .show_inside(ui, |ui| self.library_sidebar(ui));
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.assets.is_empty() {
@@ -1195,50 +1247,102 @@ impl RpeApp {
         });
     }
 
-    fn folder_sidebar(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Folders");
-        ui.add_space(4.0);
+    fn library_sidebar(&mut self, ui: &mut egui::Ui) {
         let all_label = format!("All Photos ({})", self.assets.len());
         if ui
-            .selectable_label(self.folder_filter.is_none(), all_label)
+            .selectable_label(self.library_filter.is_none(), all_label)
             .clicked()
         {
-            self.set_folder_filter(None);
+            self.set_library_filter(None);
         }
         ui.separator();
 
+        self.imports_section(ui);
+        ui.separator();
+        self.folders_section(ui);
+    }
+
+    fn imports_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Imports");
+        ui.add_space(4.0);
+        // Rows read `self.imports`/`self.library_filter` by reference and only
+        // record a click; `set_library_filter` (which mutates `self`) runs
+        // after the scroll area closure ends, so no per-frame clone is needed
+        // just to sidestep the borrow.
+        let mut clicked = None;
+        egui::ScrollArea::vertical()
+            .id_salt("imports_section")
+            .max_height(200.0)
+            .show(ui, |ui| {
+                for info in &self.imports {
+                    let target = LibraryFilter::Import(ImportFilter::Known(info.id));
+                    let selected = self.library_filter.as_ref() == Some(&target);
+                    let label = import_row_label(info);
+                    let hover = info.source.as_deref().unwrap_or("no source recorded");
+                    if ui
+                        .selectable_label(selected, label)
+                        .on_hover_text(hover)
+                        .clicked()
+                    {
+                        clicked = Some(target);
+                    }
+                }
+                if self.untracked_count > 0 {
+                    let target = LibraryFilter::Import(ImportFilter::Untracked);
+                    let selected = self.library_filter.as_ref() == Some(&target);
+                    let label = format!("(untracked) ({})", self.untracked_count);
+                    if ui
+                        .selectable_label(selected, label)
+                        .on_hover_text("Photos imported before import tracking")
+                        .clicked()
+                    {
+                        clicked = Some(target);
+                    }
+                }
+            });
+        if let Some(target) = clicked {
+            self.set_library_filter(Some(target));
+        }
+    }
+
+    fn folders_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Folders");
+        ui.add_space(4.0);
         let folders = rpe_catalog::folder_tree(&self.assets);
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for folder in folders {
-                ui.horizontal(|ui| {
-                    ui.add_space(folder.depth as f32 * 14.0);
-                    let selected = self.folder_filter.as_ref() == Some(&folder.filter());
-                    let mut label = format!("{} ({})", folder.label, folder.total_assets);
-                    if folder.contains_missing() {
-                        label.push_str(" !");
-                    }
-                    let hover = folder
-                        .path
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "Assets with no known parent folder".to_string());
-                    let response = ui.selectable_label(selected, label).on_hover_text(hover);
-                    if response.clicked() {
-                        self.set_folder_filter(Some(folder.filter()));
-                    }
-                    if let Some(path) = folder.path.clone() {
+        egui::ScrollArea::vertical()
+            .id_salt("folders_section")
+            .show(ui, |ui| {
+                for folder in folders {
+                    ui.horizontal(|ui| {
+                        ui.add_space(folder.depth as f32 * 14.0);
+                        let target = LibraryFilter::Folder(folder.filter());
+                        let selected = self.library_filter.as_ref() == Some(&target);
+                        let mut label = format!("{} ({})", folder.label, folder.total_assets);
                         if folder.contains_missing() {
-                            response.context_menu(|ui| {
-                                if ui.button("Find missing folder...").clicked() {
-                                    ui.close();
-                                    self.relink_missing_folder(path.clone());
-                                }
-                            });
+                            label.push_str(" !");
                         }
-                    }
-                });
-            }
-        });
+                        let hover = folder
+                            .path
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|| "Assets with no known parent folder".to_string());
+                        let response = ui.selectable_label(selected, label).on_hover_text(hover);
+                        if response.clicked() {
+                            self.set_library_filter(Some(target));
+                        }
+                        if let Some(path) = folder.path.clone() {
+                            if folder.contains_missing() {
+                                response.context_menu(|ui| {
+                                    if ui.button("Find missing folder...").clicked() {
+                                        ui.close();
+                                        self.relink_missing_folder(path.clone());
+                                    }
+                                });
+                            }
+                        }
+                    });
+                }
+            });
     }
 
     fn thumb_cell(
@@ -1631,7 +1735,7 @@ impl RpeApp {
         let items: Vec<(AssetId, PathBuf, String)> = self
             .assets
             .iter()
-            .filter(|a| self.folder_matches(a))
+            .filter(|a| self.filter_matches(a))
             .map(|a| (a.id, a.path.clone(), a.display_name()))
             .collect();
         ui.scope(|ui| {
@@ -3967,6 +4071,7 @@ mod smoke {
             metadata: md,
             develop: DevelopSettings::default(),
             frame_index: 0,
+            import_id: None,
         }
     }
 
@@ -4256,7 +4361,9 @@ mod smoke {
         let mut app = RpeApp::new(cat);
         app.session.set_active(id1);
         app.session.enter_module(Module::Develop);
-        app.set_folder_filter(Some(FolderFilter::known("/library/birds")));
+        app.set_library_filter(Some(LibraryFilter::Folder(FolderFilter::known(
+            "/library/birds",
+        ))));
 
         assert_eq!(app.visible_asset_ids(), vec![id0, id2]);
         assert_eq!(app.session.active_id(), Some(id0));
@@ -4267,6 +4374,127 @@ mod smoke {
         app.navigate(-1);
         assert_eq!(app.session.active_id(), Some(id0));
     }
+
+    #[test]
+    fn import_row_label_formats_datetime_folder_and_count() {
+        let info = |source: Option<&str>| ImportInfo {
+            id: 1,
+            started_at: "2026-06-13T08:05:25+00:00".to_string(),
+            source: source.map(str::to_string),
+            asset_count: 3,
+        };
+        assert_eq!(
+            import_row_label(&info(Some("/cards/2026-trip"))),
+            "2026-06-13 08:05 — 2026-trip (3)"
+        );
+        // No source recorded: the "— <folder>" part is omitted entirely.
+        assert_eq!(import_row_label(&info(None)), "2026-06-13 08:05 (3)");
+        // A root path has no `file_name()`: fall back to the full string.
+        assert_eq!(
+            import_row_label(&info(Some("/"))),
+            "2026-06-13 08:05 — / (3)"
+        );
+    }
+
+    #[test]
+    fn import_filter_limits_visible_assets_to_one_import() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let tracked = cat.begin_import(None).unwrap();
+        let other = cat.begin_import(None).unwrap();
+
+        let mut a = fake_asset_n(0);
+        a.import_id = Some(tracked);
+        let id0 = cat.insert_asset(&a).unwrap();
+        let mut b = fake_asset_n(1);
+        b.import_id = Some(other);
+        cat.insert_asset(&b).unwrap();
+        let mut c = fake_asset_n(2);
+        c.import_id = Some(tracked);
+        let id2 = cat.insert_asset(&c).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.set_library_filter(Some(LibraryFilter::Import(
+            rpe_catalog::ImportFilter::Known(tracked),
+        )));
+        assert_eq!(app.visible_asset_ids(), vec![id0, id2]);
+    }
+
+    #[test]
+    fn untracked_filter_shows_only_assets_with_no_import_event() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let tracked = cat.begin_import(None).unwrap();
+
+        let mut a = fake_asset_n(0);
+        a.import_id = Some(tracked);
+        cat.insert_asset(&a).unwrap();
+        let untracked_asset = fake_asset_n(1); // import_id: None
+        let id1 = cat.insert_asset(&untracked_asset).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.set_library_filter(Some(LibraryFilter::Import(
+            rpe_catalog::ImportFilter::Untracked,
+        )));
+        assert_eq!(app.visible_asset_ids(), vec![id1]);
+    }
+
+    #[test]
+    fn import_and_folder_filters_are_mutually_exclusive() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let tracked = cat.begin_import(None).unwrap();
+        let mut a = fake_asset_n(0);
+        a.path = "/library/birds/0.arw".into();
+        a.import_id = Some(tracked);
+        let id0 = cat.insert_asset(&a).unwrap();
+        let mut b = fake_asset_n(1);
+        b.path = "/library/mammals/1.arw".into();
+        let id1 = cat.insert_asset(&b).unwrap();
+
+        let mut app = RpeApp::new(cat);
+
+        // A folder filter, then an import filter: the import filter replaces
+        // it outright — a single `library_filter` slot, not two independent
+        // toggles.
+        app.set_library_filter(Some(LibraryFilter::Folder(FolderFilter::known(
+            "/library/mammals",
+        ))));
+        assert_eq!(app.visible_asset_ids(), vec![id1]);
+        app.set_library_filter(Some(LibraryFilter::Import(
+            rpe_catalog::ImportFilter::Known(tracked),
+        )));
+        assert_eq!(app.visible_asset_ids(), vec![id0]);
+
+        // And the reverse: an import filter replaced by a folder filter.
+        app.set_library_filter(Some(LibraryFilter::Folder(FolderFilter::known(
+            "/library/mammals",
+        ))));
+        assert_eq!(app.visible_asset_ids(), vec![id1]);
+
+        // "All Photos" clears either.
+        app.set_library_filter(None);
+        assert_eq!(app.visible_asset_ids(), vec![id0, id1]);
+    }
+
+    #[test]
+    fn import_filter_selection_fixup_repoints_active_asset_outside_the_filter() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let tracked = cat.begin_import(None).unwrap();
+        let mut a = fake_asset_n(0);
+        a.import_id = Some(tracked);
+        let id0 = cat.insert_asset(&a).unwrap();
+        let untracked_asset = fake_asset_n(1);
+        let id1 = cat.insert_asset(&untracked_asset).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.session.set_active(id1);
+        app.set_library_filter(Some(LibraryFilter::Import(
+            rpe_catalog::ImportFilter::Known(tracked),
+        )));
+        // The active asset (id1) is outside the new filter, so selection
+        // fixes up to the first visible asset — mirrors the folder-filter
+        // fixup this generalizes.
+        assert_eq!(app.session.active_id(), Some(id0));
+    }
+
     #[test]
     fn relink_report_reloads_repaired_paths_and_status() {
         let cat = Catalog::open_in_memory().unwrap();
@@ -4306,7 +4534,9 @@ mod smoke {
 
         let mut app = RpeApp::new(cat);
         app.session.set_active(mammal_id);
-        app.set_folder_filter(Some(FolderFilter::known("/library/birds")));
+        app.set_library_filter(Some(LibraryFilter::Folder(FolderFilter::known(
+            "/library/birds",
+        ))));
         assert_eq!(app.session.active_id(), Some(bird_id));
 
         let repaired = PathBuf::from("/library/birds/recovered-a.arw");

@@ -22,6 +22,8 @@ SemVer with `vX.Y.Z` Git tags.
   `rpe imports`, filter with `rpe list --import <id>` / `--untracked`, group
   with `rpe groups import`. Pre-existing photos fall into an `(untracked)`
   bucket.
+- GUI: Library sidebar gains an Imports section — click an import to see just
+  that run's photos; older photos appear under (untracked).
 
 ### Known limitations
 
