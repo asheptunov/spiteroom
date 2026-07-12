@@ -42,6 +42,9 @@ SemVer with `vX.Y.Z` Git tags.
   pushing the filter — and, for the common sorts, the ordering and page — into
   the database so large catalogs stay responsive without loading every asset
   into memory. Results are identical to the previous in-memory behavior.
+- GUI: the rating keys (`1`–`5`) now **toggle** — pressing the digit an image
+  already has clears the rating to 0 (Lightroom behavior), matching the star
+  strip, which already toggled on click.
 
 ### Fixed
 

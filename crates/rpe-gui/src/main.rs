@@ -899,6 +899,15 @@ impl RpeApp {
         }
     }
 
+    /// Apply a star rating with toggle semantics: setting the value an asset
+    /// already has clears it back to 0 (Lightroom behavior). Shared by the
+    /// rating keybindings and the star strip so key and mouse agree.
+    fn toggle_rating(&mut self, id: AssetId, stars: u8) {
+        let cur = self.asset(id).map(|a| a.cull.rating).unwrap_or(0);
+        let new = if cur == stars { 0 } else { stars };
+        self.set_rating(id, new);
+    }
+
     fn set_flag(&mut self, id: AssetId, flag: Flag) {
         if self.session.catalog.set_flag(id, flag).is_ok() {
             if let Some(a) = self.asset_mut(id) {
@@ -2764,8 +2773,7 @@ impl RpeApp {
             for s in 1..=5u8 {
                 let filled = s <= cur_rating;
                 if ui.selectable_label(filled, "★").clicked() {
-                    let new = if cur_rating == s { 0 } else { s };
-                    self.set_rating(id, new);
+                    self.toggle_rating(id, s);
                 }
             }
         });
@@ -3253,7 +3261,7 @@ impl RpeApp {
                     }
                 }
                 Action::HoldBefore => {}
-                Action::Rate(stars) => self.set_rating(id, stars),
+                Action::Rate(stars) => self.toggle_rating(id, stars),
                 Action::Flag(flag) => self.set_flag(id, flag),
                 // Dispatched above, unconditionally, before the Develop gate.
                 Action::ToggleDebugOverlay => {}
@@ -4112,6 +4120,30 @@ mod smoke {
 
         // In-memory snapshot stays in sync with the catalog.
         assert!(app.asset(id).unwrap().is_edited());
+    }
+
+    #[test]
+    fn rating_toggles_off_when_repeating_the_current_value() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let id = cat.insert_asset(&fake_asset()).unwrap();
+        let mut app = RpeApp::new(cat);
+
+        // First press sets the rating.
+        app.toggle_rating(id, 3);
+        assert_eq!(app.asset(id).unwrap().cull.rating, 3);
+
+        // Pressing the same value again clears it (toggle off).
+        app.toggle_rating(id, 3);
+        assert_eq!(app.asset(id).unwrap().cull.rating, 0);
+
+        // A different value replaces rather than toggles.
+        app.toggle_rating(id, 3);
+        app.toggle_rating(id, 5);
+        assert_eq!(app.asset(id).unwrap().cull.rating, 5);
+
+        // Rate(0) always clears, regardless of the current value.
+        app.toggle_rating(id, 0);
+        assert_eq!(app.asset(id).unwrap().cull.rating, 0);
     }
 
     #[test]
