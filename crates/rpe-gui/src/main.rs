@@ -37,7 +37,8 @@ use rpe_catalog::{
     RelinkSearch, RelinkTarget, Session, Severity,
 };
 use rpe_core::{
-    Crop, DevelopSettings, ExportFormat, Profile, RgbHistogram, WhiteBalance, DEFAULT_JPEG_QUALITY,
+    geometry::remap_crop, Crop, DevelopSettings, ExportFormat, Orientation, Profile, RgbHistogram,
+    WhiteBalance, DEFAULT_JPEG_QUALITY,
 };
 
 use develop_preview::LivePreview;
@@ -925,6 +926,29 @@ impl RpeApp {
                 a.develop = w;
             }
         }
+    }
+
+    /// Apply a 90°-rotate or mirror `delta` to the orientation override,
+    /// remapping the crop (and any open crop-mode session) with it so both
+    /// keep selecting the same image content. One call = one undo step.
+    fn apply_orientation_delta(&mut self, delta: Orientation) {
+        let current = self.working.orientation.unwrap_or_default();
+        let next = current.then(delta);
+        self.working.orientation = (next != Orientation::Normal).then_some(next);
+        self.working.crop = self.working.crop.map(|c| remap_crop(c, delta));
+
+        if let Some(edit) = self.crop_edit.as_mut() {
+            edit.crop = remap_crop(edit.crop, delta);
+            edit.entered = edit.entered.map(|c| remap_crop(c, delta));
+            edit.active = None;
+            if delta.swaps_dimensions() {
+                if let crop::AspectRatio::Ratio(w, h) = edit.ratio {
+                    edit.ratio = crop::AspectRatio::Ratio(h, w);
+                }
+            }
+        }
+
+        self.save_working();
     }
 
     fn set_rating(&mut self, id: AssetId, stars: u8) {
@@ -3264,6 +3288,34 @@ impl RpeApp {
             }
         });
 
+        ui.horizontal(|ui| {
+            ui.label("Orient");
+            if ui
+                .button("⟲")
+                .on_hover_text("Rotate 90° counter-clockwise")
+                .clicked()
+            {
+                self.apply_orientation_delta(Orientation::Rotate270);
+            }
+            if ui
+                .button("⟳")
+                .on_hover_text("Rotate 90° clockwise")
+                .clicked()
+            {
+                self.apply_orientation_delta(Orientation::Rotate90);
+            }
+            if ui
+                .button("↔")
+                .on_hover_text("Mirror horizontally")
+                .clicked()
+            {
+                self.apply_orientation_delta(Orientation::MirrorHorizontal);
+            }
+            if ui.button("↕").on_hover_text("Mirror vertically").clicked() {
+                self.apply_orientation_delta(Orientation::MirrorVertical);
+            }
+        });
+
         // Aspect-ratio row (crop mode only): padlock + preset picker + flip. The
         // widgets only record an action so the nested combo box doesn't borrow
         // `self`; it's applied once the row closes.
@@ -3560,13 +3612,16 @@ impl RpeApp {
     /// debug-overlay toggle) fire regardless of module or active asset;
     /// Develop/Crop actions only fire in Develop with a photo selected.
     ///
-    /// Note: `Action::Undo`/`Action::Redo` are also `InputContext::App` per
-    /// [`Action::default_context`], but are dispatched below in the
-    /// Develop-only loop rather than here, so they remain Develop-scoped as
-    /// they always have been — undo/redo has no meaning in the Library module
-    /// today (there's nothing to undo outside an edit session). Widening
-    /// their scope is a separate change; this function only adds a home for
-    /// App actions that genuinely are module-independent.
+    /// Note: `Action::Undo`/`Action::Redo` and the rotate/mirror actions are
+    /// also `InputContext::App` per [`Action::default_context`], but are
+    /// dispatched below in the Develop-only loop rather than here, so they
+    /// remain Develop-scoped as undo/redo always have been — none of them has
+    /// meaning in the Library module today (there's nothing to undo or
+    /// reorient outside an edit session). `InputContext::App` is what makes
+    /// them fire in both the Develop and Crop query contexts below, since
+    /// crop mode should stay rotatable. Widening their module scope is a
+    /// separate change; this function only adds a home for App actions that
+    /// genuinely are module-independent.
     fn handle_keys(&mut self, ctx: &egui::Context) {
         // A focused text box owns the keyboard: shortcuts must not fire while
         // the user is typing.
@@ -3645,6 +3700,12 @@ impl RpeApp {
                 Action::ToggleFullscreen => {
                     self.develop_fullscreen = !self.develop_fullscreen;
                 }
+                Action::RotateLeft => self.apply_orientation_delta(Orientation::Rotate270),
+                Action::RotateRight => self.apply_orientation_delta(Orientation::Rotate90),
+                Action::MirrorHorizontal => {
+                    self.apply_orientation_delta(Orientation::MirrorHorizontal)
+                }
+                Action::MirrorVertical => self.apply_orientation_delta(Orientation::MirrorVertical),
                 // Dispatched above, unconditionally, before the Develop gate.
                 Action::ToggleDebugOverlay => {}
                 Action::OpenImport => {}
@@ -4655,6 +4716,175 @@ mod smoke {
         // Esc reverts to the crop from entry (none), as a real edit.
         app.cancel_crop();
         assert_eq!(app.working.crop, None);
+    }
+
+    #[test]
+    fn rotate_composes_and_normalizes_to_none_after_a_full_turn() {
+        let (mut app, _id) = app_in_develop();
+
+        app.apply_orientation_delta(Orientation::Rotate90);
+        app.apply_orientation_delta(Orientation::Rotate90);
+        assert_eq!(app.working.orientation, Some(Orientation::Rotate180));
+
+        app.apply_orientation_delta(Orientation::Rotate90);
+        app.apply_orientation_delta(Orientation::Rotate90);
+        assert_eq!(app.working.orientation, None);
+    }
+
+    #[test]
+    fn rotate_is_one_undo_step_atomic_with_crop() {
+        let (mut app, _id) = app_in_develop();
+        app.working.crop = Some(Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+            angle: 0.0,
+        });
+        app.save_working();
+        app.commit_edit();
+        let steps_before = app.history.undo.len();
+
+        app.apply_orientation_delta(Orientation::Rotate90);
+        app.commit_edit();
+        assert_eq!(
+            app.history.undo.len(),
+            steps_before + 1,
+            "one press = one undo step"
+        );
+        assert_eq!(app.working.orientation, Some(Orientation::Rotate90));
+        assert_eq!(
+            app.working.crop,
+            Some(Crop {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 0.5,
+                angle: 0.0,
+            })
+        );
+
+        app.undo();
+        assert_eq!(app.working.orientation, None);
+        assert_eq!(app.working.crop.unwrap().width, 0.5);
+
+        app.redo();
+        assert_eq!(app.working.orientation, Some(Orientation::Rotate90));
+        assert_eq!(app.working.crop.unwrap().width, 1.0);
+    }
+
+    #[test]
+    fn rotate_remaps_the_crop_left_half_to_top_half() {
+        let (mut app, _id) = app_in_develop();
+        app.working.crop = Some(Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+            angle: 0.0,
+        });
+        app.save_working();
+
+        app.apply_orientation_delta(Orientation::Rotate90);
+
+        assert_eq!(
+            app.working.crop,
+            Some(Crop {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 0.5,
+                angle: 0.0,
+            })
+        );
+    }
+
+    #[test]
+    fn rotate_during_crop_mode_remaps_live_without_write_through_clobber() {
+        let (mut app, _id) = app_in_develop();
+        // A crop already exists when crop mode is entered, so `entered` (the
+        // Esc target) captures a real pre-rotate rect rather than `None`.
+        // Asymmetric (x != y, w != h) and binary-exact so the remap is exact
+        // in f32, not just approximate.
+        let pre_mode_crop = Crop {
+            x: 0.125,
+            y: 0.25,
+            width: 0.25,
+            height: 0.5,
+            angle: 0.0,
+        };
+        app.working.crop = Some(pre_mode_crop);
+        app.save_working();
+        app.enter_crop_mode();
+        assert_eq!(app.crop_edit.as_ref().unwrap().entered, Some(pre_mode_crop));
+
+        app.crop_edit.as_mut().unwrap().crop = Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+            angle: 0.0,
+        };
+        app.crop_edit.as_mut().unwrap().ratio = crop::AspectRatio::Ratio(4, 3);
+        app.crop_edit.as_mut().unwrap().locked = true;
+        app.write_through_crop();
+        app.commit_edit();
+
+        app.apply_orientation_delta(Orientation::Rotate90);
+
+        let edit = app.crop_edit.as_ref().unwrap();
+        assert_eq!(
+            edit.crop,
+            Crop {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 0.5,
+                angle: 0.0,
+            }
+        );
+        assert_eq!(edit.ratio, crop::AspectRatio::Ratio(3, 4));
+        assert!(edit.active.is_none());
+
+        // The end-of-frame write-through must be a no-op: working.crop and
+        // edit.crop were remapped identically, so nothing clobbers.
+        let before = app.working.crop;
+        app.write_through_crop();
+        assert_eq!(app.working.crop, before);
+        assert_eq!(
+            app.working.crop,
+            settings_crop(app.crop_edit.as_ref().unwrap().crop)
+        );
+
+        // Cancel restores the remapped entry rect, not the stale pre-rotate one.
+        app.cancel_crop();
+        assert_eq!(
+            app.working.crop,
+            Some(Crop {
+                x: 0.25,
+                y: 0.125,
+                width: 0.5,
+                height: 0.25,
+                angle: 0.0,
+            })
+        );
+    }
+
+    #[test]
+    fn mirror_flips_the_straighten_angle_sign() {
+        let (mut app, _id) = app_in_develop();
+        app.working.crop = Some(Crop {
+            x: 0.1,
+            y: 0.1,
+            width: 0.5,
+            height: 0.5,
+            angle: 5.0,
+        });
+        app.save_working();
+
+        app.apply_orientation_delta(Orientation::MirrorHorizontal);
+
+        assert_eq!(app.working.crop.unwrap().angle, -5.0);
     }
 
     #[test]
