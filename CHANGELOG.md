@@ -8,12 +8,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
-- Render: built-in default **chroma noise reduction** (guided-filter, quarter-res
-  chroma recombined post-demosaic; luma untouched; full-res only) and a
-  **Malvar–He–Cutler** gradient-corrected Bayer demosaic for the full-res path —
-  recovering the issue #89 work that was closed as complete but never reached
-  `main` due to a stacked-merge mishap. Cuts high-ISO chroma speckle and
-  false-color moiré toward the Lightroom default look.
+- GUI: **fullscreen the image in Develop** — press `F` to hide the filmstrip and
+  controls sidebar and show only the photo edge-to-edge; press `F` again or
+  `Esc` to exit. The binding lives in the keymap (`develop.toggle-fullscreen`)
+  and is rebindable.
 - Interop: read/write XMP sidecars (`<name>.xmp`) for Lightroom compatibility —
   round-trips star rating (`xmp:Rating`), color label (`xmp:Label`), white
   balance, the tone/color sliders, dehaze, Detail-panel sharpening, crop, and
