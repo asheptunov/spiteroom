@@ -3,8 +3,9 @@
 //!
 //!   1. **Levels normalize** — subtract per-channel black, scale to white level.
 //!   2. **White balance** — apply as-shot (or custom) multipliers.
-//!   3. **Demosaic** — interpolate full RGB from the Bayer mosaic (bilinear at
-//!      full res; block-averaged when downsampling for a fast preview).
+//!   3. **Demosaic** — interpolate full RGB from the Bayer mosaic
+//!      (gradient-corrected linear (MHC) at full res; block-averaged when
+//!      downsampling for a fast preview).
 //!   4. **Color space** — camera-native RGB → linear sRGB via the color matrix.
 //!   5. **Camera profile** — the base look applied on every render: a baseline
 //!      exposure (linear) plus a medium-contrast base tone curve, so a default
@@ -39,6 +40,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::calibration::{Calibration, MonotoneSpline, BASE_CURVE_XS};
 use crate::color;
+use crate::denoise;
 use crate::develop::{DevelopSettings, Profile, WhiteBalance};
 use crate::error::Result;
 use crate::raw::DecodedRaw;
@@ -56,6 +58,7 @@ pub enum RenderStage {
     LevelsNormalize,
     WhiteBalance,
     Demosaic,
+    NoiseReduction,
     ColorSpaceTransform,
     CameraProfile,
     ToneAndContrast,
@@ -74,6 +77,7 @@ impl RenderStage {
             LevelsNormalize,
             WhiteBalance,
             Demosaic,
+            NoiseReduction,
             ColorSpaceTransform,
             CameraProfile,
             ToneAndContrast,
@@ -246,8 +250,8 @@ pub struct WorkingImage {
 }
 
 /// Controls render resolution. A `downsample` of 1 renders the full active area
-/// (bilinear demosaic); ≥2 block-averages the mosaic for a fast, artifact-free
-/// preview at 1/n resolution.
+/// (gradient-corrected demosaic); ≥2 block-averages the mosaic for a fast,
+/// artifact-free preview at 1/n resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderParams {
     pub downsample: usize,
@@ -340,7 +344,7 @@ impl CpuRenderer {
         params: &RenderParams,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
-        build_working(raw, params, cancel)
+        build_working(raw, params, cancel, &self.calibration)
     }
 
     /// Develop a cached [`WorkingImage`] into the viewable sRGB image: white
@@ -431,7 +435,8 @@ impl Renderer for CpuRenderer {
             }
             _ => (*params, None),
         };
-        let working = build_working(raw, &params, None).expect("uncancelled render");
+        let working =
+            build_working(raw, &params, None, &self.calibration).expect("uncancelled render");
         let image = develop_working(&working, raw, settings, &self.calibration, trim, None)
             .expect("uncancelled render");
         let histogram =
@@ -515,6 +520,10 @@ struct Frame<'a> {
     black: Vec<f32>,
     /// `1 / (white - black)` by mosaic cell.
     inv_range: Vec<f32>,
+    /// True Bayer 2×2 (one R, one B, two G on a diagonal) — the precondition
+    /// for the MHC kernels, classified once here instead of per pixel. A
+    /// non-Bayer 2×2 pattern keeps the plain bilinear path.
+    bayer: bool,
 }
 
 impl<'a> Frame<'a> {
@@ -536,6 +545,13 @@ impl<'a> Frame<'a> {
         let cfa_plane: Vec<usize> = (0..cells)
             .map(|i| raw.metadata.cfa_color_at(i / cfa_w, i % cfa_w).plane())
             .collect();
+        // True Bayer: both Gs on one diagonal of the 2×2, R and B on the other.
+        let bayer = cfa_w == 2 && cfa_h == 2 && {
+            let g_diag = |a: usize, b: usize| cfa_plane[a] == 1 && cfa_plane[b] == 1;
+            let rb_diag =
+                |a: usize, b: usize| cfa_plane[a] != 1 && cfa_plane[a] + cfa_plane[b] == 2;
+            (g_diag(0, 3) && rb_diag(1, 2)) || (g_diag(1, 2) && rb_diag(0, 3))
+        };
         Frame {
             samples: &raw.samples,
             width: raw.width,
@@ -545,6 +561,7 @@ impl<'a> Frame<'a> {
             cfa_plane,
             black,
             inv_range,
+            bayer,
         }
     }
 
@@ -574,20 +591,71 @@ impl<'a> Frame<'a> {
         (s - self.black[p]).max(0.0) * self.inv_range[p]
     }
 
-    /// Full-resolution color reconstruction at absolute pixel (x, y). Uses the
-    /// bilinear path for 2×2 Bayer; for larger CFA repeats (e.g. 6×6 X-Trans) a
-    /// 3×3 window can miss a color, so it averages a pattern-sized centered
-    /// block, which is guaranteed to contain all three. Softer than a true
-    /// X-Trans-aware interpolation, but correct and artifact-free.
+    /// Full-resolution color reconstruction at absolute pixel (x, y). For a
+    /// 2×2 Bayer mosaic this is gradient-corrected linear interpolation
+    /// (Malvar–He–Cutler), falling back to plain bilinear in the ≤2px mosaic
+    /// edge band where the 5×5 window doesn't fit. For larger CFA repeats
+    /// (e.g. 6×6 X-Trans) a small window can miss a color, so it averages a
+    /// pattern-sized centered block, which is guaranteed to contain all
+    /// three. Softer than a true X-Trans-aware interpolation, but correct and
+    /// artifact-free.
     #[inline]
     fn demosaic_full_res(&self, x: usize, y: usize) -> [f32; 3] {
         if self.cfa_w == 2 && self.cfa_h == 2 {
-            return self.demosaic_bilinear(x, y);
+            return if self.bayer && x >= 2 && y >= 2 && x + 2 < self.width && y + 2 < self.height {
+                self.demosaic_mhc(x, y)
+            } else {
+                self.demosaic_bilinear(x, y)
+            };
         }
         let n = self.cfa_period();
         let x0 = x.saturating_sub(n / 2);
         let y0 = y.saturating_sub(n / 2);
         self.demosaic_block(x0, y0, n)
+    }
+
+    /// Gradient-corrected linear Bayer demosaic (Malvar–He–Cutler 2004) at
+    /// absolute pixel (x, y): bilinear estimates plus a Laplacian correction
+    /// from the pixel's own channel, which is what suppresses the zipper /
+    /// false-color artifacts plain bilinear leaves on fine detail (#89). The
+    /// fixed 5×5 kernels are applied **by geometry** (which mosaic positions
+    /// carry which color is read off `plane_at`), so any of the four 2×2
+    /// Bayer orders works — RGGB is not assumed. Caller guarantees the 5×5
+    /// window fits inside the mosaic.
+    fn demosaic_mhc(&self, x: usize, y: usize) -> [f32; 3] {
+        let at = |x, y| self.norm_at(x, y);
+        let c = at(x, y);
+        // Distance-1/-2 axials and distance-1 diagonals of the 5×5 window
+        // (in-bounds by the caller's guarantee, so plain usize arithmetic).
+        let (n, s, w, e) = (at(x, y - 1), at(x, y + 1), at(x - 1, y), at(x + 1, y));
+        let (n2, s2) = (at(x, y - 2), at(x, y + 2));
+        let (w2, e2) = (at(x - 2, y), at(x + 2, y));
+        let diag = at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1);
+        let axial2 = n2 + s2 + w2 + e2;
+
+        let own = self.plane_at(x, y);
+        let mut out = [0.0f32; 3];
+        out[own] = c;
+        if own == 1 {
+            // G site: the missing colors sit on the axial neighbors — in-row
+            // and in-column carry different ones, and which is R vs B depends
+            // on the Bayer order (`Frame::bayer` vouches this is one), so ask
+            // the mosaic. One kernel shape serves both axes, fed its own
+            // near/far sums and the crosswise distance-2 pair.
+            let est = |near: f32, far: f32, cross2: f32| {
+                (5.0 * c + 4.0 * near - diag - far + 0.5 * cross2) / 8.0
+            };
+            let row = self.plane_at(x + 1, y);
+            out[row] = est(w + e, w2 + e2, n2 + s2);
+            out[2 - row] = est(n + s, n2 + s2, w2 + e2);
+        } else {
+            // R or B site: G comes from the axial cross, the opposite color
+            // from the diagonals; both corrected by the own-channel Laplacian.
+            out[1] = (4.0 * c + 2.0 * (n + s + w + e) - axial2) / 8.0;
+            out[2 - own] = (6.0 * c + 2.0 * diag - 1.5 * axial2) / 8.0;
+        }
+        // The corrections can undershoot near hard edges; light can't.
+        out.map(|ch| ch.max(0.0))
     }
 
     /// Bilinear Bayer demosaic at absolute pixel (x, y): the pixel's own CFA
@@ -1185,8 +1253,10 @@ fn build_working(
     raw: &DecodedRaw,
     params: &RenderParams,
     cancel: Option<&AtomicBool>,
+    calib: &Calibration,
 ) -> Option<WorkingImage> {
-    let (mut x0, mut y0, mut rw, mut rh) = roi(raw);
+    let full_roi = roi(raw);
+    let (mut x0, mut y0, mut rw, mut rh) = full_roi;
     // A region render shifts the origin and shrinks the extent; everything
     // downstream (demosaic sampling, downsampling, tail, geometry) is
     // unchanged, so the output is pixel-identical to the same rect of a
@@ -1205,6 +1275,32 @@ fn build_working(
     let frame = Frame::new(raw);
     let period = frame.cfa_period();
 
+    // Built-in chroma NR (#89), part of the edit-invariant head — the preview
+    // cache includes it for free (strength is calibration, not a setting; the
+    // as-shot gains are metadata). Prepared over the whole roi (cheap at
+    // quarter res, and region renders then see identical planes — no
+    // crop-halo bookkeeping) and applied per pixel right after demosaic.
+    // Skipped when downsampling: block averaging already attenuates the
+    // speckle a preview can't resolve. Applies regardless of Profile, like
+    // Lightroom's default Color NR (a Detail-panel default, not a profile
+    // component).
+    let nr = if ds == 1 {
+        let block = 4usize.max(period);
+        // As-shot gains align the pass's neutral axis with actual grays (see
+        // denoise::ChromaNr::wb) while staying edit-invariant.
+        let c = raw.metadata.wb_coeffs;
+        let g = if c[1] > 1e-6 { c[1] } else { 1.0 };
+        let nr_wb = [(c[0] / g).clamp(0.1, 10.0), (c[2] / g).clamp(0.1, 10.0)];
+        denoise::ChromaNr::build(full_roi, nr_wb, calib, |mx, my| {
+            frame.demosaic_block(mx, my, block)
+        })
+    } else {
+        None
+    };
+    if is_cancelled(cancel) {
+        return None;
+    }
+
     let mut cam = vec![[0.0f32; 3]; out_w * out_h];
     cam.par_chunks_mut(out_w).enumerate().for_each(|(oy, row)| {
         if is_cancelled(cancel) {
@@ -1214,10 +1310,15 @@ fn build_working(
             // Source camera RGB (linear, normalized). For non-Bayer CFAs the
             // block window grows to a full pattern period so every downsampled
             // pixel still sees all three colors.
-            *px = if ds == 1 {
+            let p = if ds == 1 {
                 frame.demosaic_full_res(x0 + ox, y0 + oy)
             } else {
                 frame.demosaic_block(x0 + ox * ds, y0 + oy * ds, ds.max(period))
+            };
+            // Built-in chroma NR: pixel's own luma, smoothed chroma.
+            *px = match &nr {
+                Some(nr) => nr.apply(x0 + ox, y0 + oy, p),
+                None => p,
             };
         }
     });
@@ -1516,7 +1617,15 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
         RenderStep {
             stage: Demosaic,
             status: Implemented,
-            note: "bilinear (full-res) / block-average (preview)".to_string(),
+            note: "gradient-corrected linear MHC (full-res) / block-average (preview)".to_string(),
+        },
+        RenderStep {
+            stage: NoiseReduction,
+            status: Implemented,
+            note: format!(
+                "built-in chroma NR, strength {:.2} (full-res only; luma untouched)",
+                calib.chroma_nr_strength
+            ),
         },
         RenderStep {
             stage: ColorSpaceTransform,
@@ -1655,8 +1764,9 @@ mod tests {
             .iter()
             .filter(|s| s.status == StageStatus::Implemented)
             .count();
-        // Every stage — including crop/geometry — produces real output now.
-        assert_eq!(implemented, 11);
+        // Every stage — including crop/geometry and the built-in chroma NR —
+        // produces real output now.
+        assert_eq!(implemented, 12);
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
     }
 
@@ -1869,6 +1979,144 @@ mod tests {
                 "expected gray on downsampled X-Trans, got {px:?}"
             );
         }
+    }
+
+    #[test]
+    fn built_in_chroma_nr_flattens_speckle_but_strength_zero_keeps_it() {
+        // Chroma speckle straight on the mosaic: R sites lifted, B sites cut
+        // by a deterministic per-pixel noise, G sites clean — demosaiced,
+        // that's color noise with flat luma. The default (NR on) render must
+        // come out far more neutral than a strength-0 render of the same
+        // mosaic. Linear profile so base-look chroma trims don't interfere.
+        let mut state = 99u32;
+        let mut noise = vec![0i32; 64 * 64];
+        for n in noise.iter_mut() {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            *n = ((state >> 8) % 200) as i32 - 100;
+        }
+        let raw = synth_raw(64, 64, 1000, [1.0; 4], None, |x, y| {
+            let n = noise[y * 64 + x];
+            let v = match (x % 2, y % 2) {
+                (0, 0) => 500 + n, // R site (RGGB)
+                (1, 1) => 500 - n, // B site
+                _ => 500,          // G sites
+            };
+            v.clamp(0, 1000) as u16
+        });
+        let mean_rb_spread = |strength: f32| -> f32 {
+            let renderer = CpuRenderer {
+                calibration: Calibration {
+                    chroma_nr_strength: strength,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let out = renderer
+                .render(&raw, &linear_settings(), &RenderParams::full())
+                .unwrap();
+            let sum: f32 = out
+                .image
+                .rgba
+                .chunks_exact(4)
+                .map(|px| (px[0] as f32 - px[2] as f32).abs())
+                .sum();
+            sum / (out.image.width * out.image.height) as f32
+        };
+        let (denoised, raw_spread) = (mean_rb_spread(1.0), mean_rb_spread(0.0));
+        assert!(
+            denoised < raw_spread / 3.0,
+            "chroma NR should flatten speckle: {denoised:.2} vs {raw_spread:.2} without"
+        );
+    }
+
+    #[test]
+    fn mhc_is_exact_on_flat_fields_for_all_bayer_orders() {
+        // Every MHC correction term is a Laplacian (zero on constants), so a
+        // flat field must come back exactly flat — for any Bayer order, since
+        // the kernels are chosen by mosaic geometry, not an assumed RGGB.
+        for pattern in ["RGGB", "BGGR", "GRBG", "GBRG"] {
+            let mut raw = synth_raw(8, 8, 1000, [1.0; 4], None, |_, _| 300);
+            raw.metadata.cfa_pattern = pattern.into();
+            let frame = Frame::new(&raw);
+            for y in 2..6 {
+                for x in 2..6 {
+                    for ch in frame.demosaic_mhc(x, y) {
+                        assert!(
+                            (ch - 0.3).abs() < 1e-5,
+                            "{pattern} at ({x},{y}) not flat: {ch}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn non_bayer_2x2_patterns_keep_the_bilinear_path() {
+        // A 2×2 whose Gs aren't on a diagonal isn't a Bayer mosaic; the MHC
+        // kernels' geometry assumptions wouldn't hold, so Frame classifies
+        // once at construction and full-res dispatch stays plain bilinear.
+        let mut raw = synth_raw(8, 8, 1000, [1.0; 4], None, |_, _| 300);
+        raw.metadata.cfa_pattern = "RGRG".into();
+        assert!(!Frame::new(&raw).bayer);
+        for pattern in ["RGGB", "BGGR", "GRBG", "GBRG"] {
+            let mut raw = synth_raw(8, 8, 1000, [1.0; 4], None, |_, _| 300);
+            raw.metadata.cfa_pattern = pattern.into();
+            assert!(Frame::new(&raw).bayer, "{pattern} must classify as Bayer");
+        }
+    }
+
+    #[test]
+    fn mhc_reproduces_a_linear_ramp_exactly() {
+        // The kernels are symmetric with unit gain, so any affine field is
+        // reproduced exactly — the no-op sanity between flat and edge cases.
+        let raw = synth_raw(12, 12, 1000, [1.0; 4], None, |x, y| {
+            (100 + 20 * x + 10 * y) as u16
+        });
+        let frame = Frame::new(&raw);
+        for y in 2..10 {
+            for x in 2..10 {
+                let want = (100 + 20 * x + 10 * y) as f32 / 1000.0;
+                for ch in frame.demosaic_mhc(x, y) {
+                    assert!(
+                        (ch - want).abs() < 1e-4,
+                        "ramp at ({x},{y}): got {ch}, want {want}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mhc_leaves_less_false_color_than_bilinear_on_a_step_edge() {
+        // A neutral diagonal step edge — the classic zipper case: the scene
+        // has no color, so any R/G/B spread in the reconstruction is false
+        // color, the artifact class MHC exists to reduce (#89's feather moiré
+        // at macro scale). (On a purely axis-aligned step the two methods'
+        // aggregate spread happens to coincide; the diagonal separates them.)
+        let raw = synth_raw(16, 16, 1000, [1.0; 4], None, |x, y| {
+            if x + y < 16 {
+                200
+            } else {
+                800
+            }
+        });
+        let frame = Frame::new(&raw);
+        let spread = |rgb: [f32; 3]| {
+            rgb.iter().fold(f32::MIN, |a, &b| a.max(b))
+                - rgb.iter().fold(f32::MAX, |a, &b| a.min(b))
+        };
+        let (mut mhc, mut bil) = (0.0f32, 0.0f32);
+        for y in 2..14 {
+            for x in 2..14 {
+                mhc += spread(frame.demosaic_mhc(x, y));
+                bil += spread(frame.demosaic_bilinear(x, y));
+            }
+        }
+        assert!(
+            mhc < bil,
+            "MHC should cut edge false color: mhc {mhc:.4} vs bilinear {bil:.4}"
+        );
     }
 
     #[test]
