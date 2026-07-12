@@ -310,6 +310,9 @@ struct RpeApp {
     settings_overlay: Option<SettingsOverlay>,
     /// Open "Check Catalog Integrity…" results overlay, if any.
     integrity_overlay: Option<IntegrityReport>,
+    /// Pending delete confirmation (Remove from Catalog / Delete from Disk),
+    /// holding the photos snapshotted when the prompt opened.
+    delete_prompt: Option<DeletePrompt>,
     /// Show the developer debug overlay (top-left). Session-only: resets to
     /// `false` on every launch, toggled from Settings > Developer or a keybind.
     debug_overlay: bool,
@@ -334,6 +337,22 @@ impl ExportDialog {
             quality: self.quality,
         }
     }
+}
+
+/// A pending delete confirmation. `ids` is snapshotted when the prompt opens
+/// so a later selection change can't retarget the delete mid-dialog.
+struct DeletePrompt {
+    ids: Vec<AssetId>,
+}
+
+/// The button the user picked in the delete confirmation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeleteChoice {
+    /// Drop the catalog rows, leave the files on disk.
+    CatalogOnly,
+    /// Drop the rows and move the (now-unreferenced) files to the Trash.
+    Disk,
+    Cancel,
 }
 
 #[derive(Clone)]
@@ -669,6 +688,7 @@ impl RpeApp {
             keymap: keymap_report.keymap,
             settings_overlay: None,
             integrity_overlay: None,
+            delete_prompt: None,
             debug_overlay: false,
         };
         app.reload_assets();
@@ -945,6 +965,17 @@ impl RpeApp {
         }
     }
 
+    /// The photos a delete acts on: the whole multi-selection, or the active
+    /// photo alone when nothing else is selected.
+    fn delete_targets(&self) -> Vec<AssetId> {
+        let sel = self.session.selection();
+        if !sel.is_empty() {
+            sel.to_vec()
+        } else {
+            self.session.active_id().into_iter().collect()
+        }
+    }
+
     /// Batch star rating with toggle semantics decided by the active (primary)
     /// photo: pressing the value it already has clears the whole selection to
     /// 0, otherwise every selected photo gets `stars` (Lightroom behavior).
@@ -966,6 +997,170 @@ impl RpeApp {
     fn flag_selection(&mut self, flag: Flag) {
         for id in self.cull_targets() {
             self.set_flag(id, flag);
+        }
+    }
+
+    /// Open the delete confirmation for the current selection. Library-only and
+    /// a no-op when the prompt is already open or nothing is selected, so a
+    /// stray Delete/Backspace mid-edit can't fire it.
+    fn open_delete_prompt(&mut self) {
+        if self.delete_prompt.is_some() || self.session.module() != Module::Library {
+            return;
+        }
+        let ids = self.delete_targets();
+        if !ids.is_empty() {
+            self.delete_prompt = Some(DeletePrompt { ids });
+        }
+    }
+
+    /// Remove photos from the catalog only, leaving their files on disk.
+    fn remove_from_catalog(&mut self, ids: &[AssetId]) {
+        let mut removed = 0;
+        for &id in ids {
+            match self.session.catalog.remove_asset(id) {
+                Ok(_) => removed += 1,
+                Err(e) => self.status = format!("delete failed: {e}"),
+            }
+        }
+        self.finish_delete(removed, 0, 0);
+    }
+
+    /// Delete photos from the catalog *and* move their files to the OS Trash
+    /// (recoverable). A file is only trashed once no other catalogued asset
+    /// references it, so deleting one frame of a roll never destroys the
+    /// others' shared file. Files that aren't reachable — e.g. on an unplugged
+    /// external drive — are skipped entirely (catalog entry kept) so a
+    /// disconnected volume can never orphan the catalog; the user can reconnect
+    /// and retry, or use Remove from Catalog.
+    fn delete_from_disk(&mut self, ids: &[AssetId]) {
+        let mut removed = 0;
+        let mut trashed = 0;
+        let mut skipped = 0;
+        for &id in ids {
+            let Some(path) = self.asset(id).map(|a| a.path.clone()) else {
+                continue;
+            };
+            if !path.exists() {
+                skipped += 1;
+                continue;
+            }
+            match self.session.catalog.remove_asset(id) {
+                Ok(info) => {
+                    removed += 1;
+                    if info.other_refs == 0 {
+                        match trash::delete(&info.path) {
+                            Ok(()) => trashed += 1,
+                            Err(e) => {
+                                self.status =
+                                    format!("couldn't Trash {}: {e}", info.path.display());
+                            }
+                        }
+                    }
+                }
+                Err(e) => self.status = format!("delete failed: {e}"),
+            }
+        }
+        self.finish_delete(removed, trashed, skipped);
+    }
+
+    /// Resync in-memory state after a delete and report the outcome.
+    fn finish_delete(&mut self, removed: usize, trashed: usize, skipped: usize) {
+        self.delete_prompt = None;
+        if removed > 0 {
+            self.reload_assets();
+            self.fixup_selection_after_delete();
+        }
+        if removed == 0 && skipped == 0 {
+            return;
+        }
+        let mut msg = format!("Removed {removed} photo(s) from the catalog");
+        if trashed > 0 {
+            msg += &format!("; moved {trashed} file(s) to the Trash");
+        }
+        if skipped > 0 {
+            msg += &format!(
+                "; skipped {skipped} on an unavailable location \
+                 (reconnect the drive, or use Remove from Catalog)"
+            );
+        }
+        self.status = msg;
+    }
+
+    /// After assets were removed, drop deleted ids from the selection and
+    /// re-point the active photo at a surviving visible asset (or clear it).
+    fn fixup_selection_after_delete(&mut self) {
+        let visible = self.visible_asset_ids();
+        let surviving: Vec<AssetId> = self
+            .session
+            .selection()
+            .iter()
+            .copied()
+            .filter(|id| visible.contains(id))
+            .collect();
+        if !surviving.is_empty() {
+            self.session.select(surviving);
+        } else if let Some(first) = visible.first().copied() {
+            self.session.set_active(first);
+        } else {
+            self.session.select(Vec::new());
+        }
+    }
+
+    /// Confirmation modal for deleting the selected photos.
+    fn delete_overlay_ui(&mut self, ctx: &egui::Context) {
+        let n = match &self.delete_prompt {
+            Some(p) => p.ids.len(),
+            None => return,
+        };
+
+        let mut choice: Option<DeleteChoice> = None;
+        let mut keep_open = true;
+        egui::Window::new("Delete photos")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut keep_open)
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Delete {n} selected photo{}?",
+                    if n == 1 { "" } else { "s" }
+                ));
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "“Remove from Catalog” leaves the file on disk. \
+                         “Delete from Disk” moves the file to the Trash (recoverable). \
+                         Roll frames that share a file only delete the file once the last \
+                         frame is removed; files on an unavailable drive are skipped.",
+                    )
+                    .weak(),
+                );
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Remove from Catalog").clicked() {
+                        choice = Some(DeleteChoice::CatalogOnly);
+                    }
+                    if ui.button("Delete from Disk").clicked() {
+                        choice = Some(DeleteChoice::Disk);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        choice = Some(DeleteChoice::Cancel);
+                    }
+                });
+            });
+
+        // Esc or the window's close button cancels.
+        if !keep_open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            choice = choice.or(Some(DeleteChoice::Cancel));
+        }
+
+        if let Some(choice) = choice {
+            let ids = self.delete_prompt.take().map(|p| p.ids).unwrap_or_default();
+            match choice {
+                DeleteChoice::CatalogOnly => self.remove_from_catalog(&ids),
+                DeleteChoice::Disk => self.delete_from_disk(&ids),
+                DeleteChoice::Cancel => {}
+            }
         }
     }
 
@@ -1149,6 +1344,7 @@ impl RpeApp {
         self.export_overlay(&ctx);
         self.settings_overlay_ui(&ctx);
         self.integrity_overlay_ui(&ctx);
+        self.delete_overlay_ui(&ctx);
         self.debug_overlay_ui(&ctx);
         self.pump_import();
         if let Some(outcome) = self.exporter.poll() {
@@ -1188,6 +1384,19 @@ impl RpeApp {
                         if let Some(id) = active {
                             self.open_export_dialog(id);
                         }
+                        ui.close();
+                    }
+                    let can_delete = self.session.module() == Module::Library
+                        && (!self.session.selection().is_empty() || active.is_some());
+                    if ui
+                        .add_enabled(can_delete, egui::Button::new("Delete Photo(s)…"))
+                        .on_hover_text(
+                            "Remove the selected photo(s) from the catalog, or move their \
+                             files to the Trash (Delete/Backspace)",
+                        )
+                        .clicked()
+                    {
+                        self.open_delete_prompt();
                         ui.close();
                     }
                     if ui.button("Settings...").clicked() {
@@ -3331,6 +3540,9 @@ impl RpeApp {
                 let order = self.visible_asset_ids();
                 self.session.select_all(&order);
             }
+            if action == Action::DeletePhotos {
+                self.open_delete_prompt();
+            }
         }
 
         // Esc collapses a Library multi-selection back to the active photo.
@@ -3391,6 +3603,7 @@ impl RpeApp {
                 Action::ToggleDebugOverlay => {}
                 Action::OpenImport => {}
                 Action::SelectAll => {}
+                Action::DeletePhotos => {}
             }
         }
 
@@ -4495,6 +4708,72 @@ mod smoke {
         app.session.enter_module(Module::Develop);
         app.sync_working();
         (app, ids)
+    }
+
+    #[test]
+    fn remove_from_catalog_drops_rows_and_repoints_selection() {
+        let (mut app, ids) = app_with_photos(4);
+        app.session.select(vec![ids[0], ids[1]]);
+        app.remove_from_catalog(&[ids[0], ids[1]]);
+
+        assert_eq!(app.assets.len(), 2, "two rows dropped");
+        assert!(app.asset(ids[0]).is_none());
+        assert!(app.asset(ids[1]).is_none());
+        let active = app.session.active_id().unwrap();
+        assert!(
+            app.assets.iter().any(|a| a.id == active),
+            "active repoints to a surviving asset"
+        );
+        assert!(app.status.contains("Removed 2"));
+    }
+
+    #[test]
+    fn delete_from_disk_skips_files_on_an_unavailable_location() {
+        // fake_asset_n paths (/photos/*.arw) don't exist on disk — standing in
+        // for an unplugged external drive. Delete from Disk must not drop the
+        // catalog rows for files it can't reach.
+        let (mut app, ids) = app_with_photos(2);
+        app.session.select(ids.clone());
+        app.delete_from_disk(&ids);
+
+        assert_eq!(app.assets.len(), 2, "unreachable files are never removed");
+        assert!(app.status.contains("skipped"));
+    }
+
+    #[test]
+    fn delete_from_disk_keeps_a_file_that_other_roll_frames_share() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("roll.cr3");
+        std::fs::File::create(&file)
+            .unwrap()
+            .write_all(b"raw")
+            .unwrap();
+
+        let cat = Catalog::open_in_memory().unwrap();
+        // Two frames of one roll, both pointing at the real shared file.
+        let mut ids = Vec::new();
+        for f in 0..2u32 {
+            let mut a = fake_asset_n(f as usize);
+            a.path = file.clone();
+            a.frame_index = f;
+            ids.push(cat.insert_asset(&a).unwrap());
+        }
+        let mut app = RpeApp::new(cat);
+
+        // Delete just the first frame: its row goes, but the shared file must
+        // stay because the second frame still references it (so no trashing
+        // happens and the OS Trash is never touched in this test).
+        app.session.select(vec![ids[0]]);
+        app.delete_from_disk(&[ids[0]]);
+
+        assert!(app.asset(ids[0]).is_none(), "frame removed from catalog");
+        assert!(app.asset(ids[1]).is_some(), "other frame kept");
+        assert!(
+            file.exists(),
+            "shared file preserved while a frame still references it"
+        );
+        assert!(app.status.contains("Removed 1"));
     }
 
     #[test]

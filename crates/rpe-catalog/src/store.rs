@@ -24,6 +24,16 @@ pub struct CatalogPeek {
     pub asset_count: Option<i64>,
 }
 
+/// Outcome of [`Catalog::remove_asset`]: the file the removed asset pointed
+/// at, and how many *other* catalogued assets still reference that same file.
+/// Roll frames share one physical file, so `other_refs > 0` means the file is
+/// still in use and must not be deleted from disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removed {
+    pub path: PathBuf,
+    pub other_refs: usize,
+}
+
 pub fn peek(catalog_path: impl AsRef<Path>) -> Result<CatalogPeek> {
     let conn = Connection::open_with_flags(
         catalog_path.as_ref(),
@@ -639,6 +649,39 @@ impl Catalog {
 
     pub fn set_missing(&self, id: AssetId, missing: bool) -> Result<()> {
         self.exec_update(id, "missing = ?2", params![id, missing as i64])
+    }
+
+    /// Drop an asset from the catalog. Its tag links go with it, and the row's
+    /// cull/develop state (stored inline on the row) with it too. This does
+    /// **not** touch the file on disk — the caller decides whether to unlink
+    /// it, guided by [`Removed::other_refs`] so a file shared by several roll
+    /// frames is only ever removed once its last frame is gone.
+    pub fn remove_asset(&self, id: AssetId) -> Result<Removed> {
+        let path: String = self
+            .conn
+            .query_row("SELECT path FROM assets WHERE id = ?1", params![id], |r| {
+                r.get(0)
+            })
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => CatalogError::AssetNotFound(id),
+                other => other.into(),
+            })?;
+        // Tag links cascade under `PRAGMA foreign_keys = ON`, but delete them
+        // explicitly so removal is correct even where enforcement is off (e.g.
+        // an in-memory connection opened without the pragma).
+        self.conn
+            .execute("DELETE FROM asset_tags WHERE asset_id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM assets WHERE id = ?1", params![id])?;
+        let other_refs: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM assets WHERE path = ?1",
+            params![path],
+            |r| r.get(0),
+        )?;
+        Ok(Removed {
+            path: PathBuf::from(path),
+            other_refs: other_refs as usize,
+        })
     }
 
     /// Re-point an asset to a new original location and clear its `missing`

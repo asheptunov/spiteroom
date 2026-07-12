@@ -22,6 +22,7 @@ egui = "0.34"
 # Process RSS for the developer debug overlay: no per-platform runtime init,
 # just the one number we want (unlike sysinfo, which is much heavier).
 memory-stats = "1"
+trash = { version = "5.2.6", default-features = false }
 
 # Native file dialogs on the priority desktop platforms (Win32/Cocoa, no system
 # deps). Excluded on Linux, where rfd's backends need libgtk-3-dev (build) or a

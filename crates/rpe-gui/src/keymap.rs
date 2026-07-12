@@ -62,6 +62,9 @@ pub enum Action {
     ToggleFullscreen,
     /// Library: add every visible photo to the multi-selection.
     SelectAll,
+    /// Library: prompt to delete the selected photo(s) (Remove from Catalog /
+    /// Delete from Disk).
+    DeletePhotos,
 }
 
 impl Action {
@@ -88,6 +91,7 @@ impl Action {
             Action::OpenImport => "Import photos".into(),
             Action::ToggleFullscreen => "Toggle fullscreen".into(),
             Action::SelectAll => "Select all".into(),
+            Action::DeletePhotos => "Delete photo(s)".into(),
         }
     }
 
@@ -97,7 +101,8 @@ impl Action {
             | Action::Redo
             | Action::ToggleDebugOverlay
             | Action::OpenImport
-            | Action::SelectAll => InputContext::App,
+            | Action::SelectAll
+            | Action::DeletePhotos => InputContext::App,
             Action::CropCommit | Action::CropCancel | Action::CropFlipRatio => InputContext::Crop,
             Action::EnterCropMode
             | Action::NavigatePrevious
@@ -138,6 +143,7 @@ impl fmt::Display for Action {
             Action::OpenImport => f.write_str("open-import"),
             Action::ToggleFullscreen => f.write_str("toggle-fullscreen"),
             Action::SelectAll => f.write_str("select-all"),
+            Action::DeletePhotos => f.write_str("delete-photos"),
         }
     }
 }
@@ -167,6 +173,7 @@ impl FromStr for Action {
             "open-import" => return Ok(Action::OpenImport),
             "toggle-fullscreen" => return Ok(Action::ToggleFullscreen),
             "select-all" => return Ok(Action::SelectAll),
+            "delete-photos" => return Ok(Action::DeletePhotos),
             _ => {}
         }
         if let Some(stars) = s.strip_prefix("rate-") {
@@ -430,6 +437,18 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::App,
         action: Action::SelectAll,
         default: Some(Chord::command(Key::A)),
+    },
+    KeyBindingDef {
+        id: "app.delete-photos",
+        context: InputContext::App,
+        action: Action::DeletePhotos,
+        default: Some(Chord::key(Key::Delete)),
+    },
+    KeyBindingDef {
+        id: "app.delete-photos-alt",
+        context: InputContext::App,
+        action: Action::DeletePhotos,
+        default: Some(Chord::key(Key::Backspace)),
     },
     KeyBindingDef {
         id: "develop.toggle-fullscreen",
@@ -985,6 +1004,7 @@ mod tests {
             Action::OpenImport,
             Action::ToggleFullscreen,
             Action::SelectAll,
+            Action::DeletePhotos,
         ] {
             let s = action.to_string();
             assert_eq!(s.parse::<Action>().unwrap(), action, "round-trip {s:?}");
@@ -1240,6 +1260,33 @@ mod tests {
         assert_eq!(
             km.actions_for(InputContext::App, Modifiers::COMMAND, |k| k == Key::A),
             [Action::SelectAll]
+        );
+    }
+
+    #[test]
+    fn delete_photos_binds_to_delete_and_backspace() {
+        let bindings: Vec<_> = DEFAULT_KEY_BINDINGS
+            .iter()
+            .filter(|d| d.action == Action::DeletePhotos)
+            .collect();
+        assert_eq!(bindings.len(), 2, "both Delete and Backspace are bound");
+        assert!(bindings.iter().all(|d| d.context == InputContext::App));
+        assert!(bindings
+            .iter()
+            .any(|d| d.default == Some(Chord::key(Key::Delete))));
+        assert!(bindings
+            .iter()
+            .any(|d| d.default == Some(Chord::key(Key::Backspace))));
+
+        // Either key resolves to the delete action app-wide.
+        let km = Keymap::default();
+        assert_eq!(
+            km.actions_for(InputContext::App, Modifiers::NONE, |k| k == Key::Delete),
+            [Action::DeletePhotos]
+        );
+        assert_eq!(
+            km.actions_for(InputContext::App, Modifiers::NONE, |k| k == Key::Backspace),
+            [Action::DeletePhotos]
         );
     }
 
