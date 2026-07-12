@@ -57,6 +57,7 @@ pub enum Action {
     Rate(u8),
     Flag(Flag),
     ToggleDebugOverlay,
+    OpenImport,
 }
 
 impl Action {
@@ -80,12 +81,15 @@ impl Action {
             Action::Flag(Flag::Reject) => "Flag reject".into(),
             Action::Flag(Flag::Unflagged) => "Clear flag".into(),
             Action::ToggleDebugOverlay => "Toggle debug overlay".into(),
+            Action::OpenImport => "Import photos".into(),
         }
     }
 
     fn default_context(self) -> InputContext {
         match self {
-            Action::Undo | Action::Redo | Action::ToggleDebugOverlay => InputContext::App,
+            Action::Undo | Action::Redo | Action::ToggleDebugOverlay | Action::OpenImport => {
+                InputContext::App
+            }
             Action::CropCommit | Action::CropCancel | Action::CropFlipRatio => InputContext::Crop,
             Action::EnterCropMode
             | Action::NavigatePrevious
@@ -122,6 +126,7 @@ impl fmt::Display for Action {
             Action::Flag(Flag::Reject) => f.write_str("flag-reject"),
             Action::Flag(Flag::Unflagged) => f.write_str("flag-unflag"),
             Action::ToggleDebugOverlay => f.write_str("toggle-debug-overlay"),
+            Action::OpenImport => f.write_str("open-import"),
         }
     }
 }
@@ -148,6 +153,7 @@ impl FromStr for Action {
             "flag-reject" => return Ok(Action::Flag(Flag::Reject)),
             "flag-unflag" => return Ok(Action::Flag(Flag::Unflagged)),
             "toggle-debug-overlay" => return Ok(Action::ToggleDebugOverlay),
+            "open-import" => return Ok(Action::OpenImport),
             _ => {}
         }
         if let Some(stars) = s.strip_prefix("rate-") {
@@ -399,6 +405,12 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::App,
         action: Action::ToggleDebugOverlay,
         default: Some(Chord::command_shift(Key::D)),
+    },
+    KeyBindingDef {
+        id: "app.open-import",
+        context: InputContext::App,
+        action: Action::OpenImport,
+        default: Some(Chord::command_shift(Key::I)),
     },
     KeyBindingDef {
         id: "develop.rate-0",
@@ -921,6 +933,7 @@ mod tests {
             Action::Flag(Flag::Reject),
             Action::Flag(Flag::Unflagged),
             Action::ToggleDebugOverlay,
+            Action::OpenImport,
         ] {
             let s = action.to_string();
             assert_eq!(s.parse::<Action>().unwrap(), action, "round-trip {s:?}");
@@ -1084,6 +1097,27 @@ mod tests {
             .find(|d| d.id == "app.toggle-debug-overlay")
             .expect("app.toggle-debug-overlay must be registered");
         assert_eq!(def.action, Action::ToggleDebugOverlay);
+        let chord = def.default.expect("must have a default chord");
+
+        let collisions: Vec<_> = DEFAULT_KEY_BINDINGS
+            .iter()
+            .filter(|other| other.id != def.id)
+            .filter(|other| other.default == Some(chord))
+            .map(|other| other.id)
+            .collect();
+        assert!(
+            collisions.is_empty(),
+            "{chord} already bound to {collisions:?}"
+        );
+    }
+
+    #[test]
+    fn open_import_binding_has_a_default_and_does_not_collide() {
+        let def = DEFAULT_KEY_BINDINGS
+            .iter()
+            .find(|d| d.id == "app.open-import")
+            .expect("app.open-import must be registered");
+        assert_eq!(def.action, Action::OpenImport);
         let chord = def.default.expect("must have a default chord");
 
         let collisions: Vec<_> = DEFAULT_KEY_BINDINGS
