@@ -18,6 +18,10 @@ SemVer with `vX.Y.Z` Git tags.
   Developer or Ctrl/Cmd+Shift+D.
 - macOS DMG installer (universal): drag RawPhotoEditor to Applications;
   uninstall by moving it to the Trash.
+- Catalog: each import run is now recorded as an import event; list with
+  `rpe imports`, filter with `rpe list --import <id>` / `--untracked`, group
+  with `rpe groups import`. Pre-existing photos fall into an `(untracked)`
+  bucket.
 
 ### Known limitations
 

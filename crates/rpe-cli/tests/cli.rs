@@ -68,6 +68,7 @@ fn insert_missing_asset(cat: &Catalog, path: &Path, hash: &str, captured_at: &st
             metadata: fake_metadata(captured_at),
             develop: DevelopSettings::default(),
             frame_index: 0,
+            import_id: None,
         })
         .unwrap();
     cat.set_missing(id, true).unwrap();
@@ -75,6 +76,16 @@ fn insert_missing_asset(cat: &Catalog, path: &Path, hash: &str, captured_at: &st
 }
 
 fn insert_synthetic_asset(cat: &Catalog, path: &str, hash: &str, captured_at: &str) {
+    insert_synthetic_asset_with_import(cat, path, hash, captured_at, None);
+}
+
+fn insert_synthetic_asset_with_import(
+    cat: &Catalog,
+    path: &str,
+    hash: &str,
+    captured_at: &str,
+    import_id: Option<rpe_catalog::ImportId>,
+) {
     cat.insert_asset(&NewAsset {
         path: path.into(),
         filename: path.rsplit('/').next().unwrap().to_string(),
@@ -84,6 +95,7 @@ fn insert_synthetic_asset(cat: &Catalog, path: &str, hash: &str, captured_at: &s
         metadata: fake_metadata(captured_at),
         develop: DevelopSettings::default(),
         frame_index: 0,
+        import_id,
     })
     .unwrap();
 }
@@ -260,6 +272,112 @@ fn list_can_filter_by_folder_subtree_and_group_by_folder() {
                 .and(predicate::str::contains("/library/2026/mammals")),
         );
 }
+#[test]
+fn imports_list_filter_and_group_by_import() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    let cat = Catalog::open(&cat_path).unwrap();
+    let id = cat.begin_import(Some(Path::new("/cards/card1"))).unwrap();
+    insert_synthetic_asset_with_import(
+        &cat,
+        "/library/a.arw",
+        "hash-a",
+        "2026-06-13T08:00:00",
+        Some(id),
+    );
+    insert_synthetic_asset_with_import(
+        &cat,
+        "/library/b.arw",
+        "hash-b",
+        "2026-06-14T09:00:00",
+        Some(id),
+    );
+    // Untracked: no import event, like a pre-tracking catalog.
+    insert_synthetic_asset(&cat, "/library/c.arw", "hash-c", "2026-06-15T09:00:00");
+    drop(cat);
+
+    // `rpe imports`: lists the one event with its count, plus the
+    // untracked line.
+    rpe(&cat_path).arg("imports").assert().success().stdout(
+        predicate::str::contains("card1")
+            .and(predicate::str::contains("2"))
+            .and(predicate::str::contains("(untracked): 1")),
+    );
+
+    // `rpe list --import <id>`: only that import's assets.
+    rpe(&cat_path)
+        .args(["list", "--import", &id.to_string()])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("a.arw")
+                .and(predicate::str::contains("b.arw"))
+                .and(predicate::str::contains("c.arw").not()),
+        );
+
+    // `rpe list --untracked`: only the untracked asset.
+    rpe(&cat_path)
+        .args(["list", "--untracked"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("c.arw")
+                .and(predicate::str::contains("a.arw").not())
+                .and(predicate::str::contains("b.arw").not()),
+        );
+
+    // `--import` and `--untracked` are mutually exclusive.
+    rpe(&cat_path)
+        .args(["list", "--import", &id.to_string(), "--untracked"])
+        .assert()
+        .failure();
+
+    // `rpe groups import`: one tracked bucket, one untracked bucket.
+    rpe(&cat_path)
+        .args(["groups", "import"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains(format!("import {id}"))
+                .and(predicate::str::contains("(untracked)")),
+        );
+}
+
+#[test]
+fn reimporting_a_directory_creates_no_new_visible_import_event() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    let Some(photos) = staged_roll(dir.path()) else {
+        return;
+    };
+
+    rpe(&cat_path)
+        .args(["import", photos.to_str().unwrap(), "--no-recursive"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("import #1 recorded"));
+
+    rpe(&cat_path)
+        .arg("imports")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("1").and(predicate::str::contains("(untracked)").not()));
+
+    // Re-importing the same folder: every frame is already catalogued, so no
+    // new import becomes visible (the event's row exists but owns no asset).
+    rpe(&cat_path)
+        .args(["import", photos.to_str().unwrap(), "--no-recursive"])
+        .assert()
+        .success();
+
+    let cat = Catalog::open(&cat_path).unwrap();
+    assert_eq!(
+        cat.list_imports().unwrap().len(),
+        1,
+        "still exactly one visible import after re-importing"
+    );
+}
+
 #[test]
 fn groups_invalid_key_fails() {
     let dir = tempdir().unwrap();
@@ -502,7 +620,7 @@ fn catalog_info_reports_schema_version_and_backups() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("schema version : 1")
+            predicate::str::contains("schema version : 2")
                 .and(predicate::str::contains("assets         : 0")),
         );
 }

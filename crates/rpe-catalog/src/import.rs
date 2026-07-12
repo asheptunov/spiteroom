@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
 use crate::error::Result;
-use crate::model::AssetId;
+use crate::model::{AssetId, ImportId};
 use crate::store::{Catalog, NewAsset};
 
 /// How to import multi-frame **roll files** (burst containers like a Canon
@@ -83,6 +83,12 @@ pub struct ImportReport {
     /// Files that landed in the Copy destination (0 in Add mode; duplicates
     /// the library already holds are pointed at, not copied again).
     pub copied: usize,
+    /// The import event this run created. `Some` for every blocking-path run
+    /// ([`import_dir_with`]/[`import_files`]); if the run ends up importing
+    /// nothing (all duplicates, all failed), the event row still exists but
+    /// [`Catalog::list_imports`] never surfaces it (only imports owning ≥1
+    /// asset are listed), so it's effectively invisible either way.
+    pub import_id: Option<ImportId>,
 }
 
 impl ImportReport {
@@ -165,13 +171,14 @@ pub fn import_dir_with(
     recursive: bool,
     options: impl Into<ImportOptions>,
 ) -> Result<ImportReport> {
-    import_paths(catalog, discover(dir, recursive), options.into())
+    import_paths(catalog, discover(dir, recursive), options.into(), Some(dir))
 }
 
 /// Import an explicit set of files — e.g. the checked subset of a [`scan_dir`]
 /// — sharing the probe/dedup/insert pipeline with [`import_dir_with`].
 /// Unsupported paths are ignored (not failed), like files a directory scan
-/// wouldn't pick up.
+/// wouldn't pick up. An explicit file list has no single source directory, so
+/// the resulting import event carries no `source`.
 pub fn import_files(
     catalog: &Catalog,
     paths: &[PathBuf],
@@ -182,20 +189,25 @@ pub fn import_files(
         .filter(|p| rpe_core::is_supported(p))
         .cloned()
         .collect();
-    import_paths(catalog, supported, options.into())
+    import_paths(catalog, supported, options.into(), None)
 }
 
 /// The shared import pipeline: path-dedup, probe + hash (+ copy, in Copy
-/// mode) in parallel, insert serially with (hash, frame) dedup.
+/// mode) in parallel, insert serially with (hash, frame) dedup. Records one
+/// import event up front (`source` is the scanned directory, if any) and
+/// stamps every inserted asset with it.
 fn import_paths(
     catalog: &Catalog,
     paths: Vec<PathBuf>,
     options: ImportOptions,
+    source: Option<&Path>,
 ) -> Result<ImportReport> {
     let plan = ProbePlan::new(catalog, options)?;
     let (to_probe, already_catalogued) = split_new_paths(catalog, paths)?;
+    let import_id = catalog.begin_import(source)?;
     let mut report = ImportReport {
         skipped_duplicates: already_catalogued,
+        import_id: Some(import_id),
         ..ImportReport::default()
     };
 
@@ -203,7 +215,7 @@ fn import_paths(
     // input order, then insert serially.
     let probed: Vec<ProbedFile> = to_probe.par_iter().map(|p| probe_file(p, &plan)).collect();
     for file in probed {
-        insert_probed(catalog, file, &mut report)?;
+        insert_probed(catalog, file, Some(import_id), &mut report)?;
     }
 
     Ok(report)
@@ -462,11 +474,19 @@ fn unique_dest(
 /// single-writer), deduping by (hash, frame): frames of one roll share the
 /// file's hash, so hash alone would treat every frame after the first as a
 /// duplicate. Updates `report` exactly as the blocking import functions do.
-pub fn insert_probed(catalog: &Catalog, file: ProbedFile, report: &mut ImportReport) -> Result<()> {
+/// `import_id` stamps every newly inserted asset; a frame that's already
+/// catalogued keeps whichever import first brought it in — dedup skips the
+/// insert entirely, so there's no reassignment to do.
+pub fn insert_probed(
+    catalog: &Catalog,
+    file: ProbedFile,
+    import_id: Option<ImportId>,
+    report: &mut ImportReport,
+) -> Result<()> {
     report.rolls_detected += usize::from(file.is_roll);
     report.copied += usize::from(file.copied);
     report.failed.extend(file.failed);
-    for cand in file.candidates {
+    for mut cand in file.candidates {
         if catalog
             .find_by_hash_and_frame(&cand.new.content_hash, cand.new.frame_index)?
             .is_some()
@@ -474,6 +494,7 @@ pub fn insert_probed(catalog: &Catalog, file: ProbedFile, report: &mut ImportRep
             report.skipped_duplicates += 1;
             continue;
         }
+        cand.new.import_id = import_id;
         let id = catalog.insert_asset(&cand.new)?;
         report.imported.push(id);
         report.roll_frames_imported += usize::from(cand.from_roll);
@@ -526,6 +547,7 @@ fn probe_candidates(
                 metadata,
                 develop: DevelopSettings::default(),
                 frame_index: frame as u32,
+                import_id: None,
             },
             from_roll: is_roll,
         });

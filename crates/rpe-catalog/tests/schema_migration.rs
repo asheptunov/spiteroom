@@ -67,6 +67,10 @@ fn assert_invariants(cat: &Catalog, fixture: &str) {
         a.metadata.cpp, 1,
         "{fixture}: pre-cpp metadata defaults to mosaic"
     );
+    assert_eq!(
+        a.import_id, None,
+        "{fixture}: pre-tracking assets land in the untracked fallback"
+    );
 
     let b = cat
         .get(2)
@@ -75,6 +79,7 @@ fn assert_invariants(cat: &Catalog, fixture: &str) {
     assert_eq!(b.filename, "b.cr3", "{fixture}");
     assert_eq!(b.cull.rating, 0, "{fixture}");
     assert!(b.cull.tags.is_empty(), "{fixture}");
+    assert_eq!(b.import_id, None, "{fixture}: untracked fallback");
 }
 
 #[test]
@@ -130,6 +135,53 @@ fn after_migrating_from_v0_the_schema_accepts_a_second_frame_of_the_same_path() 
     };
     insert_frame(1).expect("same path, new frame: allowed after migration");
     insert_frame(1).expect_err("duplicate (path, frame): still rejected");
+}
+
+/// v2-specific behavior: after migrating from v1, `assets.import_id` is a
+/// real FK to `imports(id)` — enforced because `foreign_keys = ON` runs on
+/// every open (`check_quick`'s `foreign_key_check`). A valid reference
+/// succeeds; a dangling one is rejected.
+#[test]
+fn after_migrating_from_v1_import_id_is_a_real_foreign_key() {
+    let (_tmp, db) = build_fixture_db("schema_v1.sql");
+    let cat = Catalog::open(&db).unwrap(); // migrate v1 -> v2
+
+    let import_id = cat.begin_import(None).unwrap();
+    let metadata: rpe_core::ImageMetadata = serde_json::from_str(V0_METADATA_JSON).unwrap();
+    let ok = cat.insert_asset(&rpe_catalog::NewAsset {
+        path: "/photos/c.arw".into(),
+        filename: "c.arw".to_string(),
+        content_hash: "hash3".to_string(),
+        file_size: 1000,
+        captured_at: None,
+        metadata: metadata.clone(),
+        develop: rpe_core::DevelopSettings::default(),
+        frame_index: 0,
+        import_id: Some(import_id),
+    });
+    assert!(ok.is_ok(), "a valid import_id is accepted: {ok:?}");
+    drop(cat);
+
+    // A dangling import_id (no such row in `imports`) is rejected immediately
+    // — `foreign_keys = ON` makes SQLite check on the insert itself, not just
+    // at the next `foreign_key_check`.
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    let err = conn.execute(
+        r#"INSERT INTO assets
+           (path, frame_index, filename, content_hash, file_size,
+            imported_at, metadata_json, develop_json, import_id)
+           VALUES ('/photos/d.arw', 0, 'd.arw', 'hash4', 1000,
+                   '2026-07-01T00:00:00+00:00', ?1, ?2, 999999)"#,
+        params![
+            V0_METADATA_JSON,
+            rpe_core::DevelopSettings::default().to_json().unwrap()
+        ],
+    );
+    assert!(
+        err.is_err(),
+        "a dangling import_id must be rejected by the foreign key"
+    );
 }
 
 #[test]

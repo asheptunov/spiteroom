@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::model::{Asset, ColorLabel, Flag};
+use crate::model::{Asset, ColorLabel, Flag, ImportId};
 
 /// Criteria for narrowing a set of assets. All set fields must match (AND).
 #[derive(Debug, Clone, Default)]
@@ -27,6 +27,8 @@ pub struct Filter {
     /// `Some(true)` = only edited, `Some(false)` = only unedited.
     pub edited: Option<bool>,
     pub missing: Option<bool>,
+    /// Restrict to one import run (or assets with no import event).
+    pub import: Option<ImportFilter>,
 }
 
 impl Filter {
@@ -76,6 +78,11 @@ impl Filter {
                 return false;
             }
         }
+        if let Some(import) = &self.import {
+            if !import.matches(a) {
+                return false;
+            }
+        }
         true
     }
 }
@@ -105,6 +112,24 @@ impl FolderFilter {
                 .as_deref()
                 .is_some_and(|parent| parent == folder || parent.starts_with(folder)),
             FolderFilter::Unknown => asset_folder(asset).is_none(),
+        }
+    }
+}
+
+/// An import selection used by catalog views, mirroring [`FolderFilter`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportFilter {
+    /// Assets from one import run.
+    Known(ImportId),
+    /// Assets with no import event (legacy catalogs, or no known source).
+    Untracked,
+}
+
+impl ImportFilter {
+    pub fn matches(&self, asset: &Asset) -> bool {
+        match self {
+            ImportFilter::Known(id) => asset.import_id == Some(*id),
+            ImportFilter::Untracked => asset.import_id.is_none(),
         }
     }
 }
@@ -308,6 +333,7 @@ pub enum GroupBy {
     Lens,
     Tag,
     Folder,
+    Import,
 }
 
 impl GroupBy {
@@ -322,6 +348,7 @@ impl GroupBy {
             "lens" => Some(GroupBy::Lens),
             "tag" | "tags" | "keyword" => Some(GroupBy::Tag),
             "folder" | "folders" | "directory" | "dir" => Some(GroupBy::Folder),
+            "import" | "imports" => Some(GroupBy::Import),
             _ => None,
         }
     }
@@ -372,6 +399,10 @@ pub fn group(assets: Vec<Asset>, by: GroupBy) -> Vec<Group> {
             GroupBy::Folder => vec![asset_folder(&a)
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "(unknown folder)".to_string())],
+            GroupBy::Import => vec![a
+                .import_id
+                .map(|id| format!("import {id}"))
+                .unwrap_or_else(|| "(untracked)".to_string())],
         };
         for k in keys {
             map.entry(k).or_default().push(a.clone());

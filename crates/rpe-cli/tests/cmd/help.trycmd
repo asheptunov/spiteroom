@@ -11,6 +11,7 @@ Commands:
   relink   Re-point missing originals to moved/renamed copies, matched by content hash
   list     List catalogued assets, with optional filtering and sorting
   info     Show full metadata + develop settings for one asset
+  imports  List import events (newest first), with counts and source folders
   groups   Group assets by an attribute and print counts
   stats    Catalog summary statistics
   rate     Set a star rating (0-5)

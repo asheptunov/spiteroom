@@ -10,8 +10,8 @@ use anyhow::{anyhow, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use rpe_catalog::{
-    group, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, QuerySpec, RelinkOptions,
-    RelinkSearch, RelinkTarget, RollPolicy, SortKey, SortOrder,
+    group, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, ImportFilter, QuerySpec,
+    RelinkOptions, RelinkSearch, RelinkTarget, RollPolicy, SortKey, SortOrder,
 };
 use rpe_core::render::{Renderer, StageStatus};
 use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance};
@@ -62,9 +62,11 @@ enum Command {
     List(ListArgs),
     /// Show full metadata + develop settings for one asset.
     Info { id: i64 },
+    /// List import events (newest first), with counts and source folders.
+    Imports,
     /// Group assets by an attribute and print counts.
     Groups {
-        /// One of: date, rating, label, flag, make, model, lens, tag, folder.
+        /// One of: date, rating, label, flag, make, model, lens, tag, folder, import.
         by: String,
     },
     /// Catalog summary statistics.
@@ -182,6 +184,12 @@ struct ListArgs {
     /// Only photos in this folder or one of its subfolders.
     #[arg(long, value_name = "DIR")]
     folder: Option<PathBuf>,
+    /// Only photos from this import event (see `rpe imports`).
+    #[arg(long, value_name = "ID", conflicts_with = "untracked")]
+    import: Option<i64>,
+    /// Only photos with no import event (from before import tracking).
+    #[arg(long)]
+    untracked: bool,
 }
 
 #[derive(Subcommand)]
@@ -316,6 +324,7 @@ fn main() -> Result<()> {
         Command::Relink(args) => cmd_relink(&catalog, &args),
         Command::List(args) => cmd_list(&catalog, &args),
         Command::Info { id } => cmd_info(&catalog, id),
+        Command::Imports => cmd_imports(&catalog),
         Command::Groups { by } => cmd_groups(&catalog, &by),
         Command::Stats => cmd_stats(&catalog),
         Command::Rate { id, stars } => {
@@ -400,6 +409,9 @@ fn cmd_import(
         report.skipped_duplicates,
         report.failed.len()
     );
+    if let Some(id) = report.import_id {
+        println!("  import #{id} recorded");
+    }
     if report.copied > 0 {
         println!("  {} file(s) copied to the destination", report.copied);
     }
@@ -620,6 +632,11 @@ fn cmd_list(catalog: &Catalog, args: &ListArgs) -> Result<()> {
         edited: if args.edited { Some(true) } else { None },
         missing: if args.missing { Some(true) } else { None },
         folder: args.folder.clone().map(FolderFilter::Known),
+        import: match (args.import, args.untracked) {
+            (Some(id), _) => Some(ImportFilter::Known(id)),
+            (None, true) => Some(ImportFilter::Untracked),
+            (None, false) => None,
+        },
     };
     let sort_key =
         SortKey::parse(&args.sort).ok_or_else(|| anyhow!("invalid sort key '{}'", args.sort))?;
@@ -736,6 +753,32 @@ fn cmd_info(catalog: &Catalog, id: i64) -> Result<()> {
     println!("  note        : {}", a.cull.notes.as_deref().unwrap_or("-"));
     println!("  -- develop --");
     print_develop(&a.develop);
+    Ok(())
+}
+
+fn cmd_imports(catalog: &Catalog) -> Result<()> {
+    let imports = catalog.list_imports()?;
+    let untracked = catalog.count_untracked()?;
+    if imports.is_empty() && untracked == 0 {
+        println!("(no imports recorded)");
+        return Ok(());
+    }
+    println!(
+        "{:>4}  {:<19} {:<30} {:>6}",
+        "ID", "STARTED", "SOURCE", "COUNT"
+    );
+    for i in &imports {
+        println!(
+            "{:>4}  {:<19} {:<30} {:>6}",
+            i.id,
+            &i.started_at.get(..19).unwrap_or(&i.started_at),
+            truncate(i.source.as_deref().unwrap_or("-"), 30),
+            i.asset_count
+        );
+    }
+    if untracked > 0 {
+        println!("(untracked): {untracked}");
+    }
     Ok(())
 }
 
