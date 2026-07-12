@@ -130,6 +130,19 @@ pub struct Calibration {
     /// the camera base look (B&W profiles typically render a touch brighter).
     pub mono_exposure_offset_ev: f32,
 
+    /// Built-in **chroma noise reduction** blend (0 = off, 1 = full): how far
+    /// each pixel's chroma moves toward the guided-filtered quarter-res
+    /// chroma (`crate::denoise`). Applied on every full-res render regardless
+    /// of `Profile` — the counterpart of Lightroom's always-on Color NR = 25
+    /// default (#89). Luma is never touched.
+    pub chroma_nr_strength: f32,
+    /// Guided-filter radius for the chroma NR, in quarter-res pixels (n ≈
+    /// 4n px of full-res support).
+    pub chroma_nr_radius: f32,
+    /// Guided-filter edge threshold (variance units of the quarter-res luma
+    /// guide): smaller preserves more chroma edges, larger smooths harder.
+    pub chroma_nr_epsilon: f32,
+
     /// Custom-WB **temperature gain**: scales the user's mired offset from
     /// the as-shot label before it drives the illuminant model, mapping
     /// Lightroom's Kelvin scale onto ours. 1.0 = trust the CCT model as-is.
@@ -210,6 +223,9 @@ impl Default for Calibration {
             sharpen_mask_gradient: 0.3,
             mono_weights: [0.2487, 0.6207, 0.0],
             mono_exposure_offset_ev: 0.0444,
+            chroma_nr_strength: 1.0,
+            chroma_nr_radius: 3.0,
+            chroma_nr_epsilon: 6.31e-5,
             wb_temp_gain: 0.9174,
             wb_tint_gain: 1.2346,
             wb_temp_bias_mired: -23.26,
