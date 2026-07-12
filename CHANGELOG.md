@@ -8,6 +8,11 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- GUI: **multi-select in the Library grid and filmstrip** — plain click selects
+  one, **Shift+click** selects the range from the last click, **Cmd/Ctrl+click**
+  toggles one, and **Cmd/Ctrl+A** selects every visible photo (`Esc` collapses
+  back to the active photo). Cull actions batch over the selection: with several
+  photos selected, a rating or flag keystroke applies to all of them at once.
 - GUI: **fullscreen the image in Develop** — press `F` to hide the filmstrip and
   controls sidebar and show only the photo edge-to-edge; press `F` again or
   `Esc` to exit. The binding lives in the keymap (`develop.toggle-fullscreen`)
