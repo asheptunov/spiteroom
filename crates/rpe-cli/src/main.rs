@@ -771,7 +771,7 @@ fn cmd_imports(catalog: &Catalog) -> Result<()> {
         println!(
             "{:>4}  {:<19} {:<30} {:>6}",
             i.id,
-            &i.started_at.get(..19).unwrap_or(&i.started_at),
+            i.started_at.get(..19).unwrap_or(&i.started_at),
             truncate(i.source.as_deref().unwrap_or("-"), 30),
             i.asset_count
         );
