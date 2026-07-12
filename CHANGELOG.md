@@ -37,6 +37,8 @@ SemVer with `vX.Y.Z` Git tags.
   temperature/tint in **both** As-shot and Custom modes (it previously showed a
   placeholder 5500/0 and hid the sliders in As-shot). Switching to Custom seeds
   from the as-shot reading, so As-shot ↔ Custom toggles with no visible change.
+- GUI: Import moved into File → Import… (Ctrl/Cmd+Shift+I); opening it now
+  shows the import dialog directly instead of launching the folder picker.
 
 ## 0.1.0 - 2026-07-07
 

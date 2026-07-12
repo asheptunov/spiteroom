@@ -252,7 +252,7 @@ struct RpeApp {
     crop_edit: Option<CropEdit>,
     /// Develop preview zoom/pan — pure view state, never part of the edit.
     zoom: PreviewZoom,
-    /// Open import dialog (📂 Import…), if any.
+    /// Open import dialog (File → Import…), if any.
     import_overlay: Option<ImportOverlay>,
     /// Background import of the dialog's checked files (probes on a worker
     /// thread; frames fold into the catalog between frames).
@@ -885,17 +885,21 @@ impl RpeApp {
         }
     }
 
-    /// Open the import dialog, seeding its source from the native folder
-    /// picker when one is available (manual path entry inside the dialog is
-    /// the universal fallback).
+    /// Open the import dialog. Opens blank — the dialog's own "📂 Choose
+    /// folder…" button or manual path entry is how a source gets picked — and
+    /// is a no-op if the dialog is already open, so it never clobbers
+    /// in-progress selections.
     fn open_import_overlay(&mut self) {
+        if self.import_overlay.is_some() {
+            return;
+        }
         let (copy, copy_dest, dated) = match &self.file_handling {
             rpe_catalog::FileHandling::Add => (false, String::new(), true),
             rpe_catalog::FileHandling::Copy { dest, dated } => {
                 (true, dest.display().to_string(), *dated)
             }
         };
-        let mut ov = ImportOverlay {
+        let ov = ImportOverlay {
             dir: String::new(),
             recursive: true,
             rolls: self.roll_policy,
@@ -906,10 +910,6 @@ impl RpeApp {
             scanned: false,
             error: None,
         };
-        if let Some(dir) = platform::pick_folder() {
-            ov.dir = dir.display().to_string();
-            self.scan_overlay(&mut ov);
-        }
         self.import_overlay = Some(ov);
     }
 
@@ -1067,6 +1067,14 @@ impl RpeApp {
                 let active = self.session.active_id();
                 ui.menu_button("File", |ui| {
                     if ui
+                        .button("Import…")
+                        .on_hover_text("Scan a folder and choose which photos to import")
+                        .clicked()
+                    {
+                        self.open_import_overlay();
+                        ui.close();
+                    }
+                    if ui
                         .add_enabled(active.is_some(), egui::Button::new("Export…"))
                         .on_hover_text("Configure and export the active image")
                         .clicked()
@@ -1116,15 +1124,6 @@ impl RpeApp {
                     }
                 });
 
-                ui.separator();
-                if ui
-                    .button("📂 Import…")
-                    .on_hover_text("Scan a folder and choose which photos to import")
-                    .clicked()
-                {
-                    self.open_import_overlay();
-                }
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Active background work renders through the shared task
                     // strip (#60); the plain status line sits beside it.
@@ -1172,7 +1171,7 @@ impl RpeApp {
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.assets.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label("Catalog is empty - choose Import to add photos.");
+                    ui.label("Catalog is empty - choose File → Import… to add photos.");
                 });
                 return;
             }
@@ -3110,6 +3109,9 @@ impl RpeApp {
             if action == Action::ToggleDebugOverlay {
                 self.debug_overlay = !self.debug_overlay;
             }
+            if action == Action::OpenImport {
+                self.open_import_overlay();
+            }
         }
 
         if self.session.module() != Module::Develop {
@@ -3151,6 +3153,7 @@ impl RpeApp {
                 Action::Flag(flag) => self.set_flag(id, flag),
                 // Dispatched above, unconditionally, before the Develop gate.
                 Action::ToggleDebugOverlay => {}
+                Action::OpenImport => {}
             }
         }
     }
@@ -4408,6 +4411,39 @@ mod smoke {
         );
     }
 
+    #[test]
+    fn import_chord_opens_overlay_except_while_typing() {
+        use egui_kittest::kittest::Queryable;
+        let (app, _ids) = app_with_photos(1);
+        let mut harness = filmstrip_harness(app);
+        let import_chord = egui::Modifiers {
+            shift: true,
+            command: true,
+            ..Default::default()
+        };
+
+        harness.key_press_modifiers(import_chord, egui::Key::I);
+        harness.run();
+        assert!(
+            harness.state().import_overlay.is_some(),
+            "Ctrl/Cmd+Shift+I should open the import overlay"
+        );
+
+        // Close it, then focus the text box: the same chord must not reopen
+        // it while typing (the typing guard covers App-context actions too).
+        harness.state_mut().import_overlay = None;
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness.key_press_modifiers(import_chord, egui::Key::I);
+        harness.run();
+        assert!(
+            harness.state().import_overlay.is_none(),
+            "typing must suppress the import chord"
+        );
+    }
+
     /// A source folder with two files an import scan recognizes (garbage
     /// bytes — probing them fails, which is fine: these tests exercise the
     /// dialog's scan/select/import flow, not decoding).
@@ -4496,6 +4532,44 @@ mod smoke {
             [(true, false), (false, true)],
             "the catalogued file is grayed out, the new one is checked"
         );
+    }
+
+    #[test]
+    fn open_import_opens_a_blank_overlay_without_a_native_picker() {
+        // Regression test for #75: opening import used to launch the native
+        // folder picker (blocking, and unrunnable headless). It must now open
+        // straight into a blank, unscanned overlay.
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut app = RpeApp::new(cat);
+        app.open_import_overlay();
+        let ov = app.import_overlay.as_ref().expect("overlay should open");
+        assert_eq!(ov.dir, "");
+        assert!(!ov.scanned);
+        assert!(ov.rows.is_empty());
+    }
+
+    #[test]
+    fn open_import_is_idempotent_while_overlay_is_open() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut app = RpeApp::new(cat);
+        app.import_overlay = Some(ImportOverlay {
+            dir: "sentinel".into(),
+            recursive: true,
+            rolls: rpe_catalog::RollPolicy::Unpack,
+            copy: false,
+            copy_dest: String::new(),
+            dated: true,
+            rows: Vec::new(),
+            scanned: true,
+            error: None,
+        });
+
+        // Reopening (e.g. the keyboard chord fired again) must not reset the
+        // in-progress scan/selection.
+        app.open_import_overlay();
+        let ov = app.import_overlay.as_ref().unwrap();
+        assert_eq!(ov.dir, "sentinel", "existing overlay state must survive");
+        assert!(ov.scanned);
     }
 
     #[test]
