@@ -63,7 +63,10 @@ run_job() {
 		[[ -z "$pr_title" ]] || args+=(--pr-title "$pr_title")
 		;;
 	esac
-	bash "$script" "${args[@]}"
+	# ${args[@]+…}: macOS ships bash 3.2, where "${args[@]}" on an empty
+	# array trips `set -u` (fixed only in bash 4.4). The +-expansion form
+	# expands to nothing when the array is empty and is safe everywhere.
+	bash "$script" ${args[@]+"${args[@]}"}
 	status=$?
 	case "$status" in
 	0) return 0 ;;
