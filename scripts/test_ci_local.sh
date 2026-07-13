@@ -29,14 +29,16 @@ check_contains() {
 
 new_repo() {
 	local dir="$1"
-	mkdir -p "$dir/scripts/ci" "$dir/bin" "$dir/crates/rpe-core/src" "$dir/.github/workflows"
+	mkdir -p "$dir/scripts/ci/jobs" "$dir/bin" "$dir/crates/rpe-core/src" "$dir/.github/workflows"
 	cp "$repo_root/scripts/ci-local.sh" "$dir/scripts/ci-local.sh"
 	cp "$repo_root/scripts/ci/tool-versions.env" "$dir/scripts/ci/tool-versions.env"
+	cp "$repo_root/scripts/ci/lib.sh" "$dir/scripts/ci/lib.sh"
+	cp "$repo_root/scripts/ci/jobs/"*.sh "$dir/scripts/ci/jobs/"
 	cat >"$dir/scripts/fetch-sample.sh" <<'SH'
 #!/usr/bin/env bash
 exit 0
 SH
-	chmod +x "$dir/scripts/ci-local.sh" "$dir/scripts/fetch-sample.sh"
+	chmod +x "$dir/scripts/ci-local.sh" "$dir/scripts/fetch-sample.sh" "$dir/scripts/ci/jobs/"*.sh
 	cat >"$dir/bin/python" <<'SH'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "-c" ]]; then exit 0; fi
