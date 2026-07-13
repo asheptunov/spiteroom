@@ -183,6 +183,82 @@ fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
     })
 }
 
+/// Software tag written into extracted DNGs.
+pub const DNG_SOFTWARE: &str = "raw-photo-editor";
+
+/// Extract one frame of a multi-frame roll (burst) file into a **standalone,
+/// single-frame DNG** at `dst`, then verify the DNG is faithful — it must
+/// decode to a single frame whose dimensions and every raw sensor sample match
+/// the source frame exactly. On any failure (including an unfaithful result)
+/// `dst` is removed and an error is returned, so a caller can safely delete the
+/// original container only after this returns `Ok` for *every* frame.
+///
+/// The DNG stores the sensor mosaic losslessly (JPEG-92), so the round-trip is
+/// bit-identical; the source file is only read, never modified. `frame` is the
+/// 0-based index (see [`frame_count`]).
+pub fn extract_frame_to_dng(src: &Path, frame: usize, dst: &Path) -> Result<()> {
+    use rawler::dng::convert::{convert_raw_file, ConvertParams};
+    use rawler::dng::{DngCompression, DngPhotometricConversion};
+
+    if !src.exists() {
+        return Err(CoreError::NotFound(src.to_path_buf()));
+    }
+
+    let params = ConvertParams {
+        // Don't embed a compressed copy of the whole original — that would
+        // defeat the point of splitting the burst and multiply storage.
+        embedded: false,
+        compression: DngCompression::Lossless,
+        photometric_conversion: DngPhotometricConversion::Original,
+        apply_scaling: false,
+        preview: false,
+        thumbnail: false,
+        index: frame,
+        software: DNG_SOFTWARE.to_string(),
+        ..Default::default()
+    };
+
+    let write = catch_decoder_panic(src, || {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(dst)?);
+        convert_raw_file(src, &mut out, &params).map_err(|e| CoreError::Decode(e.to_string()))?;
+        std::io::Write::flush(&mut out)?;
+        Ok(())
+    })
+    .and_then(|()| verify_faithful_dng(src, frame, dst));
+
+    if write.is_err() {
+        let _ = std::fs::remove_file(dst);
+    }
+    write
+}
+
+/// Confirm an extracted DNG faithfully reproduces `frame` of `src`: it decodes
+/// to exactly one frame with the same dimensions and bit-identical samples.
+fn verify_faithful_dng(src: &Path, frame: usize, dng: &Path) -> Result<()> {
+    let n = frame_count(dng)?;
+    if n != 1 {
+        return Err(CoreError::Decode(format!(
+            "extracted DNG {} has {n} frames, expected 1",
+            dng.display()
+        )));
+    }
+    let original = decode_frame(src, frame)?;
+    let extracted = decode_frame(dng, 0)?;
+    if (original.width, original.height) != (extracted.width, extracted.height) {
+        return Err(CoreError::Decode(format!(
+            "extracted DNG {}x{} does not match source frame {frame} {}x{}",
+            extracted.width, extracted.height, original.width, original.height
+        )));
+    }
+    if original.samples != extracted.samples {
+        return Err(CoreError::Decode(format!(
+            "extracted DNG {} is not a bit-identical copy of source frame {frame}",
+            dng.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Translate rawler metadata + raw image into our domain [`ImageMetadata`].
 fn map_metadata(md: &rawler::decoders::RawMetadata, raw: &RawImage) -> ImageMetadata {
     let exif = &md.exif;

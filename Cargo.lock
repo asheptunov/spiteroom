@@ -3714,6 +3714,7 @@ dependencies = [
  "rpe-core",
  "sha2",
  "tempfile",
+ "trash",
  "trycmd",
  "walkdir",
 ]

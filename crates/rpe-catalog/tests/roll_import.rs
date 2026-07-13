@@ -6,7 +6,7 @@
 //! three frames exactly as it does for an in-camera burst. Fixture-gated
 //! like every other sample test — required in CI via `RPE_REQUIRE_SAMPLES`.
 
-use rpe_catalog::{import_dir_with, Catalog, RollPolicy};
+use rpe_catalog::{import_dir_with, Catalog, FileHandling, ImportOptions, RollPolicy};
 
 const ROLL_FIXTURE: &str = "canon_r6ii_roll.CR3";
 
@@ -74,4 +74,126 @@ fn roll_policies_first_and_skip() {
     let skip = import_dir_with(&cat, tmp.path(), false, RollPolicy::Skip).unwrap();
     assert_eq!(skip.imported_count(), 0);
     assert_eq!(skip.rolls_detected, 1, "skipped rolls are still reported");
+}
+
+/// #153 — Add mode with extraction: each frame becomes its own standalone DNG,
+/// so per-frame delete is safe, and the original container is reported for the
+/// caller to remove.
+#[test]
+fn extract_add_mode_makes_each_frame_a_standalone_deletable_file() {
+    let Some(roll) = roll_fixture() else { return };
+    let frames = rpe_core::frame_count(&roll).unwrap();
+
+    let tmp = tempfile::tempdir().unwrap();
+    let container = tmp.path().join(ROLL_FIXTURE);
+    std::fs::copy(&roll, &container).unwrap();
+
+    let cat = Catalog::open_in_memory().unwrap();
+    let opts = ImportOptions {
+        rolls: RollPolicy::Unpack,
+        handling: FileHandling::Add,
+        extract_frames: true,
+    };
+    let report = import_dir_with(&cat, tmp.path(), false, opts.clone()).unwrap();
+    assert_eq!(report.imported_count(), frames);
+    assert_eq!(report.roll_frames_imported, frames);
+    assert_eq!(report.rolls_extracted, 1);
+    // The in-place original is handed back for the caller to trash (the catalog
+    // itself never deletes it — so it's still on disk here).
+    assert_eq!(report.replaced_containers, vec![container.clone()]);
+    assert!(
+        container.exists(),
+        "catalog must not delete the original itself"
+    );
+
+    // Every asset owns exactly one physical file: its own distinct DNG path, a
+    // single frame (index 0), decodable and single-frame. (This fixture's three
+    // frames are pixel-identical, so their DNGs can hash the same — what matters
+    // is that each frame is a *separate file*, which makes per-frame delete safe.)
+    let assets = cat.all_assets().unwrap();
+    assert_eq!(assets.len(), frames);
+    let mut paths: Vec<_> = assets.iter().map(|a| a.path.clone()).collect();
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), frames, "each frame has its own file");
+    for a in &assets {
+        assert_eq!(a.frame_index, 0, "extracted frames are single-frame files");
+        assert_eq!(a.path.extension().unwrap(), "dng");
+        assert!(a.path.exists());
+        assert_eq!(rpe_core::frame_count(&a.path).unwrap(), 1);
+        // The stored content hash is the DNG's real bytes, so rescan/relink
+        // (which matches moved files by hash) works for extracted frames.
+        assert_eq!(
+            a.content_hash,
+            sha256_file(&a.path),
+            "content hash matches the DNG on disk"
+        );
+    }
+
+    // Delete safety: removing one frame's asset finds no other reference to its
+    // file, so the file can be trashed without harming the other frames.
+    let removed = cat.remove_asset(assets[0].id).unwrap();
+    assert_eq!(
+        removed.other_refs, 0,
+        "no other asset shares the frame's file"
+    );
+    assert_eq!(removed.path, assets[0].path);
+}
+
+/// #153 — re-importing an already-extracted container is a per-frame no-op
+/// (recognised by roll_origin), and it leaves no orphan DNGs behind.
+#[test]
+fn extract_reimport_is_a_noop_without_orphans() {
+    let Some(roll) = roll_fixture() else { return };
+    let frames = rpe_core::frame_count(&roll).unwrap();
+
+    // Copy mode keeps the source container in place, so we can re-import it.
+    let src = tempfile::tempdir().unwrap();
+    std::fs::copy(&roll, src.path().join(ROLL_FIXTURE)).unwrap();
+    let dest = tempfile::tempdir().unwrap();
+
+    let cat = Catalog::open_in_memory().unwrap();
+    let opts = ImportOptions {
+        rolls: RollPolicy::Unpack,
+        handling: FileHandling::Copy {
+            dest: dest.path().to_path_buf(),
+            dated: false,
+        },
+        extract_frames: true,
+    };
+    let first = import_dir_with(&cat, src.path(), false, opts.clone()).unwrap();
+    assert_eq!(first.imported_count(), frames);
+    assert_eq!(first.rolls_extracted, 1);
+    assert!(
+        first.replaced_containers.is_empty(),
+        "Copy mode leaves the source untouched"
+    );
+    let dngs_after_first = count_dngs(dest.path());
+    assert_eq!(dngs_after_first, frames);
+
+    // Re-import the same source container: every frame dedups on its origin, and
+    // the freshly re-extracted DNGs are cleaned up rather than left as litter.
+    let again = import_dir_with(&cat, src.path(), false, opts).unwrap();
+    assert_eq!(again.imported_count(), 0, "nothing new imported");
+    assert_eq!(again.skipped_duplicates, frames, "every frame recognised");
+    assert_eq!(
+        count_dngs(dest.path()),
+        dngs_after_first,
+        "re-import left no orphan DNGs"
+    );
+    assert_eq!(cat.all_assets().unwrap().len(), frames);
+}
+
+fn count_dngs(dir: &std::path::Path) -> usize {
+    walkdir::WalkDir::new(dir)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "dng"))
+        .count()
+}
+
+fn sha256_file(path: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let bytes = std::fs::read(path).unwrap();
+    format!("{:x}", Sha256::digest(&bytes))
 }

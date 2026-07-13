@@ -52,6 +52,7 @@ fn insert_with_import(
         develop: DevelopSettings::default(),
         frame_index: 0,
         import_id,
+        roll_origin: None,
     })
     .unwrap();
 }

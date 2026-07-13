@@ -158,6 +158,7 @@ fn after_migrating_from_v1_import_id_is_a_real_foreign_key() {
         develop: rpe_core::DevelopSettings::default(),
         frame_index: 0,
         import_id: Some(import_id),
+        roll_origin: None,
     });
     assert!(ok.is_ok(), "a valid import_id is accepted: {ok:?}");
     drop(cat);
@@ -181,6 +182,53 @@ fn after_migrating_from_v1_import_id_is_a_real_foreign_key() {
     assert!(
         err.is_err(),
         "a dangling import_id must be rejected by the foreign key"
+    );
+}
+
+/// v3-specific behavior: migrating from an older schema adds the nullable
+/// `roll_origin` column; pre-existing rows read back as NULL ("not an extracted
+/// frame"), and the extracted-frame duplicate lookup works against it.
+#[test]
+fn after_migrating_roll_origin_is_null_and_drives_dedup() {
+    let (_tmp, db) = build_fixture_db("schema_v1.sql");
+    let cat = Catalog::open(&db).unwrap(); // migrate v1 -> v3
+
+    // Every pre-existing (non-extracted) asset has a NULL roll_origin.
+    {
+        let conn = Connection::open(&db).unwrap();
+        let nulls: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM assets WHERE roll_origin IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM assets", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(nulls, total, "migrated rows carry no roll_origin");
+    }
+
+    // An extracted frame's provenance is stored and found by it.
+    let metadata: rpe_core::ImageMetadata = serde_json::from_str(V0_METADATA_JSON).unwrap();
+    let origin = "containerhash:2".to_string();
+    assert!(cat.find_by_roll_origin(&origin).unwrap().is_none());
+    cat.insert_asset(&rpe_catalog::NewAsset {
+        path: "/lib/IMG_002.dng".into(),
+        filename: "IMG_002.dng".to_string(),
+        content_hash: "dnghash".to_string(),
+        file_size: 1000,
+        captured_at: None,
+        metadata,
+        develop: rpe_core::DevelopSettings::default(),
+        frame_index: 0,
+        import_id: None,
+        roll_origin: Some(origin.clone()),
+    })
+    .unwrap();
+    assert!(
+        cat.find_by_roll_origin(&origin).unwrap().is_some(),
+        "an extracted frame is found by its container provenance"
     );
 }
 

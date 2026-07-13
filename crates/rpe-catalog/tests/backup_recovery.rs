@@ -21,6 +21,7 @@ fn populate(cat: &Catalog) {
         develop: DevelopSettings::default(),
         frame_index: 0,
         import_id: None,
+        roll_origin: None,
     })
     .unwrap();
 }

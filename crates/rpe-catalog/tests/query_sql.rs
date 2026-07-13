@@ -76,6 +76,7 @@ fn insert(cat: &Catalog, s: &Seed) -> AssetId {
         develop,
         frame_index: 0,
         import_id: None,
+        roll_origin: None,
     };
     let id = cat.insert_asset(&na).unwrap();
     if s.rating > 0 {
@@ -473,6 +474,7 @@ fn scales_to_a_large_catalog() {
             develop: DevelopSettings::default(),
             frame_index: 0,
             import_id: None,
+            roll_origin: None,
         };
         let id = cat.insert_asset(&na).unwrap();
         cat.set_rating(id, (i % 6) as u8).unwrap();
@@ -518,6 +520,7 @@ fn import_filter_matches_in_memory() {
             develop: DevelopSettings::default(),
             frame_index: 0,
             import_id,
+            roll_origin: None,
         };
         cat.insert_asset(&na).unwrap();
     };
