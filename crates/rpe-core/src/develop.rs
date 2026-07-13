@@ -166,6 +166,103 @@ impl Crop {
     }
 }
 
+/// Local adjustments applied within one [`Mask`] — a subset of the global
+/// sliders, in the same units/ranges, applied display-referred where the
+/// global tone/color adjustments run. v1 carries the sliders that compose
+/// cleanly per-pixel; local temperature/tint are deferred (global WB is a
+/// camera-space gain applied before the color matrix, which doesn't commute
+/// with it — a local counterpart needs its own design, see #173).
+///
+/// Per-field `#[serde(default)]` so masks serialized before a future slider
+/// existed keep loading (the same discipline as [`DevelopSettings`] itself).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct LocalAdjustments {
+    /// Exposure in stops (EV), default 0.0.
+    #[serde(default)]
+    pub exposure: f32,
+    /// Tone, each -100..=100.
+    #[serde(default)]
+    pub contrast: f32,
+    #[serde(default)]
+    pub highlights: f32,
+    #[serde(default)]
+    pub shadows: f32,
+    #[serde(default)]
+    pub whites: f32,
+    #[serde(default)]
+    pub blacks: f32,
+    /// Color, each -100..=100.
+    #[serde(default)]
+    pub vibrance: f32,
+    #[serde(default)]
+    pub saturation: f32,
+}
+
+impl LocalAdjustments {
+    /// True when every slider is at rest (the mask changes nothing).
+    pub fn is_identity(&self) -> bool {
+        *self == LocalAdjustments::default()
+    }
+}
+
+/// One point of a brush stroke, in normalized `[0,1]` coordinates of the
+/// **cropped, oriented** frame (the image the user sees), so masks track crop
+/// and orientation edits by construction. `pressure` (0..=1, stylus) scales
+/// the paint deposit; mouse input records 1.0.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StrokePoint {
+    pub pos: [f32; 2],
+    pub pressure: f32,
+}
+
+/// One brush stroke: a polyline of [`StrokePoint`]s stamped as overlapping
+/// soft discs. Stored as vectors (never a baked bitmap) so the mask stays
+/// resolution-independent, non-destructive, and small in the catalog.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrushStroke {
+    pub points: Vec<StrokePoint>,
+    /// Stamp radius as a fraction of the cropped frame's **long edge** —
+    /// the geometry chain never rescales, so this maps to an exact circle
+    /// at any render resolution.
+    pub size: f32,
+    /// 0..=1: fraction of the radius over which coverage falls smoothly to
+    /// zero (0 = hard-edged disc, 1 = falloff from the center out).
+    pub feather: f32,
+    /// Paint deposited per stamp, 0..=1 (stamps along a stroke accumulate).
+    pub flow: f32,
+    /// Ceiling on this stroke's accumulated coverage, 0..=1.
+    pub density: f32,
+    /// Subtract this stroke from the mask instead of adding to it.
+    pub erase: bool,
+}
+
+/// How a mask's coverage is defined. Every variant compiles down to the same
+/// per-pixel `[0,1]` coverage buffer, so all mask types share one apply path.
+/// Gradients (P3) and AI selections (P4) become further variants here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MaskGeometry {
+    Brush { strokes: Vec<BrushStroke> },
+}
+
+fn default_mask_opacity() -> f32 {
+    1.0
+}
+
+/// One local-adjustment mask: a coverage region plus the adjustments applied
+/// within it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Mask {
+    pub geometry: MaskGeometry,
+    pub adjustments: LocalAdjustments,
+    /// Apply to the *complement* of the painted region.
+    #[serde(default)]
+    pub invert: bool,
+    /// Overall strength multiplier on the coverage, 0..=1 (default 1).
+    #[serde(default = "default_mask_opacity")]
+    pub opacity: f32,
+}
+
 /// The complete set of develop adjustments for one photo (or virtual copy).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DevelopSettings {
@@ -206,6 +303,12 @@ pub struct DevelopSettings {
     /// top of the EXIF orientation (e.g. user-applied 90° turns).
     pub crop: Option<Crop>,
     pub orientation: Option<Orientation>,
+
+    /// Local adjustment masks, applied in order after the global tone/color
+    /// adjustments. `#[serde(default)]` so catalogs predating the field load
+    /// with no masks.
+    #[serde(default)]
+    pub masks: Vec<Mask>,
 }
 
 impl Default for DevelopSettings {
@@ -226,6 +329,7 @@ impl Default for DevelopSettings {
             sharpen: Sharpen::default(),
             crop: None,
             orientation: None,
+            masks: Vec::new(),
         }
     }
 }
@@ -432,6 +536,82 @@ mod tests {
         assert!(!d.is_identity());
         d.reset();
         assert!(d.is_identity());
+    }
+
+    #[test]
+    fn masks_default_empty_in_old_json() {
+        // Catalogs serialized before the field existed load with no masks and
+        // stay identity — the same no-schema-bump discipline as profile/dehaze.
+        let json = DevelopSettings::default().to_json().unwrap();
+        let stripped = json.replace(",\"masks\":[]", "");
+        assert!(
+            !stripped.contains("masks"),
+            "field should be stripped: {stripped}"
+        );
+        let back = DevelopSettings::from_json(&stripped).unwrap();
+        assert!(back.masks.is_empty());
+        assert!(back.is_identity());
+    }
+
+    #[test]
+    fn mask_roundtrips_and_defaults_optional_fields() {
+        let mask = Mask {
+            geometry: MaskGeometry::Brush {
+                strokes: vec![BrushStroke {
+                    points: vec![
+                        StrokePoint {
+                            pos: [0.25, 0.5],
+                            pressure: 1.0,
+                        },
+                        StrokePoint {
+                            pos: [0.75, 0.5],
+                            pressure: 0.5,
+                        },
+                    ],
+                    size: 0.1,
+                    feather: 0.5,
+                    flow: 1.0,
+                    density: 1.0,
+                    erase: false,
+                }],
+            },
+            adjustments: LocalAdjustments {
+                exposure: 0.7,
+                shadows: 40.0,
+                ..Default::default()
+            },
+            invert: true,
+            opacity: 0.8,
+        };
+        let d = DevelopSettings {
+            masks: vec![mask],
+            ..Default::default()
+        };
+        assert!(!d.is_identity());
+        let json = d.to_json().unwrap();
+        assert_eq!(DevelopSettings::from_json(&json).unwrap(), d);
+
+        // A mask serialized without the serde-defaulted knobs loads with
+        // invert off and full opacity.
+        let bare: Mask = serde_json::from_str(
+            r#"{"geometry":{"type":"brush","strokes":[]},
+                "adjustments":{"exposure":1.0}}"#,
+        )
+        .unwrap();
+        assert!(!bare.invert);
+        assert_eq!(bare.opacity, 1.0);
+        assert_eq!(bare.adjustments.exposure, 1.0);
+        assert_eq!(bare.adjustments.contrast, 0.0);
+    }
+
+    #[test]
+    fn local_adjustments_identity() {
+        assert!(LocalAdjustments::default().is_identity());
+        assert!(!LocalAdjustments {
+            saturation: 10.0,
+            ..Default::default()
+        }
+        .is_identity());
     }
 
     #[test]

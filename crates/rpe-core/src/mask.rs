@@ -1,0 +1,516 @@
+//! Local-adjustment mask rasterization: compile a [`Mask`]'s vector geometry
+//! into a per-pixel `[0,1]` coverage buffer over one render's working-image
+//! grid (see `render::develop_display`, which lerps each pixel toward the
+//! mask's adjusted value by this coverage).
+//!
+//! # Coordinate story
+//!
+//! Strokes are stored in normalized `[0,1]` coordinates of the **cropped,
+//! oriented** frame — the image the user sees — so masks track crop and
+//! orientation edits by construction. Coverage, however, is applied in the
+//! render tail, *before* the `CropAndGeometry` stage, so the rasterizer maps
+//! each stroke point backwards through that stage: final frame → undo the
+//! straighten/crop sampling (`geometry::apply_crop_straighten`) → undo the
+//! effective orientation (`geometry::apply_orientation`) → the whole-frame
+//! working grid. The chain is rotations, mirrors, and translations only —
+//! never a rescale — so a brush disc maps to an exact circle of the same
+//! radius, and a stroke's `size` (a fraction of the final frame's long edge)
+//! converts to one radius valid anywhere in the frame.
+//!
+//! All positions use a continuous convention where pixel `i` spans
+//! `[i, i+1)` with its center at `i + 0.5` — the same convention as the
+//! geometry samplers. Stamp placement along a stroke is spaced relative to
+//! the radius, so coverage is a pure function of frame position: independent
+//! of render resolution, and identical between a region render and the same
+//! rect of a whole-frame render.
+
+use crate::develop::{BrushStroke, Crop, Mask, MaskGeometry};
+use crate::metadata::Orientation;
+use crate::render::smoothstep;
+
+/// Everything needed to place normalized final-frame strokes onto one
+/// render's working-image pixel grid.
+pub(crate) struct CoverageFrame {
+    /// Whole-frame working dims at this render's downsample (what a
+    /// region-less render of the same params produces).
+    pub full_w: usize,
+    pub full_h: usize,
+    /// This buffer's offset within the whole-frame working grid, in working
+    /// pixels; (0,0) for whole-frame renders.
+    pub origin: (f32, f32),
+    /// The buffer being covered.
+    pub buf_w: usize,
+    pub buf_h: usize,
+    /// Effective orientation (EXIF then the user override), as the
+    /// `CropAndGeometry` stage will apply it downstream.
+    pub orientation: Orientation,
+    /// The crop the stage will apply (`Crop::default()` when none).
+    pub crop: Crop,
+}
+
+impl CoverageFrame {
+    /// Oriented whole-frame dims (what `apply_orientation` will produce).
+    fn oriented_dims(&self) -> (f32, f32) {
+        let (transpose, _, _) = self.orientation.decompose();
+        if transpose {
+            (self.full_h as f32, self.full_w as f32)
+        } else {
+            (self.full_w as f32, self.full_h as f32)
+        }
+    }
+
+    /// The final (cropped) frame's pixel extent, matching
+    /// `apply_crop_straighten`'s output dims.
+    fn final_dims(&self) -> (f32, f32) {
+        let (ow, oh) = self.oriented_dims();
+        (
+            (self.crop.width * ow).max(1.0).round().max(1.0),
+            (self.crop.height * oh).max(1.0).round().max(1.0),
+        )
+    }
+
+    /// Stamp radius in working pixels for a stroke `size` (fraction of the
+    /// final frame's long edge). Exact at any resolution: the geometry chain
+    /// never rescales.
+    fn radius(&self, size: f32) -> f32 {
+        let (fw, fh) = self.final_dims();
+        size * fw.max(fh)
+    }
+
+    /// Map a normalized point of the final frame to a position on the
+    /// *whole-frame* working grid (before the `origin` offset), inverting
+    /// exactly the sampling `apply_orientation` + `apply_crop_straighten`
+    /// will do downstream.
+    fn to_frame(&self, u: f32, v: f32) -> (f32, f32) {
+        let (ow, oh) = self.oriented_dims();
+        let (fw, fh) = self.final_dims();
+        // Undo the crop sampling: final position → oriented position. This is
+        // the crop sampler's own forward formula (output offset from the crop
+        // center, rotated by R(−angle) into the source).
+        let crop_w = (self.crop.width * ow).max(1.0);
+        let crop_h = (self.crop.height * oh).max(1.0);
+        let center_x = self.crop.x * ow + crop_w / 2.0;
+        let center_y = self.crop.y * oh + crop_h / 2.0;
+        let (sin, cos) = self.crop.angle.to_radians().sin_cos();
+        let dx = u * fw - fw / 2.0;
+        let dy = v * fh - fh / 2.0;
+        let sx = center_x + (cos * dx + sin * dy);
+        let sy = center_y + (-sin * dx + cos * dy);
+        // Undo the orientation: reverse the flips, then the transpose (the
+        // inverse order of `apply_orientation`'s decomposition).
+        let (transpose, flip_x, flip_y) = self.orientation.decompose();
+        let (mut px, mut py) = (sx, sy);
+        if flip_x {
+            px = ow - px;
+        }
+        if flip_y {
+            py = oh - py;
+        }
+        if transpose {
+            (py, px)
+        } else {
+            (px, py)
+        }
+    }
+}
+
+/// Rasterize one mask into a `[0,1]` coverage buffer over `frame`'s pixels
+/// (row-major, `buf_w * buf_h`). Strokes composite in paint order.
+pub(crate) fn rasterize_coverage(mask: &Mask, frame: &CoverageFrame) -> Vec<f32> {
+    let mut cov = vec![0.0f32; frame.buf_w * frame.buf_h];
+    let MaskGeometry::Brush { strokes } = &mask.geometry;
+    for stroke in strokes {
+        stamp_stroke(&mut cov, stroke, frame);
+    }
+    if mask.invert {
+        for c in &mut cov {
+            *c = 1.0 - *c;
+        }
+    }
+    cov
+}
+
+/// Stamp positions along a stroke's polyline: the first point, then stamps
+/// every `spacing` of arc length (pressure interpolated per stamp), carrying
+/// the residual across segments so spacing stays uniform through corners.
+fn stroke_stamps(points: &[(f32, f32, f32)], spacing: f32) -> Vec<(f32, f32, f32)> {
+    let mut stamps = vec![points[0]];
+    let mut carry = 0.0f32;
+    for w in points.windows(2) {
+        let ((ax, ay, ap), (bx, by, bp)) = (w[0], w[1]);
+        let seg = ((bx - ax).powi(2) + (by - ay).powi(2)).sqrt();
+        if seg <= 0.0 {
+            continue;
+        }
+        let mut d = spacing - carry;
+        while d <= seg {
+            let t = d / seg;
+            stamps.push((ax + (bx - ax) * t, ay + (by - ay) * t, ap + (bp - ap) * t));
+            d += spacing;
+        }
+        carry = seg - (d - spacing);
+    }
+    stamps
+}
+
+/// Accumulate one stroke onto the mask: stamp soft discs along the polyline
+/// into a bbox-bounded scratch (so `flow` accumulates and `density` clamps
+/// per stroke), then add — or for `erase`, subtract — the stroke onto `cov`.
+fn stamp_stroke(cov: &mut [f32], stroke: &BrushStroke, frame: &CoverageFrame) {
+    let r = frame.radius(stroke.size);
+    if stroke.points.is_empty() || r <= 0.0 {
+        return;
+    }
+    let pts: Vec<(f32, f32, f32)> = stroke
+        .points
+        .iter()
+        .map(|p| {
+            let (x, y) = frame.to_frame(p.pos[0], p.pos[1]);
+            (x, y, p.pressure.clamp(0.0, 1.0))
+        })
+        .collect();
+    // Quarter-radius stamp spacing: dense enough that overlapping stamps read
+    // as one continuous line. Radius-relative, so placement (and therefore
+    // coverage) is resolution-independent; the small floor only bounds work
+    // for sub-pixel radii.
+    let stamps = stroke_stamps(&pts, (r * 0.25).max(0.25));
+
+    // Stroke bbox in buffer pixel indices, clamped to the buffer.
+    let inv = |v: f32, o: f32| v - o;
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(sx, sy, _) in &stamps {
+        x0 = x0.min(inv(sx, frame.origin.0) - r);
+        y0 = y0.min(inv(sy, frame.origin.1) - r);
+        x1 = x1.max(inv(sx, frame.origin.0) + r);
+        y1 = y1.max(inv(sy, frame.origin.1) + r);
+    }
+    let bx0 = (x0.floor().max(0.0)) as usize;
+    let by0 = (y0.floor().max(0.0)) as usize;
+    let bx1 = (x1.ceil().min(frame.buf_w as f32).max(0.0)) as usize;
+    let by1 = (y1.ceil().min(frame.buf_h as f32).max(0.0)) as usize;
+    if bx0 >= bx1 || by0 >= by1 {
+        return;
+    }
+    let (bw, bh) = (bx1 - bx0, by1 - by0);
+    let mut acc = vec![0.0f32; bw * bh];
+
+    // Coverage weight is 1 inside `inner` and falls smoothly to 0 at `r`
+    // (feather 0 = hard edge, 1 = falloff from the center out).
+    let inner = r * (1.0 - stroke.feather.clamp(0.0, 1.0));
+    let flow = stroke.flow.clamp(0.0, 1.0);
+    for &(sx, sy, pressure) in &stamps {
+        let deposit = flow * pressure;
+        if deposit <= 0.0 {
+            continue;
+        }
+        let (px, py) = (inv(sx, frame.origin.0), inv(sy, frame.origin.1));
+        let ix0 = ((px - r - 0.5).floor().max(bx0 as f32)) as usize;
+        let iy0 = ((py - r - 0.5).floor().max(by0 as f32)) as usize;
+        let ix1 = ((px + r + 0.5).ceil().min(bx1 as f32).max(0.0)) as usize;
+        let iy1 = ((py + r + 0.5).ceil().min(by1 as f32).max(0.0)) as usize;
+        for iy in iy0..iy1 {
+            for ix in ix0..ix1 {
+                // Pixel-center distance to the stamp, computed on the
+                // whole-frame grid so region renders see identical values.
+                let cx = frame.origin.0 + ix as f32 + 0.5;
+                let cy = frame.origin.1 + iy as f32 + 0.5;
+                let d = ((cx - sx).powi(2) + (cy - sy).powi(2)).sqrt();
+                let w = if d <= inner {
+                    1.0
+                } else if d >= r {
+                    0.0
+                } else {
+                    1.0 - smoothstep(inner, r, d)
+                };
+                if w > 0.0 {
+                    acc[(iy - by0) * bw + (ix - bx0)] += deposit * w;
+                }
+            }
+        }
+    }
+
+    let density = stroke.density.clamp(0.0, 1.0);
+    for iy in 0..bh {
+        for ix in 0..bw {
+            let s = acc[iy * bw + ix].min(density);
+            if s <= 0.0 {
+                continue;
+            }
+            let c = &mut cov[(by0 + iy) * frame.buf_w + (bx0 + ix)];
+            *c = if stroke.erase {
+                (*c - s).max(0.0)
+            } else {
+                (*c + s).min(1.0)
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::develop::{LocalAdjustments, StrokePoint};
+
+    /// An identity frame: no orientation, no crop, whole-frame buffer.
+    fn frame(w: usize, h: usize) -> CoverageFrame {
+        CoverageFrame {
+            full_w: w,
+            full_h: h,
+            origin: (0.0, 0.0),
+            buf_w: w,
+            buf_h: h,
+            orientation: Orientation::Normal,
+            crop: Crop::default(),
+        }
+    }
+
+    fn dot(pos: [f32; 2], size: f32, feather: f32, flow: f32, density: f32) -> BrushStroke {
+        BrushStroke {
+            points: vec![StrokePoint { pos, pressure: 1.0 }],
+            size,
+            feather,
+            flow,
+            density,
+            erase: false,
+        }
+    }
+
+    fn brush_mask(strokes: Vec<BrushStroke>) -> Mask {
+        Mask {
+            geometry: MaskGeometry::Brush { strokes },
+            adjustments: LocalAdjustments::default(),
+            invert: false,
+            opacity: 1.0,
+        }
+    }
+
+    fn at(cov: &[f32], w: usize, x: usize, y: usize) -> f32 {
+        cov[y * w + x]
+    }
+
+    /// Buffer index of the maximum coverage value.
+    fn argmax(cov: &[f32], w: usize) -> (usize, usize) {
+        let (mut best, mut bx, mut by) = (f32::MIN, 0, 0);
+        for (i, &v) in cov.iter().enumerate() {
+            if v > best {
+                best = v;
+                bx = i % w;
+                by = i / w;
+            }
+        }
+        (bx, by)
+    }
+
+    #[test]
+    fn hard_dot_covers_the_disc_and_nothing_else() {
+        // Radius 0.25 * 40 = 10 px around the center of a 40x40.
+        let f = frame(40, 40);
+        let cov = rasterize_coverage(&brush_mask(vec![dot([0.5, 0.5], 0.25, 0.0, 1.0, 1.0)]), &f);
+        assert_eq!(at(&cov, 40, 20, 20), 1.0, "center fully covered");
+        assert_eq!(at(&cov, 40, 20 + 8, 20), 1.0, "inside the disc");
+        assert_eq!(at(&cov, 40, 20 + 12, 20), 0.0, "outside the disc");
+        assert_eq!(at(&cov, 40, 0, 0), 0.0, "far corner untouched");
+    }
+
+    #[test]
+    fn feather_falls_off_monotonically_to_the_radius() {
+        // Full feather: coverage decreases from the center out and hits zero
+        // at the radius (10 px).
+        let f = frame(40, 40);
+        let cov = rasterize_coverage(&brush_mask(vec![dot([0.5, 0.5], 0.25, 1.0, 1.0, 1.0)]), &f);
+        let mut prev = f32::MAX;
+        for x in 20..32 {
+            let v = at(&cov, 40, x, 20);
+            assert!(v <= prev, "coverage rose at x={x}: {v} > {prev}");
+            prev = v;
+        }
+        assert!(at(&cov, 40, 20, 20) > 0.9, "center near full");
+        assert_eq!(at(&cov, 40, 32, 20), 0.0, "zero beyond the radius");
+    }
+
+    #[test]
+    fn segment_stamps_leave_no_gaps() {
+        // A fast two-point stroke across the frame: every pixel along the
+        // path (well inside the endpoints) is fully covered, not a dotted
+        // line of endpoint stamps.
+        let f = frame(64, 16);
+        let stroke = BrushStroke {
+            points: vec![
+                StrokePoint {
+                    pos: [0.1, 0.5],
+                    pressure: 1.0,
+                },
+                StrokePoint {
+                    pos: [0.9, 0.5],
+                    pressure: 1.0,
+                },
+            ],
+            size: 0.05, // 3.2 px radius
+            feather: 0.0,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+        };
+        let cov = rasterize_coverage(&brush_mask(vec![stroke]), &f);
+        for x in 8..56 {
+            assert_eq!(at(&cov, 64, x, 8), 1.0, "gap on the stroke path at x={x}");
+        }
+    }
+
+    #[test]
+    fn flow_deposits_partially_and_density_caps_accumulation() {
+        let f = frame(40, 40);
+        // A single stamp at flow 0.25 deposits 0.25.
+        let cov = rasterize_coverage(&brush_mask(vec![dot([0.5, 0.5], 0.25, 0.0, 0.25, 1.0)]), &f);
+        assert!((at(&cov, 40, 20, 20) - 0.25).abs() < 1e-6);
+        // Full flow accumulated along an overlapping stroke still clamps to
+        // the stroke's density.
+        let stroke = BrushStroke {
+            points: vec![
+                StrokePoint {
+                    pos: [0.3, 0.5],
+                    pressure: 1.0,
+                },
+                StrokePoint {
+                    pos: [0.7, 0.5],
+                    pressure: 1.0,
+                },
+            ],
+            size: 0.25,
+            feather: 0.0,
+            flow: 1.0,
+            density: 0.6,
+            erase: false,
+        };
+        let cov = rasterize_coverage(&brush_mask(vec![stroke]), &f);
+        assert!(
+            (at(&cov, 40, 20, 20) - 0.6).abs() < 1e-6,
+            "density caps the stroke"
+        );
+    }
+
+    #[test]
+    fn erase_subtracts_and_invert_complements() {
+        let f = frame(40, 40);
+        let mut erase = dot([0.5, 0.5], 0.1, 0.0, 1.0, 1.0);
+        erase.erase = true;
+        let cov = rasterize_coverage(
+            &brush_mask(vec![dot([0.5, 0.5], 0.25, 0.0, 1.0, 1.0), erase]),
+            &f,
+        );
+        assert_eq!(at(&cov, 40, 20, 20), 0.0, "erased center");
+        assert_eq!(at(&cov, 40, 28, 20), 1.0, "painted ring survives");
+
+        let mut inverted = brush_mask(vec![dot([0.5, 0.5], 0.25, 0.0, 1.0, 1.0)]);
+        inverted.invert = true;
+        let cov = rasterize_coverage(&inverted, &f);
+        assert_eq!(at(&cov, 40, 20, 20), 0.0, "inverted disc is empty");
+        assert_eq!(at(&cov, 40, 0, 0), 1.0, "inverted background is full");
+    }
+
+    #[test]
+    fn coverage_is_resolution_independent() {
+        // The same stroke rasterized at 1x and 2x resolution agrees when the
+        // fine buffer is sampled at the coarse pixel centers (bilinear over
+        // the 4 nearest fine pixels; a fully feathered edge keeps the
+        // per-pixel variation small).
+        let stroke = dot([0.4, 0.55], 0.3, 1.0, 1.0, 1.0);
+        let coarse = rasterize_coverage(&brush_mask(vec![stroke.clone()]), &frame(40, 40));
+        let fine = rasterize_coverage(&brush_mask(vec![stroke]), &frame(80, 80));
+        for y in 0..40 {
+            for x in 0..40 {
+                // Coarse center (x+0.5, y+0.5) = fine position (2x+1, 2y+1),
+                // the exact corner between 4 fine pixels — average them.
+                let s = (at(&fine, 80, 2 * x, 2 * y)
+                    + at(&fine, 80, 2 * x + 1, 2 * y)
+                    + at(&fine, 80, 2 * x, 2 * y + 1)
+                    + at(&fine, 80, 2 * x + 1, 2 * y + 1))
+                    / 4.0;
+                let c = at(&coarse, 40, x, y);
+                assert!(
+                    (c - s).abs() < 0.03,
+                    "resolution disagreement at ({x},{y}): coarse {c} vs fine {s}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn strokes_track_the_crop() {
+        // Crop to the right half: a dot at the *final* frame's center must
+        // land at 3/4 of the uncropped width.
+        let mut f = frame(40, 40);
+        f.crop = Crop {
+            x: 0.5,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+            angle: 0.0,
+        };
+        // (0.525, 0.5125) of the 20x40 final frame = crop px (10.5, 20.5) =
+        // uncropped position (30.5, 20.5), the center of pixel (30, 20).
+        let cov = rasterize_coverage(
+            &brush_mask(vec![dot([0.525, 0.5125], 0.2, 1.0, 1.0, 1.0)]),
+            &f,
+        );
+        assert_eq!(argmax(&cov, 40), (30, 20));
+    }
+
+    #[test]
+    fn strokes_track_the_straighten_angle() {
+        // A +90° full-frame straighten on a square: content rotates so that a
+        // dot painted above the final center samples from the frame's left.
+        let mut f = frame(41, 41);
+        f.crop = Crop {
+            angle: 90.0,
+            ..Crop::default()
+        };
+        let cov = rasterize_coverage(&brush_mask(vec![dot([0.5, 0.25], 0.1, 1.0, 1.0, 1.0)]), &f);
+        let (x, y) = argmax(&cov, 41);
+        assert!(
+            (x as i32 - 10).abs() <= 1 && (y as i32 - 20).abs() <= 1,
+            "expected peak near (10, 20), got ({x}, {y})"
+        );
+    }
+
+    #[test]
+    fn strokes_track_the_orientation() {
+        // An 8x4 sensor displayed at Rotate90 (portrait, 4x8): a dot at the
+        // final frame's top-center maps back to the sensor's left-middle.
+        // Forward Rotate90 = transpose then flip x; a final-frame position
+        // (fx, fy) came from sensor position (fy, OH - fx) with OH = 8.
+        let mut f = frame(80, 40);
+        f.orientation = Orientation::Rotate90;
+        // Final frame is 40x80. Position (19.5, 10.5) undoes Rotate90
+        // (flip x: 40 − 19.5 = 20.5, then transpose) to sensor position
+        // (10.5, 20.5) — the center of sensor pixel (10, 20).
+        let cov = rasterize_coverage(
+            &brush_mask(vec![dot([0.4875, 0.13125], 0.05, 1.0, 1.0, 1.0)]),
+            &f,
+        );
+        assert_eq!(argmax(&cov, 80), (10, 20));
+    }
+
+    #[test]
+    fn region_buffer_matches_the_same_rect_of_the_full_buffer() {
+        // Rasterize whole-frame, then a shifted sub-rect buffer of the same
+        // frame: coverage must be bit-identical over the overlap (the render
+        // pipeline's region == full-rect invariant, extended to masks).
+        let mask = brush_mask(vec![dot([0.45, 0.5], 0.2, 0.7, 0.8, 1.0)]);
+        let full = rasterize_coverage(&mask, &frame(48, 32));
+        let mut region = frame(48, 32);
+        region.origin = (13.0, 5.0);
+        region.buf_w = 20;
+        region.buf_h = 16;
+        let sub = rasterize_coverage(&mask, &region);
+        for y in 0..16 {
+            for x in 0..20 {
+                assert_eq!(
+                    at(&sub, 20, x, y),
+                    at(&full, 48, x + 13, y + 5),
+                    "region coverage differs at ({x},{y})"
+                );
+            }
+        }
+    }
+}

@@ -15,6 +15,7 @@ pub mod develop;
 pub mod error;
 pub mod export;
 pub mod geometry;
+mod mask;
 pub mod metadata;
 pub mod micro;
 pub mod parity;
@@ -26,7 +27,10 @@ pub mod test_support;
 pub mod xmp;
 
 pub use calibration::Calibration;
-pub use develop::{Crop, DevelopSettings, Profile, Sharpen, WhiteBalance};
+pub use develop::{
+    BrushStroke, Crop, DevelopSettings, LocalAdjustments, Mask, MaskGeometry, Profile, Sharpen,
+    StrokePoint, WhiteBalance,
+};
 pub use error::{CoreError, Result};
 pub use export::{ExportFormat, DEFAULT_JPEG_QUALITY};
 pub use metadata::{CfaColor, GpsCoord, ImageMetadata, Orientation};
