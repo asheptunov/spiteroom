@@ -291,3 +291,50 @@ fn decode_real_sample_if_present() {
     let decoded = rpe_core::decode(path).expect("decode sample");
     assert_eq!(decoded.samples.len(), decoded.width * decoded.height);
 }
+
+#[test]
+fn remove_asset_drops_the_row_and_its_tags() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let id = cat
+        .insert_asset(&new_asset(
+            "/photos/a.arw",
+            "hash-a",
+            "2026-06-13T08:05:25",
+            100,
+        ))
+        .unwrap();
+    cat.add_tag(id, "keeper").unwrap();
+    assert_eq!(cat.count().unwrap(), 1);
+
+    let removed = cat.remove_asset(id).unwrap();
+    assert_eq!(removed.path, std::path::PathBuf::from("/photos/a.arw"));
+    assert_eq!(removed.other_refs, 0, "nothing else shares the file");
+    assert_eq!(cat.count().unwrap(), 0);
+    assert!(cat.get(id).unwrap().is_none(), "row is gone");
+    assert!(cat.tags_for(id).unwrap().is_empty(), "tag links cascaded");
+
+    // Removing an already-gone asset errors rather than silently succeeding.
+    assert!(cat.remove_asset(id).is_err());
+}
+
+#[test]
+fn removing_roll_frames_keeps_the_shared_file_until_the_last_frame() {
+    let cat = Catalog::open_in_memory().unwrap();
+    // Three frames of one roll: same path on disk, distinct frame_index.
+    let mut ids = Vec::new();
+    for f in 0..3u32 {
+        let mut a = new_asset("/photos/roll.cr3", "hash-roll", "2026-06-13T08:05:25", 100);
+        a.frame_index = f;
+        ids.push(cat.insert_asset(&a).unwrap());
+    }
+
+    // Each removal reports how many frames still reference the shared file, so
+    // the caller only deletes it from disk once the last frame is gone.
+    let r0 = cat.remove_asset(ids[0]).unwrap();
+    assert_eq!(r0.other_refs, 2, "two frames still reference the file");
+    let r1 = cat.remove_asset(ids[1]).unwrap();
+    assert_eq!(r1.other_refs, 1);
+    let r2 = cat.remove_asset(ids[2]).unwrap();
+    assert_eq!(r2.other_refs, 0, "file is now orphaned and safe to delete");
+    assert_eq!(cat.count().unwrap(), 0);
+}

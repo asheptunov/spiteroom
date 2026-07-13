@@ -13,6 +13,13 @@ SemVer with `vX.Y.Z` Git tags.
   toggles one, and **Cmd/Ctrl+A** selects every visible photo (`Esc` collapses
   back to the active photo). Cull actions batch over the selection: with several
   photos selected, a rating or flag keystroke applies to all of them at once.
+- GUI: **delete photos** — select one or more in the Library and press
+  `Delete`/`Backspace` (or File → Delete Photo(s)…) for a Lightroom-style
+  choice: **Remove from Catalog** (keeps the file) or **Delete from Disk**
+  (moves the file to the OS Trash, recoverable). A file shared by several roll
+  frames is only deleted once its last frame is removed, and files on an
+  unavailable location (e.g. an unplugged external drive) are skipped rather
+  than dropped from the catalog.
 - GUI: **fullscreen the image in Develop** — press `F` to hide the filmstrip and
   controls sidebar and show only the photo edge-to-edge; press `F` again or
   `Esc` to exit. The binding lives in the keymap (`develop.toggle-fullscreen`)

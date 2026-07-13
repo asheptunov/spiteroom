@@ -33,4 +33,6 @@ pub use rescan::{
     RescanReport,
 };
 pub use session::{Module, Session};
-pub use store::{peek, Catalog, CatalogPeek, ImportInfo, NewAsset, OpenReport, SCHEMA_VERSION};
+pub use store::{
+    peek, Catalog, CatalogPeek, ImportInfo, NewAsset, OpenReport, Removed, SCHEMA_VERSION,
+};
