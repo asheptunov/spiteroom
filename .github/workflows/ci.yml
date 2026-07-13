@@ -23,8 +23,8 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
             libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets
+      - name: Run lint job
+        run: bash scripts/ci/jobs/lint.sh
 
   test:
     name: test + coverage
@@ -41,11 +41,12 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
             libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
       - uses: Swatinem/rust-cache@v2
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Install pinned auxiliary tools
+        run: |
+          source scripts/ci/tool-versions.env
+          cargo install cargo-llvm-cov --version "$CARGO_LLVM_COV_VERSION" --locked
+          python3 -m pip install --quiet "diff-cover==$DIFF_COVER_VERSION"
       - name: Cache test fixtures
-        # Fixtures are immutable per release tag; key on the fetch script (it
-        # names the fixture set) so the cache rolls when the set changes.
         uses: actions/cache@v6
         with:
           path: samples
@@ -55,29 +56,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/fetch-sample.sh
       - name: Test + collect coverage
-        # Coverage gate scopes to the engine crates (rpe-core, rpe-catalog) where
-        # logic lives. The binary/UI crates (rpe-cli, rpe-gui) are verified by E2E
-        # tests, the headless GUI smoke test, the egui_kittest interaction tests
-        # (which run as part of this workspace test run), and the enforced manual
-        # repro — line coverage there is low-signal.
-        # RPE_REQUIRE_SAMPLES: fixtures were just fetched, so fixture-gated
-        # tests must run — a broken fetch fails here instead of silently
-        # skipping those tests.
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RPE_REQUIRE_SAMPLES: 1
+          RPE_FIXTURES_READY: 1
         run: |
-          cargo llvm-cov --workspace \
-            --ignore-filename-regex 'crates/rpe-(cli|gui)/' \
-            --cobertura --output-path cobertura.xml
-      - name: Enforce diff coverage (>=80% on changed engine lines)
-        if: github.event_name == 'pull_request'
-        run: |
-          python3 -m pip install --quiet diff-cover
-          git fetch origin ${{ github.base_ref }} --depth=1 || true
-          diff-cover cobertura.xml \
-            --compare-branch origin/${{ github.base_ref }} \
-            --fail-under 80 \
-            --format markdown:diff-cover.md
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            bash scripts/ci/jobs/test.sh --base origin/${{ github.base_ref }}
+          else
+            RPE_DIFF_COVERAGE_REQUIRED=0 bash scripts/ci/jobs/test.sh --base main
+          fi
       - name: Coverage summary
         if: always() && github.event_name == 'pull_request'
         run: cat diff-cover.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
@@ -92,9 +80,6 @@ jobs:
           if-no-files-found: ignore
 
   parity:
-    # Deliberately its own job (not a step in `test`): it yields a distinct
-    # named status check for branch protection, runs in parallel, and keeps
-    # the heavy full-res decode out of the instrumented llvm-cov run.
     name: parity vs Lightroom reference
     runs-on: ubuntu-latest
     steps:
@@ -112,34 +97,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/fetch-sample.sh
       - name: Parity non-regression vs committed baseline
-        # Renders the sample RAW at defaults (full-res) plus every Lightroom
-        # single-slider sweep (preview res), scores each against its Lightroom
-        # reference (CIELAB, split into tone/color), and fails if any metric
-        # drifts above crates/rpe-core/tests/parity_baseline.json + tolerance.
-        # --release: the sweep is ~60 renders of a 50MP RAW; debug would take
-        # tens of minutes. RPE_REQUIRE_SAMPLES turns a missing-fixture skip
-        # into a failure so the gate can't silently pass.
         env:
           RPE_REQUIRE_SAMPLES: 1
-        run: cargo test -p rpe-core --release --test parity_samples -- --ignored --nocapture
-      - name: Micro-detail non-regression vs committed baseline
-        # Full-res 512px crops (RenderParams::region makes them cheap) scored
-        # for 1:1 ΔE vs the Lightroom export plus no-reference chroma-noise /
-        # false-color / acutance, ratcheted against
-        # crates/rpe-core/tests/micro_baseline.json (same regeneration policy
-        # as the parity baseline). The pr-gate check enforces that ignored
-        # suites like this one stay wired into a workflow.
-        env:
-          RPE_REQUIRE_SAMPLES: 1
-        run: cargo test -p rpe-core --release --test micro_samples -- --ignored --nocapture
+          RPE_FIXTURES_READY: 1
+        run: bash scripts/ci/jobs/parity.sh
 
   bench:
-    # Records decode/render timings each run (issue #19). Intentionally
-    # non-gating: CI runners are noisy, and there's no committed baseline to
-    # compare against, so hard-failing on a slowdown would be flaky. It lays the
-    # measurement foundation — the criterion output is uploaded as an artifact,
-    # and a `time:` summary is written to the job summary — so a regression is
-    # visible in review; automated alerting can be layered on later.
     name: bench (decode + render timings)
     runs-on: ubuntu-latest
     steps:
@@ -157,16 +120,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/fetch-sample.sh
       - name: Run decode + render benchmarks
-        # Bounded sampling keeps the job to ~1-2 min while still producing
-        # stable point estimates; a saved baseline lets a follow-up run compare.
-        # RPE_REQUIRE_SAMPLES so a broken fixture fetch fails here rather than
-        # silently benching nothing.
         env:
           RPE_REQUIRE_SAMPLES: 1
-        run: |
-          cargo bench -p rpe-core --bench pipeline -- \
-            --warm-up-time 1 --measurement-time 3 --sample-size 10 \
-            --save-baseline ci | tee bench.log
+          RPE_FIXTURES_READY: 1
+        run: bash scripts/ci/jobs/bench.sh
       - name: Timing summary
         if: always()
         run: |
@@ -187,11 +144,6 @@ jobs:
           if-no-files-found: ignore
 
   cli-transcripts:
-    # Golden CLI transcripts (tests/cmd/*.trycmd) must match the *current* `rpe`
-    # command surface. `cargo test` already fails on drift; this job additionally
-    # regenerates them and fails on any diff, so a change to the command shapes
-    # can't land without someone consciously running `TRYCMD=overwrite` and
-    # committing the result — an explicit ACK of the new CLI contract.
     name: CLI transcripts up to date
     runs-on: ubuntu-latest
     steps:
@@ -199,33 +151,17 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
-      - name: Regenerate transcripts from the current CLI
-        run: TRYCMD=overwrite cargo test -p rpe-cli --test cli_trycmd
-      - name: Fail if the committed transcripts are stale
-        run: |
-          if ! git diff --exit-code crates/rpe-cli/tests/cmd/; then
-            echo "::error::CLI command shapes changed but tests/cmd/*.trycmd weren't updated. Run 'TRYCMD=overwrite cargo test -p rpe-cli --test cli_trycmd' and commit the result to ACK the new command surface."
-            exit 1
-          fi
+      - name: Validate committed transcripts
+        run: bash scripts/ci/jobs/transcripts.sh
 
   deny:
-    # Supply-chain policy (issue #20), driven by deny.toml. Doesn't compile the
-    # workspace — reads Cargo.lock + the RustSec DB — so it's fast and needs no
-    # system libs.
     name: cargo-deny (supply chain)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@cargo-deny
-      # Deterministic gate: bans/licenses/sources change only when deps change,
-      # so a failure here is always actionable in the PR that caused it.
-      - name: Bans, licenses, sources
-        run: cargo deny check bans licenses sources
-      # Advisories are split out and non-blocking: the RustSec DB updates
-      # continuously, so a brand-new upstream advisory could otherwise red an
-      # unrelated PR. Surfaced here for triage (add to deny.toml `ignore` or
-      # bump the dep) without gating feature work.
-      - name: Advisories (informational)
-        continue-on-error: true
-        run: cargo deny check advisories
+      - name: Install pinned cargo-deny
+        run: |
+          source scripts/ci/tool-versions.env
+          cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
+      - name: Run cargo-deny policy
+        run: bash scripts/ci/jobs/deny.sh

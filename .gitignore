@@ -36,6 +36,7 @@ Cargo.lock.bak
 /cobertura.xml
 /diff-cover.md
 /bench.log
+/.ci-artifacts/
 
 # Catalog databases created during testing
 *.rpedb

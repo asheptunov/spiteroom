@@ -65,6 +65,10 @@ pub enum Action {
     /// Library: prompt to delete the selected photo(s) (Remove from Catalog /
     /// Delete from Disk).
     DeletePhotos,
+    RotateLeft,
+    RotateRight,
+    MirrorHorizontal,
+    MirrorVertical,
 }
 
 impl Action {
@@ -92,6 +96,10 @@ impl Action {
             Action::ToggleFullscreen => "Toggle fullscreen".into(),
             Action::SelectAll => "Select all".into(),
             Action::DeletePhotos => "Delete photo(s)".into(),
+            Action::RotateLeft => "Rotate left".into(),
+            Action::RotateRight => "Rotate right".into(),
+            Action::MirrorHorizontal => "Mirror horizontal".into(),
+            Action::MirrorVertical => "Mirror vertical".into(),
         }
     }
 
@@ -102,7 +110,11 @@ impl Action {
             | Action::ToggleDebugOverlay
             | Action::OpenImport
             | Action::SelectAll
-            | Action::DeletePhotos => InputContext::App,
+            | Action::DeletePhotos
+            | Action::RotateLeft
+            | Action::RotateRight
+            | Action::MirrorHorizontal
+            | Action::MirrorVertical => InputContext::App,
             Action::CropCommit | Action::CropCancel | Action::CropFlipRatio => InputContext::Crop,
             Action::EnterCropMode
             | Action::NavigatePrevious
@@ -144,6 +156,10 @@ impl fmt::Display for Action {
             Action::ToggleFullscreen => f.write_str("toggle-fullscreen"),
             Action::SelectAll => f.write_str("select-all"),
             Action::DeletePhotos => f.write_str("delete-photos"),
+            Action::RotateLeft => f.write_str("rotate-left"),
+            Action::RotateRight => f.write_str("rotate-right"),
+            Action::MirrorHorizontal => f.write_str("mirror-horizontal"),
+            Action::MirrorVertical => f.write_str("mirror-vertical"),
         }
     }
 }
@@ -174,6 +190,10 @@ impl FromStr for Action {
             "toggle-fullscreen" => return Ok(Action::ToggleFullscreen),
             "select-all" => return Ok(Action::SelectAll),
             "delete-photos" => return Ok(Action::DeletePhotos),
+            "rotate-left" => return Ok(Action::RotateLeft),
+            "rotate-right" => return Ok(Action::RotateRight),
+            "mirror-horizontal" => return Ok(Action::MirrorHorizontal),
+            "mirror-vertical" => return Ok(Action::MirrorVertical),
             _ => {}
         }
         if let Some(stars) = s.strip_prefix("rate-") {
@@ -247,10 +267,11 @@ impl fmt::Display for Chord {
         if has_any_modifier(self.modifiers) {
             f.write_str("+")?;
         }
-        let key = if self.key == Key::Backslash {
-            "\\"
-        } else {
-            self.key.name()
+        let key = match self.key {
+            Key::Backslash => "\\",
+            Key::OpenBracket => "[",
+            Key::CloseBracket => "]",
+            _ => self.key.name(),
         };
         f.write_str(key)
     }
@@ -455,6 +476,34 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::Develop,
         action: Action::ToggleFullscreen,
         default: Some(Chord::key(Key::F)),
+    },
+    KeyBindingDef {
+        id: "app.rotate-left",
+        context: InputContext::App,
+        action: Action::RotateLeft,
+        default: Some(Chord::command(Key::OpenBracket)),
+    },
+    KeyBindingDef {
+        id: "app.rotate-right",
+        context: InputContext::App,
+        action: Action::RotateRight,
+        default: Some(Chord::command(Key::CloseBracket)),
+    },
+    KeyBindingDef {
+        id: "app.mirror-horizontal",
+        context: InputContext::App,
+        action: Action::MirrorHorizontal,
+        default: Some(Chord::command_shift(Key::H)),
+    },
+    KeyBindingDef {
+        id: "app.mirror-vertical",
+        context: InputContext::App,
+        action: Action::MirrorVertical,
+        // Not Ctrl/Cmd+Shift+V: eframe's winit layer intercepts any Cmd+V chord
+        // as a Paste command (egui_winit `is_paste_command` ignores Shift) and
+        // never emits the Key::V press, so the shortcut can't reach us. U keeps
+        // it paired with mirror-horizontal's Ctrl/Cmd+Shift+H.
+        default: Some(Chord::command_shift(Key::U)),
     },
     KeyBindingDef {
         id: "develop.rate-0",
@@ -1005,9 +1054,61 @@ mod tests {
             Action::ToggleFullscreen,
             Action::SelectAll,
             Action::DeletePhotos,
+            Action::RotateLeft,
+            Action::RotateRight,
+            Action::MirrorHorizontal,
+            Action::MirrorVertical,
         ] {
             let s = action.to_string();
             assert_eq!(s.parse::<Action>().unwrap(), action, "round-trip {s:?}");
+        }
+    }
+
+    #[test]
+    fn rotate_and_mirror_bindings_have_defaults_and_parse() {
+        let command = command_label();
+        for (id, action, expected) in [
+            (
+                "app.rotate-left",
+                Action::RotateLeft,
+                format!("{command}+["),
+            ),
+            (
+                "app.rotate-right",
+                Action::RotateRight,
+                format!("{command}+]"),
+            ),
+            (
+                "app.mirror-horizontal",
+                Action::MirrorHorizontal,
+                format!("{command}+Shift+H"),
+            ),
+            (
+                "app.mirror-vertical",
+                Action::MirrorVertical,
+                format!("{command}+Shift+U"),
+            ),
+        ] {
+            let def = DEFAULT_KEY_BINDINGS
+                .iter()
+                .find(|d| d.id == id)
+                .unwrap_or_else(|| panic!("{id} must be registered"));
+            assert_eq!(def.action, action);
+            assert_eq!(def.context, InputContext::App);
+            let chord = def.default.expect("must have a default chord");
+            assert_eq!(chord.to_string(), expected);
+            assert_eq!(chord.to_string().parse::<Chord>().unwrap(), chord);
+
+            let collisions: Vec<_> = DEFAULT_KEY_BINDINGS
+                .iter()
+                .filter(|other| other.id != def.id)
+                .filter(|other| other.default == Some(chord))
+                .map(|other| other.id)
+                .collect();
+            assert!(
+                collisions.is_empty(),
+                "{chord} already bound to {collisions:?}"
+            );
         }
     }
 

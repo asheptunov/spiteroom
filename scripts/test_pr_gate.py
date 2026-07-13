@@ -51,7 +51,7 @@ check(
     )
     == [],
 )
-# Two crates changed, only one tested → the other is reported.
+# Two crates changed, only one tested -> the other is reported.
 check(
     "two crates one tested",
     pr_gate.crates_missing_tests(
@@ -80,27 +80,53 @@ check(
 )
 
 
-# --- Rule 3: unwired ignored suites ----------------------------------------
+# --- Rule 3: unwired ignored suites through shared jobs --------------------
 
 with tempfile.TemporaryDirectory() as d:
     root = Path(d)
     (root / ".github/workflows").mkdir(parents=True)
+    (root / "scripts/ci/jobs").mkdir(parents=True)
     (root / "crates/rpe-core/tests").mkdir(parents=True)
     wired = root / "crates/rpe-core/tests/parity_samples.rs"
     wired.write_text("#[test]\n#[ignore]\nfn parity() {}\n")
-    unwired = root / "crates/rpe-core/tests/micro_samples.rs"
-    unwired.write_text("#[test]\n#[ignore]\nfn micro() {}\n")
+    micro = root / "crates/rpe-core/tests/micro_samples.rs"
+    micro.write_text("#[test]\n#[ignore]\nfn micro() {}\n")
+    orphan = root / "crates/rpe-core/tests/orphan_samples.rs"
+    orphan.write_text("#[test]\n#[ignore]\nfn orphan() {}\n")
     plain = root / "crates/rpe-core/tests/unit.rs"
-    plain.write_text("#[test]\nfn plain() {}\n")  # not ignored → never required
+    plain.write_text("#[test]\nfn plain() {}\n")
     (root / ".github/workflows/ci.yml").write_text(
-        "run: cargo test --test parity_samples -- --ignored\n"
+        "run: bash scripts/ci/jobs/parity.sh\n"
+    )
+    (root / "scripts/ci/jobs/parity.sh").write_text(
+        "cargo test -p rpe-core --test parity_samples -- --ignored\n"
+        "cargo test -p rpe-core --test micro_samples -- --ignored\n"
+    )
+    (root / "scripts/ci/jobs/orphan.sh").write_text(
+        "cargo test -p rpe-core --test orphan_samples -- --ignored\n"
     )
     check(
-        "unwired ignored suite detected, wired+plain ignored",
-        pr_gate.unwired_ignored_suites(root)
-        == [unwired.as_posix()],
+        "ignored suites wired only through invoked shared jobs",
+        pr_gate.unwired_ignored_suites(root) == [orphan.as_posix()],
     )
 
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    (root / ".github/workflows").mkdir(parents=True)
+    (root / "scripts/ci/jobs").mkdir(parents=True)
+    (root / "crates/rpe-core/tests").mkdir(parents=True)
+    commented = root / "crates/rpe-core/tests/commented_samples.rs"
+    commented.write_text("#[test]\n#[ignore]\nfn commented() {}\n")
+    (root / ".github/workflows/ci.yml").write_text(
+        "run: bash scripts/ci/jobs/parity.sh\n"
+    )
+    (root / "scripts/ci/jobs/parity.sh").write_text(
+        "# cargo test -p rpe-core --test commented_samples -- --ignored\n"
+    )
+    check(
+        "comments alone do not wire ignored suites",
+        pr_gate.unwired_ignored_suites(root) == [commented.as_posix()],
+    )
 
 # --- Rule 5: CLAUDE.md must stay a stub that imports AGENTS.md --------------
 

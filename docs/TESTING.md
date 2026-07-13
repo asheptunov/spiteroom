@@ -95,18 +95,36 @@ Linux runner can't (see **Platforms** below). It mirrors the jobs in
 `.github/workflows/{ci,pr-gate}.yml`; keep it in sync when those change.
 
 ```bash
-scripts/ci-local.sh            # every job (full CI parity)
-scripts/ci-local.sh --fast     # quick jobs only: lint gate deny transcripts test
-scripts/ci-local.sh lint gate  # just the named jobs, in order
-scripts/ci-local.sh --list     # print the job names
+scripts/ci/bootstrap-tools.sh                         # install pinned local CI tools
+scripts/ci-local.sh --pr-body-file .git/pr-body.md    # every job (full CI parity)
+scripts/ci-local.sh --fast --pr-body-file .git/pr-body.md
+scripts/ci-local.sh lint gate --pr-body-file .git/pr-body.md
+scripts/ci-local.sh --list
 ```
 
-Iterate with `--fast` (or a single named job), then run the full set before
-pushing. The fixture jobs (`test`, `parity`, `bench`) fetch the private RAW
-fixtures via an authenticated `gh`. The `gate` job reads the open PR's
-title/body for the branch (falling back to the last commit subject if there's
-no PR yet). First run needs `cargo-llvm-cov`, `cargo-deny`, and `diff-cover`;
-the script names the install command when one is missing.
+Copy `.github/pull_request_template.md` to `.git/pr-body.md`, fill it in, and pass that same file to `--pr-body-file` before a PR exists. With a body file but no title, the gate uses the last commit subject; without a body file and without an open PR, the gate is BLOCKED.
+
+Iterate with `--fast` (or a single named job), then run the full set before pushing. The fast preset is local-only: `lint`, `quick-test`, `transcripts`, `deny`, and `gate`. `quick-test` runs ordinary `cargo test --workspace` without fixture fetching, `RPE_REQUIRE_SAMPLES`, or coverage. The fixture jobs (`test`, `parity`, `bench`) fetch the private RAW fixtures via an authenticated `gh`.
+
+Run `scripts/ci/bootstrap-tools.sh` once to install Rust components plus the exact auxiliary versions in `scripts/ci/tool-versions.env`. Missing or wrong selected prerequisites are reported as BLOCKED with exit 3. Full mode never silently skips required coverage: `test` requires `cargo-llvm-cov` and `diff-cover`, writes reports to `${RPE_CI_ARTIFACT_DIR:-$repo_root}`, and enforces the 80% diff coverage gate against `--base` (default `main`).
+
+Shared project commands live in `scripts/ci/jobs/` and common helpers live in `scripts/ci/lib.sh`. `scripts/ci-local.sh` owns job selection, PR metadata resolution, and aggregate summaries; GitHub workflows own runner provisioning, caches, fixture setup, event metadata, summaries, and artifact upload before invoking the same shared job scripts.
+
+### Dockerized Linux parity on Windows
+
+`scripts/ci-docker.ps1` is the supported Windows entry point for a local Linux-parity run without WSL. It requires Docker Desktop running Linux containers. The script never installs Docker, never uses privileged mode, and never mounts the Docker socket, your home directory, SSH config, or GitHub config.
+
+The Docker wrapper is intentionally stricter than native local CI: it refuses dirty worktrees, mounts the common Git directory read-only, clones exact `HEAD` inside the container with `git clone --no-local`, restores the GitHub `origin`, and runs the shared `scripts/ci-local.sh` there. Use native `scripts/ci-local.sh --fast` for dirty iteration; use Docker after committing the state you want to test.
+
+```powershell
+.\scripts\ci-docker.ps1 --rebuild --list
+.\scripts\ci-docker.ps1 --fast --pr-body-file .git\pr-body.md
+.\scripts\ci-docker.ps1 --pr-body-file .git\pr-body.md
+```
+
+Reports are exported to `.ci-artifacts/<short-sha>/`. Cargo registry/git caches, the Linux target directory, and fetched samples live in repository-scoped Docker named volumes. Fixture jobs need `GH_TOKEN` or an authenticated host `gh`; the token is forwarded as an environment variable and is not baked into the image or mounted from host config.
+
+Docker proves Linux CI parity only. It does not validate MSVC, Win32 or Cocoa dialogs, native Windows/macOS path behavior, MSI/DMG packaging, or native GUI behavior. The image is built from `docker/ci/Dockerfile` on Ubuntu 24.04 with the same pinned auxiliary tools in `scripts/ci/tool-versions.env`; that makes it suitable as a future GitLab Docker executor image, but this repository still uses GitHub Actions and the GitHub `test-fixtures` release for fixtures.
 
 ## Test fixtures
 

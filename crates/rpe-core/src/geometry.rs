@@ -34,6 +34,83 @@ impl Orientation {
             Orientation::Rotate270 => (true, false, true),
         }
     }
+
+    /// The orientation equivalent to applying `self`, then `next`, i.e. the
+    /// single-step orientation whose pixel transform equals running
+    /// [`apply_orientation`] with `self` followed by `next`. This is the
+    /// standard multiplication table of the dihedral group of the square
+    /// (the 8 EXIF orientations), generated from the [`Self::decompose`]
+    /// semantics and checked exhaustively against [`apply_orientation`] by
+    /// [`tests::then_matches_sequential_apply_for_all_64_pairs`].
+    pub fn then(self, next: Orientation) -> Orientation {
+        use Orientation::*;
+        match (self, next) {
+            (Normal, Normal) => Normal,
+            (Normal, MirrorHorizontal) => MirrorHorizontal,
+            (Normal, Rotate180) => Rotate180,
+            (Normal, MirrorVertical) => MirrorVertical,
+            (Normal, MirrorHorizontalRotate270) => MirrorHorizontalRotate270,
+            (Normal, Rotate90) => Rotate90,
+            (Normal, MirrorHorizontalRotate90) => MirrorHorizontalRotate90,
+            (Normal, Rotate270) => Rotate270,
+            (MirrorHorizontal, Normal) => MirrorHorizontal,
+            (MirrorHorizontal, MirrorHorizontal) => Normal,
+            (MirrorHorizontal, Rotate180) => MirrorVertical,
+            (MirrorHorizontal, MirrorVertical) => Rotate180,
+            (MirrorHorizontal, MirrorHorizontalRotate270) => Rotate270,
+            (MirrorHorizontal, Rotate90) => MirrorHorizontalRotate90,
+            (MirrorHorizontal, MirrorHorizontalRotate90) => Rotate90,
+            (MirrorHorizontal, Rotate270) => MirrorHorizontalRotate270,
+            (Rotate180, Normal) => Rotate180,
+            (Rotate180, MirrorHorizontal) => MirrorVertical,
+            (Rotate180, Rotate180) => Normal,
+            (Rotate180, MirrorVertical) => MirrorHorizontal,
+            (Rotate180, MirrorHorizontalRotate270) => MirrorHorizontalRotate90,
+            (Rotate180, Rotate90) => Rotate270,
+            (Rotate180, MirrorHorizontalRotate90) => MirrorHorizontalRotate270,
+            (Rotate180, Rotate270) => Rotate90,
+            (MirrorVertical, Normal) => MirrorVertical,
+            (MirrorVertical, MirrorHorizontal) => Rotate180,
+            (MirrorVertical, Rotate180) => MirrorHorizontal,
+            (MirrorVertical, MirrorVertical) => Normal,
+            (MirrorVertical, MirrorHorizontalRotate270) => Rotate90,
+            (MirrorVertical, Rotate90) => MirrorHorizontalRotate270,
+            (MirrorVertical, MirrorHorizontalRotate90) => Rotate270,
+            (MirrorVertical, Rotate270) => MirrorHorizontalRotate90,
+            (MirrorHorizontalRotate270, Normal) => MirrorHorizontalRotate270,
+            (MirrorHorizontalRotate270, MirrorHorizontal) => Rotate90,
+            (MirrorHorizontalRotate270, Rotate180) => MirrorHorizontalRotate90,
+            (MirrorHorizontalRotate270, MirrorVertical) => Rotate270,
+            (MirrorHorizontalRotate270, MirrorHorizontalRotate270) => Normal,
+            (MirrorHorizontalRotate270, Rotate90) => MirrorHorizontal,
+            (MirrorHorizontalRotate270, MirrorHorizontalRotate90) => Rotate180,
+            (MirrorHorizontalRotate270, Rotate270) => MirrorVertical,
+            (Rotate90, Normal) => Rotate90,
+            (Rotate90, MirrorHorizontal) => MirrorHorizontalRotate270,
+            (Rotate90, Rotate180) => Rotate270,
+            (Rotate90, MirrorVertical) => MirrorHorizontalRotate90,
+            (Rotate90, MirrorHorizontalRotate270) => MirrorVertical,
+            (Rotate90, Rotate90) => Rotate180,
+            (Rotate90, MirrorHorizontalRotate90) => MirrorHorizontal,
+            (Rotate90, Rotate270) => Normal,
+            (MirrorHorizontalRotate90, Normal) => MirrorHorizontalRotate90,
+            (MirrorHorizontalRotate90, MirrorHorizontal) => Rotate270,
+            (MirrorHorizontalRotate90, Rotate180) => MirrorHorizontalRotate270,
+            (MirrorHorizontalRotate90, MirrorVertical) => Rotate90,
+            (MirrorHorizontalRotate90, MirrorHorizontalRotate270) => Rotate180,
+            (MirrorHorizontalRotate90, Rotate90) => MirrorVertical,
+            (MirrorHorizontalRotate90, MirrorHorizontalRotate90) => Normal,
+            (MirrorHorizontalRotate90, Rotate270) => MirrorHorizontal,
+            (Rotate270, Normal) => Rotate270,
+            (Rotate270, MirrorHorizontal) => MirrorHorizontalRotate90,
+            (Rotate270, Rotate180) => Rotate90,
+            (Rotate270, MirrorVertical) => MirrorHorizontalRotate270,
+            (Rotate270, MirrorHorizontalRotate270) => MirrorHorizontal,
+            (Rotate270, Rotate90) => Normal,
+            (Rotate270, MirrorHorizontalRotate90) => MirrorVertical,
+            (Rotate270, Rotate270) => Rotate180,
+        }
+    }
 }
 
 /// Apply an orientation to an RGBA buffer, returning the transformed buffer and
@@ -119,6 +196,35 @@ pub fn apply_crop_straighten(
     (out, out_w, out_h)
 }
 
+/// Transform a crop defined in the pre-`delta` oriented frame into the
+/// post-`delta` frame, so it keeps selecting the same image content. Applies
+/// the same `(transpose, flip_x, flip_y)` steps as [`apply_orientation`], in
+/// the same order, to the normalized crop rectangle.
+pub fn remap_crop(crop: Crop, delta: Orientation) -> Crop {
+    let (transpose, flip_x, flip_y) = delta.decompose();
+    let (mut x, mut y, mut width, mut height) = (crop.x, crop.y, crop.width, crop.height);
+    if transpose {
+        (x, y, width, height) = (y, x, height, width);
+    }
+    if flip_x {
+        x = 1.0 - x - width;
+    }
+    if flip_y {
+        y = 1.0 - y - height;
+    }
+    // An odd number of reflections flips handedness, which reverses the sense
+    // of the straighten angle; rotations alone (even reflections) preserve it.
+    let reflected = transpose ^ flip_x ^ flip_y;
+    let angle = if reflected { -crop.angle } else { crop.angle };
+    Crop {
+        x,
+        y,
+        width,
+        height,
+        angle,
+    }
+}
+
 /// Bilinear sample at fractional pixel `(fx, fy)` (pixel *centers* at integer
 /// coords), clamping to the image edge so out-of-bounds reads repeat the border
 /// rather than introducing black.
@@ -154,6 +260,18 @@ fn sample_bilinear(rgba: &[u8], width: usize, height: usize, fx: f32, fy: f32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// All 8 EXIF orientations, for exhaustive search/iteration in tests.
+    const ALL_ORIENTATIONS: [Orientation; 8] = [
+        Orientation::Normal,
+        Orientation::MirrorHorizontal,
+        Orientation::Rotate180,
+        Orientation::MirrorVertical,
+        Orientation::MirrorHorizontalRotate270,
+        Orientation::Rotate90,
+        Orientation::MirrorHorizontalRotate90,
+        Orientation::Rotate270,
+    ];
 
     /// 2x3 RGBA image where each pixel's red channel encodes `y*10 + x` so we can
     /// track where pixels land after a transform. Green = x, blue = y.
@@ -282,5 +400,103 @@ mod tests {
             peak_y >= 3,
             "right-edge marker should swing to the bottom (y={peak_y})"
         );
+    }
+
+    #[test]
+    fn then_matches_sequential_apply_for_all_64_pairs() {
+        // Ground truth: for every (a, b), apply_orientation(apply_orientation(x,
+        // a), b) must equal apply_orientation(x, a.then(b)) on an asymmetric
+        // ramp. This is what makes the `then` implementation choice safe.
+        let src = ramp(2, 3);
+        for &a in &ALL_ORIENTATIONS {
+            for &b in &ALL_ORIENTATIONS {
+                let (once, w1, h1) = apply_orientation(&src, 2, 3, a);
+                let (sequential, w2, h2) = apply_orientation(&once, w1, h1, b);
+                let (direct, w3, h3) = apply_orientation(&src, 2, 3, a.then(b));
+                assert_eq!((w2, h2), (w3, h3), "dims mismatch for {a:?}.then({b:?})");
+                assert_eq!(sequential, direct, "pixels mismatch for {a:?}.then({b:?})");
+            }
+        }
+    }
+
+    #[test]
+    fn then_group_sanity() {
+        use Orientation::*;
+        // Normal is a two-sided identity.
+        for &o in &ALL_ORIENTATIONS {
+            assert_eq!(Normal.then(o), o);
+            assert_eq!(o.then(Normal), o);
+        }
+        // Each mirror applied twice cancels out.
+        assert_eq!(MirrorHorizontal.then(MirrorHorizontal), Normal);
+        assert_eq!(MirrorVertical.then(MirrorVertical), Normal);
+        // Four quarter-turns is a full turn.
+        assert_eq!(
+            Rotate90.then(Rotate90).then(Rotate90).then(Rotate90),
+            Normal
+        );
+        assert_eq!(Rotate90.then(Rotate90), Rotate180);
+    }
+
+    #[test]
+    fn remap_crop_pixel_property_all_deltas_angle_zero() {
+        // apply_crop_straighten(apply_orientation(img, d), remap_crop(c, d))
+        // must equal apply_orientation(apply_crop_straighten(img, c), d)
+        // exactly, for an integer-aligned rect on an 8x4 ramp.
+        let src = ramp(8, 4);
+        let crop = Crop {
+            x: 0.25,
+            y: 0.25,
+            width: 0.5,
+            height: 0.5,
+            angle: 0.0,
+        };
+        for &delta in &ALL_ORIENTATIONS {
+            let (oriented, ow, oh) = apply_orientation(&src, 8, 4, delta);
+            let remapped = remap_crop(crop, delta);
+            let (left, lw, lh) = apply_crop_straighten(&oriented, ow, oh, &remapped);
+
+            let (cropped, cw, ch) = apply_crop_straighten(&src, 8, 4, &crop);
+            let (right, rw, rh) = apply_orientation(&cropped, cw, ch, delta);
+
+            assert_eq!((lw, lh), (rw, rh), "dims mismatch for delta {delta:?}");
+            assert_eq!(left, right, "pixels mismatch for delta {delta:?}");
+        }
+    }
+
+    #[test]
+    fn remap_crop_angle_sign() {
+        use Orientation::*;
+        let crop = Crop {
+            x: 0.1,
+            y: 0.2,
+            width: 0.3,
+            height: 0.4,
+            angle: 7.0,
+        };
+        let rotations = [Normal, Rotate90, Rotate180, Rotate270];
+        let reflections = [
+            MirrorHorizontal,
+            MirrorVertical,
+            MirrorHorizontalRotate90,
+            MirrorHorizontalRotate270,
+        ];
+        for &d in &rotations {
+            assert_eq!(remap_crop(crop, d).angle, 7.0, "rotation {d:?}");
+        }
+        for &d in &reflections {
+            assert_eq!(remap_crop(crop, d).angle, -7.0, "reflection {d:?}");
+        }
+    }
+
+    #[test]
+    fn remap_crop_full_frame_stays_full_frame() {
+        for &delta in &ALL_ORIENTATIONS {
+            let remapped = remap_crop(Crop::default(), delta);
+            assert!(
+                remapped.is_full_frame(),
+                "delta {delta:?} broke full-frame default: {remapped:?}"
+            );
+        }
     }
 }
