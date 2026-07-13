@@ -60,6 +60,8 @@ pub enum Action {
     OpenImport,
     /// Develop: hide the surrounding panels and show only the image.
     ToggleFullscreen,
+    /// Library: add every visible photo to the multi-selection.
+    SelectAll,
 }
 
 impl Action {
@@ -85,14 +87,17 @@ impl Action {
             Action::ToggleDebugOverlay => "Toggle debug overlay".into(),
             Action::OpenImport => "Import photos".into(),
             Action::ToggleFullscreen => "Toggle fullscreen".into(),
+            Action::SelectAll => "Select all".into(),
         }
     }
 
     fn default_context(self) -> InputContext {
         match self {
-            Action::Undo | Action::Redo | Action::ToggleDebugOverlay | Action::OpenImport => {
-                InputContext::App
-            }
+            Action::Undo
+            | Action::Redo
+            | Action::ToggleDebugOverlay
+            | Action::OpenImport
+            | Action::SelectAll => InputContext::App,
             Action::CropCommit | Action::CropCancel | Action::CropFlipRatio => InputContext::Crop,
             Action::EnterCropMode
             | Action::NavigatePrevious
@@ -132,6 +137,7 @@ impl fmt::Display for Action {
             Action::ToggleDebugOverlay => f.write_str("toggle-debug-overlay"),
             Action::OpenImport => f.write_str("open-import"),
             Action::ToggleFullscreen => f.write_str("toggle-fullscreen"),
+            Action::SelectAll => f.write_str("select-all"),
         }
     }
 }
@@ -160,6 +166,7 @@ impl FromStr for Action {
             "toggle-debug-overlay" => return Ok(Action::ToggleDebugOverlay),
             "open-import" => return Ok(Action::OpenImport),
             "toggle-fullscreen" => return Ok(Action::ToggleFullscreen),
+            "select-all" => return Ok(Action::SelectAll),
             _ => {}
         }
         if let Some(stars) = s.strip_prefix("rate-") {
@@ -417,6 +424,12 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::App,
         action: Action::OpenImport,
         default: Some(Chord::command_shift(Key::I)),
+    },
+    KeyBindingDef {
+        id: "app.select-all",
+        context: InputContext::App,
+        action: Action::SelectAll,
+        default: Some(Chord::command(Key::A)),
     },
     KeyBindingDef {
         id: "develop.toggle-fullscreen",
@@ -971,6 +984,7 @@ mod tests {
             Action::ToggleDebugOverlay,
             Action::OpenImport,
             Action::ToggleFullscreen,
+            Action::SelectAll,
         ] {
             let s = action.to_string();
             assert_eq!(s.parse::<Action>().unwrap(), action, "round-trip {s:?}");
@@ -1208,6 +1222,24 @@ mod tests {
         assert_eq!(
             km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::F),
             [Action::ToggleFullscreen]
+        );
+    }
+
+    #[test]
+    fn select_all_binding_defaults_to_command_a() {
+        let def = DEFAULT_KEY_BINDINGS
+            .iter()
+            .find(|d| d.id == "app.select-all")
+            .expect("app.select-all must be registered");
+        assert_eq!(def.action, Action::SelectAll);
+        assert_eq!(def.context, InputContext::App);
+        assert_eq!(def.default, Some(Chord::command(Key::A)));
+
+        // Cmd/Ctrl+A resolves to select-all app-wide (App overlaps every module).
+        let km = Keymap::default();
+        assert_eq!(
+            km.actions_for(InputContext::App, Modifiers::COMMAND, |k| k == Key::A),
+            [Action::SelectAll]
         );
     }
 

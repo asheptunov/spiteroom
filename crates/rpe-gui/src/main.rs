@@ -932,6 +932,43 @@ impl RpeApp {
         }
     }
 
+    /// Which assets a cull keystroke targets: the whole multi-selection when
+    /// there is one, otherwise just the active photo. Keeps single-select
+    /// behavior identical to before while letting a Shift/Cmd selection be
+    /// rated or flagged in one keystroke.
+    fn cull_targets(&self) -> Vec<AssetId> {
+        let sel = self.session.selection();
+        if sel.len() > 1 {
+            sel.to_vec()
+        } else {
+            self.session.active_id().into_iter().collect()
+        }
+    }
+
+    /// Batch star rating with toggle semantics decided by the active (primary)
+    /// photo: pressing the value it already has clears the whole selection to
+    /// 0, otherwise every selected photo gets `stars` (Lightroom behavior).
+    fn rate_selection(&mut self, stars: u8) {
+        let anchor = self
+            .session
+            .active_id()
+            .and_then(|id| self.asset(id))
+            .map(|a| a.cull.rating)
+            .unwrap_or(0);
+        let new = if anchor == stars { 0 } else { stars };
+        for id in self.cull_targets() {
+            self.set_rating(id, new);
+        }
+    }
+
+    /// Apply a flag to every selected photo (or the active one when there is no
+    /// multi-selection).
+    fn flag_selection(&mut self, flag: Flag) {
+        for id in self.cull_targets() {
+            self.set_flag(id, flag);
+        }
+    }
+
     /// Open the import dialog. Opens blank — the dialog's own "📂 Choose
     /// folder…" button or manual path entry is how a source gets picked — and
     /// is a no-op if the dialog is already open, so it never clobbers
@@ -1253,11 +1290,14 @@ impl RpeApp {
                 return;
             }
 
+            let order: Vec<AssetId> = items.iter().map(|(id, _)| *id).collect();
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    let active = self.session.active_id();
-                    for (id, path) in items {
-                        self.thumb_cell(ui, ctx, id, &path, active == Some(id));
+                    for (id, path) in &items {
+                        let selected = self.session.is_selected(*id);
+                        if self.thumb_cell(ui, ctx, *id, path, selected) {
+                            self.on_thumb_click(ui, *id, &order);
+                        }
                     }
                 });
             });
@@ -1362,26 +1402,34 @@ impl RpeApp {
             });
     }
 
+    /// Render one grid thumbnail. Returns `true` when the tile was clicked;
+    /// the caller applies the selection semantics (plain / Shift / Cmd+Ctrl)
+    /// where the full visible order is available. `is_selected` drives the
+    /// highlight so every multi-selected tile reads as selected.
     fn thumb_cell(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         id: AssetId,
         path: &std::path::Path,
-        is_active: bool,
-    ) {
+        is_selected: bool,
+    ) -> bool {
         let cell_w = 210.0;
+        let mut clicked = false;
         ui.allocate_ui(egui::vec2(cell_w, 200.0), |ui| {
             ui.vertical(|ui| {
                 let response = if let Some(tex) = self.images.thumb(ctx, id, path) {
                     let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
                     let img = egui::Image::new(SizedTexture::new(tex.id(), size))
                         .maintain_aspect_ratio(true);
-                    ui.add(egui::Button::image(img).selected(is_active))
+                    ui.add(egui::Button::image(img).selected(is_selected))
                 } else {
-                    ui.add_sized(egui::vec2(cell_w, 150.0), egui::Button::new("(no preview)"))
+                    ui.add_sized(
+                        egui::vec2(cell_w, 150.0),
+                        egui::Button::new("(no preview)").selected(is_selected),
+                    )
                 };
-                let clicked = response.clicked();
+                clicked = response.clicked();
                 if self.asset(id).is_some_and(|a| a.missing) {
                     response.context_menu(|ui| {
                         if ui.button("Find missing photo...").clicked() {
@@ -1408,13 +1456,25 @@ impl RpeApp {
                         }
                     });
                 }
-
-                if clicked {
-                    self.session.set_active(id);
-                    self.session.enter_module(Module::Develop);
-                }
             });
         });
+        clicked
+    }
+
+    /// Apply a grid/filmstrip click to the selection, honoring modifiers:
+    /// Cmd/Ctrl toggles one, Shift selects the range from the anchor, and a
+    /// plain click selects one and opens it in Develop. `order` is the visible
+    /// order used to resolve a Shift range.
+    fn on_thumb_click(&mut self, ui: &egui::Ui, id: AssetId, order: &[AssetId]) {
+        let mods = ui.input(|i| i.modifiers);
+        if mods.command {
+            self.session.toggle_selected(id);
+        } else if mods.shift {
+            self.session.select_range(order, id);
+        } else {
+            self.session.select_single(id);
+            self.session.enter_module(Module::Develop);
+        }
     }
 
     fn develop_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -1773,33 +1833,35 @@ impl RpeApp {
             .filter(|a| self.filter_matches(a))
             .map(|a| (a.id, a.path.clone(), a.display_name()))
             .collect();
+        let order: Vec<AssetId> = items.iter().map(|(id, _, _)| *id).collect();
         ui.scope(|ui| {
             ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (id, path, name) in items {
-                        let is_active = active == Some(id);
+                    for (id, path, name) in &items {
+                        let is_active = active == Some(*id);
+                        let is_selected = self.session.is_selected(*id);
                         let cell = egui::vec2(FILMSTRIP_HEIGHT * 1.4, FILMSTRIP_HEIGHT - 22.0);
-                        let resp = if let Some(tex) = self.images.thumb(ctx, id, &path) {
+                        let resp = if let Some(tex) = self.images.thumb(ctx, *id, path) {
                             let size = fit_size(tex.size_vec2(), cell);
                             let img = egui::Image::new(SizedTexture::new(tex.id(), size))
                                 .maintain_aspect_ratio(true);
-                            ui.add(egui::Button::image(img).selected(is_active))
+                            ui.add(egui::Button::image(img).selected(is_selected))
                         } else {
                             // No embedded preview — a labelled cell keeps the
                             // strip navigable all the same.
                             ui.add_sized(
                                 cell,
-                                egui::Button::new(truncate(&name, 12)).selected(is_active),
+                                egui::Button::new(truncate(name, 12)).selected(is_selected),
                             )
                         }
-                        .on_hover_text(&name);
-                        if is_active && self.filmstrip_scrolled != Some(id) {
+                        .on_hover_text(name);
+                        if is_active && self.filmstrip_scrolled != Some(*id) {
                             resp.scroll_to_me(Some(egui::Align::Center));
-                            self.filmstrip_scrolled = Some(id);
+                            self.filmstrip_scrolled = Some(*id);
                         }
                         if resp.clicked() {
-                            self.session.set_active(id);
+                            self.on_thumb_click(ui, *id, &order);
                         }
                     }
                 });
@@ -3265,12 +3327,30 @@ impl RpeApp {
             if action == Action::OpenImport {
                 self.open_import_overlay();
             }
+            if action == Action::SelectAll {
+                let order = self.visible_asset_ids();
+                self.session.select_all(&order);
+            }
+        }
+
+        // Esc collapses a Library multi-selection back to the active photo.
+        // Handled here rather than as a rebindable binding because Esc is an
+        // overloaded modal exit (crop-cancel in Crop, fullscreen-exit in
+        // Develop); an App-context Esc binding would collide with those in the
+        // keymap's overlap check. Only consumes Esc while actually multi-selected.
+        if self.session.module() == Module::Library
+            && self.session.selection_len() > 1
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.session.clear_selection();
         }
 
         if self.session.module() != Module::Develop {
             return;
         }
-        let Some(id) = self.session.active_id() else {
+        // Develop/Crop actions only make sense with a photo in focus; batch
+        // cull targets are resolved per-action from the selection.
+        let Some(_id) = self.session.active_id() else {
             return;
         };
 
@@ -3302,14 +3382,15 @@ impl RpeApp {
                     }
                 }
                 Action::HoldBefore => {}
-                Action::Rate(stars) => self.toggle_rating(id, stars),
-                Action::Flag(flag) => self.set_flag(id, flag),
+                Action::Rate(stars) => self.rate_selection(stars),
+                Action::Flag(flag) => self.flag_selection(flag),
                 Action::ToggleFullscreen => {
                     self.develop_fullscreen = !self.develop_fullscreen;
                 }
                 // Dispatched above, unconditionally, before the Develop gate.
                 Action::ToggleDebugOverlay => {}
                 Action::OpenImport => {}
+                Action::SelectAll => {}
             }
         }
 
@@ -4759,6 +4840,75 @@ mod smoke {
             0,
             "typing must not rate"
         );
+    }
+
+    #[test]
+    fn batch_cull_targets_the_selection_and_collapses_on_clear() {
+        let (mut app, ids) = app_with_photos(4);
+
+        // Select every visible photo, then rate — all four get three stars.
+        let order = app.visible_asset_ids();
+        app.session.select_all(&order);
+        assert_eq!(app.session.selection_len(), 4);
+        app.rate_selection(3);
+        for &id in &ids {
+            assert_eq!(app.asset(id).unwrap().cull.rating, 3, "batch rate up");
+        }
+
+        // Pressing the same value toggles the whole selection back to zero,
+        // with the direction decided by the active (primary) photo.
+        app.rate_selection(3);
+        for &id in &ids {
+            assert_eq!(
+                app.asset(id).unwrap().cull.rating,
+                0,
+                "batch rate toggles off"
+            );
+        }
+
+        // Flagging is batched the same way.
+        app.flag_selection(Flag::Pick);
+        for &id in &ids {
+            assert_eq!(app.asset(id).unwrap().cull.flag, Flag::Pick, "batch flag");
+        }
+
+        // Esc collapses to just the active photo; a rating then touches only it.
+        app.session.clear_selection();
+        assert_eq!(app.session.selection_len(), 1);
+        let active = app.session.active_id().unwrap();
+        app.rate_selection(5);
+        assert_eq!(app.asset(active).unwrap().cull.rating, 5);
+        for &id in &ids {
+            if id != active {
+                assert_eq!(
+                    app.asset(id).unwrap().cull.rating,
+                    0,
+                    "only active re-rated"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn command_a_selects_all_and_a_rating_key_rates_the_whole_selection() {
+        let (app, ids) = app_with_photos(4);
+        let mut harness = filmstrip_harness(app);
+
+        // Cmd/Ctrl+A selects every visible photo (App-context binding).
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.run();
+        assert_eq!(harness.state().session.selection_len(), 4);
+
+        // One rating keystroke now rates the entire selection.
+        harness.key_press(egui::Key::Num3);
+        harness.run();
+        for &id in &ids {
+            assert_eq!(
+                harness.state().asset(id).unwrap().cull.rating,
+                3,
+                "Cmd+A then a digit rates the whole selection"
+            );
+        }
     }
 
     #[test]
