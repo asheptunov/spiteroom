@@ -45,42 +45,61 @@ fn extracts_each_frame_to_a_faithful_single_frame_dng() {
 }
 
 #[test]
-fn extracted_dng_has_no_embedded_preview_but_renders_one() {
-    // #170: an extracted frame carries only the mosaic, so the grid's usual
-    // preview source (the embedded camera JPEG) comes up empty — but we can
-    // still render a preview straight from the raw sensor data.
+fn extracted_dng_embeds_a_preview_and_renders_one_from_raw() {
+    // Extracted frames embed a small preview + thumbnail JPEG, so they show an
+    // image in the grid (and in Finder/Lightroom) with no demosaic. Because they
+    // still carry the full mosaic, `render_preview` can also rebuild a preview
+    // straight from the raw — the fallback for frames extracted before previews
+    // were embedded, and for any other preview-less RAW (#170).
     let Some(roll) = roll_fixture() else { return };
     let tmp = tempfile::tempdir().unwrap();
     let dng = tmp.path().join("frame_0.dng");
     rpe_core::extract_frame_to_dng(&roll, 0, &dng).unwrap();
 
+    // The DNG now carries an embedded preview.
+    let embedded = rpe_core::embedded_preview(&dng)
+        .unwrap()
+        .expect("extracted DNG embeds a preview");
     assert!(
-        rpe_core::embedded_preview(&dng).unwrap().is_none(),
-        "extracted DNG has no embedded preview (the #170 gap)"
-    );
-
-    let max_dim = 1600;
-    let p = rpe_core::render_preview(&dng, max_dim).expect("render preview from raw");
-    assert!(
-        p.width > 0 && p.height > 0,
-        "rendered preview has real pixels"
+        embedded.width > 0 && embedded.height > 0,
+        "embedded preview has real pixels"
     );
     assert_eq!(
-        p.rgba.len(),
-        p.width as usize * p.height as usize * 4,
-        "rgba buffer length matches dimensions"
+        embedded.rgba.len(),
+        embedded.width as usize * embedded.height as usize * 4,
+        "embedded rgba length matches dimensions"
+    );
+
+    // `render_preview` still works straight from the mosaic, capped at max_dim
+    // and never upscaled past the source frame.
+    let max_dim = 1600;
+    let rendered = rpe_core::render_preview(&dng, max_dim).expect("render preview from raw");
+    assert!(
+        rendered.width > 0 && rendered.height > 0,
+        "rendered preview has real pixels"
     );
     assert!(
-        p.width.max(p.height) as usize <= max_dim,
+        rendered.width.max(rendered.height) as usize <= max_dim,
         "longer side is capped at max_dim ({}x{})",
-        p.width,
-        p.height
+        rendered.width,
+        rendered.height
     );
-    // The proxy is downsampled from the sensor, never upscaled past it.
     let src = rpe_core::decode_frame(&roll, 0).unwrap();
     assert!(
-        p.width.max(p.height) as usize <= src.width.max(src.height),
+        rendered.width.max(rendered.height) as usize <= src.width.max(src.height),
         "rendered proxy is not larger than the source frame"
+    );
+
+    // Both routes orient the frame the same way — this would fail if the
+    // embedded preview were double-rotated relative to the render.
+    assert_eq!(
+        embedded.width >= embedded.height,
+        rendered.width >= rendered.height,
+        "embedded ({}x{}) and rendered ({}x{}) previews agree on orientation",
+        embedded.width,
+        embedded.height,
+        rendered.width,
+        rendered.height
     );
 }
 

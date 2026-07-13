@@ -211,8 +211,16 @@ pub fn extract_frame_to_dng(src: &Path, frame: usize, dst: &Path) -> Result<()> 
         compression: DngCompression::Lossless,
         photometric_conversion: DngPhotometricConversion::Original,
         apply_scaling: false,
-        preview: false,
-        thumbnail: false,
+        // Embed a small preview JPEG + reduced-resolution thumbnail (both cheap
+        // vs. the full mosaic). Without them the DNG is mosaic-only, so it shows
+        // no image in Finder/Quick Look/Lightroom and our own grid has to
+        // demosaic to render a thumbnail. rawler generates them from the frame's
+        // raw data during the convert it already runs, so this costs little and
+        // makes each extracted frame self-describing. The raw sensor samples are
+        // untouched — `verify_faithful_dng` still asserts a bit-identical
+        // round-trip.
+        preview: true,
+        thumbnail: true,
         index: frame,
         software: DNG_SOFTWARE.to_string(),
         ..Default::default()

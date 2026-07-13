@@ -18,7 +18,9 @@ SemVer with `vX.Y.Z` Git tags.
   container is moved to the Trash once every frame is verified; when copying,
   the frames land in the copy destination and the source is left untouched. Any
   per-frame failure rolls back and falls back to the shared-container behaviour,
-  so a roll is never left half-extracted.
+  so a roll is never left half-extracted. Each extracted DNG embeds a preview
+  and thumbnail JPEG, so it shows an image immediately in the Library grid and
+  in external viewers (Finder/Quick Look, Lightroom).
 - GUI: **multi-select in the Library grid and filmstrip** — plain click selects
   one, **Shift+click** selects the range from the last click, **Cmd/Ctrl+click**
   toggles one, and **Cmd/Ctrl+A** selects every visible photo (`Esc` collapses
