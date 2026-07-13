@@ -8,6 +8,13 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- GUI: **export the whole selection** — File → Export now acts on every selected
+  photo, not just the active one. Exporting several images prompts for a
+  destination folder and writes one `<name>.jpg` per photo (names are
+  uniquified, so nothing is overwritten), rendering each at full resolution off
+  the UI thread with a determinate `n/total` progress bar; a single selection
+  keeps the familiar save-as flow. Each photo exports with its own saved develop
+  settings (the active photo uses its live in-editor edits).
 - GUI: **multi-select in the Library grid and filmstrip** — plain click selects
   one, **Shift+click** selects the range from the last click, **Cmd/Ctrl+click**
   toggles one, and **Cmd/Ctrl+A** selects every visible photo (`Esc` collapses

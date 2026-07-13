@@ -41,7 +41,7 @@ use rpe_core::{
 };
 
 use develop_preview::LivePreview;
-use export::{ExportOutcome, Exporter};
+use export::{ExportJob, Exporter};
 use import::{ImportOutcome, Importer};
 use keymap::{Action, InputContext, Keymap, MouseGesture};
 use tasks::TaskStatus;
@@ -324,8 +324,10 @@ struct RpeApp {
 /// output sharpening…) slot in here without touching the rest of the UI.
 #[derive(Clone)]
 struct ExportDialog {
-    /// The asset to export (always the active one when the overlay opens).
-    asset: AssetId,
+    /// The assets to export, snapshotted when the overlay opens (the whole
+    /// multi-selection, or the active photo alone) so a later selection change
+    /// can't retarget the export mid-dialog.
+    assets: Vec<AssetId>,
     /// JPEG quality, 1–100.
     quality: u8,
 }
@@ -1348,10 +1350,7 @@ impl RpeApp {
         self.debug_overlay_ui(&ctx);
         self.pump_import();
         if let Some(outcome) = self.exporter.poll() {
-            self.status = match outcome {
-                ExportOutcome::Done(p) => format!("exported {}", p.display()),
-                ExportOutcome::Failed(e) => format!("export failed: {e}"),
-            };
+            self.status = outcome.summary();
         }
         if self.exporter.is_busy() || self.importer.is_busy() {
             ctx.request_repaint();
@@ -1377,13 +1376,16 @@ impl RpeApp {
                         ui.close();
                     }
                     if ui
-                        .add_enabled(active.is_some(), egui::Button::new("Export…"))
-                        .on_hover_text("Configure and export the active image")
+                        .add_enabled(
+                            !self.export_targets().is_empty(),
+                            egui::Button::new("Export…"),
+                        )
+                        .on_hover_text(
+                            "Configure and export the selected photo(s) (or the active image)",
+                        )
                         .clicked()
                     {
-                        if let Some(id) = active {
-                            self.open_export_dialog(id);
-                        }
+                        self.open_export_dialog();
                         ui.close();
                     }
                     let can_delete = self.session.module() == Module::Library
@@ -2657,9 +2659,24 @@ impl RpeApp {
     }
 
     /// Open the export overlay for `id`, seeded with default options.
-    fn open_export_dialog(&mut self, id: AssetId) {
+    /// The photos an export acts on: the whole multi-selection, or the active
+    /// photo alone when nothing else is selected (mirrors [`Self::delete_targets`]).
+    fn export_targets(&self) -> Vec<AssetId> {
+        let sel = self.session.selection();
+        if !sel.is_empty() {
+            sel.to_vec()
+        } else {
+            self.session.active_id().into_iter().collect()
+        }
+    }
+
+    fn open_export_dialog(&mut self) {
+        let assets = self.export_targets();
+        if assets.is_empty() {
+            return;
+        }
         self.export_dialog = Some(ExportDialog {
-            asset: id,
+            assets,
             quality: DEFAULT_JPEG_QUALITY,
         });
     }
@@ -2671,10 +2688,14 @@ impl RpeApp {
             return;
         };
         let busy = self.exporter.is_busy();
-        let filename = self
-            .asset(dialog.asset)
-            .map(|a| a.filename.clone())
-            .unwrap_or_default();
+        // What the "Images" row shows: the single filename, or "N images".
+        let subject = match dialog.assets.as_slice() {
+            [only] => self
+                .asset(*only)
+                .map(|a| truncate(&a.filename, 32))
+                .unwrap_or_default(),
+            many => format!("{} images", many.len()),
+        };
 
         let mut keep_open = true;
         let mut do_export = false;
@@ -2689,8 +2710,8 @@ impl RpeApp {
                     .num_columns(2)
                     .spacing([16.0, 8.0])
                     .show(ui, |ui| {
-                        ui.label("Image");
-                        ui.label(truncate(&filename, 32));
+                        ui.label("Images");
+                        ui.label(subject);
                         ui.end_row();
 
                         ui.label("Format");
@@ -2722,10 +2743,10 @@ impl RpeApp {
             });
 
         if do_export {
-            // Hand the job to the exporter; keep the overlay open if the user
+            // Hand the jobs to the exporter; keep the overlay open if the user
             // backs out of the destination picker so their options survive.
             let ctx = ctx.clone();
-            if self.start_export(&ctx, dialog.asset, dialog.format()) {
+            if self.start_export(&ctx, &dialog.assets, dialog.format()) {
                 self.export_dialog = None;
             } else {
                 self.export_dialog = Some(dialog);
@@ -2737,22 +2758,73 @@ impl RpeApp {
         }
     }
 
-    /// Prompt for a destination and kick off a full-res export of `id` in
-    /// `format`. Returns whether a job was actually started (false if the user
-    /// cancelled the destination picker or the asset vanished).
-    fn start_export(&mut self, ctx: &egui::Context, id: AssetId, format: ExportFormat) -> bool {
-        let Some((src, default_name)) = self
-            .asset(id)
-            .map(|a| (a.path.clone(), export_filename(&a.filename, format)))
-        else {
+    /// The develop settings to export `id` with: the live in-editor edits for
+    /// the active photo (so a single export renders exactly what's on screen),
+    /// otherwise the asset's saved settings (batch exports apply each photo's
+    /// own recipe).
+    fn export_settings_for(&self, id: AssetId) -> Option<DevelopSettings> {
+        if self.session.active_id() == Some(id) {
+            Some(self.working.clone())
+        } else {
+            self.asset(id).map(|a| a.develop.clone())
+        }
+    }
+
+    /// Prompt for a destination and kick off a full-res export of `ids` in
+    /// `format`. A single image prompts for a save-as path; several prompt for a
+    /// destination folder and land as `<stem>.jpg` (uniquified so nothing is
+    /// overwritten). Returns whether a job was actually started (false if the
+    /// user cancelled the picker or nothing resolved).
+    fn start_export(&mut self, ctx: &egui::Context, ids: &[AssetId], format: ExportFormat) -> bool {
+        let jobs = match ids {
+            [] => return false,
+            [only] => {
+                let Some((src, settings, default_name)) = self.asset(*only).map(|a| {
+                    (
+                        a.path.clone(),
+                        self.export_settings_for(*only).unwrap_or_default(),
+                        export_filename(&a.filename, format),
+                    )
+                }) else {
+                    return false;
+                };
+                let Some(dest) = platform::pick_save_file(&default_name) else {
+                    return false; // cancelled
+                };
+                vec![ExportJob {
+                    src,
+                    settings,
+                    dest,
+                }]
+            }
+            many => {
+                let Some(dir) = platform::pick_folder() else {
+                    return false; // cancelled
+                };
+                let mut used = std::collections::HashSet::new();
+                many.iter()
+                    .filter_map(|&id| {
+                        let a = self.asset(id)?;
+                        let settings = self.export_settings_for(id)?;
+                        let dest = unique_export_path(
+                            &dir,
+                            &export_filename(&a.filename, format),
+                            &mut used,
+                        );
+                        Some(ExportJob {
+                            src: a.path.clone(),
+                            settings,
+                            dest,
+                        })
+                    })
+                    .collect()
+            }
+        };
+        if jobs.is_empty() {
             return false;
-        };
-        let Some(dest) = platform::pick_save_file(&default_name) else {
-            return false; // cancelled
-        };
-        self.status = format!("exporting {}…", dest.display());
-        self.exporter
-            .start(ctx, src, self.working.clone(), dest, format);
+        }
+        self.status = format!("exporting {} image(s)…", jobs.len());
+        self.exporter.start(ctx, jobs, format);
         true
     }
 
@@ -3770,6 +3842,35 @@ fn export_filename(original: &str, format: ExportFormat) -> String {
     format!("{stem}.{}", format.extension())
 }
 
+/// A destination path for `name` in `dir` that clashes with neither an existing
+/// file nor another job in the same batch (tracked in `used`): `name`, else
+/// `stem-1.ext`, `-2`, … So two selected photos sharing a stem, or a re-export
+/// into the same folder, never silently overwrite. Names claimed here are added
+/// to `used`.
+fn unique_export_path(
+    dir: &Path,
+    name: &str,
+    used: &mut std::collections::HashSet<PathBuf>,
+) -> PathBuf {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, Some(e)),
+        _ => (name, None),
+    };
+    for n in 0.. {
+        let candidate = match (n, ext) {
+            (0, _) => name.to_string(),
+            (n, Some(e)) => format!("{stem}-{n}.{e}"),
+            (n, None) => format!("{stem}-{n}"),
+        };
+        let path = dir.join(candidate);
+        if !used.contains(&path) && !path.exists() {
+            used.insert(path.clone());
+            return path;
+        }
+    }
+    unreachable!("0.. yields a free name")
+}
+
 // ---- small view helpers ------------------------------------------------
 
 /// Fraction of a drag applied in fine-adjustment mode (Shift held), so small
@@ -4738,6 +4839,74 @@ mod smoke {
 
         assert_eq!(app.assets.len(), 2, "unreachable files are never removed");
         assert!(app.status.contains("skipped"));
+    }
+
+    #[test]
+    fn export_targets_the_whole_selection_or_the_active_photo() {
+        let (mut app, ids) = app_with_photos(4);
+
+        // Multi-selection: export acts on every selected photo, snapshotted.
+        app.session.select(vec![ids[1], ids[2]]);
+        app.open_export_dialog();
+        let dialog = app.export_dialog.clone().expect("dialog opens");
+        assert_eq!(dialog.assets, vec![ids[1], ids[2]]);
+
+        // No selection: falls back to the active photo alone.
+        app.export_dialog = None;
+        app.session.clear_selection();
+        app.session.set_active(ids[3]);
+        app.open_export_dialog();
+        assert_eq!(
+            app.export_dialog.expect("dialog opens").assets,
+            vec![ids[3]]
+        );
+    }
+
+    #[test]
+    fn export_settings_use_working_for_active_and_saved_for_the_rest() {
+        let (mut app, ids) = app_with_photos(2);
+        app.session.set_active(ids[0]);
+        // Live, unsaved edit on the active photo.
+        app.working.exposure = 1.5;
+        // A different saved recipe on the other photo.
+        let other = DevelopSettings {
+            contrast: 40.0,
+            ..DevelopSettings::default()
+        };
+        app.session.catalog.update_develop(ids[1], &other).unwrap();
+        app.reload_assets();
+
+        assert_eq!(
+            app.export_settings_for(ids[0]).unwrap().exposure,
+            1.5,
+            "active photo exports its live working edits"
+        );
+        assert_eq!(
+            app.export_settings_for(ids[1]).unwrap().contrast,
+            40.0,
+            "other photos export their saved settings"
+        );
+    }
+
+    #[test]
+    fn unique_export_path_suffixes_collisions_and_existing_files() {
+        use std::collections::HashSet;
+        let dir = tempfile::tempdir().unwrap();
+        let mut used = HashSet::new();
+
+        // First claim takes the name as-is.
+        let a = unique_export_path(dir.path(), "IMG.jpg", &mut used);
+        assert_eq!(a, dir.path().join("IMG.jpg"));
+
+        // A second job with the same stem (e.g. same filename from two folders)
+        // is suffixed rather than overwriting the first.
+        let b = unique_export_path(dir.path(), "IMG.jpg", &mut used);
+        assert_eq!(b, dir.path().join("IMG-1.jpg"));
+
+        // An existing file on disk is also avoided.
+        std::fs::write(dir.path().join("PIC.jpg"), b"x").unwrap();
+        let c = unique_export_path(dir.path(), "PIC.jpg", &mut used);
+        assert_eq!(c, dir.path().join("PIC-1.jpg"));
     }
 
     #[test]
