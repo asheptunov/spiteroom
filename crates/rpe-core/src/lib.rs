@@ -32,7 +32,7 @@ pub use export::{ExportFormat, DEFAULT_JPEG_QUALITY};
 pub use metadata::{CfaColor, GpsCoord, ImageMetadata, Orientation};
 pub use micro::MicroReport;
 pub use parity::{compare as parity_compare, ParityOptions, ParityReport};
-pub use preview::{embedded_preview, PreviewImage};
+pub use preview::{embedded_preview, render_preview, PreviewImage};
 pub use raw::{
     decode, decode_frame, extract_frame_to_dng, frame_count, is_supported, probe, probe_frame,
     DecodedRaw, DNG_SOFTWARE,
