@@ -449,6 +449,7 @@ mod tests {
                 height: 0.8,
                 angle: 1.5,
             }),
+            orientation: Some(Orientation::Rotate90),
             ..Default::default()
         };
         let json = d.to_json().unwrap();

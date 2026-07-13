@@ -59,6 +59,14 @@ asks for local-only work.
 - If a new mouse or modifier gesture should be user-configurable, extend the
   same input-binding framework rather than hard-coding the gesture at the call
   site. If it is intentionally not configurable, leave a short local rationale.
+- **Do not bind `Cmd/Ctrl+V`, `+C`, or `+X` chords (with any modifiers).**
+  eframe's winit layer intercepts them as paste/copy/cut *before* egui emits the
+  key press: `egui-winit`'s `is_paste_command`/`is_copy_command`/`is_cut_command`
+  match on `command && key == V/C/X` **ignoring Shift**, push an
+  `Event::Paste`/`Copy`/`Cut`, and `return` without the `Key` event — so
+  `input.key_pressed(Key::V)` never fires and the shortcut silently does nothing.
+  The keymap's own overlap check can't catch this (the collision is inside
+  eframe, not our table). Pick a different letter for the default binding.
 
 ## Verification
 

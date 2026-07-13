@@ -47,6 +47,9 @@ SemVer with `vX.Y.Z` Git tags.
   bucket.
 - GUI: Library sidebar gains an Imports section — click an import to see just
   that run's photos; older photos appear under (untracked).
+- Develop: 90° rotate left/right and mirror horizontal/vertical (Ctrl+[ /
+  Ctrl+] / Ctrl+Shift+H / Ctrl+Shift+U), composing correctly with crop and
+  straighten.
 
 ### Known limitations
 
