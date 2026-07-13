@@ -28,11 +28,15 @@ export CARGO_TERM_COLOR=always
 export RUSTFLAGS="-D warnings"
 
 # The gate scripts need Python >= 3.8 (walrus operator). macOS may ship an older
-# python3 first on PATH (e.g. a 3.7 in /usr/local/bin), so resolve an adequate
-# interpreter explicitly instead of trusting `python3`.
+# python3 first on PATH (e.g. a 3.7 in /usr/local/bin), and Windows resolves
+# `python3` to a non-functional Microsoft Store shim while the real interpreter
+# is plain `python` — so resolve an adequate interpreter explicitly instead of
+# trusting `python3`. Plain `python` is listed last so it's only a fallback, and
+# the `-c` version probe below also rejects the Store shim, which exits non-zero
+# rather than running.
 resolve_python() {
 	local candidate
-	for candidate in python3 /usr/bin/python3 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8; do
+	for candidate in python3 /usr/bin/python3 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python; do
 		if command -v "$candidate" >/dev/null 2>&1 &&
 			"$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' 2>/dev/null; then
 			command -v "$candidate"
@@ -168,11 +172,17 @@ job_bench() {
 job_transcripts() {
 	section "CLI transcripts up to date"
 	TRYCMD=overwrite run transcripts cargo test -p rpe-cli --test cli_trycmd || return
+	# `TRYCMD=overwrite` rewrites the fixtures in place; diff them against HEAD to
+	# detect drift, then restore so the check never leaves the tree dirty (an
+	# agent running this before a PR must not accidentally stage the rewrite —
+	# and on Windows trycmd always rewrites `rpe` -> `rpe[EXE]`, a Linux-only
+	# fixture mismatch that must not be committed). See docs/TESTING.md Platforms.
 	if ! git diff --exit-code crates/rpe-cli/tests/cmd/; then
 		echo "::error:: CLI command shapes changed but tests/cmd/*.trycmd weren't updated." >&2
 		echo "Run 'TRYCMD=overwrite cargo test -p rpe-cli --test cli_trycmd' and commit the result." >&2
 		failures+=(transcripts)
 	fi
+	git checkout --quiet -- crates/rpe-cli/tests/cmd/
 }
 
 job_deny() {
