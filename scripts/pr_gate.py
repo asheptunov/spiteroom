@@ -11,9 +11,9 @@ Enforces what we agreed must hold for every PR:
    vice versa); the justification keeps skipping tests a logged, deliberate
    choice rather than a silent omission.
 3. Every `#[ignore]`-gated integration suite under `crates/*/tests/` must be
-   invoked by name somewhere in `.github/workflows/*.yml`. Ignored suites only
-   run when a workflow asks for them explicitly - a harness merged without CI
-   wiring is a gate that never gates.
+   invoked by name in a checked-in shared job script that is itself invoked by
+   a workflow. Ignored suites only run when a workflow asks for shared wiring -
+   a harness merged without executable CI wiring is a gate that never gates.
 4. User-facing PRs (title `feat|fix|perf`) that touch crate code must update
    `CHANGELOG.md` OR carry `no-changelog: <reason>` - release notes are
    curated per-PR, not reconstructed at release time.
@@ -83,16 +83,43 @@ def crates_missing_tests(changed: list[str], test_hits: dict[str, int]) -> list[
     )
 
 
-def unwired_ignored_suites(root: Path) -> list[str]:
-    """`#[ignore]` suites under crates/*/tests/ not named by any workflow."""
-    workflows = "\n".join(
+def workflow_invoked_job_scripts(root: Path) -> list[Path]:
+    """Shared job scripts referenced by checked-in workflow YAML."""
+    workflow_text = "\n".join(
         p.read_text(encoding="utf-8")
         for p in sorted((root / ".github" / "workflows").glob("*.yml"))
     )
+    names = sorted(set(re.findall(r"scripts/ci/jobs/([A-Za-z0-9_.-]+\.sh)", workflow_text)))
+    return [root / "scripts" / "ci" / "jobs" / name for name in names]
+
+
+def uncommented_script_text(path: Path) -> str:
+    """Script text with whole-line and trailing shell comments removed."""
+    lines: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            continue
+        lines.append(re.sub(r"\s+#.*$", "", line))
+    return "\n".join(lines)
+
+
+def wired_ignored_suite_names(root: Path) -> set[str]:
+    """Ignored suite stems named by workflow-invoked shared job scripts."""
+    wired: set[str] = set()
+    for script in workflow_invoked_job_scripts(root):
+        if script.exists():
+            wired.update(re.findall(r"\b([A-Za-z0-9_]+)\b", uncommented_script_text(script)))
+    return wired
+
+
+def unwired_ignored_suites(root: Path) -> list[str]:
+    """`#[ignore]` suites under crates/*/tests/ not wired through shared jobs."""
+    wired = wired_ignored_suite_names(root)
     return [
         t.as_posix()
         for t in sorted(root.glob("crates/*/tests/*.rs"))
-        if "#[ignore" in t.read_text(encoding="utf-8") and t.stem not in workflows
+        if "#[ignore" in t.read_text(encoding="utf-8") and t.stem not in wired
     ]
 
 
@@ -147,9 +174,9 @@ def main() -> int:
     unwired = unwired_ignored_suites(Path.cwd())
     if unwired:
         failures.append(
-            "Ignored integration suite(s) not invoked by any .github/workflows/*.yml:\n"
+            "Ignored integration suite(s) not invoked by any workflow-invoked shared job script:\n"
             + "".join(f"      {t}\n" for t in unwired)
-            + "    Ignored tests only run when a workflow names them (cargo test --test <name> -- --ignored).\n"
+            + "    Ignored tests only run when a workflow invokes a shared script that names them.\n"
             "    Wire the suite into CI in this same PR — a gate CI never runs protects nothing."
         )
 

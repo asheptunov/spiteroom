@@ -12,32 +12,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Compute changed files and per-crate test markers
-        id: diff
-        run: |
-          base="origin/${{ github.base_ref }}"
-          git fetch origin "${{ github.base_ref }}" --depth=1 || true
-          {
-            echo "files<<EOF"
-            git diff --name-only "$base"...HEAD
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-          # Added test-marker lines, counted per crate so a test in one crate
-          # can't satisfy the gate for source changes in another.
-          {
-            echo "test_hits<<EOF"
-            for d in crates/*/; do
-              hits=$(git diff "$base"...HEAD -- "${d}" | grep -cE '^\+.*#\[(test|cfg\(test\))' || true)
-              echo "${d%/}=$hits"
-            done
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-      - name: Self-test the gate
-        run: python3 scripts/test_pr_gate.py
       - name: Run gate
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
-          CHANGED_FILES: ${{ steps.diff.outputs.files }}
-          TEST_DIFF_HITS: ${{ steps.diff.outputs.test_hits }}
-        run: python3 scripts/pr_gate.py
+        run: bash scripts/ci/jobs/gate.sh --base origin/${{ github.base_ref }}
