@@ -15,7 +15,7 @@
 //! engine progress hook, deliberately left out to avoid churning the
 //! actively-calibrated render path).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
@@ -58,26 +58,59 @@ impl ExportPhase {
     }
 }
 
-/// The result of a finished export, surfaced once via [`Exporter::poll`].
-pub enum ExportOutcome {
-    /// Written successfully to this path.
-    Done(PathBuf),
-    /// Failed; the string is a user-facing reason.
-    Failed(String),
+/// One image to export: its source RAW, the develop settings to apply, and the
+/// full destination path to write.
+#[derive(Clone)]
+pub struct ExportJob {
+    pub src: PathBuf,
+    pub settings: DevelopSettings,
+    pub dest: PathBuf,
 }
 
-/// A message from the export worker: a phase transition, then one final outcome.
+/// The result of a finished export run (one or many images), surfaced once via
+/// [`Exporter::poll`].
+#[derive(Default)]
+pub struct ExportOutcome {
+    /// Files written successfully, in the order they were exported.
+    pub exported: Vec<PathBuf>,
+    /// `(source, reason)` for each image that failed — the rest still export.
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+impl ExportOutcome {
+    /// A user-facing one-line summary for the status bar.
+    pub fn summary(&self) -> String {
+        match (self.exported.as_slice(), self.failed.as_slice()) {
+            ([one], []) => format!("exported {}", one.display()),
+            (ok, []) => format!("exported {} image(s)", ok.len()),
+            (ok, bad) => format!("exported {}, {} failed", ok.len(), bad.len()),
+        }
+    }
+}
+
+/// Where the run is: `done` images finished of `total`, plus the phase of the
+/// one in flight.
+#[derive(Clone, Copy)]
+struct Progress {
+    done: usize,
+    total: usize,
+    phase: ExportPhase,
+}
+
+/// A message from the export worker: progress ticks, then one final outcome.
 enum ExportMsg {
-    Phase(ExportPhase),
+    Progress(Progress),
     Finished(ExportOutcome),
 }
 
-/// Drives a single in-flight full-resolution export off the UI thread.
+/// Drives an in-flight full-resolution export of one or many images off the UI
+/// thread, one image at a time (each is CPU-heavy, so serial keeps the UI and
+/// other work responsive).
 #[derive(Default)]
 pub struct Exporter {
     in_flight: Option<Receiver<ExportMsg>>,
-    /// The phase the worker last reported, for the determinate task strip.
-    phase: Option<ExportPhase>,
+    /// The last progress the worker reported, for the determinate task strip.
+    progress: Option<Progress>,
 }
 
 impl Exporter {
@@ -87,92 +120,105 @@ impl Exporter {
     }
 
     /// `(done, total)` for a determinate bar, or `None` when idle. `total` is
-    /// 100, so `done` reads as a percent driven by the current [`ExportPhase`].
+    /// 100, so `done` reads as an overall percent across all images: each
+    /// completed image is a full slice, and the in-flight one advances by its
+    /// current [`ExportPhase`]'s weight within its own slice.
     pub fn progress(&self) -> Option<(usize, usize)> {
-        self.phase.map(|p| (p.percent_at_start(), 100))
+        self.progress.map(|p| {
+            let per = 100.0 / p.total as f32;
+            let pct = per * (p.done as f32 + p.phase.percent_at_start() as f32 / 100.0);
+            (pct.round() as usize, 100)
+        })
     }
 
-    /// The current phase's label (e.g. `"Rendering"`), or `None` when idle.
-    pub fn phase_label(&self) -> Option<&'static str> {
-        self.phase.map(ExportPhase::label)
+    /// The task-strip label, e.g. `"Rendering"` for one image or `"2/5 —
+    /// Rendering"` for a batch; `None` when idle.
+    pub fn phase_label(&self) -> Option<String> {
+        self.progress.map(|p| {
+            let phase = p.phase.label();
+            if p.total > 1 {
+                format!("{}/{} — {phase}", p.done + 1, p.total)
+            } else {
+                phase.to_string()
+            }
+        })
     }
 
-    /// Spawn a full-res render + encode of `src` (with `settings`) to `dest`.
+    /// Spawn a worker that exports every job in `jobs` (with `format`) in order.
     /// A no-op if one is already running — the caller gates on [`is_busy`].
-    pub fn start(
-        &mut self,
-        ctx: &Context,
-        src: PathBuf,
-        settings: DevelopSettings,
-        dest: PathBuf,
-        format: ExportFormat,
-    ) {
-        if self.in_flight.is_some() {
+    pub fn start(&mut self, ctx: &Context, jobs: Vec<ExportJob>, format: ExportFormat) {
+        if self.in_flight.is_some() || jobs.is_empty() {
             return;
         }
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            // Report each phase as it starts; `request_repaint` wakes the UI so
-            // `poll` picks the transition up promptly.
-            let report = |p: ExportPhase| {
-                let _ = tx.send(ExportMsg::Phase(p));
-                ctx.request_repaint();
-            };
-            let outcome = match run_export(&src, &settings, &dest, format, report) {
-                Ok(()) => ExportOutcome::Done(dest),
-                Err(e) => ExportOutcome::Failed(e),
-            };
+            let total = jobs.len();
+            let mut outcome = ExportOutcome::default();
+            for (done, job) in jobs.into_iter().enumerate() {
+                // Report each phase as it starts; `request_repaint` wakes the UI
+                // so `poll` picks the transition up promptly.
+                let report = |phase: ExportPhase| {
+                    let _ = tx.send(ExportMsg::Progress(Progress { done, total, phase }));
+                    ctx.request_repaint();
+                };
+                match run_export(&job, format, report) {
+                    Ok(()) => outcome.exported.push(job.dest),
+                    Err(e) => outcome.failed.push((job.src, e)),
+                }
+            }
             let _ = tx.send(ExportMsg::Finished(outcome));
             ctx.request_repaint();
         });
         self.in_flight = Some(rx);
-        self.phase = None;
+        self.progress = None;
     }
 
-    /// Drain worker messages: absorb any phase transitions and return the
-    /// outcome exactly once, the frame the job finishes; `None` while it's still
-    /// running or when idle.
+    /// Drain worker messages: absorb progress ticks and return the outcome
+    /// exactly once, the frame the run finishes; `None` while it's still running
+    /// or when idle.
     pub fn poll(&mut self) -> Option<ExportOutcome> {
         loop {
             let recv = self.in_flight.as_ref()?.try_recv();
             match recv {
-                Ok(ExportMsg::Phase(p)) => self.phase = Some(p),
+                Ok(ExportMsg::Progress(p)) => self.progress = Some(p),
                 Ok(ExportMsg::Finished(outcome)) => {
                     self.in_flight = None;
-                    self.phase = None;
+                    self.progress = None;
                     return Some(outcome);
                 }
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => {
                     self.in_flight = None;
-                    self.phase = None;
-                    return Some(ExportOutcome::Failed("export worker stopped".into()));
+                    self.progress = None;
+                    let mut outcome = ExportOutcome::default();
+                    outcome
+                        .failed
+                        .push((PathBuf::new(), "export worker stopped".into()));
+                    return Some(outcome);
                 }
             }
         }
     }
 }
 
-/// Decode → full-res render → encode → write. Runs on the worker thread,
-/// calling `report` as each phase begins.
+/// Decode → full-res render → encode → write one job. Runs on the worker
+/// thread, calling `report` as each phase begins.
 fn run_export(
-    src: &Path,
-    settings: &DevelopSettings,
-    dest: &Path,
+    job: &ExportJob,
     format: ExportFormat,
     mut report: impl FnMut(ExportPhase),
 ) -> Result<(), String> {
     report(ExportPhase::Decoding);
-    let decoded = decode(src).map_err(|e| e.to_string())?;
+    let decoded = decode(&job.src).map_err(|e| e.to_string())?;
     report(ExportPhase::Rendering);
     let out = CpuRenderer::default()
-        .render(&decoded, settings, &RenderParams::full())
+        .render(&decoded, &job.settings, &RenderParams::full())
         .map_err(|e| e.to_string())?;
     report(ExportPhase::Encoding);
     let bytes = export::encode(&out.image, format).map_err(|e| e.to_string())?;
     report(ExportPhase::Writing);
-    std::fs::write(dest, bytes).map_err(|e| format!("writing {}: {e}", dest.display()))
+    std::fs::write(&job.dest, bytes).map_err(|e| format!("writing {}: {e}", job.dest.display()))
 }
 
 /// An Exporter with a hand-driven worker end, so tests control exactly when
@@ -182,7 +228,7 @@ fn hand_driven() -> (Exporter, mpsc::Sender<ExportMsg>) {
     let (tx, rx) = mpsc::channel();
     let exporter = Exporter {
         in_flight: Some(rx),
-        phase: None,
+        progress: None,
     };
     (exporter, tx)
 }
@@ -211,34 +257,60 @@ mod tests {
         }
     }
 
+    fn tick(done: usize, total: usize, phase: ExportPhase) -> ExportMsg {
+        ExportMsg::Progress(Progress { done, total, phase })
+    }
+
     #[test]
     fn poll_absorbs_phase_transitions_then_the_outcome() {
         let (mut exporter, tx) = hand_driven();
         assert!(exporter.is_busy());
         assert_eq!(exporter.progress(), None, "no phase reported yet");
 
-        tx.send(ExportMsg::Phase(ExportPhase::Decoding)).unwrap();
+        // Single-image run: the label is the bare phase, the bar tracks it.
+        tx.send(tick(0, 1, ExportPhase::Decoding)).unwrap();
         assert!(exporter.poll().is_none(), "still running");
         assert_eq!(exporter.progress(), Some((0, 100)));
-        assert_eq!(exporter.phase_label(), Some("Decoding"));
+        assert_eq!(exporter.phase_label().as_deref(), Some("Decoding"));
 
         // Two transitions queued in one frame: poll drains to the latest.
-        tx.send(ExportMsg::Phase(ExportPhase::Rendering)).unwrap();
-        tx.send(ExportMsg::Phase(ExportPhase::Encoding)).unwrap();
+        tx.send(tick(0, 1, ExportPhase::Rendering)).unwrap();
+        tx.send(tick(0, 1, ExportPhase::Encoding)).unwrap();
         assert!(exporter.poll().is_none());
         assert_eq!(exporter.progress(), Some((85, 100)));
-        assert_eq!(exporter.phase_label(), Some("Encoding"));
+        assert_eq!(exporter.phase_label().as_deref(), Some("Encoding"));
 
-        tx.send(ExportMsg::Finished(ExportOutcome::Done(
-            "/tmp/out.jpg".into(),
-        )))
-        .unwrap();
+        let mut outcome = ExportOutcome::default();
+        outcome.exported.push("/tmp/out.jpg".into());
+        tx.send(ExportMsg::Finished(outcome)).unwrap();
         match exporter.poll() {
-            Some(ExportOutcome::Done(p)) => assert_eq!(p, PathBuf::from("/tmp/out.jpg")),
-            other => panic!("expected Done, got {:?}", other.is_some()),
+            Some(o) => {
+                assert_eq!(o.exported, vec![PathBuf::from("/tmp/out.jpg")]);
+                assert_eq!(o.summary(), "exported /tmp/out.jpg");
+            }
+            None => panic!("expected an outcome"),
         }
         assert!(!exporter.is_busy(), "finished");
         assert_eq!(exporter.progress(), None, "idle after finish");
+    }
+
+    #[test]
+    fn batch_progress_advances_by_image_and_labels_the_counter() {
+        let (mut exporter, tx) = hand_driven();
+        // Second of four images, mid-render: one image (25%) fully done, plus
+        // the Rendering weight (15%) of this image's 25% slice ≈ 29%.
+        tx.send(tick(1, 4, ExportPhase::Rendering)).unwrap();
+        assert!(exporter.poll().is_none());
+        assert_eq!(exporter.progress(), Some((29, 100)));
+        assert_eq!(exporter.phase_label().as_deref(), Some("2/4 — Rendering"));
+
+        let outcome = ExportOutcome {
+            exported: vec!["/a.jpg".into(), "/b.jpg".into()],
+            failed: vec![("/c.arw".into(), "boom".into())],
+        };
+        tx.send(ExportMsg::Finished(outcome)).unwrap();
+        let o = exporter.poll().expect("outcome");
+        assert_eq!(o.summary(), "exported 2, 1 failed");
     }
 
     #[test]
@@ -246,8 +318,8 @@ mod tests {
         let (mut exporter, tx) = hand_driven();
         drop(tx); // worker vanished without sending an outcome
         match exporter.poll() {
-            Some(ExportOutcome::Failed(_)) => {}
-            _ => panic!("a disconnected worker should fail the export"),
+            Some(o) => assert_eq!(o.failed.len(), 1, "a disconnected worker fails the run"),
+            None => panic!("a disconnected worker should surface an outcome"),
         }
         assert!(!exporter.is_busy());
     }

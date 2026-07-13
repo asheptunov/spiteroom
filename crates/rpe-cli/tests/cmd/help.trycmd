@@ -2,7 +2,7 @@
 $ rpe --help
 RawPhotoEditor engine CLI
 
-Usage: rpe [OPTIONS] <COMMAND>
+Usage: rpe[EXE] [OPTIONS] <COMMAND>
 
 Commands:
   import   Import RAW files from a directory into the catalog

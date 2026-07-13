@@ -2,7 +2,7 @@
 $ rpe import --help
 Import RAW files from a directory into the catalog
 
-Usage: rpe import [OPTIONS] <DIR>
+Usage: rpe[EXE] import [OPTIONS] <DIR>
 
 Arguments:
   <DIR>  

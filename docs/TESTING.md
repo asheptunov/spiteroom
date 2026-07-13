@@ -95,18 +95,18 @@ Linux runner can't (see **Platforms** below). It mirrors the jobs in
 `.github/workflows/{ci,pr-gate}.yml`; keep it in sync when those change.
 
 ```bash
-scripts/ci-local.sh            # every job (full CI parity)
-scripts/ci-local.sh --fast     # quick jobs only: lint gate deny transcripts test
-scripts/ci-local.sh lint gate  # just the named jobs, in order
-scripts/ci-local.sh --list     # print the job names
+scripts/ci/bootstrap-tools.sh                         # install pinned local CI tools
+scripts/ci-local.sh --pr-body-file .git/pr-body.md    # every job (full CI parity)
+scripts/ci-local.sh --fast --pr-body-file .git/pr-body.md
+scripts/ci-local.sh lint gate --pr-body-file .git/pr-body.md
+scripts/ci-local.sh --list
 ```
 
-Iterate with `--fast` (or a single named job), then run the full set before
-pushing. The fixture jobs (`test`, `parity`, `bench`) fetch the private RAW
-fixtures via an authenticated `gh`. The `gate` job reads the open PR's
-title/body for the branch (falling back to the last commit subject if there's
-no PR yet). First run needs `cargo-llvm-cov`, `cargo-deny`, and `diff-cover`;
-the script names the install command when one is missing.
+Copy `.github/pull_request_template.md` to `.git/pr-body.md`, fill it in, and pass that same file to `--pr-body-file` before a PR exists. With a body file but no title, the gate uses the last commit subject; without a body file and without an open PR, the gate is BLOCKED.
+
+Iterate with `--fast` (or a single named job), then run the full set before pushing. The fast preset is local-only: `lint`, `quick-test`, `transcripts`, `deny`, and `gate`. `quick-test` runs ordinary `cargo test --workspace` without fixture fetching, `RPE_REQUIRE_SAMPLES`, or coverage. The fixture jobs (`test`, `parity`, `bench`) fetch the private RAW fixtures via an authenticated `gh`.
+
+Run `scripts/ci/bootstrap-tools.sh` once to install Rust components plus the exact auxiliary versions in `scripts/ci/tool-versions.env`. Missing or wrong selected prerequisites are reported as BLOCKED with exit 3. Full mode never silently skips required coverage: `test` requires `cargo-llvm-cov` and `diff-cover`, writes reports to `${RPE_CI_ARTIFACT_DIR:-$repo_root}`, and enforces the 80% diff coverage gate against `--base` (default `main`).
 
 ## Test fixtures
 

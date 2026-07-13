@@ -135,10 +135,11 @@ exhausted, or to catch platform-specific failures the Linux runner can't (e.g. a
 `.github/workflows/{ci,pr-gate}.yml`:
 
 ```bash
-scripts/ci-local.sh            # every job (full CI parity)
-scripts/ci-local.sh --fast     # quick jobs only: lint gate deny transcripts test
-scripts/ci-local.sh lint gate  # just the named jobs, in order
-scripts/ci-local.sh --list     # print the job names
+scripts/ci/bootstrap-tools.sh                         # install pinned local CI tools
+scripts/ci-local.sh --pr-body-file .git/pr-body.md    # every job (full CI parity)
+scripts/ci-local.sh --fast --pr-body-file .git/pr-body.md
+scripts/ci-local.sh lint gate --pr-body-file .git/pr-body.md
+scripts/ci-local.sh --list
 ```
 
 See the **Running CI locally** section of [`docs/TESTING.md`](docs/TESTING.md)
