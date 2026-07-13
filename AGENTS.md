@@ -41,6 +41,15 @@ asks for local-only work.
 - Use `cargo fmt --all` for formatting when Rust files change.
 - When source under `crates/*/src` changes, add or update tests unless the PR
   can justify `no-e2e: <reason>`.
+- Never run depth-limited git fetches (`git fetch`/`pull` with `--depth` or
+  `--shallow-since`) in this checkout, including from lane worktrees. A
+  depth-limited fetch converts the full clone to a shallow one (graft points in
+  `.git/shallow`), and all worktrees share the one `.git` store, so it
+  truncates history for every lane at once and breaks merge-base computation.
+  `--depth=1` is fine only inside `.github/workflows/*.yml`, where it runs on
+  throwaway CI runners. If the repo turns up shallow
+  (`git rev-parse --is-shallow-repository` prints `true`), recover with
+  `git fetch --unshallow`.
 
 ## GUI Input Bindings
 
