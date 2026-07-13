@@ -56,6 +56,16 @@ pub enum FileHandling {
 pub struct ImportOptions {
     pub rolls: RollPolicy,
     pub handling: FileHandling,
+    /// Extract each frame of an unpacked roll into its own standalone DNG so
+    /// every burst frame owns exactly one physical file (independently
+    /// deletable/relinkable). Opt-in — it costs ~N× the container's storage.
+    /// Only takes effect with [`RollPolicy::Unpack`] (First/Skip would drop
+    /// frames, so replacing the container would lose data). In Add mode the
+    /// original container, now superseded, is reported for the caller to remove;
+    /// in Copy mode the frames land in the destination and the source is left
+    /// untouched. Any per-frame failure rolls back and falls back to the shared-
+    /// container behaviour, so a roll is never left half-extracted.
+    pub extract_frames: bool,
 }
 
 impl From<RollPolicy> for ImportOptions {
@@ -83,6 +93,14 @@ pub struct ImportReport {
     /// Files that landed in the Copy destination (0 in Add mode; duplicates
     /// the library already holds are pointed at, not copied again).
     pub copied: usize,
+    /// Roll files whose frames were extracted to their own standalone DNGs
+    /// (opt-in `extract_frames`; 0 otherwise).
+    pub rolls_extracted: usize,
+    /// In-place (Add-mode) roll containers fully superseded by per-frame DNGs
+    /// and safe for the caller to remove (recoverably). The catalog itself
+    /// never deletes originals — it hands these back so the GUI/CLI can trash
+    /// them, matching how Delete-from-Disk (#150) is wired.
+    pub replaced_containers: Vec<PathBuf>,
     /// The import event this run created. `Some` for every blocking-path run
     /// ([`import_dir_with`]/[`import_files`]); if the run ends up importing
     /// nothing (all duplicates, all failed), the event row still exists but
@@ -248,6 +266,13 @@ pub struct ProbedFile {
     is_roll: bool,
     /// The file landed in the Copy destination (Copy mode, non-duplicate).
     copied: bool,
+    /// This roll's frames were extracted to their own standalone DNGs.
+    extracted: bool,
+    /// The original container, now fully superseded by per-frame files and safe
+    /// for the caller to remove (recoverably). Only set for in-place (Add-mode)
+    /// extraction — in Copy mode the source is left untouched, so this stays
+    /// `None`.
+    replaced_container: Option<PathBuf>,
 }
 
 /// A prepared probe stage for one import run: the options plus — for Copy
@@ -316,6 +341,8 @@ fn probe_file(path: &Path, plan: &ProbePlan) -> ProbedFile {
             failed,
             is_roll,
             copied: false,
+            extracted: false,
+            replaced_container: None,
         },
         Err(reason) => ProbedFile {
             path: path.to_path_buf(),
@@ -323,12 +350,137 @@ fn probe_file(path: &Path, plan: &ProbePlan) -> ProbedFile {
             failed: vec![(path.to_path_buf(), reason)],
             is_roll: false,
             copied: false,
+            extracted: false,
+            replaced_container: None,
         },
     };
-    if let FileHandling::Copy { dest, dated } = &plan.options.handling {
-        stage_copy(&mut file, dest, *dated, &plan.known);
+    // Roll extraction (opt-in) supersedes the shared-container copy: on success
+    // each frame is its own DNG, so there's nothing left to stage_copy. On any
+    // failure it rolls back and we fall through to today's shared-container path.
+    if !extract_roll(&mut file, &plan.options) {
+        if let FileHandling::Copy { dest, dated } = &plan.options.handling {
+            stage_copy(&mut file, dest, *dated, &plan.known);
+        }
     }
     file
+}
+
+/// Extract every frame of an unpacked roll `file` into its own standalone DNG,
+/// repointing each candidate at its DNG. All-or-nothing: on any failure every
+/// DNG written so far is removed, the candidates are left untouched, and this
+/// returns `false` so the caller falls back to shared-container handling — a
+/// roll is never left half-extracted and no original is ever lost.
+///
+/// Returns `true` only when every frame extracted and verified. The source
+/// container is only read; when it's an in-place (Add-mode) original it's
+/// recorded in `file.replaced_container` for the caller to remove.
+fn extract_roll(file: &mut ProbedFile, options: &ImportOptions) -> bool {
+    // Preconditions: opt-in, a genuine multi-frame roll, and Unpack (First/Skip
+    // import a subset of frames, so removing the container would drop the rest).
+    if !options.extract_frames
+        || !file.is_roll
+        || options.rolls != RollPolicy::Unpack
+        || file.candidates.is_empty()
+    {
+        return false;
+    }
+
+    let container = file.path.clone();
+    let container_hash = file.candidates[0].new.content_hash.clone();
+    let dir = match extraction_dir(file, &options.handling) {
+        Some(dir) if std::fs::create_dir_all(&dir).is_ok() => dir,
+        _ => return false,
+    };
+    let stem = container
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "frame".into());
+
+    // Extract every frame first; only commit once all N are faithful.
+    let mut extracted: Vec<(usize, PathBuf, String, u64)> = Vec::new();
+    for (idx, cand) in file.candidates.iter().enumerate() {
+        let frame = cand.new.frame_index as usize;
+        let Some(dng) = free_frame_path(&dir, &stem, frame) else {
+            rollback_extraction(&extracted);
+            return false;
+        };
+        if rpe_core::extract_frame_to_dng(&container, frame, &dng).is_err() {
+            rollback_extraction(&extracted);
+            return false;
+        }
+        let (Ok(hash), Ok(meta)) = (hash_file(&dng), std::fs::metadata(&dng)) else {
+            let _ = std::fs::remove_file(&dng);
+            rollback_extraction(&extracted);
+            return false;
+        };
+        extracted.push((idx, dng, hash, meta.len()));
+    }
+
+    // Commit: repoint every candidate at its own DNG (own path, own bytes/hash,
+    // now a single-frame file), tagged with the container provenance for dedup.
+    for (idx, dng, hash, size) in extracted {
+        let cand = &mut file.candidates[idx];
+        let origin = format!("{container_hash}:{}", cand.new.frame_index);
+        cand.new.filename = dng
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_default();
+        cand.new.path = dng;
+        cand.new.content_hash = hash;
+        cand.new.file_size = size;
+        cand.new.frame_index = 0;
+        cand.new.roll_origin = Some(origin);
+    }
+    file.extracted = true;
+    match &options.handling {
+        // Copy: the frames now live in the library; the source card file stays.
+        FileHandling::Copy { .. } => file.copied = true,
+        // Add: the in-place container is superseded — hand it back to be trashed.
+        FileHandling::Add => file.replaced_container = Some(container),
+    }
+    true
+}
+
+/// Where a roll's per-frame DNGs should land: the dated/flat Copy destination in
+/// Copy mode, or beside the original (its own folder) for an in-place import.
+fn extraction_dir(file: &ProbedFile, handling: &FileHandling) -> Option<PathBuf> {
+    match handling {
+        FileHandling::Copy { dest, dated } => Some(if *dated {
+            dest.join(dated_subdir(
+                file.candidates[0].new.captured_at.as_deref(),
+                &file.path,
+            ))
+        } else {
+            dest.clone()
+        }),
+        FileHandling::Add => file.path.parent().map(Path::to_path_buf),
+    }
+}
+
+/// A free `<stem>_<NNN>.dng` path in `dir` (suffixing `-1`, `-2`, … on
+/// collision). DNG bytes aren't reproducible, so — unlike a byte-copy — a
+/// name clash is never "the same file"; we just pick the next free name.
+fn free_frame_path(dir: &Path, stem: &str, frame: usize) -> Option<PathBuf> {
+    let base = format!("{stem}_{frame:03}");
+    for n in 0..1000 {
+        let name = if n == 0 {
+            format!("{base}.dng")
+        } else {
+            format!("{base}-{n}.dng")
+        };
+        let path = dir.join(name);
+        if std::fs::symlink_metadata(&path).is_err() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Delete the DNGs written so far by a roll extraction that then failed.
+fn rollback_extraction(written: &[(usize, PathBuf, String, u64)]) {
+    for (_, path, _, _) in written {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Land a probed file at its Copy destination and re-point every candidate
@@ -485,12 +637,26 @@ pub fn insert_probed(
 ) -> Result<()> {
     report.rolls_detected += usize::from(file.is_roll);
     report.copied += usize::from(file.copied);
+    report.rolls_extracted += usize::from(file.extracted);
     report.failed.extend(file.failed);
+    if let Some(container) = file.replaced_container {
+        report.replaced_containers.push(container);
+    }
     for mut cand in file.candidates {
-        if catalog
-            .find_by_hash_and_frame(&cand.new.content_hash, cand.new.frame_index)?
-            .is_some()
-        {
+        // An extracted frame is its own file with its own bytes/hash, so
+        // `(hash, frame)` can't recognise a re-imported container — dedup on the
+        // source provenance instead. A dedup hit means we just re-extracted a
+        // DNG we already have; drop that orphan so a re-import leaves no litter.
+        let duplicate = match &cand.new.roll_origin {
+            Some(origin) => catalog.find_by_roll_origin(origin)?.is_some(),
+            None => catalog
+                .find_by_hash_and_frame(&cand.new.content_hash, cand.new.frame_index)?
+                .is_some(),
+        };
+        if duplicate {
+            if cand.new.roll_origin.is_some() {
+                let _ = std::fs::remove_file(&cand.new.path);
+            }
             report.skipped_duplicates += 1;
             continue;
         }
@@ -548,6 +714,7 @@ fn probe_candidates(
                 develop: DevelopSettings::default(),
                 frame_index: frame as u32,
                 import_id: None,
+                roll_origin: None,
             },
             from_roll: is_roll,
         });

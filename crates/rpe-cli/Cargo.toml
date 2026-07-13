@@ -19,6 +19,9 @@ chrono.workspace = true
 # `png` is additive over the workspace's image features so `rpe render --out`
 # can write developed previews to disk.
 image = { workspace = true, features = ["png"] }
+# Move burst originals superseded by per-frame extraction to the OS Trash
+# (recoverable), same as the GUI's Delete-from-Disk.
+trash = { version = "5.2.6", default-features = false }
 
 [dev-dependencies]
 assert_cmd = "2"

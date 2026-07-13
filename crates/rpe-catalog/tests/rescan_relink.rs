@@ -56,6 +56,7 @@ fn insert_frame_at(cat: &Catalog, path: &Path, hash: &str, frame_index: u32) -> 
         develop: DevelopSettings::default(),
         frame_index,
         import_id: None,
+        roll_origin: None,
     };
     cat.insert_asset(&na).unwrap()
 }

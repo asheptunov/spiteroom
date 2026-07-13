@@ -288,6 +288,9 @@ struct RpeApp {
     roll_policy: rpe_catalog::RollPolicy,
     /// File handling (Add vs Copy + destination), remembered the same way.
     file_handling: rpe_catalog::FileHandling,
+    /// Extract burst/roll frames to standalone DNGs on import, remembered the
+    /// same way.
+    extract_frames: bool,
     status: String,
     /// Which channels the develop histogram draws.
     hist_view: HistogramView,
@@ -480,6 +483,10 @@ struct ImportOverlay {
     copy_dest: String,
     /// Lay copies out in dated subfolders (`YYYY/YYYY-MM-DD/`).
     dated: bool,
+    /// Extract each unpacked burst/roll frame into its own standalone DNG so
+    /// per-frame delete is safe (costs ~N× storage). Only applies with the
+    /// Unpack roll policy.
+    extract_frames: bool,
     /// The scan: each supported file with its checked state. Files already in
     /// the catalog scan in unchecked and can't be checked.
     rows: Vec<(rpe_catalog::ScanCandidate, bool)>,
@@ -681,6 +688,7 @@ impl RpeApp {
             importer: Importer::default(),
             roll_policy: rpe_catalog::RollPolicy::default(),
             file_handling: rpe_catalog::FileHandling::default(),
+            extract_frames: false,
             status: String::new(),
             hist_view: HistogramView::default(),
             sharpen_mask_view: false,
@@ -1187,6 +1195,7 @@ impl RpeApp {
             copy,
             copy_dest,
             dated,
+            extract_frames: self.extract_frames,
             rows: Vec::new(),
             scanned: false,
             error: None,
@@ -1234,6 +1243,7 @@ impl RpeApp {
             .map(|(c, _)| c.path.clone())
             .collect();
         self.roll_policy = ov.rolls;
+        self.extract_frames = ov.extract_frames;
         self.file_handling = if ov.copy {
             rpe_catalog::FileHandling::Copy {
                 dest: PathBuf::from(ov.copy_dest.trim()),
@@ -1245,6 +1255,7 @@ impl RpeApp {
         let options = rpe_catalog::ImportOptions {
             rolls: ov.rolls,
             handling: self.file_handling.clone(),
+            extract_frames: ov.extract_frames,
         };
         let scanned_dir = PathBuf::from(ov.dir.trim());
         let kickoff = rpe_catalog::split_new_paths(&self.session.catalog, picked).and_then(
@@ -1273,6 +1284,15 @@ impl RpeApp {
         }
         match pump.finished {
             Some(ImportOutcome::Done { report, cancelled }) => {
+                // In-place burst originals fully superseded by per-frame DNGs
+                // are moved to the Trash (recoverable), once every frame is
+                // verified. Skip any now unreachable (e.g. unplugged volume)
+                // rather than failing the import.
+                for container in &report.replaced_containers {
+                    if container.exists() {
+                        let _ = trash::delete(container);
+                    }
+                }
                 self.status = import_status(&report, cancelled);
             }
             Some(ImportOutcome::Failed(e)) => self.status = format!("import failed: {e}"),
@@ -1298,8 +1318,13 @@ fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool) -> String 
     } else {
         String::new()
     };
+    let extracted = if report.rolls_extracted > 0 {
+        format!(", extracted {} roll(s)", report.rolls_extracted)
+    } else {
+        String::new()
+    };
     format!(
-        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}",
+        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}",
         report.imported_count(),
         report.skipped_duplicates,
         report.failed.len()
@@ -2514,6 +2539,27 @@ impl RpeApp {
                                     "How to import RAW-burst rolls (e.g. Canon burst CR3s): \
                                      every frame as its own photo, just the first, or not at all",
                                 );
+
+                            // Extraction only makes sense when unpacking every
+                            // frame — First/Skip keep the container, so there's
+                            // nothing to split.
+                            let can_extract = ov.rolls == RollPolicy::Unpack;
+                            ui.add_enabled_ui(can_extract, |ui| {
+                                ui.checkbox(
+                                    &mut ov.extract_frames,
+                                    "Extract each frame to its own file",
+                                )
+                                .on_hover_text(
+                                    "Write every burst frame as its own standalone DNG so a \
+                                     single frame can be deleted without touching the others. \
+                                     Costs ~N× the storage. When adding in place, the original \
+                                     burst file is moved to the Trash once all frames are \
+                                     verified; when copying, the source is left untouched.",
+                                );
+                            });
+                            if !can_extract {
+                                ov.extract_frames = false;
+                            }
                         }
                         ui.separator();
 
@@ -4563,6 +4609,7 @@ mod smoke {
             develop: DevelopSettings::default(),
             frame_index: 0,
             import_id: None,
+            roll_origin: None,
         }
     }
 
@@ -5411,6 +5458,7 @@ mod smoke {
             copy: false,
             copy_dest: String::new(),
             dated: true,
+            extract_frames: false,
             rows: Vec::new(),
             scanned: false,
             error: None,
@@ -5507,6 +5555,7 @@ mod smoke {
             copy: false,
             copy_dest: String::new(),
             dated: true,
+            extract_frames: false,
             rows: Vec::new(),
             scanned: true,
             error: None,

@@ -25,6 +25,7 @@ fn copy_options(dest: &Path, dated: bool) -> ImportOptions {
             dest: dest.to_path_buf(),
             dated,
         },
+        extract_frames: false,
     }
 }
 

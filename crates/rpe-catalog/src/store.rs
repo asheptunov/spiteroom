@@ -67,6 +67,11 @@ pub struct NewAsset {
     pub frame_index: u32,
     /// The import run that's cataloguing this asset, if any.
     pub import_id: Option<ImportId>,
+    /// For a frame extracted from a burst into its own standalone file: the
+    /// source container's `"{content_hash}:{frame}"`, so a re-import of the same
+    /// container is recognised as a duplicate even though the extracted file has
+    /// its own bytes (and hash). `None` for ordinary, non-extracted assets.
+    pub roll_origin: Option<String>,
 }
 
 /// One import run, recorded so its assets can be found as a group later. Only
@@ -88,8 +93,9 @@ pub struct ImportInfo {
 /// Current catalog schema version, stored in SQLite's `PRAGMA user_version`.
 /// v0 = the original unversioned schema (one asset per file, `path` UNIQUE);
 /// v1 = roll-file support (`frame_index` column, `UNIQUE(path, frame_index)`);
-/// v2 = import tracking (`imports` table, `assets.import_id`).
-pub const SCHEMA_VERSION: i32 = 2;
+/// v2 = import tracking (`imports` table, `assets.import_id`);
+/// v3 = burst-frame extraction provenance (`assets.roll_origin`).
+pub const SCHEMA_VERSION: i32 = 3;
 
 /// A catalog database.
 pub struct Catalog {
@@ -233,6 +239,10 @@ impl Catalog {
                 }
                 if from == 1 {
                     self.migrate_v1_to_v2()?;
+                    from = 2;
+                }
+                if from == 2 {
+                    self.migrate_v2_to_v3()?;
                 }
                 report.migrated_from = Some(version);
             } else {
@@ -278,6 +288,7 @@ impl Catalog {
                 notes         TEXT,
                 missing       INTEGER NOT NULL DEFAULT 0,
                 import_id     INTEGER REFERENCES imports(id),
+                roll_origin   TEXT,
                 UNIQUE (path, frame_index)
             );
 
@@ -285,6 +296,7 @@ impl Catalog {
             CREATE INDEX IF NOT EXISTS idx_assets_captured ON assets(captured_at);
             CREATE INDEX IF NOT EXISTS idx_assets_rating   ON assets(rating);
             CREATE INDEX IF NOT EXISTS idx_assets_import   ON assets(import_id);
+            CREATE INDEX IF NOT EXISTS idx_assets_roll_origin ON assets(roll_origin);
 
             CREATE TABLE IF NOT EXISTS tags (
                 id   INTEGER PRIMARY KEY,
@@ -379,6 +391,23 @@ impl Catalog {
         Ok(())
     }
 
+    /// v2 → v3: add the nullable `assets.roll_origin` column that records, for a
+    /// frame extracted from a burst into its own standalone file, the source
+    /// container's `"{content_hash}:{frame}"`. Purely additive (new nullable
+    /// column, no table rebuild); every existing asset's `roll_origin` becomes
+    /// NULL ("not an extracted frame"), which is exactly right.
+    fn migrate_v2_to_v3(&self) -> Result<()> {
+        self.conn.execute_batch(
+            r#"
+            BEGIN;
+            ALTER TABLE assets ADD COLUMN roll_origin TEXT;
+            CREATE INDEX idx_assets_roll_origin ON assets(roll_origin);
+            COMMIT;
+            "#,
+        )?;
+        Ok(())
+    }
+
     /// Number of catalogued assets.
     pub fn count(&self) -> Result<u64> {
         let n: i64 = self
@@ -396,8 +425,8 @@ impl Catalog {
         self.conn.execute(
             r#"INSERT INTO assets
                (path, frame_index, filename, content_hash, file_size, imported_at,
-                captured_at, metadata_json, develop_json, import_id)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,
+                captured_at, metadata_json, develop_json, import_id, roll_origin)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"#,
             params![
                 a.path.to_string_lossy(),
                 a.frame_index,
@@ -409,6 +438,7 @@ impl Catalog {
                 metadata_json,
                 develop_json,
                 a.import_id,
+                a.roll_origin,
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -496,6 +526,22 @@ impl Catalog {
             .query_row(
                 &format!("SELECT {COLS} FROM assets WHERE content_hash = ?1 AND frame_index = ?2"),
                 params![hash, frame_index],
+                |r| self.row_to_asset(r),
+            )
+            .optional()?;
+        self.attach_tags(asset)
+    }
+
+    /// Duplicate lookup for an **extracted** burst frame, keyed on its source
+    /// container provenance (`"{container_hash}:{frame}"`). Frames extracted to
+    /// their own standalone files each have distinct bytes/hash, so `(hash,
+    /// frame)` can't recognise a re-imported container — this can.
+    pub fn find_by_roll_origin(&self, roll_origin: &str) -> Result<Option<Asset>> {
+        let asset = self
+            .conn
+            .query_row(
+                &format!("SELECT {COLS} FROM assets WHERE roll_origin = ?1"),
+                params![roll_origin],
                 |r| self.row_to_asset(r),
             )
             .optional()?;

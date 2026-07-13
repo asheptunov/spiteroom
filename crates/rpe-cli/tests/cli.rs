@@ -69,6 +69,7 @@ fn insert_missing_asset(cat: &Catalog, path: &Path, hash: &str, captured_at: &st
             develop: DevelopSettings::default(),
             frame_index: 0,
             import_id: None,
+            roll_origin: None,
         })
         .unwrap();
     cat.set_missing(id, true).unwrap();
@@ -96,6 +97,7 @@ fn insert_synthetic_asset_with_import(
         develop: DevelopSettings::default(),
         frame_index: 0,
         import_id,
+        roll_origin: None,
     })
     .unwrap();
 }
@@ -620,7 +622,7 @@ fn catalog_info_reports_schema_version_and_backups() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("schema version : 2")
+            predicate::str::contains("schema version : 3")
                 .and(predicate::str::contains("assets         : 0")),
         );
 }
