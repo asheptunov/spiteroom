@@ -499,7 +499,11 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         id: "app.mirror-vertical",
         context: InputContext::App,
         action: Action::MirrorVertical,
-        default: Some(Chord::command_shift(Key::V)),
+        // Not Ctrl/Cmd+Shift+V: eframe's winit layer intercepts any Cmd+V chord
+        // as a Paste command (egui_winit `is_paste_command` ignores Shift) and
+        // never emits the Key::V press, so the shortcut can't reach us. U keeps
+        // it paired with mirror-horizontal's Ctrl/Cmd+Shift+H.
+        default: Some(Chord::command_shift(Key::U)),
     },
     KeyBindingDef {
         id: "develop.rate-0",
@@ -1082,7 +1086,7 @@ mod tests {
             (
                 "app.mirror-vertical",
                 Action::MirrorVertical,
-                format!("{command}+Shift+V"),
+                format!("{command}+Shift+U"),
             ),
         ] {
             let def = DEFAULT_KEY_BINDINGS
