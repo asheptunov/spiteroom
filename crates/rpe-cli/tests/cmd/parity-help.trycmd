@@ -2,7 +2,7 @@
 $ rpe parity --help
 Render a RAW file directly (no catalog) and score its parity against a reference render (e.g. a Lightroom export of the same RAW). Reports a CIELAB difference split into tone (ΔL*) and color (Δa*b*) components
 
-Usage: rpe parity [OPTIONS] <RAW> <REFERENCE>
+Usage: rpe[EXE] parity [OPTIONS] <RAW> <REFERENCE>
 
 Arguments:
   <RAW>        Path to the source RAW file
