@@ -47,6 +47,13 @@ enum Command {
         /// default dated YYYY/YYYY-MM-DD/ layout.
         #[arg(long, requires = "copy_to")]
         flat: bool,
+        /// Extract each frame of an unpacked burst/roll into its own standalone
+        /// DNG so per-frame delete is safe (costs ~N× storage). Only takes
+        /// effect with --rolls=unpack. In Add mode the superseded original is
+        /// moved to the Trash after every frame is verified; in Copy mode the
+        /// frames land in --copy-to and the source is left untouched.
+        #[arg(long)]
+        extract_frames: bool,
     },
     /// Catalog maintenance: info, integrity checks, backups, and recovery.
     Catalog {
@@ -309,6 +316,7 @@ fn main() -> Result<()> {
             rolls,
             copy_to,
             flat,
+            extract_frames,
         } => {
             let handling = match copy_to {
                 Some(dest) => rpe_catalog::FileHandling::Copy { dest, dated: !flat },
@@ -317,6 +325,7 @@ fn main() -> Result<()> {
             let options = rpe_catalog::ImportOptions {
                 rolls: rolls.into(),
                 handling,
+                extract_frames,
             };
             cmd_import(&catalog, &dir, !no_recursive, options)
         }
@@ -420,6 +429,25 @@ fn cmd_import(
             "  {} roll file(s) detected ({:?}): {} frame(s) imported",
             report.rolls_detected, rolls, report.roll_frames_imported
         );
+    }
+    if report.rolls_extracted > 0 {
+        println!(
+            "  {} roll(s) extracted to per-frame DNGs",
+            report.rolls_extracted
+        );
+    }
+    // In-place originals fully superseded by per-frame DNGs: move them to the
+    // Trash (recoverable), matching the GUI's Delete-from-Disk. Skip any that
+    // have gone missing (e.g. an unplugged volume) rather than erroring.
+    for container in &report.replaced_containers {
+        if !container.exists() {
+            println!("  skipped (unreachable) {}", container.display());
+            continue;
+        }
+        match trash::delete(container) {
+            Ok(()) => println!("  trashed original {}", container.display()),
+            Err(e) => println!("  WARN could not trash {}: {e}", container.display()),
+        }
     }
     for (path, reason) in &report.failed {
         println!("  FAILED {}: {reason}", path.display());

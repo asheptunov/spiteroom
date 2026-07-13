@@ -13,6 +13,7 @@ Options:
       --rolls <ROLLS>      How to handle multi-frame roll files (burst CR3s): unpack every frame as its own asset, keep only the first, or skip [default: unpack] [possible values: unpack, first, skip]
       --copy-to <DIR>      Copy files into this folder first and catalogue the copies (Lightroom's Copy; default is Add — reference files in place)
       --flat               With --copy-to: put copies directly in the folder instead of the default dated YYYY/YYYY-MM-DD/ layout
+      --extract-frames     Extract each frame of an unpacked burst/roll into its own standalone DNG so per-frame delete is safe (costs ~N× storage). Only takes effect with --rolls=unpack. In Add mode the superseded original is moved to the Trash after every frame is verified; in Copy mode the frames land in --copy-to and the source is left untouched
   -h, --help               Print help
 
 ```
