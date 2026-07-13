@@ -8,17 +8,13 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
-- Import: **extract burst/roll frames to standalone files** (opt-in) — a
-  multi-frame RAW burst can now be unpacked into one standalone, single-frame
-  **DNG per frame** (bit-identical to the source frame), so each frame owns
-  exactly one physical file and deleting one frame never touches the others.
-  Enable it with the import dialog's *"Extract each frame to its own file"*
-  checkbox or the CLI's `rpe import --extract-frames` (requires `--rolls=unpack`;
-  costs ~N× the container's storage). When adding in place, the original burst
-  container is moved to the Trash once every frame is verified; when copying,
-  the frames land in the copy destination and the source is left untouched. Any
-  per-frame failure rolls back and falls back to the shared-container behaviour,
-  so a roll is never left half-extracted.
+- GUI: **export the whole selection** — File → Export now acts on every selected
+  photo, not just the active one. Exporting several images prompts for a
+  destination folder and writes one `<name>.jpg` per photo (names are
+  uniquified, so nothing is overwritten), rendering each at full resolution off
+  the UI thread with a determinate `n/total` progress bar; a single selection
+  keeps the familiar save-as flow. Each photo exports with its own saved develop
+  settings (the active photo uses its live in-editor edits).
 - GUI: **multi-select in the Library grid and filmstrip** — plain click selects
   one, **Shift+click** selects the range from the last click, **Cmd/Ctrl+click**
   toggles one, and **Cmd/Ctrl+A** selects every visible photo (`Esc` collapses
