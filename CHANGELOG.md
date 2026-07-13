@@ -69,6 +69,12 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- Library: **burst frames extracted to DNGs now show a preview** instead of a
+  grey "(no preview)" tile. Extracted frames store only the raw mosaic (no
+  embedded JPEG), so when a file has no embedded preview the grid, filmstrip, and
+  develop fallback now render a proxy straight from the raw sensor data. This
+  also covers frames extracted before this change (no re-import needed) and any
+  other preview-less RAW.
 - Develop: the white-balance panel now shows the camera's as-shot
   temperature/tint in **both** As-shot and Custom modes (it previously showed a
   placeholder 5500/0 and hid the sliders in As-shot). Switching to Custom seeds

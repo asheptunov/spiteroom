@@ -17,9 +17,11 @@ use std::path::Path;
 use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
 
+use crate::develop::DevelopSettings;
 use crate::error::{CoreError, Result};
 use crate::geometry::apply_orientation;
 use crate::metadata::Orientation;
+use crate::render::{CpuRenderer, RenderParams, Renderer};
 
 /// A decoded preview as a tightly-packed RGBA8 buffer.
 #[derive(Debug, Clone)]
@@ -69,6 +71,31 @@ pub fn embedded_preview(path: &Path) -> Result<Option<PreviewImage>> {
         let (width, height) = (rgba.width(), rgba.height());
         orient_preview(rgba.into_raw(), width, height, orientation)
     }))
+}
+
+/// Render a preview straight from the RAW sensor data, for files that carry no
+/// embedded preview JPEG (e.g. burst frames extracted to DNG, which store only
+/// the mosaic — see [`crate::extract_frame_to_dng`]). Decodes the RAW and runs
+/// the real develop pipeline at [`DevelopSettings::default`], downsampled so the
+/// longer side fits `max_dim`.
+///
+/// Unlike [`embedded_preview`], the render pipeline already applies the RAW's
+/// EXIF orientation, so the result is oriented and must **not** be passed
+/// through [`orient_preview`] again.
+///
+/// This is a fallback: it always demosaics (the expensive stage), so callers
+/// should prefer [`embedded_preview`] when a file has an embedded JPEG and cache
+/// this result. `max_dim` of 0 renders full resolution.
+pub fn render_preview(path: &Path, max_dim: usize) -> Result<PreviewImage> {
+    let raw = crate::raw::decode(path)?;
+    let params = RenderParams::for_max_dim(&raw, max_dim);
+    let out = CpuRenderer::default().render(&raw, &DevelopSettings::default(), &params)?;
+    let img = out.image;
+    Ok(PreviewImage {
+        width: img.width as u32,
+        height: img.height as u32,
+        rgba: img.rgba,
+    })
 }
 
 /// Build a [`PreviewImage`] from a tightly-packed RGBA8 buffer, applying the
