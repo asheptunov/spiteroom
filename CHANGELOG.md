@@ -8,6 +8,12 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- GUI: **general settings persistence + Updates tab** — a new `settings.json`
+  (roaming) holds an auto-check-for-updates toggle and the update channel,
+  editable from a new Settings → Updates tab (the channel is shown read-only
+  until a second channel exists). Local update-check state (last check,
+  skipped version) persists separately under the local app-data dir; a manual
+  "Check now" control lands in a follow-up.
 - Import: **extract burst/roll frames to standalone files** (opt-in) — a
   multi-frame RAW burst can now be unpacked into one standalone, single-frame
   **DNG per frame** (bit-identical to the source frame), so each frame owns

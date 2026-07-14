@@ -21,7 +21,10 @@ chrono.workspace = true
 image = { workspace = true, features = ["png"] }
 # Move burst originals superseded by per-frame extraction to the OS Trash
 # (recoverable), same as the GUI's Delete-from-Disk.
-trash = { version = "5.2.6", default-features = false }
+# `default-features = false` without an explicit coinit feature is a compile-time
+# panic in trash's Windows backend (it refuses to guess a COM threading model);
+# `coinit_apartmentthreaded` restores the crate's own documented default.
+trash = { version = "5.2.6", default-features = false, features = ["coinit_apartmentthreaded"] }
 
 [dev-dependencies]
 assert_cmd = "2"
