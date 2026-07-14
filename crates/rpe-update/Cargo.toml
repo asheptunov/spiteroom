@@ -1,0 +1,16 @@
+[package]
+name = "rpe-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Update-check domain logic for RawPhotoEditor: release feed, version compare, asset selection."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

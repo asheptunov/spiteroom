@@ -1,0 +1,58 @@
+{
+  "_comment": "CONSTRUCTED fixture, not captured. As of this writing asheptunov/raw-photo-editor has no stable (non-prerelease) release yet -- `gh api repos/asheptunov/raw-photo-editor/releases/latest` returns 404, and the only release is the prerelease `test-fixtures` tag. This file is hand-built to match GitHub's documented Releases API schema (https://docs.github.com/en/rest/releases/releases#get-the-latest-release), using field shapes observed from a real `gh api repos/asheptunov/raw-photo-editor/releases` call (id/url/uploader/asset shapes) but with fictional ids, urls and a released vX.Y.Z tag. Replace with a captured fixture once a real stable release exists. This key is not a real GitHub API field and is ignored by the parser (unknown fields are dropped).",
+  "url": "https://api.github.com/repos/asheptunov/raw-photo-editor/releases/1",
+  "html_url": "https://github.com/asheptunov/raw-photo-editor/releases/tag/v0.2.0",
+  "assets_url": "https://api.github.com/repos/asheptunov/raw-photo-editor/releases/1/assets",
+  "upload_url": "https://uploads.github.com/repos/asheptunov/raw-photo-editor/releases/1/assets{?name,label}",
+  "tarball_url": "https://api.github.com/repos/asheptunov/raw-photo-editor/tarball/v0.2.0",
+  "zipball_url": "https://api.github.com/repos/asheptunov/raw-photo-editor/zipball/v0.2.0",
+  "id": 1,
+  "node_id": "RE_kwDOEXAMPLE1",
+  "tag_name": "v0.2.0",
+  "target_commitish": "main",
+  "name": "RawPhotoEditor v0.2.0",
+  "body": "## What's changed\n\n- Example release notes for the constructed test fixture.",
+  "draft": false,
+  "prerelease": false,
+  "immutable": false,
+  "created_at": "2026-07-01T12:00:00Z",
+  "published_at": "2026-07-01T12:05:00Z",
+  "author": {
+    "login": "asheptunov",
+    "id": 7085198,
+    "type": "User",
+    "site_admin": false
+  },
+  "assets": [
+    {
+      "url": "https://api.github.com/repos/asheptunov/raw-photo-editor/releases/assets/1",
+      "id": 1,
+      "node_id": "RA_kwDOEXAMPLE1",
+      "name": "RawPhotoEditor-0.2.0-x64.msi",
+      "label": "",
+      "content_type": "application/x-msi",
+      "state": "uploaded",
+      "size": 45678901,
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000aa",
+      "download_count": 0,
+      "created_at": "2026-07-01T12:03:00Z",
+      "updated_at": "2026-07-01T12:03:05Z",
+      "browser_download_url": "https://github.com/asheptunov/raw-photo-editor/releases/download/v0.2.0/RawPhotoEditor-0.2.0-x64.msi"
+    },
+    {
+      "url": "https://api.github.com/repos/asheptunov/raw-photo-editor/releases/assets/2",
+      "id": 2,
+      "node_id": "RA_kwDOEXAMPLE2",
+      "name": "RawPhotoEditor-0.2.0.dmg",
+      "label": "",
+      "content_type": "application/x-apple-diskimage",
+      "state": "uploaded",
+      "size": 52345678,
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000bb",
+      "download_count": 0,
+      "created_at": "2026-07-01T12:04:00Z",
+      "updated_at": "2026-07-01T12:04:05Z",
+      "browser_download_url": "https://github.com/asheptunov/raw-photo-editor/releases/download/v0.2.0/RawPhotoEditor-0.2.0.dmg"
+    }
+  ]
+}

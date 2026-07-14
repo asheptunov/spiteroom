@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <!--
+          Declares this binary explicitly as NOT needing elevation. Without
+          this, Windows' UAC "installer detection" heuristic elevates any
+          unmanifested exe whose filename contains a keyword like "update" —
+          which every test binary cargo builds for this crate is (named
+          `rpe_update-<hash>.exe`) — and cargo's test harness then fails to
+          launch it with "the requested operation requires elevation".
+        -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>
