@@ -8,17 +8,27 @@
 //!
 //! Only the `Stable` channel has a working feed today; `Nightly` is a named
 //! placeholder (see [`Channel::is_implemented`]) until #185.
+//!
+//! [`download_verified`] downloads a selected [`ReleaseAsset`] to a temp file
+//! and verifies its SHA-256 digest against the release's `SHA256SUMS` asset
+//! (parsed by [`Sums`]) before making it available at its final path — see
+//! `.github/workflows/release.yml`'s `publish` job for how that file is
+//! produced.
 
 pub mod asset;
 pub mod channel;
+pub mod download;
 pub mod error;
 pub mod feed;
 pub mod github;
+pub mod sums;
 pub mod version;
 
 pub use asset::{select_asset, Platform};
 pub use channel::Channel;
+pub use download::{download_verified, Progress};
 pub use error::{Result, UpdateError};
 pub use feed::{Release, ReleaseAsset, ReleaseFeed};
 pub use github::GitHubReleaseFeed;
+pub use sums::Sums;
 pub use version::Version;

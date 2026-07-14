@@ -192,6 +192,12 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           path: artifacts
+      - name: Generate SHA256SUMS
+        working-directory: artifacts
+        run: |
+          shasum -a 256 --text raw-photo-editor-windows-msi/*.msi raw-photo-editor-macos-dmg/*.dmg \
+            | sed 's#  .*/#  #' > SHA256SUMS
+          cat SHA256SUMS
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -199,4 +205,5 @@ jobs:
           files: |
             artifacts/raw-photo-editor-windows-msi/*.msi
             artifacts/raw-photo-editor-macos-dmg/*.dmg
+            artifacts/SHA256SUMS
           prerelease: false
