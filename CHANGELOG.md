@@ -6,6 +6,8 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+## 0.1.0 - 2026-07-13
+
 ### Added
 
 - Import: **extract burst/roll frames to standalone files** (opt-in) — a
@@ -56,45 +58,6 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: 90° rotate left/right and mirror horizontal/vertical (Ctrl+[ /
   Ctrl+] / Ctrl+Shift+H / Ctrl+Shift+U), composing correctly with crop and
   straighten.
-
-### Known limitations
-
-- macOS builds are ad-hoc signed and not notarized — first launch requires
-  right-click → Open (or clearing the quarantine attribute).
-
-### Changed
-
-- Catalog: library filter/sort/paging now run in SQLite (`Catalog::query`),
-  pushing the filter — and, for the common sorts, the ordering and page — into
-  the database so large catalogs stay responsive without loading every asset
-  into memory. Results are identical to the previous in-memory behavior.
-- GUI: the rating keys (`1`–`5`) now **toggle** — pressing the digit an image
-  already has clears the rating to 0 (Lightroom behavior), matching the star
-  strip, which already toggled on click.
-
-### Fixed
-
-- Library: **burst frames extracted to DNGs now show a preview** instead of a
-  grey "(no preview)" tile. Extracted frames store only the raw mosaic (no
-  embedded JPEG), so when a file has no embedded preview the grid, filmstrip, and
-  develop fallback now render a proxy straight from the raw sensor data. This
-  also covers frames extracted before this change (no re-import needed) and any
-  other preview-less RAW.
-- Develop: the white-balance panel now shows the camera's as-shot
-  temperature/tint in **both** As-shot and Custom modes (it previously showed a
-  placeholder 5500/0 and hid the sliders in As-shot). Switching to Custom seeds
-  from the as-shot reading, so As-shot ↔ Custom toggles with no visible change.
-- GUI: Import moved into File → Import… (Ctrl/Cmd+Shift+I); opening it now
-  shows the import dialog directly instead of launching the folder picker.
-- Develop: crop mode now supports zoom and pan (Ctrl+scroll, Ctrl+=/-, Space)
-  instead of being locked to fit; drag the crop rect's center anchor to move
-  it, drag elsewhere to pan. The preview also keeps a gutter around the fit
-  image in every mode, so the crop hint no longer overlaps the top handle.
-
-## 0.1.0 - 2026-07-07
-
-### Added
-
 - Catalog: `rpe catalog info/check/backup/backups/restore` — CLI commands to
   inspect schema version and backups, run an integrity check, take a manual
   backup, and recover a corrupted catalog from backup.
@@ -140,8 +103,34 @@ SemVer with `vX.Y.Z` Git tags.
 - Installed GUI launches write app logs and panic reports under the user's
   local app data logs directory.
 
+### Changed
+
+- Catalog: library filter/sort/paging now run in SQLite (`Catalog::query`),
+  pushing the filter — and, for the common sorts, the ordering and page — into
+  the database so large catalogs stay responsive without loading every asset
+  into memory. Results are identical to the previous in-memory behavior.
+- GUI: the rating keys (`1`–`5`) now **toggle** — pressing the digit an image
+  already has clears the rating to 0 (Lightroom behavior), matching the star
+  strip, which already toggled on click.
+
 ### Fixed
 
+- Library: **burst frames extracted to DNGs now show a preview** instead of a
+  grey "(no preview)" tile. Extracted frames store only the raw mosaic (no
+  embedded JPEG), so when a file has no embedded preview the grid, filmstrip, and
+  develop fallback now render a proxy straight from the raw sensor data. This
+  also covers frames extracted before this change (no re-import needed) and any
+  other preview-less RAW.
+- Develop: the white-balance panel now shows the camera's as-shot
+  temperature/tint in **both** As-shot and Custom modes (it previously showed a
+  placeholder 5500/0 and hid the sliders in As-shot). Switching to Custom seeds
+  from the as-shot reading, so As-shot ↔ Custom toggles with no visible change.
+- GUI: Import moved into File → Import… (Ctrl/Cmd+Shift+I); opening it now
+  shows the import dialog directly instead of launching the folder picker.
+- Develop: crop mode now supports zoom and pan (Ctrl+scroll, Ctrl+=/-, Space)
+  instead of being locked to fit; drag the crop rect's center anchor to move
+  it, drag elsewhere to pan. The preview also keeps a gutter around the fit
+  image in every mode, so the crop hint no longer overlaps the top handle.
 - Portrait photos: thumbnails and previews now honor the camera's EXIF
   orientation instead of showing sideways.
 - White balance: "As shot" and an equivalent custom temperature/tint now
@@ -160,6 +149,8 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Known limitations
 
+- macOS builds are ad-hoc signed and not notarized — first launch requires
+  right-click → Open (or clearing the quarantine attribute).
 - Windows installers are unsigned until code-signing credentials are added.
 - Updates are manual: install newer versions from GitHub Releases.
 - A first-run catalog selector is a planned follow-up.
