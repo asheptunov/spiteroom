@@ -4,6 +4,7 @@ set -uo pipefail
 RPE_CI_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RPE_REPO_ROOT="$(cd "$RPE_CI_LIB_DIR/../.." && pwd)"
 source "$RPE_REPO_ROOT/scripts/ci/tool-versions.env"
+source "$RPE_REPO_ROOT/scripts/ci/python.sh"
 
 export CARGO_TERM_COLOR=always
 export RUSTFLAGS="-D warnings"
@@ -24,21 +25,20 @@ run_or_fail() {
 	"$@" || ci_fail "$job" "$*"
 }
 
-resolve_python() {
-	local candidate
-	for candidate in python3 /usr/bin/python3 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python; do
-		if command -v "$candidate" >/dev/null 2>&1 &&
-			"$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' 2>/dev/null; then
-			command -v "$candidate"
-			return 0
-		fi
-	done
-	return 1
-}
-
 require_python() {
 	local job="$1"
-	PY="${PY:-$(resolve_python)}" || ci_block "$job" "no python3 >= 3.8 found; install Python"
+	require_python_floor "$job" 3 8
+}
+
+require_python_floor() {
+	local job="$1" min_major="$2" min_minor="$3"
+	if [[ -n "${PY:-}" ]]; then
+		python_satisfies "$PY" "$min_major" "$min_minor" ||
+			ci_block "$job" "PY must point to python >= ${min_major}.${min_minor}, found '$PY'"
+	else
+		PY="$(resolve_python "$min_major" "$min_minor")" ||
+			ci_block "$job" "no python3 >= ${min_major}.${min_minor} found; install Python"
+	fi
 	export PY
 }
 
@@ -47,7 +47,7 @@ tool_version() {
 	case "$kind" in
 	cargo) cargo "$name" --version 2>/dev/null | awk '{print $2}' ;;
 	diff-cover)
-		require_python "$3"
+		require_python_floor "$3" 3 10
 		"$PY" - <<'PY'
 import importlib.metadata
 try:
@@ -72,7 +72,7 @@ require_cargo_tool() {
 
 require_diff_cover() {
 	local job="$1" got
-	require_python "$job"
+	require_python_floor "$job" 3 10
 	got="$(tool_version diff-cover diff-cover "$job" || true)"
 	[[ "$got" == "$DIFF_COVER_VERSION" ]] || ci_block "$job" "need diff-cover $DIFF_COVER_VERSION, found '${got:-missing}' (run: bash scripts/ci/bootstrap-tools.sh)"
 }

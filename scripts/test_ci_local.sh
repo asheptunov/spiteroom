@@ -35,6 +35,7 @@ new_repo() {
 	cp "$repo_root/scripts/ci-local.sh" "$dir/scripts/ci-local.sh"
 	cp "$repo_root/scripts/ci/tool-versions.env" "$dir/scripts/ci/tool-versions.env"
 	cp "$repo_root/scripts/ci/lib.sh" "$dir/scripts/ci/lib.sh"
+	cp "$repo_root/scripts/ci/python.sh" "$dir/scripts/ci/python.sh"
 	cp "$repo_root/scripts/ci/jobs/"*.sh "$dir/scripts/ci/jobs/"
 	cat >"$dir/scripts/fetch-sample.sh" <<'SH'
 #!/usr/bin/env bash
@@ -60,9 +61,8 @@ if [[ "${1:-}" == "-" ]]; then
 fi
 exit 0
 SH
-	# resolve_python prefers `python3`, so stub it too — otherwise a system
-	# python3 (macOS) bypasses the stub and the gate capture tests read the
-	# real gate's output instead.
+	# Stub the bare names too — otherwise a system python3 (macOS) can bypass
+	# the test double and the gate capture tests read the real gate's output.
 	cp "$dir/bin/python" "$dir/bin/python3"
 	cat >"$dir/bin/cargo" <<'SH'
 #!/usr/bin/env bash
@@ -87,7 +87,8 @@ SH
 	chmod +x "$dir/bin/python" "$dir/bin/python3" "$dir/bin/cargo" "$dir/bin/gh"
 	(
 		cd "$dir"
-		git init -q -b main
+		git init -q
+		git checkout -q -b main
 		git config user.email ci-local-test@example.invalid
 		git config user.name 'CI Local Test'
 		git config core.autocrlf false
@@ -144,6 +145,12 @@ check_contains "mixed blocker visible" "$tmp/err" "BLOCKED jobs: deny"
 r="$tmp/repo-unselected"
 new_repo "$r"
 check "unselected missing tools ignored" 0 run_ci_command "$r" 'CARGO_DENY_MISSING=1 bash scripts/ci-local.sh transcripts'
+
+r="$tmp/repo-python-resolution"
+new_repo "$r"
+cp "$r/bin/python" "$r/bin/python3.10"
+check "python resolver prefers versioned floor" 0 run_ci_command "$r" 'source scripts/ci/python.sh; resolve_python 3 10'
+check_contains "python resolver selected 3.10" "$tmp/out" "$r/bin/python3.10"
 
 r="$tmp/repo-no-pr"
 new_repo "$r"
