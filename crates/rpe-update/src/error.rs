@@ -28,9 +28,30 @@ pub enum UpdateError {
 
     /// The response was reachable and successfully read, but wasn't a
     /// release feed this crate understands: invalid JSON, or valid JSON
-    /// missing fields the feed parser requires.
+    /// missing fields the feed parser requires. Also used for an unparsable
+    /// or incomplete `SHA256SUMS` file, since that's the same "the server
+    /// sent us something we don't understand" failure mode.
     #[error("update feed response was malformed: {0}")]
     Malformed(String),
+
+    /// A downloaded asset's SHA-256 digest didn't match the expected value
+    /// from `SHA256SUMS`. The partial/corrupt download is deleted before
+    /// this error is returned — callers never see a file left on disk that
+    /// failed verification.
+    #[error(
+        "downloaded file {name} failed SHA-256 verification: expected {expected}, got {actual}"
+    )]
+    ChecksumMismatch {
+        name: String,
+        expected: String,
+        actual: String,
+    },
+
+    /// The download failed partway through (connection reset, truncated
+    /// body, or a local I/O error writing the temp file). The partial
+    /// download is deleted before this error is returned.
+    #[error("download of {name} failed: {message}")]
+    DownloadFailed { name: String, message: String },
 }
 
 pub type Result<T> = std::result::Result<T, UpdateError>;

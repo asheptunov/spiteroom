@@ -15,6 +15,11 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- Release pipeline: the `release.yml` `publish` job now generates and
+  publishes a `SHA256SUMS` asset alongside the MSI/DMG; `rpe-update` gains
+  download-to-temp with SHA-256 verification against it (progress-reporting,
+  hard failure + cleanup on mismatch) for the GUI update-download flow to
+  build on (#182).
 - GUI: **general settings persistence + Updates tab** — a new `settings.json`
   (roaming) holds an auto-check-for-updates toggle and the update channel,
   editable from a new Settings → Updates tab (the channel is shown read-only
