@@ -12,6 +12,7 @@ authors = ["RawPhotoEditor"]
 # Internal crates
 rpe-core = { path = "crates/rpe-core" }
 rpe-catalog = { path = "crates/rpe-catalog" }
+rpe-update = { path = "crates/rpe-update" }
 
 # RAW decoding + image handling
 rawler = "0.7"
@@ -43,6 +44,10 @@ clap = { version = "4", features = ["derive"] }
 # it doesn't drag in tokio. rustls-only TLS backend keeps us off the system's
 # OpenSSL/Schannel differences across the Windows/macOS release targets.
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+# Opens the platform's default browser on a release page URL (issue #180's
+# "open release page" button). No async, no extra transitive deps beyond the
+# OS shell-out each platform already uses (`cmd /C start`, `open`, `xdg-open`).
+open = "5"
 
 # Benchmarking (dev-only)
 criterion = "0.8"

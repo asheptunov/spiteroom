@@ -58,6 +58,7 @@ pub enum Action {
     Flag(Flag),
     ToggleDebugOverlay,
     OpenImport,
+    CheckForUpdates,
     /// Develop: hide the surrounding panels and show only the image.
     ToggleFullscreen,
     /// Library: add every visible photo to the multi-selection.
@@ -93,6 +94,7 @@ impl Action {
             Action::Flag(Flag::Unflagged) => "Clear flag".into(),
             Action::ToggleDebugOverlay => "Toggle debug overlay".into(),
             Action::OpenImport => "Import photos".into(),
+            Action::CheckForUpdates => "Check for updates".into(),
             Action::ToggleFullscreen => "Toggle fullscreen".into(),
             Action::SelectAll => "Select all".into(),
             Action::DeletePhotos => "Delete photo(s)".into(),
@@ -109,6 +111,7 @@ impl Action {
             | Action::Redo
             | Action::ToggleDebugOverlay
             | Action::OpenImport
+            | Action::CheckForUpdates
             | Action::SelectAll
             | Action::DeletePhotos
             | Action::RotateLeft
@@ -153,6 +156,7 @@ impl fmt::Display for Action {
             Action::Flag(Flag::Unflagged) => f.write_str("flag-unflag"),
             Action::ToggleDebugOverlay => f.write_str("toggle-debug-overlay"),
             Action::OpenImport => f.write_str("open-import"),
+            Action::CheckForUpdates => f.write_str("check-for-updates"),
             Action::ToggleFullscreen => f.write_str("toggle-fullscreen"),
             Action::SelectAll => f.write_str("select-all"),
             Action::DeletePhotos => f.write_str("delete-photos"),
@@ -187,6 +191,7 @@ impl FromStr for Action {
             "flag-unflag" => return Ok(Action::Flag(Flag::Unflagged)),
             "toggle-debug-overlay" => return Ok(Action::ToggleDebugOverlay),
             "open-import" => return Ok(Action::OpenImport),
+            "check-for-updates" => return Ok(Action::CheckForUpdates),
             "toggle-fullscreen" => return Ok(Action::ToggleFullscreen),
             "select-all" => return Ok(Action::SelectAll),
             "delete-photos" => return Ok(Action::DeletePhotos),
@@ -458,6 +463,12 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::App,
         action: Action::SelectAll,
         default: Some(Chord::command(Key::A)),
+    },
+    KeyBindingDef {
+        id: "app.check-for-updates",
+        context: InputContext::App,
+        action: Action::CheckForUpdates,
+        default: Some(Chord::command_shift(Key::K)),
     },
     KeyBindingDef {
         id: "app.delete-photos",
@@ -1051,6 +1062,7 @@ mod tests {
             Action::Flag(Flag::Unflagged),
             Action::ToggleDebugOverlay,
             Action::OpenImport,
+            Action::CheckForUpdates,
             Action::ToggleFullscreen,
             Action::SelectAll,
             Action::DeletePhotos,
@@ -1314,6 +1326,28 @@ mod tests {
             .find(|d| d.id == "app.open-import")
             .expect("app.open-import must be registered");
         assert_eq!(def.action, Action::OpenImport);
+        let chord = def.default.expect("must have a default chord");
+
+        let collisions: Vec<_> = DEFAULT_KEY_BINDINGS
+            .iter()
+            .filter(|other| other.id != def.id)
+            .filter(|other| other.default == Some(chord))
+            .map(|other| other.id)
+            .collect();
+        assert!(
+            collisions.is_empty(),
+            "{chord} already bound to {collisions:?}"
+        );
+    }
+
+    #[test]
+    fn check_for_updates_binding_has_a_default_and_does_not_collide() {
+        let def = DEFAULT_KEY_BINDINGS
+            .iter()
+            .find(|d| d.id == "app.check-for-updates")
+            .expect("app.check-for-updates must be registered");
+        assert_eq!(def.action, Action::CheckForUpdates);
+        assert_eq!(def.context, InputContext::App);
         let chord = def.default.expect("must have a default chord");
 
         let collisions: Vec<_> = DEFAULT_KEY_BINDINGS

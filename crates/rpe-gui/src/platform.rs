@@ -8,6 +8,7 @@
 //! - [`renderer`] — which eframe rendering backend to request.
 //! - [`pick_folder`] — a native folder-selection dialog.
 //! - [`pick_save_file`] — a native save-file dialog.
+//! - [`open_url`] — open a URL in the default browser.
 //!
 //! The same `eframe`/`egui` view runs natively on all three platforms; only the
 //! glue below is conditional.
@@ -128,4 +129,11 @@ pub fn pick_save_file(default_name: &str) -> Option<PathBuf> {
         "--title=Export image",
         &format!("--filename={default_name}"),
     ])
+}
+
+/// Opens `url` in the platform's default browser (issue #180's "open release
+/// page" button). Uses the `open` crate, which shells out to each platform's
+/// native opener (`cmd /C start`, `open`, `xdg-open`) — no extra runtime deps.
+pub fn open_url(url: &str) -> Result<(), String> {
+    open::that(url).map_err(|e| format!("failed to open {url}: {e}"))
 }
