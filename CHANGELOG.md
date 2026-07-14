@@ -13,6 +13,15 @@ SemVer with `vX.Y.Z` Git tags.
   clicks (Shift range, Cmd/Ctrl toggle) and the Develop filmstrip behave as
   before.
 
+### Fixed
+
+- Release builds now verify the binary embeds its git commit — a release
+  build that can't resolve a real git SHA fails at compile time instead of
+  silently shipping `"unknown"`, and both installer pipelines check the
+  built binary for a real SHA before packaging.
+
+## 0.1.0 - 2026-07-13
+
 ### Added
 
 - Release pipeline: the `release.yml` `publish` job now generates and

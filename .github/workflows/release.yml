@@ -90,6 +90,12 @@ jobs:
         run: dotnet tool install --global wix --version 7.0.0
       - name: Build GUI
         run: cargo build -p rpe-gui --release
+      - name: Verify embedded git SHA
+        shell: pwsh
+        run: |
+          $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
+          $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
+          python scripts/check_git_sha.py $sourceExe
       - name: Build MSI
         shell: pwsh
         run: |
@@ -153,6 +159,8 @@ jobs:
             "$target_dir/x86_64-apple-darwin/release/rpe-gui" \
             -output target/universal/rpe-gui
           lipo -archs target/universal/rpe-gui
+      - name: Verify embedded git SHA
+        run: python3 scripts/check_git_sha.py target/universal/rpe-gui
       - name: Build DMG
         run: |
           version="${{ steps.version.outputs.version }}"
