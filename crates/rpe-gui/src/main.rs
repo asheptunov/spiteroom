@@ -228,6 +228,21 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Build the "before" develop settings for the before/after comparison.
+///
+/// All tonal/color adjustments reset to their defaults, but the working crop and
+/// orientation are carried over so both halves share the same framing — only the
+/// develop *look* differs, not the framing (issue #161). Carrying the geometry
+/// (rather than a full `DevelopSettings::default()`) is what keeps the two sides
+/// aligned when the photo is cropped.
+fn before_compare_settings(working: &DevelopSettings) -> DevelopSettings {
+    DevelopSettings {
+        crop: working.crop,
+        orientation: working.orientation,
+        ..DevelopSettings::default()
+    }
+}
+
 /// One active Library sidebar selection. `None` (not part of this enum —
 /// see [`RpeApp::library_filter`]) means "All Photos". The sidebar has one
 /// section per variant; selecting a row in either section replaces whatever
@@ -2042,7 +2057,7 @@ impl RpeApp {
             } else {
                 self.before_after
             };
-            let before_settings = DevelopSettings::default();
+            let before_settings = before_compare_settings(&self.working);
             if compare.needs_before() {
                 // The before view always shows the photo, never the mask.
                 self.before_preview.update(
@@ -4611,6 +4626,36 @@ mod smoke {
         let catalog = root.path().join("missing").join("catalog.rpedb");
         ensure_catalog_parent(&catalog).unwrap();
         assert!(catalog.parent().unwrap().is_dir());
+    }
+
+    #[test]
+    fn before_compare_carries_crop_and_orientation_but_resets_edits() {
+        // The working state: a crop + orientation plus some tonal/color edits.
+        let working = DevelopSettings {
+            crop: Some(Crop {
+                x: 0.1,
+                y: 0.2,
+                width: 0.5,
+                height: 0.4,
+                angle: 3.0,
+            }),
+            orientation: Some(Orientation::Rotate90),
+            exposure: 1.5,
+            contrast: 40.0,
+            saturation: -20.0,
+            ..DevelopSettings::default()
+        };
+
+        let before = before_compare_settings(&working);
+
+        // Framing is shared, so before/after line up.
+        assert_eq!(before.crop, working.crop);
+        assert_eq!(before.orientation, working.orientation);
+        // ...but the tonal/color look is reset to the as-shot baseline.
+        let baseline = DevelopSettings::default();
+        assert_eq!(before.exposure, baseline.exposure);
+        assert_eq!(before.contrast, baseline.contrast);
+        assert_eq!(before.saturation, baseline.saturation);
     }
 
     #[test]
