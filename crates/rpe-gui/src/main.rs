@@ -22,6 +22,7 @@ mod platform;
 mod settings;
 mod tasks;
 mod textures;
+mod update_check;
 mod zoom;
 
 use std::{
@@ -46,9 +47,10 @@ use develop_preview::LivePreview;
 use export::{ExportJob, Exporter};
 use import::{ImportOutcome, Importer};
 use keymap::{Action, InputContext, Keymap, MouseGesture};
-use settings::Settings;
+use settings::{Settings, UpdateState};
 use tasks::TaskStatus;
 use textures::ImageStore;
+use update_check::{UpdateCheckOutcome, UpdateChecker};
 use zoom::PreviewZoom;
 
 fn main() -> eframe::Result<()> {
@@ -413,6 +415,20 @@ struct RpeApp {
     settings: Settings,
     /// Open Settings overlay (File > Settings), if any.
     settings_overlay: Option<SettingsOverlay>,
+    /// Background manual update check (File > Check for Updates, or the
+    /// Updates settings tab's "Check now" button).
+    update_checker: UpdateChecker,
+    /// Local update-check state (last check time, dismissed version),
+    /// persisted to `update_state.json`.
+    update_state: UpdateState,
+    /// Outcome of the last finished update check, shown in the Updates tab
+    /// and (for `Available`) as a toast-style notice near the top bar.
+    last_update_check: Option<UpdateCheckOutcome>,
+    /// `notes_summary` of `last_update_check`'s release notes, computed once
+    /// in `pump_update_check` rather than every frame the Updates tab renders
+    /// an `Available` outcome (the notes text itself never changes between
+    /// frames).
+    last_update_notes_summary: Option<String>,
     /// Open "Check Catalog Integrity…" results overlay, if any.
     integrity_overlay: Option<IntegrityReport>,
     /// Pending delete confirmation (Remove from Catalog / Delete from Disk),
@@ -815,6 +831,10 @@ impl RpeApp {
             keymap: keymap_report.keymap,
             settings: Settings::load(),
             settings_overlay: None,
+            update_checker: UpdateChecker::default(),
+            update_state: UpdateState::load(),
+            last_update_check: None,
+            last_update_notes_summary: None,
             integrity_overlay: None,
             delete_prompt: None,
             debug_overlay: false,
@@ -1504,6 +1524,22 @@ fn import_row_label(info: &ImportInfo) -> String {
     }
 }
 
+/// A short one-line summary of a release's (Markdown) notes body, shown under
+/// the "Update available" message in the Updates tab: the first non-empty
+/// line, stripped of a leading Markdown heading marker, capped so a long
+/// paragraph doesn't blow out the settings window.
+fn notes_summary(notes: &str) -> String {
+    const MAX_CHARS: usize = 160;
+    let first_line = notes
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .trim_start_matches('#')
+        .trim();
+    truncate(first_line, MAX_CHARS)
+}
+
 impl RpeApp {
     // eframe 0.34 hands us the root `Ui` (not a `Context`); panels are shown
     // with `show_inside(ui)`. Called from `RpeAppState`'s `eframe::App` impl —
@@ -1531,7 +1567,8 @@ impl RpeApp {
         if let Some(outcome) = self.exporter.poll() {
             self.status = outcome.summary();
         }
-        if self.exporter.is_busy() || self.importer.is_busy() {
+        self.pump_update_check();
+        if self.exporter.is_busy() || self.importer.is_busy() || self.update_checker.is_busy() {
             ctx.request_repaint();
         }
     }
@@ -1582,6 +1619,17 @@ impl RpeApp {
                     }
                     if ui.button("Settings...").clicked() {
                         self.open_settings_overlay();
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.update_checker.is_busy(),
+                            egui::Button::new("Check for Updates"),
+                        )
+                        .on_hover_text("Check GitHub for a newer release")
+                        .clicked()
+                    {
+                        self.start_update_check(ui.ctx());
                         ui.close();
                     }
                     ui.separator();
@@ -3153,6 +3201,7 @@ impl RpeApp {
         let mut cancel = false;
         let mut reset = false;
         let mut toggle_debug: Option<bool> = None;
+        let mut check_for_updates = false;
         let binding_width = (overlay.max_binding_chars() as f32 * 8.0).max(150.0);
 
         egui::Window::new("Settings")
@@ -3287,6 +3336,58 @@ impl RpeApp {
                                     });
                             });
                         });
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !self.update_checker.is_busy(),
+                                    egui::Button::new("Check now"),
+                                )
+                                .clicked()
+                            {
+                                check_for_updates = true;
+                            }
+                            if self.update_checker.is_busy() {
+                                ui.spinner();
+                                ui.label("Checking…");
+                            }
+                        });
+                        match self.update_state.last_check.as_deref() {
+                            Some(when) => ui.label(format!("Last checked: {when}")),
+                            None => ui.label("Last checked: never"),
+                        };
+                        if let Some(outcome) = &self.last_update_check {
+                            ui.add_space(4.0);
+                            match outcome {
+                                UpdateCheckOutcome::UpToDate => {
+                                    ui.label("RawPhotoEditor is up to date.");
+                                }
+                                UpdateCheckOutcome::Available {
+                                    version, html_url, ..
+                                } => {
+                                    ui.colored_label(
+                                        egui::Color32::LIGHT_GREEN,
+                                        format!("Update available: v{version}"),
+                                    );
+                                    if let Some(summary) = &self.last_update_notes_summary {
+                                        ui.label(summary);
+                                    }
+                                    if ui.button("View release on GitHub").clicked() {
+                                        if let Err(e) = platform::open_url(html_url) {
+                                            overlay.error = Some(e);
+                                        }
+                                    }
+                                }
+                                UpdateCheckOutcome::Failed(e) => {
+                                    ui.colored_label(
+                                        egui::Color32::LIGHT_RED,
+                                        format!("Check failed: {e}"),
+                                    );
+                                }
+                            }
+                        }
                     }
                     SettingsTab::Developer => {
                         let mut show_debug = self.debug_overlay;
@@ -3325,6 +3426,9 @@ impl RpeApp {
 
         if let Some(show) = toggle_debug {
             self.debug_overlay = show;
+        }
+        if check_for_updates {
+            self.start_update_check(ctx);
         }
 
         let mut close_overlay = false;
@@ -3441,6 +3545,49 @@ impl RpeApp {
         if !keep_open {
             self.integrity_overlay = None;
         }
+    }
+
+    /// Spawns a background check against the GitHub releases feed for
+    /// `self.settings.channel` (File > Check for Updates, or the Updates tab's
+    /// "Check now" button). A no-op while one is already running.
+    fn start_update_check(&mut self, ctx: &egui::Context) {
+        if self.update_checker.is_busy() {
+            return;
+        }
+        self.status = "Checking for updates…".into();
+        let feed = rpe_update::GitHubReleaseFeed::from_env("asheptunov", "raw-photo-editor");
+        self.update_checker
+            .start(ctx, feed, rpe_update::Channel::Stable);
+    }
+
+    /// Absorbs a finished update check (if any) into `last_update_check`,
+    /// updates the status bar, and persists the result to `update_state.json`.
+    fn pump_update_check(&mut self) {
+        let Some(outcome) = self.update_checker.poll() else {
+            return;
+        };
+        self.status = match &outcome {
+            UpdateCheckOutcome::UpToDate => "RawPhotoEditor is up to date".to_string(),
+            UpdateCheckOutcome::Available { version, .. } => {
+                format!("Update available: v{version}")
+            }
+            UpdateCheckOutcome::Failed(e) => format!("Update check failed: {e}"),
+        };
+        // Only a successful check (up to date or a newer version found) counts
+        // as a "last check" for the Updates tab; a failed check leaves the
+        // previous successful timestamp in place rather than overwriting it
+        // with a check that told us nothing.
+        if !matches!(outcome, UpdateCheckOutcome::Failed(_)) {
+            self.update_state.last_check = Some(chrono::Utc::now().to_rfc3339());
+            let _ = self.update_state.save();
+        }
+        self.last_update_notes_summary = match &outcome {
+            UpdateCheckOutcome::Available { notes, .. } if !notes.is_empty() => {
+                Some(notes_summary(notes))
+            }
+            _ => None,
+        };
+        self.last_update_check = Some(outcome);
     }
 
     /// Applies and saves every dirty part of the Settings overlay (keybinding
@@ -4003,6 +4150,9 @@ impl RpeApp {
             if action == Action::OpenImport {
                 self.open_import_overlay();
             }
+            if action == Action::CheckForUpdates {
+                self.start_update_check(ctx);
+            }
             if action == Action::SelectAll {
                 let order = self.visible_asset_ids();
                 self.session.select_all(&order);
@@ -4075,6 +4225,7 @@ impl RpeApp {
                 // Dispatched above, unconditionally, before the Develop gate.
                 Action::ToggleDebugOverlay => {}
                 Action::OpenImport => {}
+                Action::CheckForUpdates => {}
                 Action::SelectAll => {}
                 Action::DeletePhotos => {}
             }
@@ -6684,5 +6835,160 @@ mod smoke {
             "cancelling never saves"
         );
         assert!(harness.state().settings_overlay.is_none());
+    }
+
+    // ---- manual update check (#180) ---------------------------------------
+    //
+    // The Available/Failed cases only need to prove the Updates tab renders
+    // each `UpdateCheckOutcome` correctly, so they drive `update_checker`
+    // directly through `update_check::hand_driven` (no thread, no network) —
+    // the worker plumbing itself is already covered end-to-end by
+    // `update_check::tests`. One real click-through test (`check_now_reports_
+    // up_to_date`, below) exercises the full path: click -> `start_update_
+    // check` -> `GitHubReleaseFeed::from_env` -> real HTTP round-trip against
+    // a throwaway local `TcpListener` (via `RPE_UPDATE_FEED_BASE_URL`, see
+    // rpe-update::github) -> render. The listener itself is
+    // `rpe_update::test_support`, shared with that crate's own
+    // `tests/github_feed.rs` rather than reimplemented here.
+    use rpe_update::test_support::{http_ok_json, serve_once};
+
+    /// Processes a queued `Check now` click (which starts the background
+    /// checker) and then runs `harness` until it finishes, or a generous cap
+    /// of frames elapses — the same "keep pumping until the background worker
+    /// reports back" idiom the import/export tests use for their own workers.
+    /// The `settings_overlay_ui`-only render closure never calls
+    /// `pump_update_check` (only the real `RpeApp::ui` frame loop does), so
+    /// this drives it directly each iteration, standing in for that frame.
+    fn run_until_check_finishes(harness: &mut egui_kittest::Harness<'static, RpeApp>) {
+        // A bare `run()` panics once the spinner's repaint request pushes past
+        // its max-steps guard, so every step below uses `run_steps(1)`.
+        harness.run_steps(1); // processes the click, which calls start_update_check
+        for _ in 0..200 {
+            harness.state_mut().pump_update_check();
+            if !harness.state().update_checker.is_busy() {
+                harness.run_steps(1);
+                return;
+            }
+            harness.run_steps(1);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("update check did not finish in time");
+    }
+
+    /// Sets `RPE_UPDATE_FEED_BASE_URL` for the duration of `body`, restoring
+    /// (or clearing) it afterward. Tests in this module never run this env var
+    /// concurrently with each other (Rust's test harness runs `#[test]`s in
+    /// parallel by default, so this is scoped narrowly and restored
+    /// immediately to minimize cross-test interference).
+    fn with_feed_base_url<R>(url: &str, body: impl FnOnce() -> R) -> R {
+        use rpe_update::github::BASE_URL_ENV_VAR;
+        // SAFETY: single-process test env var mutation; restored before return.
+        let previous = std::env::var_os(BASE_URL_ENV_VAR);
+        unsafe { std::env::set_var(BASE_URL_ENV_VAR, url) };
+        let result = body();
+        match previous {
+            Some(v) => unsafe { std::env::set_var(BASE_URL_ENV_VAR, v) },
+            None => unsafe { std::env::remove_var(BASE_URL_ENV_VAR) },
+        }
+        result
+    }
+
+    fn release_json(tag: &str) -> String {
+        format!(
+            "{{\"tag_name\":\"{tag}\",\"html_url\":\"https://github.com/asheptunov/raw-photo-editor/releases/tag/{tag}\",\"body\":\"Notes: something changed.\",\"draft\":false,\"prerelease\":false,\"assets\":[]}}"
+        )
+    }
+
+    #[test]
+    fn check_now_reports_up_to_date() {
+        use egui_kittest::kittest::Queryable;
+        let current_tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+        let body = http_ok_json(&release_json(&current_tag));
+        let base_url = serve_once(Box::leak(body.into_boxed_str()));
+
+        let (app, _ids) = app_with_photos(1);
+        let mut harness = settings_overlay_harness(app);
+        harness.get_by_label("Updates").click();
+        harness.run();
+
+        with_feed_base_url(&base_url, || {
+            harness.get_by_label("Check now").click();
+            run_until_check_finishes(&mut harness);
+        });
+
+        assert!(matches!(
+            harness.state().last_update_check,
+            Some(UpdateCheckOutcome::UpToDate)
+        ));
+        assert!(harness.state().update_state.last_check.is_some());
+        harness.run();
+        assert!(harness
+            .query_by_label("RawPhotoEditor is up to date.")
+            .is_some());
+    }
+
+    /// Drives the Updates tab's `Available` rendering directly through the
+    /// hand-driven `update_checker` seam — no thread or network, since only
+    /// the render path (not the worker plumbing) is under test here.
+    #[test]
+    fn updates_tab_renders_an_available_outcome_with_a_release_link() {
+        use egui_kittest::kittest::Queryable;
+        let (app, _ids) = app_with_photos(1);
+        let mut harness = settings_overlay_harness(app);
+        harness.get_by_label("Updates").click();
+        harness.run();
+
+        let (checker, tx) = update_check::hand_driven();
+        harness.state_mut().update_checker = checker;
+        tx.send(UpdateCheckOutcome::Available {
+            version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
+            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            notes: "Notes: something changed.".into(),
+        })
+        .unwrap();
+        harness.state_mut().pump_update_check();
+        harness.run();
+
+        match &harness.state().last_update_check {
+            Some(UpdateCheckOutcome::Available {
+                version, html_url, ..
+            }) => {
+                assert_eq!(version.to_string(), "999.0.0");
+                assert!(html_url.ends_with("v999.0.0"));
+            }
+            _ => panic!("expected Available"),
+        }
+        assert!(harness
+            .query_by_label("Update available: v999.0.0")
+            .is_some());
+        assert!(harness.query_by_label("View release on GitHub").is_some());
+    }
+
+    /// Drives the Updates tab's `Failed` rendering directly through the
+    /// hand-driven `update_checker` seam, same rationale as the `Available`
+    /// test above.
+    #[test]
+    fn updates_tab_renders_a_failed_outcome_explicitly() {
+        use egui_kittest::kittest::Queryable as _;
+        let (app, _ids) = app_with_photos(1);
+        let mut harness = settings_overlay_harness(app);
+        harness.get_by_label("Updates").click();
+        harness.run();
+
+        let (checker, tx) = update_check::hand_driven();
+        harness.state_mut().update_checker = checker;
+        tx.send(UpdateCheckOutcome::Failed("no network".into()))
+            .unwrap();
+        harness.state_mut().pump_update_check();
+        harness.run();
+
+        match &harness.state().last_update_check {
+            Some(UpdateCheckOutcome::Failed(_)) => {}
+            _ => panic!("expected Failed"),
+        }
+        // A failed check must not silently look like success in the tab: the
+        // status bar names the failure explicitly (the exact wording is
+        // exercised at the unit level in `update_check::tests`).
+        assert!(harness.state().status.contains("Update check failed"));
     }
 }

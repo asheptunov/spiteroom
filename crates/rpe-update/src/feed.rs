@@ -13,14 +13,20 @@ pub struct ReleaseAsset {
     pub size: u64,
 }
 
-/// A release as reported by a [`ReleaseFeed`]: just enough to compare
-/// versions and pick a platform asset. Deliberately not the full GitHub API
-/// shape (release notes body, author, etc.) — this crate only needs what
-/// drives the update-check decision.
+/// A release as reported by a [`ReleaseFeed`]: enough to compare versions,
+/// pick a platform asset, and let a caller point the user at the release
+/// (page link + notes summary). Deliberately not the full GitHub API shape
+/// (author, timestamps, etc.) — this crate only needs what drives the
+/// update-check decision and the GUI's notification (#180).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     /// The raw tag name, e.g. `"v1.2.3"`.
     pub tag_name: String,
+    /// The release's page on GitHub, e.g.
+    /// `"https://github.com/asheptunov/raw-photo-editor/releases/tag/v1.2.3"`.
+    pub html_url: String,
+    /// The release notes body (Markdown), empty if the release has none.
+    pub body: String,
     pub assets: Vec<ReleaseAsset>,
 }
 

@@ -21,7 +21,10 @@ pub mod download;
 pub mod error;
 pub mod feed;
 pub mod github;
+pub mod outcome;
 pub mod sums;
+#[doc(hidden)]
+pub mod test_support;
 pub mod version;
 
 pub use asset::{select_asset, Platform};
@@ -30,5 +33,6 @@ pub use download::{download_verified, Progress};
 pub use error::{Result, UpdateError};
 pub use feed::{Release, ReleaseAsset, ReleaseFeed};
 pub use github::GitHubReleaseFeed;
+pub use outcome::{check_for_update, UpdateOutcome};
 pub use sums::Sums;
 pub use version::Version;
