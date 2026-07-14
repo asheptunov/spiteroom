@@ -54,6 +54,7 @@ $wix = "C:\Program Files\WiX Toolset v7.0\bin\wix.exe"
 cargo build -p rpe-gui --release
 $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
 $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
+python scripts/check_git_sha.py $sourceExe
 New-Item -ItemType Directory -Force target\wix | Out-Null
 & $wix build -acceptEula wix7 -arch x64 `
   -d ProductVersion=$version `
@@ -86,6 +87,7 @@ universal binary.
 version="0.1.0"
 
 cargo build -p rpe-gui --release
+python3 scripts/check_git_sha.py target/release/rpe-gui
 bash scripts/make_macos_bundle.sh \
   --version "$version" \
   --binary target/release/rpe-gui \

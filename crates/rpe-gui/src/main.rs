@@ -4149,7 +4149,13 @@ impl RpeApp {
                 "release".into()
             },
         ));
-        rows.push(("git".into(), env!("RPE_GIT_SHA").into()));
+        rows.push((
+            "git".into(),
+            std::hint::black_box(GIT_SHA_MARKER)
+                .strip_prefix("rpe-git-sha:")
+                .unwrap_or(GIT_SHA_MARKER)
+                .into(),
+        ));
 
         rows.push(("Memory".into(), String::new()));
         rows.push((
@@ -4273,6 +4279,18 @@ fn unique_export_path(
 }
 
 // ---- small view helpers ------------------------------------------------
+
+/// Greppable marker embedded in the release binary so packaging can verify a
+/// real git SHA survived the build (see `scripts/check_git_sha.py`). At
+/// `opt-level = 3` (this workspace's release profile, independent of LTO)
+/// rustc/LLVM proves the string is never observably read and drops the data
+/// entirely — neither `#[used] static` (vs. `const`) nor routing the read
+/// through `debug_overlay_rows` is sufficient on its own. The read site must
+/// wrap this in `std::hint::black_box` to defeat that; `#[used]` is kept as
+/// defense in depth against the static itself being dropped if the read site
+/// ever changes.
+#[used]
+static GIT_SHA_MARKER: &str = concat!("rpe-git-sha:", env!("RPE_GIT_SHA"));
 
 /// Fraction of a drag applied in fine-adjustment mode (Shift held), so small
 /// mouse movements translate to small value changes.
@@ -4651,6 +4669,29 @@ mod smoke {
             .find(|(label, _)| label == "version")
             .map(|(_, value)| value.as_str());
         assert_eq!(version, Some(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn debug_overlay_rows_git_sha_is_real() {
+        let (app, _ids) = app_with_photos(1);
+        let ctx = egui::Context::default();
+        let rows = app.debug_overlay_rows(&ctx);
+
+        let git_sha = rows
+            .iter()
+            .find(|(label, _)| label == "git")
+            .map(|(_, value)| value.as_str())
+            .expect("git row present");
+
+        assert_ne!(
+            git_sha, "unknown",
+            "test runs always execute from a git checkout"
+        );
+        let is_short_hex_sha = (7..=40).contains(&git_sha.len())
+            && git_sha
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        assert!(is_short_hex_sha, "git row {git_sha:?} is not a hex SHA");
     }
 
     #[test]
