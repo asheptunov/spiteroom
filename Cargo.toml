@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui"]
+members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update"]
 
 [workspace.package]
 version = "0.1.0"
@@ -37,6 +37,12 @@ thiserror = "2"
 roxmltree = "0.21"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+# HTTP client for the update-check feed (issue #178). Chosen over reqwest
+# because the codebase has no async runtime anywhere (background work uses
+# std::thread + mpsc, e.g. rpe-catalog's import/rescan) — ureq is sync-only, so
+# it doesn't drag in tokio. rustls-only TLS backend keeps us off the system's
+# OpenSSL/Schannel differences across the Windows/macOS release targets.
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 
 # Benchmarking (dev-only)
 criterion = "0.8"

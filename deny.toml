@@ -53,8 +53,9 @@ allow = [
     "CC0-1.0",
     "Unicode-3.0",
     "Unlicense",
-    "OFL-1.1",         # bundled fonts
-    "Ubuntu-font-1.0", # bundled fonts
+    "OFL-1.1",             # bundled fonts
+    "Ubuntu-font-1.0",     # bundled fonts
+    "CDLA-Permissive-2.0", # webpki-roots (Mozilla CA bundle data, via ureq/rustls)
 ]
 confidence-threshold = 0.8
 # `rawler` (our RAW decoder) is LGPL-2.1 — the only genuine copyleft dep. LGPL
