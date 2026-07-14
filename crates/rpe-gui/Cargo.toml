@@ -14,6 +14,8 @@ path = "src/main.rs"
 rpe-core.workspace = true
 rpe-catalog.workspace = true
 anyhow.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
 # The glow (OpenGL) renderer is far lighter on the X11 connection than the
 # default wgpu backend, which floods/overflows it on WSLg during maximize
 # (winit panics with MaximumRequestLengthExceeded). Selected via `Renderer::Glow`.
@@ -22,6 +24,9 @@ egui = "0.34"
 # Process RSS for the developer debug overlay: no per-platform runtime init,
 # just the one number we want (unlike sysinfo, which is much heavier).
 memory-stats = "1"
+# `default-features = false` without an explicit coinit feature is a compile-time
+# panic in trash's Windows backend (it refuses to guess a COM threading model);
+# `coinit_apartmentthreaded` restores the crate's own documented default.
 trash = { version = "5.2.6", default-features = false, features = ["coinit_apartmentthreaded"] }
 
 # Native file dialogs on the priority desktop platforms (Win32/Cocoa, no system

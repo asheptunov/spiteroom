@@ -3747,6 +3747,8 @@ dependencies = [
  "rfd",
  "rpe-catalog",
  "rpe-core",
+ "serde",
+ "serde_json",
  "tempfile",
  "trash",
 ]

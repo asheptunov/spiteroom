@@ -19,6 +19,7 @@ mod import;
 mod keymap;
 mod logging;
 mod platform;
+mod settings;
 mod tasks;
 mod textures;
 mod zoom;
@@ -45,6 +46,7 @@ use develop_preview::LivePreview;
 use export::{ExportJob, Exporter};
 use import::{ImportOutcome, Importer};
 use keymap::{Action, InputContext, Keymap, MouseGesture};
+use settings::Settings;
 use tasks::TaskStatus;
 use textures::ImageStore;
 use zoom::PreviewZoom;
@@ -346,6 +348,9 @@ struct RpeApp {
     preview_wheel_points: f32,
     /// Keyboard bindings loaded from the user profile, with defaults as fallback.
     keymap: Keymap,
+    /// General settings (auto-check-for-updates, update channel) loaded from
+    /// the user profile, with defaults as fallback.
+    settings: Settings,
     /// Open Settings overlay (File > Settings), if any.
     settings_overlay: Option<SettingsOverlay>,
     /// Open "Check Catalog Integrity…" results overlay, if any.
@@ -401,6 +406,13 @@ enum DeleteChoice {
 struct SettingsOverlay {
     tab: SettingsTab,
     rows: Vec<KeybindingEdit>,
+    /// Editable copy of `Settings::auto_check_updates`, applied on Apply/Done
+    /// the same way keybinding edits are.
+    auto_check_updates: bool,
+    /// `Settings::auto_check_updates` as last saved, to detect unsaved edits.
+    saved_auto_check_updates: bool,
+    /// Current update channel, shown read-only (see `SettingsTab::Updates`).
+    channel: settings::Channel,
     message: Option<String>,
     error: Option<String>,
     confirm: Option<SettingsConfirm>,
@@ -410,6 +422,7 @@ struct SettingsOverlay {
 enum SettingsTab {
     #[default]
     Keybindings,
+    Updates,
     Developer,
 }
 
@@ -431,7 +444,7 @@ enum SettingsConfirm {
 }
 
 impl SettingsOverlay {
-    fn from_keymap(keymap: &Keymap) -> Self {
+    fn from_state(keymap: &Keymap, settings: &Settings) -> Self {
         Self {
             tab: SettingsTab::default(),
             rows: keymap
@@ -450,6 +463,9 @@ impl SettingsOverlay {
                     }
                 })
                 .collect(),
+            auto_check_updates: settings.auto_check_updates,
+            saved_auto_check_updates: settings.auto_check_updates,
+            channel: settings.channel,
             message: None,
             error: None,
             confirm: None,
@@ -458,12 +474,14 @@ impl SettingsOverlay {
 
     fn is_dirty(&self) -> bool {
         self.rows.iter().any(|row| row.chord != row.saved_chord)
+            || self.auto_check_updates != self.saved_auto_check_updates
     }
 
     fn mark_saved(&mut self) {
         for row in &mut self.rows {
             row.saved_chord = row.chord.clone();
         }
+        self.saved_auto_check_updates = self.auto_check_updates;
     }
 
     fn reset_defaults(&mut self) {
@@ -734,6 +752,7 @@ impl RpeApp {
             develop_fullscreen: false,
             preview_wheel_points: 0.0,
             keymap: keymap_report.keymap,
+            settings: Settings::load(),
             settings_overlay: None,
             integrity_overlay: None,
             delete_prompt: None,
@@ -3030,7 +3049,7 @@ impl RpeApp {
     }
 
     fn open_settings_overlay(&mut self) {
-        self.settings_overlay = Some(SettingsOverlay::from_keymap(&self.keymap));
+        self.settings_overlay = Some(SettingsOverlay::from_state(&self.keymap, &self.settings));
     }
 
     fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
@@ -3059,6 +3078,12 @@ impl RpeApp {
                         .clicked()
                     {
                         overlay.tab = SettingsTab::Keybindings;
+                    }
+                    if ui
+                        .selectable_label(overlay.tab == SettingsTab::Updates, "Updates")
+                        .clicked()
+                    {
+                        overlay.tab = SettingsTab::Updates;
                     }
                     if ui
                         .selectable_label(overlay.tab == SettingsTab::Developer, "Developer")
@@ -3147,12 +3172,31 @@ impl RpeApp {
                                         });
                                 }
                             });
-
-                        if let Some(error) = &overlay.error {
-                            ui.colored_label(egui::Color32::LIGHT_RED, error);
-                        } else if let Some(message) = &overlay.message {
-                            ui.label(message);
-                        }
+                    }
+                    SettingsTab::Updates => {
+                        ui.checkbox(
+                            &mut overlay.auto_check_updates,
+                            "Automatically check for updates",
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Channel:");
+                            // Read-only: only one channel exists today, so a
+                            // working switcher has nothing to switch between.
+                            // Revisit once a second channel (e.g. nightly, #185)
+                            // actually ships.
+                            ui.add_enabled_ui(false, |ui| {
+                                egui::ComboBox::new("settings_update_channel", "")
+                                    .selected_text(overlay.channel.label())
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(
+                                            &mut overlay.channel,
+                                            settings::Channel::Stable,
+                                            settings::Channel::Stable.label(),
+                                        );
+                                    });
+                            });
+                        });
                     }
                     SettingsTab::Developer => {
                         let mut show_debug = self.debug_overlay;
@@ -3160,6 +3204,12 @@ impl RpeApp {
                             toggle_debug = Some(show_debug);
                         }
                     }
+                }
+
+                if let Some(error) = &overlay.error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                } else if let Some(message) = &overlay.message {
+                    ui.label(message);
                 }
 
                 ui.separator();
@@ -3191,7 +3241,7 @@ impl RpeApp {
         if reset {
             overlay.confirm = Some(SettingsConfirm::ResetDefaults);
         } else if apply || done {
-            if self.apply_settings_keybindings(&mut overlay) {
+            if self.apply_settings_overlay(&mut overlay) {
                 overlay.mark_saved();
                 if done {
                     close_overlay = true;
@@ -3303,9 +3353,13 @@ impl RpeApp {
         }
     }
 
-    fn apply_settings_keybindings(&mut self, overlay: &mut SettingsOverlay) -> bool {
+    /// Applies and saves every dirty part of the Settings overlay (keybinding
+    /// edits, general settings). Mirrors keybindings' own save-error surfacing:
+    /// a failure sets `overlay.error`, shown in red under the active tab.
+    fn apply_settings_overlay(&mut self, overlay: &mut SettingsOverlay) -> bool {
         overlay.error = None;
         overlay.message = None;
+
         let keymap = match overlay.to_keymap() {
             Ok(keymap) => keymap,
             Err(e) => {
@@ -3314,19 +3368,38 @@ impl RpeApp {
             }
         };
 
+        let mut messages = Vec::new();
+
         match keymap.save() {
             Ok(path) => {
                 self.keymap = keymap;
-                let message = format!("Saved keybindings to {}", path.display());
-                self.status = message.clone();
-                overlay.message = Some(message);
-                true
+                messages.push(format!("Saved keybindings to {}", path.display()));
             }
             Err(e) => {
                 overlay.error = Some(e);
-                false
+                return false;
             }
         }
+
+        if overlay.auto_check_updates != self.settings.auto_check_updates {
+            let mut settings = self.settings.clone();
+            settings.auto_check_updates = overlay.auto_check_updates;
+            match settings.save() {
+                Ok(path) => {
+                    self.settings = settings;
+                    messages.push(format!("Saved settings to {}", path.display()));
+                }
+                Err(e) => {
+                    overlay.error = Some(e);
+                    return false;
+                }
+            }
+        }
+
+        let message = messages.join("; ");
+        self.status = message.clone();
+        overlay.message = Some(message);
+        true
     }
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- header / cull ---
@@ -6289,5 +6362,93 @@ mod smoke {
             .filter(|(_, c)| *c)
             .count();
         assert_eq!(checked, 2);
+    }
+
+    /// Headless harness rendering just the Settings overlay, opened up front
+    /// so tests can jump straight to driving its widgets.
+    fn settings_overlay_harness(mut app: RpeApp) -> egui_kittest::Harness<'static, RpeApp> {
+        app.open_settings_overlay();
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.settings_overlay_ui(&ctx);
+                let _ = ui;
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(900.0, 600.0));
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn updates_tab_toggle_applies_and_persists_on_done() {
+        use egui_kittest::kittest::Queryable;
+        let (app, _ids) = app_with_photos(1);
+        let starting = app.settings.auto_check_updates;
+        let mut harness = settings_overlay_harness(app);
+
+        harness.get_by_label("Updates").click();
+        harness.run();
+
+        // The current channel is shown read-only alongside the toggle.
+        assert!(harness.query_by_label("Channel:").is_some());
+
+        harness
+            .get_by_label("Automatically check for updates")
+            .click();
+        harness.run();
+        assert_eq!(
+            harness
+                .state()
+                .settings_overlay
+                .as_ref()
+                .unwrap()
+                .auto_check_updates,
+            !starting,
+            "checkbox click flips the editable copy"
+        );
+        // Not yet saved: the app's own settings are untouched until Apply/Done.
+        assert_eq!(harness.state().settings.auto_check_updates, starting);
+
+        harness.get_by_label("Done").click();
+        harness.run();
+        assert_eq!(
+            harness.state().settings.auto_check_updates,
+            !starting,
+            "Done applies and saves the toggle"
+        );
+        assert!(
+            harness.state().settings_overlay.is_none(),
+            "Done closes the overlay"
+        );
+    }
+
+    #[test]
+    fn updates_tab_cancel_discards_the_toggle() {
+        use egui_kittest::kittest::Queryable;
+        let (app, _ids) = app_with_photos(1);
+        let starting = app.settings.auto_check_updates;
+        let mut harness = settings_overlay_harness(app);
+
+        harness.get_by_label("Updates").click();
+        harness.run();
+        harness
+            .get_by_label("Automatically check for updates")
+            .click();
+        harness.run();
+
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        // Dirty state prompts a discard confirmation instead of closing outright.
+        harness.get_by_label("Discard").click();
+        harness.run();
+
+        assert_eq!(
+            harness.state().settings.auto_check_updates,
+            starting,
+            "cancelling never saves"
+        );
+        assert!(harness.state().settings_overlay.is_none());
     }
 }
