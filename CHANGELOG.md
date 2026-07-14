@@ -6,6 +6,15 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+### Added
+
+- Library: **filter bar for star rating and pick/reject** (#165) — above the
+  grid, Lightroom-style: click a star for "rated N or more", *Unrated* for
+  photos with no stars yet, and *Picked* / *Unflagged* / *Rejected* for flag
+  state. Filters compose with the sidebar's folder/import selection and also
+  narrow the Develop filmstrip; every control is a toggle and *Clear* resets
+  the bar.
+
 ## 0.1.0 - 2026-07-13
 
 ### Added

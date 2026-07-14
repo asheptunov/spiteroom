@@ -246,6 +246,39 @@ impl LibraryFilter {
     }
 }
 
+/// Rating half of the Library filter bar. A star click reads as "at least
+/// this many stars" (Lightroom's default), plus an explicit "unrated only"
+/// for finding photos that still need culling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RatingFilter {
+    AtLeast(u8),
+    Unrated,
+}
+
+/// Star/flag criteria from the filter bar above the Library grid. Orthogonal
+/// to the sidebar's folder/import selection ([`LibraryFilter`]): a photo must
+/// match both, so "3+ stars in this folder" composes naturally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct CullFilter {
+    rating: Option<RatingFilter>,
+    flag: Option<Flag>,
+}
+
+impl CullFilter {
+    fn is_active(&self) -> bool {
+        self.rating.is_some() || self.flag.is_some()
+    }
+
+    fn matches(&self, asset: &Asset) -> bool {
+        let rating_ok = match self.rating {
+            None => true,
+            Some(RatingFilter::AtLeast(n)) => asset.cull.rating >= n,
+            Some(RatingFilter::Unrated) => asset.cull.rating == 0,
+        };
+        rating_ok && self.flag.is_none_or(|f| asset.cull.flag == f)
+    }
+}
+
 struct RpeApp {
     session: Session,
     images: ImageStore,
@@ -264,6 +297,9 @@ struct RpeApp {
     /// Folder or import currently selected in the Library sidebar; `None`
     /// means all photos.
     library_filter: Option<LibraryFilter>,
+    /// Star/flag criteria from the Library filter bar, ANDed with
+    /// `library_filter` (#165). Default = no filtering.
+    cull_filter: CullFilter,
     /// Cached `list_imports()`/`count_untracked()` for the sidebar's Imports
     /// section, refreshed in [`Self::reload_assets`] so the per-frame sidebar
     /// render never queries the catalog directly.
@@ -678,6 +714,7 @@ impl RpeApp {
             export_dialog: None,
             assets: Vec::new(),
             library_filter: None,
+            cull_filter: CullFilter::default(),
             imports: Vec::new(),
             untracked_count: 0,
             working: DevelopSettings::default(),
@@ -747,6 +784,7 @@ impl RpeApp {
         self.library_filter
             .as_ref()
             .is_none_or(|f| f.matches(asset))
+            && self.cull_filter.matches(asset)
     }
 
     fn visible_asset_ids(&self) -> Vec<AssetId> {
@@ -767,6 +805,18 @@ impl RpeApp {
 
     fn set_library_filter(&mut self, filter: Option<LibraryFilter>) {
         self.library_filter = filter;
+        self.after_filter_change();
+    }
+
+    fn set_cull_filter(&mut self, filter: CullFilter) {
+        self.cull_filter = filter;
+        self.after_filter_change();
+    }
+
+    /// Re-anchor the selection after any filter change: keep it if it's still
+    /// visible, move it to the first visible photo otherwise, clear it when
+    /// nothing matches.
+    fn after_filter_change(&mut self) {
         let visible = self.visible_asset_ids();
         if visible.is_empty() {
             self.session.select(Vec::new());
@@ -1542,10 +1592,20 @@ impl RpeApp {
                 return;
             }
 
+            // The bar renders even when it filters everything out — it's the
+            // only way to clear the filter again.
+            self.filter_bar(ui);
+            ui.separator();
+
             let items = self.visible_items();
             if items.is_empty() {
+                let msg = if self.cull_filter.is_active() {
+                    "No photos match the filter."
+                } else {
+                    "No photos in the selected folder."
+                };
                 ui.centered_and_justified(|ui| {
-                    ui.label("No photos in the selected folder.");
+                    ui.label(msg);
                 });
                 return;
             }
@@ -1562,6 +1622,77 @@ impl RpeApp {
                 });
             });
         });
+    }
+
+    /// Lightroom-style filter bar above the Library grid (#165): star rating
+    /// (a star click means "at least N", `Unrated` means exactly none) and
+    /// pick/reject state. Every control toggles — clicking the active one
+    /// clears it — and the whole bar composes with the sidebar selection.
+    fn filter_bar(&mut self, ui: &mut egui::Ui) {
+        let shown = self
+            .assets
+            .iter()
+            .filter(|a| self.filter_matches(a))
+            .count();
+        let mut next = self.cull_filter;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Filter").weak());
+            ui.add_space(4.0);
+            let min = match next.rating {
+                Some(RatingFilter::AtLeast(n)) => n,
+                _ => 0,
+            };
+            for n in 1..=5u8 {
+                if ui
+                    .selectable_label(n <= min, "★")
+                    .on_hover_text(format!("Show photos rated {n} star(s) or more"))
+                    .clicked()
+                {
+                    next.rating = if min == n {
+                        None
+                    } else {
+                        Some(RatingFilter::AtLeast(n))
+                    };
+                }
+            }
+            let unrated = next.rating == Some(RatingFilter::Unrated);
+            if ui
+                .selectable_label(unrated, "Unrated")
+                .on_hover_text("Show only photos with no star rating")
+                .clicked()
+            {
+                next.rating = if unrated {
+                    None
+                } else {
+                    Some(RatingFilter::Unrated)
+                };
+            }
+            ui.separator();
+            for (flag, label, hover) in [
+                (Flag::Pick, "Picked", "Show only picked photos"),
+                (Flag::Unflagged, "Unflagged", "Show only unflagged photos"),
+                (Flag::Reject, "Rejected", "Show only rejected photos"),
+            ] {
+                let on = next.flag == Some(flag);
+                if ui
+                    .selectable_label(on, label)
+                    .on_hover_text(hover)
+                    .clicked()
+                {
+                    next.flag = if on { None } else { Some(flag) };
+                }
+            }
+            if self.cull_filter.is_active() {
+                ui.separator();
+                if ui.button("Clear").clicked() {
+                    next = CullFilter::default();
+                }
+                ui.label(egui::RichText::new(format!("{shown} of {}", self.assets.len())).weak());
+            }
+        });
+        if next != self.cull_filter {
+            self.set_cull_filter(next);
+        }
     }
 
     fn library_sidebar(&mut self, ui: &mut egui::Ui) {
@@ -5419,6 +5550,121 @@ mod smoke {
         // fixes up to the first visible asset — mirrors the folder-filter
         // fixup this generalizes.
         assert_eq!(app.session.active_id(), Some(id0));
+    }
+
+    #[test]
+    fn cull_filter_narrows_by_stars_flag_and_composes_with_the_sidebar() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut bird = fake_asset_n(0);
+        bird.path = "/library/birds/0.arw".into();
+        let bird = cat.insert_asset(&bird).unwrap();
+        let mut mammal = fake_asset_n(1);
+        mammal.path = "/library/mammals/1.arw".into();
+        let mammal = cat.insert_asset(&mammal).unwrap();
+        let mut bird2 = fake_asset_n(2);
+        bird2.path = "/library/birds/2.arw".into();
+        let bird2 = cat.insert_asset(&bird2).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.set_rating(bird, 2);
+        app.set_rating(mammal, 4);
+        app.set_flag(bird2, Flag::Reject);
+
+        // A star click reads "at least N".
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtLeast(2)),
+            flag: None,
+        });
+        assert_eq!(app.visible_asset_ids(), vec![bird, mammal]);
+
+        // Unrated is exactly zero stars, not "≥ 0" (which would match all).
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::Unrated),
+            flag: None,
+        });
+        assert_eq!(app.visible_asset_ids(), vec![bird2]);
+
+        // The flag filter matches the exact state, Unflagged included.
+        app.set_cull_filter(CullFilter {
+            rating: None,
+            flag: Some(Flag::Reject),
+        });
+        assert_eq!(app.visible_asset_ids(), vec![bird2]);
+        app.set_cull_filter(CullFilter {
+            rating: None,
+            flag: Some(Flag::Unflagged),
+        });
+        assert_eq!(app.visible_asset_ids(), vec![bird, mammal]);
+
+        // Stars AND flag AND the sidebar folder selection all compose.
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtLeast(1)),
+            flag: Some(Flag::Unflagged),
+        });
+        app.set_library_filter(Some(LibraryFilter::Folder(FolderFilter::known(
+            "/library/birds",
+        ))));
+        assert_eq!(app.visible_asset_ids(), vec![bird]);
+    }
+
+    #[test]
+    fn cull_filter_repoints_selection_and_clears_it_when_nothing_matches() {
+        let (mut app, ids) = app_with_photos(3);
+        app.set_rating(ids[2], 5);
+        app.session.set_active(ids[0]);
+
+        // The active photo drops out of the filter: selection re-anchors to
+        // the first visible one, same as a sidebar folder/import switch.
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtLeast(5)),
+            flag: None,
+        });
+        assert_eq!(app.session.active_id(), Some(ids[2]));
+
+        // Nothing matches: the selection clears rather than pointing at a
+        // hidden photo.
+        app.set_cull_filter(CullFilter {
+            rating: None,
+            flag: Some(Flag::Pick),
+        });
+        assert!(app.visible_asset_ids().is_empty());
+        assert!(app.session.selection().is_empty());
+    }
+
+    #[test]
+    fn filter_bar_stars_flags_and_clear_drive_the_cull_filter() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(3);
+        app.set_rating(ids[1], 3);
+        app.set_flag(ids[2], Flag::Pick);
+        let mut harness =
+            egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.filter_bar(ui), app);
+        harness.set_size(egui::vec2(720.0, 60.0));
+        harness.run();
+
+        // Click the third star: "3 stars or more".
+        harness.get_all_by_label("★").nth(2).unwrap().click();
+        harness.run();
+        assert_eq!(
+            harness.state().cull_filter.rating,
+            Some(RatingFilter::AtLeast(3))
+        );
+        assert_eq!(harness.state().visible_asset_ids(), vec![ids[1]]);
+
+        // Clicking the active star again toggles the rating filter off.
+        harness.get_all_by_label("★").nth(2).unwrap().click();
+        harness.run();
+        assert_eq!(harness.state().cull_filter, CullFilter::default());
+
+        // "Picked" narrows to the flagged photo; "Clear" resets the bar.
+        harness.get_by_label("Picked").click();
+        harness.run();
+        assert_eq!(harness.state().cull_filter.flag, Some(Flag::Pick));
+        assert_eq!(harness.state().visible_asset_ids(), vec![ids[2]]);
+        harness.get_by_label("Clear").click();
+        harness.run();
+        assert!(!harness.state().cull_filter.is_active());
+        assert_eq!(harness.state().visible_asset_ids().len(), 3);
     }
 
     #[test]
