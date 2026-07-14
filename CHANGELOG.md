@@ -6,6 +6,13 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+### Changed
+
+- Library: a **single click** on a grid photo now only selects it;
+  **double-click** to open it in Develop (#191, matching Lightroom). Modifier
+  clicks (Shift range, Cmd/Ctrl toggle) and the Develop filmstrip behave as
+  before.
+
 ### Added
 
 - GUI: **general settings persistence + Updates tab** — a new `settings.json`

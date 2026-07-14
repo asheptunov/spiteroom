@@ -281,6 +281,14 @@ impl CullFilter {
     }
 }
 
+/// How a Library grid thumbnail was activated (#191): a single click only
+/// selects; a double-click also opens the photo in Develop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThumbClick {
+    Single,
+    Double,
+}
+
 struct RpeApp {
     session: Session,
     images: ImageStore,
@@ -1634,8 +1642,8 @@ impl RpeApp {
                 ui.horizontal_wrapped(|ui| {
                     for (id, path) in &items {
                         let selected = self.session.is_selected(*id);
-                        if self.thumb_cell(ui, ctx, *id, path, selected) {
-                            self.on_thumb_click(ui, *id, &order);
+                        if let Some(click) = self.thumb_cell(ui, ctx, *id, path, selected) {
+                            self.on_thumb_click(ui, *id, &order, click == ThumbClick::Double);
                         }
                     }
                 });
@@ -1816,6 +1824,10 @@ impl RpeApp {
     /// the caller applies the selection semantics (plain / Shift / Cmd+Ctrl)
     /// where the full visible order is available. `is_selected` drives the
     /// highlight so every multi-selected tile reads as selected.
+    /// Render one grid thumbnail. Reports how the cell was activated: a
+    /// single click only selects, a double-click also opens Develop (#191,
+    /// Lightroom's grid behavior). Checked double-first since egui reports
+    /// the second click as both `clicked` and `double_clicked`.
     fn thumb_cell(
         &mut self,
         ui: &mut egui::Ui,
@@ -1823,9 +1835,9 @@ impl RpeApp {
         id: AssetId,
         path: &std::path::Path,
         is_selected: bool,
-    ) -> bool {
+    ) -> Option<ThumbClick> {
         let cell_w = 210.0;
-        let mut clicked = false;
+        let mut clicked = None;
         ui.allocate_ui(egui::vec2(cell_w, 200.0), |ui| {
             ui.vertical(|ui| {
                 let response = if let Some(tex) = self.images.thumb(ctx, id, path) {
@@ -1839,7 +1851,13 @@ impl RpeApp {
                         egui::Button::new("(no preview)").selected(is_selected),
                     )
                 };
-                clicked = response.clicked();
+                clicked = if response.double_clicked() {
+                    Some(ThumbClick::Double)
+                } else if response.clicked() {
+                    Some(ThumbClick::Single)
+                } else {
+                    None
+                };
                 if self.asset(id).is_some_and(|a| a.missing) {
                     response.context_menu(|ui| {
                         if ui.button("Find missing photo...").clicked() {
@@ -1873,9 +1891,10 @@ impl RpeApp {
 
     /// Apply a grid/filmstrip click to the selection, honoring modifiers:
     /// Cmd/Ctrl toggles one, Shift selects the range from the anchor, and a
-    /// plain click selects one and opens it in Develop. `order` is the visible
-    /// order used to resolve a Shift range.
-    fn on_thumb_click(&mut self, ui: &egui::Ui, id: AssetId, order: &[AssetId]) {
+    /// plain click selects one — opening it in Develop only when `open` (the
+    /// grid's double-click; #191). `order` is the visible order used to
+    /// resolve a Shift range.
+    fn on_thumb_click(&mut self, ui: &egui::Ui, id: AssetId, order: &[AssetId], open: bool) {
         let mods = ui.input(|i| i.modifiers);
         if mods.command {
             self.session.toggle_selected(id);
@@ -1883,7 +1902,9 @@ impl RpeApp {
             self.session.select_range(order, id);
         } else {
             self.session.select_single(id);
-            self.session.enter_module(Module::Develop);
+            if open {
+                self.session.enter_module(Module::Develop);
+            }
         }
     }
 
@@ -2270,8 +2291,10 @@ impl RpeApp {
                             resp.scroll_to_me(Some(egui::Align::Center));
                             self.filmstrip_scrolled = Some(*id);
                         }
+                        // Already in Develop: a filmstrip click only ever
+                        // needs to move the selection.
                         if resp.clicked() {
-                            self.on_thumb_click(ui, *id, &order);
+                            self.on_thumb_click(ui, *id, &order, false);
                         }
                     }
                 });
@@ -5820,6 +5843,62 @@ mod smoke {
         app.navigate(-1);
         app.sync_working();
         assert_eq!(app.working.exposure, 1.25);
+    }
+
+    #[test]
+    fn grid_single_click_selects_and_double_click_opens_develop() {
+        use egui::Modifiers;
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(3);
+        app.session.enter_module(Module::Library);
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.library_view(ui, &ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(1100.0, 720.0));
+        harness.run();
+
+        // A single click on the second cell (fake paths have no preview, so
+        // cells render as "(no preview)" buttons) selects it — and stays in
+        // the Library, the point of #191.
+        harness
+            .get_all_by_label("(no preview)")
+            .nth(1)
+            .unwrap()
+            .click();
+        harness.run();
+        assert_eq!(harness.state().session.active_id(), Some(ids[1]));
+        assert_eq!(harness.state().session.module(), Module::Library);
+
+        // A double-click selects and opens Develop. Both press/release pairs
+        // go into a single frame's raw input: kittest's queue dispatches one
+        // event per 0.25s step, which egui's 0.3s double-click window can
+        // never span. (A different cell than above, so the single click
+        // can't pair with these.)
+        let pos = harness
+            .get_all_by_label("(no preview)")
+            .nth(2)
+            .unwrap()
+            .rect()
+            .center();
+        let events = &mut harness.input_mut().events;
+        events.push(egui::Event::PointerMoved(pos));
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::default(),
+                });
+            }
+        }
+        harness.run();
+        assert_eq!(harness.state().session.active_id(), Some(ids[2]));
+        assert_eq!(harness.state().session.module(), Module::Develop);
     }
 
     /// Headless harness rendering the pieces photo navigation flows through —
