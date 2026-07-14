@@ -21,8 +21,10 @@ impl Orientation {
     /// Decompose into `(transpose, flip_x, flip_y)`: first optionally transpose
     /// (swap x/y, which swaps the dimensions), then optionally mirror within the
     /// resulting coordinate system. This is the canonical decomposition of the 8
-    /// EXIF orientations and is what [`apply_orientation`] applies.
-    fn decompose(self) -> (bool, bool, bool) {
+    /// EXIF orientations and is what [`apply_orientation`] applies (and what
+    /// the mask rasterizer inverts to keep strokes anchored to the oriented
+    /// frame).
+    pub(crate) fn decompose(self) -> (bool, bool, bool) {
         match self {
             Orientation::Normal => (false, false, false),
             Orientation::MirrorHorizontal => (false, true, false),

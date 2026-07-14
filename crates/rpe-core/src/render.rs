@@ -15,6 +15,9 @@
 //!      (contrast / highlights / shadows / whites / blacks) composed onto the
 //!      base curve in a single LUT.
 //!   7. **Color** — vibrance / saturation (chroma scaled around luma).
+//!      Local-adjustment masks apply here too: each mask's coverage lerps the
+//!      pixel toward its locally adjusted value (same tone/color math, scoped
+//!      by the rasterized coverage — see the [`crate::mask`] module).
 //!   8. **Output** — sRGB gamma encode to 8-bit RGBA.
 //!   9. **Sharpen** — the Detail panel: a luma-only unsharp mask on the
 //!      display-referred RGBA, with soft-knee halo compression (detail) and an
@@ -41,8 +44,9 @@ use serde::{Deserialize, Serialize};
 use crate::calibration::{Calibration, MonotoneSpline, BASE_CURVE_XS};
 use crate::color;
 use crate::denoise;
-use crate::develop::{DevelopSettings, Profile, WhiteBalance};
+use crate::develop::{DevelopSettings, Mask, Profile, WhiteBalance};
 use crate::error::Result;
+use crate::mask::{rasterize_coverage, CoverageFrame};
 use crate::raw::DecodedRaw;
 
 /// Cheap cooperative-cancel check: `true` once the (optional) flag is tripped.
@@ -245,6 +249,14 @@ pub struct WorkingImage {
     /// passes (sharpening) scale by this rather than inferring it from
     /// `width` — a region render's width says nothing about its resolution.
     downsample: usize,
+    /// Whole-frame working dims at this downsample — what a region-less
+    /// render of the same params produces. With `origin`, this places the
+    /// buffer on the whole-frame grid so mask coverage lands identically in
+    /// region and whole-frame renders.
+    full_dims: (usize, usize),
+    /// This buffer's offset within the whole-frame working grid, in this
+    /// render's (downsampled) pixels; (0, 0) for whole-frame renders.
+    origin: (f32, f32),
     /// `width * height` linear camera-RGB triples, row-major (pre white-balance).
     cam: Vec<[f32; 3]>,
 }
@@ -729,7 +741,7 @@ const TONE_LUT_SIZE: usize = 1024;
 
 /// Smooth 0→1 ramp between `a` and `b` (the classic `3t²−2t³` Hermite step).
 #[inline]
-fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+pub(crate) fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -773,15 +785,23 @@ struct ToneCurve {
 
 impl ToneCurve {
     fn from_settings(s: &DevelopSettings, calib: &Calibration) -> Option<ToneCurve> {
-        let any = [s.contrast, s.highlights, s.shadows, s.whites, s.blacks]
-            .iter()
-            .any(|&v| v != 0.0);
-        any.then(|| ToneCurve {
-            contrast: s.contrast / 100.0,
-            highlights: s.highlights / 100.0,
-            shadows: s.shadows / 100.0,
-            whites: s.whites / 100.0,
-            blacks: s.blacks / 100.0,
+        ToneCurve::from_sliders(
+            [s.contrast, s.highlights, s.shadows, s.whites, s.blacks],
+            calib,
+        )
+    }
+
+    /// The curve for raw slider values `[contrast, highlights, shadows,
+    /// whites, blacks]` (each -100..=100) — the one constructor shared by the
+    /// global sliders and per-mask local adjustments, so local tone can never
+    /// fork from the calibrated global math. `None` when every slider is 0.
+    fn from_sliders(v: [f32; 5], calib: &Calibration) -> Option<ToneCurve> {
+        v.iter().any(|&v| v != 0.0).then(|| ToneCurve {
+            contrast: v[0] / 100.0,
+            highlights: v[1] / 100.0,
+            shadows: v[2] / 100.0,
+            whites: v[3] / 100.0,
+            blacks: v[4] / 100.0,
             calib: calib.clone(),
         })
     }
@@ -843,13 +863,25 @@ impl ColorAdjust {
         chroma_by_luma: [f32; 4],
         calib: &Calibration,
     ) -> Option<ColorAdjust> {
-        (s.saturation != 0.0
-            || s.vibrance != 0.0
-            || chroma_gain != 1.0
-            || chroma_by_luma != [1.0; 4])
+        ColorAdjust::from_sliders(s.saturation, s.vibrance, chroma_gain, chroma_by_luma, calib)
+    }
+
+    /// The adjustment for raw `saturation`/`vibrance` slider values (each
+    /// -100..=100) — shared by the global sliders (which compose the profile's
+    /// chroma terms) and per-mask local adjustments (which pass the neutral
+    /// `1.0` / `[1.0; 4]`), so local color can never fork from the calibrated
+    /// global math. `None` when everything is neutral.
+    fn from_sliders(
+        saturation: f32,
+        vibrance: f32,
+        chroma_gain: f32,
+        chroma_by_luma: [f32; 4],
+        calib: &Calibration,
+    ) -> Option<ColorAdjust> {
+        (saturation != 0.0 || vibrance != 0.0 || chroma_gain != 1.0 || chroma_by_luma != [1.0; 4])
             .then(|| {
-                let sat = s.saturation / 100.0;
-                let vib = s.vibrance / 100.0;
+                let sat = saturation / 100.0;
+                let vib = vibrance / 100.0;
                 ColorAdjust {
                     saturation_factor: 1.0
                         + sat.signum()
@@ -889,6 +921,105 @@ impl ColorAdjust {
         };
         let f = (self.chroma_gain * by_luma * vib_f * self.saturation_factor).max(0.0);
         std::array::from_fn(|i| (luma + (rgb[i] - luma) * f).clamp(0.0, 1.0))
+    }
+}
+
+/// One local-adjustment mask resolved against a specific render: rasterized
+/// coverage plus the mask's adjustments compiled into apply-ready form. The
+/// tonal chain — exposure applied in linear light, then the shared
+/// [`ToneCurve`] — folds into a single display-domain LUT sampled exactly
+/// like the global one. (A linear gain commutes with the color matrix, so
+/// applying exposure here matches the global slider except where the
+/// highlight shoulder/clip engaged first.) Saturation/vibrance reuse
+/// [`ColorAdjust`] with the profile terms neutral: masks *scope* the global
+/// slider math, they never fork it.
+struct LocalPass {
+    /// `[0,1]` coverage per working pixel (see [`crate::mask`]).
+    coverage: Vec<f32>,
+    opacity: f32,
+    /// Exposure + tone as one display-domain LUT; `None` when both at rest.
+    lut: Option<Box<[f32; TONE_LUT_SIZE]>>,
+    color: Option<ColorAdjust>,
+}
+
+impl LocalPass {
+    /// Resolve one mask for this render, or `None` when it cannot change any
+    /// pixel (identity adjustments or zero opacity) — identity masks cost
+    /// nothing, so `masks: []` and unpainted masks leave renders untouched.
+    fn build(
+        m: &Mask,
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        calib: &Calibration,
+    ) -> Option<LocalPass> {
+        let a = &m.adjustments;
+        if a.is_identity() || m.opacity <= 0.0 {
+            return None;
+        }
+        let tone = ToneCurve::from_sliders(
+            [a.contrast, a.highlights, a.shadows, a.whites, a.blacks],
+            calib,
+        );
+        let lut = (a.exposure != 0.0 || tone.is_some()).then(|| {
+            let gain = 2.0f32.powf(a.exposure);
+            Box::new(std::array::from_fn(|i| {
+                let v = i as f32 / (TONE_LUT_SIZE - 1) as f32;
+                let mut v = if a.exposure != 0.0 {
+                    color::srgb_gamma(color::srgb_linearize(v) * gain).clamp(0.0, 1.0)
+                } else {
+                    v
+                };
+                if let Some(tone) = &tone {
+                    v = tone.apply(v);
+                }
+                v
+            }))
+        });
+        let color = ColorAdjust::from_sliders(a.saturation, a.vibrance, 1.0, [1.0; 4], calib);
+        // The effective orientation and crop the CropAndGeometry stage will
+        // apply downstream — the frame the strokes are anchored to.
+        let orientation = raw.metadata.orientation.then(
+            settings
+                .orientation
+                .unwrap_or(crate::metadata::Orientation::Normal),
+        );
+        let frame = CoverageFrame {
+            full_w: working.full_dims.0,
+            full_h: working.full_dims.1,
+            origin: working.origin,
+            buf_w: working.width,
+            buf_h: working.height,
+            orientation,
+            crop: settings.crop.unwrap_or_default(),
+        };
+        Some(LocalPass {
+            coverage: rasterize_coverage(m, &frame),
+            opacity: m.opacity.clamp(0.0, 1.0),
+            lut,
+            color,
+        })
+    }
+
+    /// The pixel's locally adjusted value, blended in by coverage `c` (0..=1).
+    #[inline]
+    fn apply(&self, disp: [f32; 3], c: f32) -> [f32; 3] {
+        let mut local = disp;
+        if let Some(lut) = &self.lut {
+            for ch in &mut local {
+                *ch = lut[(*ch * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
+            }
+        }
+        if let Some(adj) = &self.color {
+            local = adj.apply(local);
+        }
+        if c >= 1.0 {
+            // Exact at full coverage, so a full-coverage mask reproduces the
+            // global sliders bit-for-bit (the equivalence tests rely on it).
+            local
+        } else {
+            std::array::from_fn(|i| disp[i] + (local[i] - disp[i]) * c)
+        }
     }
 }
 
@@ -1329,6 +1460,11 @@ fn build_working(
         width: out_w,
         height: out_h,
         downsample: ds,
+        full_dims: ((full_roi.2 / ds).max(1), (full_roi.3 / ds).max(1)),
+        origin: (
+            (x0 - full_roi.0) as f32 / ds as f32,
+            (y0 - full_roi.1) as f32 / ds as f32,
+        ),
         cam,
     })
 }
@@ -1488,6 +1624,19 @@ fn develop_display(
         });
     let color_adj = ColorAdjust::from_settings(settings, base_chroma, look.chroma_by_luma, calib);
 
+    // Local-adjustment masks, rasterized to coverage over this render's
+    // pixels. Rasterizing can be real work for full-res renders, so honor
+    // cancellation between masks.
+    let mut locals: Vec<LocalPass> = Vec::new();
+    for m in &settings.masks {
+        if is_cancelled(cancel) {
+            return None;
+        }
+        if let Some(pass) = LocalPass::build(m, working, raw, settings, calib) {
+            locals.push(pass);
+        }
+    }
+
     let mut rgba = vec![0u8; out_w * out_h * 4];
     rgba.par_chunks_mut(out_w * 4)
         .enumerate()
@@ -1520,6 +1669,12 @@ fn develop_display(
                 }
                 if let Some(adj) = &color_adj {
                     disp = adj.apply(disp);
+                }
+                for pass in &locals {
+                    let c = pass.coverage[oy * out_w + ox] * pass.opacity;
+                    if c > 0.0 {
+                        disp = pass.apply(disp, c);
+                    }
                 }
                 let px = &mut row[ox * 4..ox * 4 + 4];
                 px[0] = (disp[0] * 255.0 + 0.5) as u8;
@@ -1914,6 +2069,250 @@ mod tests {
         raw.metadata.orientation = Orientation::Rotate90;
         let out = render(&raw, &DevelopSettings::default(), &RenderParams::full());
         assert_eq!((out.image.width, out.image.height), (4, 8));
+    }
+
+    use crate::develop::{BrushStroke, LocalAdjustments, Mask, MaskGeometry, StrokePoint};
+
+    /// A hard-edged giant dot (radius 2× the long edge): full `1.0` coverage
+    /// over any frame, carrying `adjustments`.
+    fn full_mask(adjustments: LocalAdjustments) -> Mask {
+        Mask {
+            geometry: MaskGeometry::Brush {
+                strokes: vec![BrushStroke {
+                    points: vec![StrokePoint {
+                        pos: [0.5, 0.5],
+                        pressure: 1.0,
+                    }],
+                    size: 2.0,
+                    feather: 0.0,
+                    flow: 1.0,
+                    density: 1.0,
+                    erase: false,
+                }],
+            },
+            adjustments,
+            invert: false,
+            opacity: 1.0,
+        }
+    }
+
+    #[test]
+    fn full_coverage_mask_reproduces_the_global_tone_and_color_sliders() {
+        // The #83 equivalence discipline, extended to masks: a mask covering
+        // every pixel whose adjustments equal the global sliders must render
+        // **byte-identically** — same ToneCurve LUT, same ColorAdjust, same
+        // sampling, just scoped by coverage. Linear profile so no base-look
+        // chroma/tone terms complicate the comparison.
+        let raw = synth_raw(16, 16, 1000, [1.0; 4], None, |x, y| {
+            (80 + x * 23 + y * 31) as u16
+        });
+        let adj = LocalAdjustments {
+            contrast: 30.0,
+            highlights: -20.0,
+            shadows: 25.0,
+            whites: 10.0,
+            blacks: -15.0,
+            saturation: 20.0,
+            vibrance: -10.0,
+            ..Default::default()
+        };
+        let mut global = linear_settings();
+        global.contrast = adj.contrast;
+        global.highlights = adj.highlights;
+        global.shadows = adj.shadows;
+        global.whites = adj.whites;
+        global.blacks = adj.blacks;
+        global.saturation = adj.saturation;
+        global.vibrance = adj.vibrance;
+        let mut masked = linear_settings();
+        masked.masks = vec![full_mask(adj)];
+        let a = render(&raw, &global, &RenderParams::full());
+        let b = render(&raw, &masked, &RenderParams::full());
+        assert_eq!(a.image.rgba, b.image.rgba);
+    }
+
+    #[test]
+    fn full_coverage_exposure_mask_approximates_the_global_slider() {
+        // Local exposure applies its gain display-referred (folded into the
+        // mask LUT); the linear gain commutes with the color matrix but not
+        // with the highlight clip or the LUT grid, so on unclipped content
+        // it matches the global slider within one 8-bit step. Sharpening off:
+        // its unsharp mask would amplify that sub-step difference.
+        let raw = synth_raw(16, 16, 4000, [1.0; 4], None, |x, y| {
+            (200 + x * 9 + y * 11) as u16
+        });
+        let mut global = linear_settings();
+        global.exposure = 1.0;
+        global.sharpen.amount = 0.0;
+        let mut masked = linear_settings();
+        masked.sharpen.amount = 0.0;
+        masked.masks = vec![full_mask(LocalAdjustments {
+            exposure: 1.0,
+            ..Default::default()
+        })];
+        let a = render(&raw, &global, &RenderParams::full());
+        let b = render(&raw, &masked, &RenderParams::full());
+        let worst = a
+            .image
+            .rgba
+            .iter()
+            .zip(&b.image.rgba)
+            .map(|(&x, &y)| (x as i16 - y as i16).unsigned_abs())
+            .max()
+            .unwrap();
+        assert!(worst <= 1, "exposure mask off by {worst} 8-bit steps");
+    }
+
+    #[test]
+    fn identity_and_unpainted_masks_change_nothing() {
+        // Masks that cannot affect a pixel — identity adjustments, no
+        // strokes, or zero opacity — must leave the render byte-identical
+        // (and cost nothing: LocalPass::build rejects them before
+        // rasterizing).
+        let raw = synth_raw(12, 12, 1000, [1.0; 4], None, |x, y| {
+            (150 + x * 17 + y * 29) as u16
+        });
+        let base = render(&raw, &DevelopSettings::default(), &RenderParams::full());
+        let strong = LocalAdjustments {
+            exposure: 2.0,
+            ..Default::default()
+        };
+        let with = DevelopSettings {
+            masks: vec![
+                full_mask(LocalAdjustments::default()),
+                Mask {
+                    geometry: MaskGeometry::Brush { strokes: vec![] },
+                    adjustments: strong,
+                    invert: false,
+                    opacity: 1.0,
+                },
+                Mask {
+                    opacity: 0.0,
+                    ..full_mask(strong)
+                },
+            ],
+            ..Default::default()
+        };
+        let out = render(&raw, &with, &RenderParams::full());
+        assert_eq!(base.image.rgba, out.image.rgba);
+    }
+
+    #[test]
+    fn opacity_scales_the_local_effect() {
+        let raw = synth_raw(8, 8, 1000, [1.0; 4], None, |_, _| 200);
+        let px = |opacity: Option<f32>| -> u8 {
+            let mut s = linear_settings();
+            if let Some(op) = opacity {
+                let mut m = full_mask(LocalAdjustments {
+                    exposure: 1.0,
+                    ..Default::default()
+                });
+                m.opacity = op;
+                s.masks = vec![m];
+            }
+            let out = render(&raw, &s, &RenderParams::full());
+            out.image.rgba[(4 * 8 + 4) * 4]
+        };
+        let (none, half, full) = (px(None), px(Some(0.5)), px(Some(1.0)));
+        assert!(
+            none < half && half < full,
+            "half-opacity +1EV must land strictly between: {none} < {half} < {full}"
+        );
+    }
+
+    #[test]
+    fn masks_anchor_to_the_oriented_frame() {
+        // An 8x4 sensor shot at Rotate90 displays as 4x8. A small +2EV dot
+        // painted at the *final* frame's top-center must brighten there —
+        // i.e. the stroke is anchored to the image the user sees, not to
+        // sensor coordinates. (Sharpening off so the comparison is purely
+        // local.)
+        let mut raw = synth_raw(8, 4, 1000, [1.0; 4], None, |_, _| 200);
+        raw.metadata.orientation = Orientation::Rotate90;
+        let mut plain = linear_settings();
+        plain.sharpen.amount = 0.0;
+        let mut masked = plain.clone();
+        masked.masks = vec![Mask {
+            geometry: MaskGeometry::Brush {
+                strokes: vec![BrushStroke {
+                    points: vec![StrokePoint {
+                        pos: [0.5, 0.125],
+                        pressure: 1.0,
+                    }],
+                    size: 0.15,
+                    feather: 0.0,
+                    flow: 1.0,
+                    density: 1.0,
+                    erase: false,
+                }],
+            },
+            adjustments: LocalAdjustments {
+                exposure: 2.0,
+                ..Default::default()
+            },
+            invert: false,
+            opacity: 1.0,
+        }];
+        let a = render(&raw, &plain, &RenderParams::full());
+        let b = render(&raw, &masked, &RenderParams::full());
+        assert_eq!((b.image.width, b.image.height), (4, 8));
+        let diff = |x: usize, y: usize| -> i16 {
+            let i = (y * 4 + x) * 4;
+            b.image.rgba[i] as i16 - a.image.rgba[i] as i16
+        };
+        assert!(diff(2, 1) > 0, "dot must brighten the final frame's top");
+        assert_eq!(diff(2, 6), 0, "bottom of the frame untouched");
+        assert_eq!(diff(0, 7), 0, "far corner untouched");
+    }
+
+    #[test]
+    fn masked_region_render_matches_the_same_rect_of_a_full_render() {
+        // The region == full-rect invariant survives a feathered,
+        // partial-coverage mask: coverage is a pure function of whole-frame
+        // position, so the region sees the identical values.
+        let raw = synth_raw(16, 16, 1000, [1.0; 4], None, |x, y| {
+            (100 + x * 37 + y * 53) as u16
+        });
+        let s = DevelopSettings {
+            masks: vec![Mask {
+                geometry: MaskGeometry::Brush {
+                    strokes: vec![BrushStroke {
+                        points: vec![StrokePoint {
+                            pos: [0.4, 0.5],
+                            pressure: 1.0,
+                        }],
+                        size: 0.25,
+                        feather: 1.0,
+                        flow: 1.0,
+                        density: 1.0,
+                        erase: false,
+                    }],
+                },
+                adjustments: LocalAdjustments {
+                    exposure: 1.5,
+                    saturation: 30.0,
+                    ..Default::default()
+                },
+                invert: false,
+                opacity: 0.8,
+            }],
+            ..Default::default()
+        };
+        let full = render(&raw, &s, &RenderParams::full());
+        let (rx, ry, rw, rh) = (5, 3, 7, 9);
+        let region = render(&raw, &s, &RenderParams::for_region(rx, ry, rw, rh));
+        assert_eq!((region.image.width, region.image.height), (rw, rh));
+        for y in 0..rh {
+            for x in 0..rw {
+                let f = ((ry + y) * full.image.width + rx + x) * 4;
+                let r = (y * rw + x) * 4;
+                assert_eq!(
+                    full.image.rgba[f..f + 4],
+                    region.image.rgba[r..r + 4],
+                    "pixel ({x},{y}) differs from the full render"
+                );
+            }
+        }
     }
 
     /// Settings that bypass the base look: the fitted Camera profile is
