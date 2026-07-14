@@ -3,18 +3,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$repo_root/scripts/ci/tool-versions.env"
-
-resolve_python() {
-	local candidate
-	for candidate in python3 /usr/bin/python3 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python; do
-		if command -v "$candidate" >/dev/null 2>&1 &&
-			"$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' 2>/dev/null; then
-			command -v "$candidate"
-			return 0
-		fi
-	done
-	return 1
-}
+source "$repo_root/scripts/ci/python.sh"
 
 have_cargo_tool() {
 	local subcommand="$1" expected="$2"
@@ -36,8 +25,8 @@ sys.exit(0 if got == want else 1)
 PY
 }
 
-PY="$(resolve_python)" || {
-	echo "no python3 >= 3.8 found; install Python before bootstrapping diff-cover" >&2
+PY="$(resolve_python 3 10)" || {
+	echo "no python3 >= 3.10 found; install Python before bootstrapping diff-cover" >&2
 	exit 1
 }
 
