@@ -2,7 +2,7 @@
 $ rpe develop --help
 View or change develop settings
 
-Usage: rpe develop [OPTIONS] <COMMAND>
+Usage: rpe[EXE] develop [OPTIONS] <COMMAND>
 
 Commands:
   show   Print current develop settings

@@ -59,6 +59,14 @@ asks for local-only work.
 - If a new mouse or modifier gesture should be user-configurable, extend the
   same input-binding framework rather than hard-coding the gesture at the call
   site. If it is intentionally not configurable, leave a short local rationale.
+- **Do not bind `Cmd/Ctrl+V`, `+C`, or `+X` chords (with any modifiers).**
+  eframe's winit layer intercepts them as paste/copy/cut *before* egui emits the
+  key press: `egui-winit`'s `is_paste_command`/`is_copy_command`/`is_cut_command`
+  match on `command && key == V/C/X` **ignoring Shift**, push an
+  `Event::Paste`/`Copy`/`Cut`, and `return` without the `Key` event — so
+  `input.key_pressed(Key::V)` never fires and the shortcut silently does nothing.
+  The keymap's own overlap check can't catch this (the collision is inside
+  eframe, not our table). Pick a different letter for the default binding.
 
 ## Verification
 
@@ -72,27 +80,14 @@ and reproduce the full hosted CI locally before you touch a PR:
   cargo clippy --workspace --all-targets
   cargo fmt --all --check
   ```
-- **Commit-worthy checkpoints:** `scripts/ci-local.sh --fast` — the quick CI
-  jobs (lint, gate, deny, transcripts, test), skipping the minutes-long fixture
-  jobs (parity, bench).
-- **Before opening or updating a PR:** the full `scripts/ci-local.sh` (no args).
-  It mirrors every `.github/workflows/{ci,pr-gate}.yml` job, so a green run here
-  is a green hosted CI — run it *before* pushing, not after.
+- **Commit-worthy checkpoints:** `scripts/ci-local.sh --fast --pr-body-file .git/pr-body.md` - the local-only quick CI jobs (lint, quick-test, transcripts, deny, gate), skipping fixture fetching and coverage.
+- **Before opening or updating a PR:** run `scripts/ci/bootstrap-tools.sh` once, then the full `scripts/ci-local.sh --pr-body-file .git/pr-body.md` (no job args). It mirrors every `.github/workflows/{ci,pr-gate}.yml` job, so a green run here is a green hosted CI - run it *before* pushing, not after.
 - **Targeted re-runs:** `scripts/ci-local.sh <job> ...` runs just the named jobs
   in order; `scripts/ci-local.sh --list` prints the job names.
 
-`scripts/ci-local.sh` is bash (use Git Bash on Windows) and needs an
-authenticated `gh` for the fixture jobs (test/parity/bench) plus python3 ≥ 3.8
-for the gate. `CONTRIBUTING.md` and `docs/TESTING.md` document the modes in
-full — this is the agent-facing summary, don't duplicate it there.
+`scripts/ci-local.sh` is bash (use Git Bash on Windows) and needs an authenticated `gh` for the fixture jobs (test/parity/bench), python3 >= 3.8 for the gate, and the pinned auxiliary tools installed by `scripts/ci/bootstrap-tools.sh`. Missing selected prerequisites are BLOCKED (exit 3), not project failures. `CONTRIBUTING.md` and `docs/TESTING.md` document the modes in full - this is the agent-facing summary, don't duplicate it there.
 
-**On Windows the full run can't go fully green** — hosted CI is Linux-only, so
-the `transcripts` job trips on the `rpe[EXE]` binary suffix, and `test`/`deny`
-skip-as-fail unless `cargo-llvm-cov`/`cargo-deny` are installed. There, the
-practical pre-PR gate is `scripts/ci-local.sh --fast` plus any targeted jobs
-your change touches; a truly-green *full* run means Linux (a Linux box, WSL, or
-letting hosted CI run it once billing is restored). These are tracked
-concessions — see `docs/local-ci-concessions.md`.
+Native Windows full CI is expected to go green after the bootstrap step. Any remaining local-only limitations belong in `docs/local-ci-concessions.md`; do not treat required full-mode checks as optional or expected-red.
 
 Render/color changes have extra parity expectations. See `docs/TESTING.md` for
 the Lightroom parity gate and `crates/rpe-core/tests/parity_baseline.json`.
@@ -104,13 +99,7 @@ CI has two independent jobs; both must be green before merging.
 **Hosted-CI outage (billing).** If PR checks fail within seconds and the run
 annotations say a job *"was not started"* because of failed account payments or
 a spending limit (`gh run view <id>` to read them), hosted CI is down, not your
-PR. Don't retry-thrash the checks. A green **full** `scripts/ci-local.sh` run
-stands in as the merge gate — run it locally and state the result in the PR
-body, e.g. `local-ci: full run green; hosted Actions blocked on billing`. On
-Windows, where a full run can't go fully green (see Verification above), run
-`--fast` plus the jobs your change touches and say so, e.g.
-`local-ci: --fast + <jobs> green on Windows; transcripts/test/deny are Linux-only`.
-This rule only triggers on the billing annotation, so it's harmless once hosted
+PR. Don't retry-thrash the checks. A green **full** `scripts/ci-local.sh --pr-body-file .git/pr-body.md` run stands in as the merge gate - run it locally and state the result in the PR body, e.g. `local-ci: full run green; hosted Actions blocked on billing`. If a local prerequisite genuinely blocks the full run, state the exact BLOCKED job and use the narrower green result only for that outage convention. This rule only triggers on the billing annotation, so it's harmless once hosted
 CI is funded again.
 
 ### PR gate (description quality)

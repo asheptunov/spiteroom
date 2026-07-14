@@ -38,11 +38,12 @@ use rpe_catalog::{
     RelinkSearch, RelinkTarget, Session, Severity,
 };
 use rpe_core::{
-    Crop, DevelopSettings, ExportFormat, Profile, RgbHistogram, WhiteBalance, DEFAULT_JPEG_QUALITY,
+    geometry::remap_crop, Crop, DevelopSettings, ExportFormat, Orientation, Profile, RgbHistogram,
+    WhiteBalance, DEFAULT_JPEG_QUALITY,
 };
 
 use develop_preview::LivePreview;
-use export::{ExportOutcome, Exporter};
+use export::{ExportJob, Exporter};
 use import::{ImportOutcome, Importer};
 use keymap::{Action, InputContext, Keymap, MouseGesture};
 use settings::Settings;
@@ -247,6 +248,39 @@ impl LibraryFilter {
     }
 }
 
+/// Rating half of the Library filter bar. A star click reads as "at least
+/// this many stars" (Lightroom's default), plus an explicit "unrated only"
+/// for finding photos that still need culling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RatingFilter {
+    AtLeast(u8),
+    Unrated,
+}
+
+/// Star/flag criteria from the filter bar above the Library grid. Orthogonal
+/// to the sidebar's folder/import selection ([`LibraryFilter`]): a photo must
+/// match both, so "3+ stars in this folder" composes naturally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct CullFilter {
+    rating: Option<RatingFilter>,
+    flag: Option<Flag>,
+}
+
+impl CullFilter {
+    fn is_active(&self) -> bool {
+        self.rating.is_some() || self.flag.is_some()
+    }
+
+    fn matches(&self, asset: &Asset) -> bool {
+        let rating_ok = match self.rating {
+            None => true,
+            Some(RatingFilter::AtLeast(n)) => asset.cull.rating >= n,
+            Some(RatingFilter::Unrated) => asset.cull.rating == 0,
+        };
+        rating_ok && self.flag.is_none_or(|f| asset.cull.flag == f)
+    }
+}
+
 struct RpeApp {
     session: Session,
     images: ImageStore,
@@ -265,6 +299,9 @@ struct RpeApp {
     /// Folder or import currently selected in the Library sidebar; `None`
     /// means all photos.
     library_filter: Option<LibraryFilter>,
+    /// Star/flag criteria from the Library filter bar, ANDed with
+    /// `library_filter` (#165). Default = no filtering.
+    cull_filter: CullFilter,
     /// Cached `list_imports()`/`count_untracked()` for the sidebar's Imports
     /// section, refreshed in [`Self::reload_assets`] so the per-frame sidebar
     /// render never queries the catalog directly.
@@ -332,8 +369,10 @@ struct RpeApp {
 /// output sharpening…) slot in here without touching the rest of the UI.
 #[derive(Clone)]
 struct ExportDialog {
-    /// The asset to export (always the active one when the overlay opens).
-    asset: AssetId,
+    /// The assets to export, snapshotted when the overlay opens (the whole
+    /// multi-selection, or the active photo alone) so a later selection change
+    /// can't retarget the export mid-dialog.
+    assets: Vec<AssetId>,
     /// JPEG quality, 1–100.
     quality: u8,
 }
@@ -693,6 +732,7 @@ impl RpeApp {
             export_dialog: None,
             assets: Vec::new(),
             library_filter: None,
+            cull_filter: CullFilter::default(),
             imports: Vec::new(),
             untracked_count: 0,
             working: DevelopSettings::default(),
@@ -763,6 +803,7 @@ impl RpeApp {
         self.library_filter
             .as_ref()
             .is_none_or(|f| f.matches(asset))
+            && self.cull_filter.matches(asset)
     }
 
     fn visible_asset_ids(&self) -> Vec<AssetId> {
@@ -783,6 +824,18 @@ impl RpeApp {
 
     fn set_library_filter(&mut self, filter: Option<LibraryFilter>) {
         self.library_filter = filter;
+        self.after_filter_change();
+    }
+
+    fn set_cull_filter(&mut self, filter: CullFilter) {
+        self.cull_filter = filter;
+        self.after_filter_change();
+    }
+
+    /// Re-anchor the selection after any filter change: keep it if it's still
+    /// visible, move it to the first visible photo otherwise, clear it when
+    /// nothing matches.
+    fn after_filter_change(&mut self) {
         let visible = self.visible_asset_ids();
         if visible.is_empty() {
             self.session.select(Vec::new());
@@ -944,6 +997,29 @@ impl RpeApp {
                 a.develop = w;
             }
         }
+    }
+
+    /// Apply a 90°-rotate or mirror `delta` to the orientation override,
+    /// remapping the crop (and any open crop-mode session) with it so both
+    /// keep selecting the same image content. One call = one undo step.
+    fn apply_orientation_delta(&mut self, delta: Orientation) {
+        let current = self.working.orientation.unwrap_or_default();
+        let next = current.then(delta);
+        self.working.orientation = (next != Orientation::Normal).then_some(next);
+        self.working.crop = self.working.crop.map(|c| remap_crop(c, delta));
+
+        if let Some(edit) = self.crop_edit.as_mut() {
+            edit.crop = remap_crop(edit.crop, delta);
+            edit.entered = edit.entered.map(|c| remap_crop(c, delta));
+            edit.active = None;
+            if delta.swaps_dimensions() {
+                if let crop::AspectRatio::Ratio(w, h) = edit.ratio {
+                    edit.ratio = crop::AspectRatio::Ratio(h, w);
+                }
+            }
+        }
+
+        self.save_working();
     }
 
     fn set_rating(&mut self, id: AssetId, stars: u8) {
@@ -1392,10 +1468,7 @@ impl RpeApp {
         self.debug_overlay_ui(&ctx);
         self.pump_import();
         if let Some(outcome) = self.exporter.poll() {
-            self.status = match outcome {
-                ExportOutcome::Done(p) => format!("exported {}", p.display()),
-                ExportOutcome::Failed(e) => format!("export failed: {e}"),
-            };
+            self.status = outcome.summary();
         }
         if self.exporter.is_busy() || self.importer.is_busy() {
             ctx.request_repaint();
@@ -1421,13 +1494,16 @@ impl RpeApp {
                         ui.close();
                     }
                     if ui
-                        .add_enabled(active.is_some(), egui::Button::new("Export…"))
-                        .on_hover_text("Configure and export the active image")
+                        .add_enabled(
+                            !self.export_targets().is_empty(),
+                            egui::Button::new("Export…"),
+                        )
+                        .on_hover_text(
+                            "Configure and export the selected photo(s) (or the active image)",
+                        )
                         .clicked()
                     {
-                        if let Some(id) = active {
-                            self.open_export_dialog(id);
-                        }
+                        self.open_export_dialog();
                         ui.close();
                     }
                     let can_delete = self.session.module() == Module::Library
@@ -1535,10 +1611,20 @@ impl RpeApp {
                 return;
             }
 
+            // The bar renders even when it filters everything out — it's the
+            // only way to clear the filter again.
+            self.filter_bar(ui);
+            ui.separator();
+
             let items = self.visible_items();
             if items.is_empty() {
+                let msg = if self.cull_filter.is_active() {
+                    "No photos match the filter."
+                } else {
+                    "No photos in the selected folder."
+                };
                 ui.centered_and_justified(|ui| {
-                    ui.label("No photos in the selected folder.");
+                    ui.label(msg);
                 });
                 return;
             }
@@ -1555,6 +1641,77 @@ impl RpeApp {
                 });
             });
         });
+    }
+
+    /// Lightroom-style filter bar above the Library grid (#165): star rating
+    /// (a star click means "at least N", `Unrated` means exactly none) and
+    /// pick/reject state. Every control toggles — clicking the active one
+    /// clears it — and the whole bar composes with the sidebar selection.
+    fn filter_bar(&mut self, ui: &mut egui::Ui) {
+        let shown = self
+            .assets
+            .iter()
+            .filter(|a| self.filter_matches(a))
+            .count();
+        let mut next = self.cull_filter;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Filter").weak());
+            ui.add_space(4.0);
+            let min = match next.rating {
+                Some(RatingFilter::AtLeast(n)) => n,
+                _ => 0,
+            };
+            for n in 1..=5u8 {
+                if ui
+                    .selectable_label(n <= min, "★")
+                    .on_hover_text(format!("Show photos rated {n} star(s) or more"))
+                    .clicked()
+                {
+                    next.rating = if min == n {
+                        None
+                    } else {
+                        Some(RatingFilter::AtLeast(n))
+                    };
+                }
+            }
+            let unrated = next.rating == Some(RatingFilter::Unrated);
+            if ui
+                .selectable_label(unrated, "Unrated")
+                .on_hover_text("Show only photos with no star rating")
+                .clicked()
+            {
+                next.rating = if unrated {
+                    None
+                } else {
+                    Some(RatingFilter::Unrated)
+                };
+            }
+            ui.separator();
+            for (flag, label, hover) in [
+                (Flag::Pick, "Picked", "Show only picked photos"),
+                (Flag::Unflagged, "Unflagged", "Show only unflagged photos"),
+                (Flag::Reject, "Rejected", "Show only rejected photos"),
+            ] {
+                let on = next.flag == Some(flag);
+                if ui
+                    .selectable_label(on, label)
+                    .on_hover_text(hover)
+                    .clicked()
+                {
+                    next.flag = if on { None } else { Some(flag) };
+                }
+            }
+            if self.cull_filter.is_active() {
+                ui.separator();
+                if ui.button("Clear").clicked() {
+                    next = CullFilter::default();
+                }
+                ui.label(egui::RichText::new(format!("{shown} of {}", self.assets.len())).weak());
+            }
+        });
+        if next != self.cull_filter {
+            self.set_cull_filter(next);
+        }
     }
 
     fn library_sidebar(&mut self, ui: &mut egui::Ui) {
@@ -2722,9 +2879,24 @@ impl RpeApp {
     }
 
     /// Open the export overlay for `id`, seeded with default options.
-    fn open_export_dialog(&mut self, id: AssetId) {
+    /// The photos an export acts on: the whole multi-selection, or the active
+    /// photo alone when nothing else is selected (mirrors [`Self::delete_targets`]).
+    fn export_targets(&self) -> Vec<AssetId> {
+        let sel = self.session.selection();
+        if !sel.is_empty() {
+            sel.to_vec()
+        } else {
+            self.session.active_id().into_iter().collect()
+        }
+    }
+
+    fn open_export_dialog(&mut self) {
+        let assets = self.export_targets();
+        if assets.is_empty() {
+            return;
+        }
         self.export_dialog = Some(ExportDialog {
-            asset: id,
+            assets,
             quality: DEFAULT_JPEG_QUALITY,
         });
     }
@@ -2736,10 +2908,14 @@ impl RpeApp {
             return;
         };
         let busy = self.exporter.is_busy();
-        let filename = self
-            .asset(dialog.asset)
-            .map(|a| a.filename.clone())
-            .unwrap_or_default();
+        // What the "Images" row shows: the single filename, or "N images".
+        let subject = match dialog.assets.as_slice() {
+            [only] => self
+                .asset(*only)
+                .map(|a| truncate(&a.filename, 32))
+                .unwrap_or_default(),
+            many => format!("{} images", many.len()),
+        };
 
         let mut keep_open = true;
         let mut do_export = false;
@@ -2754,8 +2930,8 @@ impl RpeApp {
                     .num_columns(2)
                     .spacing([16.0, 8.0])
                     .show(ui, |ui| {
-                        ui.label("Image");
-                        ui.label(truncate(&filename, 32));
+                        ui.label("Images");
+                        ui.label(subject);
                         ui.end_row();
 
                         ui.label("Format");
@@ -2787,10 +2963,10 @@ impl RpeApp {
             });
 
         if do_export {
-            // Hand the job to the exporter; keep the overlay open if the user
+            // Hand the jobs to the exporter; keep the overlay open if the user
             // backs out of the destination picker so their options survive.
             let ctx = ctx.clone();
-            if self.start_export(&ctx, dialog.asset, dialog.format()) {
+            if self.start_export(&ctx, &dialog.assets, dialog.format()) {
                 self.export_dialog = None;
             } else {
                 self.export_dialog = Some(dialog);
@@ -2802,22 +2978,73 @@ impl RpeApp {
         }
     }
 
-    /// Prompt for a destination and kick off a full-res export of `id` in
-    /// `format`. Returns whether a job was actually started (false if the user
-    /// cancelled the destination picker or the asset vanished).
-    fn start_export(&mut self, ctx: &egui::Context, id: AssetId, format: ExportFormat) -> bool {
-        let Some((src, default_name)) = self
-            .asset(id)
-            .map(|a| (a.path.clone(), export_filename(&a.filename, format)))
-        else {
+    /// The develop settings to export `id` with: the live in-editor edits for
+    /// the active photo (so a single export renders exactly what's on screen),
+    /// otherwise the asset's saved settings (batch exports apply each photo's
+    /// own recipe).
+    fn export_settings_for(&self, id: AssetId) -> Option<DevelopSettings> {
+        if self.session.active_id() == Some(id) {
+            Some(self.working.clone())
+        } else {
+            self.asset(id).map(|a| a.develop.clone())
+        }
+    }
+
+    /// Prompt for a destination and kick off a full-res export of `ids` in
+    /// `format`. A single image prompts for a save-as path; several prompt for a
+    /// destination folder and land as `<stem>.jpg` (uniquified so nothing is
+    /// overwritten). Returns whether a job was actually started (false if the
+    /// user cancelled the picker or nothing resolved).
+    fn start_export(&mut self, ctx: &egui::Context, ids: &[AssetId], format: ExportFormat) -> bool {
+        let jobs = match ids {
+            [] => return false,
+            [only] => {
+                let Some((src, settings, default_name)) = self.asset(*only).map(|a| {
+                    (
+                        a.path.clone(),
+                        self.export_settings_for(*only).unwrap_or_default(),
+                        export_filename(&a.filename, format),
+                    )
+                }) else {
+                    return false;
+                };
+                let Some(dest) = platform::pick_save_file(&default_name) else {
+                    return false; // cancelled
+                };
+                vec![ExportJob {
+                    src,
+                    settings,
+                    dest,
+                }]
+            }
+            many => {
+                let Some(dir) = platform::pick_folder() else {
+                    return false; // cancelled
+                };
+                let mut used = std::collections::HashSet::new();
+                many.iter()
+                    .filter_map(|&id| {
+                        let a = self.asset(id)?;
+                        let settings = self.export_settings_for(id)?;
+                        let dest = unique_export_path(
+                            &dir,
+                            &export_filename(&a.filename, format),
+                            &mut used,
+                        );
+                        Some(ExportJob {
+                            src: a.path.clone(),
+                            settings,
+                            dest,
+                        })
+                    })
+                    .collect()
+            }
+        };
+        if jobs.is_empty() {
             return false;
-        };
-        let Some(dest) = platform::pick_save_file(&default_name) else {
-            return false; // cancelled
-        };
-        self.status = format!("exporting {}…", dest.display());
-        self.exporter
-            .start(ctx, src, self.working.clone(), dest, format);
+        }
+        self.status = format!("exporting {} image(s)…", jobs.len());
+        self.exporter.start(ctx, jobs, format);
         true
     }
 
@@ -3337,6 +3564,34 @@ impl RpeApp {
             }
         });
 
+        ui.horizontal(|ui| {
+            ui.label("Orient");
+            if ui
+                .button("⟲")
+                .on_hover_text("Rotate 90° counter-clockwise")
+                .clicked()
+            {
+                self.apply_orientation_delta(Orientation::Rotate270);
+            }
+            if ui
+                .button("⟳")
+                .on_hover_text("Rotate 90° clockwise")
+                .clicked()
+            {
+                self.apply_orientation_delta(Orientation::Rotate90);
+            }
+            if ui
+                .button("↔")
+                .on_hover_text("Mirror horizontally")
+                .clicked()
+            {
+                self.apply_orientation_delta(Orientation::MirrorHorizontal);
+            }
+            if ui.button("↕").on_hover_text("Mirror vertically").clicked() {
+                self.apply_orientation_delta(Orientation::MirrorVertical);
+            }
+        });
+
         // Aspect-ratio row (crop mode only): padlock + preset picker + flip. The
         // widgets only record an action so the nested combo box doesn't borrow
         // `self`; it's applied once the row closes.
@@ -3633,13 +3888,16 @@ impl RpeApp {
     /// debug-overlay toggle) fire regardless of module or active asset;
     /// Develop/Crop actions only fire in Develop with a photo selected.
     ///
-    /// Note: `Action::Undo`/`Action::Redo` are also `InputContext::App` per
-    /// [`Action::default_context`], but are dispatched below in the
-    /// Develop-only loop rather than here, so they remain Develop-scoped as
-    /// they always have been — undo/redo has no meaning in the Library module
-    /// today (there's nothing to undo outside an edit session). Widening
-    /// their scope is a separate change; this function only adds a home for
-    /// App actions that genuinely are module-independent.
+    /// Note: `Action::Undo`/`Action::Redo` and the rotate/mirror actions are
+    /// also `InputContext::App` per [`Action::default_context`], but are
+    /// dispatched below in the Develop-only loop rather than here, so they
+    /// remain Develop-scoped as undo/redo always have been — none of them has
+    /// meaning in the Library module today (there's nothing to undo or
+    /// reorient outside an edit session). `InputContext::App` is what makes
+    /// them fire in both the Develop and Crop query contexts below, since
+    /// crop mode should stay rotatable. Widening their module scope is a
+    /// separate change; this function only adds a home for App actions that
+    /// genuinely are module-independent.
     fn handle_keys(&mut self, ctx: &egui::Context) {
         // A focused text box owns the keyboard: shortcuts must not fire while
         // the user is typing.
@@ -3718,6 +3976,12 @@ impl RpeApp {
                 Action::ToggleFullscreen => {
                     self.develop_fullscreen = !self.develop_fullscreen;
                 }
+                Action::RotateLeft => self.apply_orientation_delta(Orientation::Rotate270),
+                Action::RotateRight => self.apply_orientation_delta(Orientation::Rotate90),
+                Action::MirrorHorizontal => {
+                    self.apply_orientation_delta(Orientation::MirrorHorizontal)
+                }
+                Action::MirrorVertical => self.apply_orientation_delta(Orientation::MirrorVertical),
                 // Dispatched above, unconditionally, before the Develop gate.
                 Action::ToggleDebugOverlay => {}
                 Action::OpenImport => {}
@@ -3887,6 +4151,35 @@ fn export_filename(original: &str, format: ExportFormat) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or("export");
     format!("{stem}.{}", format.extension())
+}
+
+/// A destination path for `name` in `dir` that clashes with neither an existing
+/// file nor another job in the same batch (tracked in `used`): `name`, else
+/// `stem-1.ext`, `-2`, … So two selected photos sharing a stem, or a re-export
+/// into the same folder, never silently overwrite. Names claimed here are added
+/// to `used`.
+fn unique_export_path(
+    dir: &Path,
+    name: &str,
+    used: &mut std::collections::HashSet<PathBuf>,
+) -> PathBuf {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, Some(e)),
+        _ => (name, None),
+    };
+    for n in 0.. {
+        let candidate = match (n, ext) {
+            (0, _) => name.to_string(),
+            (n, Some(e)) => format!("{stem}-{n}.{e}"),
+            (n, None) => format!("{stem}-{n}"),
+        };
+        let path = dir.join(candidate);
+        if !used.contains(&path) && !path.exists() {
+            used.insert(path.clone());
+            return path;
+        }
+    }
+    unreachable!("0.. yields a free name")
 }
 
 // ---- small view helpers ------------------------------------------------
@@ -4731,6 +5024,175 @@ mod smoke {
     }
 
     #[test]
+    fn rotate_composes_and_normalizes_to_none_after_a_full_turn() {
+        let (mut app, _id) = app_in_develop();
+
+        app.apply_orientation_delta(Orientation::Rotate90);
+        app.apply_orientation_delta(Orientation::Rotate90);
+        assert_eq!(app.working.orientation, Some(Orientation::Rotate180));
+
+        app.apply_orientation_delta(Orientation::Rotate90);
+        app.apply_orientation_delta(Orientation::Rotate90);
+        assert_eq!(app.working.orientation, None);
+    }
+
+    #[test]
+    fn rotate_is_one_undo_step_atomic_with_crop() {
+        let (mut app, _id) = app_in_develop();
+        app.working.crop = Some(Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+            angle: 0.0,
+        });
+        app.save_working();
+        app.commit_edit();
+        let steps_before = app.history.undo.len();
+
+        app.apply_orientation_delta(Orientation::Rotate90);
+        app.commit_edit();
+        assert_eq!(
+            app.history.undo.len(),
+            steps_before + 1,
+            "one press = one undo step"
+        );
+        assert_eq!(app.working.orientation, Some(Orientation::Rotate90));
+        assert_eq!(
+            app.working.crop,
+            Some(Crop {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 0.5,
+                angle: 0.0,
+            })
+        );
+
+        app.undo();
+        assert_eq!(app.working.orientation, None);
+        assert_eq!(app.working.crop.unwrap().width, 0.5);
+
+        app.redo();
+        assert_eq!(app.working.orientation, Some(Orientation::Rotate90));
+        assert_eq!(app.working.crop.unwrap().width, 1.0);
+    }
+
+    #[test]
+    fn rotate_remaps_the_crop_left_half_to_top_half() {
+        let (mut app, _id) = app_in_develop();
+        app.working.crop = Some(Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+            angle: 0.0,
+        });
+        app.save_working();
+
+        app.apply_orientation_delta(Orientation::Rotate90);
+
+        assert_eq!(
+            app.working.crop,
+            Some(Crop {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 0.5,
+                angle: 0.0,
+            })
+        );
+    }
+
+    #[test]
+    fn rotate_during_crop_mode_remaps_live_without_write_through_clobber() {
+        let (mut app, _id) = app_in_develop();
+        // A crop already exists when crop mode is entered, so `entered` (the
+        // Esc target) captures a real pre-rotate rect rather than `None`.
+        // Asymmetric (x != y, w != h) and binary-exact so the remap is exact
+        // in f32, not just approximate.
+        let pre_mode_crop = Crop {
+            x: 0.125,
+            y: 0.25,
+            width: 0.25,
+            height: 0.5,
+            angle: 0.0,
+        };
+        app.working.crop = Some(pre_mode_crop);
+        app.save_working();
+        app.enter_crop_mode();
+        assert_eq!(app.crop_edit.as_ref().unwrap().entered, Some(pre_mode_crop));
+
+        app.crop_edit.as_mut().unwrap().crop = Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+            angle: 0.0,
+        };
+        app.crop_edit.as_mut().unwrap().ratio = crop::AspectRatio::Ratio(4, 3);
+        app.crop_edit.as_mut().unwrap().locked = true;
+        app.write_through_crop();
+        app.commit_edit();
+
+        app.apply_orientation_delta(Orientation::Rotate90);
+
+        let edit = app.crop_edit.as_ref().unwrap();
+        assert_eq!(
+            edit.crop,
+            Crop {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 0.5,
+                angle: 0.0,
+            }
+        );
+        assert_eq!(edit.ratio, crop::AspectRatio::Ratio(3, 4));
+        assert!(edit.active.is_none());
+
+        // The end-of-frame write-through must be a no-op: working.crop and
+        // edit.crop were remapped identically, so nothing clobbers.
+        let before = app.working.crop;
+        app.write_through_crop();
+        assert_eq!(app.working.crop, before);
+        assert_eq!(
+            app.working.crop,
+            settings_crop(app.crop_edit.as_ref().unwrap().crop)
+        );
+
+        // Cancel restores the remapped entry rect, not the stale pre-rotate one.
+        app.cancel_crop();
+        assert_eq!(
+            app.working.crop,
+            Some(Crop {
+                x: 0.25,
+                y: 0.125,
+                width: 0.5,
+                height: 0.25,
+                angle: 0.0,
+            })
+        );
+    }
+
+    #[test]
+    fn mirror_flips_the_straighten_angle_sign() {
+        let (mut app, _id) = app_in_develop();
+        app.working.crop = Some(Crop {
+            x: 0.1,
+            y: 0.1,
+            width: 0.5,
+            height: 0.5,
+            angle: 5.0,
+        });
+        app.save_working();
+
+        app.apply_orientation_delta(Orientation::MirrorHorizontal);
+
+        assert_eq!(app.working.crop.unwrap().angle, -5.0);
+    }
+
+    #[test]
     fn before_after_state_models_hold_toggle_and_shells_separately() {
         let mut state = BeforeAfter::default();
         assert_eq!(state.display(), DisplayImage::After);
@@ -4858,6 +5320,74 @@ mod smoke {
 
         assert_eq!(app.assets.len(), 2, "unreachable files are never removed");
         assert!(app.status.contains("skipped"));
+    }
+
+    #[test]
+    fn export_targets_the_whole_selection_or_the_active_photo() {
+        let (mut app, ids) = app_with_photos(4);
+
+        // Multi-selection: export acts on every selected photo, snapshotted.
+        app.session.select(vec![ids[1], ids[2]]);
+        app.open_export_dialog();
+        let dialog = app.export_dialog.clone().expect("dialog opens");
+        assert_eq!(dialog.assets, vec![ids[1], ids[2]]);
+
+        // No selection: falls back to the active photo alone.
+        app.export_dialog = None;
+        app.session.clear_selection();
+        app.session.set_active(ids[3]);
+        app.open_export_dialog();
+        assert_eq!(
+            app.export_dialog.expect("dialog opens").assets,
+            vec![ids[3]]
+        );
+    }
+
+    #[test]
+    fn export_settings_use_working_for_active_and_saved_for_the_rest() {
+        let (mut app, ids) = app_with_photos(2);
+        app.session.set_active(ids[0]);
+        // Live, unsaved edit on the active photo.
+        app.working.exposure = 1.5;
+        // A different saved recipe on the other photo.
+        let other = DevelopSettings {
+            contrast: 40.0,
+            ..DevelopSettings::default()
+        };
+        app.session.catalog.update_develop(ids[1], &other).unwrap();
+        app.reload_assets();
+
+        assert_eq!(
+            app.export_settings_for(ids[0]).unwrap().exposure,
+            1.5,
+            "active photo exports its live working edits"
+        );
+        assert_eq!(
+            app.export_settings_for(ids[1]).unwrap().contrast,
+            40.0,
+            "other photos export their saved settings"
+        );
+    }
+
+    #[test]
+    fn unique_export_path_suffixes_collisions_and_existing_files() {
+        use std::collections::HashSet;
+        let dir = tempfile::tempdir().unwrap();
+        let mut used = HashSet::new();
+
+        // First claim takes the name as-is.
+        let a = unique_export_path(dir.path(), "IMG.jpg", &mut used);
+        assert_eq!(a, dir.path().join("IMG.jpg"));
+
+        // A second job with the same stem (e.g. same filename from two folders)
+        // is suffixed rather than overwriting the first.
+        let b = unique_export_path(dir.path(), "IMG.jpg", &mut used);
+        assert_eq!(b, dir.path().join("IMG-1.jpg"));
+
+        // An existing file on disk is also avoided.
+        std::fs::write(dir.path().join("PIC.jpg"), b"x").unwrap();
+        let c = unique_export_path(dir.path(), "PIC.jpg", &mut used);
+        assert_eq!(c, dir.path().join("PIC-1.jpg"));
     }
 
     #[test]
@@ -5093,6 +5623,121 @@ mod smoke {
         // fixes up to the first visible asset — mirrors the folder-filter
         // fixup this generalizes.
         assert_eq!(app.session.active_id(), Some(id0));
+    }
+
+    #[test]
+    fn cull_filter_narrows_by_stars_flag_and_composes_with_the_sidebar() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut bird = fake_asset_n(0);
+        bird.path = "/library/birds/0.arw".into();
+        let bird = cat.insert_asset(&bird).unwrap();
+        let mut mammal = fake_asset_n(1);
+        mammal.path = "/library/mammals/1.arw".into();
+        let mammal = cat.insert_asset(&mammal).unwrap();
+        let mut bird2 = fake_asset_n(2);
+        bird2.path = "/library/birds/2.arw".into();
+        let bird2 = cat.insert_asset(&bird2).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.set_rating(bird, 2);
+        app.set_rating(mammal, 4);
+        app.set_flag(bird2, Flag::Reject);
+
+        // A star click reads "at least N".
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtLeast(2)),
+            flag: None,
+        });
+        assert_eq!(app.visible_asset_ids(), vec![bird, mammal]);
+
+        // Unrated is exactly zero stars, not "≥ 0" (which would match all).
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::Unrated),
+            flag: None,
+        });
+        assert_eq!(app.visible_asset_ids(), vec![bird2]);
+
+        // The flag filter matches the exact state, Unflagged included.
+        app.set_cull_filter(CullFilter {
+            rating: None,
+            flag: Some(Flag::Reject),
+        });
+        assert_eq!(app.visible_asset_ids(), vec![bird2]);
+        app.set_cull_filter(CullFilter {
+            rating: None,
+            flag: Some(Flag::Unflagged),
+        });
+        assert_eq!(app.visible_asset_ids(), vec![bird, mammal]);
+
+        // Stars AND flag AND the sidebar folder selection all compose.
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtLeast(1)),
+            flag: Some(Flag::Unflagged),
+        });
+        app.set_library_filter(Some(LibraryFilter::Folder(FolderFilter::known(
+            "/library/birds",
+        ))));
+        assert_eq!(app.visible_asset_ids(), vec![bird]);
+    }
+
+    #[test]
+    fn cull_filter_repoints_selection_and_clears_it_when_nothing_matches() {
+        let (mut app, ids) = app_with_photos(3);
+        app.set_rating(ids[2], 5);
+        app.session.set_active(ids[0]);
+
+        // The active photo drops out of the filter: selection re-anchors to
+        // the first visible one, same as a sidebar folder/import switch.
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtLeast(5)),
+            flag: None,
+        });
+        assert_eq!(app.session.active_id(), Some(ids[2]));
+
+        // Nothing matches: the selection clears rather than pointing at a
+        // hidden photo.
+        app.set_cull_filter(CullFilter {
+            rating: None,
+            flag: Some(Flag::Pick),
+        });
+        assert!(app.visible_asset_ids().is_empty());
+        assert!(app.session.selection().is_empty());
+    }
+
+    #[test]
+    fn filter_bar_stars_flags_and_clear_drive_the_cull_filter() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(3);
+        app.set_rating(ids[1], 3);
+        app.set_flag(ids[2], Flag::Pick);
+        let mut harness =
+            egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.filter_bar(ui), app);
+        harness.set_size(egui::vec2(720.0, 60.0));
+        harness.run();
+
+        // Click the third star: "3 stars or more".
+        harness.get_all_by_label("★").nth(2).unwrap().click();
+        harness.run();
+        assert_eq!(
+            harness.state().cull_filter.rating,
+            Some(RatingFilter::AtLeast(3))
+        );
+        assert_eq!(harness.state().visible_asset_ids(), vec![ids[1]]);
+
+        // Clicking the active star again toggles the rating filter off.
+        harness.get_all_by_label("★").nth(2).unwrap().click();
+        harness.run();
+        assert_eq!(harness.state().cull_filter, CullFilter::default());
+
+        // "Picked" narrows to the flagged photo; "Clear" resets the bar.
+        harness.get_by_label("Picked").click();
+        harness.run();
+        assert_eq!(harness.state().cull_filter.flag, Some(Flag::Pick));
+        assert_eq!(harness.state().visible_asset_ids(), vec![ids[2]]);
+        harness.get_by_label("Clear").click();
+        harness.run();
+        assert!(!harness.state().cull_filter.is_active());
+        assert_eq!(harness.state().visible_asset_ids().len(), 3);
     }
 
     #[test]

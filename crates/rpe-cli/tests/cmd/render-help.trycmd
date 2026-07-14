@@ -2,7 +2,7 @@
 $ rpe render --help
 Render an asset through the develop pipeline: report the plan + histogram, and optionally write the developed image to a PNG
 
-Usage: rpe render [OPTIONS] <ID>
+Usage: rpe[EXE] render [OPTIONS] <ID>
 
 Arguments:
   <ID>  

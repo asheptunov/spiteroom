@@ -1,6 +1,9 @@
-//! Lazy loading + caching of embedded previews as GPU textures, keyed by asset.
-//! Previews come from `rpe_core::embedded_preview` (the camera JPEG); thumbnails
-//! are CPU-downscaled copies so the grid stays light on VRAM.
+//! Lazy loading + caching of previews as GPU textures, keyed by asset. Previews
+//! come from `rpe_core::embedded_preview` (the camera JPEG); when a file has no
+//! embedded JPEG — e.g. a burst frame extracted to a mosaic-only DNG (#170) — we
+//! render one from the raw sensor data via `rpe_core::render_preview` so the grid
+//! still shows the photo instead of "(no preview)". Thumbnails are CPU-downscaled
+//! copies so the grid stays light on VRAM.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,6 +13,11 @@ use rpe_catalog::AssetId;
 use rpe_core::PreviewImage;
 
 const THUMB_MAX_WIDTH: u32 = 256;
+
+/// Longer-side cap for the render-from-raw fallback. Matches the develop view's
+/// `PREVIEW_MAX_DIM` so the rendered proxy is crisp as a full preview and
+/// downscales cleanly to grid thumbnails.
+const RENDER_PREVIEW_MAX_DIM: usize = 1600;
 
 #[derive(Default)]
 pub struct ImageStore {
@@ -95,9 +103,25 @@ impl ImageStore {
 
 fn load_preview(path: &Path) -> Option<PreviewImage> {
     match rpe_core::embedded_preview(path) {
-        Ok(p) => p,
+        Ok(Some(p)) => Some(p),
+        // No embedded JPEG (e.g. a burst frame extracted to a mosaic-only DNG):
+        // render a proxy from the raw sensor data rather than show "(no preview)".
+        Ok(None) => render_from_raw(path),
         Err(e) => {
-            crate::logging::log_line(format!("preview load failed for {}: {e}", path.display()));
+            crate::logging::log_line(format!(
+                "embedded preview failed for {}: {e}",
+                path.display()
+            ));
+            render_from_raw(path)
+        }
+    }
+}
+
+fn render_from_raw(path: &Path) -> Option<PreviewImage> {
+    match rpe_core::render_preview(path, RENDER_PREVIEW_MAX_DIM) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            crate::logging::log_line(format!("preview render failed for {}: {e}", path.display()));
             None
         }
     }
