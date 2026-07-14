@@ -248,13 +248,60 @@ impl LibraryFilter {
     }
 }
 
-/// Rating half of the Library filter bar. A star click reads as "at least
-/// this many stars" (Lightroom's default), plus an explicit "unrated only"
-/// for finding photos that still need culling.
+/// Rating half of the Library filter bar: a star count read through a
+/// comparator — Lightroom's ≥ / = / ≤ filter modes — plus an explicit
+/// "unrated only" for finding photos that still need culling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RatingFilter {
     AtLeast(u8),
+    Exactly(u8),
+    AtMost(u8),
     Unrated,
+}
+
+/// How a star click in the filter bar reads. Mirrors Lightroom's comparator
+/// toggle, including its default of ≥ ("rated N or more").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum RatingOp {
+    #[default]
+    AtLeast,
+    Exactly,
+    AtMost,
+}
+
+impl RatingOp {
+    fn apply(self, stars: u8) -> RatingFilter {
+        match self {
+            RatingOp::AtLeast => RatingFilter::AtLeast(stars),
+            RatingOp::Exactly => RatingFilter::Exactly(stars),
+            RatingOp::AtMost => RatingFilter::AtMost(stars),
+        }
+    }
+
+    /// Toggle order matches Lightroom's comparator menu: ≥ → = → ≤.
+    fn cycle(self) -> Self {
+        match self {
+            RatingOp::AtLeast => RatingOp::Exactly,
+            RatingOp::Exactly => RatingOp::AtMost,
+            RatingOp::AtMost => RatingOp::AtLeast,
+        }
+    }
+
+    fn symbol(self) -> &'static str {
+        match self {
+            RatingOp::AtLeast => "≥",
+            RatingOp::Exactly => "=",
+            RatingOp::AtMost => "≤",
+        }
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            RatingOp::AtLeast => "at least",
+            RatingOp::Exactly => "exactly",
+            RatingOp::AtMost => "at most",
+        }
+    }
 }
 
 /// Star/flag criteria from the filter bar above the Library grid. Orthogonal
@@ -275,6 +322,8 @@ impl CullFilter {
         let rating_ok = match self.rating {
             None => true,
             Some(RatingFilter::AtLeast(n)) => asset.cull.rating >= n,
+            Some(RatingFilter::Exactly(n)) => asset.cull.rating == n,
+            Some(RatingFilter::AtMost(n)) => asset.cull.rating <= n,
             Some(RatingFilter::Unrated) => asset.cull.rating == 0,
         };
         rating_ok && self.flag.is_none_or(|f| asset.cull.flag == f)
@@ -302,6 +351,9 @@ struct RpeApp {
     /// Star/flag criteria from the Library filter bar, ANDed with
     /// `library_filter` (#165). Default = no filtering.
     cull_filter: CullFilter,
+    /// Comparator the filter bar's star clicks read through (≥/=/≤). Kept
+    /// outside [`CullFilter`] so the choice survives clearing the filter.
+    rating_op: RatingOp,
     /// Cached `list_imports()`/`count_untracked()` for the sidebar's Imports
     /// section, refreshed in [`Self::reload_assets`] so the per-frame sidebar
     /// render never queries the catalog directly.
@@ -733,6 +785,7 @@ impl RpeApp {
             assets: Vec::new(),
             library_filter: None,
             cull_filter: CullFilter::default(),
+            rating_op: RatingOp::default(),
             imports: Vec::new(),
             untracked_count: 0,
             working: DevelopSettings::default(),
@@ -1644,9 +1697,10 @@ impl RpeApp {
     }
 
     /// Lightroom-style filter bar above the Library grid (#165): star rating
-    /// (a star click means "at least N", `Unrated` means exactly none) and
-    /// pick/reject state. Every control toggles — clicking the active one
-    /// clears it — and the whole bar composes with the sidebar selection.
+    /// read through a ≥/=/≤ comparator toggle (Lightroom's, default ≥;
+    /// `Unrated` means exactly none) and pick/reject state. Every control
+    /// toggles — clicking the active one clears it — and the whole bar
+    /// composes with the sidebar selection.
     fn filter_bar(&mut self, ui: &mut egui::Ui) {
         let shown = self
             .assets
@@ -1654,24 +1708,36 @@ impl RpeApp {
             .filter(|a| self.filter_matches(a))
             .count();
         let mut next = self.cull_filter;
+        let mut op = self.rating_op;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Filter").weak());
             ui.add_space(4.0);
-            let min = match next.rating {
-                Some(RatingFilter::AtLeast(n)) => n,
+            let stars = match next.rating {
+                Some(RatingFilter::AtLeast(n))
+                | Some(RatingFilter::Exactly(n))
+                | Some(RatingFilter::AtMost(n)) => n,
                 _ => 0,
             };
+            if ui
+                .button(op.symbol())
+                .on_hover_text(format!(
+                    "Stars filter mode: rated {} N — click to switch (≥ / = / ≤)",
+                    op.describe()
+                ))
+                .clicked()
+            {
+                op = op.cycle();
+                if stars > 0 {
+                    next.rating = Some(op.apply(stars));
+                }
+            }
             for n in 1..=5u8 {
                 if ui
-                    .selectable_label(n <= min, "★")
-                    .on_hover_text(format!("Show photos rated {n} star(s) or more"))
+                    .selectable_label(n <= stars, "★")
+                    .on_hover_text(format!("Show photos rated {} {n} star(s)", op.describe()))
                     .clicked()
                 {
-                    next.rating = if min == n {
-                        None
-                    } else {
-                        Some(RatingFilter::AtLeast(n))
-                    };
+                    next.rating = if stars == n { None } else { Some(op.apply(n)) };
                 }
             }
             let unrated = next.rating == Some(RatingFilter::Unrated);
@@ -1709,6 +1775,7 @@ impl RpeApp {
                 ui.label(egui::RichText::new(format!("{shown} of {}", self.assets.len())).weak());
             }
         });
+        self.rating_op = op;
         if next != self.cull_filter {
             self.set_cull_filter(next);
         }
@@ -5643,12 +5710,24 @@ mod smoke {
         app.set_rating(mammal, 4);
         app.set_flag(bird2, Flag::Reject);
 
-        // A star click reads "at least N".
+        // A star click defaults to "at least N" (Lightroom's ≥).
         app.set_cull_filter(CullFilter {
             rating: Some(RatingFilter::AtLeast(2)),
             flag: None,
         });
         assert_eq!(app.visible_asset_ids(), vec![bird, mammal]);
+
+        // The = comparator keeps only that exact star count, ≤ the ceiling.
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::Exactly(2)),
+            flag: None,
+        });
+        assert_eq!(app.visible_asset_ids(), vec![bird]);
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtMost(2)),
+            flag: None,
+        });
+        assert_eq!(app.visible_asset_ids(), vec![bird, bird2]);
 
         // Unrated is exactly zero stars, not "≥ 0" (which would match all).
         app.set_cull_filter(CullFilter {
@@ -5678,6 +5757,23 @@ mod smoke {
             "/library/birds",
         ))));
         assert_eq!(app.visible_asset_ids(), vec![bird]);
+    }
+
+    #[test]
+    fn rating_op_cycles_like_lightroom_and_maps_to_the_filter() {
+        // Default and cycle order mirror Lightroom's comparator: ≥ → = → ≤.
+        assert_eq!(RatingOp::default(), RatingOp::AtLeast);
+        assert_eq!(RatingOp::AtLeast.cycle(), RatingOp::Exactly);
+        assert_eq!(RatingOp::Exactly.cycle(), RatingOp::AtMost);
+        assert_eq!(RatingOp::AtMost.cycle(), RatingOp::AtLeast);
+
+        assert_eq!(RatingOp::AtLeast.apply(3), RatingFilter::AtLeast(3));
+        assert_eq!(RatingOp::Exactly.apply(3), RatingFilter::Exactly(3));
+        assert_eq!(RatingOp::AtMost.apply(3), RatingFilter::AtMost(3));
+
+        assert_eq!(RatingOp::AtLeast.symbol(), "≥");
+        assert_eq!(RatingOp::Exactly.symbol(), "=");
+        assert_eq!(RatingOp::AtMost.symbol(), "≤");
     }
 
     #[test]
@@ -5715,7 +5811,7 @@ mod smoke {
         harness.set_size(egui::vec2(720.0, 60.0));
         harness.run();
 
-        // Click the third star: "3 stars or more".
+        // Click the third star: "3 stars or more" (the default ≥ comparator).
         harness.get_all_by_label("★").nth(2).unwrap().click();
         harness.run();
         assert_eq!(
@@ -5724,10 +5820,28 @@ mod smoke {
         );
         assert_eq!(harness.state().visible_asset_ids(), vec![ids[1]]);
 
-        // Clicking the active star again toggles the rating filter off.
+        // The comparator toggle re-reads the active stars: ≥3 → =3 → ≤3.
+        harness.get_by_label("≥").click();
+        harness.run();
+        assert_eq!(
+            harness.state().cull_filter.rating,
+            Some(RatingFilter::Exactly(3))
+        );
+        assert_eq!(harness.state().visible_asset_ids(), vec![ids[1]]);
+        harness.get_by_label("=").click();
+        harness.run();
+        assert_eq!(
+            harness.state().cull_filter.rating,
+            Some(RatingFilter::AtMost(3))
+        );
+        assert_eq!(harness.state().visible_asset_ids().len(), 3);
+
+        // Clicking the active star again toggles the rating filter off; the
+        // comparator choice itself sticks around for the next click.
         harness.get_all_by_label("★").nth(2).unwrap().click();
         harness.run();
         assert_eq!(harness.state().cull_filter, CullFilter::default());
+        assert_eq!(harness.state().rating_op, RatingOp::AtMost);
 
         // "Picked" narrows to the flagged photo; "Clear" resets the bar.
         harness.get_by_label("Picked").click();

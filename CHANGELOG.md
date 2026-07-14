@@ -14,6 +14,13 @@ SemVer with `vX.Y.Z` Git tags.
   until a second channel exists). Local update-check state (last check,
   skipped version) persists separately under the local app-data dir; a manual
   "Check now" control lands in a follow-up.
+- Library: **filter bar for star rating and pick/reject** (#165) — above the
+  grid, Lightroom-style: click a star for "rated N or more" by default, with
+  Lightroom's ≥ / = / ≤ comparator toggle beside the stars for exact-count or
+  at-most filtering; *Unrated* shows photos with no stars yet, and *Picked* /
+  *Unflagged* / *Rejected* filter flag state. Filters compose with the
+  sidebar's folder/import selection and also narrow the Develop filmstrip;
+  every control is a toggle and *Clear* resets the bar.
 - Import: **extract burst/roll frames to standalone files** (opt-in) — a
   multi-frame RAW burst can now be unpacked into one standalone, single-frame
   **DNG per frame** (bit-identical to the source frame), so each frame owns
