@@ -16,7 +16,9 @@ check() {
 	set -e
 	if [[ $status -ne $expected ]]; then
 		failures+=("$name: expected $expected, got $status")
-		printf '--- stdout ---\n%s\n--- stderr ---\n%s\n' "$(cat "$tmp/out")" "$(cat "$tmp/err")" >&2
+		# `--` keeps printf from parsing the leading dashes of the format
+		# as options (which aborts the harness under `set -e`).
+		printf -- '--- stdout ---\n%s\n--- stderr ---\n%s\n' "$(cat "$tmp/out")" "$(cat "$tmp/err")" >&2
 	fi
 }
 
@@ -58,6 +60,10 @@ if [[ "${1:-}" == "-" ]]; then
 fi
 exit 0
 SH
+	# resolve_python prefers `python3`, so stub it too — otherwise a system
+	# python3 (macOS) bypasses the stub and the gate capture tests read the
+	# real gate's output instead.
+	cp "$dir/bin/python" "$dir/bin/python3"
 	cat >"$dir/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 case "$1" in
@@ -78,7 +84,7 @@ if [[ "${GH_PR_VIEW_OK:-0}" == 1 ]]; then
 fi
 exit 1
 SH
-	chmod +x "$dir/bin/python" "$dir/bin/cargo" "$dir/bin/gh"
+	chmod +x "$dir/bin/python" "$dir/bin/python3" "$dir/bin/cargo" "$dir/bin/gh"
 	(
 		cd "$dir"
 		git init -q -b main
