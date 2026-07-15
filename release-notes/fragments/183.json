@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "183",
+  "section": "Added",
+  "area": "Updates",
+  "surface": "app",
+  "platforms": ["windows"],
+  "summary": "Install updates from the app on Windows while preserving your library, settings, and shortcuts."
+}

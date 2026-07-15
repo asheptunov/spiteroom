@@ -27,7 +27,24 @@ no-e2e: -->
 
 ## Changelog
 
-- [ ] `CHANGELOG.md` updated for user-facing changes, or not needed because:
+<!-- REQUIRED: choose one declaration and delete the other.
+For a user-visible change, add a structured fragment plus its independent,
+content-addressed semantic review; CHANGELOG.md is generated from fragments.
+See docs/RELEASE_NOTES.md. -->
+
+release-impact: note
+release-impact: none - <why users will not observe this>
+
+## Platform impact
+
+<!-- REQUIRED: choose one declaration and delete the others. Scope native
+filesystem, deletion, launch, shortcut, viewer, and installer behavior
+explicitly; describe cross-platform verification under How to verify. -->
+
+platform-impact: all
+platform-impact: windows - <why this is Windows-only>
+platform-impact: macos - <why this is macOS-only>
+platform-impact: none - <why this cannot affect platform behavior>
 
 ## Notes
 

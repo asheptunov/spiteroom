@@ -7,6 +7,8 @@ import re
 import sys
 from pathlib import Path
 
+import release_notes
+
 
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 WORKSPACE_VERSION_RE = re.compile(
@@ -47,7 +49,29 @@ def validate(root: Path, version: str | None) -> tuple[str, str]:
         raise ValueError(
             f"Cargo.toml workspace version {workspace} does not match release version {release_version}"
         )
-    return release_version, changelog_section(root, release_version)
+    body = changelog_section(root, release_version)
+    if (root / release_notes.CONFIG_PATH).exists():
+        config = release_notes.load_config(root)
+        changelog = release_notes.parse_changelog(root / release_notes.CHANGELOG_PATH)
+        findings = release_notes.audit_entries(
+            changelog.for_version(release_version), changelog, config
+        )
+        if findings:
+            first = findings[0]
+            raise ValueError(
+                f"release-note audit failed at CHANGELOG.md:{first.line or 1}: "
+                f"{first.code}: {first.message}"
+            )
+        review_errors = release_notes.validate_version_review(
+            root, changelog, release_version, config
+        )
+        if review_errors:
+            raise ValueError("semantic release-note review failed: " + "; ".join(review_errors))
+    return release_version, body
+
+
+def format_release_notes(version: str, body: str) -> str:
+    return f"RawPhotoEditor {version}\n\n{body}\n"
 
 
 def main() -> int:
@@ -63,10 +87,7 @@ def main() -> int:
         return 1
 
     if args.notes_out:
-        notes = (
-            f"RawPhotoEditor {version}\n\n{body}\n\n"
-            "Note: this Windows installer is unsigned. Windows may show an unknown publisher warning.\n"
-        )
+        notes = format_release_notes(version, body)
         args.notes_out.parent.mkdir(parents=True, exist_ok=True)
         args.notes_out.write_text(notes, encoding="utf-8")
 

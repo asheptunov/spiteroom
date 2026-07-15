@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "161",
+  "section": "Fixed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Before/after comparisons now keep the same crop and orientation on both sides."
+}

@@ -25,9 +25,10 @@ enforces that it is.
 5. Open a PR into `main`. Fill in the PR template (see **PR requirements**).
 6. CI must be green and the PR approved; merge is **squash**.
 
-User-facing changes should update `CHANGELOG.md` under `Unreleased`, or the PR
-should explain why no changelog entry is needed. Releases are cut from SemVer
-tags (`vX.Y.Z`) and published through the process in
+Every PR declares `release-impact: note` or `release-impact: none - <reason>`.
+Noted changes add a structured, independently reviewed fragment under
+`release-notes/fragments/`; `CHANGELOG.md` `Unreleased` is generated from those
+fragments. Releases are cut from SemVer tags (`vX.Y.Z`) through
 [`docs/RELEASING.md`](docs/RELEASING.md). The current workspace version must
 have a matching non-empty `## X.Y.Z` section in `CHANGELOG.md`; CI validates
 this because the release workflow uses that section as GitHub Release notes.
@@ -53,17 +54,25 @@ The **PR gate** check fails your PR unless:
   some workflow under `.github/workflows/`. Ignored suites only run when a
   workflow asks for them, so **a test harness and its CI wiring ship in the
   same PR** — otherwise the "gate" never gates.
-- A user-facing PR (`feat`/`fix`/`perf` title touching `crates/`) updates
-  `CHANGELOG.md` under `Unreleased` — _or_ says why not:
-  `no-changelog: <reason>`.
+- Every PR contains exactly one `release-impact` declaration. A `note`
+  declaration adds a structured fragment and a passing independent semantic
+  review; `none` requires a concrete user-observability reason. The gate also
+  checks the generated `Unreleased` section, canonical headings/areas,
+  one-sentence and 28-word limits, implementation and platform vocabulary,
+  planned-work language, duplicates, and content-addressed review freshness.
+  See [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md).
+- Every PR declares its platform impact. Windows- or macOS-only work requires
+  a reason; cross-platform filesystem, deletion, launch, viewer, shortcut,
+  installer, and storage behavior needs explicit reasoning and verification on
+  both supported platforms rather than assumptions from one development OS.
+  Fragment platform metadata must agree with the claimed product scope.
 - `CLAUDE.md` stays a stub that imports `AGENTS.md` (`@AGENTS.md`) and adds no
   `##` guidance sections of its own. All shared agent guidance lives in
   `AGENTS.md` so Claude and other agents read one source; putting rules back
   into `CLAUDE.md` is how the two drift.
 - The workspace package version has a matching non-empty `CHANGELOG.md`
-  `## X.Y.Z` section. User-facing PRs can keep adding bullets to `Unreleased`,
-  but a release-prep/backfill PR must promote those notes before the release
-  workflow can publish them.
+  `## X.Y.Z` section and a passing whole-release semantic review. A
+  release-prep PR promotes the generated notes before publication.
 
 **End-to-end tests are the default, not a bonus** (by convention — the gate
 can't judge test *shape*). A behavior change ships with a test at the
