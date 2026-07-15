@@ -15,8 +15,54 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Result, UpdateError};
-use crate::feed::ReleaseAsset;
+use crate::feed::{Release, ReleaseAsset};
 use crate::sums::Sums;
+
+/// The name of the checksums asset every release publishes (see
+/// `.github/workflows/release.yml`'s `publish` job). [`fetch_sums`] looks the
+/// release's asset list up by this exact name.
+pub const SUMS_ASSET_NAME: &str = "SHA256SUMS";
+
+/// Fetches and parses a release's `SHA256SUMS` asset, the digest table
+/// [`download_verified`] checks a downloaded artifact against.
+///
+/// The checksums file is small (a couple of lines), so unlike
+/// [`download_verified`] it's read fully into memory rather than streamed,
+/// and it isn't itself checksum-verified — it *is* the source of truth for
+/// verification, and a corrupted one fails loudly at [`Sums::parse`].
+///
+/// Returns [`UpdateError::Malformed`] if the release has no `SHA256SUMS`
+/// asset or the fetched body doesn't parse, and [`UpdateError::DownloadFailed`]
+/// for a transport failure.
+pub fn fetch_sums(agent: &ureq::Agent, release: &Release) -> Result<Sums> {
+    let sums_asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == SUMS_ASSET_NAME)
+        .ok_or_else(|| {
+            UpdateError::Malformed(format!(
+                "release {} has no {SUMS_ASSET_NAME} asset to verify downloads against",
+                release.tag_name
+            ))
+        })?;
+
+    let body = agent
+        .get(&sums_asset.browser_download_url)
+        .header("User-Agent", "raw-photo-editor-update-check")
+        .call()
+        .map_err(|e| UpdateError::DownloadFailed {
+            name: SUMS_ASSET_NAME.to_string(),
+            message: e.to_string(),
+        })?
+        .into_body()
+        .read_to_string()
+        .map_err(|e| UpdateError::DownloadFailed {
+            name: SUMS_ASSET_NAME.to_string(),
+            message: format!("failed to read checksums body: {e}"),
+        })?;
+
+    Sums::parse(&body)
+}
 
 /// Download progress, reported after each chunk is written to disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +205,15 @@ mod tests {
             name: name.to_string(),
             browser_download_url: url,
             size,
+        }
+    }
+
+    fn release_with_assets(assets: Vec<ReleaseAsset>) -> Release {
+        Release {
+            tag_name: "v1.2.3".to_string(),
+            html_url: "https://example.invalid/releases/tag/v1.2.3".to_string(),
+            body: String::new(),
+            assets,
         }
     }
 
@@ -414,6 +469,67 @@ mod tests {
         )
         .unwrap_err();
 
+        assert!(matches!(err, UpdateError::DownloadFailed { .. }));
+    }
+
+    #[test]
+    fn fetch_sums_downloads_and_parses_checksums() {
+        let body: &'static [u8] =
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  RawPhotoEditor-1.2.3-x64.msi\n";
+        let url = serve_body(body);
+        let release = release_with_assets(vec![
+            asset(
+                "RawPhotoEditor-1.2.3-x64.msi",
+                "https://example.invalid/msi".into(),
+                10,
+            ),
+            asset(
+                SUMS_ASSET_NAME,
+                format!("{url}/{SUMS_ASSET_NAME}"),
+                body.len() as u64,
+            ),
+        ]);
+
+        let sums = fetch_sums(&ureq::Agent::new_with_defaults(), &release).unwrap();
+        assert_eq!(
+            sums.expected_digest("RawPhotoEditor-1.2.3-x64.msi")
+                .unwrap(),
+            "a".repeat(64)
+        );
+    }
+
+    #[test]
+    fn fetch_sums_errors_when_release_has_no_sums_asset() {
+        let release = release_with_assets(vec![asset(
+            "RawPhotoEditor-1.2.3-x64.msi",
+            "https://example.invalid/msi".into(),
+            10,
+        )]);
+        let err = fetch_sums(&ureq::Agent::new_with_defaults(), &release).unwrap_err();
+        assert!(matches!(err, UpdateError::Malformed(_)));
+    }
+
+    #[test]
+    fn fetch_sums_errors_on_malformed_body() {
+        let body: &'static [u8] = b"this is not a checksums file";
+        let url = serve_body(body);
+        let release = release_with_assets(vec![asset(
+            SUMS_ASSET_NAME,
+            format!("{url}/{SUMS_ASSET_NAME}"),
+            body.len() as u64,
+        )]);
+        let err = fetch_sums(&ureq::Agent::new_with_defaults(), &release).unwrap_err();
+        assert!(matches!(err, UpdateError::Malformed(_)));
+    }
+
+    #[test]
+    fn fetch_sums_maps_transport_error_to_download_failed() {
+        let release = release_with_assets(vec![asset(
+            SUMS_ASSET_NAME,
+            "http://127.0.0.1:1/SHA256SUMS".into(),
+            10,
+        )]);
+        let err = fetch_sums(&ureq::Agent::new_with_defaults(), &release).unwrap_err();
         assert!(matches!(err, UpdateError::DownloadFailed { .. }));
     }
 }

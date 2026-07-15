@@ -23,6 +23,7 @@ mod settings;
 mod tasks;
 mod textures;
 mod update_check;
+mod update_install;
 mod zoom;
 
 use std::{
@@ -51,6 +52,7 @@ use settings::{Settings, UpdateState};
 use tasks::TaskStatus;
 use textures::ImageStore;
 use update_check::{UpdateCheckOutcome, UpdateChecker};
+use update_install::{InstallOutcome, UpdateInstaller};
 use zoom::PreviewZoom;
 
 fn main() -> eframe::Result<()> {
@@ -443,6 +445,10 @@ struct RpeApp {
     /// Background manual update check (File > Check for Updates, or the
     /// Updates settings tab's "Check now" button).
     update_checker: UpdateChecker,
+    /// Background one-click update install (Updates tab's "Install update"
+    /// button): downloads + verifies the platform installer, then the app
+    /// hands off to it and exits (#183).
+    update_installer: UpdateInstaller,
     /// Local update-check state (last check time, dismissed version),
     /// persisted to `update_state.json`.
     update_state: UpdateState,
@@ -857,6 +863,7 @@ impl RpeApp {
             settings: Settings::load(),
             settings_overlay: None,
             update_checker: UpdateChecker::default(),
+            update_installer: UpdateInstaller::default(),
             update_state: UpdateState::load(),
             last_update_check: None,
             last_update_notes_summary: None,
@@ -1609,7 +1616,12 @@ impl RpeApp {
             self.status = outcome.summary();
         }
         self.pump_update_check();
-        if self.exporter.is_busy() || self.importer.is_busy() || self.update_checker.is_busy() {
+        self.pump_update_install(&ctx);
+        if self.exporter.is_busy()
+            || self.importer.is_busy()
+            || self.update_checker.is_busy()
+            || self.update_installer.is_busy()
+        {
             ctx.request_repaint();
         }
     }
@@ -3243,6 +3255,10 @@ impl RpeApp {
         let mut reset = false;
         let mut toggle_debug: Option<bool> = None;
         let mut check_for_updates = false;
+        // The release to install, set by the Updates tab's "Install update"
+        // button. Acted on after the Settings window closure so it isn't
+        // borrowing `self.last_update_check` immutably at the same time.
+        let mut install_update: Option<rpe_update::Release> = None;
         let binding_width = (overlay.max_binding_chars() as f32 * 8.0).max(150.0);
 
         egui::Window::new("Settings")
@@ -3405,9 +3421,7 @@ impl RpeApp {
                                 UpdateCheckOutcome::UpToDate => {
                                     ui.label("RawPhotoEditor is up to date.");
                                 }
-                                UpdateCheckOutcome::Available {
-                                    version, html_url, ..
-                                } => {
+                                UpdateCheckOutcome::Available { version, release } => {
                                     ui.colored_label(
                                         egui::Color32::LIGHT_GREEN,
                                         format!("Update available: v{version}"),
@@ -3415,11 +3429,39 @@ impl RpeApp {
                                     if let Some(summary) = &self.last_update_notes_summary {
                                         ui.label(summary);
                                     }
-                                    if ui.button("View release on GitHub").clicked() {
-                                        if let Err(e) = platform::open_url(html_url) {
-                                            overlay.error = Some(e);
+                                    ui.horizontal(|ui| {
+                                        // The one-click install is Windows-only
+                                        // today (#183); macOS is #184. Off
+                                        // Windows we still offer the manual path
+                                        // via the release page, so the button is
+                                        // present but disabled with a reason.
+                                        let can_install =
+                                            update_install::install_supported()
+                                                && !self.update_installer.is_busy();
+                                        let install_btn = ui.add_enabled(
+                                            can_install,
+                                            egui::Button::new("Install update"),
+                                        );
+                                        let install_btn = if update_install::install_supported() {
+                                            install_btn.on_hover_text(
+                                                "Download, verify, and run the installer, then exit",
+                                            )
+                                        } else {
+                                            install_btn.on_disabled_hover_text(
+                                                "One-click install isn't available on this \
+                                                 platform yet — use the release page",
+                                            )
+                                        };
+                                        if install_btn.clicked() {
+                                            install_update = Some(release.clone());
                                         }
-                                    }
+                                        if ui.button("View release on GitHub").clicked() {
+                                            if let Err(e) = platform::open_url(&release.html_url) {
+                                                overlay.error = Some(e);
+                                            }
+                                        }
+                                    });
+                                    self.update_installer.render_status(ui);
                                 }
                                 UpdateCheckOutcome::Failed(e) => {
                                     ui.colored_label(
@@ -3470,6 +3512,9 @@ impl RpeApp {
         }
         if check_for_updates {
             self.start_update_check(ctx);
+        }
+        if let Some(release) = install_update {
+            self.start_update_install(ctx, release);
         }
 
         let mut close_overlay = false;
@@ -3623,12 +3668,84 @@ impl RpeApp {
             let _ = self.update_state.save();
         }
         self.last_update_notes_summary = match &outcome {
-            UpdateCheckOutcome::Available { notes, .. } if !notes.is_empty() => {
-                Some(notes_summary(notes))
+            UpdateCheckOutcome::Available { release, .. } if !release.body.is_empty() => {
+                Some(notes_summary(&release.body))
             }
             _ => None,
         };
         self.last_update_check = Some(outcome);
+    }
+
+    /// Spawns the one-click install download for `release` (the Updates tab's
+    /// "Install update" button). Downloads the platform installer asset into a
+    /// temp dir and verifies it; [`pump_update_install`] then hands off and
+    /// exits. A no-op while a download is already running.
+    ///
+    /// [`pump_update_install`]: RpeApp::pump_update_install
+    fn start_update_install(&mut self, ctx: &egui::Context, release: rpe_update::Release) {
+        if self.update_installer.is_busy() {
+            return;
+        }
+        // Same repo/owner and feed base-URL override the check uses, so the
+        // manual two-MSI QA (a stub feed via RPE_UPDATE_FEED_BASE_URL) drives
+        // the download from the same server it served the release from.
+        let feed = rpe_update::GitHubReleaseFeed::from_env("asheptunov", "raw-photo-editor");
+        let dest_dir = app_paths::data_dir().join("updates");
+        if let Err(e) = std::fs::create_dir_all(&dest_dir) {
+            self.status = format!("Update install failed: couldn't create download dir: {e}");
+            return;
+        }
+        self.status = "Downloading update…".into();
+        self.update_installer.start(ctx, feed, release, dest_dir);
+    }
+
+    /// Absorbs a finished install download: on success, flushes state and hands
+    /// off to the OS installer, then requests the app to exit; on failure,
+    /// reports the error and leaves the current install untouched.
+    fn pump_update_install(&mut self, ctx: &egui::Context) {
+        let Some(outcome) = self.update_installer.poll() else {
+            return;
+        };
+        let path = match outcome {
+            InstallOutcome::Verified(path) => path,
+            InstallOutcome::Failed(e) => {
+                self.status = format!("Update install failed: {e}");
+                return;
+            }
+        };
+
+        // Build the installer command before we start tearing down: if the
+        // platform can't be handed off to, report it and keep the app open
+        // rather than exiting with nothing launched.
+        let command = match rpe_update::InstallCommand::for_current_platform(&path) {
+            Ok(command) => command,
+            Err(e) => {
+                self.status = format!("Update install failed: {e}");
+                return;
+            }
+        };
+
+        // Clean exit before hand-off: flush settings/update-state to disk and
+        // let the catalog's SQLite connection close (dropped on app exit,
+        // checkpointing the WAL) so the installer never races an open handle
+        // to the app's own files. Edits already commit to the catalog
+        // synchronously as they're made, so there's nothing else to flush.
+        let _ = self.settings.save();
+        let _ = self.update_state.save();
+
+        if let Err(e) = command.spawn_detached() {
+            // The installer never started, so the current install is intact —
+            // surface the error and stay open instead of exiting into nothing.
+            self.status = format!("Update install failed: {e}");
+            return;
+        }
+
+        self.status = "Update installer launched — closing RawPhotoEditor…".into();
+        logging::log_line(format!(
+            "handed off to installer {}; exiting for update",
+            path.display()
+        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     /// Applies and saves every dirty part of the Settings overlay (keybinding
@@ -7067,21 +7184,28 @@ mod smoke {
 
         let (checker, tx) = update_check::hand_driven();
         harness.state_mut().update_checker = checker;
+        let release = rpe_update::Release {
+            tag_name: "v999.0.0".into(),
+            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            body: "Notes: something changed.".into(),
+            assets: vec![rpe_update::ReleaseAsset {
+                name: "RawPhotoEditor-999.0.0-x64.msi".into(),
+                browser_download_url: "https://example.invalid/msi".into(),
+                size: 1,
+            }],
+        };
         tx.send(UpdateCheckOutcome::Available {
             version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
-            notes: "Notes: something changed.".into(),
+            release,
         })
         .unwrap();
         harness.state_mut().pump_update_check();
         harness.run();
 
         match &harness.state().last_update_check {
-            Some(UpdateCheckOutcome::Available {
-                version, html_url, ..
-            }) => {
+            Some(UpdateCheckOutcome::Available { version, release }) => {
                 assert_eq!(version.to_string(), "999.0.0");
-                assert!(html_url.ends_with("v999.0.0"));
+                assert!(release.html_url.ends_with("v999.0.0"));
             }
             _ => panic!("expected Available"),
         }
@@ -7089,6 +7213,8 @@ mod smoke {
             .query_by_label("Update available: v999.0.0")
             .is_some());
         assert!(harness.query_by_label("View release on GitHub").is_some());
+        // The one-click Install button renders alongside the release link.
+        assert!(harness.query_by_label("Install update").is_some());
     }
 
     /// Drives the Updates tab's `Failed` rendering directly through the
