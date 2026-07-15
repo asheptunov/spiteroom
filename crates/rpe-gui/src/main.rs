@@ -813,6 +813,37 @@ fn settings_crop(crop: Crop) -> Option<Crop> {
     (!crop.is_full_frame()).then_some(crop)
 }
 
+/// The develop recipe the before/after compare renders for the "before" view:
+/// the working crop and orientation (so framing lines up) with every tonal and
+/// color edit reset to the as-shot baseline.
+fn before_compare_settings(working: &DevelopSettings) -> DevelopSettings {
+    DevelopSettings {
+        crop: working.crop,
+        orientation: working.orientation,
+        ..DevelopSettings::default()
+    }
+}
+
+/// On macOS the `trash` crate defaults to `DeleteMethod::Finder`, which drives
+/// Finder over AppleScript (`osascript`) — ~330 ms per file in practice, so a
+/// multi-file "Delete from Disk" freezes the UI for seconds and can even hit an
+/// AppleEvent timeout (issue #166). Forcing `NsFileManager` (`trashItemAtURL`)
+/// is a direct Foundation call, ~35× faster (~9 ms/file), needs no Finder
+/// automation permission, and still lands the file in the Trash (recoverable).
+fn move_to_trash(path: &Path) -> Result<(), trash::Error> {
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        let mut ctx = trash::TrashContext::default();
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+        ctx.delete(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        trash::delete(path)
+    }
+}
+
 /// A crop-ratio control action, collected from the sidebar widgets and applied
 /// after the layout closure so the nested combo box needn't borrow `self`.
 enum RatioAction {
@@ -3265,9 +3296,7 @@ impl RpeApp {
     /// so a manual "Check now" that finds an update also gets the same
     /// link-out affordance instead of only living in the Updates tab.
     fn update_toast_ui(&mut self, ctx: &egui::Context) {
-        let Some(UpdateCheckOutcome::Available {
-            version, html_url, ..
-        }) = &self.last_update_check
+        let Some(UpdateCheckOutcome::Available { version, release }) = &self.last_update_check
         else {
             return;
         };
@@ -3275,7 +3304,7 @@ impl RpeApp {
             return;
         }
         let version = *version;
-        let html_url = html_url.clone();
+        let html_url = release.html_url.clone();
 
         let mut open_release_page = false;
         let mut dismiss = false;
@@ -3774,6 +3803,78 @@ impl RpeApp {
             _ => None,
         };
         self.last_update_check = Some(outcome);
+    }
+
+    /// Spawns the one-click install download for `release` (the Updates tab's
+    /// "Install update" button). Downloads the platform installer asset into a
+    /// temp dir and verifies it; [`pump_update_install`] then hands off and
+    /// exits. A no-op while a download is already running.
+    ///
+    /// [`pump_update_install`]: RpeApp::pump_update_install
+    fn start_update_install(&mut self, ctx: &egui::Context, release: rpe_update::Release) {
+        if self.update_installer.is_busy() {
+            return;
+        }
+        // Same repo/owner and feed base-URL override the check uses, so the
+        // manual two-MSI QA (a stub feed via RPE_UPDATE_FEED_BASE_URL) drives
+        // the download from the same server it served the release from.
+        let feed = rpe_update::GitHubReleaseFeed::from_env("asheptunov", "raw-photo-editor");
+        let dest_dir = app_paths::data_dir().join("updates");
+        if let Err(e) = std::fs::create_dir_all(&dest_dir) {
+            self.status = format!("Update install failed: couldn't create download dir: {e}");
+            return;
+        }
+        self.status = "Downloading update…".into();
+        self.update_installer.start(ctx, feed, release, dest_dir);
+    }
+
+    /// Absorbs a finished install download: on success, flushes state and hands
+    /// off to the OS installer, then requests the app to exit; on failure,
+    /// reports the error and leaves the current install untouched.
+    fn pump_update_install(&mut self, ctx: &egui::Context) {
+        let Some(outcome) = self.update_installer.poll() else {
+            return;
+        };
+        let path = match outcome {
+            InstallOutcome::Verified(path) => path,
+            InstallOutcome::Failed(e) => {
+                self.status = format!("Update install failed: {e}");
+                return;
+            }
+        };
+
+        // Build the installer command before we start tearing down: if the
+        // platform can't be handed off to, report it and keep the app open
+        // rather than exiting with nothing launched.
+        let command = match rpe_update::InstallCommand::for_current_platform(&path) {
+            Ok(command) => command,
+            Err(e) => {
+                self.status = format!("Update install failed: {e}");
+                return;
+            }
+        };
+
+        // Clean exit before hand-off: flush settings/update-state to disk and
+        // let the catalog's SQLite connection close (dropped on app exit,
+        // checkpointing the WAL) so the installer never races an open handle
+        // to the app's own files. Edits already commit to the catalog
+        // synchronously as they're made, so there's nothing else to flush.
+        let _ = self.settings.save();
+        let _ = self.update_state.save();
+
+        if let Err(e) = command.spawn_detached() {
+            // The installer never started, so the current install is intact —
+            // surface the error and stay open instead of exiting into nothing.
+            self.status = format!("Update install failed: {e}");
+            return;
+        }
+
+        self.status = "Update installer launched — closing RawPhotoEditor…".into();
+        logging::log_line(format!(
+            "handed off to installer {}; exiting for update",
+            path.display()
+        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     /// Persists `version` as the dismissed/skipped version so the passive
@@ -7439,8 +7540,13 @@ mod smoke {
         app.update_check_silent = true;
         tx.send(UpdateCheckOutcome::Available {
             version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
-            notes: String::new(),
+            release: rpe_update::Release {
+                tag_name: "v999.0.0".into(),
+                html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0"
+                    .into(),
+                body: String::new(),
+                assets: vec![],
+            },
         })
         .unwrap();
 
@@ -7477,8 +7583,13 @@ mod smoke {
         app.update_state.skipped_version = None;
         app.last_update_check = Some(UpdateCheckOutcome::Available {
             version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
-            notes: String::new(),
+            release: rpe_update::Release {
+                tag_name: "v999.0.0".into(),
+                html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0"
+                    .into(),
+                body: String::new(),
+                assets: vec![],
+            },
         });
         let mut harness = egui_kittest::Harness::new_ui_state(
             |ui, app: &mut RpeApp| {
@@ -7501,8 +7612,13 @@ mod smoke {
         let version = rpe_update::Version::parse_tag("v999.0.0").unwrap();
         app.last_update_check = Some(UpdateCheckOutcome::Available {
             version,
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
-            notes: String::new(),
+            release: rpe_update::Release {
+                tag_name: "v999.0.0".into(),
+                html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0"
+                    .into(),
+                body: String::new(),
+                assets: vec![],
+            },
         });
         // Set the dismissal on the in-memory state directly rather than via
         // `dismiss_update` (which also writes the shared real
@@ -7530,8 +7646,13 @@ mod smoke {
         app.update_state.skipped_version = Some("999.0.0".to_string());
         app.last_update_check = Some(UpdateCheckOutcome::Available {
             version: rpe_update::Version::parse_tag("v999.1.0").unwrap(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.1.0".into(),
-            notes: String::new(),
+            release: rpe_update::Release {
+                tag_name: "v999.1.0".into(),
+                html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.1.0"
+                    .into(),
+                body: String::new(),
+                assets: vec![],
+            },
         });
         let mut harness = egui_kittest::Harness::new_ui_state(
             |ui, app: &mut RpeApp| {
