@@ -28,17 +28,29 @@ DMG (a universal `RawPhotoEditor.app` you drag to `/Applications`, assembled by
 
 ## Changelog policy
 
-`CHANGELOG.md` is the source of truth for user-facing release notes. PRs that
-add, remove, or materially change user-visible behavior must either update the
-`Unreleased` section or state why no changelog entry is needed.
+The versioned `CHANGELOG.md` section is the source for published release notes,
+but PR authors do not edit its prose directly. Each user-visible PR adds a
+structured fragment and an independent semantic review under `release-notes/`;
+all other PRs declare `release-impact: none - <reason>`.
 
-Use short entries written for users:
+The dependency-free compiler enforces the objective contract and renders
+`Unreleased`:
 
-- `Added` for new features or supported workflows.
-- `Changed` for behavior, UI, or compatibility changes.
-- `Fixed` for user-visible bugs.
-- `Removed` for removed behavior.
-- `Known limitations` for release caveats such as unsigned installers.
+```bash
+python scripts/release_notes.py check
+python scripts/release_notes.py render-unreleased
+python scripts/release_notes.py review-packet --fragment <issue-or-pr>
+```
+
+The semantic reviewer follows [`RELEASE_NOTES.md`](RELEASE_NOTES.md), sees the
+whole release context, and returns exact proposed rewrites, merges, or omission
+reasons. Its approval is content-addressed and becomes stale after any prose
+change. Before release, generate a version-wide packet, curate the complete
+set, and commit a passing review at
+`release-notes/reviews/versions/X.Y.Z.json`.
+
+Installer caveats live in the changelog exactly once. The publisher does not
+append duplicate warning prose.
 
 ## Local MSI testing
 
@@ -210,20 +222,26 @@ Use the release workflow's manual dispatch before the first real tag release:
 ## Tag release checklist
 
 1. Confirm `main` is green.
-2. Move relevant `CHANGELOG.md` entries from `Unreleased` to `X.Y.Z - YYYY-MM-DD`.
-3. Confirm `Cargo.toml` workspace version is `X.Y.Z`.
-4. Open and merge the release-prep PR.
-5. Create and push the tag:
+2. Review the complete `Unreleased` packet, merge or omit entries deliberately,
+   and iterate until the semantic editor passes it.
+3. Promote the generated section to `X.Y.Z - YYYY-MM-DD` and store the passing
+   review at `release-notes/reviews/versions/X.Y.Z.json`. Move the consumed
+   fragments and their reviews under `release-notes/archive/X.Y.Z/` so they
+   remain auditable but no longer render into the next `Unreleased` section.
+4. Confirm `Cargo.toml` workspace version is `X.Y.Z` and run
+   `python scripts/release_notes.py check`.
+5. Open and merge the release-prep PR.
+6. Create and push the tag:
 
    ```powershell
    git tag vX.Y.Z
    git push origin vX.Y.Z
    ```
 
-6. Watch the `Release` workflow.
-7. Confirm the GitHub Release contains both the Windows MSI and the macOS DMG
+7. Watch the `Release` workflow.
+8. Confirm the GitHub Release contains both the Windows MSI and the macOS DMG
    plus the changelog notes.
-8. Smoke-test the published MSI on Windows and the DMG on macOS.
+9. Smoke-test the published MSI on Windows and the DMG on macOS.
 
 ## Rollback
 

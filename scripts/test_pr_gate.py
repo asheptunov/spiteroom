@@ -70,6 +70,37 @@ check(
     pr_gate.crates_missing_tests(["README.md", "docs/TESTING.md"], {}) == [],
 )
 
+# --- Rule 4: explicit release impact ---------------------------------------
+
+check(
+    "release note declaration",
+    pr_gate.release_impact("release-impact: note") == ("note", ""),
+)
+check(
+    "release none declaration",
+    pr_gate.release_impact("release-impact: none - internal test refactor")
+    == ("none", "internal test refactor"),
+)
+check(
+    "duplicate release declarations rejected",
+    pr_gate.release_impact("release-impact: note\nrelease-impact: none - no") is None,
+)
+check(
+    "all-platform declaration",
+    pr_gate.platform_impact("platform-impact: all") == ("all", ""),
+)
+check(
+    "scoped platform declaration",
+    pr_gate.platform_impact("platform-impact: windows - MSI packaging only")
+    == ("windows", "MSI packaging only"),
+)
+check(
+    "duplicate platform declarations rejected",
+    pr_gate.platform_impact("platform-impact: all\nplatform-impact: none - docs")
+    is None,
+)
+
+
 
 # --- test_hits parsing -----------------------------------------------------
 

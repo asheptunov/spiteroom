@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "159",
+  "section": "Changed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "The app remains responsive while importing large photo collections."
+}

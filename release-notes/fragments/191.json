@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "191",
+  "section": "Changed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Single-click a grid photo to select it; double-click to open it in Develop."
+}

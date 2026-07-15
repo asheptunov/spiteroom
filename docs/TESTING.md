@@ -61,8 +61,10 @@ When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
     name in some `.github/workflows/*.yml` — ignored suites only run when a
     workflow asks, so a harness without CI wiring is a gate that never gates.
     **Ship the harness and its CI wiring in the same PR.**
-  - user-facing PRs (`feat|fix|perf` titles touching `crates/`) must update
-    `CHANGELOG.md` or say `no-changelog: <reason>`.
+  - every PR declares its release impact; noted changes add a structured
+    fragment and an independent, content-addressed semantic review;
+  - the release-note compiler checks the generated changelog, objective prose
+    rules, platform language, planned work, duplicates, and review freshness.
 - **Parity non-regression** — the default render (full-res) **and every
   Lightroom single-slider sweep** (preview-res; exposure, contrast,
   highlights/shadows, whites/blacks, vibrance/saturation, temp/tint) are

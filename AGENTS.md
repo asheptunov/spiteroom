@@ -68,6 +68,46 @@ asks for local-only work.
   The keymap's own overlap check can't catch this (the collision is inside
   eframe, not our table). Pick a different letter for the default binding.
 
+## Release notes
+
+Every PR must include exactly one release-impact declaration in its body:
+
+- `release-impact: note` for a user-visible change; or
+- `release-impact: none - <reason>` for work users cannot observe.
+
+A noted change adds `release-notes/fragments/<issue-or-pr>.json`; do not edit
+the `CHANGELOG.md` `Unreleased` prose directly. Generate it with:
+
+```bash
+python scripts/release_notes.py render-unreleased
+```
+
+Follow `docs/RELEASE_NOTES.md`. Notes are one sentence, no more than 28 words,
+use a canonical visible application area, lead with the user outcome, avoid
+implementation details and roadmap language, and use platform-neutral wording
+unless explicitly scoped to one platform.
+
+The authoring agent must not approve its own release-note prose. Give the
+packet from `python scripts/release_notes.py review-packet --fragment <id>` to
+an independent subagent, agent session, or human editor. This instruction
+explicitly authorizes a separate review agent for this bounded task. Store the
+response at `release-notes/reviews/fragments/<id>.json`, apply every requested
+rewrite/merge/omission, and repeat with a fresh packet until it passes. Reviews
+are content-addressed, so changing the fragment invalidates the approval.
+
+Every PR also declares `platform-impact: all`, or a scoped `windows`, `macos`,
+or `none` value with a reason. Changes involving paths, file deletion, native
+dialogs, launching files or URLs, external viewers, shortcuts, installers, or
+OS storage locations require explicit Windows and macOS reasoning in the PR's
+verification steps. Do not infer cross-platform behavior from the implementer's
+machine. Use native terms only in explicitly scoped prose; otherwise use
+platform-neutral terms such as `Trash/Recycle Bin` and `system file browser`.
+The fragment's `platforms` field must match the product scope.
+
+Release-prep reviews the entire version with `review-packet --version X.Y.Z`
+and stores the passing response under `release-notes/reviews/versions/`.
+Deterministic and semantic checks both run in the PR gate.
+
 ## Verification
 
 Verify on a ladder — narrowest useful check first, broaden as risk warrants,
@@ -119,10 +159,15 @@ The gate script (`scripts/pr_gate.py`) rejects the PR unless:
 3. **Ignored suites stay wired** — every `#[ignore]`-gated suite under
    `crates/*/tests/` must be invoked by name in some `.github/workflows/*.yml`.
    A new harness lands with its CI wiring in the same PR.
-4. **Changelog for user-facing PRs** — a `feat`/`fix`/`perf` title touching
-   `crates/` must update `CHANGELOG.md` (succinct bullet under `Unreleased`)
-   or include `no-changelog: <reason>` in the body.
-5. **`CLAUDE.md` stays a stub** — it must import this file (`@AGENTS.md`) and
+4. **Release impact is explicit** — every PR declares `release-impact: note`
+   or `release-impact: none - <reason>`. A note adds a structured fragment,
+   generated `Unreleased` prose, and a current independent semantic review.
+5. **Platform impact is explicit** — every PR declares `platform-impact`;
+   Windows- or macOS-only scopes require a reason, and cross-platform native
+   behavior requires verification on both supported platforms.
+6. **Release notes pass both gates** — objective lint, generated output,
+   fragment reviews, and the current version's whole-release review must agree.
+7. **`CLAUDE.md` stays a stub** — it must import this file (`@AGENTS.md`) and
    carry no `##` guidance of its own. Add shared rules *here*, not there, so
    Claude and other agents never drift.
 

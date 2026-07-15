@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "changelog",
+    "id": "9.9.9",
+    "sha256": "07b9ab0992ab09030ff651ad1a39711bccade721a17135ff9991521e94ecb42c"
+  },
+  "reviewed_entries": [
+    "9.9.9/added/1",
+    "9.9.9/added/2",
+    "9.9.9/added/3",
+    "9.9.9/added/4",
+    "9.9.9/added/5",
+    "9.9.9/changed/1",
+    "9.9.9/performance/1",
+    "9.9.9/known-limitations/1",
+    "9.9.9/known-limitations/2",
+    "9.9.9/known-limitations/3"
+  ],
+  "verdict": "revise",
+  "findings": [
+    {
+      "entry_id": "9.9.9/added/1",
+      "codes": [
+        "TOO_DETAILED",
+        "IMPLEMENTATION_DETAIL",
+        "PLATFORM_ASSUMPTION"
+      ],
+      "disposition": "rewrite",
+      "proposal": "Import: Extract frames from RAW bursts as separate DNG files with embedded previews."
+    },
+    {
+      "entry_id": "9.9.9/added/2",
+      "codes": [
+        "WRONG_AREA",
+        "IMPLEMENTATION_DETAIL",
+        "PLATFORM_ASSUMPTION"
+      ],
+      "disposition": "rewrite",
+      "proposal": "Library: Remove photos from the library or move their files to Trash/Recycle Bin."
+    },
+    {
+      "entry_id": "9.9.9/added/3",
+      "codes": [
+        "WRONG_AREA",
+        "IMPLEMENTATION_DETAIL"
+      ],
+      "disposition": "rewrite",
+      "proposal": "Develop: Press `F` to view the current photo full screen."
+    },
+    {
+      "entry_id": "9.9.9/added/4",
+      "codes": [
+        "WRONG_AREA",
+        "TOO_DETAILED",
+        "IMPLEMENTATION_DETAIL"
+      ],
+      "disposition": "rewrite",
+      "proposal": "Compatibility: Read and write Lightroom image metadata using XMP sidecars."
+    },
+    {
+      "entry_id": "9.9.9/added/5",
+      "codes": [
+        "WRONG_AUDIENCE",
+        "NOT_NOTABLE"
+      ],
+      "disposition": "omit",
+      "reason": "The command-line maintenance surface is developer-facing and duplicates the app's library recovery workflow."
+    },
+    {
+      "entry_id": "9.9.9/changed/1",
+      "codes": [
+        "WRONG_AREA",
+        "IMPLEMENTATION_DETAIL"
+      ],
+      "disposition": "rewrite",
+      "proposal": "Performance: Large libraries remain responsive while filtering, sorting, and paging through photos."
+    },
+    {
+      "entry_id": "9.9.9/performance/1",
+      "codes": [
+        "WRONG_SECTION",
+        "IMPLEMENTATION_DETAIL"
+      ],
+      "disposition": "rewrite",
+      "target_section": "Changed",
+      "proposal": "Performance: Develop controls remain responsive while editing large RAW files."
+    },
+    {
+      "entry_id": "9.9.9/known-limitations/1",
+      "codes": [
+        "WRONG_AREA",
+        "DEVELOPER_JARGON"
+      ],
+      "disposition": "rewrite",
+      "proposal": "Installation: macOS requires right-clicking the app and choosing Open on first launch."
+    },
+    {
+      "entry_id": "9.9.9/known-limitations/2",
+      "codes": [
+        "WRONG_AREA",
+        "IMPLEMENTATION_DETAIL"
+      ],
+      "disposition": "rewrite",
+      "proposal": "Installation: Windows may show an unknown-publisher warning during installation."
+    },
+    {
+      "entry_id": "9.9.9/known-limitations/3",
+      "codes": [
+        "PLANNED_WORK",
+        "NOT_A_LIMITATION"
+      ],
+      "disposition": "omit",
+      "reason": "The absence of a planned feature is roadmap information, not a limitation of shipped behavior."
+    }
+  ]
+}

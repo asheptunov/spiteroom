@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "166",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["macos"],
+  "summary": "Deleting multiple photos from disk no longer stalls the app on macOS."
+}
