@@ -230,25 +230,18 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Move a file to the OS Trash (recoverable).
+/// Build the "before" develop settings for the before/after comparison.
 ///
-/// On macOS the `trash` crate defaults to `DeleteMethod::Finder`, which drives
-/// Finder over AppleScript (`osascript`) — ~330 ms per file in practice, so a
-/// multi-file "Delete from Disk" freezes the UI for seconds and can even hit an
-/// AppleEvent timeout (issue #166). Forcing `NsFileManager` (`trashItemAtURL`)
-/// is a direct Foundation call, ~35× faster (~9 ms/file), needs no Finder
-/// automation permission, and still lands the file in the Trash (recoverable).
-fn move_to_trash(path: &Path) -> Result<(), trash::Error> {
-    #[cfg(target_os = "macos")]
-    {
-        use trash::macos::{DeleteMethod, TrashContextExtMacos};
-        let mut ctx = trash::TrashContext::default();
-        ctx.set_delete_method(DeleteMethod::NsFileManager);
-        ctx.delete(path)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        trash::delete(path)
+/// All tonal/color adjustments reset to their defaults, but the working crop and
+/// orientation are carried over so both halves share the same framing — only the
+/// develop *look* differs, not the framing (issue #161). Carrying the geometry
+/// (rather than a full `DevelopSettings::default()`) is what keeps the two sides
+/// aligned when the photo is cropped.
+fn before_compare_settings(working: &DevelopSettings) -> DevelopSettings {
+    DevelopSettings {
+        crop: working.crop,
+        orientation: working.orientation,
+        ..DevelopSettings::default()
     }
 }
 
@@ -2112,7 +2105,7 @@ impl RpeApp {
             } else {
                 self.before_after
             };
-            let before_settings = DevelopSettings::default();
+            let before_settings = before_compare_settings(&self.working);
             if compare.needs_before() {
                 // The before view always shows the photo, never the mask.
                 self.before_preview.update(
@@ -4799,6 +4792,36 @@ mod smoke {
         move_to_trash(&file).expect("NsFileManager trash succeeds");
         // The file was moved to the Trash (recoverable), so it's gone from here.
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn before_compare_carries_crop_and_orientation_but_resets_edits() {
+        // The working state: a crop + orientation plus some tonal/color edits.
+        let working = DevelopSettings {
+            crop: Some(Crop {
+                x: 0.1,
+                y: 0.2,
+                width: 0.5,
+                height: 0.4,
+                angle: 3.0,
+            }),
+            orientation: Some(Orientation::Rotate90),
+            exposure: 1.5,
+            contrast: 40.0,
+            saturation: -20.0,
+            ..DevelopSettings::default()
+        };
+
+        let before = before_compare_settings(&working);
+
+        // Framing is shared, so before/after line up.
+        assert_eq!(before.crop, working.crop);
+        assert_eq!(before.orientation, working.orientation);
+        // ...but the tonal/color look is reset to the as-shot baseline.
+        let baseline = DevelopSettings::default();
+        assert_eq!(before.exposure, baseline.exposure);
+        assert_eq!(before.contrast, baseline.contrast);
+        assert_eq!(before.saturation, baseline.saturation);
     }
 
     #[test]
