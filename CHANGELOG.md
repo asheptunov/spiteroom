@@ -6,6 +6,15 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+### Added
+
+- GUI: RawPhotoEditor now checks for updates automatically on startup, once
+  every 24h, when "Automatically check for updates" is on in Settings > Updates
+  (#181). A newer release shows as a passive, dismissible notice near the top
+  bar — never a modal — and dismissing a version suppresses it until a newer
+  one is released. Auto-check failures (e.g. offline) stay silent; only a
+  manual "Check now" surfaces an error.
+
 ### Changed
 
 - Library: a **single click** on a grid photo now only selects it;
