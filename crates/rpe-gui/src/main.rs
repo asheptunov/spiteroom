@@ -230,19 +230,29 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Build the "before" develop settings for the before/after comparison.
-///
-/// All tonal/color adjustments reset to their defaults, but the working crop and
-/// orientation are carried over so both halves share the same framing — only the
-/// develop *look* differs, not the framing (issue #161). Carrying the geometry
-/// (rather than a full `DevelopSettings::default()`) is what keeps the two sides
-/// aligned when the photo is cropped.
-fn before_compare_settings(working: &DevelopSettings) -> DevelopSettings {
-    DevelopSettings {
-        crop: working.crop,
-        orientation: working.orientation,
-        ..DevelopSettings::default()
-    }
+/// Order two assets the same way [`Catalog::all_assets`] does
+/// (`ORDER BY captured_at IS NULL, captured_at, filename`): capture time
+/// ascending with nulls last, then filename. SQLite's default BINARY collation
+/// on these ASCII columns matches Rust's `str`/`Option<&str>` ordering, so an
+/// in-memory merge stays byte-for-byte consistent with a full reload.
+fn asset_order_less(a: &Asset, b: &Asset) -> bool {
+    (
+        a.captured_at.is_none(),
+        a.captured_at.as_deref(),
+        a.filename.as_str(),
+    ) < (
+        b.captured_at.is_none(),
+        b.captured_at.as_deref(),
+        b.filename.as_str(),
+    )
+}
+
+/// Insert one asset into an already-sorted snapshot at the position that keeps
+/// it ordered like [`Catalog::all_assets`]. Lets the live import fill merge just
+/// the new rows instead of an O(n) full catalog reload every frame (#159).
+fn insert_asset_sorted(assets: &mut Vec<Asset>, asset: Asset) {
+    let pos = assets.partition_point(|a| asset_order_less(a, &asset));
+    assets.insert(pos, asset);
 }
 
 /// One active Library sidebar selection. `None` (not part of this enum —
@@ -1468,8 +1478,20 @@ impl RpeApp {
     /// background import ends. Runs every frame (a no-op while idle).
     fn pump_import(&mut self) {
         let pump = self.importer.pump(&self.session.catalog);
-        if pump.catalog_changed {
-            self.reload_assets(); // the library fills in live
+        // Merge just the newly-inserted rows into the snapshot so the library
+        // fills in live without reloading the whole catalog every frame:
+        // `all_assets()` is O(n) (~48 ms at 5k assets) and would stall editing
+        // during a large import (#159). Nothing is removed, so the image cache
+        // stays warm (no `images.clear()`). A canonical `reload_assets()` runs
+        // once the import settles, below, to reconcile counts and ordering.
+        if !pump.newly_imported.is_empty() {
+            for id in &pump.newly_imported {
+                if let Ok(Some(asset)) = self.session.catalog.get(*id) {
+                    insert_asset_sorted(&mut self.assets, asset);
+                }
+            }
+            self.imports = self.session.catalog.list_imports().unwrap_or_default();
+            self.untracked_count = self.session.catalog.count_untracked().unwrap_or(0);
         }
         match pump.finished {
             Some(ImportOutcome::Done { report, cancelled }) => {
@@ -1482,6 +1504,10 @@ impl RpeApp {
                         let _ = move_to_trash(container);
                     }
                 }
+                // Canonical reconcile now that the import has settled: reloads
+                // from the catalog (fixes any incremental-merge drift, drops
+                // stale textures) and refreshes counts one final time.
+                self.reload_assets();
                 self.status = import_status(&report, cancelled);
             }
             Some(ImportOutcome::Failed(e)) => self.status = format!("import failed: {e}"),
@@ -5218,6 +5244,47 @@ mod smoke {
             import_id: None,
             roll_origin: None,
         }
+    }
+
+    #[test]
+    fn incremental_import_merge_matches_all_assets_ordering() {
+        // Capture-time order (with some missing) deliberately disagrees with
+        // filename order, and two rows tie on capture time so filename breaks
+        // the tie — a naive append would misorder these.
+        let rows: &[(&str, Option<&str>)] = &[
+            ("zebra.arw", Some("2026-06-13T08:00:00")),
+            ("alpha.arw", Some("2026-06-13T09:30:00")),
+            ("mike.arw", None),
+            ("bravo.arw", Some("2026-06-13T08:00:00")),
+            ("delta.arw", None),
+            ("echo.arw", Some("2026-06-13T07:00:00")),
+        ];
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut ids = Vec::new();
+        for (name, cap) in rows {
+            let mut a = fake_asset();
+            a.path = format!("/photos/{name}").into();
+            a.filename = (*name).to_string();
+            a.content_hash = format!("hash-{name}");
+            a.captured_at = cap.map(str::to_string);
+            a.metadata.captured_at = a.captured_at.clone();
+            ids.push(cat.insert_asset(&a).unwrap());
+        }
+
+        let canonical: Vec<AssetId> = cat.all_assets().unwrap().iter().map(|a| a.id).collect();
+
+        // Simulate the live import fill: rows arrive in INSERTION order (not
+        // sorted), and pump_import merges each with insert_asset_sorted.
+        let mut merged: Vec<Asset> = Vec::new();
+        for id in &ids {
+            insert_asset_sorted(&mut merged, cat.get(*id).unwrap().unwrap());
+        }
+        let merged_ids: Vec<AssetId> = merged.iter().map(|a| a.id).collect();
+
+        assert_eq!(
+            merged_ids, canonical,
+            "incremental import merge must match Catalog::all_assets() ordering"
+        );
     }
 
     #[test]
