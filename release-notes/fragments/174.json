@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "174",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Paint a brush mask over part of a photo and adjust its exposure, contrast, and color separately from the rest of the image."
+}

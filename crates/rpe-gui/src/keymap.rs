@@ -47,6 +47,7 @@ pub enum Action {
     CropCancel,
     CropFlipRatio,
     EnterCropMode,
+    ToggleMaskMode,
     NavigatePrevious,
     NavigateNext,
     ZoomIn,
@@ -81,6 +82,7 @@ impl Action {
             Action::CropCancel => "Cancel crop".into(),
             Action::CropFlipRatio => "Flip crop ratio".into(),
             Action::EnterCropMode => "Enter crop mode".into(),
+            Action::ToggleMaskMode => "Toggle masking".into(),
             Action::NavigatePrevious => "Previous photo".into(),
             Action::NavigateNext => "Next photo".into(),
             Action::ZoomIn => "Zoom in".into(),
@@ -120,6 +122,7 @@ impl Action {
             | Action::MirrorVertical => InputContext::App,
             Action::CropCommit | Action::CropCancel | Action::CropFlipRatio => InputContext::Crop,
             Action::EnterCropMode
+            | Action::ToggleMaskMode
             | Action::NavigatePrevious
             | Action::NavigateNext
             | Action::ZoomIn
@@ -143,6 +146,7 @@ impl fmt::Display for Action {
             Action::CropCancel => f.write_str("crop-cancel"),
             Action::CropFlipRatio => f.write_str("crop-flip-ratio"),
             Action::EnterCropMode => f.write_str("enter-crop"),
+            Action::ToggleMaskMode => f.write_str("toggle-mask"),
             Action::NavigatePrevious => f.write_str("previous-photo"),
             Action::NavigateNext => f.write_str("next-photo"),
             Action::ZoomIn => f.write_str("zoom-in"),
@@ -179,6 +183,7 @@ impl FromStr for Action {
             "crop-cancel" => return Ok(Action::CropCancel),
             "crop-flip-ratio" => return Ok(Action::CropFlipRatio),
             "enter-crop" => return Ok(Action::EnterCropMode),
+            "toggle-mask" => return Ok(Action::ToggleMaskMode),
             "previous-photo" => return Ok(Action::NavigatePrevious),
             "next-photo" => return Ok(Action::NavigateNext),
             "zoom-in" => return Ok(Action::ZoomIn),
@@ -575,6 +580,12 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::Develop,
         action: Action::EnterCropMode,
         default: Some(Chord::key(Key::R)),
+    },
+    KeyBindingDef {
+        id: "develop.toggle-mask",
+        context: InputContext::Develop,
+        action: Action::ToggleMaskMode,
+        default: Some(Chord::key(Key::M)),
     },
     KeyBindingDef {
         id: "develop.previous-photo",
@@ -1048,6 +1059,7 @@ mod tests {
             Action::CropCancel,
             Action::CropFlipRatio,
             Action::EnterCropMode,
+            Action::ToggleMaskMode,
             Action::NavigatePrevious,
             Action::NavigateNext,
             Action::ZoomIn,
