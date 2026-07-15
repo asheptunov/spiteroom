@@ -23,6 +23,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- Before/after comparison now shows the **same crop and orientation** on both
+  halves — previously the "before" was rendered full-frame (uncropped) while
+  "after" carried the crop, so the two didn't line up. Only the tonal/color
+  edits differ between the halves now (#161).
 - Release builds now verify the binary embeds its git commit — a release
   build that can't resolve a real git SHA fails at compile time instead of
   silently shipping `"unknown"`, and both installer pipelines check the
@@ -41,8 +45,15 @@ SemVer with `vX.Y.Z` Git tags.
   (roaming) holds an auto-check-for-updates toggle and the update channel,
   editable from a new Settings → Updates tab (the channel is shown read-only
   until a second channel exists). Local update-check state (last check,
-  skipped version) persists separately under the local app-data dir; a manual
-  "Check now" control lands in a follow-up.
+  skipped version) persists separately under the local app-data dir.
+- GUI: **manual check for updates** (#180) — File → Check for Updates (also
+  bound to Ctrl/Cmd+Shift+K) and a "Check now" button in the Updates settings
+  tab query GitHub for the latest release on a background thread. Reports one
+  of three outcomes: up to date; a newer version available, with a release-
+  notes summary and a button opening the GitHub release page in the browser;
+  or the check failed, with the reason shown explicitly. The Updates tab also
+  shows the last-checked time. Auto-check-on-startup and downloading/
+  installing updates are separate, later work (#181–#185).
 - Library: **filter bar for star rating and pick/reject** (#165) — above the
   grid, Lightroom-style: click a star for "rated N or more" by default, with
   Lightroom's ≥ / = / ≤ comparator toggle beside the stars for exact-count or

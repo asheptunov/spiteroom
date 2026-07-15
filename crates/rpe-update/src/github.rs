@@ -112,11 +112,15 @@ fn map_transport_error(err: ureq::Error) -> UpdateError {
 
 /// The subset of GitHub's release JSON schema this crate needs. Field names
 /// match the API's snake_case names verbatim, so no `#[serde(rename)]` is
-/// needed; unrecognized fields (author, body, html_url, ...) are ignored by
+/// needed; unrecognized fields (author, timestamps, ...) are ignored by
 /// default rather than rejected.
 #[derive(Debug, Deserialize)]
 struct RawRelease {
     tag_name: String,
+    #[serde(default)]
+    html_url: String,
+    #[serde(default)]
+    body: String,
     #[serde(default)]
     draft: bool,
     #[serde(default)]
@@ -165,6 +169,8 @@ fn parse_release(body: &str) -> Result<Release> {
 
     Ok(Release {
         tag_name: raw.tag_name,
+        html_url: raw.html_url,
+        body: raw.body,
         assets: raw
             .assets
             .into_iter()
@@ -187,6 +193,11 @@ mod tests {
     fn parses_captured_fixture_shape() {
         let release = parse_release(FIXTURE).expect("fixture should parse");
         assert_eq!(release.tag_name, "v0.2.0");
+        assert_eq!(
+            release.html_url,
+            "https://github.com/asheptunov/raw-photo-editor/releases/tag/v0.2.0"
+        );
+        assert!(release.body.contains("Example release notes"));
         assert_eq!(release.assets.len(), 2);
         assert!(release.assets.iter().any(|a| a.name.ends_with(".msi")));
         assert!(release.assets.iter().any(|a| a.name.ends_with(".dmg")));
