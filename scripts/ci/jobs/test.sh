@@ -17,8 +17,11 @@ fi
 artifact_dir="${RPE_CI_ARTIFACT_DIR:-$RPE_REPO_ROOT}"
 mkdir -p "$artifact_dir"
 fetch_fixtures test
+# Match both path separators: cargo-llvm-cov emits backslash paths on native
+# Windows (`crates\rpe-gui\...`), so a `/`-only regex would fail to exclude the
+# binary crates there and diff-cover would (wrongly) score their changed lines.
 RPE_REQUIRE_SAMPLES=1 run_or_fail test cargo llvm-cov --workspace \
-	--ignore-filename-regex 'crates/rpe-(cli|gui)/' \
+	--ignore-filename-regex 'crates[/\\]rpe-(cli|gui)[/\\]' \
 	--cobertura --output-path "$artifact_dir/cobertura.xml"
 if [[ "${RPE_DIFF_COVERAGE_REQUIRED:-1}" != 0 ]]; then
 	base="$(merge_base test "$base_ref")"

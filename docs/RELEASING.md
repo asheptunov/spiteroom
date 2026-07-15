@@ -76,6 +76,54 @@ Start-Process msiexec.exe -ArgumentList @("/x", $msi) -Wait
 You can also install by double-clicking the MSI and uninstall through Windows
 Installed apps.
 
+### Testing the in-app one-click update (#183)
+
+The Updates settings tab's **Install update** button downloads the MSI, verifies
+it against the release `SHA256SUMS`, launches `msiexec /i <msi> /passive`, and
+exits. Exercise it end-to-end locally with two MSIs of different versions and a
+stub feed — no GitHub round-trip, since the feed base URL and asset URLs are
+overridable via `RPE_UPDATE_FEED_BASE_URL`.
+
+1. **Build two MSIs**, a lower installed version and a higher "update", using
+   the `wix build` command above with `-d ProductVersion=0.1.0` and
+   `-d ProductVersion=0.2.0` (any lower < higher pair works). Put the higher
+   MSI and a matching `SHA256SUMS` in one directory to serve as the "release":
+
+   ```powershell
+   $rel = "target\stub-release"
+   New-Item -ItemType Directory -Force $rel | Out-Null
+   Copy-Item "target\wix\RawPhotoEditor-0.2.0-x64.msi" $rel
+   # SHA256SUMS must use `shasum -a 256 --text` shape: `<hex><2 spaces><name>`
+   $h = (Get-FileHash "$rel\RawPhotoEditor-0.2.0-x64.msi" -Algorithm SHA256).Hash.ToLower()
+   "$h  RawPhotoEditor-0.2.0-x64.msi" | Set-Content -Encoding ascii "$rel\SHA256SUMS"
+   ```
+
+2. **Install the lower version** (`msiexec /i` per above) so a real product is
+   registered in Windows Installed apps.
+
+3. **Serve the stub release** so the feed's `/releases/latest` returns the 0.2.0
+   release JSON (tag `v0.2.0`, `html_url`, and two assets — the MSI and
+   `SHA256SUMS` — with `browser_download_url`s pointing back at the same server)
+   and the asset URLs serve the files from step 1. A tiny static server plus a
+   hand-written `releases/latest` JSON is enough; point the app at it with
+   `RPE_UPDATE_FEED_BASE_URL=http://127.0.0.1:<port>`.
+
+4. **Run the installed lower version** under that env var, open
+   **Settings → Updates → Check now**, confirm it reports v0.2.0 available, then
+   click **Install update**. Expect: a download-progress line, then the passive
+   `msiexec` UI, then the app closes. After the installer finishes, relaunch
+   from the Start Menu and confirm the version is now 0.2.0.
+
+5. **Confirm data is preserved:** the catalog
+   (`%LOCALAPPDATA%\RawPhotoEditor\catalog.rpedb`), logs, roaming settings, and
+   keybindings (`%APPDATA%\RawPhotoEditor\`) are untouched by the
+   `MajorUpgrade` — see "Installed app data and upgrades" below.
+
+**Relaunch story:** the app does *not* auto-relaunch after the update. Because
+the MSI's `MajorUpgrade` removes the old product and installs the new one, a
+helper spawned from the old install would race its own uninstall; the Start Menu
+/ desktop shortcut the MSI (re)creates is the correct, race-free entry point.
+
 ## Local DMG testing
 
 Local DMG builds run on macOS and use only the base toolchain (`lipo`,

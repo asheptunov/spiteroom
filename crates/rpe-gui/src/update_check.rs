@@ -15,7 +15,9 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 use egui::Context;
-use rpe_update::{check_for_update, Channel, ReleaseFeed, UpdateError, UpdateOutcome, Version};
+use rpe_update::{
+    check_for_update, Channel, Release, ReleaseFeed, UpdateError, UpdateOutcome, Version,
+};
 
 /// The result of a finished check, surfaced once via [`UpdateChecker::poll`].
 pub enum UpdateCheckOutcome {
@@ -24,28 +26,27 @@ pub enum UpdateCheckOutcome {
     /// A newer release exists.
     Available {
         version: Version,
-        /// The release's page on GitHub, for the "open release page" button.
-        html_url: String,
-        /// Release notes body (Markdown), possibly empty.
-        notes: String,
+        /// The full release, kept so the "Install update" flow (#183) can
+        /// select the platform asset and its `SHA256SUMS` from the same
+        /// classified release, without a second feed fetch. `html_url` and
+        /// `notes` for display are read off this.
+        release: Release,
     },
     /// The check couldn't complete; manual checks show the error explicitly.
     Failed(String),
 }
 
-impl From<UpdateOutcome> for UpdateCheckOutcome {
-    fn from(outcome: UpdateOutcome) -> Self {
-        match outcome {
+impl UpdateCheckOutcome {
+    /// Classifies `release` against the running build, folding a malformed
+    /// release into a [`UpdateCheckOutcome::Failed`]. On [`UpdateOutcome::Available`]
+    /// the full `release` is retained (the classifier only returns its
+    /// version/url/notes), so the install flow can reach its assets.
+    fn classify(current: Version, release: Release) -> Self {
+        match check_for_update(current, release.clone()) {
             UpdateOutcome::UpToDate => UpdateCheckOutcome::UpToDate,
-            UpdateOutcome::Available {
-                version,
-                html_url,
-                notes,
-            } => UpdateCheckOutcome::Available {
-                version,
-                html_url,
-                notes,
-            },
+            UpdateOutcome::Available { version, .. } => {
+                UpdateCheckOutcome::Available { version, release }
+            }
             UpdateOutcome::Malformed(e) => {
                 UpdateCheckOutcome::Failed(format!("update feed response was malformed: {e}"))
             }
@@ -89,7 +90,7 @@ impl UpdateChecker {
         thread::spawn(move || {
             let current = Version::current();
             let outcome = match feed.latest(channel) {
-                Ok(release) => check_for_update(current, release).into(),
+                Ok(release) => UpdateCheckOutcome::classify(current, release),
                 Err(e) => e.into(),
             };
             let _ = tx.send(outcome);

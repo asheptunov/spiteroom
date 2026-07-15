@@ -22,8 +22,20 @@ SemVer with `vX.Y.Z` Git tags.
   clicks (Shift range, Cmd/Ctrl toggle) and the Develop filmstrip behave as
   before.
 
+### Changed
+
+- The editor stays responsive during a large import (#159): the library now
+  merges each newly-imported photo into the view incrementally instead of
+  reloading the entire catalog every frame (which was O(n) — ~48 ms/frame at
+  5,000 photos — and cleared the thumbnail cache each time). You can switch to
+  Develop and edit an already-imported photo without the import stalling the UI.
+
 ### Fixed
 
+- Before/after comparison now shows the **same crop and orientation** on both
+  halves — previously the "before" was rendered full-frame (uncropped) while
+  "after" carried the crop, so the two didn't line up. Only the tonal/color
+  edits differ between the halves now (#161).
 - Release builds now verify the binary embeds its git commit — a release
   build that can't resolve a real git SHA fails at compile time instead of
   silently shipping `"unknown"`, and both installer pipelines check the

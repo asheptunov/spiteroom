@@ -23,6 +23,7 @@ mod settings;
 mod tasks;
 mod textures;
 mod update_check;
+mod update_install;
 mod zoom;
 
 use std::{
@@ -51,6 +52,7 @@ use settings::{Settings, UpdateState};
 use tasks::TaskStatus;
 use textures::ImageStore;
 use update_check::{UpdateCheckOutcome, UpdateChecker};
+use update_install::{InstallOutcome, UpdateInstaller};
 use zoom::PreviewZoom;
 
 fn main() -> eframe::Result<()> {
@@ -228,6 +230,31 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     Ok(())
+}
+
+/// Order two assets the same way [`Catalog::all_assets`] does
+/// (`ORDER BY captured_at IS NULL, captured_at, filename`): capture time
+/// ascending with nulls last, then filename. SQLite's default BINARY collation
+/// on these ASCII columns matches Rust's `str`/`Option<&str>` ordering, so an
+/// in-memory merge stays byte-for-byte consistent with a full reload.
+fn asset_order_less(a: &Asset, b: &Asset) -> bool {
+    (
+        a.captured_at.is_none(),
+        a.captured_at.as_deref(),
+        a.filename.as_str(),
+    ) < (
+        b.captured_at.is_none(),
+        b.captured_at.as_deref(),
+        b.filename.as_str(),
+    )
+}
+
+/// Insert one asset into an already-sorted snapshot at the position that keeps
+/// it ordered like [`Catalog::all_assets`]. Lets the live import fill merge just
+/// the new rows instead of an O(n) full catalog reload every frame (#159).
+fn insert_asset_sorted(assets: &mut Vec<Asset>, asset: Asset) {
+    let pos = assets.partition_point(|a| asset_order_less(a, &asset));
+    assets.insert(pos, asset);
 }
 
 /// One active Library sidebar selection. `None` (not part of this enum —
@@ -418,6 +445,10 @@ struct RpeApp {
     /// Background manual update check (File > Check for Updates, or the
     /// Updates settings tab's "Check now" button).
     update_checker: UpdateChecker,
+    /// Background one-click update install (Updates tab's "Install update"
+    /// button): downloads + verifies the platform installer, then the app
+    /// hands off to it and exits (#183).
+    update_installer: UpdateInstaller,
     /// Local update-check state (last check time, dismissed version),
     /// persisted to `update_state.json`.
     update_state: UpdateState,
@@ -843,6 +874,7 @@ impl RpeApp {
             settings: Settings::load(),
             settings_overlay: None,
             update_checker: UpdateChecker::default(),
+            update_installer: UpdateInstaller::default(),
             update_state: UpdateState::load(),
             last_update_check: None,
             last_update_notes_summary: None,
@@ -1245,7 +1277,7 @@ impl RpeApp {
                 Ok(info) => {
                     removed += 1;
                     if info.other_refs == 0 {
-                        match trash::delete(&info.path) {
+                        match move_to_trash(&info.path) {
                             Ok(()) => trashed += 1,
                             Err(e) => {
                                 self.status =
@@ -1466,8 +1498,20 @@ impl RpeApp {
     /// background import ends. Runs every frame (a no-op while idle).
     fn pump_import(&mut self) {
         let pump = self.importer.pump(&self.session.catalog);
-        if pump.catalog_changed {
-            self.reload_assets(); // the library fills in live
+        // Merge just the newly-inserted rows into the snapshot so the library
+        // fills in live without reloading the whole catalog every frame:
+        // `all_assets()` is O(n) (~48 ms at 5k assets) and would stall editing
+        // during a large import (#159). Nothing is removed, so the image cache
+        // stays warm (no `images.clear()`). A canonical `reload_assets()` runs
+        // once the import settles, below, to reconcile counts and ordering.
+        if !pump.newly_imported.is_empty() {
+            for id in &pump.newly_imported {
+                if let Ok(Some(asset)) = self.session.catalog.get(*id) {
+                    insert_asset_sorted(&mut self.assets, asset);
+                }
+            }
+            self.imports = self.session.catalog.list_imports().unwrap_or_default();
+            self.untracked_count = self.session.catalog.count_untracked().unwrap_or(0);
         }
         match pump.finished {
             Some(ImportOutcome::Done { report, cancelled }) => {
@@ -1477,9 +1521,13 @@ impl RpeApp {
                 // rather than failing the import.
                 for container in &report.replaced_containers {
                     if container.exists() {
-                        let _ = trash::delete(container);
+                        let _ = move_to_trash(container);
                     }
                 }
+                // Canonical reconcile now that the import has settled: reloads
+                // from the catalog (fixes any incremental-merge drift, drops
+                // stale textures) and refreshes counts one final time.
+                self.reload_assets();
                 self.status = import_status(&report, cancelled);
             }
             Some(ImportOutcome::Failed(e)) => self.status = format!("import failed: {e}"),
@@ -1583,7 +1631,12 @@ impl RpeApp {
             self.status = outcome.summary();
         }
         self.pump_update_check();
-        if self.exporter.is_busy() || self.importer.is_busy() || self.update_checker.is_busy() {
+        self.pump_update_install(&ctx);
+        if self.exporter.is_busy()
+            || self.importer.is_busy()
+            || self.update_checker.is_busy()
+            || self.update_installer.is_busy()
+        {
             ctx.request_repaint();
         }
     }
@@ -2105,7 +2158,7 @@ impl RpeApp {
             } else {
                 self.before_after
             };
-            let before_settings = DevelopSettings::default();
+            let before_settings = before_compare_settings(&self.working);
             if compare.needs_before() {
                 // The before view always shows the photo, never the mask.
                 self.before_preview.update(
@@ -3265,6 +3318,10 @@ impl RpeApp {
         let mut reset = false;
         let mut toggle_debug: Option<bool> = None;
         let mut check_for_updates = false;
+        // The release to install, set by the Updates tab's "Install update"
+        // button. Acted on after the Settings window closure so it isn't
+        // borrowing `self.last_update_check` immutably at the same time.
+        let mut install_update: Option<rpe_update::Release> = None;
         let binding_width = (overlay.max_binding_chars() as f32 * 8.0).max(150.0);
 
         egui::Window::new("Settings")
@@ -3427,9 +3484,7 @@ impl RpeApp {
                                 UpdateCheckOutcome::UpToDate => {
                                     ui.label("RawPhotoEditor is up to date.");
                                 }
-                                UpdateCheckOutcome::Available {
-                                    version, html_url, ..
-                                } => {
+                                UpdateCheckOutcome::Available { version, release } => {
                                     ui.colored_label(
                                         egui::Color32::LIGHT_GREEN,
                                         format!("Update available: v{version}"),
@@ -3437,11 +3492,39 @@ impl RpeApp {
                                     if let Some(summary) = &self.last_update_notes_summary {
                                         ui.label(summary);
                                     }
-                                    if ui.button("View release on GitHub").clicked() {
-                                        if let Err(e) = platform::open_url(html_url) {
-                                            overlay.error = Some(e);
+                                    ui.horizontal(|ui| {
+                                        // The one-click install is Windows-only
+                                        // today (#183); macOS is #184. Off
+                                        // Windows we still offer the manual path
+                                        // via the release page, so the button is
+                                        // present but disabled with a reason.
+                                        let can_install =
+                                            update_install::install_supported()
+                                                && !self.update_installer.is_busy();
+                                        let install_btn = ui.add_enabled(
+                                            can_install,
+                                            egui::Button::new("Install update"),
+                                        );
+                                        let install_btn = if update_install::install_supported() {
+                                            install_btn.on_hover_text(
+                                                "Download, verify, and run the installer, then exit",
+                                            )
+                                        } else {
+                                            install_btn.on_disabled_hover_text(
+                                                "One-click install isn't available on this \
+                                                 platform yet — use the release page",
+                                            )
+                                        };
+                                        if install_btn.clicked() {
+                                            install_update = Some(release.clone());
                                         }
-                                    }
+                                        if ui.button("View release on GitHub").clicked() {
+                                            if let Err(e) = platform::open_url(&release.html_url) {
+                                                overlay.error = Some(e);
+                                            }
+                                        }
+                                    });
+                                    self.update_installer.render_status(ui);
                                 }
                                 UpdateCheckOutcome::Failed(e) => {
                                     ui.colored_label(
@@ -3492,6 +3575,9 @@ impl RpeApp {
         }
         if check_for_updates {
             self.start_update_check(ctx, false);
+        }
+        if let Some(release) = install_update {
+            self.start_update_install(ctx, release);
         }
 
         let mut close_overlay = false;
@@ -3682,8 +3768,8 @@ impl RpeApp {
             let _ = self.update_state.save();
         }
         self.last_update_notes_summary = match &outcome {
-            UpdateCheckOutcome::Available { notes, .. } if !notes.is_empty() => {
-                Some(notes_summary(notes))
+            UpdateCheckOutcome::Available { release, .. } if !release.body.is_empty() => {
+                Some(notes_summary(&release.body))
             }
             _ => None,
         };
@@ -4872,6 +4958,51 @@ mod smoke {
         assert!(catalog.parent().unwrap().is_dir());
     }
 
+    // Actually exercises the OS Trash, so it only runs on macOS (where the
+    // NsFileManager backend matters for #166); hosted CI is Linux-only and its
+    // trash backend needs an XDG trash dir that may not exist in the sandbox.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn move_to_trash_removes_the_file_from_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rpe166_trash_me.bin");
+        std::fs::write(&file, b"delete me").unwrap();
+        assert!(file.exists());
+        move_to_trash(&file).expect("NsFileManager trash succeeds");
+        // The file was moved to the Trash (recoverable), so it's gone from here.
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn before_compare_carries_crop_and_orientation_but_resets_edits() {
+        // The working state: a crop + orientation plus some tonal/color edits.
+        let working = DevelopSettings {
+            crop: Some(Crop {
+                x: 0.1,
+                y: 0.2,
+                width: 0.5,
+                height: 0.4,
+                angle: 3.0,
+            }),
+            orientation: Some(Orientation::Rotate90),
+            exposure: 1.5,
+            contrast: 40.0,
+            saturation: -20.0,
+            ..DevelopSettings::default()
+        };
+
+        let before = before_compare_settings(&working);
+
+        // Framing is shared, so before/after line up.
+        assert_eq!(before.crop, working.crop);
+        assert_eq!(before.orientation, working.orientation);
+        // ...but the tonal/color look is reset to the as-shot baseline.
+        let baseline = DevelopSettings::default();
+        assert_eq!(before.exposure, baseline.exposure);
+        assert_eq!(before.contrast, baseline.contrast);
+        assert_eq!(before.saturation, baseline.saturation);
+    }
+
     #[test]
     fn recovery_screen_lists_known_backups_and_keeps_the_open_error() {
         let dir = tempfile::tempdir().unwrap();
@@ -5266,6 +5397,47 @@ mod smoke {
             import_id: None,
             roll_origin: None,
         }
+    }
+
+    #[test]
+    fn incremental_import_merge_matches_all_assets_ordering() {
+        // Capture-time order (with some missing) deliberately disagrees with
+        // filename order, and two rows tie on capture time so filename breaks
+        // the tie — a naive append would misorder these.
+        let rows: &[(&str, Option<&str>)] = &[
+            ("zebra.arw", Some("2026-06-13T08:00:00")),
+            ("alpha.arw", Some("2026-06-13T09:30:00")),
+            ("mike.arw", None),
+            ("bravo.arw", Some("2026-06-13T08:00:00")),
+            ("delta.arw", None),
+            ("echo.arw", Some("2026-06-13T07:00:00")),
+        ];
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut ids = Vec::new();
+        for (name, cap) in rows {
+            let mut a = fake_asset();
+            a.path = format!("/photos/{name}").into();
+            a.filename = (*name).to_string();
+            a.content_hash = format!("hash-{name}");
+            a.captured_at = cap.map(str::to_string);
+            a.metadata.captured_at = a.captured_at.clone();
+            ids.push(cat.insert_asset(&a).unwrap());
+        }
+
+        let canonical: Vec<AssetId> = cat.all_assets().unwrap().iter().map(|a| a.id).collect();
+
+        // Simulate the live import fill: rows arrive in INSERTION order (not
+        // sorted), and pump_import merges each with insert_asset_sorted.
+        let mut merged: Vec<Asset> = Vec::new();
+        for id in &ids {
+            insert_asset_sorted(&mut merged, cat.get(*id).unwrap().unwrap());
+        }
+        let merged_ids: Vec<AssetId> = merged.iter().map(|a| a.id).collect();
+
+        assert_eq!(
+            merged_ids, canonical,
+            "incremental import merge must match Catalog::all_assets() ordering"
+        );
     }
 
     #[test]
@@ -7048,21 +7220,28 @@ mod smoke {
 
         let (checker, tx) = update_check::hand_driven();
         harness.state_mut().update_checker = checker;
+        let release = rpe_update::Release {
+            tag_name: "v999.0.0".into(),
+            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            body: "Notes: something changed.".into(),
+            assets: vec![rpe_update::ReleaseAsset {
+                name: "RawPhotoEditor-999.0.0-x64.msi".into(),
+                browser_download_url: "https://example.invalid/msi".into(),
+                size: 1,
+            }],
+        };
         tx.send(UpdateCheckOutcome::Available {
             version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
-            notes: "Notes: something changed.".into(),
+            release,
         })
         .unwrap();
         harness.state_mut().pump_update_check();
         harness.run();
 
         match &harness.state().last_update_check {
-            Some(UpdateCheckOutcome::Available {
-                version, html_url, ..
-            }) => {
+            Some(UpdateCheckOutcome::Available { version, release }) => {
                 assert_eq!(version.to_string(), "999.0.0");
-                assert!(html_url.ends_with("v999.0.0"));
+                assert!(release.html_url.ends_with("v999.0.0"));
             }
             _ => panic!("expected Available"),
         }
@@ -7070,6 +7249,8 @@ mod smoke {
             .query_by_label("Update available: v999.0.0")
             .is_some());
         assert!(harness.query_by_label("View release on GitHub").is_some());
+        // The one-click Install button renders alongside the release link.
+        assert!(harness.query_by_label("Install update").is_some());
     }
 
     /// Drives the Updates tab's `Failed` rendering directly through the
