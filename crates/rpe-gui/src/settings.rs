@@ -17,10 +17,15 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 const SETTINGS_FILE: &str = "settings.json";
 const UPDATE_STATE_FILE: &str = "update_state.json";
+
+/// How long an automatic check stays throttled after a successful one
+/// (issue #181's "more than 24h ago" acceptance criterion).
+pub const AUTO_CHECK_INTERVAL_HOURS: i64 = 24;
 
 /// Update channel. Only `Stable` exists today; this is a GUI-local
 /// placeholder, not the `rpe-update` crate's `Channel` (that crate lands in a
@@ -116,6 +121,42 @@ impl UpdateState {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         write_replaceable(path, &text)
     }
+}
+
+/// Whether a startup auto-check should run now, per issue #181: the setting
+/// must be on, and either no successful check has ever completed or the last
+/// one is more than [`AUTO_CHECK_INTERVAL_HOURS`] old. `last_check` is the raw
+/// RFC 3339 string from [`UpdateState`]; an unparseable value (corrupt/hand-
+/// edited state file) is treated the same as "no prior check" so a check
+/// still runs rather than getting stuck silently throttled forever.
+pub fn should_auto_check(
+    auto_check_updates: bool,
+    last_check: Option<&str>,
+    now: DateTime<Utc>,
+) -> bool {
+    if !auto_check_updates {
+        return false;
+    }
+    let Some(last_check) = last_check else {
+        return true;
+    };
+    let Ok(last_check) = DateTime::parse_from_rfc3339(last_check) else {
+        return true;
+    };
+    now.signed_duration_since(last_check) >= chrono::Duration::hours(AUTO_CHECK_INTERVAL_HOURS)
+}
+
+/// Whether an `Available` outcome for `version` should stay silent because the
+/// user already dismissed it — a newer version than `skipped_version` still
+/// notifies, per issue #181's acceptance criterion.
+pub fn is_dismissed(version: &rpe_update::Version, skipped_version: Option<&str>) -> bool {
+    let Some(skipped_version) = skipped_version else {
+        return false;
+    };
+    let Some(skipped_version) = rpe_update::Version::parse_plain(skipped_version) else {
+        return false;
+    };
+    *version <= skipped_version
 }
 
 fn load_from_path<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
@@ -232,5 +273,72 @@ mod tests {
         let path = tmp.path().join(UPDATE_STATE_FILE);
         std::fs::write(&path, "{ garbage").unwrap();
         assert_eq!(load_from_path::<UpdateState>(&path), None, "must not panic");
+    }
+
+    #[test]
+    fn auto_check_is_off_when_the_setting_is_off_even_with_no_prior_check() {
+        assert!(!should_auto_check(false, None, Utc::now()));
+    }
+
+    #[test]
+    fn auto_check_runs_on_first_launch_with_no_prior_check() {
+        assert!(should_auto_check(true, None, Utc::now()));
+    }
+
+    #[test]
+    fn auto_check_is_throttled_within_24h_of_the_last_check() {
+        let now = "2026-07-14T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let last_check = "2026-07-14T00:00:01Z"; // 11h59m59s ago
+        assert!(!should_auto_check(true, Some(last_check), now));
+    }
+
+    #[test]
+    fn auto_check_runs_again_after_24h() {
+        let now = "2026-07-14T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let last_check = "2026-07-13T11:59:59Z"; // exactly 24h + 1s ago
+        assert!(should_auto_check(true, Some(last_check), now));
+    }
+
+    #[test]
+    fn auto_check_runs_at_exactly_the_24h_boundary() {
+        let now = "2026-07-14T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let last_check = "2026-07-13T12:00:00Z"; // exactly 24h ago
+        assert!(should_auto_check(true, Some(last_check), now));
+    }
+
+    #[test]
+    fn auto_check_runs_when_the_last_check_timestamp_is_unparseable() {
+        assert!(should_auto_check(true, Some("not-a-timestamp"), Utc::now()));
+    }
+
+    fn v(s: &str) -> rpe_update::Version {
+        rpe_update::Version::parse_plain(s).unwrap()
+    }
+
+    #[test]
+    fn not_dismissed_when_no_version_was_skipped() {
+        assert!(!is_dismissed(&v("1.2.3"), None));
+    }
+
+    #[test]
+    fn dismissed_when_the_version_matches_the_skipped_one() {
+        assert!(is_dismissed(&v("1.2.3"), Some("1.2.3")));
+    }
+
+    #[test]
+    fn dismissed_when_the_version_is_older_than_the_skipped_one() {
+        // Shouldn't happen in practice (the feed only reports newer releases)
+        // but the comparison should still hold rather than notify.
+        assert!(is_dismissed(&v("1.0.0"), Some("1.2.3")));
+    }
+
+    #[test]
+    fn not_dismissed_when_a_newer_version_than_the_skipped_one_is_found() {
+        assert!(!is_dismissed(&v("1.3.0"), Some("1.2.3")));
+    }
+
+    #[test]
+    fn not_dismissed_when_the_skipped_version_is_unparseable() {
+        assert!(!is_dismissed(&v("1.2.3"), Some("not-a-version")));
     }
 }

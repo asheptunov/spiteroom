@@ -8,12 +8,12 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
-- Updates (Windows): the "Update available" panel now has an **Install update**
-  button that downloads the MSI, verifies it against the release `SHA256SUMS`,
-  hands off to Windows Installer (`msiexec /passive`), and exits — a one-click
-  in-app upgrade that preserves your catalog, settings, and keybindings (#183).
-  The button is disabled with a reason on non-Windows platforms (macOS is
-  #184); the release-page link remains as the manual path there.
+- GUI: RawPhotoEditor now checks for updates automatically on startup, once
+  every 24h, when "Automatically check for updates" is on in Settings > Updates
+  (#181). A newer release shows as a passive, dismissible notice near the top
+  bar — never a modal — and dismissing a version suppresses it until a newer
+  one is released. Auto-check failures (e.g. offline) stay silent; only a
+  manual "Check now" surfaces an error.
 
 ### Changed
 

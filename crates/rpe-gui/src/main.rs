@@ -460,6 +460,17 @@ struct RpeApp {
     /// an `Available` outcome (the notes text itself never changes between
     /// frames).
     last_update_notes_summary: Option<String>,
+    /// Whether the in-flight (or last-finished) check was the silent,
+    /// throttled startup auto-check (#181) rather than a manual one — gates
+    /// whether `pump_update_check` surfaces a `Failed` outcome to the status
+    /// bar/Updates tab (auto-check failures must stay silent) and whether the
+    /// top-bar toast should show at all (a manual check's result belongs in
+    /// the Updates tab and status bar, not a toast).
+    update_check_silent: bool,
+    /// Set once the startup auto-check has been attempted, so it never fires
+    /// more than once per launch regardless of how many frames render before
+    /// a catalog reload or other early-frame work finishes.
+    auto_check_started: bool,
     /// Open "Check Catalog Integrity…" results overlay, if any.
     integrity_overlay: Option<IntegrityReport>,
     /// Pending delete confirmation (Remove from Catalog / Delete from Disk),
@@ -867,6 +878,8 @@ impl RpeApp {
             update_state: UpdateState::load(),
             last_update_check: None,
             last_update_notes_summary: None,
+            update_check_silent: false,
+            auto_check_started: false,
             integrity_overlay: None,
             delete_prompt: None,
             debug_overlay: false,
@@ -1596,8 +1609,10 @@ impl RpeApp {
         let ctx = ui.ctx().clone();
         self.sync_working();
         self.handle_keys(&ctx);
+        self.maybe_start_auto_check(&ctx);
 
         self.top_bar(ui);
+        self.update_toast_ui(&ctx);
 
         match self.session.module() {
             Module::Library => self.library_view(ui, &ctx),
@@ -1682,7 +1697,7 @@ impl RpeApp {
                         .on_hover_text("Check GitHub for a newer release")
                         .clicked()
                     {
-                        self.start_update_check(ui.ctx());
+                        self.start_update_check(ui.ctx(), false);
                         ui.close();
                     }
                     ui.separator();
@@ -3243,6 +3258,54 @@ impl RpeApp {
         self.settings_overlay = Some(SettingsOverlay::from_state(&self.keymap, &self.settings));
     }
 
+    /// Passive, non-modal "update available" notice (#181's acceptance
+    /// criterion: never a modal on launch). Shown top-right whenever the last
+    /// finished check found a newer release that hasn't been dismissed —
+    /// whether that check was the silent startup auto-check or a manual one,
+    /// so a manual "Check now" that finds an update also gets the same
+    /// link-out affordance instead of only living in the Updates tab.
+    fn update_toast_ui(&mut self, ctx: &egui::Context) {
+        let Some(UpdateCheckOutcome::Available {
+            version, html_url, ..
+        }) = &self.last_update_check
+        else {
+            return;
+        };
+        if settings::is_dismissed(version, self.update_state.skipped_version.as_deref()) {
+            return;
+        }
+        let version = *version;
+        let html_url = html_url.clone();
+
+        let mut open_release_page = false;
+        let mut dismiss = false;
+        egui::Area::new(egui::Id::new("update_toast"))
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 12.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(280.0);
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Update available: v{version}"));
+                        if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
+                            dismiss = true;
+                        }
+                    });
+                    if ui.button("View release on GitHub").clicked() {
+                        open_release_page = true;
+                    }
+                });
+            });
+
+        if open_release_page {
+            if let Err(e) = platform::open_url(&html_url) {
+                self.status = format!("Couldn't open release page: {e}");
+            }
+        }
+        if dismiss {
+            self.dismiss_update(&version);
+        }
+    }
+
     fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
         let Some(mut overlay) = self.settings_overlay.clone() else {
             return;
@@ -3511,7 +3574,7 @@ impl RpeApp {
             self.debug_overlay = show;
         }
         if check_for_updates {
-            self.start_update_check(ctx);
+            self.start_update_check(ctx, false);
         }
         if let Some(release) = install_update {
             self.start_update_install(ctx, release);
@@ -3634,24 +3697,61 @@ impl RpeApp {
     }
 
     /// Spawns a background check against the GitHub releases feed for
-    /// `self.settings.channel` (File > Check for Updates, or the Updates tab's
-    /// "Check now" button). A no-op while one is already running.
-    fn start_update_check(&mut self, ctx: &egui::Context) {
+    /// `self.settings.channel` (File > Check for Updates, the Updates tab's
+    /// "Check now" button, or the throttled startup auto-check). A no-op
+    /// while one is already running. `silent` marks a startup auto-check
+    /// (#181): `pump_update_check` keeps a `Failed` outcome out of the status
+    /// bar and Updates tab for these, since only manual checks should ever
+    /// surface an error to the user.
+    fn start_update_check(&mut self, ctx: &egui::Context, silent: bool) {
         if self.update_checker.is_busy() {
+            // A manual click racing an in-flight silent auto-check must still
+            // surface that check's outcome (including a failure) once it
+            // lands — never silently drop the click's intent.
+            if !silent {
+                self.update_check_silent = false;
+            }
             return;
         }
-        self.status = "Checking for updates…".into();
+        self.update_check_silent = silent;
+        if !silent {
+            self.status = "Checking for updates…".into();
+        }
         let feed = rpe_update::GitHubReleaseFeed::from_env("asheptunov", "raw-photo-editor");
         self.update_checker
             .start(ctx, feed, rpe_update::Channel::Stable);
     }
 
+    /// Runs once per launch, on the first frame: starts the throttled,
+    /// silent startup auto-check (#181) if `auto_check_updates` is on and the
+    /// last successful check was more than 24h ago (or never happened).
+    fn maybe_start_auto_check(&mut self, ctx: &egui::Context) {
+        if self.auto_check_started {
+            return;
+        }
+        self.auto_check_started = true;
+        if settings::should_auto_check(
+            self.settings.auto_check_updates,
+            self.update_state.last_check.as_deref(),
+            chrono::Utc::now(),
+        ) {
+            self.start_update_check(ctx, true);
+        }
+    }
+
     /// Absorbs a finished update check (if any) into `last_update_check`,
     /// updates the status bar, and persists the result to `update_state.json`.
+    /// A silent (auto-check) failure updates neither — only manual checks show
+    /// errors, and a failed check shouldn't clobber the last successful
+    /// timestamp used for throttling.
     fn pump_update_check(&mut self) {
         let Some(outcome) = self.update_checker.poll() else {
             return;
         };
+        let silent = self.update_check_silent;
+        if silent && matches!(outcome, UpdateCheckOutcome::Failed(_)) {
+            return;
+        }
         self.status = match &outcome {
             UpdateCheckOutcome::UpToDate => "RawPhotoEditor is up to date".to_string(),
             UpdateCheckOutcome::Available { version, .. } => {
@@ -3676,76 +3776,12 @@ impl RpeApp {
         self.last_update_check = Some(outcome);
     }
 
-    /// Spawns the one-click install download for `release` (the Updates tab's
-    /// "Install update" button). Downloads the platform installer asset into a
-    /// temp dir and verifies it; [`pump_update_install`] then hands off and
-    /// exits. A no-op while a download is already running.
-    ///
-    /// [`pump_update_install`]: RpeApp::pump_update_install
-    fn start_update_install(&mut self, ctx: &egui::Context, release: rpe_update::Release) {
-        if self.update_installer.is_busy() {
-            return;
-        }
-        // Same repo/owner and feed base-URL override the check uses, so the
-        // manual two-MSI QA (a stub feed via RPE_UPDATE_FEED_BASE_URL) drives
-        // the download from the same server it served the release from.
-        let feed = rpe_update::GitHubReleaseFeed::from_env("asheptunov", "raw-photo-editor");
-        let dest_dir = app_paths::data_dir().join("updates");
-        if let Err(e) = std::fs::create_dir_all(&dest_dir) {
-            self.status = format!("Update install failed: couldn't create download dir: {e}");
-            return;
-        }
-        self.status = "Downloading update…".into();
-        self.update_installer.start(ctx, feed, release, dest_dir);
-    }
-
-    /// Absorbs a finished install download: on success, flushes state and hands
-    /// off to the OS installer, then requests the app to exit; on failure,
-    /// reports the error and leaves the current install untouched.
-    fn pump_update_install(&mut self, ctx: &egui::Context) {
-        let Some(outcome) = self.update_installer.poll() else {
-            return;
-        };
-        let path = match outcome {
-            InstallOutcome::Verified(path) => path,
-            InstallOutcome::Failed(e) => {
-                self.status = format!("Update install failed: {e}");
-                return;
-            }
-        };
-
-        // Build the installer command before we start tearing down: if the
-        // platform can't be handed off to, report it and keep the app open
-        // rather than exiting with nothing launched.
-        let command = match rpe_update::InstallCommand::for_current_platform(&path) {
-            Ok(command) => command,
-            Err(e) => {
-                self.status = format!("Update install failed: {e}");
-                return;
-            }
-        };
-
-        // Clean exit before hand-off: flush settings/update-state to disk and
-        // let the catalog's SQLite connection close (dropped on app exit,
-        // checkpointing the WAL) so the installer never races an open handle
-        // to the app's own files. Edits already commit to the catalog
-        // synchronously as they're made, so there's nothing else to flush.
-        let _ = self.settings.save();
+    /// Persists `version` as the dismissed/skipped version so the passive
+    /// toast stops nagging about it (#181) — a later check that finds a newer
+    /// version still notifies, per `settings::is_dismissed`.
+    fn dismiss_update(&mut self, version: &rpe_update::Version) {
+        self.update_state.skipped_version = Some(version.to_string());
         let _ = self.update_state.save();
-
-        if let Err(e) = command.spawn_detached() {
-            // The installer never started, so the current install is intact —
-            // surface the error and stay open instead of exiting into nothing.
-            self.status = format!("Update install failed: {e}");
-            return;
-        }
-
-        self.status = "Update installer launched — closing RawPhotoEditor…".into();
-        logging::log_line(format!(
-            "handed off to installer {}; exiting for update",
-            path.display()
-        ));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     /// Applies and saves every dirty part of the Settings overlay (keybinding
@@ -4309,7 +4345,7 @@ impl RpeApp {
                 self.open_import_overlay();
             }
             if action == Action::CheckForUpdates {
-                self.start_update_check(ctx);
+                self.start_update_check(ctx, false);
             }
             if action == Action::SelectAll {
                 let order = self.visible_asset_ids();
@@ -7243,5 +7279,271 @@ mod smoke {
         // status bar names the failure explicitly (the exact wording is
         // exercised at the unit level in `update_check::tests`).
         assert!(harness.state().status.contains("Update check failed"));
+    }
+
+    // ---- startup auto-check (#181) -----------------------------------------
+    //
+    // The throttle/dismissal math itself is pure and unit-tested headlessly in
+    // `settings::tests`; these drive `RpeApp`'s own state transitions —
+    // `maybe_start_auto_check`'s once-per-launch gating, a silent failure
+    // staying out of the status bar/`last_update_check`, and dismissal
+    // suppressing the toast — directly against the app struct rather than
+    // through a full `app.ui` frame (no existing harness drives that, and none
+    // of this needs real rendering).
+
+    #[test]
+    fn auto_check_does_not_start_when_the_setting_is_off() {
+        let (mut app, _ids) = app_with_photos(1);
+        app.settings.auto_check_updates = false;
+        let ctx = egui::Context::default();
+
+        app.maybe_start_auto_check(&ctx);
+
+        assert!(!app.update_checker.is_busy());
+        assert!(app.auto_check_started);
+    }
+
+    #[test]
+    fn auto_check_does_not_start_when_throttled_by_a_recent_check() {
+        let (mut app, _ids) = app_with_photos(1);
+        app.settings.auto_check_updates = true;
+        app.update_state.last_check = Some(chrono::Utc::now().to_rfc3339());
+        let ctx = egui::Context::default();
+
+        app.maybe_start_auto_check(&ctx);
+
+        assert!(!app.update_checker.is_busy());
+    }
+
+    #[test]
+    fn auto_check_starts_once_when_due_and_never_again_this_launch() {
+        let (mut app, _ids) = app_with_photos(1);
+        app.settings.auto_check_updates = true;
+        app.update_state.last_check = None;
+        let ctx = egui::Context::default();
+
+        app.maybe_start_auto_check(&ctx);
+        assert!(app.update_checker.is_busy(), "a due check starts");
+        assert!(app.update_check_silent, "the startup check is silent");
+
+        // Finish the in-flight check so a second call isn't just a no-op
+        // because `update_checker.is_busy()` — the real guard under test is
+        // `auto_check_started`, not "checker happens to still be running".
+        let (checker, tx) = update_check::hand_driven();
+        app.update_checker = checker;
+        tx.send(UpdateCheckOutcome::UpToDate).unwrap();
+        app.pump_update_check();
+        assert!(!app.update_checker.is_busy());
+
+        app.maybe_start_auto_check(&ctx);
+        assert!(
+            !app.update_checker.is_busy(),
+            "auto-check never fires twice in one launch"
+        );
+    }
+
+    #[test]
+    fn a_manual_check_racing_an_in_flight_silent_check_still_surfaces_its_failure() {
+        // Regression: `start_update_check` used to return early on the
+        // `is_busy()` guard *before* updating `update_check_silent`, so a
+        // manual click that raced an in-flight silent auto-check inherited
+        // the auto-check's silence — a user-requested check's failure would
+        // vanish with no feedback that anything happened.
+        let (mut app, _ids) = app_with_photos(1);
+        app.settings.auto_check_updates = true;
+        app.update_state.last_check = None;
+        let ctx = egui::Context::default();
+
+        app.maybe_start_auto_check(&ctx);
+        assert!(app.update_checker.is_busy());
+        assert!(app.update_check_silent);
+
+        // The user clicks "Check now" while the silent auto-check is still
+        // in flight; the click is a no-op on the busy checker, but it must
+        // still flip the in-flight check over to non-silent.
+        app.start_update_check(&ctx, false);
+        assert!(
+            !app.update_check_silent,
+            "a manual click racing a silent check must un-silence it"
+        );
+
+        let (checker, tx) = update_check::hand_driven();
+        app.update_checker = checker;
+        tx.send(UpdateCheckOutcome::Failed("no network".into()))
+            .unwrap();
+        app.pump_update_check();
+
+        assert!(
+            matches!(app.last_update_check, Some(UpdateCheckOutcome::Failed(_))),
+            "the race must not swallow the failure the user asked for"
+        );
+        assert!(app.status.contains("Update check failed"));
+    }
+
+    #[test]
+    fn a_silent_auto_check_failure_stays_out_of_the_status_bar() {
+        let (mut app, _ids) = app_with_photos(1);
+        let starting_status = app.status.clone();
+        // `update_state` loads real, machine-local state (other tests in this
+        // suite may have already stamped a `last_check`), so assert the
+        // failure leaves it exactly as loaded rather than assuming `None`.
+        let starting_last_check = app.update_state.last_check.clone();
+        let (checker, tx) = update_check::hand_driven();
+        app.update_checker = checker;
+        app.update_check_silent = true;
+        tx.send(UpdateCheckOutcome::Failed("no network".into()))
+            .unwrap();
+
+        app.pump_update_check();
+
+        assert!(
+            app.last_update_check.is_none(),
+            "a silent failure never becomes the shown outcome"
+        );
+        assert_eq!(
+            app.status, starting_status,
+            "a silent failure leaves the status bar untouched"
+        );
+        assert_eq!(
+            app.update_state.last_check, starting_last_check,
+            "a failed check never stamps a last-check time, silent or not"
+        );
+    }
+
+    #[test]
+    fn a_manual_check_failure_still_surfaces_to_the_status_bar() {
+        let (mut app, _ids) = app_with_photos(1);
+        let (checker, tx) = update_check::hand_driven();
+        app.update_checker = checker;
+        app.update_check_silent = false;
+        tx.send(UpdateCheckOutcome::Failed("no network".into()))
+            .unwrap();
+
+        app.pump_update_check();
+
+        assert!(matches!(
+            app.last_update_check,
+            Some(UpdateCheckOutcome::Failed(_))
+        ));
+        assert!(app.status.contains("Update check failed"));
+    }
+
+    #[test]
+    fn a_silent_auto_check_that_finds_an_update_still_surfaces_it() {
+        // Only failures stay silent — an `Available` result from the startup
+        // check must still populate `last_update_check` so the passive toast
+        // (rendered from that field, not from `update_check_silent`) can show.
+        let (mut app, _ids) = app_with_photos(1);
+        let (checker, tx) = update_check::hand_driven();
+        app.update_checker = checker;
+        app.update_check_silent = true;
+        tx.send(UpdateCheckOutcome::Available {
+            version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
+            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            notes: String::new(),
+        })
+        .unwrap();
+
+        app.pump_update_check();
+
+        assert!(matches!(
+            app.last_update_check,
+            Some(UpdateCheckOutcome::Available { .. })
+        ));
+        assert!(app.update_state.last_check.is_some());
+    }
+
+    #[test]
+    fn dismiss_update_persists_the_skipped_version_and_suppresses_the_toast() {
+        let (mut app, _ids) = app_with_photos(1);
+        let version = rpe_update::Version::parse_tag("v999.0.0").unwrap();
+
+        app.dismiss_update(&version);
+
+        assert_eq!(app.update_state.skipped_version.as_deref(), Some("999.0.0"));
+        assert!(settings::is_dismissed(
+            &version,
+            app.update_state.skipped_version.as_deref()
+        ));
+    }
+
+    #[test]
+    fn update_toast_ui_renders_for_an_undismissed_available_outcome() {
+        use egui_kittest::kittest::Queryable as _;
+        let (mut app, _ids) = app_with_photos(1);
+        // `update_state` loads real, machine-local state that other tests in
+        // this suite may run concurrently with, so pin it to a known value
+        // rather than trust whatever happens to be on disk right now.
+        app.update_state.skipped_version = None;
+        app.last_update_check = Some(UpdateCheckOutcome::Available {
+            version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
+            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            notes: String::new(),
+        });
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.update_toast_ui(&ctx);
+            },
+            app,
+        );
+        harness.run();
+
+        assert!(harness
+            .query_by_label("Update available: v999.0.0")
+            .is_some());
+    }
+
+    #[test]
+    fn update_toast_ui_stays_hidden_once_that_version_is_dismissed() {
+        use egui_kittest::kittest::Queryable as _;
+        let (mut app, _ids) = app_with_photos(1);
+        let version = rpe_update::Version::parse_tag("v999.0.0").unwrap();
+        app.last_update_check = Some(UpdateCheckOutcome::Available {
+            version,
+            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            notes: String::new(),
+        });
+        // Set the dismissal on the in-memory state directly rather than via
+        // `dismiss_update` (which also writes the shared real
+        // `update_state.json`, racing other tests' reads/writes of that file)
+        // — only the render behavior is under test here.
+        app.update_state.skipped_version = Some(version.to_string());
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.update_toast_ui(&ctx);
+            },
+            app,
+        );
+        harness.run();
+
+        assert!(harness
+            .query_by_label("Update available: v999.0.0")
+            .is_none());
+    }
+
+    #[test]
+    fn update_toast_ui_notifies_again_for_a_newer_version_than_the_dismissed_one() {
+        use egui_kittest::kittest::Queryable as _;
+        let (mut app, _ids) = app_with_photos(1);
+        app.update_state.skipped_version = Some("999.0.0".to_string());
+        app.last_update_check = Some(UpdateCheckOutcome::Available {
+            version: rpe_update::Version::parse_tag("v999.1.0").unwrap(),
+            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.1.0".into(),
+            notes: String::new(),
+        });
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.update_toast_ui(&ctx);
+            },
+            app,
+        );
+        harness.run();
+
+        assert!(harness
+            .query_by_label("Update available: v999.1.0")
+            .is_some());
     }
 }
