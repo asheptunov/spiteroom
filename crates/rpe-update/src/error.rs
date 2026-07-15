@@ -52,6 +52,19 @@ pub enum UpdateError {
     /// download is deleted before this error is returned.
     #[error("download of {name} failed: {message}")]
     DownloadFailed { name: String, message: String },
+
+    /// The requested operation isn't available on this platform yet — e.g.
+    /// one-click install hand-off on macOS (#184), or a platform this build
+    /// ships no installer for. Distinct from a *failed* attempt: nothing was
+    /// tried.
+    #[error("{0}")]
+    Unsupported(String),
+
+    /// A verified installer artifact couldn't be launched (e.g. `msiexec`
+    /// wasn't found, or the OS refused to spawn it). The current install is
+    /// untouched — the hand-off never started.
+    #[error("failed to launch installer {program}: {message}")]
+    InstallLaunchFailed { program: String, message: String },
 }
 
 pub type Result<T> = std::result::Result<T, UpdateError>;

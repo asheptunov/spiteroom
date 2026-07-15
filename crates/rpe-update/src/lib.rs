@@ -11,9 +11,14 @@
 //!
 //! [`download_verified`] downloads a selected [`ReleaseAsset`] to a temp file
 //! and verifies its SHA-256 digest against the release's `SHA256SUMS` asset
-//! (parsed by [`Sums`]) before making it available at its final path — see
-//! `.github/workflows/release.yml`'s `publish` job for how that file is
-//! produced.
+//! ([`fetch_sums`] fetches that file; [`Sums`] parses it) before making it
+//! available at its final path — see `.github/workflows/release.yml`'s
+//! `publish` job for how the checksums file is produced.
+//!
+//! [`install::InstallCommand`] is the last step of the one-click flow (#183):
+//! once an artifact is verified, it builds the platform installer invocation
+//! (`msiexec` on Windows) and hands it off, so the running app can exit and
+//! let the OS installer replace it.
 
 pub mod asset;
 pub mod channel;
@@ -21,6 +26,7 @@ pub mod download;
 pub mod error;
 pub mod feed;
 pub mod github;
+pub mod install;
 pub mod outcome;
 pub mod sums;
 #[doc(hidden)]
@@ -29,10 +35,11 @@ pub mod version;
 
 pub use asset::{select_asset, Platform};
 pub use channel::Channel;
-pub use download::{download_verified, Progress};
+pub use download::{download_verified, fetch_sums, Progress, SUMS_ASSET_NAME};
 pub use error::{Result, UpdateError};
 pub use feed::{Release, ReleaseAsset, ReleaseFeed};
 pub use github::GitHubReleaseFeed;
+pub use install::InstallCommand;
 pub use outcome::{check_for_update, UpdateOutcome};
 pub use sums::Sums;
 pub use version::Version;

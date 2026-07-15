@@ -44,3 +44,5 @@ rfd = "0.17"
 egui_kittest = "0.34"
 # Import-dialog tests scan real (synthetic) files from a temp source folder.
 tempfile = "3"
+# Update-install tests build a SHA256SUMS matching served MSI bytes.
+sha2.workspace = true

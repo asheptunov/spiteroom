@@ -6,6 +6,15 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+### Added
+
+- Updates (Windows): the "Update available" panel now has an **Install update**
+  button that downloads the MSI, verifies it against the release `SHA256SUMS`,
+  hands off to Windows Installer (`msiexec /passive`), and exits — a one-click
+  in-app upgrade that preserves your catalog, settings, and keybindings (#183).
+  The button is disabled with a reason on non-Windows platforms (macOS is
+  #184); the release-page link remains as the manual path there.
+
 ### Changed
 
 - Library: a **single click** on a grid photo now only selects it;

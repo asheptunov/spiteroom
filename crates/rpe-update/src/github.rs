@@ -53,6 +53,14 @@ impl GitHubReleaseFeed {
         Self::new(base_url, owner, repo)
     }
 
+    /// The shared HTTP agent this feed queries with, so a caller that already
+    /// holds the feed (the GUI's install flow, #183) can reuse its connection
+    /// pool for the follow-up asset/`SHA256SUMS` downloads instead of spinning
+    /// up a second agent.
+    pub fn agent(&self) -> &ureq::Agent {
+        &self.agent
+    }
+
     fn latest_release_url(&self) -> String {
         format!(
             "{}/repos/{}/{}/releases/latest",
