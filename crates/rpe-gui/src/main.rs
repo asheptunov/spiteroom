@@ -230,6 +230,28 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Move a file to the OS Trash (recoverable).
+///
+/// On macOS the `trash` crate defaults to `DeleteMethod::Finder`, which drives
+/// Finder over AppleScript (`osascript`) — ~330 ms per file in practice, so a
+/// multi-file "Delete from Disk" freezes the UI for seconds and can even hit an
+/// AppleEvent timeout (issue #166). Forcing `NsFileManager` (`trashItemAtURL`)
+/// is a direct Foundation call, ~35× faster (~9 ms/file), needs no Finder
+/// automation permission, and still lands the file in the Trash (recoverable).
+fn move_to_trash(path: &Path) -> Result<(), trash::Error> {
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        let mut ctx = trash::TrashContext::default();
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+        ctx.delete(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        trash::delete(path)
+    }
+}
+
 /// One active Library sidebar selection. `None` (not part of this enum —
 /// see [`RpeApp::library_filter`]) means "All Photos". The sidebar has one
 /// section per variant; selecting a row in either section replaces whatever
@@ -1232,7 +1254,7 @@ impl RpeApp {
                 Ok(info) => {
                     removed += 1;
                     if info.other_refs == 0 {
-                        match trash::delete(&info.path) {
+                        match move_to_trash(&info.path) {
                             Ok(()) => trashed += 1,
                             Err(e) => {
                                 self.status =
@@ -1464,7 +1486,7 @@ impl RpeApp {
                 // rather than failing the import.
                 for container in &report.replaced_containers {
                     if container.exists() {
-                        let _ = trash::delete(container);
+                        let _ = move_to_trash(container);
                     }
                 }
                 self.status = import_status(&report, cancelled);
@@ -4762,6 +4784,21 @@ mod smoke {
         let catalog = root.path().join("missing").join("catalog.rpedb");
         ensure_catalog_parent(&catalog).unwrap();
         assert!(catalog.parent().unwrap().is_dir());
+    }
+
+    // Actually exercises the OS Trash, so it only runs on macOS (where the
+    // NsFileManager backend matters for #166); hosted CI is Linux-only and its
+    // trash backend needs an XDG trash dir that may not exist in the sandbox.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn move_to_trash_removes_the_file_from_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rpe166_trash_me.bin");
+        std::fs::write(&file, b"delete me").unwrap();
+        assert!(file.exists());
+        move_to_trash(&file).expect("NsFileManager trash succeeds");
+        // The file was moved to the Trash (recoverable), so it's gone from here.
+        assert!(!file.exists());
     }
 
     #[test]

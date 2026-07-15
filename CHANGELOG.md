@@ -15,6 +15,12 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- **Delete from Disk is now ~35× faster and no longer stalls the app** (#166).
+  Deletes moved files to the Trash via the `trash` crate's default Finder
+  backend, which drives Finder over AppleScript at ~330 ms per file — a
+  multi-photo delete froze the UI for seconds and could hit an AppleEvent
+  timeout. It now uses the native `NsFileManager` API (~9 ms/file); files still
+  land in the Trash (recoverable).
 - Release builds now verify the binary embeds its git commit — a release
   build that can't resolve a real git SHA fails at compile time instead of
   silently shipping `"unknown"`, and both installer pipelines check the
