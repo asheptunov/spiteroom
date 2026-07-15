@@ -84,10 +84,8 @@ impl Settings {
 
 /// Local, machine-specific update-check state (`update_state.json` in
 /// `app_paths::data_dir()`) — separate from [`Settings`] because it isn't a
-/// user preference and shouldn't roam. Not called from the app yet: #180
-/// (manual check) and #181 (auto-check) are the first real callers of
-/// `load`/`save`; the persistence layer lands here first, proven by tests,
-/// so those subtasks only need to wire it up.
+/// user preference and shouldn't roam. Loaded/saved by the manual check
+/// (#180); auto-check (#181) will update it the same way.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdateState {
@@ -98,7 +96,6 @@ pub struct UpdateState {
     pub skipped_version: Option<String>,
 }
 
-#[allow(dead_code)] // first callers land in #180/#181; see struct doc above.
 impl UpdateState {
     /// Loads `update_state.json` from the local data directory. Missing or
     /// corrupt files degrade silently to [`UpdateState::default`].
