@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::thread;
 
 use egui::Context;
-use rpe_catalog::{Catalog, ImportId, ImportReport, ProbePlan, ProbedFile};
+use rpe_catalog::{AssetId, Catalog, ImportId, ImportReport, ProbePlan, ProbedFile};
 
 /// The result of a finished import, surfaced once via [`Importer::pump`].
 pub enum ImportOutcome {
@@ -36,6 +36,10 @@ pub enum ImportOutcome {
 pub struct ImportPump {
     /// Frames were inserted — the caller should refresh its asset snapshot.
     pub catalog_changed: bool,
+    /// Ids of the assets inserted this frame, in insertion order. Lets the
+    /// caller merge just the new rows into its snapshot instead of reloading
+    /// the whole catalog every frame (#159).
+    pub newly_imported: Vec<AssetId>,
     /// The import finished this frame (surfaced exactly once).
     pub finished: Option<ImportOutcome>,
 }
@@ -139,7 +143,7 @@ impl Importer {
             match job.rx.try_recv() {
                 Ok(file) => {
                     job.done += 1;
-                    let before = job.report.imported_count();
+                    let before = job.report.imported.len();
                     if let Err(e) =
                         rpe_catalog::insert_probed(catalog, file, job.import_id, &mut job.report)
                     {
@@ -148,7 +152,9 @@ impl Importer {
                         pump.finished = Some(ImportOutcome::Failed(e.to_string()));
                         return pump;
                     }
-                    pump.catalog_changed |= job.report.imported_count() > before;
+                    let new = &job.report.imported[before..];
+                    pump.catalog_changed |= !new.is_empty();
+                    pump.newly_imported.extend_from_slice(new);
                 }
                 Err(TryRecvError::Empty) => return pump, // worker still probing
                 Err(TryRecvError::Disconnected) => {

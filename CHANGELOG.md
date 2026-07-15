@@ -13,6 +13,14 @@ SemVer with `vX.Y.Z` Git tags.
   clicks (Shift range, Cmd/Ctrl toggle) and the Develop filmstrip behave as
   before.
 
+### Changed
+
+- The editor stays responsive during a large import (#159): the library now
+  merges each newly-imported photo into the view incrementally instead of
+  reloading the entire catalog every frame (which was O(n) — ~48 ms/frame at
+  5,000 photos — and cleared the thumbnail cache each time). You can switch to
+  Develop and edit an already-imported photo without the import stalling the UI.
+
 ### Fixed
 
 - Release builds now verify the binary embeds its git commit — a release
