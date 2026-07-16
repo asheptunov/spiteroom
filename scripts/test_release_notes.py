@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -116,82 +117,103 @@ check(
     release_notes.unreleased_section((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
     == release_notes.render_unreleased(fragments, config),
 )
-packet = release_notes.fragment_review_packet(fragments[0], config, fragments)
-check(
-    "fragment packet includes full Unreleased context",
-    packet["release_context"]
-    == [
+# The packet, context-binding, and per-fragment freshness protocol run against a
+# self-contained fixture set in a tempdir — never the live
+# release-notes/fragments/ tree. A real note landing there shifts every sibling's
+# context digest (context = all fragments except self), so asserting on the live
+# set made this regression suite red on every legitimate fragment PR.
+with tempfile.TemporaryDirectory() as fixture_dir:
+    fixture_root = Path(fixture_dir)
+    (fixture_root / release_notes.CONFIG_PATH).parent.mkdir(parents=True, exist_ok=True)
+    (fixture_root / release_notes.CONFIG_PATH).write_text(
+        (ROOT / release_notes.CONFIG_PATH).read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    fragment_dir = fixture_root / release_notes.FRAGMENT_DIR
+    fixture_review_dir = fixture_root / release_notes.FRAGMENT_REVIEW_DIR
+    fragment_dir.mkdir(parents=True)
+    fixture_review_dir.mkdir(parents=True)
+    fixture_fragments = [
         {
-            "id": "159",
-            "section": "Changed",
-            "text": "Performance: The app remains responsive while importing large photo collections.",
-        },
-        {
-            "id": "161",
-            "section": "Fixed",
-            "text": "Develop: Before/after comparisons now keep the same crop and orientation on both sides.",
-        },
-        {
-            "id": "166",
-            "section": "Fixed",
-            "text": "Library: Deleting multiple photos from disk no longer stalls the app on macOS.",
-        },
-        {
-            "id": "181",
+            "schema_version": 1,
+            "id": "0001",
             "section": "Added",
-            "text": "Updates: Automatically check for updates in the background and show a dismissible notice when a new version is available.",
+            "area": "Develop",
+            "surface": "app",
+            "platforms": ["all"],
+            "summary": "Crop a photo to a chosen aspect ratio while keeping it centered.",
         },
         {
-            "id": "183",
-            "section": "Added",
-            "text": "Updates: Install updates from the app on Windows while preserving your library, settings, and shortcuts.",
-        },
-        {
-            "id": "191",
-            "section": "Changed",
-            "text": "Library: Single-click a grid photo to select it; double-click to open it in Develop.",
-        },
-        {
-            "id": "216",
+            "schema_version": 1,
+            "id": "0002",
             "section": "Fixed",
-            "text": "Updates: Checking for and downloading updates now succeeds instead of failing every time.",
+            "area": "Library",
+            "surface": "app",
+            "platforms": ["all"],
+            "summary": "Selecting a folder now shows its photos without a manual refresh.",
         },
-    ],
-)
-check("fragment packet binds release context", bool(packet["review_schema"]["subject"]["context_sha256"]))
+    ]
+    for fixture_fragment in fixture_fragments:
+        (fragment_dir / f"{fixture_fragment['id']}.json").write_text(
+            json.dumps(fixture_fragment, indent=2), encoding="utf-8"
+        )
+    fixture_config = release_notes.load_config(fixture_root)
+    fixtures, fixture_errors = release_notes.load_fragments(fixture_root, fixture_config)
+    check("fixture fragments load clean", fixture_errors == [])
+
+    packet = release_notes.fragment_review_packet(fixtures[0], fixture_config, fixtures)
+    check(
+        "fragment packet includes full Unreleased context",
+        [entry["id"] for entry in packet["release_context"]] == ["0001", "0002"],
+    )
+    check(
+        "fragment packet binds release context",
+        bool(packet["review_schema"]["subject"]["context_sha256"]),
+    )
+
+    target = fixtures[0]
+    review_path = fixture_review_dir / f"{target.fragment_id}.json"
+    changed_files = [f"{release_notes.FRAGMENT_DIR.as_posix()}/{target.fragment_id}.json"]
+
+    def write_fixture_review(context_sha: str) -> None:
+        review_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "rubric_version": fixture_config["rubric_version"],
+                    "subject": {
+                        "kind": "fragment",
+                        "id": target.fragment_id,
+                        "sha256": release_notes.fragment_digest(target.raw),
+                        "context_sha256": context_sha,
+                    },
+                    "reviewed_entries": [target.fragment_id],
+                    "verdict": "pass",
+                    "findings": [],
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+    write_fixture_review(release_notes.fragment_context_digest(fixtures, target.fragment_id))
+    check(
+        "changed fragment context review passes",
+        release_notes.validate_changed_fragment_context(fixture_root, changed_files) == [],
+    )
+    write_fixture_review("0" * 64)
+    check(
+        "stale fragment release context rejected",
+        any(
+            "release context" in error
+            for error in release_notes.validate_changed_fragment_context(
+                fixture_root, changed_files
+            )
+        ),
+    )
 body = release_metadata.changelog_section(ROOT, "0.1.0")
 published = release_metadata.format_release_notes("0.1.0", body)
 check("Windows installer warning is published once", published.count("unknown-publisher") == 1)
 
-check(
-    "changed fragment context review passes",
-    release_notes.validate_changed_fragment_context(
-        ROOT, ["release-notes/fragments/191.json"]
-    )
-    == [],
-)
-
-fragment_review = release_notes.load_json(
-    ROOT / "release-notes/reviews/fragments/191.json"
-)
-stale_context_review = copy.deepcopy(fragment_review)
-stale_context_review["subject"]["context_sha256"] = "0" * 64
-check(
-    "stale fragment release context rejected",
-    any(
-        "release context" in error
-        for error in release_notes.verify_review(
-            stale_context_review,
-            subject_kind="fragment",
-            subject_id="191",
-            digest=release_notes.fragment_digest(fragments[0].raw),
-            entry_ids=["191"],
-            rubric_version=config["rubric_version"],
-            require_pass=True,
-            context_digest=release_notes.fragment_context_digest(fragments, "191"),
-        )
-    ),
-)
 with tempfile.TemporaryDirectory() as directory:
     empty_root = Path(directory)
     empty_fragments, empty_errors = release_notes.load_fragments(empty_root, config)
