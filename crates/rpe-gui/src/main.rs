@@ -3088,11 +3088,11 @@ impl RpeApp {
                         egui::Color32::WHITE
                     };
                     let painter = ui.painter_at(area);
-                    painter.circle_stroke(pos, r, egui::Stroke::new(1.5, color));
+                    painter.circle_stroke(pos, r, egui::Stroke::new(1.5_f32, color));
                     painter.circle_stroke(
                         pos,
                         r,
-                        egui::Stroke::new(0.5, egui::Color32::from_black_alpha(160)),
+                        egui::Stroke::new(0.5_f32, egui::Color32::from_black_alpha(160)),
                     );
                 }
             }
