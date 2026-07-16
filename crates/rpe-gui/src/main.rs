@@ -849,6 +849,19 @@ fn move_to_trash(path: &Path) -> Result<(), trash::Error> {
     }
 }
 
+/// GUI recovery follows [`rpe_catalog::rescan`]'s path-availability rule while
+/// honoring a previously persisted missing flag. Observing this does not write
+/// the flag; only an explicit rescan reconciles catalog state.
+fn effective_missing(asset: &Asset) -> bool {
+    asset.missing || !asset.path.exists()
+}
+
+/// A folder row trusts persisted descendant counts, but only infers current
+/// unavailability when the represented folder path itself is absent.
+fn folder_recovery_available(folder: &rpe_catalog::FolderNode) -> bool {
+    folder.contains_missing() || folder.path.as_deref().is_some_and(|path| !path.exists())
+}
+
 /// The current brush settings for a masking session — Lightroom's Size,
 /// Feather, Flow, and Density, plus the erase toggle. Mirror [`BrushStroke`]'s
 /// per-stroke fields; every stroke started while these are set carries a copy,
@@ -2258,8 +2271,9 @@ impl RpeApp {
                         ui.add_space(folder.depth as f32 * 14.0);
                         let target = LibraryFilter::Folder(folder.filter());
                         let selected = self.library_filter.as_ref() == Some(&target);
+                        let recovery_available = folder_recovery_available(&folder);
                         let mut label = format!("{} ({})", folder.label, folder.total_assets);
-                        if folder.contains_missing() {
+                        if recovery_available {
                             label.push_str(" !");
                         }
                         let hover = folder
@@ -2272,7 +2286,7 @@ impl RpeApp {
                             self.set_library_filter(Some(target));
                         }
                         if let Some(path) = folder.path.clone() {
-                            if folder.contains_missing() {
+                            if recovery_available {
                                 response.context_menu(|ui| {
                                     if ui.button("Find missing folder...").clicked() {
                                         ui.close();
@@ -2324,7 +2338,7 @@ impl RpeApp {
                 } else {
                     None
                 };
-                if self.asset(id).is_some_and(|a| a.missing) {
+                if self.asset(id).is_some_and(effective_missing) {
                     response.context_menu(|ui| {
                         if ui.button("Find missing photo...").clicked() {
                             ui.close();
@@ -2405,9 +2419,28 @@ impl RpeApp {
         }
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
-            let Some(path) = self.asset(active_id).map(|a| a.path.clone()) else {
+            let Some((path, original_missing)) = self
+                .asset(active_id)
+                .map(|a| (a.path.clone(), effective_missing(a)))
+            else {
                 return;
             };
+            if original_missing {
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.heading("Original file not found");
+                        ui.label(path.display().to_string());
+                        ui.add_space(8.0);
+                        if ui.button("Find missing photo...").clicked() {
+                            self.relink_missing_asset_from_file(active_id);
+                        }
+                        if ui.button("Find missing folder...").clicked() {
+                            self.relink_missing_asset_from_folder(active_id);
+                        }
+                    });
+                });
+                return;
+            }
             // While cropping, render the full frame (crop disabled) so the rect
             // can be dragged back out to the original bounds; commit re-applies
             // it. The downsample still follows the live zoom — only once a real
@@ -6524,6 +6557,19 @@ mod smoke {
         a
     }
 
+    fn app_with_asset_path(path: &Path) -> (RpeApp, rpe_catalog::AssetId) {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut asset = fake_asset();
+        asset.path = path.to_path_buf();
+        asset.filename = path.file_name().unwrap().to_string_lossy().into_owned();
+        asset.content_hash = "path-specific-hash".into();
+        let id = cat.insert_asset(&asset).unwrap();
+        let mut app = RpeApp::new(cat);
+        app.session.set_active(id);
+        app.sync_working();
+        (app, id)
+    }
+
     /// An app in Develop with `n` photos, active on the first.
     fn app_with_photos(n: usize) -> (RpeApp, Vec<rpe_catalog::AssetId>) {
         let cat = Catalog::open_in_memory().unwrap();
@@ -7256,6 +7302,34 @@ mod smoke {
         assert_eq!(app.working.exposure, 1.25);
     }
 
+    fn library_harness(mut app: RpeApp) -> egui_kittest::Harness<'static, RpeApp> {
+        app.session.enter_module(Module::Library);
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.library_view(ui, &ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(1100.0, 720.0));
+        harness.run();
+        harness
+    }
+
+    fn secondary_click(harness: &mut egui_kittest::Harness<'static, RpeApp>, pos: egui::Pos2) {
+        let events = &mut harness.input_mut().events;
+        events.push(egui::Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            });
+        }
+        harness.run();
+    }
+
     #[test]
     fn grid_single_click_selects_and_double_click_opens_develop() {
         use egui::Modifiers;
@@ -7310,6 +7384,87 @@ mod smoke {
         harness.run();
         assert_eq!(harness.state().session.active_id(), Some(ids[2]));
         assert_eq!(harness.state().session.module(), Module::Develop);
+    }
+
+    #[test]
+    fn library_offers_relink_for_an_absent_unflagged_original() {
+        use egui_kittest::kittest::Queryable as _;
+        let dir = tempfile::tempdir().unwrap();
+        let missing_path = dir.path().join("moved/original.arw");
+        let (app, id) = app_with_asset_path(&missing_path);
+        assert!(!missing_path.exists());
+        assert!(!app.asset(id).unwrap().missing);
+
+        let mut harness = library_harness(app);
+        let tile_center = harness.get_by_label("(no preview)").rect().center();
+        secondary_click(&mut harness, tile_center);
+
+        assert!(harness.query_by_label("Find missing photo...").is_some());
+        assert!(harness.query_by_label("Find missing folder...").is_some());
+    }
+
+    #[test]
+    fn library_does_not_treat_a_present_preview_failure_as_missing() {
+        use egui_kittest::kittest::Queryable as _;
+        let dir = tempfile::tempdir().unwrap();
+        let present_path = dir.path().join("corrupt.arw");
+        std::fs::write(&present_path, b"not a decodable raw").unwrap();
+        let (app, id) = app_with_asset_path(&present_path);
+        assert!(present_path.exists());
+        assert!(!effective_missing(app.asset(id).unwrap()));
+
+        let mut harness = library_harness(app);
+        let tile_center = harness.get_by_label("(no preview)").rect().center();
+        secondary_click(&mut harness, tile_center);
+
+        assert!(harness.query_by_label("Find missing photo...").is_none());
+        assert!(harness.query_by_label("Find missing folder...").is_none());
+    }
+
+    #[test]
+    fn develop_offers_immediate_recovery_for_an_absent_unflagged_original() {
+        use egui_kittest::kittest::Queryable as _;
+        let dir = tempfile::tempdir().unwrap();
+        let missing_path = dir.path().join("moved/original.arw");
+        let (mut app, id) = app_with_asset_path(&missing_path);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        assert!(!app.asset(id).unwrap().missing);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.develop_view(ui, &ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(1100.0, 720.0));
+        harness.run();
+
+        assert!(harness.query_by_label("Original file not found").is_some());
+        let path_label = missing_path.display().to_string();
+        assert!(harness.query_by_label(&path_label).is_some());
+        assert!(harness.query_by_label("Find missing photo...").is_some());
+        assert!(harness.query_by_label("Find missing folder...").is_some());
+        assert!(
+            !harness.state().preview.is_rendering(),
+            "known-absent originals should not start background rendering"
+        );
+    }
+
+    #[test]
+    fn absent_folder_row_exposes_folder_recovery_before_rescan() {
+        use egui_kittest::kittest::Queryable as _;
+        let dir = tempfile::tempdir().unwrap();
+        let missing_path = dir.path().join("moved-folder/original.arw");
+        let (app, _id) = app_with_asset_path(&missing_path);
+
+        let mut harness = library_harness(app);
+        let row_center = harness.get_by_label("moved-folder (1) !").rect().center();
+        secondary_click(&mut harness, row_center);
+
+        assert!(harness.query_by_label("Find missing folder...").is_some());
+        assert!(harness.query_by_label("Find missing photo...").is_none());
     }
 
     /// Headless harness rendering the pieces photo navigation flows through —

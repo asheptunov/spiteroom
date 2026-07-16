@@ -3,11 +3,12 @@
 //! but never read pixels, move, or rewrite an original:
 //!
 //! - [`rescan`] checks every asset's path and updates its `missing` flag.
-//! - [`relink`] re-points assets flagged `missing` to moved/renamed copies
-//!   found under a search directory, matched by content hash.
+//! - [`relink`] re-points assets whose originals are unavailable to
+//!   moved/renamed copies found under a search directory, matched by content
+//!   hash.
 //! - [`relink_with`] is the GUI/CLI recovery surface: it can start from a
-//!   missing folder or photo and optionally fan out to any other missing assets
-//!   whose hashes are found near the user-selected replacement.
+//!   missing folder or photo and optionally fan out to any other unavailable
+//!   originals whose hashes are found near the user-selected replacement.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -60,14 +61,14 @@ pub fn rescan(catalog: &Catalog) -> Result<RescanReport> {
     Ok(report)
 }
 
-/// Which missing catalog rows are eligible for a relink attempt.
+/// Which unavailable catalog rows are eligible for a relink attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelinkTarget {
-    /// Every asset currently flagged missing.
+    /// Every asset flagged missing or whose current path is absent.
     AllMissing,
-    /// Missing assets whose current catalog path lives in this folder subtree.
+    /// Unavailable assets whose current catalog path lives in this folder subtree.
     Folder(PathBuf),
-    /// One missing asset selected by the user.
+    /// One unavailable asset selected by the user.
     Asset(AssetId),
 }
 
@@ -82,8 +83,8 @@ pub enum RelinkSearch {
 }
 
 /// Options for scoped relinking. `fan_out` controls whether a folder/photo
-/// recovery may also recover other missing assets whose hashes are found near
-/// the selected replacement. Hash verification is always required.
+/// recovery may also recover other unavailable assets whose hashes are found
+/// near the selected replacement. Hash verification is always required.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelinkOptions {
     pub target: RelinkTarget,
@@ -106,42 +107,42 @@ impl RelinkOptions {
 pub struct RelinkReport {
     /// `(asset, new path)` for each asset re-pointed to a recovered file.
     pub relinked: Vec<(AssetId, PathBuf)>,
-    /// Eligible assets still `missing` after the search.
+    /// Eligible assets still unavailable after the search.
     pub still_missing: Vec<AssetId>,
-    /// Missing assets not attempted because fan-out was disabled or the scope
-    /// was narrower than the whole catalog.
+    /// Unavailable assets not attempted because fan-out was disabled or the
+    /// scope was narrower than the whole catalog.
     pub not_searched: usize,
     /// Supported candidate files hashed while looking for matches.
     pub candidates_hashed: usize,
 }
 
-/// Re-point assets currently flagged `missing` to moved/renamed copies found
-/// under `search_dir`, matching by content hash (the same SHA-256 import uses
-/// for dedup). This is the historical broad recovery mode.
+/// Re-point unavailable assets to moved/renamed copies found under
+/// `search_dir`, matching by content hash (the same SHA-256 import uses for
+/// dedup). This is the historical broad recovery mode.
 pub fn relink(catalog: &Catalog, search_dir: &Path) -> Result<RelinkReport> {
     relink_with(catalog, &RelinkOptions::all_missing(search_dir))
 }
 
-/// Re-point missing assets according to a user-initiated recovery request. A
-/// relink only happens when a candidate file's SHA-256 content hash matches the
-/// catalogued hash; names and relative paths are never trusted by themselves.
-/// Files are only read, never modified.
+/// Re-point unavailable assets according to a user-initiated recovery request.
+/// A relink only happens when a candidate file's SHA-256 content hash matches
+/// the catalogued hash; names and relative paths are never trusted by
+/// themselves. Files are only read, never modified.
 pub fn relink_with(catalog: &Catalog, options: &RelinkOptions) -> Result<RelinkReport> {
     let mut report = RelinkReport::default();
-    let missing: Vec<_> = catalog
+    let unavailable: Vec<_> = catalog
         .all_assets()?
         .into_iter()
-        .filter(|a| a.missing)
+        .filter(effective_missing)
         .collect();
-    if missing.is_empty() {
+    if unavailable.is_empty() {
         return Ok(report);
     }
 
-    let target_ids = target_ids(&missing, &options.target);
+    let target_ids = target_ids(&unavailable, &options.target);
     let eligible: Vec<_> = if options.fan_out {
-        missing
+        unavailable
     } else {
-        missing
+        unavailable
             .into_iter()
             .filter(|a| target_ids.contains(&a.id))
             .collect()
@@ -167,6 +168,12 @@ pub fn relink_with(catalog: &Catalog, options: &RelinkOptions) -> Result<RelinkR
     report.relinked.sort_by_key(|(id, _)| *id);
     report.still_missing.sort_unstable();
     Ok(report)
+}
+
+/// Relink observes the same on-disk availability rule as [`rescan`] without
+/// persisting a missing flag merely because recovery was attempted.
+fn effective_missing(asset: &crate::model::Asset) -> bool {
+    asset.missing || !asset.path.exists()
 }
 
 fn target_ids(assets: &[crate::model::Asset], target: &RelinkTarget) -> HashSet<AssetId> {

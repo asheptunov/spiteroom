@@ -138,11 +138,53 @@ fn relink_is_a_noop_when_nothing_is_missing() {
     let cat = Catalog::open_in_memory().unwrap();
     let p = dir.path().join("a.arw");
     let h = write_raw(&p, b"x");
-    insert_at(&cat, &p, &h); // present, not missing
+    let id = insert_at(&cat, &p, &h); // present, not missing
 
     let r = relink(&cat, dir.path()).unwrap();
     assert!(r.relinked.is_empty());
     assert!(r.still_missing.is_empty());
+    assert_eq!(r.candidates_hashed, 0);
+    let asset = cat.get(id).unwrap().unwrap();
+    assert_eq!(asset.path, p);
+    assert!(!asset.missing);
+}
+
+#[test]
+fn scoped_relink_recovers_absent_asset_before_rescan_marks_it_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+
+    let old_path = dir.path().join("moved/original.arw");
+    let bytes = b"stale-catalog-original";
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    let id = insert_at(&cat, &old_path, &hash);
+    assert!(!old_path.exists());
+    assert!(
+        !cat.get(id).unwrap().unwrap().missing,
+        "the regression requires stale missing=false state"
+    );
+
+    let replacement_dir = dir.path().join("recovered");
+    std::fs::create_dir_all(&replacement_dir).unwrap();
+    let replacement = replacement_dir.join("renamed.arw");
+    write_raw(&replacement, bytes);
+
+    let report = relink_with(
+        &cat,
+        &RelinkOptions {
+            target: RelinkTarget::Asset(id),
+            search: RelinkSearch::File(replacement.clone()),
+            fan_out: true,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(report.relinked, vec![(id, replacement.clone())]);
+    assert!(report.still_missing.is_empty());
+    let asset = cat.get(id).unwrap().unwrap();
+    assert_eq!(asset.path, replacement);
+    assert_eq!(asset.filename, "renamed.arw");
+    assert!(!asset.missing);
 }
 
 /// A moved roll file re-points **every** frame's row — the per-row design
