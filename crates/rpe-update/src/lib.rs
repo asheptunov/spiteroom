@@ -9,6 +9,12 @@
 //! Only the `Stable` channel has a working feed today; `Nightly` is a named
 //! placeholder (see [`Channel::is_implemented`]) until #185.
 //!
+//! [`GitLabReleaseFeed`] (the default feed, #216) queries the public
+//! `spiteroom-releases` GitLab mirror; [`GitHubReleaseFeed`] is kept for
+//! tests and local dev override but is no longer wired to any live client
+//! path, since the distribution repo is private and unauthenticated GitHub
+//! API/asset requests against it 404.
+//!
 //! [`download_verified`] downloads a selected [`ReleaseAsset`] to a temp file
 //! and verifies its SHA-256 digest against the release's `SHA256SUMS` asset
 //! ([`fetch_sums`] fetches that file; [`Sums`] parses it) before making it
@@ -26,6 +32,7 @@ pub mod download;
 pub mod error;
 pub mod feed;
 pub mod github;
+pub mod gitlab;
 pub mod install;
 pub mod outcome;
 pub mod sums;
@@ -39,6 +46,7 @@ pub use download::{download_verified, fetch_sums, Progress, SUMS_ASSET_NAME};
 pub use error::{Result, UpdateError};
 pub use feed::{Release, ReleaseAsset, ReleaseFeed};
 pub use github::GitHubReleaseFeed;
+pub use gitlab::GitLabReleaseFeed;
 pub use install::InstallCommand;
 pub use outcome::{check_for_update, UpdateOutcome};
 pub use sums::Sums;

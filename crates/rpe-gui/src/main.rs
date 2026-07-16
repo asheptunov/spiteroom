@@ -1725,7 +1725,7 @@ impl RpeApp {
                             !self.update_checker.is_busy(),
                             egui::Button::new("Check for Updates"),
                         )
-                        .on_hover_text("Check GitHub for a newer release")
+                        .on_hover_text("Check for a newer release")
                         .clicked()
                     {
                         self.start_update_check(ui.ctx(), false);
@@ -3547,7 +3547,7 @@ impl RpeApp {
                                         if install_btn.clicked() {
                                             install_update = Some(release.clone());
                                         }
-                                        if ui.button("View release on GitHub").clicked() {
+                                        if ui.button("View release page").clicked() {
                                             if let Err(e) = platform::open_url(&release.html_url) {
                                                 overlay.error = Some(e);
                                             }
@@ -3725,7 +3725,7 @@ impl RpeApp {
         }
     }
 
-    /// Spawns a background check against the GitHub releases feed for
+    /// Spawns a background check against the GitLab releases mirror feed for
     /// `self.settings.channel` (File > Check for Updates, the Updates tab's
     /// "Check now" button, or the throttled startup auto-check). A no-op
     /// while one is already running. `silent` marks a startup auto-check
@@ -3746,7 +3746,7 @@ impl RpeApp {
         if !silent {
             self.status = "Checking for updates…".into();
         }
-        let feed = rpe_update::GitHubReleaseFeed::from_env("asheptunov", "raw-photo-editor");
+        let feed = rpe_update::GitLabReleaseFeed::from_env();
         self.update_checker
             .start(ctx, feed, rpe_update::Channel::Stable);
     }
@@ -7226,11 +7226,11 @@ mod smoke {
     // the worker plumbing itself is already covered end-to-end by
     // `update_check::tests`. One real click-through test (`check_now_reports_
     // up_to_date`, below) exercises the full path: click -> `start_update_
-    // check` -> `GitHubReleaseFeed::from_env` -> real HTTP round-trip against
+    // check` -> `GitLabReleaseFeed::from_env` -> real HTTP round-trip against
     // a throwaway local `TcpListener` (via `RPE_UPDATE_FEED_BASE_URL`, see
-    // rpe-update::github) -> render. The listener itself is
+    // rpe-update::gitlab). The listener itself is
     // `rpe_update::test_support`, shared with that crate's own
-    // `tests/github_feed.rs` rather than reimplemented here.
+    // `tests/gitlab_feed.rs` rather than reimplemented here.
     use rpe_update::test_support::{http_ok_json, serve_once};
 
     /// Processes a queued `Check now` click (which starts the background
@@ -7262,7 +7262,7 @@ mod smoke {
     /// parallel by default, so this is scoped narrowly and restored
     /// immediately to minimize cross-test interference).
     fn with_feed_base_url<R>(url: &str, body: impl FnOnce() -> R) -> R {
-        use rpe_update::github::BASE_URL_ENV_VAR;
+        use rpe_update::gitlab::BASE_URL_ENV_VAR;
         // SAFETY: single-process test env var mutation; restored before return.
         let previous = std::env::var_os(BASE_URL_ENV_VAR);
         unsafe { std::env::set_var(BASE_URL_ENV_VAR, url) };
@@ -7276,7 +7276,7 @@ mod smoke {
 
     fn release_json(tag: &str) -> String {
         format!(
-            "{{\"tag_name\":\"{tag}\",\"html_url\":\"https://github.com/asheptunov/raw-photo-editor/releases/tag/{tag}\",\"body\":\"Notes: something changed.\",\"draft\":false,\"prerelease\":false,\"assets\":[]}}"
+            "[{{\"tag_name\":\"{tag}\",\"description\":\"Notes: something changed.\",\"assets\":{{\"links\":[]}}}}]"
         )
     }
 
@@ -7323,7 +7323,7 @@ mod smoke {
         harness.state_mut().update_checker = checker;
         let release = rpe_update::Release {
             tag_name: "v999.0.0".into(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            html_url: "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v999.0.0".into(),
             body: "Notes: something changed.".into(),
             assets: vec![rpe_update::ReleaseAsset {
                 name: "RawPhotoEditor-999.0.0-x64.msi".into(),
@@ -7349,7 +7349,7 @@ mod smoke {
         assert!(harness
             .query_by_label("Update available: v999.0.0")
             .is_some());
-        assert!(harness.query_by_label("View release on GitHub").is_some());
+        assert!(harness.query_by_label("View release page").is_some());
         // The one-click Install button renders alongside the release link.
         assert!(harness.query_by_label("Install update").is_some());
     }

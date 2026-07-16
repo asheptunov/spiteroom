@@ -1,10 +1,19 @@
 # Releasing RawPhotoEditor
 
-This project ships user-facing builds from SemVer tags named `vX.Y.Z`. The
-distribution channel is GitHub Releases, with two installer artifacts for
-`rpe-gui`: a Windows MSI (built with WiX Toolset 7 via `wix build`) and a macOS
-DMG (a universal `RawPhotoEditor.app` you drag to `/Applications`, assembled by
+This project ships user-facing builds from SemVer tags named `vX.Y.Z`. Build
+artifacts are packaged as a GitHub Release (two installers for `rpe-gui`: a
+Windows MSI, built with WiX Toolset 7 via `wix build`, and a macOS DMG — a
+universal `RawPhotoEditor.app` you drag to `/Applications`, assembled by
 `scripts/make_macos_bundle.sh`).
+
+The **update feed and client downloads** are a separate, public mirror:
+<https://gitlab.com/asheptunov/spiteroom-releases> (GitLab project ID
+`84483823`). `asheptunov/raw-photo-editor` is private, so unauthenticated
+requests against its GitHub API/assets 404 (#216) — every installed client
+checks and downloads from the GitLab mirror instead, never GitHub. **Every
+release must be published to both places**: the GitHub Release is the
+canonical source artifact and packaging record; the GitLab mirror release is
+what installed clients actually see. See "Publish to the GitLab mirror" below.
 
 ## Release policy
 
@@ -242,9 +251,61 @@ Use the release workflow's manual dispatch before the first real tag release:
 8. Confirm the GitHub Release contains both the Windows MSI and the macOS DMG
    plus the changelog notes.
 9. Smoke-test the published MSI on Windows and the DMG on macOS.
+10. Publish the same release to the GitLab mirror (below) — installed clients
+    never see a release that only exists on GitHub.
+
+## Publish to the GitLab mirror
+
+Every tagged release must also land on the public mirror
+(<https://gitlab.com/asheptunov/spiteroom-releases>), or installed clients'
+update checks won't see it. There is no hosted-CI automation for this yet
+(`GITLAB_TOKEN` secret + a mirror-publish job on `release.yml` is future work,
+and Actions is billing-blocked anyway — see #216) — do it manually with
+`glab` after the GitHub Release is confirmed:
+
+1. Get `glab` authenticated as a GitLab account with at least Developer role
+   on the mirror project (`glab auth status`; on Windows the binary may not
+   be on `PATH` — `%LOCALAPPDATA%\Programs\glab\glab.exe`).
+2. Download the release assets from the GitHub Release (`gh release download
+   vX.Y.Z --repo asheptunov/raw-photo-editor --dir <dir>`): the MSI, the DMG,
+   and `SHA256SUMS`.
+3. Create the GitLab release from a local checkout of the mirror repo,
+   attaching all three files. GitLab releases need a tag; the mirror is
+   releases-only, so tag its default branch (`main`) — the commit content is
+   irrelevant:
+
+   ```powershell
+   glab release create vX.Y.Z --ref main -F changelog-notes.md `
+     <dir>\RawPhotoEditor-X.Y.Z-x64.msi `
+     <dir>\RawPhotoEditor-X.Y.Z-universal.dmg `
+     <dir>\SHA256SUMS
+   ```
+
+   Use the same release notes as the GitHub Release (e.g. `gh release view
+   vX.Y.Z --repo asheptunov/raw-photo-editor --json body -q .body` as
+   `-F`'s input) so both hosts show identical notes.
+4. Verify the assets download unauthenticated (no ambient `glab`/`gh`
+   credentials in the checking shell):
+
+   ```bash
+   curl -sIL "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/vX.Y.Z/downloads/RawPhotoEditor-X.Y.Z-x64.msi"
+   ```
+
+   Expect a `200` after following the redirect, with `Content-Length`
+   matching the original asset.
+5. Confirm the feed: `curl -s
+   "https://gitlab.com/api/v4/projects/84483823/releases?order_by=released_at&sort=desc&per_page=1"`
+   should return the new release (`rpe_update::GitLabReleaseFeed` requests
+   this same explicit ordering rather than relying on the API's default).
+
+`rpe_update::GitLabReleaseFeed` (the client's default feed) reads the
+mirror's `GET /api/v4/projects/84483823/releases` unauthenticated; there is
+nothing to configure client-side per release.
 
 ## Rollback
 
 If a release is broken, mark the GitHub Release as a prerelease or delete the
-asset, then cut a patch release. Do not retag a different commit with the same
-version after the tag has been pushed.
+asset, then cut a patch release. On the GitLab mirror, delete the broken
+release (`glab release delete vX.Y.Z`) so `GitLabReleaseFeed` falls back to
+the previous one; do not retag a different commit with the same version on
+either host after the tag has been pushed.

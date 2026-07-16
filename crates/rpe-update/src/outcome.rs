@@ -15,7 +15,7 @@ pub enum UpdateOutcome {
     /// A newer release exists.
     Available {
         version: Version,
-        /// The release's page on GitHub.
+        /// The release's page on the feed's host.
         html_url: String,
         /// Release notes body (Markdown), possibly empty.
         notes: String,
