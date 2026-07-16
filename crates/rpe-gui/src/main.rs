@@ -1341,21 +1341,21 @@ impl RpeApp {
             }
         };
         let uv = img_uv(img_rect, screen);
-        // `MaskGeometry` has a single `Brush` variant today (gradients arrive in
-        // P3, #175), so this destructure is irrefutable — a plain `let`, which
-        // the compiler will force us to widen when the enum grows.
-        let MaskGeometry::Brush { strokes } = &mut self.working.masks[idx].geometry;
-        strokes.push(BrushStroke {
-            points: vec![StrokePoint {
-                pos: uv,
-                pressure: 1.0,
-            }],
-            size: params.size,
-            feather: params.feather,
-            flow: params.flow,
-            density: params.density,
-            erase: params.erase,
-        });
+        // Only brush masks take strokes; a gradient/radial mask isn't paintable,
+        // so the tool is a no-op on one (the panel doesn't offer the brush there).
+        if let MaskGeometry::Brush { strokes } = &mut self.working.masks[idx].geometry {
+            strokes.push(BrushStroke {
+                points: vec![StrokePoint {
+                    pos: uv,
+                    pressure: 1.0,
+                }],
+                size: params.size,
+                feather: params.feather,
+                flow: params.flow,
+                density: params.density,
+                erase: params.erase,
+            });
+        }
         if let Some(edit) = self.mask_edit.as_mut() {
             edit.painting = true;
         }
@@ -1375,19 +1375,20 @@ impl RpeApp {
         }
         let uv = img_uv(img_rect, screen);
         let mut appended = false;
-        // Single-variant enum today — see `brush_begin`.
-        let MaskGeometry::Brush { strokes } = &mut self.working.masks[idx].geometry;
-        if let Some(stroke) = strokes.last_mut() {
-            let far_enough = stroke.points.last().is_none_or(|p| {
-                let (dx, dy) = (p.pos[0] - uv[0], p.pos[1] - uv[1]);
-                dx * dx + dy * dy > MIN_STROKE_STEP * MIN_STROKE_STEP
-            });
-            if far_enough {
-                stroke.points.push(StrokePoint {
-                    pos: uv,
-                    pressure: 1.0,
+        // Only brush masks take strokes (see `brush_begin`).
+        if let MaskGeometry::Brush { strokes } = &mut self.working.masks[idx].geometry {
+            if let Some(stroke) = strokes.last_mut() {
+                let far_enough = stroke.points.last().is_none_or(|p| {
+                    let (dx, dy) = (p.pos[0] - uv[0], p.pos[1] - uv[1]);
+                    dx * dx + dy * dy > MIN_STROKE_STEP * MIN_STROKE_STEP
                 });
-                appended = true;
+                if far_enough {
+                    stroke.points.push(StrokePoint {
+                        pos: uv,
+                        pressure: 1.0,
+                    });
+                    appended = true;
+                }
             }
         }
         if appended {
@@ -6598,8 +6599,10 @@ mod smoke {
 
     /// The active mask's strokes, or a panic if it isn't a brush mask.
     fn brush_strokes(app: &RpeApp, idx: usize) -> &[BrushStroke] {
-        let MaskGeometry::Brush { strokes } = &app.working.masks[idx].geometry;
-        strokes
+        match &app.working.masks[idx].geometry {
+            MaskGeometry::Brush { strokes } => strokes,
+            _ => panic!("expected a brush mask"),
+        }
     }
 
     #[test]

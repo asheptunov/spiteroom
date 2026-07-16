@@ -238,11 +238,34 @@ pub struct BrushStroke {
 
 /// How a mask's coverage is defined. Every variant compiles down to the same
 /// per-pixel `[0,1]` coverage buffer, so all mask types share one apply path.
-/// Gradients (P3) and AI selections (P4) become further variants here.
+/// AI selections (P4) become further variants here. All positions are in
+/// normalized `[0,1]` coordinates of the **cropped, oriented** frame, like
+/// [`BrushStroke`] points, so gradients track crop/orientation for free.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MaskGeometry {
-    Brush { strokes: Vec<BrushStroke> },
+    Brush {
+        strokes: Vec<BrushStroke>,
+    },
+    /// Linear gradient (P3): coverage ramps from 0 at the `start` line to 1 at
+    /// the `end` line (both perpendicular to `start→end`), clamped to 0 before
+    /// `start` and 1 past `end`. The endpoint spacing *is* the feather band, as
+    /// in Lightroom's linear gradient.
+    Linear {
+        start: [f32; 2],
+        end: [f32; 2],
+    },
+    /// Elliptical radial gradient (P3): coverage is 1 inside the inner ellipse
+    /// and feathers to 0 at the boundary. `radius` is per-axis (`[rx, ry]`, each
+    /// a fraction of the final frame's width/height), so the GUI can keep it
+    /// circular on screen; `feather` (0..=1) is the fraction of the radius over
+    /// which it falls off. Use the mask's `invert` for the outside-the-ellipse
+    /// effect (Lightroom's default radial).
+    Radial {
+        center: [f32; 2],
+        radius: [f32; 2],
+        feather: f32,
+    },
 }
 
 fn default_mask_opacity() -> f32 {
