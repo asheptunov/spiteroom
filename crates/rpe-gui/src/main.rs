@@ -907,6 +907,21 @@ struct MaskEdit {
     /// or the grid size changes — the `(strokes-hash, resolution)` cache key
     /// the issue calls for, realized as value-equality on the mask.
     overlay: Option<OverlayCache>,
+    /// The gradient handle a pointer drag is moving, for Linear/Radial masks
+    /// (`None` when not dragging one). Brush masks paint instead.
+    handle_drag: Option<MaskHandle>,
+}
+
+/// A draggable handle on a gradient mask, in the develop preview.
+#[derive(Clone, Copy, PartialEq)]
+enum MaskHandle {
+    /// Linear gradient endpoints.
+    LinearStart,
+    LinearEnd,
+    /// Radial center (moves the ellipse) and per-axis edge handles (resize).
+    RadialCenter,
+    RadialEdgeX,
+    RadialEdgeY,
 }
 
 /// A rasterized coverage overlay, kept until the mask it was built from or the
@@ -922,19 +937,71 @@ struct OverlayCache {
 enum MaskAction {
     Select(usize),
     Add,
+    AddGeometry(MaskGeometry),
     Delete,
 }
 
-/// A fresh, empty brush mask at full opacity with identity adjustments — the
-/// scaffold a new masking mask starts from.
-fn new_empty_brush_mask() -> Mask {
+/// A fresh mask carrying `geometry`, at full opacity with identity adjustments —
+/// the scaffold a new masking mask starts from.
+fn new_mask(geometry: MaskGeometry) -> Mask {
     Mask {
-        geometry: MaskGeometry::Brush {
-            strokes: Vec::new(),
-        },
+        geometry,
         adjustments: LocalAdjustments::default(),
         invert: false,
         opacity: 1.0,
+    }
+}
+
+/// A fresh, empty brush mask (the "+ Add" default; strokes accumulate as painted).
+fn new_empty_brush_mask() -> Mask {
+    new_mask(MaskGeometry::Brush {
+        strokes: Vec::new(),
+    })
+}
+
+/// A centered linear gradient, a vertical band across the middle third of the
+/// frame — a sensible starting point the user then drags into place.
+fn new_linear_mask() -> Mask {
+    new_mask(MaskGeometry::Linear {
+        start: [0.5, 0.35],
+        end: [0.5, 0.65],
+    })
+}
+
+/// A centered radial gradient covering the middle of the frame, feathered.
+fn new_radial_mask() -> Mask {
+    new_mask(MaskGeometry::Radial {
+        center: [0.5, 0.5],
+        radius: [0.3, 0.3],
+        feather: 0.5,
+    })
+}
+
+/// The draggable handles of a gradient geometry, as `(handle, uv)` pairs in
+/// normalized final-frame coords. Empty for a brush (painted, not handle-driven).
+fn mask_handles(geometry: &MaskGeometry) -> Vec<(MaskHandle, [f32; 2])> {
+    match geometry {
+        MaskGeometry::Brush { .. } => Vec::new(),
+        MaskGeometry::Linear { start, end } => {
+            vec![
+                (MaskHandle::LinearStart, *start),
+                (MaskHandle::LinearEnd, *end),
+            ]
+        }
+        MaskGeometry::Radial { center, radius, .. } => vec![
+            (MaskHandle::RadialCenter, *center),
+            (MaskHandle::RadialEdgeX, [center[0] + radius[0], center[1]]),
+            (MaskHandle::RadialEdgeY, [center[0], center[1] + radius[1]]),
+        ],
+    }
+}
+
+/// A short, human label for a mask's geometry type, for the mask list.
+fn mask_kind_label(geometry: &MaskGeometry) -> &'static str {
+    match geometry {
+        MaskGeometry::Brush { .. } => "Brush",
+        MaskGeometry::Linear { .. } => "Linear",
+        MaskGeometry::Radial { .. } => "Radial",
     }
 }
 
@@ -1274,6 +1341,7 @@ impl RpeApp {
             painting: false,
             show_overlay: true,
             overlay: None,
+            handle_drag: None,
         });
     }
 
@@ -1299,7 +1367,16 @@ impl RpeApp {
 
     /// Append a fresh empty mask and select it. Undoable like any edit.
     fn add_brush_mask(&mut self) {
-        self.working.masks.push(new_empty_brush_mask());
+        self.push_mask(new_empty_brush_mask());
+    }
+
+    /// Append a mask carrying `geometry`, select it, and persist.
+    fn add_geometry_mask(&mut self, geometry: MaskGeometry) {
+        self.push_mask(new_mask(geometry));
+    }
+
+    fn push_mask(&mut self, mask: Mask) {
+        self.working.masks.push(mask);
         let idx = self.working.masks.len() - 1;
         if let Some(edit) = self.mask_edit.as_mut() {
             edit.active = Some(idx);
@@ -3085,8 +3162,39 @@ impl RpeApp {
         let id = ui.id().with("mask_paint");
         let resp = ui.interact(area, id, egui::Sense::click_and_drag());
 
-        // Primary press/drag paints; releasing ends the stroke (its undo step
-        // is committed by `record_history` once no pointer is down).
+        // The active mask's geometry decides the interaction: brushes paint,
+        // gradients drag handles.
+        let gradient = self
+            .mask_edit
+            .as_ref()
+            .and_then(|e| e.active)
+            .and_then(|i| self.working.masks.get(i))
+            .is_some_and(|m| !matches!(m.geometry, MaskGeometry::Brush { .. }));
+
+        if gradient {
+            self.gradient_interact(ui, &resp, img_rect, area);
+        } else {
+            self.brush_interact(ui, &resp, img_rect);
+        }
+
+        // Coverage overlay (red tint), clipped to the preview area so a zoomed
+        // image can't paint it over neighboring panels.
+        ui.scope(|ui| {
+            ui.set_clip_rect(area.intersect(ui.clip_rect()));
+            self.draw_coverage_overlay(ui, ctx, img_rect);
+        });
+
+        if gradient {
+            self.draw_gradient_handles(ui, img_rect, area);
+        } else {
+            self.draw_brush_cursor(ui, &resp, img_rect, area);
+        }
+    }
+
+    /// Brush painting over the preview: a primary press/drag paints the active
+    /// mask; releasing ends the stroke (its undo step is committed by
+    /// `record_history` once no pointer is down).
+    fn brush_interact(&mut self, ui: &egui::Ui, resp: &egui::Response, img_rect: egui::Rect) {
         let primary_down =
             resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
         if primary_down {
@@ -3101,16 +3209,17 @@ impl RpeApp {
         } else if let Some(edit) = self.mask_edit.as_mut() {
             edit.painting = false;
         }
+    }
 
-        // Coverage overlay (red tint), clipped to the preview area so a zoomed
-        // image can't paint it over neighboring panels.
-        ui.scope(|ui| {
-            ui.set_clip_rect(area.intersect(ui.clip_rect()));
-            self.draw_coverage_overlay(ui, ctx, img_rect);
-        });
-
-        // Brush-size cursor ring at the pointer (radius = size × frame long edge,
-        // in screen points).
+    /// The brush-size cursor ring at the pointer (radius = size × the frame's
+    /// long edge, in screen points).
+    fn draw_brush_cursor(
+        &self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        img_rect: egui::Rect,
+        area: egui::Rect,
+    ) {
         if let Some(pos) = resp.hover_pos().or_else(|| resp.interact_pointer_pos()) {
             if area.contains(pos) {
                 if let Some(edit) = self.mask_edit.as_ref() {
@@ -3131,6 +3240,137 @@ impl RpeApp {
                 }
             }
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+    }
+
+    /// Gradient handle manipulation: a primary press near a handle grabs it, a
+    /// drag moves it (translating a radial from its center, resizing from an
+    /// edge). One settled drag is one undo step, like a brush stroke.
+    fn gradient_interact(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        img_rect: egui::Rect,
+        area: egui::Rect,
+    ) {
+        let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+            return;
+        };
+        let to_screen = |uv: [f32; 2]| {
+            img_rect.min + egui::vec2(uv[0] * img_rect.width(), uv[1] * img_rect.height())
+        };
+        let primary_down =
+            resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
+        if primary_down {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                // Keep dragging the grabbed handle; otherwise grab the nearest
+                // one within reach on this press.
+                let held = self.mask_edit.as_ref().and_then(|e| e.handle_drag);
+                let handle = held.or_else(|| {
+                    const GRAB: f32 = 12.0;
+                    let handles = mask_handles(&self.working.masks[idx].geometry);
+                    handles
+                        .into_iter()
+                        .map(|(h, uv)| (h, (to_screen(uv) - pos).length()))
+                        .filter(|(_, d)| *d <= GRAB)
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(h, _)| h)
+                });
+                if let Some(h) = handle {
+                    if let Some(e) = self.mask_edit.as_mut() {
+                        e.handle_drag = Some(h);
+                    }
+                    self.drag_mask_handle(idx, h, img_uv(img_rect, pos));
+                }
+            }
+        } else if let Some(edit) = self.mask_edit.as_mut() {
+            edit.handle_drag = None;
+        }
+        if area.contains(resp.hover_pos().unwrap_or(area.min)) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+    }
+
+    /// Move `handle` of the mask at `idx` to normalized `uv` (loosely clamped so
+    /// it can sit just off-frame), then persist for the live render.
+    fn drag_mask_handle(&mut self, idx: usize, handle: MaskHandle, uv: [f32; 2]) {
+        let c = |x: f32| x.clamp(-0.5, 1.5);
+        {
+            let Some(mask) = self.working.masks.get_mut(idx) else {
+                return;
+            };
+            match (&mut mask.geometry, handle) {
+                (MaskGeometry::Linear { start, .. }, MaskHandle::LinearStart) => {
+                    *start = [c(uv[0]), c(uv[1])];
+                }
+                (MaskGeometry::Linear { end, .. }, MaskHandle::LinearEnd) => {
+                    *end = [c(uv[0]), c(uv[1])];
+                }
+                (MaskGeometry::Radial { center, .. }, MaskHandle::RadialCenter) => {
+                    *center = [c(uv[0]), c(uv[1])];
+                }
+                (MaskGeometry::Radial { center, radius, .. }, MaskHandle::RadialEdgeX) => {
+                    radius[0] = (uv[0] - center[0]).abs().max(0.01);
+                }
+                (MaskGeometry::Radial { center, radius, .. }, MaskHandle::RadialEdgeY) => {
+                    radius[1] = (uv[1] - center[1]).abs().max(0.01);
+                }
+                _ => {}
+            }
+        }
+        if let Some(edit) = self.mask_edit.as_mut() {
+            edit.overlay = None;
+        }
+        self.save_working();
+    }
+
+    /// Draw the active gradient's guide lines/ellipse and its handles.
+    fn draw_gradient_handles(&self, ui: &egui::Ui, img_rect: egui::Rect, area: egui::Rect) {
+        let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+            return;
+        };
+        let Some(mask) = self.working.masks.get(idx) else {
+            return;
+        };
+        let painter = ui.painter_at(area);
+        let to_screen = |uv: [f32; 2]| {
+            img_rect.min + egui::vec2(uv[0] * img_rect.width(), uv[1] * img_rect.height())
+        };
+        let line = egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha(200));
+        match &mask.geometry {
+            MaskGeometry::Brush { .. } => return, // brushes have no handles
+            MaskGeometry::Linear { start, end } => {
+                let (a, b) = (to_screen(*start), to_screen(*end));
+                // The gradient axis, plus a perpendicular tick at each endpoint.
+                painter.line_segment([a, b], line);
+                let dir = (b - a).normalized();
+                let perp = egui::vec2(-dir.y, dir.x) * 24.0;
+                painter.line_segment([a - perp, a + perp], line);
+                painter.line_segment([b - perp, b + perp], line);
+            }
+            MaskGeometry::Radial { center, radius, .. } => {
+                // Approximate the ellipse with a polyline in screen space.
+                let c = to_screen(*center);
+                let mut prev = None;
+                for k in 0..=48 {
+                    let t = k as f32 / 48.0 * std::f32::consts::TAU;
+                    let uv = [
+                        center[0] + radius[0] * t.cos(),
+                        center[1] + radius[1] * t.sin(),
+                    ];
+                    let p = to_screen(uv);
+                    if let Some(pp) = prev {
+                        painter.line_segment([pp, p], line);
+                    }
+                    prev = Some(p);
+                }
+                painter.line_segment([c, to_screen([center[0] + radius[0], center[1]])], line);
+            }
+        }
+        for (_, uv) in mask_handles(&mask.geometry) {
+            let p = to_screen(uv);
+            painter.circle_filled(p, 5.0, egui::Color32::from_black_alpha(160));
+            painter.circle_stroke(p, 5.0, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
         }
     }
 
@@ -4867,7 +5107,7 @@ impl RpeApp {
         if self.mask_edit.is_none() {
             return;
         }
-        ui.small("Drag on the photo to paint. Ctrl+wheel zooms.");
+        ui.small("Brush masks paint on drag; gradient masks drag their handles. Ctrl+wheel zooms.");
 
         // --- mask list ---
         let count = self.working.masks.len();
@@ -4875,19 +5115,37 @@ impl RpeApp {
         let mut mask_action: Option<MaskAction> = None;
         ui.horizontal_wrapped(|ui| {
             for i in 0..count {
+                let kind = mask_kind_label(&self.working.masks[i].geometry);
                 if ui
-                    .selectable_label(active == Some(i), format!("Mask {}", i + 1))
+                    .selectable_label(active == Some(i), format!("{} · {kind}", i + 1))
                     .clicked()
                 {
                     mask_action = Some(MaskAction::Select(i));
                 }
             }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Add:");
             if ui
-                .button("+ Add")
-                .on_hover_text("Add a new brush mask")
+                .button("Brush")
+                .on_hover_text("A painted brush mask")
                 .clicked()
             {
                 mask_action = Some(MaskAction::Add);
+            }
+            if ui
+                .button("Linear")
+                .on_hover_text("A linear gradient — drag its handles on the photo")
+                .clicked()
+            {
+                mask_action = Some(MaskAction::AddGeometry(new_linear_mask().geometry));
+            }
+            if ui
+                .button("Radial")
+                .on_hover_text("A radial (elliptical) gradient — drag its handles on the photo")
+                .clicked()
+            {
+                mask_action = Some(MaskAction::AddGeometry(new_radial_mask().geometry));
             }
         });
 
@@ -4922,15 +5180,24 @@ impl RpeApp {
                     .changed();
             });
 
-            // Mask value fields + brush params. `m` and `brush` are disjoint
-            // fields of `self`, so both may be borrowed across the sliders.
-            {
-                let m = &mut self.working.masks[idx];
-                changed |= slider(ui, "Opacity", &mut m.opacity, 0.0..=1.0, 1.0, fine);
+            changed |= slider(
+                ui,
+                "Opacity",
+                &mut self.working.masks[idx].opacity,
+                0.0..=1.0,
+                1.0,
+                fine,
+            );
 
+            // Type-specific controls: brush parameters, or the gradient's
+            // feather + a handle hint.
+            let is_brush = matches!(self.working.masks[idx].geometry, MaskGeometry::Brush { .. });
+            if is_brush {
                 ui.separator();
                 ui.label("Brush");
                 let bd = BrushParams::default();
+                // `brush` (mask_edit) and the masks Vec are disjoint fields of
+                // `self`, so this borrow doesn't conflict with the ones above.
                 let brush = &mut self.mask_edit.as_mut().expect("masking").brush;
                 // Brush params don't touch `working`, so they never set `changed`.
                 slider(ui, "Size", &mut brush.size, 0.005..=0.5, bd.size, fine);
@@ -4953,6 +5220,13 @@ impl RpeApp {
                 );
                 ui.checkbox(&mut brush.erase, "Erase")
                     .on_hover_text("Subtract from the mask instead of adding");
+            } else {
+                ui.separator();
+                ui.small("Drag the handles on the photo to position the gradient.");
+                if let MaskGeometry::Radial { feather, .. } = &mut self.working.masks[idx].geometry
+                {
+                    changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.5, fine);
+                }
             }
 
             // --- local adjustments (reuse the develop slider widgets) ---
@@ -5015,7 +5289,7 @@ impl RpeApp {
                 self.save_working();
             }
         } else {
-            ui.small("No mask yet — click “+ Add” or start painting.");
+            ui.small("No mask yet — add a Brush, Linear, or Radial mask above.");
         }
 
         match mask_action {
@@ -5026,6 +5300,7 @@ impl RpeApp {
                 }
             }
             Some(MaskAction::Add) => self.add_brush_mask(),
+            Some(MaskAction::AddGeometry(g)) => self.add_geometry_mask(g),
             Some(MaskAction::Delete) => self.delete_active_mask(),
             None => {}
         }
@@ -6726,6 +7001,85 @@ mod smoke {
         assert!((strokes[0].points[0].pos[1] - 0.5).abs() < 1e-4);
         // The pointer is up again, so painting stopped.
         assert!(!app.mask_edit.as_ref().unwrap().painting);
+    }
+
+    #[test]
+    fn gradient_handle_drags_move_the_geometry() {
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+
+        // Linear: dragging an endpoint moves only it.
+        app.add_geometry_mask(new_linear_mask().geometry);
+        app.drag_mask_handle(0, MaskHandle::LinearEnd, [0.8, 0.9]);
+        match &app.working.masks[0].geometry {
+            MaskGeometry::Linear { start, end } => {
+                assert_eq!(*start, [0.5, 0.35], "start untouched");
+                assert_eq!(*end, [0.8, 0.9], "end followed the handle");
+            }
+            _ => panic!("expected a linear mask"),
+        }
+
+        // Radial: center translates; an edge handle resizes that axis' radius.
+        app.add_geometry_mask(new_radial_mask().geometry);
+        app.drag_mask_handle(1, MaskHandle::RadialCenter, [0.3, 0.4]);
+        app.drag_mask_handle(1, MaskHandle::RadialEdgeX, [0.55, 0.4]);
+        match &app.working.masks[1].geometry {
+            MaskGeometry::Radial { center, radius, .. } => {
+                assert_eq!(*center, [0.3, 0.4]);
+                assert!((radius[0] - 0.25).abs() < 1e-6, "rx = |0.55-0.30|");
+                assert!((radius[1] - 0.3).abs() < 1e-6, "ry untouched");
+            }
+            _ => panic!("expected a radial mask"),
+        }
+    }
+
+    #[test]
+    fn a_pointer_drag_on_a_gradient_handle_moves_it() {
+        // The gradient counterpart of the brush paint test: grab a linear
+        // endpoint on the preview and drag it, through the real interaction.
+        use egui::{Event, PointerButton};
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(new_linear_mask().geometry); // end at [0.5, 0.65]
+
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.mask_interact_and_paint(ui, &ctx, rect, rect);
+            },
+            app,
+        );
+        let press = |pressed, p: egui::Pos2| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        // The end handle sits at (0.5, 0.65)·200 = (100, 130). Grab and drag it
+        // to (150, 40) = uv (0.75, 0.2).
+        harness.event(press(true, egui::pos2(100.0, 130.0)));
+        harness.step();
+        harness.event(Event::PointerMoved(egui::pos2(150.0, 40.0)));
+        harness.step();
+        harness.event(press(false, egui::pos2(150.0, 40.0)));
+        harness.step();
+
+        let app = harness.state();
+        match &app.working.masks[0].geometry {
+            MaskGeometry::Linear { start, end } => {
+                assert_eq!(*start, [0.5, 0.35], "start untouched");
+                assert!(
+                    (end[0] - 0.75).abs() < 0.02 && (end[1] - 0.2).abs() < 0.02,
+                    "end dragged to ~(0.75, 0.2), got {end:?}"
+                );
+            }
+            _ => panic!("expected a linear mask"),
+        }
+        assert!(
+            app.mask_edit.as_ref().unwrap().handle_drag.is_none(),
+            "handle released"
+        );
     }
 
     #[test]
