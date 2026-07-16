@@ -46,7 +46,7 @@ use crate::color;
 use crate::denoise;
 use crate::develop::{DevelopSettings, Mask, Profile, WhiteBalance};
 use crate::error::Result;
-use crate::mask::{rasterize_coverage, CoverageFrame};
+use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame};
 use crate::raw::DecodedRaw;
 
 /// Cheap cooperative-cancel check: `true` once the (optional) flag is tripped.
@@ -952,6 +952,7 @@ impl LocalPass {
         raw: &DecodedRaw,
         settings: &DevelopSettings,
         calib: &Calibration,
+        range_disp: Option<&[[f32; 3]]>,
     ) -> Option<LocalPass> {
         let a = &m.adjustments;
         if a.is_identity() || m.opacity <= 0.0 {
@@ -993,8 +994,19 @@ impl LocalPass {
             orientation,
             crop: settings.crop.unwrap_or_default(),
         };
+        // Gate coverage by each ranged component's underlying-pixel weight when
+        // a range refinement is present (and the display buffer was supplied);
+        // otherwise the fast geometry-only fold.
+        let coverage = match range_disp {
+            Some(disp) if m.components.iter().any(|c| c.range.is_some()) => {
+                rasterize_with_range(m, &frame, |i, comp| {
+                    comp.range.map_or(1.0, |r| r.weight(disp[i]))
+                })
+            }
+            _ => rasterize_coverage(m, &frame),
+        };
         Some(LocalPass {
-            coverage: rasterize_coverage(m, &frame),
+            coverage,
             opacity: m.opacity.clamp(0.0, 1.0),
             lut,
             color,
@@ -1624,6 +1636,44 @@ fn develop_display(
         });
     let color_adj = ColorAdjust::from_settings(settings, base_chroma, look.chroma_by_luma, calib);
 
+    // If any mask uses a range refinement, precompute the pre-local
+    // display-referred value per pixel so `LocalPass::build` can gate coverage
+    // on it. Mirrors the `disp` computed in the main loop below (up to, but not
+    // including, the local passes themselves).
+    let needs_range = settings.masks.iter().any(|m| {
+        !m.adjustments.is_identity()
+            && m.opacity > 0.0
+            && m.components.iter().any(|c| c.range.is_some())
+    });
+    let range_disp: Option<Vec<[f32; 3]>> = needs_range.then(|| {
+        (0..out_w * out_h)
+            .map(|i| {
+                let cam = working.cam[i];
+                let lin = [
+                    cam[0] * wb[0] * exposure_gain,
+                    cam[1] * wb[1] * exposure_gain,
+                    cam[2] * wb[2] * exposure_gain,
+                ];
+                let srgb = color::mat3_apply(&cam2rgb, lin);
+                let srgb = color::clip_highlights(shoulder(srgb));
+                let mut disp = [
+                    color::srgb_gamma(srgb[0]),
+                    color::srgb_gamma(srgb[1]),
+                    color::srgb_gamma(srgb[2]),
+                ];
+                if let Some(lut) = &tone_lut {
+                    for c in &mut disp {
+                        *c = lut[(*c * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
+                    }
+                }
+                if let Some(adj) = &color_adj {
+                    disp = adj.apply(disp);
+                }
+                disp
+            })
+            .collect()
+    });
+
     // Local-adjustment masks, rasterized to coverage over this render's
     // pixels. Rasterizing can be real work for full-res renders, so honor
     // cancellation between masks.
@@ -1632,7 +1682,9 @@ fn develop_display(
         if is_cancelled(cancel) {
             return None;
         }
-        if let Some(pass) = LocalPass::build(m, working, raw, settings, calib) {
+        if let Some(pass) =
+            LocalPass::build(m, working, raw, settings, calib, range_disp.as_deref())
+        {
             locals.push(pass);
         }
     }
@@ -2071,13 +2123,16 @@ mod tests {
         assert_eq!((out.image.width, out.image.height), (4, 8));
     }
 
-    use crate::develop::{BrushStroke, LocalAdjustments, Mask, MaskGeometry, StrokePoint};
+    use crate::develop::{
+        BrushStroke, LocalAdjustments, Mask, MaskComponent, MaskGeometry, RangeChannel, RangeMask,
+        StrokePoint,
+    };
 
     /// A hard-edged giant dot (radius 2× the long edge): full `1.0` coverage
     /// over any frame, carrying `adjustments`.
     fn full_mask(adjustments: LocalAdjustments) -> Mask {
         Mask {
-            geometry: MaskGeometry::Brush {
+            components: vec![MaskComponent::new(MaskGeometry::Brush {
                 strokes: vec![BrushStroke {
                     points: vec![StrokePoint {
                         pos: [0.5, 0.5],
@@ -2089,7 +2144,7 @@ mod tests {
                     density: 1.0,
                     erase: false,
                 }],
-            },
+            })],
             adjustments,
             invert: false,
             opacity: 1.0,
@@ -2181,7 +2236,7 @@ mod tests {
             masks: vec![
                 full_mask(LocalAdjustments::default()),
                 Mask {
-                    geometry: MaskGeometry::Brush { strokes: vec![] },
+                    components: vec![MaskComponent::new(MaskGeometry::Brush { strokes: vec![] })],
                     adjustments: strong,
                     invert: false,
                     opacity: 1.0,
@@ -2195,6 +2250,47 @@ mod tests {
         };
         let out = render(&raw, &with, &RenderParams::full());
         assert_eq!(base.image.rgba, out.image.rgba);
+    }
+
+    #[test]
+    fn range_refinement_gates_the_local_effect_by_luminance() {
+        // Left half dark, right half bright.
+        let raw = synth_raw(
+            8,
+            8,
+            1000,
+            [1.0; 4],
+            None,
+            |x, _| if x < 4 { 50 } else { 950 },
+        );
+        let mut masked = full_mask(LocalAdjustments {
+            exposure: 2.0,
+            ..Default::default()
+        });
+        // Restrict the +2 EV to the bright half via a hard luminance band.
+        masked.components[0].range = Some(RangeMask {
+            channel: RangeChannel::Luminance,
+            low: 0.5,
+            high: 1.0,
+            feather: 0.0,
+        });
+        let mut with = linear_settings();
+        with.masks = vec![masked];
+        let plain = linear_settings();
+
+        let a = render(&raw, &plain, &RenderParams::full());
+        let b = render(&raw, &with, &RenderParams::full());
+        let at = |img: &[u8], x: usize, y: usize| img[(y * 8 + x) * 4] as i16;
+        // Bright half (x=6) gets the masked exposure; dark half (x=1) is gated out.
+        assert!(
+            at(&b.image.rgba, 6, 4) > at(&a.image.rgba, 6, 4),
+            "bright pixel receives +2 EV"
+        );
+        assert_eq!(
+            at(&b.image.rgba, 1, 4),
+            at(&a.image.rgba, 1, 4),
+            "dark pixel excluded by the range"
+        );
     }
 
     #[test]
@@ -2233,7 +2329,7 @@ mod tests {
         plain.sharpen.amount = 0.0;
         let mut masked = plain.clone();
         masked.masks = vec![Mask {
-            geometry: MaskGeometry::Brush {
+            components: vec![MaskComponent::new(MaskGeometry::Brush {
                 strokes: vec![BrushStroke {
                     points: vec![StrokePoint {
                         pos: [0.5, 0.125],
@@ -2245,7 +2341,7 @@ mod tests {
                     density: 1.0,
                     erase: false,
                 }],
-            },
+            })],
             adjustments: LocalAdjustments {
                 exposure: 2.0,
                 ..Default::default()
@@ -2275,7 +2371,7 @@ mod tests {
         });
         let s = DevelopSettings {
             masks: vec![Mask {
-                geometry: MaskGeometry::Brush {
+                components: vec![MaskComponent::new(MaskGeometry::Brush {
                     strokes: vec![BrushStroke {
                         points: vec![StrokePoint {
                             pos: [0.4, 0.5],
@@ -2287,7 +2383,7 @@ mod tests {
                         density: 1.0,
                         erase: false,
                     }],
-                },
+                })],
                 adjustments: LocalAdjustments {
                     exposure: 1.5,
                     saturation: 30.0,

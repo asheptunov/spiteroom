@@ -40,9 +40,9 @@ use rpe_catalog::{
     RelinkSearch, RelinkTarget, Session, Severity,
 };
 use rpe_core::{
-    geometry::remap_crop, BrushStroke, Crop, DevelopSettings, ExportFormat, LocalAdjustments, Mask,
-    MaskGeometry, Orientation, Profile, RgbHistogram, StrokePoint, WhiteBalance,
-    DEFAULT_JPEG_QUALITY,
+    geometry::remap_crop, BrushStroke, CombineOp, Crop, DevelopSettings, ExportFormat,
+    LocalAdjustments, Mask, MaskComponent, MaskGeometry, Orientation, Profile, RangeChannel,
+    RangeMask, RgbHistogram, StrokePoint, WhiteBalance, DEFAULT_JPEG_QUALITY,
 };
 
 use develop_preview::LivePreview;
@@ -910,6 +910,10 @@ struct MaskEdit {
     /// The gradient handle a pointer drag is moving, for Linear/Radial masks
     /// (`None` when not dragging one). Brush masks paint instead.
     handle_drag: Option<MaskHandle>,
+    /// Which component of the active mask the panel + preview edit (masks
+    /// combine several components, Lightroom-style). Clamped to the mask's
+    /// component count on use.
+    active_component: usize,
 }
 
 /// A draggable handle on a gradient mask, in the develop preview.
@@ -941,40 +945,38 @@ enum MaskAction {
     Delete,
 }
 
-/// A fresh mask carrying `geometry`, at full opacity with identity adjustments —
-/// the scaffold a new masking mask starts from.
-fn new_mask(geometry: MaskGeometry) -> Mask {
-    Mask {
-        geometry,
-        adjustments: LocalAdjustments::default(),
-        invert: false,
-        opacity: 1.0,
-    }
+/// A component-level action within the active mask, collected from the widgets
+/// and applied after the layout closure.
+enum ComponentAction {
+    Select(usize),
+    Add(MaskGeometry),
+    Delete,
 }
 
-/// A fresh, empty brush mask (the "+ Add" default; strokes accumulate as painted).
-fn new_empty_brush_mask() -> Mask {
-    new_mask(MaskGeometry::Brush {
+/// An empty brush geometry (strokes accumulate as painted) — the "Add: Brush"
+/// default and the scaffold a lazily-created mask starts from.
+fn empty_brush_geometry() -> MaskGeometry {
+    MaskGeometry::Brush {
         strokes: Vec::new(),
-    })
+    }
 }
 
 /// A centered linear gradient, a vertical band across the middle third of the
 /// frame — a sensible starting point the user then drags into place.
-fn new_linear_mask() -> Mask {
-    new_mask(MaskGeometry::Linear {
+fn default_linear_geometry() -> MaskGeometry {
+    MaskGeometry::Linear {
         start: [0.5, 0.35],
         end: [0.5, 0.65],
-    })
+    }
 }
 
 /// A centered radial gradient covering the middle of the frame, feathered.
-fn new_radial_mask() -> Mask {
-    new_mask(MaskGeometry::Radial {
+fn default_radial_geometry() -> MaskGeometry {
+    MaskGeometry::Radial {
         center: [0.5, 0.5],
         radius: [0.3, 0.3],
         feather: 0.5,
-    })
+    }
 }
 
 /// The draggable handles of a gradient geometry, as `(handle, uv)` pairs in
@@ -997,11 +999,40 @@ fn mask_handles(geometry: &MaskGeometry) -> Vec<(MaskHandle, [f32; 2])> {
 }
 
 /// A short, human label for a mask's geometry type, for the mask list.
-fn mask_kind_label(geometry: &MaskGeometry) -> &'static str {
+fn geometry_label(geometry: &MaskGeometry) -> &'static str {
     match geometry {
         MaskGeometry::Brush { .. } => "Brush",
         MaskGeometry::Linear { .. } => "Linear",
         MaskGeometry::Radial { .. } => "Radial",
+    }
+}
+
+/// A short label for a mask in the list: its first component's kind, plus a
+/// count when it combines several.
+fn mask_kind_label(mask: &Mask) -> String {
+    match mask.components.split_first() {
+        None => "empty".into(),
+        Some((first, [])) => geometry_label(&first.geometry).into(),
+        Some((first, rest)) => format!("{} +{}", geometry_label(&first.geometry), rest.len()),
+    }
+}
+
+/// The Lightroom-style label for a combine op.
+fn combine_op_label(op: CombineOp) -> &'static str {
+    match op {
+        CombineOp::Add => "Add",
+        CombineOp::Subtract => "Subtract",
+        CombineOp::Intersect => "Intersect",
+    }
+}
+
+/// The label for a range channel.
+fn range_channel_label(channel: RangeChannel) -> &'static str {
+    match channel {
+        RangeChannel::Luminance => "Luminance",
+        RangeChannel::Red => "Red",
+        RangeChannel::Green => "Green",
+        RangeChannel::Blue => "Blue",
     }
 }
 
@@ -1342,6 +1373,7 @@ impl RpeApp {
             show_overlay: true,
             overlay: None,
             handle_drag: None,
+            active_component: 0,
         });
     }
 
@@ -1356,23 +1388,25 @@ impl RpeApp {
         let n = self.working.masks.len();
         if let Some(edit) = self.mask_edit.as_mut() {
             edit.painting = false;
+            edit.handle_drag = None;
             edit.overlay = None;
             edit.active = if n == 0 {
                 None
             } else {
                 Some(edit.active.map_or(n - 1, |i| i.min(n - 1)))
             };
+            edit.active_component = 0;
         }
     }
 
     /// Append a fresh empty mask and select it. Undoable like any edit.
     fn add_brush_mask(&mut self) {
-        self.push_mask(new_empty_brush_mask());
+        self.add_geometry_mask(empty_brush_geometry());
     }
 
-    /// Append a mask carrying `geometry`, select it, and persist.
+    /// Append a single-component mask carrying `geometry`, select it, and persist.
     fn add_geometry_mask(&mut self, geometry: MaskGeometry) {
-        self.push_mask(new_mask(geometry));
+        self.push_mask(Mask::from_geometry(geometry));
     }
 
     fn push_mask(&mut self, mask: Mask) {
@@ -1380,6 +1414,53 @@ impl RpeApp {
         let idx = self.working.masks.len() - 1;
         if let Some(edit) = self.mask_edit.as_mut() {
             edit.active = Some(idx);
+            edit.active_component = 0;
+            edit.overlay = None;
+        }
+        self.save_working();
+    }
+
+    /// The active mask + component indices, each clamped to what exists.
+    fn active_mask_component(&self) -> Option<(usize, usize)> {
+        let edit = self.mask_edit.as_ref()?;
+        let mi = edit.active?;
+        let mask = self.working.masks.get(mi)?;
+        if mask.components.is_empty() {
+            return None;
+        }
+        Some((mi, edit.active_component.min(mask.components.len() - 1)))
+    }
+
+    /// Add a combine component (`Add` by default) to the active mask and select
+    /// it — Lightroom's "add to / subtract from" a mask.
+    fn add_component(&mut self, geometry: MaskGeometry) {
+        let Some(mi) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+            return;
+        };
+        let Some(mask) = self.working.masks.get_mut(mi) else {
+            return;
+        };
+        mask.components.push(MaskComponent::new(geometry));
+        let ci = mask.components.len() - 1;
+        if let Some(edit) = self.mask_edit.as_mut() {
+            edit.active_component = ci;
+            edit.overlay = None;
+        }
+        self.save_working();
+    }
+
+    /// Remove the active component (a mask keeps at least one; delete the mask
+    /// itself to drop the last).
+    fn delete_active_component(&mut self) {
+        let Some((mi, ci)) = self.active_mask_component() else {
+            return;
+        };
+        if self.working.masks[mi].components.len() <= 1 {
+            return;
+        }
+        self.working.masks[mi].components.remove(ci);
+        if let Some(edit) = self.mask_edit.as_mut() {
+            edit.active_component = ci.saturating_sub(1);
             edit.overlay = None;
         }
         self.save_working();
@@ -1406,21 +1487,33 @@ impl RpeApp {
             return;
         };
         // Resolve (or lazily create) the mask to paint into.
-        let idx = match self.mask_edit.as_ref().and_then(|e| e.active) {
+        let mi = match self.mask_edit.as_ref().and_then(|e| e.active) {
             Some(i) if i < self.working.masks.len() => i,
             _ => {
-                self.working.masks.push(new_empty_brush_mask());
+                self.working
+                    .masks
+                    .push(Mask::from_geometry(empty_brush_geometry()));
                 let i = self.working.masks.len() - 1;
                 if let Some(edit) = self.mask_edit.as_mut() {
                     edit.active = Some(i);
+                    edit.active_component = 0;
                 }
                 i
             }
         };
+        let ci = self
+            .mask_edit
+            .as_ref()
+            .map_or(0, |e| e.active_component)
+            .min(self.working.masks[mi].components.len().saturating_sub(1));
         let uv = img_uv(img_rect, screen);
-        // Only brush masks take strokes; a gradient/radial mask isn't paintable,
-        // so the tool is a no-op on one (the panel doesn't offer the brush there).
-        if let MaskGeometry::Brush { strokes } = &mut self.working.masks[idx].geometry {
+        // Only brush components take strokes; on a gradient component the tool is
+        // a no-op (the preview drives handles there instead).
+        if let Some(MaskGeometry::Brush { strokes }) = self.working.masks[mi]
+            .components
+            .get_mut(ci)
+            .map(|c| &mut c.geometry)
+        {
             strokes.push(BrushStroke {
                 points: vec![StrokePoint {
                     pos: uv,
@@ -1444,16 +1537,17 @@ impl RpeApp {
     /// `pressure` is a constant 1.0 — egui surfaces stylus force only on touch
     /// events, not the mouse/pen pointer path, so P2 records uniform pressure.
     fn brush_extend(&mut self, img_rect: egui::Rect, screen: egui::Pos2) {
-        let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+        let Some((mi, ci)) = self.active_mask_component() else {
             return;
         };
-        if idx >= self.working.masks.len() {
-            return;
-        }
         let uv = img_uv(img_rect, screen);
         let mut appended = false;
-        // Only brush masks take strokes (see `brush_begin`).
-        if let MaskGeometry::Brush { strokes } = &mut self.working.masks[idx].geometry {
+        // Only brush components take strokes (see `brush_begin`).
+        if let Some(MaskGeometry::Brush { strokes }) = self.working.masks[mi]
+            .components
+            .get_mut(ci)
+            .map(|c| &mut c.geometry)
+        {
             if let Some(stroke) = strokes.last_mut() {
                 let far_enough = stroke.points.last().is_none_or(|p| {
                     let (dx, dy) = (p.pos[0] - uv[0], p.pos[1] - uv[1]);
@@ -3162,14 +3256,12 @@ impl RpeApp {
         let id = ui.id().with("mask_paint");
         let resp = ui.interact(area, id, egui::Sense::click_and_drag());
 
-        // The active mask's geometry decides the interaction: brushes paint,
-        // gradients drag handles.
+        // The active component's geometry decides the interaction: brushes
+        // paint, gradients drag handles.
         let gradient = self
-            .mask_edit
-            .as_ref()
-            .and_then(|e| e.active)
-            .and_then(|i| self.working.masks.get(i))
-            .is_some_and(|m| !matches!(m.geometry, MaskGeometry::Brush { .. }));
+            .active_mask_component()
+            .and_then(|(mi, ci)| self.working.masks[mi].components.get(ci))
+            .is_some_and(|c| !matches!(c.geometry, MaskGeometry::Brush { .. }));
 
         if gradient {
             self.gradient_interact(ui, &resp, img_rect, area);
@@ -3253,7 +3345,7 @@ impl RpeApp {
         img_rect: egui::Rect,
         area: egui::Rect,
     ) {
-        let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+        let Some((mi, ci)) = self.active_mask_component() else {
             return;
         };
         let to_screen = |uv: [f32; 2]| {
@@ -3268,7 +3360,7 @@ impl RpeApp {
                 let held = self.mask_edit.as_ref().and_then(|e| e.handle_drag);
                 let handle = held.or_else(|| {
                     const GRAB: f32 = 12.0;
-                    let handles = mask_handles(&self.working.masks[idx].geometry);
+                    let handles = mask_handles(&self.working.masks[mi].components[ci].geometry);
                     handles
                         .into_iter()
                         .map(|(h, uv)| (h, (to_screen(uv) - pos).length()))
@@ -3280,7 +3372,7 @@ impl RpeApp {
                     if let Some(e) = self.mask_edit.as_mut() {
                         e.handle_drag = Some(h);
                     }
-                    self.drag_mask_handle(idx, h, img_uv(img_rect, pos));
+                    self.drag_mask_handle(h, img_uv(img_rect, pos));
                 }
             }
         } else if let Some(edit) = self.mask_edit.as_mut() {
@@ -3291,15 +3383,16 @@ impl RpeApp {
         }
     }
 
-    /// Move `handle` of the mask at `idx` to normalized `uv` (loosely clamped so
-    /// it can sit just off-frame), then persist for the live render.
-    fn drag_mask_handle(&mut self, idx: usize, handle: MaskHandle, uv: [f32; 2]) {
+    /// Move `handle` of the active mask component to normalized `uv` (loosely
+    /// clamped so it can sit just off-frame), then persist for the live render.
+    fn drag_mask_handle(&mut self, handle: MaskHandle, uv: [f32; 2]) {
+        let Some((mi, ci)) = self.active_mask_component() else {
+            return;
+        };
         let c = |x: f32| x.clamp(-0.5, 1.5);
         {
-            let Some(mask) = self.working.masks.get_mut(idx) else {
-                return;
-            };
-            match (&mut mask.geometry, handle) {
+            let geometry = &mut self.working.masks[mi].components[ci].geometry;
+            match (geometry, handle) {
                 (MaskGeometry::Linear { start, .. }, MaskHandle::LinearStart) => {
                     *start = [c(uv[0]), c(uv[1])];
                 }
@@ -3326,18 +3419,16 @@ impl RpeApp {
 
     /// Draw the active gradient's guide lines/ellipse and its handles.
     fn draw_gradient_handles(&self, ui: &egui::Ui, img_rect: egui::Rect, area: egui::Rect) {
-        let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+        let Some((mi, ci)) = self.active_mask_component() else {
             return;
         };
-        let Some(mask) = self.working.masks.get(idx) else {
-            return;
-        };
+        let geometry = &self.working.masks[mi].components[ci].geometry;
         let painter = ui.painter_at(area);
         let to_screen = |uv: [f32; 2]| {
             img_rect.min + egui::vec2(uv[0] * img_rect.width(), uv[1] * img_rect.height())
         };
         let line = egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha(200));
-        match &mask.geometry {
+        match geometry {
             MaskGeometry::Brush { .. } => return, // brushes have no handles
             MaskGeometry::Linear { start, end } => {
                 let (a, b) = (to_screen(*start), to_screen(*end));
@@ -3367,7 +3458,7 @@ impl RpeApp {
                 painter.line_segment([c, to_screen([center[0] + radius[0], center[1]])], line);
             }
         }
-        for (_, uv) in mask_handles(&mask.geometry) {
+        for (_, uv) in mask_handles(geometry) {
             let p = to_screen(uv);
             painter.circle_filled(p, 5.0, egui::Color32::from_black_alpha(160));
             painter.circle_stroke(p, 5.0, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
@@ -5115,7 +5206,7 @@ impl RpeApp {
         let mut mask_action: Option<MaskAction> = None;
         ui.horizontal_wrapped(|ui| {
             for i in 0..count {
-                let kind = mask_kind_label(&self.working.masks[i].geometry);
+                let kind = mask_kind_label(&self.working.masks[i]);
                 if ui
                     .selectable_label(active == Some(i), format!("{} · {kind}", i + 1))
                     .clicked()
@@ -5138,14 +5229,14 @@ impl RpeApp {
                 .on_hover_text("A linear gradient — drag its handles on the photo")
                 .clicked()
             {
-                mask_action = Some(MaskAction::AddGeometry(new_linear_mask().geometry));
+                mask_action = Some(MaskAction::AddGeometry(default_linear_geometry()));
             }
             if ui
                 .button("Radial")
                 .on_hover_text("A radial (elliptical) gradient — drag its handles on the photo")
                 .clicked()
             {
-                mask_action = Some(MaskAction::AddGeometry(new_radial_mask().geometry));
+                mask_action = Some(MaskAction::AddGeometry(default_radial_geometry()));
             }
         });
 
@@ -5168,6 +5259,7 @@ impl RpeApp {
                     .gesture_active(MouseGesture::FineAdjust, i.modifiers)
             });
             let mut changed = false;
+            let mut comp_action: Option<ComponentAction> = None;
 
             ui.horizontal(|ui| {
                 if ui.button("Delete mask").clicked() {
@@ -5189,43 +5281,151 @@ impl RpeApp {
                 fine,
             );
 
-            // Type-specific controls: brush parameters, or the gradient's
-            // feather + a handle hint.
-            let is_brush = matches!(self.working.masks[idx].geometry, MaskGeometry::Brush { .. });
-            if is_brush {
-                ui.separator();
-                ui.label("Brush");
-                let bd = BrushParams::default();
-                // `brush` (mask_edit) and the masks Vec are disjoint fields of
-                // `self`, so this borrow doesn't conflict with the ones above.
-                let brush = &mut self.mask_edit.as_mut().expect("masking").brush;
-                // Brush params don't touch `working`, so they never set `changed`.
-                slider(ui, "Size", &mut brush.size, 0.005..=0.5, bd.size, fine);
-                slider(
-                    ui,
-                    "Feather",
-                    &mut brush.feather,
-                    0.0..=1.0,
-                    bd.feather,
-                    fine,
+            // --- component list (Lightroom's combine model) ---
+            ui.separator();
+            ui.label(egui::RichText::new("Components").strong());
+            let ncomp = self.working.masks[idx].components.len();
+            let ci = self
+                .mask_edit
+                .as_ref()
+                .map_or(0, |e| e.active_component)
+                .min(ncomp.saturating_sub(1));
+            ui.horizontal_wrapped(|ui| {
+                for c in 0..ncomp {
+                    let comp = &self.working.masks[idx].components[c];
+                    let label = if c == 0 {
+                        geometry_label(&comp.geometry).to_string()
+                    } else {
+                        format!(
+                            "{} {}",
+                            combine_op_label(comp.op),
+                            geometry_label(&comp.geometry)
+                        )
+                    };
+                    if ui.selectable_label(ci == c, label).clicked() {
+                        comp_action = Some(ComponentAction::Select(c));
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Add to mask:");
+                if ui.button("Brush").clicked() {
+                    comp_action = Some(ComponentAction::Add(empty_brush_geometry()));
+                }
+                if ui.button("Linear").clicked() {
+                    comp_action = Some(ComponentAction::Add(default_linear_geometry()));
+                }
+                if ui.button("Radial").clicked() {
+                    comp_action = Some(ComponentAction::Add(default_radial_geometry()));
+                }
+                if ncomp > 1 && ui.button("Remove").clicked() {
+                    comp_action = Some(ComponentAction::Delete);
+                }
+            });
+
+            // --- active component: combine op, invert, geometry controls ---
+            if ci < ncomp {
+                if ci > 0 {
+                    let mut op = self.working.masks[idx].components[ci].op;
+                    egui::ComboBox::from_label("Combine")
+                        .selected_text(combine_op_label(op))
+                        .show_ui(ui, |ui| {
+                            for o in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
+                                ui.selectable_value(&mut op, o, combine_op_label(o));
+                            }
+                        });
+                    if op != self.working.masks[idx].components[ci].op {
+                        self.working.masks[idx].components[ci].op = op;
+                        changed = true;
+                    }
+                }
+                changed |= ui
+                    .checkbox(
+                        &mut self.working.masks[idx].components[ci].invert,
+                        "Invert this component",
+                    )
+                    .changed();
+
+                let is_brush = matches!(
+                    self.working.masks[idx].components[ci].geometry,
+                    MaskGeometry::Brush { .. }
                 );
-                slider(ui, "Flow", &mut brush.flow, 0.0..=1.0, bd.flow, fine);
-                slider(
-                    ui,
-                    "Density",
-                    &mut brush.density,
-                    0.0..=1.0,
-                    bd.density,
-                    fine,
-                );
-                ui.checkbox(&mut brush.erase, "Erase")
-                    .on_hover_text("Subtract from the mask instead of adding");
-            } else {
+                if is_brush {
+                    ui.label("Brush");
+                    let bd = BrushParams::default();
+                    // `brush` (mask_edit) and the masks Vec are disjoint fields.
+                    let brush = &mut self.mask_edit.as_mut().expect("masking").brush;
+                    slider(ui, "Size", &mut brush.size, 0.005..=0.5, bd.size, fine);
+                    slider(
+                        ui,
+                        "Feather",
+                        &mut brush.feather,
+                        0.0..=1.0,
+                        bd.feather,
+                        fine,
+                    );
+                    slider(ui, "Flow", &mut brush.flow, 0.0..=1.0, bd.flow, fine);
+                    slider(
+                        ui,
+                        "Density",
+                        &mut brush.density,
+                        0.0..=1.0,
+                        bd.density,
+                        fine,
+                    );
+                    ui.checkbox(&mut brush.erase, "Erase")
+                        .on_hover_text("Subtract strokes from this component");
+                } else {
+                    ui.small("Drag the handles on the photo to position the gradient.");
+                    if let MaskGeometry::Radial { feather, .. } =
+                        &mut self.working.masks[idx].components[ci].geometry
+                    {
+                        changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.5, fine);
+                    }
+                }
+
+                // --- range refinement (luminance/color) ---
                 ui.separator();
-                ui.small("Drag the handles on the photo to position the gradient.");
-                if let MaskGeometry::Radial { feather, .. } = &mut self.working.masks[idx].geometry
+                let mut has_range = self.working.masks[idx].components[ci].range.is_some();
+                if ui
+                    .checkbox(&mut has_range, "Range")
+                    .on_hover_text(
+                        "Keep coverage only where the pixel's luminance/color is in range",
+                    )
+                    .changed()
                 {
-                    changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.5, fine);
+                    self.working.masks[idx].components[ci].range =
+                        has_range.then(RangeMask::default);
+                    changed = true;
+                }
+                if let Some(range) = &mut self.working.masks[idx].components[ci].range {
+                    let mut channel = range.channel;
+                    egui::ComboBox::from_label("Channel")
+                        .selected_text(range_channel_label(channel))
+                        .show_ui(ui, |ui| {
+                            for ch in [
+                                RangeChannel::Luminance,
+                                RangeChannel::Red,
+                                RangeChannel::Green,
+                                RangeChannel::Blue,
+                            ] {
+                                ui.selectable_value(&mut channel, ch, range_channel_label(ch));
+                            }
+                        });
+                    if channel != range.channel {
+                        range.channel = channel;
+                        changed = true;
+                    }
+                    changed |= slider(ui, "Low", &mut range.low, 0.0..=1.0, 0.0, fine);
+                    changed |= slider(ui, "High", &mut range.high, 0.0..=1.0, 1.0, fine);
+                    changed |= slider(
+                        ui,
+                        "Range feather",
+                        &mut range.feather,
+                        0.0..=1.0,
+                        0.25,
+                        fine,
+                    );
                 }
             }
 
@@ -5288,6 +5488,19 @@ impl RpeApp {
             if changed {
                 self.save_working();
             }
+
+            match comp_action {
+                Some(ComponentAction::Select(c)) => {
+                    if let Some(edit) = self.mask_edit.as_mut() {
+                        edit.active_component = c;
+                        edit.handle_drag = None;
+                        edit.overlay = None;
+                    }
+                }
+                Some(ComponentAction::Add(g)) => self.add_component(g),
+                Some(ComponentAction::Delete) => self.delete_active_component(),
+                None => {}
+            }
         } else {
             ui.small("No mask yet — add a Brush, Linear, or Radial mask above.");
         }
@@ -5296,6 +5509,8 @@ impl RpeApp {
             Some(MaskAction::Select(i)) => {
                 if let Some(edit) = self.mask_edit.as_mut() {
                     edit.active = Some(i);
+                    edit.active_component = 0;
+                    edit.handle_drag = None;
                     edit.overlay = None;
                 }
             }
@@ -6872,11 +7087,11 @@ mod smoke {
         assert!(uv[0] < 0.0 && uv[1] < 0.0);
     }
 
-    /// The active mask's strokes, or a panic if it isn't a brush mask.
+    /// The first component's strokes, or a panic if it isn't a brush.
     fn brush_strokes(app: &RpeApp, idx: usize) -> &[BrushStroke] {
-        match &app.working.masks[idx].geometry {
+        match &app.working.masks[idx].components[0].geometry {
             MaskGeometry::Brush { strokes } => strokes,
-            _ => panic!("expected a brush mask"),
+            _ => panic!("expected a brush component"),
         }
     }
 
@@ -7008,29 +7223,56 @@ mod smoke {
         let (mut app, _ids) = app_with_photos(1);
         app.enter_mask_mode();
 
-        // Linear: dragging an endpoint moves only it.
-        app.add_geometry_mask(new_linear_mask().geometry);
-        app.drag_mask_handle(0, MaskHandle::LinearEnd, [0.8, 0.9]);
-        match &app.working.masks[0].geometry {
+        // Linear: dragging an endpoint moves only it (the new mask is active).
+        app.add_geometry_mask(default_linear_geometry());
+        app.drag_mask_handle(MaskHandle::LinearEnd, [0.8, 0.9]);
+        match &app.working.masks[0].components[0].geometry {
             MaskGeometry::Linear { start, end } => {
                 assert_eq!(*start, [0.5, 0.35], "start untouched");
                 assert_eq!(*end, [0.8, 0.9], "end followed the handle");
             }
-            _ => panic!("expected a linear mask"),
+            _ => panic!("expected a linear component"),
         }
 
         // Radial: center translates; an edge handle resizes that axis' radius.
-        app.add_geometry_mask(new_radial_mask().geometry);
-        app.drag_mask_handle(1, MaskHandle::RadialCenter, [0.3, 0.4]);
-        app.drag_mask_handle(1, MaskHandle::RadialEdgeX, [0.55, 0.4]);
-        match &app.working.masks[1].geometry {
+        app.add_geometry_mask(default_radial_geometry());
+        app.drag_mask_handle(MaskHandle::RadialCenter, [0.3, 0.4]);
+        app.drag_mask_handle(MaskHandle::RadialEdgeX, [0.55, 0.4]);
+        match &app.working.masks[1].components[0].geometry {
             MaskGeometry::Radial { center, radius, .. } => {
                 assert_eq!(*center, [0.3, 0.4]);
                 assert!((radius[0] - 0.25).abs() < 1e-6, "rx = |0.55-0.30|");
                 assert!((radius[1] - 0.3).abs() < 1e-6, "ry untouched");
             }
-            _ => panic!("expected a radial mask"),
+            _ => panic!("expected a radial component"),
         }
+
+        // Combine: add a subtract component to mask 1 and confirm it lands.
+        app.add_component(empty_brush_geometry());
+        assert_eq!(app.working.masks[1].components.len(), 2);
+        assert_eq!(app.mask_edit.as_ref().unwrap().active_component, 1);
+    }
+
+    #[test]
+    fn components_add_select_and_delete() {
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_linear_geometry()); // mask 0, component 0
+        app.add_component(default_radial_geometry()); // component 1 (active)
+        app.add_component(empty_brush_geometry()); // component 2 (active)
+        assert_eq!(app.working.masks[0].components.len(), 3);
+        assert_eq!(app.mask_edit.as_ref().unwrap().active_component, 2);
+        assert_eq!(app.active_mask_component(), Some((0, 2)));
+
+        // Deleting the active component falls back to the previous one.
+        app.delete_active_component();
+        assert_eq!(app.working.masks[0].components.len(), 2);
+        assert_eq!(app.mask_edit.as_ref().unwrap().active_component, 1);
+
+        // A mask always keeps at least one component.
+        app.delete_active_component();
+        app.delete_active_component();
+        assert_eq!(app.working.masks[0].components.len(), 1);
     }
 
     #[test]
@@ -7040,7 +7282,7 @@ mod smoke {
         use egui::{Event, PointerButton};
         let (mut app, _ids) = app_with_photos(1);
         app.enter_mask_mode();
-        app.add_geometry_mask(new_linear_mask().geometry); // end at [0.5, 0.65]
+        app.add_geometry_mask(default_linear_geometry()); // end at [0.5, 0.65]
 
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
         let mut harness = egui_kittest::Harness::new_ui_state(
@@ -7066,7 +7308,7 @@ mod smoke {
         harness.step();
 
         let app = harness.state();
-        match &app.working.masks[0].geometry {
+        match &app.working.masks[0].components[0].geometry {
             MaskGeometry::Linear { start, end } => {
                 assert_eq!(*start, [0.5, 0.35], "start untouched");
                 assert!(
