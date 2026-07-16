@@ -4275,11 +4275,12 @@ impl RpeApp {
                                         ui.label(summary);
                                     }
                                     ui.horizontal(|ui| {
-                                        // The one-click install is Windows-only
-                                        // today (#183); macOS is #184. Off
-                                        // Windows we still offer the manual path
-                                        // via the release page, so the button is
-                                        // present but disabled with a reason.
+                                        // One-click install is implemented on
+                                        // Windows (#183) and macOS (#184). On
+                                        // other platforms we still offer the
+                                        // manual path via the release page, so
+                                        // the button is present but disabled
+                                        // with a reason.
                                         let can_install =
                                             update_install::install_supported()
                                                 && !self.update_installer.is_busy();
@@ -4289,7 +4290,7 @@ impl RpeApp {
                                         );
                                         let install_btn = if update_install::install_supported() {
                                             install_btn.on_hover_text(
-                                                "Download, verify, and run the installer, then exit",
+                                                "Download, verify, and install the update, then restart",
                                             )
                                         } else {
                                             install_btn.on_disabled_hover_text(

@@ -21,10 +21,11 @@
 //! available at its final path — see `.github/workflows/release.yml`'s
 //! `publish` job for how the checksums file is produced.
 //!
-//! [`install::InstallCommand`] is the last step of the one-click flow (#183):
-//! once an artifact is verified, it builds the platform installer invocation
-//! (`msiexec` on Windows) and hands it off, so the running app can exit and
-//! let the OS installer replace it.
+//! [`install::InstallCommand`] is the last step of the one-click flow: once an
+//! artifact is verified, it builds the platform installer invocation —
+//! `msiexec` on Windows (#183), or a `/bin/sh` bundle-swap script on macOS
+//! (#184, see [`macos_swap`]) — and hands it off, so the running app can exit
+//! and let the installer replace it.
 
 pub mod asset;
 pub mod channel;
@@ -34,6 +35,7 @@ pub mod feed;
 pub mod github;
 pub mod gitlab;
 pub mod install;
+pub mod macos_swap;
 pub mod outcome;
 pub mod sums;
 #[doc(hidden)]
