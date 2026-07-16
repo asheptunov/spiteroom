@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "216",
+  "section": "Fixed",
+  "area": "Updates",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Checking for and downloading updates now succeeds instead of failing every time."
+}

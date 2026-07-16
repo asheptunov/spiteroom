@@ -20,6 +20,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Develop: Before/after comparisons now keep the same crop and orientation on both sides.
 - Library: Deleting multiple photos from disk no longer stalls the app on macOS.
+- Updates: Checking for and downloading updates now succeeds instead of failing every time.
 
 ## 0.1.0 - 2026-07-13
 
