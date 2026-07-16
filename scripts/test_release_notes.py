@@ -151,6 +151,11 @@ check(
             "section": "Changed",
             "text": "Library: Single-click a grid photo to select it; double-click to open it in Develop.",
         },
+        {
+            "id": "216",
+            "section": "Fixed",
+            "text": "Updates: Checking for and downloading updates now succeeds instead of failing every time.",
+        },
     ],
 )
 check("fragment packet binds release context", bool(packet["review_schema"]["subject"]["context_sha256"]))

@@ -28,8 +28,9 @@ pub enum UpdateCheckOutcome {
         version: Version,
         /// The full release, kept so the "Install update" flow (#183) can
         /// select the platform asset and its `SHA256SUMS` from the same
-        /// classified release, without a second feed fetch. `html_url` and
-        /// `notes` for display are read off this.
+        /// classified release, without a second feed fetch. The release's
+        /// page (for the "view release page" button, #216) and notes for
+        /// display are read off this.
         release: Release,
     },
     /// The check couldn't complete; manual checks show the error explicitly.
@@ -56,7 +57,13 @@ impl UpdateCheckOutcome {
 
 impl From<UpdateError> for UpdateCheckOutcome {
     fn from(err: UpdateError) -> Self {
-        UpdateCheckOutcome::Failed(err.to_string())
+        match err {
+            // The mirror answered successfully but has no release yet — not
+            // an error, and (by construction) never newer than whatever the
+            // running build is, so this is the same outcome as "up to date".
+            UpdateError::NoRelease => UpdateCheckOutcome::UpToDate,
+            other => UpdateCheckOutcome::Failed(other.to_string()),
+        }
     }
 }
 
@@ -144,6 +151,7 @@ mod tests {
     enum FakeResult {
         Ok(Release),
         Err(&'static str),
+        NoRelease,
     }
 
     struct FakeFeed {
@@ -157,6 +165,7 @@ mod tests {
             match &self.result {
                 FakeResult::Ok(release) => Ok(release.clone()),
                 FakeResult::Err(msg) => Err(UpdateError::Offline(msg.to_string())),
+                FakeResult::NoRelease => Err(UpdateError::NoRelease),
             }
         }
     }
@@ -246,6 +255,25 @@ mod tests {
             thread::yield_now();
         };
         assert!(matches!(outcome, UpdateCheckOutcome::Failed(_)));
+    }
+
+    #[test]
+    fn no_release_from_the_feed_surfaces_as_up_to_date() {
+        let feed = FakeFeed {
+            result: FakeResult::NoRelease,
+            calls: Arc::new(AtomicUsize::new(0)),
+        };
+        let ctx = Context::default();
+        let mut checker = UpdateChecker::default();
+        checker.start(&ctx, feed, Channel::Stable);
+
+        let outcome = loop {
+            if let Some(outcome) = checker.poll() {
+                break outcome;
+            }
+            thread::yield_now();
+        };
+        assert!(matches!(outcome, UpdateCheckOutcome::UpToDate));
     }
 
     #[test]

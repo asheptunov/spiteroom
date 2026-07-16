@@ -1,0 +1,98 @@
+[
+  {
+    "name": "v0.1.0",
+    "tag_name": "v0.1.0",
+    "description": "RawPhotoEditor 0.1.0\r\n\r\n### Added\r\n\r\n- Library: Browse photos by folder or import session, then filter them by rating or pick/reject status.\r\n- Library: Select multiple photos and apply ratings or flags to the whole selection.\r\n- Library: Remove photos from the library or move their files to Trash/Recycle Bin.\r\n- Library: Relink moved originals by choosing a matching file or folder.\r\n- Library: Back up, check, and restore a damaged library from within the app.\r\n- Import: Select photos from thumbnails, import in the background, cancel running imports, and watch new photos appear in Library.\r\n- Import: Copy originals into dated folders without creating duplicate files.\r\n- Import: Extract frames from RAW bursts as separate DNG files that display normally in the app and compatible viewers.\r\n- Develop: Adjust tone, color, white balance, dehaze, sharpening, and monochrome appearance.\r\n- Develop: Crop, straighten, rotate, and mirror photos with aspect-ratio presets and non-destructive editing.\r\n- Develop: Zoom, pan, view full screen, compare before and after, and navigate photos from the filmstrip.\r\n- Develop: Use a live RGB histogram, undo or redo adjustments, and reset or fine-adjust individual controls.\r\n- Performance: Browse large libraries and adjust large RAW files responsively.\r\n- Export: Save full-resolution JPEG files with visible export progress.\r\n- Compatibility: Read and write Lightroom image metadata using XMP sidecars.\r\n- Compatibility: Open Sony ARW, Canon CR2/CR3, Nikon NEF, Fujifilm RAF, and DNG files.\r\n- Updates: Check for new releases from the File menu or Settings and open their GitHub release pages.\r\n- Installation: Install RawPhotoEditor on Windows or macOS with native installer packages.\r\n\r\n### Known limitations\r\n\r\n- Installation: macOS requires right-clicking the app and choosing Open on first launch.\r\n- Installation: Windows may show an unknown-publisher warning during installation.\r\n- Updates: New versions must still be installed manually from their GitHub release page.\r\n\n",
+    "created_at": "2026-07-15T15:46:42.194Z",
+    "released_at": "2026-07-15T15:46:42.194Z",
+    "upcoming_release": false,
+    "author": {
+      "id": 4558094,
+      "username": "asheptunov",
+      "public_email": "",
+      "name": "Andriy Sheptunov",
+      "state": "active",
+      "locked": false,
+      "avatar_url": "https://secure.gravatar.com/avatar/11e028bb40a8f5f9fa4f538ad42cd76c98a871b954b0d1370052d11426a0b728?s=80&d=identicon",
+      "web_url": "https://gitlab.com/asheptunov"
+    },
+    "commit": {
+      "id": "ae013a3b36953de9b2aa3c01df8496b9f99a334d",
+      "short_id": "ae013a3b",
+      "created_at": "2026-07-15T15:03:29.000+00:00",
+      "parent_ids": [],
+      "title": "Initial commit",
+      "message": "Initial commit",
+      "author_name": "Andriy Sheptunov",
+      "author_email": "andriy.sheptunov@gmail.com",
+      "authored_date": "2026-07-15T15:03:29.000+00:00",
+      "committer_name": "Andriy Sheptunov",
+      "committer_email": "andriy.sheptunov@gmail.com",
+      "committed_date": "2026-07-15T15:03:29.000+00:00",
+      "trailers": {},
+      "extended_trailers": {},
+      "web_url": "https://gitlab.com/asheptunov/spiteroom-releases/-/commit/ae013a3b36953de9b2aa3c01df8496b9f99a334d"
+    },
+    "commit_path": "/asheptunov/spiteroom-releases/-/commit/ae013a3b36953de9b2aa3c01df8496b9f99a334d",
+    "tag_path": "/asheptunov/spiteroom-releases/-/tags/v0.1.0",
+    "assets": {
+      "count": 7,
+      "sources": [
+        {
+          "format": "zip",
+          "url": "https://gitlab.com/asheptunov/spiteroom-releases/-/archive/v0.1.0/spiteroom-releases-v0.1.0.zip"
+        },
+        {
+          "format": "tar.gz",
+          "url": "https://gitlab.com/asheptunov/spiteroom-releases/-/archive/v0.1.0/spiteroom-releases-v0.1.0.tar.gz"
+        },
+        {
+          "format": "tar.bz2",
+          "url": "https://gitlab.com/asheptunov/spiteroom-releases/-/archive/v0.1.0/spiteroom-releases-v0.1.0.tar.bz2"
+        },
+        {
+          "format": "tar",
+          "url": "https://gitlab.com/asheptunov/spiteroom-releases/-/archive/v0.1.0/spiteroom-releases-v0.1.0.tar"
+        }
+      ],
+      "links": [
+        {
+          "id": 12096488,
+          "name": "SHA256SUMS",
+          "url": "https://gitlab.com/-/project/84483823/uploads/0b513ad453235f59021c942c72fbbc70/SHA256SUMS",
+          "direct_asset_url": "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v0.1.0/downloads/SHA256SUMS",
+          "link_type": "other"
+        },
+        {
+          "id": 12096487,
+          "name": "RawPhotoEditor-0.1.0-universal.dmg",
+          "url": "https://gitlab.com/-/project/84483823/uploads/bc29a7a8a5211d7105ef08abc5996ead/RawPhotoEditor-0.1.0-universal.dmg",
+          "direct_asset_url": "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v0.1.0/downloads/RawPhotoEditor-0.1.0-universal.dmg",
+          "link_type": "other"
+        },
+        {
+          "id": 12096486,
+          "name": "RawPhotoEditor-0.1.0-x64.msi",
+          "url": "https://gitlab.com/-/project/84483823/uploads/3f61cc53ba48e46edc421b50e6f96eba/RawPhotoEditor-0.1.0-x64.msi",
+          "direct_asset_url": "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v0.1.0/downloads/RawPhotoEditor-0.1.0-x64.msi",
+          "link_type": "other"
+        }
+      ]
+    },
+    "evidences": [
+      {
+        "sha": "e34a06332bac37412f14e9e2f040bfffbf894939f0ed",
+        "filepath": "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v0.1.0/evidences/22378560.json",
+        "collected_at": "2026-07-15T15:46:42.373Z"
+      }
+    ],
+    "_links": {
+      "closed_issues_url": "https://gitlab.com/asheptunov/spiteroom-releases/-/issues?release_tag=v0.1.0&scope=all&state=closed",
+      "closed_merge_requests_url": "https://gitlab.com/asheptunov/spiteroom-releases/-/merge_requests?release_tag=v0.1.0&scope=all&state=closed",
+      "merged_merge_requests_url": "https://gitlab.com/asheptunov/spiteroom-releases/-/merge_requests?release_tag=v0.1.0&scope=all&state=merged",
+      "opened_issues_url": "https://gitlab.com/asheptunov/spiteroom-releases/-/issues?release_tag=v0.1.0&scope=all&state=opened",
+      "opened_merge_requests_url": "https://gitlab.com/asheptunov/spiteroom-releases/-/merge_requests?release_tag=v0.1.0&scope=all&state=opened",
+      "self": "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v0.1.0"
+    }
+  }
+]
