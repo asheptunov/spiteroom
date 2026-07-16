@@ -238,29 +238,199 @@ pub struct BrushStroke {
 
 /// How a mask's coverage is defined. Every variant compiles down to the same
 /// per-pixel `[0,1]` coverage buffer, so all mask types share one apply path.
-/// Gradients (P3) and AI selections (P4) become further variants here.
+/// AI selections (P4) become further variants here. All positions are in
+/// normalized `[0,1]` coordinates of the **cropped, oriented** frame, like
+/// [`BrushStroke`] points, so gradients track crop/orientation for free.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MaskGeometry {
-    Brush { strokes: Vec<BrushStroke> },
+    Brush {
+        strokes: Vec<BrushStroke>,
+    },
+    /// Linear gradient (P3): coverage ramps from 0 at the `start` line to 1 at
+    /// the `end` line (both perpendicular to `start→end`), clamped to 0 before
+    /// `start` and 1 past `end`. The endpoint spacing *is* the feather band, as
+    /// in Lightroom's linear gradient.
+    Linear {
+        start: [f32; 2],
+        end: [f32; 2],
+    },
+    /// Elliptical radial gradient (P3): coverage is 1 inside the inner ellipse
+    /// and feathers to 0 at the boundary. `radius` is per-axis (`[rx, ry]`, each
+    /// a fraction of the final frame's width/height), so the GUI can keep it
+    /// circular on screen; `feather` (0..=1) is the fraction of the radius over
+    /// which it falls off. Use the mask's `invert` for the outside-the-ellipse
+    /// effect (Lightroom's default radial).
+    Radial {
+        center: [f32; 2],
+        radius: [f32; 2],
+        feather: f32,
+    },
 }
 
 fn default_mask_opacity() -> f32 {
     1.0
 }
 
-/// One local-adjustment mask: a coverage region plus the adjustments applied
-/// within it.
+/// How a component's coverage combines with the components before it in a mask,
+/// matching Lightroom's mask-component model. The first component of a mask is
+/// always the base (its op is ignored — it composites onto empty coverage).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CombineOp {
+    /// Union: `max(existing, this)` (Lightroom "Add").
+    #[default]
+    Add,
+    /// Difference: `existing * (1 - this)` (Lightroom "Subtract").
+    Subtract,
+    /// Restriction: `existing * this` (Lightroom "Intersect").
+    Intersect,
+}
+
+/// Which underlying-pixel channel a [`RangeMask`] gates on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RangeChannel {
+    /// Perceptual luminance of the display-referred pixel.
+    #[default]
+    Luminance,
+    Red,
+    Green,
+    Blue,
+}
+
+/// A range refinement (P3): scale a component's coverage by how well the
+/// underlying pixel's `channel` value falls inside `[low, high]`, with a soft
+/// `feather` rolloff at each edge — Lightroom's luminance/color range masks.
+/// Values are display-referred, `0..=1`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RangeMask {
+    #[serde(default)]
+    pub channel: RangeChannel,
+    pub low: f32,
+    pub high: f32,
+    /// Fraction of the band width over which the edges roll off (0 = hard).
+    #[serde(default)]
+    pub feather: f32,
+}
+
+impl Default for RangeMask {
+    fn default() -> Self {
+        RangeMask {
+            channel: RangeChannel::Luminance,
+            low: 0.0,
+            high: 1.0,
+            feather: 0.25,
+        }
+    }
+}
+
+impl RangeMask {
+    /// The `[0,1]` gate weight for a display-referred pixel `rgb`.
+    pub fn weight(&self, rgb: [f32; 3]) -> f32 {
+        let v = match self.channel {
+            RangeChannel::Luminance => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2],
+            RangeChannel::Red => rgb[0],
+            RangeChannel::Green => rgb[1],
+            RangeChannel::Blue => rgb[2],
+        };
+        let (lo, hi) = (self.low.min(self.high), self.low.max(self.high));
+        let f = (self.feather.clamp(0.0, 1.0) * (hi - lo)).max(1e-6);
+        // Ramp up from lo-f→lo, full across [lo,hi], down from hi→hi+f.
+        let rising = ((v - (lo - f)) / f).clamp(0.0, 1.0);
+        let falling = (((hi + f) - v) / f).clamp(0.0, 1.0);
+        rising.min(falling)
+    }
+}
+
+/// One geometry contribution to a mask: its coverage region, how it combines
+/// with the components before it, and an optional range gate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Mask {
+pub struct MaskComponent {
     pub geometry: MaskGeometry,
+    #[serde(default)]
+    pub op: CombineOp,
+    /// Apply to the *complement* of this component's coverage.
+    #[serde(default)]
+    pub invert: bool,
+    /// Optional luminance/color range refinement.
+    #[serde(default)]
+    pub range: Option<RangeMask>,
+}
+
+impl MaskComponent {
+    /// A plain additive component with the given geometry.
+    pub fn new(geometry: MaskGeometry) -> Self {
+        MaskComponent {
+            geometry,
+            op: CombineOp::Add,
+            invert: false,
+            range: None,
+        }
+    }
+}
+
+/// One local-adjustment mask: a list of combined geometry [`MaskComponent`]s
+/// and the adjustments applied within the resulting coverage.
+///
+/// Deserialized through [`MaskDe`] so masks written by P1/P2 (a single
+/// `geometry` field) load as a one-component mask — no schema bump.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "MaskDe")]
+pub struct Mask {
+    pub components: Vec<MaskComponent>,
     pub adjustments: LocalAdjustments,
-    /// Apply to the *complement* of the painted region.
+    /// Apply to the *complement* of the combined coverage.
     #[serde(default)]
     pub invert: bool,
     /// Overall strength multiplier on the coverage, 0..=1 (default 1).
     #[serde(default = "default_mask_opacity")]
     pub opacity: f32,
+}
+
+impl Mask {
+    /// A mask with a single additive component of `geometry`.
+    pub fn from_geometry(geometry: MaskGeometry) -> Self {
+        Mask {
+            components: vec![MaskComponent::new(geometry)],
+            adjustments: LocalAdjustments::default(),
+            invert: false,
+            opacity: 1.0,
+        }
+    }
+}
+
+/// Deserialization shim for [`Mask`]: accepts either the current `components`
+/// list or a legacy single `geometry` (P1/P2), migrating the latter to one
+/// additive component.
+#[derive(Deserialize)]
+struct MaskDe {
+    #[serde(default)]
+    components: Vec<MaskComponent>,
+    #[serde(default)]
+    geometry: Option<MaskGeometry>,
+    adjustments: LocalAdjustments,
+    #[serde(default)]
+    invert: bool,
+    #[serde(default = "default_mask_opacity")]
+    opacity: f32,
+}
+
+impl From<MaskDe> for Mask {
+    fn from(d: MaskDe) -> Self {
+        let mut components = d.components;
+        if components.is_empty() {
+            if let Some(geometry) = d.geometry {
+                components.push(MaskComponent::new(geometry));
+            }
+        }
+        Mask {
+            components,
+            adjustments: d.adjustments,
+            invert: d.invert,
+            opacity: d.opacity,
+        }
+    }
 }
 
 /// The complete set of develop adjustments for one photo (or virtual copy).
@@ -556,7 +726,7 @@ mod tests {
     #[test]
     fn mask_roundtrips_and_defaults_optional_fields() {
         let mask = Mask {
-            geometry: MaskGeometry::Brush {
+            components: vec![MaskComponent::new(MaskGeometry::Brush {
                 strokes: vec![BrushStroke {
                     points: vec![
                         StrokePoint {
@@ -574,7 +744,7 @@ mod tests {
                     density: 1.0,
                     erase: false,
                 }],
-            },
+            })],
             adjustments: LocalAdjustments {
                 exposure: 0.7,
                 shadows: 40.0,
@@ -594,7 +764,7 @@ mod tests {
         // A mask serialized without the serde-defaulted knobs loads with
         // invert off and full opacity.
         let bare: Mask = serde_json::from_str(
-            r#"{"geometry":{"type":"brush","strokes":[]},
+            r#"{"components":[{"geometry":{"type":"brush","strokes":[]}}],
                 "adjustments":{"exposure":1.0}}"#,
         )
         .unwrap();
@@ -602,6 +772,58 @@ mod tests {
         assert_eq!(bare.opacity, 1.0);
         assert_eq!(bare.adjustments.exposure, 1.0);
         assert_eq!(bare.adjustments.contrast, 0.0);
+        assert_eq!(bare.components.len(), 1);
+        assert_eq!(bare.components[0].op, CombineOp::Add);
+
+        // A P1/P2 mask (single `geometry`, no `components`) migrates to one
+        // additive component on load — no schema bump.
+        let legacy: Mask = serde_json::from_str(
+            r#"{"geometry":{"type":"brush","strokes":[]},"adjustments":{},"invert":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy.components.len(),
+            1,
+            "legacy geometry -> one component"
+        );
+        assert!(matches!(
+            legacy.components[0].geometry,
+            MaskGeometry::Brush { .. }
+        ));
+        assert_eq!(legacy.components[0].op, CombineOp::Add);
+        assert!(legacy.invert);
+    }
+
+    #[test]
+    fn range_mask_weight_gates_by_channel() {
+        // Hard luminance band [0.4, 0.6]: inside → 1, outside → 0.
+        let hard = RangeMask {
+            channel: RangeChannel::Luminance,
+            low: 0.4,
+            high: 0.6,
+            feather: 0.0,
+        };
+        assert_eq!(hard.weight([0.5, 0.5, 0.5]), 1.0);
+        assert_eq!(hard.weight([0.0, 0.0, 0.0]), 0.0);
+        assert_eq!(hard.weight([1.0, 1.0, 1.0]), 0.0);
+
+        // Feathered edges ramp between 0 and 1 just outside the band.
+        let soft = RangeMask {
+            feather: 0.5,
+            ..hard
+        };
+        let w = soft.weight([0.32, 0.32, 0.32]);
+        assert!(w > 0.0 && w < 1.0, "feathered edge ramps, got {w}");
+
+        // Color channels select that channel directly.
+        let red = RangeMask {
+            channel: RangeChannel::Red,
+            low: 0.5,
+            high: 1.0,
+            feather: 0.0,
+        };
+        assert_eq!(red.weight([0.8, 0.0, 0.0]), 1.0);
+        assert_eq!(red.weight([0.2, 1.0, 1.0]), 0.0);
     }
 
     #[test]

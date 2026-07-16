@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "175",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Draw linear and radial gradient masks, combine multiple parts into one mask, and limit any mask to a luminance or color range."
+}

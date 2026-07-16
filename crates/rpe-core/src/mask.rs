@@ -24,7 +24,7 @@
 //! of render resolution, and identical between a region render and the same
 //! rect of a whole-frame render.
 
-use crate::develop::{BrushStroke, Crop, Mask, MaskGeometry};
+use crate::develop::{BrushStroke, CombineOp, Crop, Mask, MaskComponent, MaskGeometry};
 use crate::metadata::Orientation;
 use crate::render::smoothstep;
 
@@ -112,15 +112,91 @@ impl CoverageFrame {
             (px, py)
         }
     }
+
+    /// Map a whole-frame working position back to the final (cropped, oriented)
+    /// frame's normalized coords — the exact inverse of [`Self::to_frame`], for
+    /// analytic geometry that evaluates coverage per working pixel. Undoes the
+    /// orientation (transpose then flips), then the crop-straighten sampling
+    /// (rotate the offset from the crop center by `R(angle)`). Values may fall
+    /// outside `[0,1]` for pixels the final frame doesn't cover.
+    fn to_final(&self, wx: f32, wy: f32) -> (f32, f32) {
+        let (ow, oh) = self.oriented_dims();
+        let (fw, fh) = self.final_dims();
+        // Undo orientation: reverse the transpose swap, then the flips (the
+        // inverse order of `to_frame`'s final steps).
+        let (transpose, flip_x, flip_y) = self.orientation.decompose();
+        let (mut px, mut py) = if transpose { (wy, wx) } else { (wx, wy) };
+        if flip_x {
+            px = ow - px;
+        }
+        if flip_y {
+            py = oh - py;
+        }
+        // Undo the crop sampling: oriented position → final offset, rotating by
+        // R(angle) (the inverse of `to_frame`'s R(−angle)).
+        let crop_w = (self.crop.width * ow).max(1.0);
+        let crop_h = (self.crop.height * oh).max(1.0);
+        let center_x = self.crop.x * ow + crop_w / 2.0;
+        let center_y = self.crop.y * oh + crop_h / 2.0;
+        let (sin, cos) = self.crop.angle.to_radians().sin_cos();
+        let (ax, ay) = (px - center_x, py - center_y);
+        let dx = cos * ax - sin * ay;
+        let dy = sin * ax + cos * ay;
+        ((dx + fw / 2.0) / fw, (dy + fh / 2.0) / fh)
+    }
 }
 
 /// Rasterize one mask into a `[0,1]` coverage buffer over `frame`'s pixels
 /// (row-major, `buf_w * buf_h`). Strokes composite in paint order.
 pub(crate) fn rasterize_coverage(mask: &Mask, frame: &CoverageFrame) -> Vec<f32> {
-    let mut cov = vec![0.0f32; frame.buf_w * frame.buf_h];
-    let MaskGeometry::Brush { strokes } = &mask.geometry;
-    for stroke in strokes {
-        stamp_stroke(&mut cov, stroke, frame);
+    // No pixel data here (the overlay path), so range gates pass through as 1.0.
+    rasterize_with_range(mask, frame, |_, _| 1.0)
+}
+
+/// Fold a mask's components into one `[0,1]` coverage buffer. Each component's
+/// geometric coverage is optionally complemented (`invert`), scaled per pixel
+/// by `range_gate(buffer_index, component)` (the render supplies a pixel-based
+/// weight; the overlay passes 1.0), then combined with the running coverage by
+/// its [`CombineOp`] — the first component is the base. The mask-level `invert`
+/// complements the result.
+pub(crate) fn rasterize_with_range(
+    mask: &Mask,
+    frame: &CoverageFrame,
+    range_gate: impl Fn(usize, &MaskComponent) -> f32,
+) -> Vec<f32> {
+    let n = frame.buf_w * frame.buf_h;
+    let mut cov = vec![0.0f32; n];
+    for (ci, comp) in mask.components.iter().enumerate() {
+        let mut c = geometry_coverage(&comp.geometry, frame);
+        if comp.invert {
+            for v in &mut c {
+                *v = 1.0 - *v;
+            }
+        }
+        for (i, v) in c.iter_mut().enumerate() {
+            *v *= range_gate(i, comp).clamp(0.0, 1.0);
+        }
+        if ci == 0 {
+            cov = c; // the base component composites onto empty coverage
+            continue;
+        }
+        match comp.op {
+            CombineOp::Add => {
+                for i in 0..n {
+                    cov[i] = cov[i].max(c[i]);
+                }
+            }
+            CombineOp::Subtract => {
+                for i in 0..n {
+                    cov[i] *= 1.0 - c[i];
+                }
+            }
+            CombineOp::Intersect => {
+                for i in 0..n {
+                    cov[i] *= c[i];
+                }
+            }
+        }
     }
     if mask.invert {
         for c in &mut cov {
@@ -128,6 +204,83 @@ pub(crate) fn rasterize_coverage(mask: &Mask, frame: &CoverageFrame) -> Vec<f32>
         }
     }
     cov
+}
+
+/// One component's geometric coverage (no combine, invert, or range).
+fn geometry_coverage(geometry: &MaskGeometry, frame: &CoverageFrame) -> Vec<f32> {
+    let mut cov = vec![0.0f32; frame.buf_w * frame.buf_h];
+    match geometry {
+        MaskGeometry::Brush { strokes } => {
+            for stroke in strokes {
+                stamp_stroke(&mut cov, stroke, frame);
+            }
+        }
+        MaskGeometry::Linear { start, end } => fill_linear(&mut cov, *start, *end, frame),
+        MaskGeometry::Radial {
+            center,
+            radius,
+            feather,
+        } => fill_radial(&mut cov, *center, *radius, *feather, frame),
+    }
+    cov
+}
+
+/// Linear-gradient coverage: each buffer pixel's final-frame position projects
+/// onto the `start`→`end` axis (in final-frame *pixels*, so iso-coverage lines
+/// are perpendicular on screen regardless of aspect); `t` clamps to `[0,1]`.
+fn fill_linear(cov: &mut [f32], start: [f32; 2], end: [f32; 2], frame: &CoverageFrame) {
+    let (fw, fh) = frame.final_dims();
+    let (ax, ay) = (start[0] * fw, start[1] * fh);
+    let (bx, by) = (end[0] * fw, end[1] * fh);
+    let (dx, dy) = (bx - ax, by - ay);
+    let len2 = dx * dx + dy * dy;
+    if len2 <= 0.0 {
+        return; // degenerate (start == end): no gradient direction, leave at 0.
+    }
+    for iy in 0..frame.buf_h {
+        for ix in 0..frame.buf_w {
+            let (u, v) = frame.to_final(
+                frame.origin.0 + ix as f32 + 0.5,
+                frame.origin.1 + iy as f32 + 0.5,
+            );
+            let (px, py) = (u * fw - ax, v * fh - ay);
+            let t = (px * dx + py * dy) / len2;
+            cov[iy * frame.buf_w + ix] = t.clamp(0.0, 1.0);
+        }
+    }
+}
+
+/// Elliptical radial coverage: 1 inside the inner ellipse, feathering to 0 at
+/// the boundary. `radius` is per-axis (fraction of width/height), so the
+/// normalized-space ellipse test matches the shape the GUI laid out.
+fn fill_radial(
+    cov: &mut [f32],
+    center: [f32; 2],
+    radius: [f32; 2],
+    feather: f32,
+    frame: &CoverageFrame,
+) {
+    let (rx, ry) = (radius[0].max(1e-6), radius[1].max(1e-6));
+    let inner = 1.0 - feather.clamp(0.0, 1.0);
+    for iy in 0..frame.buf_h {
+        for ix in 0..frame.buf_w {
+            let (u, v) = frame.to_final(
+                frame.origin.0 + ix as f32 + 0.5,
+                frame.origin.1 + iy as f32 + 0.5,
+            );
+            let nx = (u - center[0]) / rx;
+            let ny = (v - center[1]) / ry;
+            let d = (nx * nx + ny * ny).sqrt();
+            let w = if d <= inner {
+                1.0
+            } else if d >= 1.0 {
+                0.0
+            } else {
+                1.0 - smoothstep(inner, 1.0, d)
+            };
+            cov[iy * frame.buf_w + ix] = w;
+        }
+    }
 }
 
 /// Rasterize a mask's coverage directly in its final (cropped, oriented) frame
@@ -273,7 +426,7 @@ fn stamp_stroke(cov: &mut [f32], stroke: &BrushStroke, frame: &CoverageFrame) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::develop::{LocalAdjustments, StrokePoint};
+    use crate::develop::{CombineOp, LocalAdjustments, StrokePoint};
 
     /// An identity frame: no orientation, no crop, whole-frame buffer.
     fn frame(w: usize, h: usize) -> CoverageFrame {
@@ -300,12 +453,7 @@ mod tests {
     }
 
     fn brush_mask(strokes: Vec<BrushStroke>) -> Mask {
-        Mask {
-            geometry: MaskGeometry::Brush { strokes },
-            adjustments: LocalAdjustments::default(),
-            invert: false,
-            opacity: 1.0,
-        }
+        Mask::from_geometry(MaskGeometry::Brush { strokes })
     }
 
     fn at(cov: &[f32], w: usize, x: usize, y: usize) -> f32 {
@@ -534,6 +682,215 @@ mod tests {
         assert_eq!(at(&inv, 40, 0, 0), 1.0, "inverted background is full");
         assert!(coverage_in_frame(&inverted, 0, 10).is_empty());
         assert!(coverage_in_frame(&inverted, 10, 0).is_empty());
+    }
+
+    fn linear_mask(start: [f32; 2], end: [f32; 2]) -> Mask {
+        Mask::from_geometry(MaskGeometry::Linear { start, end })
+    }
+
+    fn radial_mask(center: [f32; 2], radius: [f32; 2], feather: f32) -> Mask {
+        Mask::from_geometry(MaskGeometry::Radial {
+            center,
+            radius,
+            feather,
+        })
+    }
+
+    #[test]
+    fn to_final_is_the_exact_inverse_of_to_frame() {
+        // The analytic geometry maps working pixels back to final-frame coords
+        // with `to_final`; guard it against `to_frame` (used for brushes) with a
+        // round trip through several orientations and a rotated crop.
+        let crops = [
+            Crop::default(),
+            Crop {
+                x: 0.2,
+                y: 0.1,
+                width: 0.6,
+                height: 0.7,
+                angle: 12.0,
+            },
+        ];
+        for orientation in [
+            Orientation::Normal,
+            Orientation::Rotate90,
+            Orientation::Rotate180,
+            Orientation::MirrorHorizontal,
+        ] {
+            for crop in crops {
+                let f = CoverageFrame {
+                    full_w: 53,
+                    full_h: 37,
+                    origin: (0.0, 0.0),
+                    buf_w: 53,
+                    buf_h: 37,
+                    orientation,
+                    crop,
+                };
+                for &(u, v) in &[(0.1, 0.2), (0.5, 0.5), (0.8, 0.35), (0.3, 0.9)] {
+                    let (wx, wy) = f.to_frame(u, v);
+                    let (u2, v2) = f.to_final(wx, wy);
+                    assert!(
+                        (u - u2).abs() < 1e-4 && (v - v2).abs() < 1e-4,
+                        "round trip failed for {orientation:?} {crop:?} at ({u},{v}) -> ({u2},{v2})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn linear_gradient_ramps_from_start_to_end() {
+        // A left→right gradient over a 40×40 identity frame: 0 at the left edge,
+        // 1 at the right, monotonically rising, and flat along each column.
+        let cov = rasterize_coverage(&linear_mask([0.0, 0.5], [1.0, 0.5]), &frame(40, 40));
+        assert!(at(&cov, 40, 0, 20) < 0.05, "≈0 at the start line");
+        assert!(at(&cov, 40, 39, 20) > 0.95, "≈1 at the end line");
+        assert!((at(&cov, 40, 20, 20) - 0.5125).abs() < 0.02, "≈½ midway");
+        let mut prev = -1.0;
+        for x in 0..40 {
+            let c = at(&cov, 40, x, 20);
+            assert!(c >= prev - 1e-6, "coverage dipped at x={x}");
+            prev = c;
+            // Flat down each column (gradient is perpendicular to start→end).
+            assert!((at(&cov, 40, x, 5) - c).abs() < 1e-4, "column {x} not flat");
+        }
+
+        // A degenerate zero-length gradient leaves the buffer empty.
+        let z = rasterize_coverage(&linear_mask([0.5, 0.5], [0.5, 0.5]), &frame(8, 8));
+        assert!(z.iter().all(|&c| c == 0.0));
+    }
+
+    #[test]
+    fn radial_falls_off_from_center_to_the_ellipse_edge() {
+        // Hard-edged disc (feather 0), radius 0.25 of each axis on a 40×40.
+        let cov = rasterize_coverage(&radial_mask([0.5, 0.5], [0.25, 0.25], 0.0), &frame(40, 40));
+        assert_eq!(at(&cov, 40, 20, 20), 1.0, "full at the center");
+        assert_eq!(at(&cov, 40, 28, 20), 1.0, "inside the ellipse (d≈0.75)");
+        assert_eq!(at(&cov, 40, 34, 20), 0.0, "outside the ellipse (d≈1.35)");
+        assert_eq!(at(&cov, 40, 0, 0), 0.0, "far corner clear");
+
+        // Feathering makes the falloff gradual and monotonic toward the edge.
+        let soft = rasterize_coverage(&radial_mask([0.5, 0.5], [0.3, 0.3], 1.0), &frame(40, 40));
+        let mut prev = f32::MAX;
+        for x in 20..32 {
+            let c = at(&soft, 40, x, 20);
+            assert!(c <= prev + 1e-6, "feathered coverage rose at x={x}");
+            prev = c;
+        }
+        assert!(at(&soft, 40, 20, 20) > 0.9, "soft center still near full");
+    }
+
+    #[test]
+    fn analytic_coverage_is_resolution_independent() {
+        // The same gradient at 1× and 2× agrees at the shared pixel centers —
+        // coverage is a pure function of the final-frame position.
+        for mask in [
+            linear_mask([0.2, 0.1], [0.8, 0.9]),
+            radial_mask([0.45, 0.55], [0.3, 0.2], 0.6),
+        ] {
+            let coarse = rasterize_coverage(&mask, &frame(30, 30));
+            let fine = rasterize_coverage(&mask, &frame(60, 60));
+            for y in 0..30 {
+                for x in 0..30 {
+                    let s = (at(&fine, 60, 2 * x, 2 * y)
+                        + at(&fine, 60, 2 * x + 1, 2 * y)
+                        + at(&fine, 60, 2 * x, 2 * y + 1)
+                        + at(&fine, 60, 2 * x + 1, 2 * y + 1))
+                        / 4.0;
+                    let c = at(&coarse, 30, x, y);
+                    assert!(
+                        (c - s).abs() < 0.03,
+                        "resolution disagreement at ({x},{y}): {c} vs {s}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_region_matches_the_full_buffer() {
+        // Region == full-rect invariant, extended to analytic geometry.
+        let mask = radial_mask([0.5, 0.4], [0.35, 0.25], 0.5);
+        let full = rasterize_coverage(&mask, &frame(48, 32));
+        let mut region = frame(48, 32);
+        region.origin = (13.0, 5.0);
+        region.buf_w = 20;
+        region.buf_h = 16;
+        let sub = rasterize_coverage(&mask, &region);
+        for y in 0..16 {
+            for x in 0..20 {
+                assert_eq!(
+                    at(&sub, 20, x, y),
+                    at(&full, 48, x + 13, y + 5),
+                    "region coverage differs at ({x},{y})"
+                );
+            }
+        }
+    }
+
+    /// A mask combining two components: base disc A, then disc B under `op`.
+    fn two_disc_mask(op: CombineOp) -> Mask {
+        let a = MaskComponent::new(MaskGeometry::Brush {
+            strokes: vec![dot([0.4, 0.5], 0.2, 0.0, 1.0, 1.0)],
+        });
+        let b = MaskComponent {
+            geometry: MaskGeometry::Brush {
+                strokes: vec![dot([0.6, 0.5], 0.2, 0.0, 1.0, 1.0)],
+            },
+            op,
+            invert: false,
+            range: None,
+        };
+        Mask {
+            components: vec![a, b],
+            adjustments: LocalAdjustments::default(),
+            invert: false,
+            opacity: 1.0,
+        }
+    }
+
+    #[test]
+    fn components_combine_by_op() {
+        // A ≈ x∈[8,24], B ≈ x∈[16,32] at y=20 on a 40×40; overlap x∈[16,24].
+        let f = frame(40, 40);
+        let add = rasterize_coverage(&two_disc_mask(CombineOp::Add), &f);
+        assert_eq!(at(&add, 40, 12, 20), 1.0, "add: A-only covered");
+        assert_eq!(at(&add, 40, 28, 20), 1.0, "add: B-only covered");
+        assert_eq!(at(&add, 40, 20, 20), 1.0, "add: overlap covered");
+
+        let sub = rasterize_coverage(&two_disc_mask(CombineOp::Subtract), &f);
+        assert_eq!(at(&sub, 40, 12, 20), 1.0, "subtract: A-only survives");
+        assert_eq!(at(&sub, 40, 20, 20), 0.0, "subtract: overlap removed");
+        assert_eq!(at(&sub, 40, 28, 20), 0.0, "subtract: B-only never in base");
+
+        let int = rasterize_coverage(&two_disc_mask(CombineOp::Intersect), &f);
+        assert_eq!(at(&int, 40, 12, 20), 0.0, "intersect: A-only dropped");
+        assert_eq!(at(&int, 40, 20, 20), 1.0, "intersect: overlap kept");
+        assert_eq!(at(&int, 40, 28, 20), 0.0, "intersect: B-only dropped");
+    }
+
+    #[test]
+    fn range_gate_scales_component_coverage() {
+        // The render supplies a per-pixel range weight; here a synthetic gate
+        // halves the left half of the buffer and leaves the right untouched.
+        let mask = brush_mask(vec![dot([0.5, 0.5], 0.5, 0.0, 1.0, 1.0)]);
+        let f = frame(40, 40);
+        let base = rasterize_with_range(&mask, &f, |_, _| 1.0);
+        let gated = rasterize_with_range(&mask, &f, |i, _| if (i % 40) < 20 { 0.5 } else { 1.0 });
+        assert!(
+            at(&base, 40, 10, 20) > 0.0 && at(&base, 40, 30, 20) > 0.0,
+            "both covered"
+        );
+        assert!(
+            (at(&gated, 40, 10, 20) - 0.5 * at(&base, 40, 10, 20)).abs() < 1e-6,
+            "left halved"
+        );
+        assert_eq!(
+            at(&gated, 40, 30, 20),
+            at(&base, 40, 30, 20),
+            "right unchanged"
+        );
     }
 
     #[test]
