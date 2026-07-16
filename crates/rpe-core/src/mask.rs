@@ -130,6 +130,30 @@ pub(crate) fn rasterize_coverage(mask: &Mask, frame: &CoverageFrame) -> Vec<f32>
     cov
 }
 
+/// Rasterize a mask's coverage directly in its final (cropped, oriented) frame
+/// — the space the develop preview displays — for the GUI's coverage overlay.
+/// `width`×`height` is the overlay grid (any resolution: coverage is
+/// resolution-independent). Strokes are already stored in this normalized
+/// final-frame space, so the mapping is the identity — no crop/orientation
+/// inversion — and the result matches, disc-for-disc, the coverage the render
+/// tail applies (the geometry chain never rescales). Includes `invert`; the
+/// mask's `opacity` is left to the caller to fold into the overlay tint.
+pub fn coverage_in_frame(mask: &Mask, width: usize, height: usize) -> Vec<f32> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let frame = CoverageFrame {
+        full_w: width,
+        full_h: height,
+        origin: (0.0, 0.0),
+        buf_w: width,
+        buf_h: height,
+        orientation: Orientation::Normal,
+        crop: Crop::default(),
+    };
+    rasterize_coverage(mask, &frame)
+}
+
 /// Stamp positions along a stroke's polyline: the first point, then stamps
 /// every `spacing` of arc length (pressure interpolated per stamp), carrying
 /// the residual across segments so spacing stays uniform through corners.
@@ -489,6 +513,27 @@ mod tests {
             &f,
         );
         assert_eq!(argmax(&cov, 80), (10, 20));
+    }
+
+    #[test]
+    fn coverage_in_frame_is_the_identity_frame_rasterization() {
+        // The public overlay helper builds an identity `CoverageFrame`, so it
+        // agrees exactly with rasterizing over the same-size identity frame.
+        let mask = brush_mask(vec![dot([0.5, 0.5], 0.25, 0.0, 1.0, 1.0)]);
+        let via_public = coverage_in_frame(&mask, 40, 40);
+        let via_engine = rasterize_coverage(&mask, &frame(40, 40));
+        assert_eq!(via_public, via_engine);
+        assert_eq!(at(&via_public, 40, 20, 20), 1.0, "center covered");
+        assert_eq!(at(&via_public, 40, 0, 0), 0.0, "far corner untouched");
+
+        // `invert` carries through, and degenerate dims yield an empty buffer.
+        let mut inverted = mask;
+        inverted.invert = true;
+        let inv = coverage_in_frame(&inverted, 40, 40);
+        assert_eq!(at(&inv, 40, 20, 20), 0.0, "inverted disc is empty");
+        assert_eq!(at(&inv, 40, 0, 0), 1.0, "inverted background is full");
+        assert!(coverage_in_frame(&inverted, 0, 10).is_empty());
+        assert!(coverage_in_frame(&inverted, 10, 0).is_empty());
     }
 
     #[test]

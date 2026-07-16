@@ -40,8 +40,9 @@ use rpe_catalog::{
     RelinkSearch, RelinkTarget, Session, Severity,
 };
 use rpe_core::{
-    geometry::remap_crop, Crop, DevelopSettings, ExportFormat, Orientation, Profile, RgbHistogram,
-    WhiteBalance, DEFAULT_JPEG_QUALITY,
+    geometry::remap_crop, BrushStroke, Crop, DevelopSettings, ExportFormat, LocalAdjustments, Mask,
+    MaskGeometry, Orientation, Profile, RgbHistogram, StrokePoint, WhiteBalance,
+    DEFAULT_JPEG_QUALITY,
 };
 
 use develop_preview::LivePreview;
@@ -404,6 +405,10 @@ struct RpeApp {
     /// Active crop-mode session (Develop only), entered with `R`. While present
     /// the preview renders full-frame and a draggable crop rect is overlaid.
     crop_edit: Option<CropEdit>,
+    /// Active masking-mode session (Develop only), toggled with `M`. While
+    /// present a primary drag on the photo paints the active local-adjustment
+    /// mask instead of panning.
+    mask_edit: Option<MaskEdit>,
     /// Develop preview zoom/pan — pure view state, never part of the edit.
     zoom: PreviewZoom,
     /// Open import dialog (File → Import…), if any.
@@ -844,6 +849,104 @@ fn move_to_trash(path: &Path) -> Result<(), trash::Error> {
     }
 }
 
+/// The current brush settings for a masking session — Lightroom's Size,
+/// Feather, Flow, and Density, plus the erase toggle. Mirror [`BrushStroke`]'s
+/// per-stroke fields; every stroke started while these are set carries a copy,
+/// so re-tuning the brush only affects strokes painted afterward.
+#[derive(Clone, Copy)]
+struct BrushParams {
+    /// Radius as a fraction of the cropped frame's long edge (see [`BrushStroke::size`]).
+    size: f32,
+    feather: f32,
+    flow: f32,
+    density: f32,
+    erase: bool,
+}
+
+impl Default for BrushParams {
+    fn default() -> Self {
+        BrushParams {
+            size: 0.12,
+            feather: 0.5,
+            flow: 0.5,
+            density: 1.0,
+            erase: false,
+        }
+    }
+}
+
+/// In-progress masking-mode state (Develop only). Strokes write through to
+/// `working.masks[active]` as they're painted, so undo/redo and the live render
+/// pick them up like any other edit; the mode is dropped when the active asset
+/// changes (masks are per-photo). `M` toggles it.
+struct MaskEdit {
+    /// Index into `working.masks`, or `None` until the first mask is created
+    /// (on the first paint stroke or the "+ Add" button).
+    active: Option<usize>,
+    /// The live brush, carried across strokes for the session.
+    brush: BrushParams,
+    /// Whether a paint drag is in progress (so extends append to the current
+    /// stroke rather than starting a new one).
+    painting: bool,
+    /// Tint painted pixels red to visualize coverage (Lightroom's mask overlay).
+    show_overlay: bool,
+    /// Cached coverage-overlay texture, rebuilt only when the active mask value
+    /// or the grid size changes — the `(strokes-hash, resolution)` cache key
+    /// the issue calls for, realized as value-equality on the mask.
+    overlay: Option<OverlayCache>,
+}
+
+/// A rasterized coverage overlay, kept until the mask it was built from or the
+/// grid dims change.
+struct OverlayCache {
+    mask: Mask,
+    dims: (usize, usize),
+    tex: egui::TextureHandle,
+}
+
+/// A masking-session control action, collected from the sidebar widgets and
+/// applied after the layout closure so the widgets needn't borrow `self`.
+enum MaskAction {
+    Select(usize),
+    Add,
+    Delete,
+}
+
+/// A fresh, empty brush mask at full opacity with identity adjustments — the
+/// scaffold a new masking mask starts from.
+fn new_empty_brush_mask() -> Mask {
+    Mask {
+        geometry: MaskGeometry::Brush {
+            strokes: Vec::new(),
+        },
+        adjustments: LocalAdjustments::default(),
+        invert: false,
+        opacity: 1.0,
+    }
+}
+
+/// Map a screen point to a normalized coordinate of the displayed (cropped,
+/// oriented) frame — the space brush strokes are stored in. `img_rect` is the
+/// on-screen image rect (already under zoom/pan), so this inverts the same
+/// mapping `zoom::image_rect` produced, and painting works at any zoom/pan.
+/// Values outside `[0,1]` mean the pointer is off the image (allowed: a stroke
+/// may spill past the frame edge, and the rasterizer bounds it).
+fn img_uv(img_rect: egui::Rect, screen: egui::Pos2) -> [f32; 2] {
+    [
+        (screen.x - img_rect.left()) / img_rect.width().max(1.0),
+        (screen.y - img_rect.top()) / img_rect.height().max(1.0),
+    ]
+}
+
+/// Overlay coverage grid long-edge, in pixels. Coverage is resolution
+/// independent, so this only trades overlay crispness for rebuild cost.
+const OVERLAY_LONG: usize = 512;
+/// Peak alpha of the red coverage tint at full coverage (Lightroom-ish 50%).
+const OVERLAY_ALPHA: f32 = 0.5;
+/// Minimum normalized move between successive stroke samples, so a still
+/// pointer held down doesn't bloat the stroke with duplicate points.
+const MIN_STROKE_STEP: f32 = 0.002;
+
 /// A crop-ratio control action, collected from the sidebar widgets and applied
 /// after the layout closure so the nested combo box needn't borrow `self`.
 enum RatioAction {
@@ -889,6 +992,7 @@ impl RpeApp {
             working_id: None,
             history: EditHistory::default(),
             crop_edit: None,
+            mask_edit: None,
             zoom: PreviewZoom::default(),
             import_overlay: None,
             importer: Importer::default(),
@@ -1063,8 +1167,10 @@ impl RpeApp {
                 .map(|a| a.develop.clone())
                 .unwrap_or_default();
             self.working_id = active;
-            // Crop mode is per-photo; drop it when the active asset changes.
+            // Crop and masking modes are per-photo; drop them when the active
+            // asset changes.
             self.crop_edit = None;
+            self.mask_edit = None;
             // The zoom mode and level carry over (Lightroom-style: stepping
             // through photos at 1:1 stays at 1:1) but the pan doesn't.
             self.zoom.recenter();
@@ -1106,6 +1212,7 @@ impl RpeApp {
             self.history.settled = prev;
             self.save_working();
             self.sync_crop_edit();
+            self.sync_mask_edit();
         }
     }
 
@@ -1116,6 +1223,7 @@ impl RpeApp {
             self.history.settled = next;
             self.save_working();
             self.sync_crop_edit();
+            self.sync_mask_edit();
         }
     }
 
@@ -1127,6 +1235,150 @@ impl RpeApp {
         if let Some(edit) = self.crop_edit.as_mut() {
             edit.crop = self.working.crop.unwrap_or_default();
             edit.active = None;
+        }
+    }
+
+    /// `M`: enter masking mode, or leave it if already active.
+    fn toggle_mask_mode(&mut self) {
+        if self.mask_edit.is_some() {
+            self.exit_mask_mode();
+        } else {
+            self.enter_mask_mode();
+        }
+    }
+
+    /// Enter masking mode, selecting the most recent existing mask (Lightroom
+    /// shows the latest) or leaving `active` empty until the first stroke or
+    /// "+ Add" creates one. A no-op while cropping — the two tools are
+    /// mutually exclusive and crop owns the pointer.
+    fn enter_mask_mode(&mut self) {
+        if self.crop_edit.is_some() || self.mask_edit.is_some() {
+            return;
+        }
+        self.mask_edit = Some(MaskEdit {
+            active: self.working.masks.len().checked_sub(1),
+            brush: BrushParams::default(),
+            painting: false,
+            show_overlay: true,
+            overlay: None,
+        });
+    }
+
+    fn exit_mask_mode(&mut self) {
+        self.mask_edit = None;
+    }
+
+    /// Keep the active-mask index valid after an undo/redo/reset changed
+    /// `working.masks` out from under the session; drop any in-progress stroke
+    /// and the stale overlay cache.
+    fn sync_mask_edit(&mut self) {
+        let n = self.working.masks.len();
+        if let Some(edit) = self.mask_edit.as_mut() {
+            edit.painting = false;
+            edit.overlay = None;
+            edit.active = if n == 0 {
+                None
+            } else {
+                Some(edit.active.map_or(n - 1, |i| i.min(n - 1)))
+            };
+        }
+    }
+
+    /// Append a fresh empty mask and select it. Undoable like any edit.
+    fn add_brush_mask(&mut self) {
+        self.working.masks.push(new_empty_brush_mask());
+        let idx = self.working.masks.len() - 1;
+        if let Some(edit) = self.mask_edit.as_mut() {
+            edit.active = Some(idx);
+            edit.overlay = None;
+        }
+        self.save_working();
+    }
+
+    /// Remove the active mask and re-point the selection. Undoable.
+    fn delete_active_mask(&mut self) {
+        let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+            return;
+        };
+        if idx >= self.working.masks.len() {
+            return;
+        }
+        self.working.masks.remove(idx);
+        self.save_working();
+        self.sync_mask_edit();
+    }
+
+    /// Begin a brush stroke at `screen`, creating the active mask first if the
+    /// session doesn't have one. The whole press→drag→release is one undo step
+    /// because `record_history` only commits once the pointer is up.
+    fn brush_begin(&mut self, img_rect: egui::Rect, screen: egui::Pos2) {
+        let Some(params) = self.mask_edit.as_ref().map(|e| e.brush) else {
+            return;
+        };
+        // Resolve (or lazily create) the mask to paint into.
+        let idx = match self.mask_edit.as_ref().and_then(|e| e.active) {
+            Some(i) if i < self.working.masks.len() => i,
+            _ => {
+                self.working.masks.push(new_empty_brush_mask());
+                let i = self.working.masks.len() - 1;
+                if let Some(edit) = self.mask_edit.as_mut() {
+                    edit.active = Some(i);
+                }
+                i
+            }
+        };
+        let uv = img_uv(img_rect, screen);
+        // `MaskGeometry` has a single `Brush` variant today (gradients arrive in
+        // P3, #175), so this destructure is irrefutable — a plain `let`, which
+        // the compiler will force us to widen when the enum grows.
+        let MaskGeometry::Brush { strokes } = &mut self.working.masks[idx].geometry;
+        strokes.push(BrushStroke {
+            points: vec![StrokePoint {
+                pos: uv,
+                pressure: 1.0,
+            }],
+            size: params.size,
+            feather: params.feather,
+            flow: params.flow,
+            density: params.density,
+            erase: params.erase,
+        });
+        if let Some(edit) = self.mask_edit.as_mut() {
+            edit.painting = true;
+        }
+        self.save_working();
+    }
+
+    /// Extend the in-progress stroke with another sample, skipping points that
+    /// barely moved so a held-still pointer doesn't bloat the polyline.
+    /// `pressure` is a constant 1.0 — egui surfaces stylus force only on touch
+    /// events, not the mouse/pen pointer path, so P2 records uniform pressure.
+    fn brush_extend(&mut self, img_rect: egui::Rect, screen: egui::Pos2) {
+        let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+            return;
+        };
+        if idx >= self.working.masks.len() {
+            return;
+        }
+        let uv = img_uv(img_rect, screen);
+        let mut appended = false;
+        // Single-variant enum today — see `brush_begin`.
+        let MaskGeometry::Brush { strokes } = &mut self.working.masks[idx].geometry;
+        if let Some(stroke) = strokes.last_mut() {
+            let far_enough = stroke.points.last().is_none_or(|p| {
+                let (dx, dy) = (p.pos[0] - uv[0], p.pos[1] - uv[1]);
+                dx * dx + dy * dy > MIN_STROKE_STEP * MIN_STROKE_STEP
+            });
+            if far_enough {
+                stroke.points.push(StrokePoint {
+                    pos: uv,
+                    pressure: 1.0,
+                });
+                appended = true;
+            }
+        }
+        if appended {
+            self.save_working();
         }
     }
 
@@ -2301,9 +2553,13 @@ impl RpeApp {
             compare,
         } = frame;
         let cropping = self.crop_edit.is_some();
+        let masking = self.mask_edit.is_some();
+        // Crop and masking both take the pointer for their own overlay; the
+        // ordinary pan/click/zoom gesture set is theirs to supersede.
+        let tool_owns_pointer = cropping || masking;
         let mut avail = ui.available_size();
         avail.y = (avail.y - ZOOM_BAR_HEIGHT).max(0.0);
-        let sense = if cropping {
+        let sense = if tool_owns_pointer {
             egui::Sense::hover()
         } else {
             egui::Sense::click_and_drag()
@@ -2313,13 +2569,13 @@ impl RpeApp {
         let ppp = ctx.pixels_per_point();
 
         // Gestures first, against the geometry cached at the last paint, so
-        // this frame's rect already reflects this frame's pan/zoom. In crop
-        // mode `resp` is hover-only (the crop overlay owns the drag/click
-        // pointer below), but Ctrl+scroll still zooms about the pointer —
-        // the rest of the non-crop gesture set (click-to-toggle, drag-to-pan,
-        // the zoom/grab cursor) is superseded by the crop overlay's own
+        // this frame's rect already reflects this frame's pan/zoom. In crop or
+        // masking mode `resp` is hover-only (the tool overlay owns the
+        // drag/click pointer below), but Ctrl+scroll still zooms about the
+        // pointer — the rest of the non-tool gesture set (click-to-toggle,
+        // drag-to-pan, the zoom/grab cursor) is superseded by the tool's own
         // handling.
-        if cropping {
+        if tool_owns_pointer {
             self.zoom_on_scroll(ui, &resp);
         } else {
             let dragging = resp.dragged_by(egui::PointerButton::Primary);
@@ -2450,6 +2706,8 @@ impl RpeApp {
         }
         if cropping {
             self.crop_interact_and_paint(ui, ctx, img_rect, area);
+        } else if masking {
+            self.mask_interact_and_paint(ui, ctx, img_rect, area);
         }
 
         ui.vertical_centered(|ui| {
@@ -2775,10 +3033,140 @@ impl RpeApp {
 
     /// Enter crop mode, seeding the editable rect from the active crop (or the
     /// full frame if there is none). No-op if already cropping.
+    /// Masking mode's pointer + overlay pass over the fitted/zoomed preview,
+    /// analogous to [`Self::crop_interact_and_paint`]. A primary drag paints
+    /// the active mask; the coverage overlay and a brush-size cursor ring are
+    /// drawn on top. Called from [`Self::preview_image`] once the image rect is
+    /// known, so painting maps screen → normalized frame under any zoom/pan.
+    fn mask_interact_and_paint(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        img_rect: egui::Rect,
+        area: egui::Rect,
+    ) {
+        if self.mask_edit.is_none() {
+            return;
+        }
+        let id = ui.id().with("mask_paint");
+        let resp = ui.interact(area, id, egui::Sense::click_and_drag());
+
+        // Primary press/drag paints; releasing ends the stroke (its undo step
+        // is committed by `record_history` once no pointer is down).
+        let primary_down =
+            resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
+        if primary_down {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let painting = self.mask_edit.as_ref().is_some_and(|e| e.painting);
+                if painting {
+                    self.brush_extend(img_rect, pos);
+                } else {
+                    self.brush_begin(img_rect, pos);
+                }
+            }
+        } else if let Some(edit) = self.mask_edit.as_mut() {
+            edit.painting = false;
+        }
+
+        // Coverage overlay (red tint), clipped to the preview area so a zoomed
+        // image can't paint it over neighboring panels.
+        ui.scope(|ui| {
+            ui.set_clip_rect(area.intersect(ui.clip_rect()));
+            self.draw_coverage_overlay(ui, ctx, img_rect);
+        });
+
+        // Brush-size cursor ring at the pointer (radius = size × frame long edge,
+        // in screen points).
+        if let Some(pos) = resp.hover_pos().or_else(|| resp.interact_pointer_pos()) {
+            if area.contains(pos) {
+                if let Some(edit) = self.mask_edit.as_ref() {
+                    let long_edge = img_rect.width().max(img_rect.height());
+                    let r = (edit.brush.size * long_edge).max(1.0);
+                    let color = if edit.brush.erase {
+                        egui::Color32::from_rgb(120, 180, 255)
+                    } else {
+                        egui::Color32::WHITE
+                    };
+                    let painter = ui.painter_at(area);
+                    painter.circle_stroke(pos, r, egui::Stroke::new(1.5_f32, color));
+                    painter.circle_stroke(
+                        pos,
+                        r,
+                        egui::Stroke::new(0.5_f32, egui::Color32::from_black_alpha(160)),
+                    );
+                }
+            }
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+    }
+
+    /// Build (or reuse) and paint the active mask's coverage overlay over
+    /// `img_rect`. Cached by mask value + grid dims, so it only rebuilds when
+    /// the mask changes (a new stroke, edited param) or the aspect changes.
+    fn draw_coverage_overlay(&mut self, ui: &egui::Ui, ctx: &egui::Context, img_rect: egui::Rect) {
+        let show = self.mask_edit.as_ref().is_some_and(|e| e.show_overlay);
+        let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+            return;
+        };
+        if !show || idx >= self.working.masks.len() {
+            return;
+        }
+
+        // Grid: ~OVERLAY_LONG on the long edge, in the frame's aspect.
+        let aspect = img_rect.width() / img_rect.height().max(1.0);
+        let (w, h) = if aspect >= 1.0 {
+            (
+                OVERLAY_LONG,
+                (OVERLAY_LONG as f32 / aspect).round() as usize,
+            )
+        } else {
+            (
+                (OVERLAY_LONG as f32 * aspect).round() as usize,
+                OVERLAY_LONG,
+            )
+        };
+        let (w, h) = (w.max(1), h.max(1));
+
+        let stale = self
+            .mask_edit
+            .as_ref()
+            .and_then(|e| e.overlay.as_ref())
+            .is_none_or(|o| o.dims != (w, h) || o.mask != self.working.masks[idx]);
+        if stale {
+            let mask = &self.working.masks[idx];
+            let cov = rpe_core::coverage_in_frame(mask, w, h);
+            let opacity = mask.opacity.clamp(0.0, 1.0);
+            let pixels: Vec<egui::Color32> = cov
+                .iter()
+                .map(|&c| {
+                    let a = (c * opacity * OVERLAY_ALPHA).clamp(0.0, 1.0);
+                    egui::Color32::from_rgba_unmultiplied(255, 60, 60, (a * 255.0) as u8)
+                })
+                .collect();
+            let image = egui::ColorImage::new([w, h], pixels);
+            let tex = ctx.load_texture("mask_overlay", image, egui::TextureOptions::LINEAR);
+            let cache = OverlayCache {
+                mask: mask.clone(),
+                dims: (w, h),
+                tex,
+            };
+            if let Some(edit) = self.mask_edit.as_mut() {
+                edit.overlay = Some(cache);
+            }
+        }
+
+        if let Some(o) = self.mask_edit.as_ref().and_then(|e| e.overlay.as_ref()) {
+            egui::Image::new(SizedTexture::new(o.tex.id(), img_rect.size())).paint_at(ui, img_rect);
+        }
+    }
+
     fn enter_crop_mode(&mut self) {
         if self.crop_edit.is_some() {
             return;
         }
+        // Crop and masking are mutually exclusive tools; entering crop leaves
+        // masking.
+        self.mask_edit = None;
         self.crop_edit = Some(CropEdit {
             crop: self.working.crop.unwrap_or_default(),
             entered: self.working.crop,
@@ -4408,11 +4796,204 @@ impl RpeApp {
             self.save_working();
         }
 
+        self.masking_controls(ui);
+
         ui.separator();
         if ui.button("Reset develop").clicked() {
             self.working = DevelopSettings::default();
             self.save_working();
             self.sync_crop_edit();
+            self.sync_mask_edit();
+        }
+    }
+
+    /// The Masking panel section: enter/leave the tool, pick/add/delete masks,
+    /// tune the brush, and edit the active mask's local adjustments. Painting
+    /// itself happens over the preview (see [`Self::mask_interact_and_paint`]).
+    fn masking_controls(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Masking").strong());
+            if self.mask_edit.is_some() {
+                if ui
+                    .button("Done")
+                    .on_hover_text("Leave masking (M)")
+                    .clicked()
+                {
+                    self.exit_mask_mode();
+                }
+            } else if ui
+                .add_enabled(self.crop_edit.is_none(), egui::Button::new("Brush"))
+                .on_hover_text("Paint a local-adjustment mask (M)")
+                .clicked()
+            {
+                self.enter_mask_mode();
+            }
+        });
+        if self.mask_edit.is_none() {
+            return;
+        }
+        ui.small("Drag on the photo to paint. Ctrl+wheel zooms.");
+
+        // --- mask list ---
+        let count = self.working.masks.len();
+        let active = self.mask_edit.as_ref().and_then(|e| e.active);
+        let mut mask_action: Option<MaskAction> = None;
+        ui.horizontal_wrapped(|ui| {
+            for i in 0..count {
+                if ui
+                    .selectable_label(active == Some(i), format!("Mask {}", i + 1))
+                    .clicked()
+                {
+                    mask_action = Some(MaskAction::Select(i));
+                }
+            }
+            if ui
+                .button("+ Add")
+                .on_hover_text("Add a new brush mask")
+                .clicked()
+            {
+                mask_action = Some(MaskAction::Add);
+            }
+        });
+
+        // Overlay toggle.
+        let mut show_overlay = self.mask_edit.as_ref().is_some_and(|e| e.show_overlay);
+        if ui
+            .checkbox(&mut show_overlay, "Show coverage overlay")
+            .changed()
+        {
+            if let Some(edit) = self.mask_edit.as_mut() {
+                edit.show_overlay = show_overlay;
+            }
+        }
+
+        // --- active-mask editor ---
+        if let Some(idx) = active.filter(|&i| i < count) {
+            ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE).max(80.0);
+            let fine = ui.input(|i| {
+                self.keymap
+                    .gesture_active(MouseGesture::FineAdjust, i.modifiers)
+            });
+            let mut changed = false;
+
+            ui.horizontal(|ui| {
+                if ui.button("Delete mask").clicked() {
+                    mask_action = Some(MaskAction::Delete);
+                }
+                let m = &mut self.working.masks[idx];
+                changed |= ui
+                    .checkbox(&mut m.invert, "Invert")
+                    .on_hover_text("Adjust everywhere the mask does not cover")
+                    .changed();
+            });
+
+            // Mask value fields + brush params. `m` and `brush` are disjoint
+            // fields of `self`, so both may be borrowed across the sliders.
+            {
+                let m = &mut self.working.masks[idx];
+                changed |= slider(ui, "Opacity", &mut m.opacity, 0.0..=1.0, 1.0, fine);
+
+                ui.separator();
+                ui.label("Brush");
+                let bd = BrushParams::default();
+                let brush = &mut self.mask_edit.as_mut().expect("masking").brush;
+                // Brush params don't touch `working`, so they never set `changed`.
+                slider(ui, "Size", &mut brush.size, 0.005..=0.5, bd.size, fine);
+                slider(
+                    ui,
+                    "Feather",
+                    &mut brush.feather,
+                    0.0..=1.0,
+                    bd.feather,
+                    fine,
+                );
+                slider(ui, "Flow", &mut brush.flow, 0.0..=1.0, bd.flow, fine);
+                slider(
+                    ui,
+                    "Density",
+                    &mut brush.density,
+                    0.0..=1.0,
+                    bd.density,
+                    fine,
+                );
+                ui.checkbox(&mut brush.erase, "Erase")
+                    .on_hover_text("Subtract from the mask instead of adding");
+            }
+
+            // --- local adjustments (reuse the develop slider widgets) ---
+            ui.separator();
+            ui.label("Adjustments");
+            let d = LocalAdjustments::default();
+            let a = &mut self.working.masks[idx].adjustments;
+            changed |= slider(
+                ui,
+                "Exposure",
+                &mut a.exposure,
+                -5.0..=5.0,
+                d.exposure,
+                fine,
+            );
+            changed |= slider(
+                ui,
+                "Contrast",
+                &mut a.contrast,
+                -100.0..=100.0,
+                d.contrast,
+                fine,
+            );
+            changed |= slider(
+                ui,
+                "Highlights",
+                &mut a.highlights,
+                -100.0..=100.0,
+                d.highlights,
+                fine,
+            );
+            changed |= slider(
+                ui,
+                "Shadows",
+                &mut a.shadows,
+                -100.0..=100.0,
+                d.shadows,
+                fine,
+            );
+            changed |= slider(ui, "Whites", &mut a.whites, -100.0..=100.0, d.whites, fine);
+            changed |= slider(ui, "Blacks", &mut a.blacks, -100.0..=100.0, d.blacks, fine);
+            changed |= slider(
+                ui,
+                "Vibrance",
+                &mut a.vibrance,
+                -100.0..=100.0,
+                d.vibrance,
+                fine,
+            );
+            changed |= slider(
+                ui,
+                "Saturation",
+                &mut a.saturation,
+                -100.0..=100.0,
+                d.saturation,
+                fine,
+            );
+
+            if changed {
+                self.save_working();
+            }
+        } else {
+            ui.small("No mask yet — click “+ Add” or start painting.");
+        }
+
+        match mask_action {
+            Some(MaskAction::Select(i)) => {
+                if let Some(edit) = self.mask_edit.as_mut() {
+                    edit.active = Some(i);
+                    edit.overlay = None;
+                }
+            }
+            Some(MaskAction::Add) => self.add_brush_mask(),
+            Some(MaskAction::Delete) => self.delete_active_mask(),
+            None => {}
         }
     }
 
@@ -4495,6 +5076,7 @@ impl RpeApp {
                 Action::CropCancel => self.cancel_crop(),
                 Action::CropFlipRatio => self.flip_crop_ratio(),
                 Action::EnterCropMode => self.enter_crop_mode(),
+                Action::ToggleMaskMode => self.toggle_mask_mode(),
                 Action::NavigatePrevious => self.navigate(-1),
                 Action::NavigateNext => self.navigate(1),
                 Action::ZoomIn => self.zoom.zoom_by(zoom::KEY_STEP, None),
@@ -5953,6 +6535,148 @@ mod smoke {
         app.session.enter_module(Module::Develop);
         app.sync_working();
         (app, ids)
+    }
+
+    #[test]
+    fn img_uv_inverts_the_image_rect() {
+        // Screen point -> normalized frame coord, the inverse of the image
+        // rect the preview paints under (any) zoom/pan.
+        let r = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(200.0, 100.0));
+        assert_eq!(img_uv(r, egui::pos2(10.0, 20.0)), [0.0, 0.0]);
+        assert_eq!(img_uv(r, egui::pos2(210.0, 120.0)), [1.0, 1.0]);
+        assert_eq!(img_uv(r, egui::pos2(110.0, 70.0)), [0.5, 0.5]);
+        // Off-image is allowed (a stroke may spill past the frame edge).
+        let uv = img_uv(r, egui::pos2(0.0, 0.0));
+        assert!(uv[0] < 0.0 && uv[1] < 0.0);
+    }
+
+    /// The active mask's strokes, or a panic if it isn't a brush mask.
+    fn brush_strokes(app: &RpeApp, idx: usize) -> &[BrushStroke] {
+        let MaskGeometry::Brush { strokes } = &app.working.masks[idx].geometry;
+        strokes
+    }
+
+    #[test]
+    fn a_brush_stroke_creates_the_mask_and_lands_as_one_undo_step() {
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        assert!(app.mask_edit.is_some());
+        assert!(
+            app.working.masks.is_empty(),
+            "no mask until the first stroke"
+        );
+
+        // A press+drag over a 100x100 image, then release.
+        let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        app.brush_begin(r, egui::pos2(50.0, 50.0));
+        app.brush_extend(r, egui::pos2(60.0, 50.0));
+        app.brush_extend(r, egui::pos2(70.0, 50.0));
+
+        // One mask, one stroke, three samples mapped to normalized coords.
+        assert_eq!(
+            app.working.masks.len(),
+            1,
+            "the first stroke created a mask"
+        );
+        assert_eq!(app.mask_edit.as_ref().unwrap().active, Some(0));
+        let strokes = brush_strokes(&app, 0);
+        assert_eq!(strokes.len(), 1, "one stroke");
+        assert_eq!(strokes[0].points.len(), 3, "three samples");
+        assert_eq!(strokes[0].points[0].pos, [0.5, 0.5]);
+        assert_eq!(strokes[0].points[2].pos, [0.7, 0.5]);
+        // Brush params were captured onto the stroke.
+        assert_eq!(strokes[0].size, BrushParams::default().size);
+
+        // Releasing the pointer commits the whole stroke as a single undo step.
+        app.commit_edit();
+        assert_eq!(app.history.undo.len(), 1, "the stroke is one undo step");
+
+        // Undo removes the stroke (and the mask created with it); the session
+        // re-points to "no active mask".
+        app.undo();
+        assert!(app.working.masks.is_empty(), "undo removed the stroke+mask");
+        assert_eq!(app.mask_edit.as_ref().unwrap().active, None);
+
+        // A local-adjustment edit on a mask is its own undo step.
+        app.redo();
+        assert_eq!(app.working.masks.len(), 1);
+        app.working.masks[0].adjustments.exposure = 1.0;
+        app.commit_edit();
+        assert_eq!(
+            app.history.undo.len(),
+            2,
+            "the slider edit is a second step"
+        );
+    }
+
+    #[test]
+    fn brush_extend_skips_near_duplicate_samples() {
+        // A held-still pointer must not bloat the stroke: samples closer than
+        // MIN_STROKE_STEP to the last one are dropped.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1000.0, 1000.0));
+        app.brush_begin(r, egui::pos2(500.0, 500.0));
+        app.brush_extend(r, egui::pos2(500.5, 500.0)); // 0.0005 normalized: dropped
+        assert_eq!(
+            brush_strokes(&app, 0)[0].points.len(),
+            1,
+            "duplicate dropped"
+        );
+        app.brush_extend(r, egui::pos2(560.0, 500.0)); // 0.06 normalized: kept
+        assert_eq!(brush_strokes(&app, 0)[0].points.len(), 2, "real move kept");
+    }
+
+    #[test]
+    fn a_pointer_drag_over_the_preview_paints_the_active_mask() {
+        // Drive real egui pointer events through the actual masking-mode
+        // interaction (screen -> uv, drag_started/extend wiring), the outermost
+        // headlessly drivable surface for the brush.
+        use egui::{Event, PointerButton};
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.mask_interact_and_paint(ui, &ctx, rect, rect);
+            },
+            app,
+        );
+
+        // Press and hold, then drag across, then release — one event group per
+        // frame so the button-down state persists across steps (egui remembers
+        // it until the release), exercising begin -> extend -> stop.
+        let press = |pressed, p: egui::Pos2| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        harness.event(press(true, egui::pos2(40.0, 100.0)));
+        harness.step();
+        harness.event(Event::PointerMoved(egui::pos2(90.0, 100.0)));
+        harness.step();
+        harness.event(Event::PointerMoved(egui::pos2(140.0, 100.0)));
+        harness.step();
+        harness.event(press(false, egui::pos2(140.0, 100.0)));
+        harness.step();
+
+        let app = harness.state();
+        assert_eq!(app.working.masks.len(), 1, "the drag created a mask");
+        let strokes = brush_strokes(app, 0);
+        assert_eq!(strokes.len(), 1, "one stroke for the drag");
+        assert!(
+            strokes[0].points.len() >= 2,
+            "begin + at least one extend, got {}",
+            strokes[0].points.len()
+        );
+        // First sample maps (40,100) on the 200x200 rect to (0.2, 0.5).
+        assert!((strokes[0].points[0].pos[0] - 0.2).abs() < 1e-4);
+        assert!((strokes[0].points[0].pos[1] - 0.5).abs() < 1e-4);
+        // The pointer is up again, so painting stopped.
+        assert!(!app.mask_edit.as_ref().unwrap().painting);
     }
 
     #[test]

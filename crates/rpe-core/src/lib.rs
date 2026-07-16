@@ -33,6 +33,7 @@ pub use develop::{
 };
 pub use error::{CoreError, Result};
 pub use export::{ExportFormat, DEFAULT_JPEG_QUALITY};
+pub use mask::coverage_in_frame;
 pub use metadata::{CfaColor, GpsCoord, ImageMetadata, Orientation};
 pub use micro::MicroReport;
 pub use parity::{compare as parity_compare, ParityOptions, ParityReport};
