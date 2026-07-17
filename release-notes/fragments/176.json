@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "176",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Select a photo's subject automatically as a local-adjustment mask; the selection model downloads once on first use."
+}

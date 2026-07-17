@@ -266,6 +266,66 @@ pub enum MaskGeometry {
         radius: [f32; 2],
         feather: f32,
     },
+    /// A baked coverage raster (P4): `width`×`height` grid of `u8` coverage
+    /// levels (0 = none, 255 = full) spanning the full `[0,1]²` cropped,
+    /// oriented frame, sampled bilinearly. This is how AI selections persist —
+    /// the model runs once at creation and the resulting coverage is stored,
+    /// so rendering never needs the model (and can't drift across model
+    /// versions). Serialized zlib-compressed + base64 (see [`raster_codec`]);
+    /// in memory it stays a raw buffer for fast sampling.
+    Raster {
+        width: u32,
+        height: u32,
+        #[serde(with = "raster_codec")]
+        data: Vec<u8>,
+    },
+}
+
+impl MaskGeometry {
+    /// Bake a `[0,1]` coverage buffer (row-major, `width`×`height`) into a
+    /// [`MaskGeometry::Raster`], quantizing to `u8`.
+    pub fn raster_from_coverage(width: u32, height: u32, coverage: &[f32]) -> Self {
+        debug_assert_eq!(coverage.len(), (width as usize) * (height as usize));
+        let data = coverage
+            .iter()
+            .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect();
+        MaskGeometry::Raster {
+            width,
+            height,
+            data,
+        }
+    }
+}
+
+/// Serde codec for [`MaskGeometry::Raster`] data: zlib-compress then base64 so
+/// a ~1 MB coverage grid stores as tens of KB of JSON instead of a megabyte of
+/// number literals. Decode is the exact inverse; corrupt input is a data error,
+/// not a panic.
+mod raster_codec {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine as _;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::io::{Read, Write};
+
+    pub fn serialize<S: Serializer>(data: &[u8], ser: S) -> Result<S::Ok, S::Error> {
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(data).map_err(serde::ser::Error::custom)?;
+        let compressed = enc.finish().map_err(serde::ser::Error::custom)?;
+        STANDARD.encode(compressed).serialize(ser)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<u8>, D::Error> {
+        let b64 = String::deserialize(de)?;
+        let compressed = STANDARD
+            .decode(b64.as_bytes())
+            .map_err(serde::de::Error::custom)?;
+        let mut data = Vec::new();
+        flate2::read::ZlibDecoder::new(compressed.as_slice())
+            .read_to_end(&mut data)
+            .map_err(serde::de::Error::custom)?;
+        Ok(data)
+    }
 }
 
 fn default_mask_opacity() -> f32 {
@@ -857,5 +917,45 @@ mod tests {
         let json = d.to_json().unwrap();
         let back = DevelopSettings::from_json(&json).unwrap();
         assert_eq!(d, back);
+    }
+
+    #[test]
+    fn raster_geometry_roundtrips_compressed() {
+        // A raster mask (P4 AI selections) round-trips exactly, and its
+        // payload serializes as one compressed base64 string, not a JSON
+        // number array — a 64x64 grid must stay far under the ~12 KB the raw
+        // numbers would take.
+        let coverage: Vec<f32> = (0..64 * 64).map(|i| (i % 256) as f32 / 255.0).collect();
+        let d = DevelopSettings {
+            masks: vec![Mask::from_geometry(MaskGeometry::raster_from_coverage(
+                64, 64, &coverage,
+            ))],
+            ..Default::default()
+        };
+        let json = d.to_json().unwrap();
+        assert_eq!(DevelopSettings::from_json(&json).unwrap(), d);
+        assert!(
+            !json.contains("\"data\":["),
+            "raster data must not serialize as a number array"
+        );
+        assert!(
+            json.len() < 4096,
+            "compressed raster JSON unexpectedly large: {} bytes",
+            json.len()
+        );
+    }
+
+    #[test]
+    fn corrupt_raster_data_is_an_error_not_a_panic() {
+        for bad in [
+            r#"{"type":"raster","width":2,"height":1,"data":"not base64!!"}"#,
+            // Valid base64 of bytes that aren't a zlib stream.
+            r#"{"type":"raster","width":2,"height":1,"data":"AAAA"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<MaskGeometry>(bad).is_err(),
+                "corrupt raster payload must fail to deserialize: {bad}"
+            );
+        }
     }
 }

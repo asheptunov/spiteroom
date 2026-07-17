@@ -1,0 +1,21 @@
+[package]
+name = "rpe-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "AI mask inference for RawPhotoEditor: ONNX subject segmentation via ort."
+
+[dependencies]
+# ONNX Runtime. Sync API (no async runtime anywhere in the workspace); the
+# coreml feature is a no-op off macOS, CPU EP is the universal fallback.
+ort.workspace = true
+# Model download verification (pinned sha256) — same crate the release
+# pipeline already uses.
+sha2.workspace = true
+# Model download over HTTPS; ureq is the workspace's sync HTTP client.
+ureq.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
