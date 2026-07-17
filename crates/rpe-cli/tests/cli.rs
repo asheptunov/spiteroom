@@ -154,6 +154,50 @@ fn info_missing_asset_fails() {
     rpe(&cat).args(["info", "999"]).assert().failure();
 }
 
+#[test]
+fn develop_noise_reduction_set_show_and_catalog_reload() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    let cat = Catalog::open(&cat_path).unwrap();
+    let id = insert_missing_asset(
+        &cat,
+        &dir.path().join("noisy.arw"),
+        "nr-settings-hash",
+        "2026-07-16T10:00:00",
+    );
+    drop(cat);
+
+    rpe(&cat_path)
+        .args([
+            "develop",
+            "set",
+            &id.to_string(),
+            "--color-nr",
+            "60",
+            "--luma-nr",
+            "35",
+        ])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("develop updated").and(predicate::str::contains(
+                "noise reduce  : Color 60, Luminance 35",
+            )),
+        );
+
+    rpe(&cat_path)
+        .args(["develop", "show", &id.to_string()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "noise reduce  : Color 60, Luminance 35",
+        ));
+
+    let reopened = Catalog::open(&cat_path).unwrap();
+    let settings = reopened.get(id).unwrap().unwrap().develop;
+    assert_eq!((settings.color_nr, settings.luma_nr), (60.0, 35.0));
+}
+
 /// The full user flow over a real RAW, through the binary: import a roll,
 /// see its frames in `list`, inspect one in `info`, develop one with
 /// `render`. This is the CLI-level counterpart of the engine E2Es — it pins

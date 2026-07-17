@@ -130,8 +130,8 @@ enum Command {
         /// `--set exposure=1.0 --set contrast=50`. Fields: exposure, contrast,
         /// highlights, shadows, whites, blacks, vibrance, saturation, dehaze,
         /// sharpen_amount, sharpen_radius, sharpen_detail, sharpen_masking,
-        /// temperature, tint, profile (camera|monochrome|linear). Omit for a
-        /// defaults render.
+        /// color_nr, luma_nr, temperature, tint, profile
+        /// (camera|monochrome|linear). Omit for a defaults render.
         #[arg(long = "set", value_name = "FIELD=VALUE")]
         set: Vec<String>,
         /// Longer side both images are resized to before comparison.
@@ -271,6 +271,12 @@ enum DevelopAction {
         /// Sharpening edge mask threshold, 0-100 (0 sharpens everywhere).
         #[arg(long)]
         sharpen_masking: Option<f32>,
+        /// Color noise reduction, 0-100 (default 25).
+        #[arg(long)]
+        color_nr: Option<f32>,
+        /// Luminance noise reduction, 0-100 (default 0).
+        #[arg(long)]
+        luma_nr: Option<f32>,
         /// Custom white-balance temperature in Kelvin.
         #[arg(long)]
         wb_temp: Option<f32>,
@@ -875,6 +881,8 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             sharpen_radius,
             sharpen_detail,
             sharpen_masking,
+            color_nr,
+            luma_nr,
             wb_temp,
             wb_tint,
             wb_asshot,
@@ -924,6 +932,12 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             }
             if let Some(v) = sharpen_masking {
                 d.sharpen.masking = v;
+            }
+            if let Some(v) = color_nr {
+                d.color_nr = v;
+            }
+            if let Some(v) = luma_nr {
+                d.luma_nr = v;
             }
             if wb_asshot {
                 d.white_balance = WhiteBalance::AsShot;
@@ -1133,6 +1147,13 @@ fn print_develop(d: &DevelopSettings) {
             s.amount, s.radius, s.detail, s.masking
         );
     }
+    let defaults = DevelopSettings::default();
+    if (d.color_nr, d.luma_nr) != (defaults.color_nr, defaults.luma_nr) {
+        println!(
+            "  noise reduce  : Color {:.0}, Luminance {:.0}",
+            d.color_nr, d.luma_nr
+        );
+    }
     if let Some(c) = d.crop {
         if !c.is_full_frame() {
             println!(
@@ -1174,5 +1195,21 @@ fn truncate(s: &str, n: usize) -> String {
         s.to_string()
     } else {
         format!("{}…", s.chars().take(n - 1).collect::<String>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parity_apply_set_reaches_both_noise_reduction_amounts() {
+        let mut settings = DevelopSettings::default();
+        apply_set(
+            &mut settings,
+            &["color_nr=60".to_string(), "luma_nr=35".to_string()],
+        )
+        .unwrap();
+        assert_eq!((settings.color_nr, settings.luma_nr), (60.0, 35.0));
     }
 }
