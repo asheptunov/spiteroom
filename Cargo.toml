@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update"]
+members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update", "crates/rpe-ai"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ authors = ["RawPhotoEditor"]
 rpe-core = { path = "crates/rpe-core" }
 rpe-catalog = { path = "crates/rpe-catalog" }
 rpe-update = { path = "crates/rpe-update" }
+rpe-ai = { path = "crates/rpe-ai" }
 
 # RAW decoding + image handling
 rawler = "0.7"
@@ -27,6 +28,16 @@ rusqlite = { version = "0.40", features = ["bundled", "backup"] }
 rayon = "1"
 walkdir = "2"
 sha2 = "0.10"
+
+# Baked mask rasters (issue #176): AI coverage maps persist inside
+# develop_json, zlib-compressed + base64 so the render never needs the model.
+# flate2's pure-Rust backend avoids a C zlib build on the Windows target.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+base64 = "0.22"
+
+# AI mask inference (issue #176): ONNX Runtime via ort, sync API to match the
+# std::thread worker pattern; CoreML EP on macOS with CPU fallback everywhere.
+ort = { version = "2.0.0-rc.12", features = ["coreml"] }
 
 # Misc
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }

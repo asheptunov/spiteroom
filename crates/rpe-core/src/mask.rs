@@ -221,8 +221,48 @@ fn geometry_coverage(geometry: &MaskGeometry, frame: &CoverageFrame) -> Vec<f32>
             radius,
             feather,
         } => fill_radial(&mut cov, *center, *radius, *feather, frame),
+        MaskGeometry::Raster {
+            width,
+            height,
+            data,
+        } => fill_raster(&mut cov, *width, *height, data, frame),
     }
     cov
+}
+
+/// Baked-raster coverage (P4 AI selections): bilinearly sample the stored
+/// `width`×`height` `u8` grid at each buffer pixel's final-frame position. The
+/// grid spans the full `[0,1]²` final frame with samples at texel centers
+/// (`(i + 0.5) / width`), clamped at the edges; positions outside the final
+/// frame read 0 — the raster was baked for the visible frame, so uncovered
+/// working pixels carry no effect.
+fn fill_raster(cov: &mut [f32], width: u32, height: u32, data: &[u8], frame: &CoverageFrame) {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || data.len() < w * h {
+        return; // malformed raster: no coverage rather than a panic
+    }
+    for iy in 0..frame.buf_h {
+        for ix in 0..frame.buf_w {
+            let (u, v) = frame.to_final(
+                frame.origin.0 + ix as f32 + 0.5,
+                frame.origin.1 + iy as f32 + 0.5,
+            );
+            if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                continue;
+            }
+            // Texel-center sampling: u=0 hits the center of column 0's left
+            // half; clamp keeps the 2×2 fetch in bounds at the borders.
+            let px = (u * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+            let py = (v * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+            let (x0, y0) = (px as usize, py as usize);
+            let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+            let (fx, fy) = (px - x0 as f32, py - y0 as f32);
+            let s = |x: usize, y: usize| data[y * w + x] as f32 / 255.0;
+            let top = s(x0, y0) * (1.0 - fx) + s(x1, y0) * fx;
+            let bot = s(x0, y1) * (1.0 - fx) + s(x1, y1) * fx;
+            cov[iy * frame.buf_w + ix] = top * (1.0 - fy) + bot * fy;
+        }
+    }
 }
 
 /// Linear-gradient coverage: each buffer pixel's final-frame position projects
@@ -694,6 +734,133 @@ mod tests {
             radius,
             feather,
         })
+    }
+
+    fn raster_mask(width: u32, height: u32, coverage: &[f32]) -> Mask {
+        Mask::from_geometry(MaskGeometry::raster_from_coverage(width, height, coverage))
+    }
+
+    #[test]
+    fn raster_interpolates_bilinearly_between_texels() {
+        // A 2x1 raster [0, 1]: texel centers sit at u = 0.25 and 0.75, so
+        // coverage clamps to 0/1 outside them and ramps linearly between.
+        let f = frame(40, 40);
+        let cov = rasterize_coverage(&raster_mask(2, 1, &[0.0, 1.0]), &f);
+        assert_eq!(at(&cov, 40, 0, 20), 0.0, "left edge clamps to texel 0");
+        assert_eq!(at(&cov, 40, 39, 20), 1.0, "right edge clamps to texel 1");
+        let mid = at(&cov, 40, 20, 20);
+        assert!(
+            (mid - 0.525).abs() < 0.02,
+            "center of the ramp should be ~mid coverage, got {mid}"
+        );
+        let mut prev = -1.0;
+        for x in 0..40 {
+            let v = at(&cov, 40, x, 20);
+            assert!(v >= prev, "raster ramp not monotonic at x={x}");
+            prev = v;
+        }
+        // Rows are identical: a 2x1 grid has no vertical variation.
+        assert_eq!(at(&cov, 40, 20, 0), at(&cov, 40, 20, 39));
+    }
+
+    #[test]
+    fn raster_of_a_linear_ramp_matches_the_analytic_gradient_under_crop_and_orientation() {
+        // Bake the analytic linear gradient into a raster at decent
+        // resolution, then rasterize both under a rotated crop + Rotate90 —
+        // the baked raster must reproduce the analytic coverage through the
+        // same to_final mapping (this is the whole point of storing AI
+        // coverage as a final-frame raster).
+        let analytic = linear_mask([0.15, 0.2], [0.85, 0.8]);
+        // Bake at the target frame's final aspect: the linear gradient's
+        // iso-lines are defined in final-frame *pixels* (perpendicular on
+        // screen), so a bake at a different aspect encodes a different
+        // gradient direction. The frame below is 61x47 at Rotate90 (oriented
+        // 47x61) cropped 0.7x0.6 -> a 32.9x36.6 px final frame; bake at 10x.
+        let baked = {
+            let grid = coverage_in_frame(&analytic, 329, 366);
+            raster_mask(329, 366, &grid)
+        };
+        let f = CoverageFrame {
+            full_w: 61,
+            full_h: 47,
+            origin: (0.0, 0.0),
+            buf_w: 61,
+            buf_h: 47,
+            orientation: Orientation::Rotate90,
+            crop: Crop {
+                x: 0.1,
+                y: 0.15,
+                width: 0.7,
+                height: 0.6,
+                angle: 8.0,
+            },
+        };
+        let want = rasterize_coverage(&analytic, &f);
+        let got = rasterize_coverage(&baked, &f);
+        // Compare only pixels the final frame shows: outside it the analytic
+        // gradient still evaluates (harmlessly — those pixels are cropped
+        // away) while a baked raster deliberately reads 0, so they differ by
+        // design where nobody can see. Inset from the frame edge to dodge
+        // texel-clamp slack at the exact boundary.
+        let (mut worst, mut compared) = (0f32, 0usize);
+        for iy in 0..f.buf_h {
+            for ix in 0..f.buf_w {
+                let (u, v) = f.to_final(ix as f32 + 0.5, iy as f32 + 0.5);
+                if !(0.02..=0.98).contains(&u) || !(0.02..=0.98).contains(&v) {
+                    continue;
+                }
+                let i = iy * f.buf_w + ix;
+                worst = worst.max((want[i] - got[i]).abs());
+                compared += 1;
+            }
+        }
+        assert!(
+            compared > 500,
+            "too few in-frame pixels compared: {compared}"
+        );
+        // Quantization (1/255) + bilinear resampling slack only.
+        assert!(
+            worst < 0.02,
+            "baked raster diverges from the analytic gradient by {worst}"
+        );
+    }
+
+    #[test]
+    fn malformed_raster_yields_no_coverage() {
+        // Data shorter than width*height (or empty dims) must not panic and
+        // must cover nothing.
+        let f = frame(8, 8);
+        for geometry in [
+            MaskGeometry::Raster {
+                width: 4,
+                height: 4,
+                data: vec![255; 3], // truncated
+            },
+            MaskGeometry::Raster {
+                width: 0,
+                height: 4,
+                data: Vec::new(),
+            },
+        ] {
+            let cov = rasterize_coverage(&Mask::from_geometry(geometry), &f);
+            assert!(cov.iter().all(|&c| c == 0.0));
+        }
+    }
+
+    #[test]
+    fn raster_quantizes_and_clamps_coverage() {
+        // Out-of-range inputs clamp; in-range values survive the u8 round
+        // trip to within 1/255 (sampled at the texel center).
+        let geometry = MaskGeometry::raster_from_coverage(2, 1, &[-0.5, 1.5]);
+        let MaskGeometry::Raster { ref data, .. } = geometry else {
+            panic!("raster_from_coverage must produce a raster");
+        };
+        assert_eq!(data.as_slice(), &[0, 255]);
+
+        let geometry = MaskGeometry::raster_from_coverage(1, 1, &[0.4]);
+        let f = frame(3, 3);
+        let cov = rasterize_coverage(&Mask::from_geometry(geometry), &f);
+        assert!((at(&cov, 3, 1, 1) - 0.4).abs() < 1.0 / 255.0);
     }
 
     #[test]

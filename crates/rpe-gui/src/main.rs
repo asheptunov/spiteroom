@@ -20,6 +20,7 @@ mod keymap;
 mod logging;
 mod platform;
 mod settings;
+mod subject_select;
 mod tasks;
 mod textures;
 mod update_check;
@@ -379,6 +380,11 @@ struct RpeApp {
     before_after: BeforeAfter,
     /// Full-resolution export of the active image (encodes on a background thread).
     exporter: Exporter,
+    /// In-flight AI Select Subject job (model fetch + inference off-thread).
+    subject: subject_select::SubjectSelector,
+    /// The last Select Subject failure, shown in the masking panel until the
+    /// next attempt starts.
+    subject_error: Option<String>,
     /// Open export-configuration overlay (File → Export), if any.
     export_dialog: Option<ExportDialog>,
     /// In-memory snapshot of the catalog, kept in sync with edits.
@@ -983,7 +989,8 @@ fn default_radial_geometry() -> MaskGeometry {
 /// normalized final-frame coords. Empty for a brush (painted, not handle-driven).
 fn mask_handles(geometry: &MaskGeometry) -> Vec<(MaskHandle, [f32; 2])> {
     match geometry {
-        MaskGeometry::Brush { .. } => Vec::new(),
+        // Painted/baked coverage: no handles to drag.
+        MaskGeometry::Brush { .. } | MaskGeometry::Raster { .. } => Vec::new(),
         MaskGeometry::Linear { start, end } => {
             vec![
                 (MaskHandle::LinearStart, *start),
@@ -1004,6 +1011,9 @@ fn geometry_label(geometry: &MaskGeometry) -> &'static str {
         MaskGeometry::Brush { .. } => "Brush",
         MaskGeometry::Linear { .. } => "Linear",
         MaskGeometry::Radial { .. } => "Radial",
+        // Today only Select Subject bakes rasters, so name them for the
+        // feature (Lightroom's label), not the storage format.
+        MaskGeometry::Raster { .. } => "Subject",
     }
 }
 
@@ -1092,6 +1102,8 @@ impl RpeApp {
             before_preview: LivePreview::default(),
             before_after: BeforeAfter::default(),
             exporter: Exporter::default(),
+            subject: subject_select::SubjectSelector::default(),
+            subject_error: None,
             export_dialog: None,
             assets: Vec::new(),
             library_filter: None,
@@ -1447,6 +1459,54 @@ impl RpeApp {
             edit.overlay = None;
         }
         self.save_working();
+    }
+
+    /// Absorb a finished Select Subject job: attach the baked raster to the
+    /// target captured at click time, re-validated against the present — the
+    /// photo may have changed and the target mask may be gone by the time
+    /// inference lands.
+    fn pump_subject_select(&mut self) {
+        let Some(outcome) = self.subject.poll() else {
+            return;
+        };
+        match outcome {
+            Ok((geometry, target)) => {
+                self.subject_error = None;
+                if self.session.active_id() != Some(target.asset) {
+                    // The user moved on; a subject raster is only meaningful
+                    // for the photo it was segmented from.
+                    self.status =
+                        "Select Subject finished after the photo changed; discarded.".to_string();
+                    return;
+                }
+                match target.kind {
+                    subject_select::SubjectTargetKind::AddToMask(mi)
+                        if mi < self.working.masks.len() =>
+                    {
+                        // Directly by index — the mask may no longer be the
+                        // active one, but it's still the one the user asked on.
+                        self.working.masks[mi]
+                            .components
+                            .push(MaskComponent::new(geometry));
+                        let ci = self.working.masks[mi].components.len() - 1;
+                        if let Some(edit) = self.mask_edit.as_mut() {
+                            if edit.active == Some(mi) {
+                                edit.active_component = ci;
+                            }
+                            edit.overlay = None;
+                        }
+                        self.save_working();
+                    }
+                    // Target mask deleted mid-flight: land the result as a
+                    // fresh mask rather than dropping ~a minute of work.
+                    subject_select::SubjectTargetKind::AddToMask(_)
+                    | subject_select::SubjectTargetKind::NewMask => {
+                        self.add_geometry_mask(geometry)
+                    }
+                }
+            }
+            Err(e) => self.subject_error = Some(e),
+        }
     }
 
     /// Remove the active component (a mask keeps at least one; delete the mask
@@ -2100,10 +2160,12 @@ impl RpeApp {
         }
         self.pump_update_check();
         self.pump_update_install(&ctx);
+        self.pump_subject_select();
         if self.exporter.is_busy()
             || self.importer.is_busy()
             || self.update_checker.is_busy()
             || self.update_installer.is_busy()
+            || self.subject.is_busy()
         {
             ctx.request_repaint();
         }
@@ -3429,7 +3491,8 @@ impl RpeApp {
         };
         let line = egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha(200));
         match geometry {
-            MaskGeometry::Brush { .. } => return, // brushes have no handles
+            // No handles: brushes are painted, rasters are baked.
+            MaskGeometry::Brush { .. } | MaskGeometry::Raster { .. } => return,
             MaskGeometry::Linear { start, end } => {
                 let (a, b) = (to_screen(*start), to_screen(*end));
                 // The gradient axis, plus a perpendicular tick at each endpoint.
@@ -5201,6 +5264,14 @@ impl RpeApp {
         }
         ui.small("Brush masks paint on drag; gradient masks drag their handles. Ctrl+wheel zooms.");
 
+        // Select Subject needs the active photo's file to render for the
+        // model; captured here so the row closures below stay borrow-simple.
+        let subject_input = self
+            .session
+            .active_id()
+            .and_then(|id| self.asset(id).map(|a| (id, a.path.clone())));
+        let subject_busy = self.subject.is_busy();
+
         // --- mask list ---
         let count = self.working.masks.len();
         let active = self.mask_edit.as_ref().and_then(|e| e.active);
@@ -5239,7 +5310,42 @@ impl RpeApp {
             {
                 mask_action = Some(MaskAction::AddGeometry(default_radial_geometry()));
             }
+            if let Some((id, path)) = &subject_input {
+                if ui
+                    .add_enabled(!subject_busy, egui::Button::new("Subject"))
+                    .on_hover_text(
+                        "Select the photo's subject automatically \
+                         (downloads a model on first use)",
+                    )
+                    .clicked()
+                {
+                    self.subject_error = None;
+                    self.subject.start(
+                        ui.ctx(),
+                        path.clone(),
+                        self.working.clone(),
+                        subject_select::SubjectTarget {
+                            asset: *id,
+                            kind: subject_select::SubjectTargetKind::NewMask,
+                        },
+                    );
+                }
+            }
         });
+
+        // Select Subject progress/error, next to the buttons that start it.
+        if let Some(status) = self.subject.status() {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new());
+                ui.label(status);
+            });
+        }
+        if let Some(err) = &self.subject_error {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("Select Subject: {err}"),
+            );
+        }
 
         // Overlay toggle.
         let mut show_overlay = self.mask_edit.as_ref().is_some_and(|e| e.show_overlay);
@@ -5318,6 +5424,27 @@ impl RpeApp {
                 }
                 if ui.button("Radial").clicked() {
                     comp_action = Some(ComponentAction::Add(default_radial_geometry()));
+                }
+                if let Some((id, path)) = &subject_input {
+                    if ui
+                        .add_enabled(!subject_busy, egui::Button::new("Subject"))
+                        .on_hover_text(
+                            "Add the photo's subject as a combine component \
+                             (downloads a model on first use)",
+                        )
+                        .clicked()
+                    {
+                        self.subject_error = None;
+                        self.subject.start(
+                            ui.ctx(),
+                            path.clone(),
+                            self.working.clone(),
+                            subject_select::SubjectTarget {
+                                asset: *id,
+                                kind: subject_select::SubjectTargetKind::AddToMask(idx),
+                            },
+                        );
+                    }
                 }
                 if ncomp > 1 && ui.button("Remove").clicked() {
                     comp_action = Some(ComponentAction::Delete);
@@ -7147,6 +7274,154 @@ mod smoke {
             2,
             "the slider edit is a second step"
         );
+    }
+
+    /// A tiny baked raster standing in for a real inference result.
+    fn subject_raster() -> MaskGeometry {
+        MaskGeometry::raster_from_coverage(2, 2, &[1.0, 0.0, 0.0, 1.0])
+    }
+
+    fn subject_target(
+        asset: rpe_catalog::AssetId,
+        kind: subject_select::SubjectTargetKind,
+    ) -> subject_select::SubjectTarget {
+        subject_select::SubjectTarget { asset, kind }
+    }
+
+    #[test]
+    fn select_subject_result_lands_as_a_new_mask_and_one_undo_step() {
+        let (mut app, ids) = app_with_photos(1);
+        app.enter_mask_mode();
+
+        // Hand-driven worker: the test injects the outcome, no thread/model.
+        let (selector, tx) = subject_select::hand_driven(subject_target(
+            ids[0],
+            subject_select::SubjectTargetKind::NewMask,
+        ));
+        app.subject = selector;
+        tx.send(subject_select::SubjectMsg::Done(subject_raster()))
+            .unwrap();
+        app.pump_subject_select();
+
+        assert_eq!(app.working.masks.len(), 1, "the raster landed as a mask");
+        assert!(matches!(
+            app.working.masks[0].components[0].geometry,
+            MaskGeometry::Raster { .. }
+        ));
+        assert_eq!(
+            app.mask_edit.as_ref().unwrap().active,
+            Some(0),
+            "the new mask is selected"
+        );
+        app.commit_edit();
+        assert_eq!(app.history.undo.len(), 1, "one undo step");
+        app.undo();
+        assert!(
+            app.working.masks.is_empty(),
+            "undo removes the subject mask"
+        );
+    }
+
+    #[test]
+    fn select_subject_attaches_to_the_target_mask_even_when_not_active() {
+        let (mut app, ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_brush_mask(); // mask 0 — the subject target
+        app.add_brush_mask(); // mask 1 — becomes active
+        assert_eq!(app.mask_edit.as_ref().unwrap().active, Some(1));
+
+        let (selector, tx) = subject_select::hand_driven(subject_target(
+            ids[0],
+            subject_select::SubjectTargetKind::AddToMask(0),
+        ));
+        app.subject = selector;
+        tx.send(subject_select::SubjectMsg::Done(subject_raster()))
+            .unwrap();
+        app.pump_subject_select();
+
+        assert_eq!(
+            app.working.masks[0].components.len(),
+            2,
+            "the raster joined mask 0"
+        );
+        assert!(matches!(
+            app.working.masks[0].components[1].geometry,
+            MaskGeometry::Raster { .. }
+        ));
+        assert_eq!(app.working.masks[1].components.len(), 1, "mask 1 untouched");
+        assert_eq!(
+            app.mask_edit.as_ref().unwrap().active,
+            Some(1),
+            "selection stays where the user is"
+        );
+    }
+
+    #[test]
+    fn select_subject_for_a_left_photo_is_discarded() {
+        let (mut app, ids) = app_with_photos(2);
+        app.enter_mask_mode();
+
+        let (selector, tx) = subject_select::hand_driven(subject_target(
+            ids[0],
+            subject_select::SubjectTargetKind::NewMask,
+        ));
+        app.subject = selector;
+        // The user moves to another photo while inference runs.
+        app.session.set_active(ids[1]);
+        app.sync_working();
+
+        tx.send(subject_select::SubjectMsg::Done(subject_raster()))
+            .unwrap();
+        app.pump_subject_select();
+
+        assert!(
+            app.working.masks.is_empty(),
+            "a stale result must not attach to the wrong photo"
+        );
+        assert!(app.status.contains("discarded"), "the drop is surfaced");
+    }
+
+    #[test]
+    fn select_subject_falls_back_to_a_new_mask_when_the_target_mask_is_gone() {
+        let (mut app, ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_brush_mask();
+
+        let (selector, tx) = subject_select::hand_driven(subject_target(
+            ids[0],
+            subject_select::SubjectTargetKind::AddToMask(0),
+        ));
+        app.subject = selector;
+        app.delete_active_mask(); // target vanishes mid-flight
+
+        tx.send(subject_select::SubjectMsg::Done(subject_raster()))
+            .unwrap();
+        app.pump_subject_select();
+
+        assert_eq!(
+            app.working.masks.len(),
+            1,
+            "the result lands as a fresh mask instead of being dropped"
+        );
+        assert!(matches!(
+            app.working.masks[0].components[0].geometry,
+            MaskGeometry::Raster { .. }
+        ));
+    }
+
+    #[test]
+    fn select_subject_failure_surfaces_in_the_panel() {
+        let (mut app, ids) = app_with_photos(1);
+        let (selector, tx) = subject_select::hand_driven(subject_target(
+            ids[0],
+            subject_select::SubjectTargetKind::NewMask,
+        ));
+        app.subject = selector;
+        tx.send(subject_select::SubjectMsg::Failed("download failed".into()))
+            .unwrap();
+        app.pump_subject_select();
+        assert_eq!(app.subject_error.as_deref(), Some("download failed"));
+        assert!(app.working.masks.is_empty());
     }
 
     #[test]
