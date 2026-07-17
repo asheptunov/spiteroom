@@ -28,13 +28,16 @@ use rpe_update::{
 };
 
 /// Whether one-click install is implemented for the platform this build runs
-/// on. `true` only on Windows today (#183); macOS is #184. The Updates tab
-/// disables the "Install update" button (with a reason) when this is `false`,
-/// leaving the release-page link as the manual path.
+/// on: Windows (#183) and macOS (#184). The Updates tab disables the "Install
+/// update" button (with a reason) when this is `false`, leaving the
+/// release-page link as the manual path.
 pub fn install_supported() -> bool {
     // Reuse the crate's platform table rather than a fresh `cfg!` so this
-    // tracks whatever `InstallCommand::for_platform` actually supports.
-    matches!(Platform::current(), Some(Platform::WindowsX64))
+    // tracks whatever the installer hand-off actually supports.
+    matches!(
+        Platform::current(),
+        Some(Platform::WindowsX64 | Platform::MacOs)
+    )
 }
 
 /// The terminal result of an install download+verify, surfaced once via
@@ -274,7 +277,19 @@ mod tests {
 
     #[test]
     fn install_supported_matches_current_platform() {
-        assert_eq!(install_supported(), cfg!(windows));
+        assert_eq!(
+            install_supported(),
+            cfg!(windows) || cfg!(target_os = "macos")
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn install_is_supported_on_macos() {
+        // #184 turns the one-click install button on for macOS (DMG bundle
+        // swap). Lock that: on this host the Updates tab must offer it, not
+        // fall back to the disabled release-page-only path.
+        assert!(install_supported());
     }
 
     #[test]

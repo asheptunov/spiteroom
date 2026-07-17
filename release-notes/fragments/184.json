@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "184",
+  "section": "Added",
+  "area": "Updates",
+  "surface": "app",
+  "platforms": ["macos"],
+  "summary": "Install updates from the app on macOS while preserving your library, settings, and shortcuts."
+}

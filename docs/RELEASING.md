@@ -184,6 +184,77 @@ the quarantine attribute with
 `xattr -dr com.apple.quarantine /Applications/RawPhotoEditor.app`. Uninstall by
 dragging the app to the Trash (see per-user data below for full cleanup).
 
+### Testing the in-app one-click update (#184)
+
+The Updates settings tab's **Install update** button downloads the DMG, verifies
+it against the release `SHA256SUMS`, then hands off to a small `/bin/sh` swap
+script and exits. The script waits for the app to quit, `hdiutil attach`es the
+DMG, stages the new `RawPhotoEditor.app` next to the installed one, swaps it in
+by rename, detaches, and relaunches the new version. Exercise it end-to-end
+with two DMGs of different versions and a stub feed — no GitHub round-trip,
+since the feed base URL and asset URLs are overridable via
+`RPE_UPDATE_FEED_BASE_URL`.
+
+1. **Build two DMGs**, a lower installed version and a higher "update", with
+   `scripts/make_macos_bundle.sh` (see "Local DMG testing" above) — e.g.
+   `--version 0.1.0` and `--version 0.2.0` (any lower < higher pair works). Put
+   the higher DMG and a matching `SHA256SUMS` in one directory to serve as the
+   "release":
+
+   ```bash
+   rel="target/stub-release"
+   mkdir -p "$rel"
+   cp "target/macos/RawPhotoEditor-0.2.0-universal.dmg" "$rel/"
+   # SHA256SUMS uses `shasum -a 256` shape: `<hex><2 spaces><name>`
+   ( cd "$rel" && shasum -a 256 RawPhotoEditor-0.2.0-universal.dmg > SHA256SUMS )
+   ```
+
+2. **Install the lower version** by mounting its DMG and dragging
+   `RawPhotoEditor.app` to `/Applications` (or `~/Applications` — the swap
+   resolves the *running* bundle, so test a non-`/Applications` install too).
+
+3. **Serve the stub release** so the feed's `/releases/latest` returns the 0.2.0
+   release JSON (tag `v0.2.0`, `html_url`, and two assets — the DMG and
+   `SHA256SUMS` — with `browser_download_url`s pointing back at the same server)
+   and the asset URLs serve the files from step 1. A tiny static server plus a
+   hand-written `releases/latest` JSON is enough; point the app at it with
+   `RPE_UPDATE_FEED_BASE_URL=http://127.0.0.1:<port>`.
+
+4. **Run the installed lower version** under that env var, open
+   **Settings → Updates → Check now**, confirm it reports v0.2.0 available, then
+   click **Install update**. Expect: a download-progress line, then the app
+   closes, and a moment later the new version relaunches itself. Confirm
+   **About/version is now 0.2.0**, and that the app relaunched **without a
+   Gatekeeper first-launch block** (see below).
+
+5. **Confirm data is preserved:** the per-user directory
+   `~/Library/Application Support/RawPhotoEditor/` (catalog `catalog.rpedb`,
+   `logs/`, keybindings) is untouched by the swap — the script only replaces the
+   `.app` bundle, never the app-support folder. See "Installed app data and
+   upgrades" below.
+
+**Relaunch story:** unlike Windows, the macOS swap *does* auto-relaunch. It is
+safe because the swap script waits for the app's PID to exit before it renames
+the bundle, so nothing races the running Mach-O, and it `open`s the freshly
+swapped bundle at the end. The swap stages to a `*.new` sibling and swaps by
+rename, so a half-copied bundle is impossible and any failure before the final
+rename leaves the current install untouched.
+
+**Gatekeeper:** the app is ad-hoc signed and not notarized, so a *drag-installed*
+bundle from a downloaded DMG is quarantined and blocked on first launch (right-
+click → **Open**, or clear `com.apple.quarantine`, as in "Local DMG testing"
+above). The one-click swap is different: the app's own HTTP download does not
+set `com.apple.quarantine` on the DMG, and the bundle is copied out of the
+attached image by our script rather than by a quarantining agent, so the swapped
+bundle launches without the first-launch block. **Verified on macOS hardware
+(#184):** a stub-served 0.2.0 DMG downloaded by the app carried no
+`com.apple.quarantine`; after the swap, the installed
+`RawPhotoEditor.app` reported `CFBundleShortVersionString` 0.2.0, had **no
+quarantine attribute** (so it relaunched without the first-launch block), and
+`codesign --verify --strict` still passed (the ad-hoc signature copied intact).
+`~/Library/Application Support/RawPhotoEditor/` was untouched — the swap only
+ever renames the `.app` bundle.
+
 ## Installed app data and upgrades
 
 The installed Windows GUI uses per-user writable locations:
