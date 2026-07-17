@@ -246,8 +246,14 @@ click → **Open**, or clear `com.apple.quarantine`, as in "Local DMG testing"
 above). The one-click swap is different: the app's own HTTP download does not
 set `com.apple.quarantine` on the DMG, and the bundle is copied out of the
 attached image by our script rather than by a quarantining agent, so the swapped
-bundle launches without the first-launch block. Verified on macOS: **[hardware
-QA outcome to be recorded here]**.
+bundle launches without the first-launch block. **Verified on macOS hardware
+(#184):** a stub-served 0.2.0 DMG downloaded by the app carried no
+`com.apple.quarantine`; after the swap, the installed
+`RawPhotoEditor.app` reported `CFBundleShortVersionString` 0.2.0, had **no
+quarantine attribute** (so it relaunched without the first-launch block), and
+`codesign --verify --strict` still passed (the ad-hoc signature copied intact).
+`~/Library/Application Support/RawPhotoEditor/` was untouched — the swap only
+ever renames the `.app` bundle.
 
 ## Installed app data and upgrades
 
