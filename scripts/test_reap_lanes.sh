@@ -17,6 +17,18 @@ expect_exists() { [[ -e "$2" || -L "$2" ]] || fail "$1: expected to exist: $2"; 
 expect_absent() { [[ ! -e "$2" && ! -L "$2" ]] || fail "$1: expected absent: $2"; }
 expect_file_empty() { [[ ! -s "$2" ]] || fail "$1: expected empty file $2: $(cat "$2")"; }
 
+# Native Windows without Developer Mode cannot create real symlinks (MSYS
+# `ln -s` degrades to a copy or fails), so symlink-rejection cases are probed
+# up front and skipped where unsupported.
+symlinks_supported() {
+  local d rc=0
+  d="$(mktemp -d)" || return 1
+  ln -s probe-target "$d/probe-link" 2>/dev/null && [[ -L "$d/probe-link" ]] || rc=1
+  rm -rf "$d"
+  return "$rc"
+}
+if symlinks_supported; then HAVE_SYMLINKS=1; else HAVE_SYMLINKS=0; fi
+
 make_fakes() {
   cat >"$T_BIN/git" <<'SH'
 #!/usr/bin/env bash
@@ -238,10 +250,18 @@ tree="$($real_git -C "$T_REPO" rev-parse "$behind_local^{tree}")"
 behind_remote="$(printf 'remote head\n' | $real_git -C "$T_REPO" commit-tree "$tree" -p "$behind_local")"
 "$real_git" -C "$T_REPO" update-ref refs/remotes/origin/feature/behind "$behind_remote"
 add_pr 25 MERGED feature/behind "$behind_remote"
+# Upstream configured but its remote-tracking ref deleted (origin branch removed
+# after the PR merged): exact-HEAD MERGED proof must still reap; no proof keeps.
+add_worktree "$T_ROOT/wt/deleted-upstream" feature/deleted-upstream upstream; add_pr 26 MERGED feature/deleted-upstream "$WT_HEAD"
+"$real_git" -C "$T_REPO" update-ref -d refs/remotes/origin/feature/deleted-upstream
+add_worktree "$T_ROOT/wt/deleted-upstream-no-pr" feature/deleted-upstream-no-pr upstream
+"$real_git" -C "$T_REPO" update-ref -d refs/remotes/origin/feature/deleted-upstream-no-pr
 run_reaper
 expect_status "removal-rule pass" 0
-for path in "$T_ROOT/wt/merged" "$T_ROOT/wt/closed" "$T_ROOT/wt/no-upstream" "$T_ROOT/external lanes/path with spaces" "$T_ROOT/wt/behind"; do expect_absent "eligible worktree removed" "$path"; done
+for path in "$T_ROOT/wt/merged" "$T_ROOT/wt/closed" "$T_ROOT/wt/no-upstream" "$T_ROOT/external lanes/path with spaces" "$T_ROOT/wt/behind" "$T_ROOT/wt/deleted-upstream"; do expect_absent "eligible worktree removed" "$path"; done
 expect_exists "drifted worktree stays" "$T_ROOT/wt/drifted"
+expect_exists "deleted upstream without PR proof stays" "$T_ROOT/wt/deleted-upstream-no-pr"
+expect_contains "deleted-upstream veto logged" "$LAST_OUTPUT" "upstream deleted and no terminal PR"
 "$real_git" -C "$T_REPO" show-ref --verify --quiet refs/heads/feature/closed || fail "CLOSED worktree branch must remain"
 "$real_git" -C "$T_REPO" show-ref --verify --quiet refs/heads/feature/drifted || fail "drifted branch must remain"
 
@@ -255,10 +275,12 @@ add_worktree "$T_ROOT/wt/outside" feature/outside upstream; add_pr 31 MERGED fea
 mkdir -p "$T_ROOT/wt/outside/.cargo" "$T_ROOT/outside/rpe-target-outside" "$T_CACHE/rpe-target-outside"
 printf '[build]\ntarget-dir = "%s"\n' "$T_ROOT/outside/rpe-target-outside" >"$T_ROOT/wt/outside/.cargo/config.toml"
 
-add_worktree "$T_ROOT/wt/symlink-config" feature/symlink-config upstream; add_pr 32 MERGED feature/symlink-config "$WT_HEAD"
-mkdir -p "$T_ROOT/wt/symlink-config/.cargo" "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-symlink-config"
-ln -s "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-linked"
-printf '[build]\ntarget-dir = "%s"\n' "$T_CACHE/rpe-target-linked" >"$T_ROOT/wt/symlink-config/.cargo/config.toml"
+if [[ "$HAVE_SYMLINKS" -eq 1 ]]; then
+  add_worktree "$T_ROOT/wt/symlink-config" feature/symlink-config upstream; add_pr 32 MERGED feature/symlink-config "$WT_HEAD"
+  mkdir -p "$T_ROOT/wt/symlink-config/.cargo" "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-symlink-config"
+  ln -s "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-linked"
+  printf '[build]\ntarget-dir = "%s"\n' "$T_CACHE/rpe-target-linked" >"$T_ROOT/wt/symlink-config/.cargo/config.toml"
+fi
 
 add_worktree "$T_ROOT/a/same" feature/same-reap upstream; add_pr 33 MERGED feature/same-reap "$WT_HEAD"
 add_worktree "$T_ROOT/b/same" feature/same-keep upstream; add_pr 34 OPEN feature/same-keep "$WT_HEAD"
@@ -270,18 +292,22 @@ mkdir -p "$T_ROOT/wt/shared-reap/.cargo" "$T_ROOT/wt/shared-keep/.cargo" "$T_CAC
 printf '[build]\ntarget-dir = "%s"\n' "$T_CACHE/rpe-target-shared" >"$T_ROOT/wt/shared-reap/.cargo/config.toml"
 printf '[build]\ntarget-dir = "%s"\n' "$T_CACHE/rpe-target-shared" >"$T_ROOT/wt/shared-keep/.cargo/config.toml"
 mkdir -p "$T_CACHE/rpe-target-orphan"
-ln -s "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-orphan-link"
+[[ "$HAVE_SYMLINKS" -eq 0 ]] || ln -s "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-orphan-link"
 run_reaper
 expect_status "cache-rule pass" 0
 expect_absent "explicit configured cache removed" "$T_CACHE/rpe-target-configured-explicit"
 expect_exists "outside-root configured cache untouched" "$T_ROOT/outside/rpe-target-outside"
 expect_absent "outside config uses and removes only fallback" "$T_CACHE/rpe-target-outside"
-expect_exists "configured symlink rejected" "$T_CACHE/rpe-target-linked"
-expect_absent "symlink config fallback removed" "$T_CACHE/rpe-target-symlink-config"
+if [[ "$HAVE_SYMLINKS" -eq 1 ]]; then
+  expect_exists "configured symlink rejected" "$T_CACHE/rpe-target-linked"
+  expect_absent "symlink config fallback removed" "$T_CACHE/rpe-target-symlink-config"
+else
+  printf 'SKIP: symlink-rejection cases (real symlinks unsupported on this platform)\n'
+fi
 expect_exists "same-basename collision keeps cache" "$T_CACHE/rpe-target-same"
 expect_exists "shared-target claim keeps cache" "$T_CACHE/rpe-target-shared"
 expect_absent "true orphan removed" "$T_CACHE/rpe-target-orphan"
-expect_exists "orphan symlink rejected" "$T_CACHE/rpe-target-orphan-link"
+[[ "$HAVE_SYMLINKS" -eq 0 ]] || expect_exists "orphan symlink rejected" "$T_CACHE/rpe-target-orphan-link"
 
 printf 'reaper: removal failures retain every dependent resource\n'
 new_fixture removal-failure

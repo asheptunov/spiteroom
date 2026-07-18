@@ -65,8 +65,12 @@ criterion = "0.8"
 
 # Build profiles: optimize even in dev for the pixel-heavy paths so test runs
 # against real 50MP files stay snappy, without paying full release link times.
+# Debug info is line-tables-only: backtraces keep file:line, but artifacts are
+# far smaller and link faster. Override locally (debug = true) for stepping
+# through with full variable info in a debugger.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3

@@ -154,6 +154,47 @@ scripts/ci-local.sh --list
 See the **Running CI locally** section of [`docs/TESTING.md`](docs/TESTING.md)
 for details (fixture fetch, required tools, the PR-gate reproduction, and the optional Dockerized Linux-parity run on Windows).
 
+### Build cache (sccache) — recommended per-machine setup
+
+Every worktree lane has its own `target-dir` (see **Parallel / agent work**), so
+a fresh lane starts with a cold cache and rebuilds every dependency from
+scratch — tens of minutes on slower machines. [sccache](https://github.com/mozilla/sccache)
+fixes this: a machine-wide, content-addressed compile cache shared by all lanes.
+Dependency compilations become cache hits in any new lane; only your workspace
+crates (which use incremental compilation) build for real. The cache is
+per-machine and per-target-triple — it does not sync between your Windows and
+macOS machines.
+
+One-time setup:
+
+```bash
+cargo install sccache --locked        # or: brew install sccache (macOS)
+
+# Cap the cache (default 10G). Windows: setx SCCACHE_CACHE_SIZE 20G
+# macOS/Linux: export SCCACHE_CACHE_SIZE=20G in your shell profile.
+```
+
+Then point cargo at it in the **repo-root** `.cargo/config.toml` (gitignored;
+lane worktrees live under the repo root, so cargo's config walk-up applies it to
+every lane automatically — do not commit it, and do not put it in `~/.cargo`,
+where it would affect unrelated projects):
+
+```toml
+[build]
+rustc-wrapper = "sccache"
+```
+
+Caveat: cargo resolves the wrapper by name per invocation, and a missing
+wrapper binary fails the build outright. If your repo-root config is shared by
+another build environment (e.g. a WSL config redirecting `target-dir` off the
+9p mount), either install sccache in that environment too or scope the wrapper
+to the per-lane `.cargo/config.toml` files instead of the repo root.
+
+`sccache --show-stats` shows hit rates. Enabling the wrapper changes cargo's
+fingerprints, so the first build after setup is a full (cache-populating)
+rebuild — expected, one-time. Hosted/self-hosted CI checkouts don't have the
+untracked config file and are unaffected.
+
 ### Self-updating dev app (macOS)
 
 For a double-clickable dev build that tracks `main`, run:
