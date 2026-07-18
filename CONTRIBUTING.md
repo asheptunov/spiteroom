@@ -265,21 +265,30 @@ while preserving run logs:
 /bin/bash scripts/reap-lanes-macos.sh uninstall
 ```
 
-On Windows, create an hourly Task Scheduler trigger at minute `47` whose action
-is `scripts\reap-lanes-cron.cmd` in the desired checkout. The wrapper derives
-the repository from its own location and invokes the single cleanup core with
-Git Bash explicitly; it contains no user-specific checkout path. Validate the
-black-box suite and wrapper from native Git Bash before relying on the task:
+On Windows, install the current-user Task Scheduler definition from the primary
+checkout:
 
-```bash
-bash scripts/test_reap_lanes.sh
-cmd.exe /c scripts\\reap-lanes-cron.cmd
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\reap-lanes-windows.ps1 install
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\reap-lanes-windows.ps1 status
 ```
 
-The second command is a real cleanup run. Use the Bash `--dry-run` command
-first, and confirm the scheduled account has working `git` and authenticated
-`gh` access. A Windows file-lock removal failure keeps the worktree directory,
+Installation performs an interactive dry-run before replacing the owned
+`RPE Lane Cleanup` task. The task runs hourly at minute `47` through a hidden
+PowerShell host, so background cleanup does not flash a console window. The
+manager derives the repository from its own location and invokes the single
+cleanup core with Git Bash explicitly; it contains no user-specific checkout
+path. Confirm the scheduled account has working `git` and authenticated `gh`
+access, then perform the required native scheduled-context smoke check with
+`Start-ScheduledTask -TaskName "RPE Lane Cleanup"` and inspect `status` plus the
+dated log. A Windows file-lock removal failure keeps the worktree directory,
 cache, and branch for the next hourly retry.
+
+Uninstall only the owned task while preserving logs:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\reap-lanes-windows.ps1 uninstall
+```
 
 **Stacked PRs (B based on A, C based on B):** merge bottom-up, and **delete
 each head branch as its PR merges** — GitHub only retargets the next PR in the
