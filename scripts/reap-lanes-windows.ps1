@@ -29,11 +29,12 @@ function Invoke-Reaper {
     try {
         $script = "$repoUnix/scripts/reap-lanes.sh"
         if ($DryRun) {
-            & $Bash -l $script --dry-run
+            & $Bash -l $script --dry-run | Out-Host
         } else {
-            & $Bash -l $script
+            & $Bash -l $script | Out-Host
         }
-        return $LASTEXITCODE
+        $code = $LASTEXITCODE
+        return $code
     } finally {
         Remove-Item Env:RPE_REPO -ErrorAction SilentlyContinue
     }
