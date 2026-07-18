@@ -16,18 +16,20 @@ expect_contains() { case "$2" in *"$3"*) ;; *) fail "$1: missing '$3' in '$2'" ;
 expect_exists() { [[ -e "$2" || -L "$2" ]] || fail "$1: expected to exist: $2"; }
 expect_absent() { [[ ! -e "$2" && ! -L "$2" ]] || fail "$1: expected absent: $2"; }
 expect_file_empty() { [[ ! -s "$2" ]] || fail "$1: expected empty file $2: $(cat "$2")"; }
-
-# Native Windows without Developer Mode cannot create real symlinks (MSYS
-# `ln -s` degrades to a copy or fails), so symlink-rejection cases are probed
-# up front and skipped where unsupported.
-symlinks_supported() {
-  local d rc=0
-  d="$(mktemp -d)" || return 1
-  ln -s probe-target "$d/probe-link" 2>/dev/null && [[ -L "$d/probe-link" ]] || rc=1
-  rm -rf "$d"
-  return "$rc"
+make_dir_link() {
+  local target="$1" link="$2"
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      RPE_TEST_LINK_TARGET="$(cygpath -aw "$target")" \
+      RPE_TEST_LINK_PATH="$(cygpath -aw "$link")" \
+        powershell.exe -NoProfile -NonInteractive -Command \
+        '$ErrorActionPreference="Stop"; New-Item -ItemType Junction -Path $env:RPE_TEST_LINK_PATH -Target $env:RPE_TEST_LINK_TARGET | Out-Null'
+      ;;
+    *)
+      ln -s "$target" "$link"
+      ;;
+  esac
 }
-if symlinks_supported; then HAVE_SYMLINKS=1; else HAVE_SYMLINKS=0; fi
 
 make_fakes() {
   cat >"$T_BIN/git" <<'SH'
@@ -275,12 +277,10 @@ add_worktree "$T_ROOT/wt/outside" feature/outside upstream; add_pr 31 MERGED fea
 mkdir -p "$T_ROOT/wt/outside/.cargo" "$T_ROOT/outside/rpe-target-outside" "$T_CACHE/rpe-target-outside"
 printf '[build]\ntarget-dir = "%s"\n' "$T_ROOT/outside/rpe-target-outside" >"$T_ROOT/wt/outside/.cargo/config.toml"
 
-if [[ "$HAVE_SYMLINKS" -eq 1 ]]; then
-  add_worktree "$T_ROOT/wt/symlink-config" feature/symlink-config upstream; add_pr 32 MERGED feature/symlink-config "$WT_HEAD"
-  mkdir -p "$T_ROOT/wt/symlink-config/.cargo" "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-symlink-config"
-  ln -s "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-linked"
-  printf '[build]\ntarget-dir = "%s"\n' "$T_CACHE/rpe-target-linked" >"$T_ROOT/wt/symlink-config/.cargo/config.toml"
-fi
+add_worktree "$T_ROOT/wt/symlink-config" feature/symlink-config upstream; add_pr 32 MERGED feature/symlink-config "$WT_HEAD"
+mkdir -p "$T_ROOT/wt/symlink-config/.cargo" "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-symlink-config"
+make_dir_link "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-linked"
+printf '[build]\ntarget-dir = "%s"\n' "$T_CACHE/rpe-target-linked" >"$T_ROOT/wt/symlink-config/.cargo/config.toml"
 
 add_worktree "$T_ROOT/a/same" feature/same-reap upstream; add_pr 33 MERGED feature/same-reap "$WT_HEAD"
 add_worktree "$T_ROOT/b/same" feature/same-keep upstream; add_pr 34 OPEN feature/same-keep "$WT_HEAD"
@@ -292,22 +292,18 @@ mkdir -p "$T_ROOT/wt/shared-reap/.cargo" "$T_ROOT/wt/shared-keep/.cargo" "$T_CAC
 printf '[build]\ntarget-dir = "%s"\n' "$T_CACHE/rpe-target-shared" >"$T_ROOT/wt/shared-reap/.cargo/config.toml"
 printf '[build]\ntarget-dir = "%s"\n' "$T_CACHE/rpe-target-shared" >"$T_ROOT/wt/shared-keep/.cargo/config.toml"
 mkdir -p "$T_CACHE/rpe-target-orphan"
-[[ "$HAVE_SYMLINKS" -eq 0 ]] || ln -s "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-orphan-link"
+make_dir_link "$T_ROOT/symlink-destination" "$T_CACHE/rpe-target-orphan-link"
 run_reaper
 expect_status "cache-rule pass" 0
 expect_absent "explicit configured cache removed" "$T_CACHE/rpe-target-configured-explicit"
 expect_exists "outside-root configured cache untouched" "$T_ROOT/outside/rpe-target-outside"
 expect_absent "outside config uses and removes only fallback" "$T_CACHE/rpe-target-outside"
-if [[ "$HAVE_SYMLINKS" -eq 1 ]]; then
-  expect_exists "configured symlink rejected" "$T_CACHE/rpe-target-linked"
-  expect_absent "symlink config fallback removed" "$T_CACHE/rpe-target-symlink-config"
-else
-  printf 'SKIP: symlink-rejection cases (real symlinks unsupported on this platform)\n'
-fi
+expect_exists "configured symlink rejected" "$T_CACHE/rpe-target-linked"
+expect_absent "symlink config fallback removed" "$T_CACHE/rpe-target-symlink-config"
 expect_exists "same-basename collision keeps cache" "$T_CACHE/rpe-target-same"
 expect_exists "shared-target claim keeps cache" "$T_CACHE/rpe-target-shared"
 expect_absent "true orphan removed" "$T_CACHE/rpe-target-orphan"
-[[ "$HAVE_SYMLINKS" -eq 0 ]] || expect_exists "orphan symlink rejected" "$T_CACHE/rpe-target-orphan-link"
+expect_exists "orphan symlink rejected" "$T_CACHE/rpe-target-orphan-link"
 
 printf 'reaper: removal failures retain every dependent resource\n'
 new_fixture removal-failure
@@ -415,12 +411,18 @@ expect_status "protected path refused" 1
 expect_contains "protected path explains TCC remedy" "$LAST_OUTPUT" "do not grant Full Disk Access"
 expect_file_empty "protected path never calls launchctl" "$T_LAUNCH"
 
-printf 'reaper: Windows wrapper stays checkout-relative\n'
+printf 'reaper: Windows scheduler stays checkout-relative and hidden\n'
 wrapper="$(cat "$repo_root/scripts/reap-lanes-cron.cmd")"
-expect_contains "Windows wrapper derives scripts directory" "$wrapper" "%~dp0"
-expect_contains "Windows wrapper passes RPE_REPO" "$wrapper" "RPE_REPO"
-expect_contains "Windows wrapper invokes explicit Bash" "$wrapper" "/bin/bash"
+manager="$(cat "$repo_root/scripts/reap-lanes-windows.ps1")"
+expect_contains "Windows compatibility wrapper derives scripts directory" "$wrapper" "%~dp0"
+expect_contains "Windows compatibility wrapper delegates to manager" "$wrapper" "reap-lanes-windows.ps1"
+expect_contains "Windows manager derives repository" "$manager" '$PSScriptRoot'
+expect_contains "Windows manager invokes explicit Git Bash" "$manager" "Git\usr\bin\bash.exe"
+expect_contains "Windows manager owns Task Scheduler action" "$manager" "New-ScheduledTaskAction"
+expect_contains "Windows manager hides scheduled PowerShell" "$manager" "-WindowStyle Hidden"
+expect_contains "Windows manager schedules hourly runs" "$manager" "RepetitionInterval"
 case "$wrapper" in *"/Users/"*|*"/c/Users/andri"*|*"Documents/RawPhotoEditor"*) fail "Windows wrapper contains a machine-specific checkout path" ;; esac
+case "$manager" in *"/Users/"*|*"/c/Users/andri"*|*"Documents/RawPhotoEditor"*) fail "Windows manager contains a machine-specific checkout path" ;; esac
 
 if [[ "$failures" -ne 0 ]]; then
   printf '%s reaper test(s) failed\n' "$failures" >&2
