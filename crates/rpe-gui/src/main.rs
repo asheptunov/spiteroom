@@ -1366,6 +1366,13 @@ impl RpeApp {
         if self.crop_edit.is_some() || self.mask_edit.is_some() {
             return;
         }
+        // Masking and the before/after comparison are mutually exclusive: the
+        // pointer belongs to the mask, not a compare view, and the mask overlay
+        // is only meaningful over the edited image. Reset to the plain
+        // after-view on entry (symmetric with the compare controls cancelling
+        // masking below).
+        self.before_after.set_shell(ComparisonShell::Single);
+        self.before_after.toggled_before = false;
         self.mask_edit = Some(MaskEdit {
             active: self.working.masks.len().checked_sub(1),
             brush: BrushParams::default(),
@@ -1379,6 +1386,34 @@ impl RpeApp {
 
     fn exit_mask_mode(&mut self) {
         self.mask_edit = None;
+    }
+
+    /// Switch the before/after comparison shell, cancelling any masking session.
+    /// Wipe/Split always show the unedited image and Single-with-before shows it
+    /// too, so comparing and masking are mutually exclusive — the pointer belongs
+    /// to the compare view. `Single` (the plain after-view) is neutral, but we
+    /// still exit masking only when leaving after-view; entering `Single` from a
+    /// compare shell doesn't re-enter masking.
+    fn set_comparison_shell(&mut self, shell: ComparisonShell) {
+        if shell != ComparisonShell::Single {
+            self.exit_mask_mode();
+        }
+        self.before_after.set_shell(shell);
+    }
+
+    /// Toggle the Single-shell "show before" preview. Turning it on shows the
+    /// unedited image, so it cancels masking; turning it back off does not
+    /// re-enter masking. No-op outside the Single shell (Wipe/Split have no
+    /// before toggle).
+    fn toggle_before(&mut self) {
+        if self.before_after.shell != ComparisonShell::Single {
+            return;
+        }
+        let showing_before = !self.before_after.toggled_before;
+        if showing_before {
+            self.exit_mask_mode();
+        }
+        self.before_after.toggled_before = showing_before;
     }
 
     /// Keep the active-mask index valid after an undo/redo/reset changed
@@ -4785,19 +4820,19 @@ impl RpeApp {
                 .selectable_label(self.before_after.shell == ComparisonShell::Single, "Single")
                 .clicked()
             {
-                self.before_after.set_shell(ComparisonShell::Single);
+                self.set_comparison_shell(ComparisonShell::Single);
             }
             if ui
                 .selectable_label(self.before_after.shell == ComparisonShell::Wipe, "Wipe")
                 .clicked()
             {
-                self.before_after.set_shell(ComparisonShell::Wipe);
+                self.set_comparison_shell(ComparisonShell::Wipe);
             }
             if ui
                 .selectable_label(self.before_after.shell == ComparisonShell::Split, "Split")
                 .clicked()
             {
-                self.before_after.set_shell(ComparisonShell::Split);
+                self.set_comparison_shell(ComparisonShell::Split);
             }
         });
         if self.before_after.shell == ComparisonShell::Single {
@@ -4811,7 +4846,7 @@ impl RpeApp {
                 .on_hover_text("Toggle the develop preview between edited and unedited")
                 .clicked()
             {
-                self.before_after.toggled_before = !self.before_after.toggled_before;
+                self.toggle_before();
             }
         } else if self.before_after.toggled_before {
             self.before_after.toggled_before = false;
@@ -5607,11 +5642,7 @@ impl RpeApp {
                 Action::ZoomIn => self.zoom.zoom_by(zoom::KEY_STEP, None),
                 Action::ZoomOut => self.zoom.zoom_by(1.0 / zoom::KEY_STEP, None),
                 Action::ToggleZoom => self.zoom.toggle(pointer),
-                Action::ToggleBeforeAfter => {
-                    if self.before_after.shell == ComparisonShell::Single {
-                        self.before_after.toggled_before = !self.before_after.toggled_before;
-                    }
-                }
+                Action::ToggleBeforeAfter => self.toggle_before(),
                 Action::HoldBefore => {}
                 Action::Rate(stars) => self.rate_selection(stars),
                 Action::Flag(flag) => self.flag_selection(flag),
@@ -7147,6 +7178,88 @@ mod smoke {
             2,
             "the slider edit is a second step"
         );
+    }
+
+    #[test]
+    fn entering_crop_cancels_masking() {
+        // Locks the existing exclusivity (enter_crop_mode clears mask_edit) so a
+        // refactor can't silently regress it.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        assert!(app.mask_edit.is_some());
+        app.enter_crop_mode();
+        assert!(app.mask_edit.is_none(), "entering crop leaves masking");
+        assert!(app.crop_edit.is_some());
+    }
+
+    #[test]
+    fn switching_to_before_after_cancels_masking() {
+        // Any comparison that leaves the plain after-view exits masking: the
+        // Single "show before" toggle and the Wipe/Split shells.
+        let (mut app, _ids) = app_with_photos(1);
+
+        // Single-shell "show before" toggle.
+        app.enter_mask_mode();
+        assert!(app.mask_edit.is_some());
+        app.toggle_before();
+        assert!(app.mask_edit.is_none(), "showing before exits masking");
+        assert!(app.before_after.toggled_before);
+        // Toggling back to after does not re-enter masking.
+        app.toggle_before();
+        assert!(
+            app.mask_edit.is_none(),
+            "toggling after stays out of masking"
+        );
+
+        // Wipe shell.
+        app.enter_mask_mode();
+        assert!(app.mask_edit.is_some());
+        app.set_comparison_shell(ComparisonShell::Wipe);
+        assert!(app.mask_edit.is_none(), "wipe exits masking");
+        assert_eq!(app.before_after.shell, ComparisonShell::Wipe);
+
+        // Split shell.
+        app.set_comparison_shell(ComparisonShell::Single);
+        app.enter_mask_mode();
+        assert!(app.mask_edit.is_some());
+        app.set_comparison_shell(ComparisonShell::Split);
+        assert!(app.mask_edit.is_none(), "split exits masking");
+    }
+
+    #[test]
+    fn entering_masking_resets_the_comparison_to_after() {
+        // The inverse exclusivity: entering masking from any compare state snaps
+        // back to the plain edited view, so the mask overlay isn't drawn over a
+        // before/compare image.
+        let (mut app, _ids) = app_with_photos(1);
+
+        app.before_after.set_shell(ComparisonShell::Wipe);
+        app.enter_mask_mode();
+        assert!(app.mask_edit.is_some());
+        assert_eq!(
+            app.before_after.shell,
+            ComparisonShell::Single,
+            "masking resets to Single shell"
+        );
+
+        app.exit_mask_mode();
+        app.before_after.toggled_before = true;
+        app.enter_mask_mode();
+        assert!(
+            !app.before_after.toggled_before,
+            "masking resets to the after-view"
+        );
+    }
+
+    #[test]
+    fn toggle_before_is_a_noop_outside_the_single_shell() {
+        // Wipe/Split have no "show before" toggle; the keymap action must not
+        // flip a hidden toggled_before while a compare shell is active.
+        let (mut app, _ids) = app_with_photos(1);
+        app.before_after.set_shell(ComparisonShell::Wipe);
+        app.toggle_before();
+        assert!(!app.before_after.toggled_before, "no toggle outside Single");
+        assert_eq!(app.before_after.shell, ComparisonShell::Wipe);
     }
 
     #[test]
