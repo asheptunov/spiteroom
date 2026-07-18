@@ -1,133 +1,502 @@
 #!/usr/bin/env bash
-# reap-lanes.sh — reclaim disk from stale RPE lanes (worktrees, target caches, merged branches).
-#
-# Reaps ONLY resources that are provably safe to delete:
-#   * worktrees under .claude/worktrees/ whose PR is merged/closed AND that are clean
-#     (no uncommitted changes, no unpushed commits) — plus each one's ~/.cache/rpe-target-<name> cache
-#   * orphan target caches (~/.cache/rpe-target-* with no matching worktree)
-#   * local branches whose PR merged AND are fully merged into main (never touches origin)
-#
-# Never touches: main, worktrees with local work, branches with no PR or unmerged commits, remote branches.
-#
-# Every deletion is logged (with branch SHAs so anything reapable can be restored) to
-# ~/scratch/rpe-cleanup/reap-<date>.log. Restore a reaped branch with:  git branch <name> <sha>
-#
-# Usage: reap-lanes.sh [--dry-run]
+# Conservatively reap completed RPE development lanes, their Cargo caches, and
+# merged local branches. Compatible with macOS Bash 3.2 and modern Git Bash.
 set -uo pipefail
 
-REPO="${RPE_REPO:-/c/Users/andri/Documents/RawPhotoEditor}"
-CACHE_DIR="${RPE_CACHE_DIR:-$HOME/.cache}"
-WT_DIR="$REPO/.claude/worktrees"
-LOG_DIR="$HOME/scratch/rpe-cleanup"
-DRY_RUN=0
-[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+usage() {
+  echo "usage: scripts/reap-lanes.sh [--dry-run]" >&2
+}
 
-mkdir -p "$LOG_DIR"
+DRY_RUN=0
+case "$#" in
+  0) ;;
+  1) [[ "$1" == "--dry-run" ]] || { usage; exit 2; }; DRY_RUN=1 ;;
+  *) usage; exit 2 ;;
+esac
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)" || {
+  echo "cannot resolve script directory" >&2
+  exit 1
+}
+DEFAULT_REPO="$(cd "$SCRIPT_DIR/.." 2>/dev/null && pwd -P)" || {
+  echo "cannot resolve repository from script path" >&2
+  exit 1
+}
+REPO="${RPE_REPO:-$DEFAULT_REPO}"
+CACHE_DIR="${RPE_CACHE_DIR:-$HOME/.cache}"
+LOG_DIR="${RPE_LOG_DIR:-$HOME/scratch/rpe-cleanup}"
+
+mkdir -p "$LOG_DIR" || { echo "cannot create log directory: $LOG_DIR" >&2; exit 1; }
 LOG="$LOG_DIR/reap-$(date +%Y-%m-%d).log"
+STATE_DIR=""
+LOCK_DIR=""
+LOCK_HELD=0
+ACTION_FAILURE=0
+
 ts() { date '+%Y-%m-%d %H:%M:%S'; }
-log() { echo "$(ts) $*" | tee -a "$LOG"; }
-act() { # act <human msg> <cmd...>
-  local msg="$1"; shift
-  if [[ $DRY_RUN -eq 1 ]]; then
-    log "DRY-RUN would: $msg"
+log() { printf '%s %s\n' "$(ts)" "$*" | tee -a "$LOG"; }
+
+cleanup() {
+  if [[ "$LOCK_HELD" -eq 1 && -n "$LOCK_DIR" ]]; then
+    rmdir "$LOCK_DIR" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "$STATE_DIR" && -d "$STATE_DIR" ]]; then
+    rm -rf "$STATE_DIR"
+  fi
+}
+trap cleanup EXIT HUP INT TERM
+
+# Read-only Git commands must not refresh an index during a dry-run.
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  export GIT_OPTIONAL_LOCKS=0
+fi
+
+REPO="$(cd "$REPO" 2>/dev/null && pwd -P)" || {
+  echo "repository not found: $REPO (set RPE_REPO)" >&2
+  exit 1
+}
+
+top="$(git -C "$REPO" rev-parse --show-toplevel 2>/dev/null)" || {
+  echo "not a git repository: $REPO" >&2
+  exit 1
+}
+top="$(cd "$top" 2>/dev/null && pwd -P)" || {
+  echo "cannot resolve repository root: $top" >&2
+  exit 1
+}
+[[ "$top" == "$REPO" ]] || {
+  echo "RPE_REPO must name the checkout root: $REPO" >&2
+  exit 1
+}
+[[ -f "$REPO/AGENTS.md" ]] || {
+  echo "does not look like the RawPhotoEditor repository: $REPO" >&2
+  exit 1
+}
+origin_url="$(git -C "$REPO" remote get-url origin 2>/dev/null)" || {
+  echo "RawPhotoEditor origin is missing or unreadable: $REPO" >&2
+  exit 1
+}
+case "$origin_url" in
+  git@github.com:asheptunov/raw-photo-editor|git@github.com:asheptunov/raw-photo-editor.git|\
+  https://github.com/asheptunov/raw-photo-editor|https://github.com/asheptunov/raw-photo-editor.git) ;;
+  *) echo "refusing non-RPE origin: $origin_url" >&2; exit 1 ;;
+esac
+
+cache_root=""
+if [[ -d "$CACHE_DIR" ]]; then
+  cache_root="$(cd "$CACHE_DIR" 2>/dev/null && pwd -P)" || {
+    echo "cannot resolve cache root: $CACHE_DIR" >&2
+    exit 1
+  }
+else
+  cache_parent="$(dirname "$CACHE_DIR")"
+  cache_base="$(basename "$CACHE_DIR")"
+  cache_parent="$(cd "$cache_parent" 2>/dev/null && pwd -P)" || {
+    echo "cannot resolve cache parent: $CACHE_DIR" >&2
+    exit 1
+  }
+  cache_root="$cache_parent/$cache_base"
+fi
+
+STATE_DIR="$(mktemp -d "$LOG_DIR/reap-state.XXXXXX")" || {
+  echo "cannot create cleanup state directory" >&2
+  exit 1
+}
+WORKTREES="$STATE_DIR/worktrees.tsv"
+PRS="$STATE_DIR/prs.tsv"
+REMOVED="$STATE_DIR/removed.paths"
+: >"$WORKTREES"
+: >"$PRS"
+: >"$REMOVED"
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  lock_id="$(printf '%s' "$REPO" | cksum | sed 's/[[:space:]].*$//')"
+  [[ -n "$lock_id" ]] || { log "FAIL: could not derive repository lock id"; exit 1; }
+  LOCK_DIR="$LOG_DIR/lock-$lock_id.d"
+  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    if [[ -d "$LOCK_DIR" ]]; then
+      log "already running for repository: $REPO"
+      exit 0
+    fi
+    log "FAIL: could not create repository lock: $LOCK_DIR"
+    exit 1
+  fi
+  LOCK_HELD=1
+fi
+
+log "=== reap-lanes start (dry_run=$DRY_RUN) repo=$REPO ==="
+
+# A real run must refresh remote state before any destructive action. A dry-run
+# intentionally uses existing refs so it cannot mutate repository state.
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  if ! git -C "$REPO" fetch --prune origin >>"$LOG" 2>&1; then
+    log "FAIL: git fetch --prune origin failed; no cleanup performed"
+    exit 1
+  fi
+else
+  log "DRY-RUN: fetch/prune skipped"
+fi
+
+PORCELAIN="$STATE_DIR/worktrees.porcelain"
+if ! git -C "$REPO" worktree list --porcelain >"$PORCELAIN" 2>>"$LOG"; then
+  log "FAIL: could not enumerate worktrees; no cleanup performed"
+  exit 1
+fi
+
+# The repository containing this script is known from its location even if a
+# later Git metadata read fails. A registered worktree at this path is always
+# protected so the running program cannot delete itself.
+script_repo="$DEFAULT_REPO"
+
+resolve_cache_claim() {
+  local wt="$1" fallback name config targets target count parent base canonical_parent
+  name="$(basename "$wt")"
+  fallback="$cache_root/rpe-target-$name"
+  config="$wt/.cargo/config.toml"
+  target=""
+  count=0
+
+  if [[ -f "$config" && ! -L "$config" ]]; then
+    targets="$STATE_DIR/targets.$$"
+    if sed -n 's/^[[:space:]]*target-dir[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*\(#.*\)\{0,1\}$/\1/p' "$config" >"$targets"; then
+      count="$(wc -l <"$targets" | tr -d ' ')"
+      if [[ "$count" == "1" ]]; then
+		IFS= read -r target <"$targets" || target=""
+      fi
+    fi
+    rm -f "$targets"
+  fi
+
+  if [[ -n "$target" ]]; then
+    case "$target" in
+      '~') target="$HOME" ;;
+      '~/'*) target="$HOME/${target#~/}" ;;
+      /*|[A-Za-z]:/*) ;;
+      *) target="$wt/$target" ;;
+    esac
+    parent="$(dirname "$target")"
+    base="$(basename "$target")"
+    canonical_parent="$(cd "$parent" 2>/dev/null && pwd -P || true)"
+    if [[ "$canonical_parent" == "$cache_root" && "$base" == rpe-target-* && "$base" != "rpe-target-" && ! -L "$target" ]]; then
+      printf '%s/%s\n' "$cache_root" "$base"
+      return 0
+    fi
+    log "KEEP cache target for $wt: configured target is outside the allowed direct rpe-target-* cache root, malformed, or a symlink" >&2
+  elif [[ -f "$config" ]]; then
+    log "KEEP configured cache target for $wt: target-dir is missing, ambiguous, or malformed; using basename fallback only" >&2
+  fi
+
+  base="$(basename "$fallback")"
+  if [[ "$base" == rpe-target-* && "$base" != "rpe-target-" && ! -L "$fallback" ]]; then
+    printf '%s\n' "$fallback"
+    return 0
+  fi
+  log "KEEP cache for $wt: basename fallback is unsafe" >&2
+  return 1
+}
+
+# Parse complete porcelain records. Fields are carried as full line suffixes,
+# preserving spaces in registered external worktree paths.
+record_path=""
+record_head=""
+record_branch=""
+record_kind=""
+record_count=0
+flush_record() {
+  local canonical_path claim stored_branch stored_claim
+  [[ -n "$record_path" ]] || return 0
+  [[ -n "$record_head" ]] || return 1
+  case "$record_path$record_head$record_branch" in *$'\t'*) return 1 ;; esac
+  canonical_path="$(cd "$record_path" 2>/dev/null && pwd -P || true)"
+  [[ -n "$canonical_path" ]] || canonical_path="$record_path"
+  claim="$(resolve_cache_claim "$canonical_path" || true)"
+  case "$claim" in *$'\t'*) return 1 ;; esac
+  stored_branch="${record_branch:--}"
+  stored_claim="${claim:--}"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$canonical_path" "$record_head" "$stored_branch" "$record_kind" "$stored_claim" >>"$WORKTREES"
+  record_count=$((record_count + 1))
+  record_path=""; record_head=""; record_branch=""; record_kind=""
+  return 0
+}
+
+parse_ok=1
+while IFS= read -r line || [[ -n "$line" ]]; do
+  if [[ -z "$line" ]]; then
+    flush_record || parse_ok=0
+    continue
+  fi
+  case "$line" in
+    worktree\ *)
+      [[ -z "$record_path" ]] || parse_ok=0
+      record_path="${line#worktree }"
+      ;;
+    HEAD\ *) [[ -z "$record_head" ]] || parse_ok=0; record_head="${line#HEAD }" ;;
+    branch\ refs/heads/*) [[ -z "$record_kind" ]] || parse_ok=0; record_branch="${line#branch refs/heads/}"; record_kind="branch" ;;
+    detached) [[ -z "$record_kind" ]] || parse_ok=0; record_kind="detached" ;;
+    bare) [[ -z "$record_kind" ]] || parse_ok=0; record_kind="bare" ;;
+    locked|locked\ *|prunable|prunable\ *) ;;
+    *) parse_ok=0 ;;
+  esac
+done <"$PORCELAIN"
+flush_record || parse_ok=0
+if [[ "$parse_ok" -ne 1 || "$record_count" -eq 0 ]]; then
+  log "FAIL: malformed or incomplete worktree enumeration; no cleanup performed"
+  exit 1
+fi
+
+primary_seen=0
+while IFS=$'\t' read -r wt head br kind cache; do
+  [[ "$wt" == "$REPO" ]] && primary_seen=1
+done <"$WORKTREES"
+if [[ "$primary_seen" -ne 1 ]]; then
+  log "FAIL: primary checkout missing from complete worktree enumeration; no cleanup performed"
+  exit 1
+fi
+
+# gh performs paginated JSON parsing. We still validate every TSV field so
+# malformed, truncated, or surprising provider output cannot authorize deletion.
+if ! gh api --paginate --method GET \
+  'repos/asheptunov/raw-photo-editor/pulls?state=all&per_page=100' \
+  --jq '.[] | [.number, (if .state == "open" then "OPEN" elif .merged_at != null then "MERGED" else "CLOSED" end), .head.ref, .head.sha] | @tsv' \
+  >"$PRS" 2>>"$LOG"; then
+  log "FAIL: GitHub PR lookup failed; no cleanup performed"
+  exit 1
+fi
+pr_parse_ok=1
+while IFS=$'\t' read -r number state branch oid extra; do
+  [[ -n "$number$state$branch$oid$extra" ]] || continue
+  [[ -z "${extra:-}" ]] || pr_parse_ok=0
+  case "$number" in ''|*[!0-9]*) pr_parse_ok=0 ;; esac
+  case "$state" in OPEN|MERGED|CLOSED) ;; *) pr_parse_ok=0 ;; esac
+  [[ -n "$branch" ]] || pr_parse_ok=0
+  case "$oid" in
+    *[!0-9a-fA-F]*) pr_parse_ok=0 ;;
+    *) [[ "${#oid}" -eq 40 || "${#oid}" -eq 64 ]] || pr_parse_ok=0 ;;
+  esac
+done <"$PRS"
+if [[ "$pr_parse_ok" -ne 1 ]]; then
+  log "FAIL: invalid GitHub PR data; no cleanup performed"
+  exit 1
+fi
+
+if ! git -C "$REPO" rev-parse --verify 'refs/heads/main^{commit}' >/dev/null 2>>"$LOG"; then
+  log "FAIL: local main is missing or unreadable; no cleanup performed"
+  exit 1
+fi
+
+has_open_pr() {
+  local wanted="$1" number state branch oid
+  while IFS=$'\t' read -r number state branch oid; do
+    [[ "$branch" == "$wanted" && "$state" == "OPEN" ]] && return 0
+  done <"$PRS"
+  return 1
+}
+
+terminal_state_for_oid() {
+  local wanted_branch="$1" wanted_oid="$2" number state branch oid found=""
+  while IFS=$'\t' read -r number state branch oid; do
+    [[ "$branch" == "$wanted_branch" && "$oid" == "$wanted_oid" ]] || continue
+    [[ "$state" == "MERGED" ]] && { printf 'MERGED\n'; return 0; }
+    [[ "$state" == "CLOSED" ]] && found="CLOSED"
+  done <"$PRS"
+  [[ -n "$found" ]] && { printf '%s\n' "$found"; return 0; }
+  return 1
+}
+
+is_removed() { grep -Fqx -- "$1" "$REMOVED"; }
+remaining_claims() {
+  local wanted="$1" wt head br kind cache count=0
+  while IFS=$'\t' read -r wt head br kind cache; do
+    [[ "$cache" != "-" && "$cache" == "$wanted" ]] || continue
+    is_removed "$wt" || count=$((count + 1))
+  done <"$WORKTREES"
+  printf '%s\n' "$count"
+}
+
+safe_cache_path() {
+  local path="$1" parent base canonical_parent
+  [[ -n "$path" && ! -L "$path" ]] || return 1
+  parent="$(dirname "$path")"; base="$(basename "$path")"
+  canonical_parent="$(cd "$parent" 2>/dev/null && pwd -P || true)"
+  [[ "$canonical_parent" == "$cache_root" && "$base" == rpe-target-* && "$base" != "rpe-target-" ]]
+}
+
+remove_cache() {
+  local cache="$1" reason="$2"
+  [[ -e "$cache" || -L "$cache" ]] || return 0
+  if ! safe_cache_path "$cache" || [[ ! -d "$cache" ]]; then
+    log "KEEP cache $cache: not a safe real rpe-target-* directory"
+    return 0
+  fi
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    log "DRY-RUN would: remove $reason cache $cache"
+  elif rm -rf -- "$cache" >>"$LOG" 2>&1; then
+    log "DID: remove $reason cache $cache"
   else
-    if "$@" >>"$LOG" 2>&1; then log "DID: $msg"; else log "FAIL: $msg (see log)"; fi
+    log "FAIL: could not remove cache $cache"
+    ACTION_FAILURE=1
   fi
 }
 
-cd "$REPO" || { echo "repo not found: $REPO" >&2; exit 1; }
-log "=== reap-lanes start (dry_run=$DRY_RUN) repo=$REPO ==="
-
-# Refresh remote state so PR/branch merge status is accurate.
-git fetch --prune origin >>"$LOG" 2>&1 || log "WARN: git fetch failed (continuing with local state)"
-
-# Build branch -> PR state map (MERGED wins over CLOSED wins over OPEN).
-declare -A PR_STATE
-while IFS=$'\t' read -r br st; do
-  [[ -z "$br" ]] && continue
-  if [[ "${PR_STATE[$br]:-}" == "MERGED" ]]; then continue; fi
-  PR_STATE[$br]="$st"
-done < <(gh pr list --state all --limit 300 --json headRefName,state \
-           -q '.[] | "\(.headRefName)\t\(.state)"' 2>/dev/null)
-
-is_dead_pr() { # merged or closed
-  local st="${PR_STATE[$1]:-NONE}"
-  [[ "$st" == "MERGED" || "$st" == "CLOSED" ]]
-}
-
-# ---- 1. Reap clean worktrees whose PR is dead ----
-declare -A LIVE_CACHE  # cache names still backing a kept worktree
-while IFS= read -r wt; do
-  name="$(basename "$wt")"
-  br="$(git -C "$wt" symbolic-ref --short HEAD 2>/dev/null)"
-  cache="$CACHE_DIR/rpe-target-$name"
-
+# Worktrees are considered only after all claims and proof data are complete.
+while IFS=$'\t' read -r wt head br kind cache; do
+  [[ "$br" == "-" ]] && br=""
+  [[ "$cache" == "-" ]] && cache=""
   keep_reason=""
-  if [[ "$br" == "main" ]]; then keep_reason="is main"; fi
-  if [[ -z "$keep_reason" ]] && ! is_dead_pr "$br"; then keep_reason="PR state=${PR_STATE[$br]:-NONE} (not merged/closed)"; fi
-  if [[ -z "$keep_reason" ]] && [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then keep_reason="uncommitted changes"; fi
+  proof_state=""
+  proof_oid=""
+  name="$(basename "$wt")"
+
+  [[ "$wt" == "$REPO" ]] && keep_reason="is primary checkout"
+  [[ -z "$keep_reason" && -n "$script_repo" && "$wt" == "$script_repo" ]] && keep_reason="contains the running cleanup script"
+  if [[ -z "$keep_reason" && ( "$kind" != "branch" || -z "$br" ) ]]; then keep_reason="detached, bare, or unreadable HEAD"; fi
+  [[ -z "$keep_reason" && "$br" == "main" ]] && keep_reason="is main"
+
+  if [[ -z "$keep_reason" ]] && has_open_pr "$br"; then
+    keep_reason="OPEN PR with the same branch name"
+  fi
+
   if [[ -z "$keep_reason" ]]; then
-    if ! git -C "$wt" rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
-      # No upstream to compare against: can't prove the branch's commits are
-      # pushed anywhere, so treat it as unpushed local work and keep it.
-      keep_reason="no upstream (can't verify commits are pushed)"
+    status_output="$STATE_DIR/status.$$"
+    if ! git -C "$wt" status --porcelain --untracked-files=all >"$status_output" 2>>"$LOG"; then
+      keep_reason="worktree status unreadable"
+    elif [[ -s "$status_output" ]]; then
+      keep_reason="dirty tracked or untracked content"
+    fi
+    rm -f "$status_output"
+  fi
+
+  if [[ -z "$keep_reason" ]]; then
+    upstream_file="$STATE_DIR/upstream.$$"
+    if ! git -C "$REPO" for-each-ref --format='%(upstream)' "refs/heads/$br" >"$upstream_file" 2>>"$LOG"; then
+      keep_reason="upstream metadata is unreadable"
+      upstream_ref=""
+      upstream_lines=0
     else
-      ahead="$(git -C "$wt" log --oneline '@{u}..' 2>/dev/null | wc -l | tr -d ' ')"
-      [[ "$ahead" != "0" ]] && keep_reason="$ahead unpushed commit(s)"
+      upstream_ref="$(sed -n '1p' "$upstream_file")"
+      upstream_lines="$(sed '/^$/d' "$upstream_file" | wc -l | tr -d ' ')"
+    fi
+    rm -f "$upstream_file"
+    if [[ -n "$keep_reason" ]]; then
+      :
+    elif [[ "$upstream_lines" -gt 1 ]]; then
+      keep_reason="ambiguous upstream"
+    elif [[ -n "$upstream_ref" ]]; then
+      if [[ "$upstream_ref" != "refs/remotes/origin/$br" ]]; then
+		keep_reason="upstream does not match the fetched origin branch"
+		upstream_oid=""
+      else
+		upstream_oid="$(git -C "$REPO" rev-parse --verify "$upstream_ref^{commit}" 2>>"$LOG" || true)"
+      fi
+      if [[ -n "$keep_reason" ]]; then
+		:
+      elif [[ -z "$upstream_oid" ]]; then
+		keep_reason="upstream is unreadable"
+      elif ! git -C "$REPO" merge-base --is-ancestor "$head" "$upstream_oid" >/dev/null 2>>"$LOG"; then
+		keep_reason="local HEAD is ahead of or unrelated to upstream"
+      else
+		proof_state="$(terminal_state_for_oid "$br" "$upstream_oid" || true)"
+		proof_oid="$upstream_oid"
+		[[ -n "$proof_state" ]] || keep_reason="no terminal PR exactly matches fetched upstream"
+      fi
+    else
+      proof_state="$(terminal_state_for_oid "$br" "$head" || true)"
+      proof_oid="$head"
+      [[ -n "$proof_state" ]] || keep_reason="no upstream and no terminal PR exactly matches local HEAD"
     fi
   fi
 
   if [[ -n "$keep_reason" ]]; then
-    log "KEEP worktree $name (branch=$br): $keep_reason"
-    [[ -d "$cache" ]] && LIVE_CACHE["rpe-target-$name"]=1
+    log "KEEP worktree $name (path=$wt branch=${br:-DETACHED}): $keep_reason"
     continue
   fi
 
-  sha="$(git -C "$wt" rev-parse HEAD 2>/dev/null)"
-  log "REAP worktree $name (branch=$br pr=${PR_STATE[$br]:-NONE} head=$sha)"
-  act "remove worktree $name" git worktree remove "$wt" --force
-  # A transient Windows file lock (editor/antivirus/build handle) can make
-  # `git worktree remove` fail partway, leaving an empty husk dir + stale
-  # registration. Best-effort clean up the leftover directory; `git worktree
-  # prune` below deregisters it. A still-locked dir is retried next run.
-  if [[ $DRY_RUN -eq 0 && -d "$wt" ]]; then
-    rm -rf "$wt" >>"$LOG" 2>&1 && log "DID: rm leftover worktree dir $name" \
-      || log "WARN: worktree dir $name still locked; will retry next run"
+  log "REAP worktree $name (path=$wt branch=$br pr=$proof_state proof=$proof_oid head=$head)"
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    log "DRY-RUN would: git worktree remove --force $wt"
+    printf '%s\n' "$wt" >>"$REMOVED"
+    continue
   fi
-  if [[ -d "$cache" ]]; then act "rm target cache rpe-target-$name" rm -rf "$cache"; fi
-done < <(git worktree list --porcelain | awk '/^worktree/{print $2}' | grep "/\.claude/worktrees/")
-
-# Deregister any worktrees whose dirs were removed (including partial failures above).
-act "prune stale worktree registrations" git worktree prune
-
-# ---- 2. Reap orphan target caches (no matching worktree left) ----
-if [[ -d "$CACHE_DIR" ]]; then
-  for cache in "$CACHE_DIR"/rpe-target-*; do
-    [[ -e "$cache" ]] || continue
-    cname="$(basename "$cache")"; wtname="${cname#rpe-target-}"
-    if [[ -n "${LIVE_CACHE[$cname]:-}" ]] || [[ -d "$WT_DIR/$wtname" ]]; then
-      continue  # still backing a live worktree
+  if git -C "$REPO" worktree remove --force -- "$wt" >>"$LOG" 2>&1; then
+    printf '%s\n' "$wt" >>"$REMOVED"
+    log "DID: remove worktree $wt"
+    if [[ -n "$cache" && "$(remaining_claims "$cache")" -eq 0 ]]; then
+      remove_cache "$cache" "unclaimed owner"
     fi
-    log "REAP orphan cache $cname (no worktree $wtname)"
-    act "rm orphan cache $cname" rm -rf "$cache"
+  else
+    log "FAIL: worktree removal failed for $wt; directory, cache, and branch retained"
+    ACTION_FAILURE=1
+  fi
+done <"$WORKTREES"
+
+# A cache is orphaned only when the complete initial enumeration has no
+# remaining claimant. Symlinks and non-directories are never deletion targets.
+if [[ -d "$cache_root" ]]; then
+  for cache in "$cache_root"/rpe-target-*; do
+    [[ -e "$cache" || -L "$cache" ]] || continue
+    if [[ "$(remaining_claims "$cache")" -eq 0 ]]; then
+      remove_cache "$cache" "orphan"
+    fi
   done
 fi
 
-# ---- 3. Reap local branches whose PR merged AND are fully merged into main ----
-mapfile -t MERGED_INTO_MAIN < <(git branch --merged main --format='%(refname:short)')
-declare -A IS_MERGED_MAIN; for b in "${MERGED_INTO_MAIN[@]}"; do IS_MERGED_MAIN[$b]=1; done
-# branches currently checked out in a worktree can't be deleted; collect them
-declare -A WT_BRANCH; while read -r b; do WT_BRANCH[$b]=1; done < <(git worktree list --porcelain | awk '/^branch/{sub("refs/heads/","",$2);print $2}')
+branch_refs="$STATE_DIR/branches"
+if ! git -C "$REPO" for-each-ref --format='%(refname)' refs/heads/ >"$branch_refs" 2>>"$LOG"; then
+  log "FAIL: local branch enumeration failed; branches retained"
+  ACTION_FAILURE=1
+else
+  while IFS= read -r ref || [[ -n "$ref" ]]; do
+    case "$ref" in refs/heads/*) br="${ref#refs/heads/}" ;; *) log "KEEP malformed local branch record: $ref"; continue ;; esac
+    [[ "$br" == "main" ]] && continue
+    checked_out=0
+    while IFS=$'\t' read -r wt head checked_br kind cache; do
+      is_removed "$wt" && continue
+      [[ "$kind" == "branch" && "$checked_br" == "$br" ]] && checked_out=1
+    done <"$WORKTREES"
+    if [[ "$checked_out" -eq 1 ]]; then
+      log "KEEP branch $br: checked out in a remaining worktree"
+      continue
+    fi
+    if has_open_pr "$br"; then
+      log "KEEP branch $br: OPEN PR with the same branch name"
+      continue
+    fi
+    tip="$(git -C "$REPO" rev-parse --verify "$ref^{commit}" 2>>"$LOG" || true)"
+    [[ -n "$tip" ]] || { log "KEEP branch $br: tip unreadable"; continue; }
+    merged_state="$(terminal_state_for_oid "$br" "$tip" || true)"
+    if [[ "$merged_state" != "MERGED" ]]; then
+      log "KEEP branch $br: exact tip lacks MERGED PR proof"
+      continue
+    fi
+    if ! git -C "$REPO" merge-base --is-ancestor "$tip" refs/heads/main >/dev/null 2>>"$LOG"; then
+      log "KEEP branch $br: exact merged tip is not an ancestor of local main"
+      continue
+    fi
+    log "REAP branch $br (head=$tip restore: git branch $br $tip)"
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+      log "DRY-RUN would: git branch -D $br"
+    elif git -C "$REPO" branch -D -- "$br" >>"$LOG" 2>&1; then
+      log "DID: delete branch $br"
+    else
+      log "FAIL: could not delete branch $br"
+      ACTION_FAILURE=1
+    fi
+  done <"$branch_refs"
+fi
 
-while IFS= read -r br; do
-  [[ "$br" == "main" ]] && continue
-  [[ -n "${WT_BRANCH[$br]:-}" ]] && continue  # checked out somewhere
-  st="${PR_STATE[$br]:-NONE}"
-  if [[ "$st" != "MERGED" ]]; then log "KEEP branch $br: PR state=$st (only reap MERGED)"; continue; fi
-  if [[ -z "${IS_MERGED_MAIN[$br]:-}" ]]; then log "KEEP branch $br: PR merged but not fully merged into main (has extra commits)"; continue; fi
-  sha="$(git rev-parse "$br" 2>/dev/null)"
-  log "REAP branch $br (pr=MERGED merged-into-main head=$sha  restore: git branch $br $sha)"
-  act "delete branch $br" git branch -D "$br"
-done < <(git branch --format='%(refname:short)')
+# Registration pruning is last and is skipped after any failed action. In
+# particular, a partially failed worktree removal remains registered for the
+# next hourly retry.
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  log "DRY-RUN would: git worktree prune"
+elif [[ "$ACTION_FAILURE" -ne 0 ]]; then
+  log "KEEP worktree registrations: an earlier action failed"
+elif git -C "$REPO" worktree prune >>"$LOG" 2>&1; then
+  log "DID: prune stale worktree registrations"
+else
+  log "FAIL: git worktree prune failed"
+  ACTION_FAILURE=1
+fi
 
 log "=== reap-lanes done (log: $LOG) ==="
+exit "$ACTION_FAILURE"

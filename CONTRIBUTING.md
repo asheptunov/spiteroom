@@ -179,6 +179,67 @@ including by separate agents in isolated git worktrees, each opening its own PR.
 The crate boundaries keep conflicts low; coordinate on shared types via the
 issue tracker.
 
+### Reaping completed lanes
+
+The repository-owned reaper removes only clean worktrees whose terminal GitHub
+PR and commit identity prove they are safe, unclaimed `rpe-target-*` Cargo
+caches, and local branches whose exact PR head is merged into local `main`.
+Every ambiguity keeps data. Remote branches are never changed.
+
+Preview a run from the primary checkout before scheduling it:
+
+```bash
+/bin/bash scripts/reap-lanes.sh --dry-run
+```
+
+Dry-run does not fetch, prune refs or worktrees, delete branches, remove files,
+or otherwise change repository state. A real run takes an atomic per-checkout
+lock, refreshes `origin`, and aborts before deletion if Git, complete worktree
+enumeration, or GitHub PR lookup fails. Daily logs and branch restore SHAs are
+written under `~/scratch/rpe-cleanup`; restore a logged branch with the exact
+`git branch <name> <sha>` command shown before its deletion.
+
+On macOS, install the hourly LaunchAgent only from the primary checkout:
+
+```bash
+/bin/bash scripts/reap-lanes-macos.sh install
+/bin/bash scripts/reap-lanes-macos.sh status
+launchctl print "gui/$(id -u)/com.asheptunov.rpe-lane-cleanup"
+```
+
+Installation first runs a distinct one-shot `--dry-run` probe in the actual
+launchd context, then installs the repository script with `/bin/bash` at minute
+`47` of every hour. It refuses checkouts under Desktop, Documents, or Downloads
+because background shells do not inherit a terminal application's access to
+those macOS-protected folders. Move the checkout to an unprotected location
+such as `~/src`; do not grant broad Full Disk Access to a shell. Inspect
+`~/scratch/rpe-cleanup/launchd.out.log`, `launchd.err.log`, and the dated reaper
+log when diagnosing a scheduled run. Do not kickstart the destructive job just
+to validate installation; the one-shot probe is the supported check.
+
+Reinstallation is idempotent. To remove only the owned scheduler definition
+while preserving run logs:
+
+```bash
+/bin/bash scripts/reap-lanes-macos.sh uninstall
+```
+
+On Windows, create an hourly Task Scheduler trigger at minute `47` whose action
+is `scripts\reap-lanes-cron.cmd` in the desired checkout. The wrapper derives
+the repository from its own location and invokes the single cleanup core with
+Git Bash explicitly; it contains no user-specific checkout path. Validate the
+black-box suite and wrapper from native Git Bash before relying on the task:
+
+```bash
+bash scripts/test_reap_lanes.sh
+cmd.exe /c scripts\\reap-lanes-cron.cmd
+```
+
+The second command is a real cleanup run. Use the Bash `--dry-run` command
+first, and confirm the scheduled account has working `git` and authenticated
+`gh` access. A Windows file-lock removal failure keeps the worktree directory,
+cache, and branch for the next hourly retry.
+
 **Stacked PRs (B based on A, C based on B):** merge bottom-up, and **delete
 each head branch as its PR merges** — GitHub only retargets the next PR in the
 stack onto `main` when its base branch is deleted. Merging an upper PR while

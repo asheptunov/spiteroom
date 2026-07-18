@@ -10,6 +10,7 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 ci_section "test + coverage"
+run_or_fail test bash scripts/test_reap_lanes.sh
 require_cargo_tool test llvm-cov cargo-llvm-cov "$CARGO_LLVM_COV_VERSION"
 if [[ "${RPE_DIFF_COVERAGE_REQUIRED:-1}" != 0 ]]; then
 	require_diff_cover test
