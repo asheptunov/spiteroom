@@ -391,7 +391,17 @@ while IFS=$'\t' read -r wt head br kind cache; do
       if [[ -n "$keep_reason" ]]; then
 		:
       elif [[ -z "$upstream_oid" ]]; then
-		keep_reason="upstream is unreadable"
+		if git -C "$REPO" show-ref --verify --quiet "$upstream_ref"; then
+		  keep_reason="upstream is unreadable"
+		else
+		  # Configured upstream whose remote-tracking ref is gone: the normal
+		  # end state once a PR merges and origin's branch is deleted. Fall
+		  # back to the exact-HEAD terminal-PR proof, the same standard applied
+		  # to branches that never had an upstream.
+		  proof_state="$(terminal_state_for_oid "$br" "$head" || true)"
+		  proof_oid="$head"
+		  [[ -n "$proof_state" ]] || keep_reason="upstream deleted and no terminal PR exactly matches local HEAD"
+		fi
       elif ! git -C "$REPO" merge-base --is-ancestor "$head" "$upstream_oid" >/dev/null 2>>"$LOG"; then
 		keep_reason="local HEAD is ahead of or unrelated to upstream"
       else
