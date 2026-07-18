@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "243",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Start a linear or radial gradient mask in a single click, without first opening the brush tool."
+}
