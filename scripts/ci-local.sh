@@ -22,6 +22,9 @@ set -uo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
+source "$repo_root/scripts/ci/lib.sh"
+orig_args=("$@")
+
 ALL_JOBS=(lint quick-test test parity bench transcripts deny gate)
 FAST_JOBS=(lint quick-test transcripts deny gate)
 base_ref="main"
@@ -50,6 +53,12 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 [[ ${#jobs[@]} -gt 0 ]] || jobs=("${ALL_JOBS[@]}")
+
+# Only throttle when jobs are actually about to run: --list/--help/bad-arg
+# exit above without ever touching priority or CARGO_BUILD_JOBS, so they stay
+# fast and side-effect-free. Pass the original argv (before the parsing loop
+# above shifted it away) so a Darwin/Linux re-exec replays the same invocation.
+rpe_throttle ${orig_args[@]+"${orig_args[@]}"}
 
 run_job() {
 	local job="$1" status script
