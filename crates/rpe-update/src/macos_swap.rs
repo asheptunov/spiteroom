@@ -218,12 +218,9 @@ open "$target"
 /// Appends `suffix` to a path's final component (`…/Foo.app` + `.new` →
 /// `…/Foo.app.new`), keeping it a sibling in the same directory.
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(suffix);
-    match path.parent() {
-        Some(parent) => parent.join(name),
-        None => PathBuf::from(name),
-    }
+    let mut suffixed = path.as_os_str().to_os_string();
+    suffixed.push(suffix);
+    PathBuf::from(suffixed)
 }
 
 /// A path named `name` next to the DMG, in the same temp dir the download used,
@@ -313,6 +310,27 @@ mod tests {
             with_suffix(bundle, ".old"),
             PathBuf::from("/Applications/RawPhotoEditor.app.old")
         );
+    }
+
+    #[test]
+    fn posix_suffix_paths_stay_siblings_in_generated_script() {
+        let target = Path::new("/Users/me/My Apps/RawPhotoEditor.app");
+        let staged = with_suffix(target, ".new");
+        let backup = with_suffix(target, ".old");
+        assert_eq!(staged.parent(), target.parent());
+        assert_eq!(backup.parent(), target.parent());
+        assert_eq!(
+            staged.as_os_str(),
+            "/Users/me/My Apps/RawPhotoEditor.app.new"
+        );
+        assert_eq!(
+            backup.as_os_str(),
+            "/Users/me/My Apps/RawPhotoEditor.app.old"
+        );
+
+        let s = swap_script(Path::new("/tmp/u/app.dmg"), target, 1);
+        assert!(s.contains("staged='/Users/me/My Apps/RawPhotoEditor.app.new'"));
+        assert!(s.contains("backup='/Users/me/My Apps/RawPhotoEditor.app.old'"));
     }
 
     #[test]
