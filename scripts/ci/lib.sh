@@ -12,6 +12,94 @@ export RUSTFLAGS="-D warnings"
 ci_section() { printf '\n\033[1;34m=== %s ===\033[0m\n' "$1"; }
 ci_fail() { printf '\033[1;31m[%s] FAILED: %s\033[0m\n' "$1" "$2" >&2; exit 1; }
 ci_block() { printf '\033[1;33m[%s] BLOCKED: %s\033[0m\n' "$1" "$2" >&2; exit 3; }
+ci_warn() { printf '\033[1;33m[throttle] %s\033[0m\n' "$1" >&2; }
+
+# rpe_throttle: drop this process tree to background priority and cap cargo's
+# parallelism, so a local CI/build run doesn't saturate the machine. Call once
+# from ci-local.sh after argument parsing, only on paths that actually run
+# jobs (not --list/--help/bad-arg). No-op under CI=true unless
+# RPE_CI_THROTTLE=1 forces it (for a self-hosted runner, once one is wired
+# in via ci-local.sh — no hosted or self-hosted workflow calls ci-local.sh
+# today, so this override is currently unused in practice). Local runs can
+# opt out with RPE_CI_THROTTLE=0. Never fails the run: any platform mechanism
+# that's unavailable prints a warning and falls through unthrottled.
+rpe_throttle() {
+	if [[ "${RPE_CI_THROTTLE:-}" != 1 ]]; then
+		if [[ -n "${CI:-}" ]]; then
+			return 0
+		fi
+		[[ "${RPE_CI_THROTTLE:-}" != 0 ]] || return 0
+	fi
+
+	if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
+		export CARGO_BUILD_JOBS=6
+	fi
+
+	# Guard against re-exec loops: on Darwin/Linux this function replaces the
+	# process via `exec ... bash "$self" "$@"`, which re-runs ci-local.sh from
+	# the top and would call rpe_throttle again. RPE_CI_THROTTLED, exported
+	# just before each exec below, makes that second call a no-op.
+	[[ "${RPE_CI_THROTTLED:-}" != 1 ]] || return 0
+
+	# Re-exec through the absolute repo-root path, not "$0": by the time this
+	# runs, ci-local.sh has already cd'd to $repo_root, so a relative "$0"
+	# (e.g. invoked as ../ci-local.sh) would no longer resolve post-cd.
+	local self="$RPE_REPO_ROOT/scripts/ci-local.sh"
+
+	local uname_s
+	uname_s="$(uname -s)"
+	case "$uname_s" in
+	Darwin)
+		if command -v taskpolicy >/dev/null 2>&1; then
+			export RPE_CI_THROTTLED=1
+			exec taskpolicy -b bash "$self" "$@"
+		elif command -v nice >/dev/null 2>&1; then
+			export RPE_CI_THROTTLED=1
+			exec nice -n 10 bash "$self" "$@"
+		else
+			ci_warn "no taskpolicy or nice found; continuing unthrottled"
+		fi
+		;;
+	Linux)
+		if command -v nice >/dev/null 2>&1; then
+			export RPE_CI_THROTTLED=1
+			if command -v ionice >/dev/null 2>&1; then
+				exec ionice -c3 nice -n 10 bash "$self" "$@"
+			else
+				exec nice -n 10 bash "$self" "$@"
+			fi
+		else
+			ci_warn "no nice found; continuing unthrottled"
+		fi
+		;;
+	MINGW* | MSYS* | CYGWIN*)
+		local winpid
+		winpid="$(ps -p $$ 2>/dev/null | awk 'NR==2 {print $4}')"
+		if [[ -n "$winpid" ]] && command -v powershell >/dev/null 2>&1; then
+			# One PowerShell invocation for both: our own priority, and any
+			# already-running sccache server's. sccache runs as a long-lived
+			# server the first client spawns; later clients (including our
+			# throttled cargo) just dispatch to it over IPC, so rustc
+			# invocations it compiles inherit *its* priority, not ours. A
+			# persistent Normal-priority sccache server predating this run is
+			# the main way rustc can still show up at Normal priority despite
+			# the cap above, so best-effort lower it too.
+			if powershell -NoProfile -Command \
+				"(Get-Process -Id $winpid).PriorityClass = 'BelowNormal'; Get-Process sccache -ErrorAction SilentlyContinue | ForEach-Object { \$_.PriorityClass = 'BelowNormal' }" \
+				>/dev/null 2>&1; then
+				export RPE_CI_THROTTLED=1
+			else
+				ci_warn "failed to set Windows process priority; continuing unthrottled"
+			fi
+		else
+			ci_warn "could not resolve Windows PID (via 'ps -p \$\$') or powershell missing; continuing unthrottled"
+		fi
+		;;
+	*)
+		ci_warn "unrecognized platform '$uname_s'; continuing unthrottled"
+		;;
+	esac
+}
 
 ci_run() {
 	local job="$1"

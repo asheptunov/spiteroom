@@ -213,6 +213,12 @@ store but have independent working trees, indexes, and branches.
   may not persist env vars between commands, so an exported var can be dropped on
   the next build. `.cargo/config.toml` is read by cargo on every invocation. It
   is gitignored (`/.cargo/`), so it never dirties the tree or leaks into the PR.
+- **The template also caps `jobs = 6`.** Two lanes building concurrently at the
+  default (all logical CPUs each) contend hard on a single machine; 6 keeps two
+  concurrent lanes at <=12 of this machine's 20 threads. This is separate from
+  `scripts/ci-local.sh`'s own background-priority throttle (see its
+  `RPE_CI_THROTTLE` env var) — the lane template's `jobs = 6` applies to any
+  `cargo` invocation in the lane, not just CI runs.
 
 ### Create a lane
 
@@ -224,13 +230,28 @@ $lane = "issue-NN"   # short slug, e.g. issue-39-slider-calibration
 git worktree add ".claude/worktrees/$lane" -b "feat/$lane"
 New-Item -ItemType Directory -Force ".claude/worktrees/$lane/.cargo"
 Set-Content ".claude/worktrees/$lane/.cargo/config.toml" `
-  "[build]`ntarget-dir = `"C:/Users/andri/.cache/rpe-target-$lane`""
+  "[build]`ntarget-dir = `"C:/Users/andri/.cache/rpe-target-$lane`"`njobs = 6"
 ```
 
 Use the repo's `feat/issue-NN-…` / `fix/issue-NN-…` branch convention. (Claude
 Code sessions can use the `EnterWorktree` tool, which creates the worktree on a
 `worktree-<name>` branch; rename it with `git branch -m worktree-$lane
 feat/$lane` afterward.)
+
+Machine-specific tuning beyond the `jobs = 6` default — CPU affinity masks,
+a different jobs count for a single-lane session — belongs in that lane's own
+untracked `.cargo/config.toml` or shell env, never in a committed file. For
+example, this machine's E-cores are logical CPUs 12-19 (mask `0xFF000`); pin a
+build to them with PowerShell's `(Get-Process -Id <pid>).ProcessorAffinity =
+0xFF000` if you want a lane to stay off the P-cores entirely.
+
+Note: `CARGO_BUILD_JOBS` (an env var) always outranks `.cargo/config.toml`'s
+`jobs` (cargo resolves env before config). `scripts/ci-local.sh` exports
+`CARGO_BUILD_JOBS=6` for its own throttled runs unless it's already set in
+your shell — so if you raise or lower a lane's `jobs` past 6 for `cargo`
+invocations *outside* `ci-local.sh`, also set `CARGO_BUILD_JOBS` in the
+lane's shell to match, or `ci-local.sh` runs in that lane will silently fall
+back to 6.
 
 ### Tear down a lane (after the PR merges)
 
