@@ -54,6 +54,13 @@ sha256_of() {
   fi
 }
 
+# Lowercase a string. Portable stand-in for bash 4's ${var,,}, which errors as a
+# "bad substitution" on the bash 3.2 that macOS ships — the default interpreter
+# for a local `scripts/ci-local.sh` run.
+lc() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
 # gh release download refuses to overwrite an existing file without
 # --clobber, so callers must remove a stale/corrupt file before re-fetching.
 download_asset() {
@@ -64,7 +71,12 @@ download_asset() {
 if [[ "${1:-}" == "--write-manifest" ]]; then
   echo "samples dir: $DEST_DIR"
   echo "querying release assets: $RELEASE_TAG ($REPO)"
-  mapfile -t assets < <(gh release view "$RELEASE_TAG" --repo "$REPO" --json assets --jq '.assets[].name')
+  # Read one asset name per line. A `read` loop rather than `mapfile -t`, which
+  # is a bash 4 builtin absent from macOS's bash 3.2.
+  assets=()
+  while IFS= read -r asset_name; do
+    assets+=("$asset_name")
+  done < <(gh release view "$RELEASE_TAG" --repo "$REPO" --json assets --jq '.assets[].name')
   if [[ ${#assets[@]} -eq 0 ]]; then
     echo "error: no assets found on release '$RELEASE_TAG'" >&2
     exit 1
@@ -173,7 +185,7 @@ for ext in "${FORMATS[@]}"; do
   found=0
   for name in "${manifest_names[@]}"; do
     name_ext="${name##*.}"
-    if [[ "${name_ext,,}" == "${ext,,}" && -f "$DEST_DIR/$name" ]]; then
+    if [[ "$(lc "$name_ext")" == "$(lc "$ext")" && -f "$DEST_DIR/$name" ]]; then
       found=1
       break
     fi

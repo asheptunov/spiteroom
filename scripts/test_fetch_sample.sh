@@ -232,7 +232,11 @@ new_repo "$r"
 add_fixture "$r" "a.ARW" "raw-a-bytes"
 mkdir -p "$r/samples"
 cp "$r/gh-control/payload/a.ARW" "$r/samples/a.ARW"
-sed -i 's/$/\r/' "$r/scripts/fixture-checksums.sha256"
+# Append a CR to every line. A temp-file redirect rather than `sed -i` (whose
+# in-place flag needs a mandatory backup suffix on macOS/BSD sed — `sed -i ''` —
+# so the GNU no-suffix form errors there).
+sed 's/$/\r/' "$r/scripts/fixture-checksums.sha256" >"$r/scripts/fixture-checksums.sha256.tmp"
+mv "$r/scripts/fixture-checksums.sha256.tmp" "$r/scripts/fixture-checksums.sha256"
 check "CRLF manifest line verifies" 0 run_fetch "$r"
 check_contains "CRLF manifest verified count" "$tmp/out" "fixtures verified: 1/1 (0 newly fetched)"
 
