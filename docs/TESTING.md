@@ -148,6 +148,14 @@ fetched by `scripts/fetch-sample.sh`:
   unavailable rather than failing spuriously. CI jobs that fetch fixtures set
   `RPE_REQUIRE_SAMPLES=1` to invert that: there, a missing fixture is a
   failure, so a broken fetch can't silently pass.
+- Every fixture is checksummed against `scripts/fixture-checksums.sha256`,
+  whether it was just downloaded or was already cached from a previous run —
+  a corrupt or partial file doesn't sit unnoticed. A mismatch is deleted and
+  re-fetched once; if it still doesn't verify, the script hard-errors (a
+  plain missing fixture stays a soft warning, unchanged from above). Updating
+  the `test-fixtures` release's assets requires regenerating the manifest in
+  the **same PR** with `scripts/fetch-sample.sh --write-manifest` — see
+  `samples/SOURCES.md`.
 
 ## Platforms
 

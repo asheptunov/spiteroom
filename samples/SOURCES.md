@@ -90,6 +90,11 @@ crop rectangles live in `rpe_core::test_support::MICRO_CROPS`.
    preview-only classification (they aren't a 1-sample-per-photosite CFA).
 2. Upload it to the `test-fixtures` release (any filename with the right
    extension).
-3. Add the extension to `FORMATS` in `scripts/fetch-sample.sh` if it's new (or
-   the exact filename to `NAMED` for a second file of an existing extension).
-4. `crates/rpe-core/tests/decode_formats.rs` picks it up automatically.
+3. Add the extension to `FORMATS` in `scripts/fetch-sample.sh` if it's new.
+4. Regenerate the checksum manifest in the **same PR**:
+   `scripts/fetch-sample.sh --write-manifest`, then commit the updated
+   `scripts/fixture-checksums.sha256`. Any change to the release's assets
+   (new file, replaced file) needs this step, or `fetch-sample.sh` will treat
+   the new asset as an unverified/unmanaged file and never fetch it, or treat
+   a legitimately replaced asset as corruption.
+5. `crates/rpe-core/tests/decode_formats.rs` picks it up automatically.
