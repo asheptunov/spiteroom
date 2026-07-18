@@ -41,7 +41,11 @@ new_repo() {
 #!/usr/bin/env bash
 exit 0
 SH
-	chmod +x "$dir/scripts/ci-local.sh" "$dir/scripts/fetch-sample.sh" "$dir/scripts/ci/jobs/"*.sh
+	cat >"$dir/scripts/test_fetch_sample.sh" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+	chmod +x "$dir/scripts/ci-local.sh" "$dir/scripts/fetch-sample.sh" "$dir/scripts/test_fetch_sample.sh" "$dir/scripts/ci/jobs/"*.sh
 	cat >"$dir/bin/python" <<'SH'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "-c" ]]; then exit 0; fi

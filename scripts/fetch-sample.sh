@@ -1,103 +1,213 @@
 #!/usr/bin/env bash
-# Fetch the RAW test fixtures used by decode/render E2E tests, plus named
-# companion fixtures (the Lightroom-rendered reference for the parity gate).
+# Fetch and verify the RAW test fixtures used by decode/render E2E tests, plus
+# named companion fixtures (the Lightroom-rendered reference for the parity
+# gate).
 #
 # Fixtures are real photos stored as assets on a PRIVATE GitHub Release in this
 # repo — one small file per supported format (ARW, CR2, CR3, NEF, RAF, DNG, …),
 # plus specific named files. They're only downloadable with repo access; in CI
 # we use the built-in GITHUB_TOKEN (no AWS keys or hand-managed secrets).
 # Locally, an authenticated `gh` works too. Tests that need them are gated on
-# presence, so this is a best-effort fetch: a missing fixture makes its checks
-# skip (see crates/rpe-core/tests/decode_formats.rs), it never errors. CI jobs
-# that fetch fixtures set RPE_REQUIRE_SAMPLES so fixture-gated tests fail
-# instead of skipping when a fetch silently broke.
+# presence, so a fixture that is simply absent (no local copy, download
+# failed) makes its checks skip (see crates/rpe-core/tests/decode_formats.rs)
+# rather than erroring. CI jobs that fetch fixtures set RPE_REQUIRE_SAMPLES so
+# fixture-gated tests fail instead of skipping when a fetch silently broke.
 #
-# Adding a format: upload one small sample of it to the '$RELEASE_TAG' release
-# (any filename with the right extension) and add the extension to FORMATS below.
+# Every file listed in the manifest (scripts/fixture-checksums.sha256) is
+# sha256-verified, whether freshly downloaded or already cached — a corrupt or
+# partial file left over from a previous run is detected, not silently reused.
+# On a checksum mismatch the file is deleted and re-fetched once; if it still
+# doesn't verify, the script hard-errors (this is different from a fixture
+# being absent, which stays a soft warning).
+#
+# Adding or replacing a fixture: upload/replace the asset on the
+# '$RELEASE_TAG' release, then regenerate the manifest in the SAME PR:
+#   scripts/fetch-sample.sh --write-manifest
+# and commit the updated scripts/fixture-checksums.sha256. A format's
+# extension also needs adding to FORMATS below if it's new.
 set -euo pipefail
 
 REPO="${GITHUB_REPOSITORY:-asheptunov/raw-photo-editor}"
 RELEASE_TAG="test-fixtures"
-DEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/samples"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DEST_DIR="$REPO_ROOT/samples"
+MANIFEST="$REPO_ROOT/scripts/fixture-checksums.sha256"
 
-# One fixture per format we claim to support. RAF is Fuji X-Trans (non-Bayer) —
-# the case that exercises the generalized demosaic beyond a 2×2 mosaic.
+# Formats we claim to support, used only to report per-extension presence
+# below. RAF is Fuji X-Trans (non-Bayer) — the case that exercises the
+# generalized demosaic beyond a 2×2 mosaic. The manifest also carries named,
+# non-format-generic fixtures: parity reference renders paired with a
+# specific RAW (crates/rpe-core/tests/parity_samples.rs), the D810 sRAW
+# (decodes to 3 components/pixel, not a mosaic — pins the cpp/is_renderable
+# split in decode_formats.rs), and the R6 II roll (a 3-frame RAW-burst-style
+# container — pins multi-frame import in roll_import.rs). See
+# samples/SOURCES.md for provenance.
 FORMATS=(ARW CR2 CR3 NEF RAF DNG)
-
-# Exact-name fixtures that aren't "any file of a format": reference renders
-# paired with a specific RAW (see crates/rpe-core/tests/parity_samples.rs), and
-# behavioral edge cases (the D810 sRAW decodes to 3 components/pixel, not a
-# mosaic — it pins the `cpp`/is_renderable split in decode_formats.rs; the
-# R6 II roll is a 3-frame RAW-burst-style container — it pins multi-frame
-# import in roll_import.rs, see samples/SOURCES.md for how it was built).
-NAMED=(
-  "DSC00121-lightroom-defaults-rendered.jpg"
-  "DSC08132.ARW"
-  "DSC08132-lightroom-defaults-rendered.jpg"
-  "nikon_d810_sraw.NEF"
-  "canon_r6ii_roll.CR3"
-)
 
 mkdir -p "$DEST_DIR"
 
-# Do we already have a file with this extension (either case)? (One glob per
-# compgen call: a multi-pattern `ls` fails whenever any single pattern has no
-# match, misreporting present fixtures as missing.)
-have_ext() {
-  local lc
-  lc="$(echo "$1" | tr '[:upper:]' '[:lower:]')"
-  compgen -G "$DEST_DIR/*.$1" >/dev/null || compgen -G "$DEST_DIR/*.$lc" >/dev/null
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
 }
 
-present=0
+# gh release download refuses to overwrite an existing file without
+# --clobber, so callers must remove a stale/corrupt file before re-fetching.
+download_asset() {
+  local name="$1"
+  gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "$name" --dir "$DEST_DIR" 2>/dev/null
+}
+
+if [[ "${1:-}" == "--write-manifest" ]]; then
+  echo "samples dir: $DEST_DIR"
+  echo "querying release assets: $RELEASE_TAG ($REPO)"
+  mapfile -t assets < <(gh release view "$RELEASE_TAG" --repo "$REPO" --json assets --jq '.assets[].name')
+  if [[ ${#assets[@]} -eq 0 ]]; then
+    echo "error: no assets found on release '$RELEASE_TAG'" >&2
+    exit 1
+  fi
+  # Always re-fetch from the release, even if a same-named file already sits
+  # in $DEST_DIR: a stale local copy of a since-replaced asset must not get
+  # hashed into the "ground truth" manifest.
+  for name in "${assets[@]}"; do
+    echo "fetching for manifest: $name"
+    rm -f "$DEST_DIR/$name"
+    if ! download_asset "$name"; then
+      echo "error: failed to download '$name' while writing manifest" >&2
+      exit 1
+    fi
+  done
+  tmp_manifest="$(mktemp)"
+  for name in "${assets[@]}"; do
+    printf '%s  %s\n' "$(sha256_of "$DEST_DIR/$name")" "$name" >>"$tmp_manifest"
+  done
+  LC_ALL=C sort -k2 "$tmp_manifest" -o "$tmp_manifest"
+  mv "$tmp_manifest" "$MANIFEST"
+  echo "wrote manifest: $MANIFEST (${#assets[@]} assets)"
+  exit 0
+fi
+
+echo "samples dir: $DEST_DIR"
+
+if [[ ! -f "$MANIFEST" ]]; then
+  echo "error: fixture manifest not found: $MANIFEST" >&2
+  exit 1
+fi
+
+# Compares the freshly (re)fetched $dest against $expected_hash: reports and
+# counts a match, or deletes the bad file and queues a hard error. Shared by
+# both the "was missing" and "was cached but mismatched" branches below,
+# which differ only in how many attempts led here and their log message.
+report_fetch_result() {
+  local name="$1" dest="$2" expected_hash="$3" log_prefix="$4"
+  local actual_hash
+  actual_hash="$(sha256_of "$dest")"
+  if [[ "$actual_hash" == "$expected_hash" ]]; then
+    echo "fetched: $name$log_prefix"
+    fetched=$((fetched + 1))
+    return 0
+  fi
+  rm -f "$dest"
+  echo "error: checksum mismatch for $name$log_prefix" >&2
+  echo "  expected: $expected_hash" >&2
+  echo "  actual:   $actual_hash" >&2
+  mismatched_hard+=("$name")
+  return 1
+}
+
+manifest_names=()
+fetched=0
 missing=()
-for ext in "${FORMATS[@]}"; do
-  if have_ext "$ext"; then
-    echo "present: .$ext"
-    present=$((present + 1))
+mismatched_hard=()
+
+while IFS= read -r line; do
+  # Strip a trailing \r defensively (manifest may be read on a Windows
+  # checkout with CRLF line endings even though it's committed with LF).
+  line="${line%$'\r'}"
+  [[ -z "$line" ]] && continue
+  expected_hash="${line%%  *}"
+  name="${line#*  }"
+  manifest_names+=("$name")
+  dest="$DEST_DIR/$name"
+
+  if [[ ! -f "$dest" ]]; then
+    if download_asset "$name"; then
+      report_fetch_result "$name" "$dest" "$expected_hash" " (freshly downloaded)" || true
+    else
+      missing+=("$name")
+      echo "WARNING: no fixture '$name' (its tests will skip)" >&2
+    fi
     continue
   fi
-  lc="$(echo "$ext" | tr '[:upper:]' '[:lower:]')"
-  fetched=0
-  for pat in "*.$ext" "*.$lc"; do
-    if gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "$pat" --dir "$DEST_DIR" 2>/dev/null; then
-      fetched=1
+
+  actual_hash="$(sha256_of "$dest")"
+  if [[ "$actual_hash" == "$expected_hash" ]]; then
+    continue
+  fi
+
+  echo "checksum mismatch for cached '$name', re-fetching" >&2
+  rm -f "$dest"
+  if download_asset "$name"; then
+    report_fetch_result "$name" "$dest" "$expected_hash" " (after re-fetch)" || true
+  else
+    echo "error: checksum mismatch for '$name' persisted after re-fetch (re-download failed)" >&2
+    echo "  expected: $expected_hash" >&2
+    mismatched_hard+=("$name")
+  fi
+done <"$MANIFEST"
+
+if [[ ${#mismatched_hard[@]} -gt 0 ]]; then
+  echo "error: unresolved checksum mismatches: ${mismatched_hard[*]}" >&2
+  exit 1
+fi
+
+# Per-format presence, derived from the manifest (not a directory glob) so a
+# personal same-extension file in samples/ no longer masks the canonical
+# fixture failing to fetch.
+present_formats=0
+missing_formats=()
+for ext in "${FORMATS[@]}"; do
+  found=0
+  for name in "${manifest_names[@]}"; do
+    name_ext="${name##*.}"
+    if [[ "${name_ext,,}" == "${ext,,}" && -f "$DEST_DIR/$name" ]]; then
+      found=1
       break
     fi
   done
-  if [[ $fetched -eq 1 ]]; then
-    echo "fetched: .$ext"
-    present=$((present + 1))
+  if [[ $found -eq 1 ]]; then
+    present_formats=$((present_formats + 1))
   else
-    missing+=("$ext")
+    missing_formats+=("$ext")
   fi
 done
 
-for name in "${NAMED[@]}"; do
-  if [[ -f "$DEST_DIR/$name" ]]; then
-    echo "present: $name"
-    continue
-  fi
-  if gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "$name" --dir "$DEST_DIR" 2>/dev/null; then
-    echo "fetched: $name"
-  else
-    echo "WARNING: no fixture '$name' (the parity gate's tests will skip)" >&2
+unmanaged=0
+for path in "$DEST_DIR"/*; do
+  [[ -e "$path" ]] || continue
+  base="$(basename "$path")"
+  managed=0
+  for name in "${manifest_names[@]}"; do
+    if [[ "$base" == "$name" ]]; then
+      managed=1
+      break
+    fi
+  done
+  if [[ $managed -eq 0 ]]; then
+    unmanaged=$((unmanaged + 1))
   fi
 done
 
-# Slider-sweep reference renders: compact PNGs prepared from the Lightroom
-# single-slider exports by crates/rpe-core/examples/prep_reference.rs (see
-# samples/SOURCES.md). Fetched as one glob; they gate the sweep half of the
-# parity test (crates/rpe-core/tests/parity_samples.rs).
-if ls "$DEST_DIR"/DSC00121-lr-*.png >/dev/null 2>&1; then
-  echo "present: DSC00121-lr-*.png (slider-sweep references)"
-elif gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "DSC00121-lr-*.png" --dir "$DEST_DIR" 2>/dev/null; then
-  echo "fetched: slider-sweep references"
-else
-  echo "WARNING: no slider-sweep references (the sweep parity checks will skip)" >&2
+verified=$((${#manifest_names[@]} - ${#missing[@]}))
+echo "fixtures verified: $verified/${#manifest_names[@]} ($fetched newly fetched) in $DEST_DIR"
+echo "formats present: $present_formats/${#FORMATS[@]}"
+echo "unmanaged local files: $unmanaged (left untouched)"
+if [[ ${#missing_formats[@]} -gt 0 ]]; then
+  echo "WARNING: no fixture for: ${missing_formats[*]} (their format's tests will skip)" >&2
 fi
-
-echo "fixtures ready: $present/${#FORMATS[@]} formats in $DEST_DIR"
 if [[ ${#missing[@]} -gt 0 ]]; then
-  echo "WARNING: no fixture for: ${missing[*]} (their format's tests will skip)" >&2
+  echo "WARNING: missing fixtures: ${missing[*]} (their tests will skip)" >&2
 fi

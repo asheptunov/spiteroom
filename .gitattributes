@@ -1,1 +1,2 @@
 *.sh text eol=lf
+scripts/fixture-checksums.sha256 text eol=lf
