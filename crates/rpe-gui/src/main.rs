@@ -1114,6 +1114,24 @@ fn img_uv(img_rect: egui::Rect, screen: egui::Pos2) -> [f32; 2] {
     ]
 }
 
+/// Pan delta for a middle-button drag over the preview: the frame's pointer
+/// `delta` while the middle button is held and the pointer is within `area`,
+/// otherwise zero. Middle-drag pans in every mode (see [`RpeApp::preview_image`])
+/// — including while crop/masking owns the primary pointer — so it never paints
+/// a stroke. A fixed navigation gesture, intentionally not rebindable.
+fn middle_drag_delta(
+    middle_down: bool,
+    pointer: Option<egui::Pos2>,
+    area: egui::Rect,
+    delta: egui::Vec2,
+) -> egui::Vec2 {
+    if middle_down && pointer.is_some_and(|p| area.contains(p)) {
+        delta
+    } else {
+        egui::Vec2::ZERO
+    }
+}
+
 /// Overlay coverage grid long-edge, in pixels. Coverage is resolution
 /// independent, so this only trades overlay crispness for rebuild cost.
 const OVERLAY_LONG: usize = 512;
@@ -3191,6 +3209,27 @@ impl RpeApp {
             }
         }
 
+        // Middle-button drag pans in every mode — including while crop or masking
+        // owns the primary pointer — so a zoomed-in mask can be repositioned at
+        // 1:1 without leaving the tool, and without painting a stray stroke (the
+        // brush/handle interactions act on the *primary* button only). Read
+        // straight from pointer input rather than through a `Response` so it can't
+        // contend with the tool's own primary-drag interaction over the same rect.
+        // This is a fixed navigation gesture, like the click-to-toggle-zoom and
+        // primary-drag-pan handled above; it is intentionally not rebindable — the
+        // keymap gesture framework models modifier keys, not mouse buttons.
+        let middle_pan = ui.input(|i| {
+            middle_drag_delta(
+                i.pointer.middle_down(),
+                i.pointer.latest_pos(),
+                area,
+                i.pointer.delta(),
+            )
+        });
+        if middle_pan != egui::Vec2::ZERO {
+            self.zoom.pan(middle_pan);
+        }
+
         let (img_rect, percent, fitted) = {
             let rect = self.zoom.image_rect(area, full, ppp);
             (
@@ -3297,9 +3336,17 @@ impl RpeApp {
             } else {
                 format!("{percent:.0}%")
             };
-            ui.label(egui::RichText::new(label).weak()).on_hover_text(
-                "Wheel changes photo | Ctrl+wheel zooms | click toggles fit/zoom | drag pans",
-            );
+            // egui's zoom modifier is `Modifiers::COMMAND`, which is ⌘ on macOS
+            // and Ctrl elsewhere — name the right key per platform so the hint
+            // doesn't send Mac users to a key that never zooms.
+            let zoom_key = if cfg!(target_os = "macos") {
+                "⌘"
+            } else {
+                "Ctrl"
+            };
+            ui.label(egui::RichText::new(label).weak()).on_hover_text(format!(
+                "Wheel changes photo | {zoom_key}+wheel zooms | click toggles fit/zoom | drag pans | middle-drag pans (works while masking)",
+            ));
         });
     }
 
@@ -6898,6 +6945,86 @@ mod smoke {
     }
 
     #[test]
+    fn middle_drag_pans_the_zoomed_preview_while_masking() {
+        // End-to-end through the real preview gesture path: while masking owns
+        // the primary pointer, a middle-button drag still pans the zoomed image
+        // and paints no stroke.
+        let (mut app, ids) = app_with_photos(1);
+        app.session.set_active(ids[0]);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        app.enter_mask_mode();
+        assert!(app.mask_edit.is_some());
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                let tex = ctx.load_texture(
+                    "test-preview",
+                    egui::ColorImage::filled([64, 64], egui::Color32::GRAY),
+                    egui::TextureOptions::default(),
+                );
+                let compare = app.before_after;
+                app.preview_image(
+                    ui,
+                    &ctx,
+                    // A large logical image so the zoomed view is bigger than the
+                    // viewport on both axes and the pan can't be clamped away.
+                    PreviewFrame {
+                        full: egui::vec2(4000.0, 3000.0),
+                        after_tex: &tex,
+                        before_tex: None,
+                        compare,
+                    },
+                );
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(600.0, 500.0));
+        harness.run();
+
+        // Zoom in so panning has an effect (pan is a no-op while fit).
+        harness.state_mut().zoom.zoom_by(3.0, None);
+        harness.run();
+        assert!(!harness.state().zoom.is_fit(), "zoomed in");
+        let before = harness.state().zoom.center();
+
+        // Establish the pointer over the preview and let it settle so the drag
+        // frame has a well-defined previous position (so `pointer.delta()` is the
+        // p0->p1 move, not a spurious first-frame jump).
+        let p0 = egui::pos2(300.0, 250.0);
+        let p1 = egui::pos2(360.0, 300.0);
+        harness.event(egui::Event::PointerMoved(p0));
+        harness.run();
+
+        // Press the middle button and drag to p1 in one frame batch.
+        {
+            let events = &mut harness.input_mut().events;
+            events.push(egui::Event::PointerButton {
+                pos: p0,
+                button: egui::PointerButton::Middle,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            });
+            events.push(egui::Event::PointerMoved(p1));
+        }
+        harness.run();
+
+        let after = harness.state().zoom.center();
+        assert_ne!(after, before, "middle-drag panned the view");
+        // Dragging right/down pins the image's center further left/up (the image
+        // follows the cursor), so `center` decreases on both axes.
+        assert!(after.x < before.x && after.y < before.y, "pan direction");
+
+        // Masking stayed active and the middle-drag painted no stroke.
+        assert!(harness.state().mask_edit.is_some(), "still masking");
+        assert!(
+            harness.state().working.masks.is_empty(),
+            "middle-drag painted no stroke"
+        );
+    }
+
+    #[test]
     fn f_toggles_develop_fullscreen_and_esc_exits() {
         let (mut app, ids) = app_with_photos(1);
         app.session.set_active(ids[0]);
@@ -7771,6 +7898,81 @@ mod smoke {
         // Off-image is allowed (a stroke may spill past the frame edge).
         let uv = img_uv(r, egui::pos2(0.0, 0.0));
         assert!(uv[0] < 0.0 && uv[1] < 0.0);
+    }
+
+    #[test]
+    fn middle_drag_delta_pans_only_with_middle_down_over_the_preview() {
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 150.0));
+        let inside = egui::pos2(100.0, 75.0);
+        let outside = egui::pos2(400.0, 75.0);
+        let delta = egui::vec2(12.0, -8.0);
+
+        // Middle held, pointer over the preview -> pans by the frame delta.
+        assert_eq!(
+            middle_drag_delta(true, Some(inside), area, delta),
+            delta,
+            "middle-drag over the preview pans"
+        );
+        // No middle button -> no pan (so a primary paint drag never pans).
+        assert_eq!(
+            middle_drag_delta(false, Some(inside), area, delta),
+            egui::Vec2::ZERO,
+            "primary/no-button drag does not pan"
+        );
+        // Pointer off the preview -> no pan.
+        assert_eq!(
+            middle_drag_delta(true, Some(outside), area, delta),
+            egui::Vec2::ZERO,
+            "middle-drag off the preview does not pan"
+        );
+        // No pointer position -> no pan.
+        assert_eq!(middle_drag_delta(true, None, area, delta), egui::Vec2::ZERO);
+    }
+
+    #[test]
+    fn painting_after_zoom_and_pan_maps_to_the_panned_frame() {
+        // The AC's core: with the view zoomed in and then panned (as a middle
+        // drag does), a brush press at a fixed screen point must map to the
+        // normalized frame coord under the *panned* image rect — and panning
+        // must actually move that mapping.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 300.0));
+        let full = egui::vec2(400.0, 300.0);
+        let ppp = 1.0;
+        let screen = egui::pos2(200.0, 150.0); // viewport center
+
+        // Fit first (caches the frame so zoom_by/pan have geometry to work with),
+        // then zoom to 200%.
+        app.zoom.image_rect(viewport, full, ppp);
+        app.zoom.zoom_by(2.0, None);
+        let zoomed_rect = app.zoom.image_rect(viewport, full, ppp);
+        assert!(!app.zoom.is_fit(), "zoomed in");
+        let before_center = app.zoom.center();
+        let uv_before = img_uv(zoomed_rect, screen);
+
+        // Pan right/down by (40, 30) points — the same call the middle-drag makes.
+        app.zoom.pan(egui::vec2(40.0, 30.0));
+        let panned_rect = app.zoom.image_rect(viewport, full, ppp);
+
+        // The pan shifted the pinned center and moved the image rect on screen.
+        assert_ne!(app.zoom.center(), before_center, "pan moved the view");
+        assert!(
+            (panned_rect.left() - zoomed_rect.left() - 40.0).abs() < 0.5
+                && (panned_rect.top() - zoomed_rect.top() - 30.0).abs() < 0.5,
+            "image rect tracked the pan delta"
+        );
+
+        // A brush press at the same screen point now lands at a different, and
+        // correct, normalized coord — proving painting tracks the pan.
+        app.brush_begin(panned_rect, screen);
+        let landed = brush_strokes(&app, 0)[0].points[0].pos;
+        assert_eq!(landed, img_uv(panned_rect, screen));
+        assert_ne!(
+            landed, uv_before,
+            "the same screen point maps differently after panning"
+        );
     }
 
     /// The first component's strokes, or a panic if it isn't a brush.

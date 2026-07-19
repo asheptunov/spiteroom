@@ -67,6 +67,14 @@ impl PreviewZoom {
         !self.zoomed
     }
 
+    /// The image point (normalized 0..=1 per axis) currently pinned to the
+    /// viewport center. Shifts as the view pans; exposed so tests can assert a
+    /// pan gesture moved the view.
+    #[cfg(test)]
+    pub fn center(&self) -> Vec2 {
+        self.center
+    }
+
     /// Where to paint the image: refreshes the cached geometry, re-clamps the
     /// pan (the viewport may have been resized since the last frame), and
     /// returns the image rect in UI points. May exceed `viewport` — the
