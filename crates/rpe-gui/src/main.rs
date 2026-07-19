@@ -1456,6 +1456,17 @@ impl RpeApp {
         self.push_mask(Mask::from_geometry(geometry));
     }
 
+    /// One-click gradient entry: enter masking (if not cropping) and immediately
+    /// create a mask of `geometry`, so a Linear/Radial mask can be started from a
+    /// cold develop panel without first clicking Brush to open the tool. A no-op
+    /// while cropping (`enter_mask_mode` won't open, so no mask is created).
+    fn start_geometry_mask(&mut self, geometry: MaskGeometry) {
+        self.enter_mask_mode();
+        if self.mask_edit.is_some() {
+            self.add_geometry_mask(geometry);
+        }
+    }
+
     fn push_mask(&mut self, mask: Mask) {
         self.working.masks.push(mask);
         let idx = self.working.masks.len() - 1;
@@ -5305,12 +5316,33 @@ impl RpeApp {
                 {
                     self.exit_mask_mode();
                 }
-            } else if ui
-                .add_enabled(self.crop_edit.is_none(), egui::Button::new("Brush"))
-                .on_hover_text("Paint a local-adjustment mask (M)")
-                .clicked()
-            {
-                self.enter_mask_mode();
+            } else {
+                // Cold entry: start any mask type in one click. Brush opens a
+                // paintable session (mask created on the first stroke); Linear
+                // and Radial enter masking *and* drop that gradient in place, so
+                // creating a gradient no longer requires a Brush detour first.
+                let crop_free = self.crop_edit.is_none();
+                if ui
+                    .add_enabled(crop_free, egui::Button::new("Brush"))
+                    .on_hover_text("Start a painted brush mask (M)")
+                    .clicked()
+                {
+                    self.enter_mask_mode();
+                }
+                if ui
+                    .add_enabled(crop_free, egui::Button::new("Linear"))
+                    .on_hover_text("Start a linear gradient mask — drag its handles on the photo")
+                    .clicked()
+                {
+                    self.start_geometry_mask(default_linear_geometry());
+                }
+                if ui
+                    .add_enabled(crop_free, egui::Button::new("Radial"))
+                    .on_hover_text("Start a radial gradient mask — drag its handles on the photo")
+                    .clicked()
+                {
+                    self.start_geometry_mask(default_radial_geometry());
+                }
             }
         });
         if self.mask_edit.is_none() {
@@ -7438,6 +7470,70 @@ mod smoke {
             2,
             "the slider edit is a second step"
         );
+    }
+
+    #[test]
+    fn one_click_starts_a_linear_mask_without_a_brush_detour() {
+        // From a cold develop panel (no mask session), the Linear entry enters
+        // masking AND creates the gradient in a single action — no Brush click.
+        let (mut app, _ids) = app_with_photos(1);
+        assert!(app.mask_edit.is_none(), "cold panel: not masking");
+        assert!(app.working.masks.is_empty());
+
+        app.start_geometry_mask(default_linear_geometry());
+
+        assert!(app.mask_edit.is_some(), "entered masking");
+        assert_eq!(app.working.masks.len(), 1, "one mask created");
+        assert!(
+            matches!(
+                app.working.masks[0].components[0].geometry,
+                MaskGeometry::Linear { .. }
+            ),
+            "it is a linear gradient"
+        );
+        assert_eq!(
+            app.mask_edit.as_ref().unwrap().active,
+            Some(0),
+            "the new mask is selected, handles ready to drag"
+        );
+    }
+
+    #[test]
+    fn one_click_starts_a_radial_mask_without_a_brush_detour() {
+        let (mut app, _ids) = app_with_photos(1);
+        app.start_geometry_mask(default_radial_geometry());
+        assert!(app.mask_edit.is_some());
+        assert_eq!(app.working.masks.len(), 1);
+        assert!(matches!(
+            app.working.masks[0].components[0].geometry,
+            MaskGeometry::Radial { .. }
+        ));
+        assert_eq!(app.mask_edit.as_ref().unwrap().active, Some(0));
+    }
+
+    #[test]
+    fn brush_entry_still_starts_an_empty_paintable_session() {
+        // Brush entry keeps its old behavior: enter masking, but create no mask
+        // until the first stroke.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        assert!(app.mask_edit.is_some(), "entered masking");
+        assert!(
+            app.working.masks.is_empty(),
+            "no mask until the first brush stroke"
+        );
+    }
+
+    #[test]
+    fn one_click_gradient_entry_is_a_noop_while_cropping() {
+        // Crop owns the pointer and is mutually exclusive with masking, so the
+        // gradient entry must not open masking or create a mask mid-crop.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_crop_mode();
+        assert!(app.crop_edit.is_some());
+        app.start_geometry_mask(default_linear_geometry());
+        assert!(app.mask_edit.is_none(), "still cropping, not masking");
+        assert!(app.working.masks.is_empty(), "no mask created mid-crop");
     }
 
     /// A tiny baked raster standing in for a real inference result.
