@@ -949,6 +949,10 @@ enum MaskAction {
     Add,
     AddGeometry(MaskGeometry),
     Delete,
+    /// Move the mask at `.0` to index `.1` in `working.masks`, changing which
+    /// mask paints on top where they overlap (the render applies masks in Vec
+    /// order, later ones over earlier ones).
+    Move(usize, usize),
 }
 
 /// A component-level action within the active mask, collected from the widgets
@@ -5358,12 +5362,15 @@ impl RpeApp {
             .and_then(|id| self.asset(id).map(|a| (id, a.path.clone())));
         let subject_busy = self.subject.is_busy();
 
-        // --- mask list ---
+        // --- mask list (layer rows; overlap order matters) ---
         let count = self.working.masks.len();
         let active = self.mask_edit.as_ref().and_then(|e| e.active);
         let mut mask_action: Option<MaskAction> = None;
-        ui.horizontal_wrapped(|ui| {
-            for i in 0..count {
+        if count > 1 {
+            ui.small("Masks apply top-to-bottom; a lower row paints over the ones above it where they overlap.");
+        }
+        for i in 0..count {
+            ui.horizontal(|ui| {
                 let kind = mask_kind_label(&self.working.masks[i]);
                 if ui
                     .selectable_label(active == Some(i), format!("{} · {kind}", i + 1))
@@ -5371,8 +5378,24 @@ impl RpeApp {
                 {
                     mask_action = Some(MaskAction::Select(i));
                 }
-            }
-        });
+                // Reorder controls: ▲ moves a mask earlier (painted under), ▼
+                // later (painted on top). Disabled at the ends.
+                if ui
+                    .add_enabled(i > 0, egui::Button::new("▲").small())
+                    .on_hover_text("Move up (apply earlier / under)")
+                    .clicked()
+                {
+                    mask_action = Some(MaskAction::Move(i, i - 1));
+                }
+                if ui
+                    .add_enabled(i + 1 < count, egui::Button::new("▼").small())
+                    .on_hover_text("Move down (apply later / on top)")
+                    .clicked()
+                {
+                    mask_action = Some(MaskAction::Move(i, i + 1));
+                }
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label("Add:");
             if ui
@@ -5731,8 +5754,33 @@ impl RpeApp {
             Some(MaskAction::Add) => self.add_brush_mask(),
             Some(MaskAction::AddGeometry(g)) => self.add_geometry_mask(g),
             Some(MaskAction::Delete) => self.delete_active_mask(),
+            Some(MaskAction::Move(from, to)) => self.move_mask(from, to),
             None => {}
         }
+    }
+
+    /// Reorder a mask within `working.masks`, changing which mask paints on top
+    /// where masks overlap (the render tail applies them in Vec order). The
+    /// active-mask selection follows the moved mask so the editor stays on it,
+    /// and the change rides the normal settle → undo path (`commit_edit`).
+    fn move_mask(&mut self, from: usize, to: usize) {
+        let n = self.working.masks.len();
+        if from >= n || to >= n || from == to {
+            return;
+        }
+        let mask = self.working.masks.remove(from);
+        self.working.masks.insert(to, mask);
+        // Keep `active` pointing at the mask the user moved (Lightroom keeps the
+        // grabbed layer selected), and drop any stale overlay/handle drag.
+        if let Some(edit) = self.mask_edit.as_mut() {
+            if edit.active == Some(from) {
+                edit.active = Some(to);
+            }
+            edit.active_component = 0;
+            edit.handle_drag = None;
+            edit.overlay = None;
+        }
+        self.save_working();
     }
 
     /// Dispatch keyboard shortcuts. `InputContext::App` actions (e.g. the
@@ -7869,6 +7917,44 @@ mod smoke {
         app.add_component(empty_brush_geometry());
         assert_eq!(app.working.masks[1].components.len(), 2);
         assert_eq!(app.mask_edit.as_ref().unwrap().active_component, 1);
+    }
+
+    #[test]
+    fn moving_a_mask_reorders_and_keeps_it_active() {
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_linear_geometry()); // mask 0
+        app.add_geometry_mask(default_radial_geometry()); // mask 1 (active)
+        assert_eq!(app.mask_edit.as_ref().unwrap().active, Some(1));
+
+        // Move the active radial up to index 0; order swaps and active follows.
+        app.move_mask(1, 0);
+        assert_eq!(
+            app.mask_edit.as_ref().unwrap().active,
+            Some(0),
+            "the active selection follows the moved mask"
+        );
+        assert!(matches!(
+            app.working.masks[0].components[0].geometry,
+            MaskGeometry::Radial { .. }
+        ));
+        assert!(matches!(
+            app.working.masks[1].components[0].geometry,
+            MaskGeometry::Linear { .. }
+        ));
+
+        // Move it back down to the end.
+        app.move_mask(0, 1);
+        assert_eq!(app.mask_edit.as_ref().unwrap().active, Some(1));
+        assert!(matches!(
+            app.working.masks[1].components[0].geometry,
+            MaskGeometry::Radial { .. }
+        ));
+
+        // Out-of-range / no-op moves are ignored.
+        app.move_mask(1, 1);
+        app.move_mask(5, 0);
+        assert_eq!(app.working.masks.len(), 2);
     }
 
     #[test]
