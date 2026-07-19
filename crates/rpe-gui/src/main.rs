@@ -928,10 +928,12 @@ enum MaskHandle {
     /// Linear gradient endpoints.
     LinearStart,
     LinearEnd,
-    /// Radial center (moves the ellipse) and per-axis edge handles (resize).
+    /// Radial center (moves the ellipse), per-axis edge handles (resize), and a
+    /// rotation handle off the ellipse edge (tilt).
     RadialCenter,
     RadialEdgeX,
     RadialEdgeY,
+    RadialRotate,
 }
 
 /// A rasterized coverage overlay, kept until the mask it was built from or the
@@ -982,8 +984,26 @@ fn default_radial_geometry() -> MaskGeometry {
         center: [0.5, 0.5],
         radius: [0.3, 0.3],
         feather: 0.5,
+        angle: 0.0,
     }
 }
+
+/// Rotate a normalized-frame offset counter-clockwise by `angle` degrees — the
+/// forward rotation `R(θ)` whose inverse the core's radial fill applies to the
+/// sample point (`crates/rpe-core/src/mask.rs`). Used to place the rotated
+/// ellipse's edge/rotate handles and draw its outline so the GUI matches the
+/// coverage exactly.
+fn rotate_uv(offset: [f32; 2], angle: f32) -> [f32; 2] {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    [
+        cos * offset[0] - sin * offset[1],
+        sin * offset[0] + cos * offset[1],
+    ]
+}
+
+/// Radius-fraction gap between a radial's `ry` edge and its rotation handle, in
+/// normalized-frame units.
+const RADIAL_ROTATE_GAP: f32 = 0.08;
 
 /// The draggable handles of a gradient geometry, as `(handle, uv)` pairs in
 /// normalized final-frame coords. Empty for a brush (painted, not handle-driven).
@@ -997,11 +1017,29 @@ fn mask_handles(geometry: &MaskGeometry) -> Vec<(MaskHandle, [f32; 2])> {
                 (MaskHandle::LinearEnd, *end),
             ]
         }
-        MaskGeometry::Radial { center, radius, .. } => vec![
-            (MaskHandle::RadialCenter, *center),
-            (MaskHandle::RadialEdgeX, [center[0] + radius[0], center[1]]),
-            (MaskHandle::RadialEdgeY, [center[0], center[1] + radius[1]]),
-        ],
+        MaskGeometry::Radial {
+            center,
+            radius,
+            angle,
+            ..
+        } => {
+            // Edge/rotate handles ride the rotated ellipse frame, so they track
+            // the tilt (`angle` CCW). The rotate handle sits just past the ry
+            // edge along the ellipse's own y-axis.
+            let at = |off: [f32; 2]| {
+                let r = rotate_uv(off, *angle);
+                [center[0] + r[0], center[1] + r[1]]
+            };
+            vec![
+                (MaskHandle::RadialCenter, *center),
+                (MaskHandle::RadialEdgeX, at([radius[0], 0.0])),
+                (MaskHandle::RadialEdgeY, at([0.0, radius[1]])),
+                (
+                    MaskHandle::RadialRotate,
+                    at([0.0, -(radius[1] + RADIAL_ROTATE_GAP)]),
+                ),
+            ]
+        }
     }
 }
 
@@ -3510,11 +3548,46 @@ impl RpeApp {
                 (MaskGeometry::Radial { center, .. }, MaskHandle::RadialCenter) => {
                     *center = [c(uv[0]), c(uv[1])];
                 }
-                (MaskGeometry::Radial { center, radius, .. }, MaskHandle::RadialEdgeX) => {
-                    radius[0] = (uv[0] - center[0]).abs().max(0.01);
+                (
+                    MaskGeometry::Radial {
+                        center,
+                        radius,
+                        angle,
+                        ..
+                    },
+                    MaskHandle::RadialEdgeX,
+                ) => {
+                    // Project the drag onto the rotated x-axis so resizing works
+                    // at any tilt (axis unit dir is R(angle)·[1,0]).
+                    let (sin, cos) = angle.to_radians().sin_cos();
+                    let dx = uv[0] - center[0];
+                    let dy = uv[1] - center[1];
+                    radius[0] = (dx * cos + dy * sin).abs().max(0.01);
                 }
-                (MaskGeometry::Radial { center, radius, .. }, MaskHandle::RadialEdgeY) => {
-                    radius[1] = (uv[1] - center[1]).abs().max(0.01);
+                (
+                    MaskGeometry::Radial {
+                        center,
+                        radius,
+                        angle,
+                        ..
+                    },
+                    MaskHandle::RadialEdgeY,
+                ) => {
+                    // Rotated y-axis unit dir is R(angle)·[0,1] = [-sin, cos].
+                    let (sin, cos) = angle.to_radians().sin_cos();
+                    let dx = uv[0] - center[0];
+                    let dy = uv[1] - center[1];
+                    radius[1] = (-dx * sin + dy * cos).abs().max(0.01);
+                }
+                (MaskGeometry::Radial { center, angle, .. }, MaskHandle::RadialRotate) => {
+                    // The rotate handle starts straight up ([0,-1]) at angle 0;
+                    // point it at the cursor. atan2(dx, -dy) gives the CCW tilt
+                    // that aligns R(angle)·[0,-1] with (dx, dy).
+                    let dx = uv[0] - center[0];
+                    let dy = uv[1] - center[1];
+                    if dx.abs() > 1e-6 || dy.abs() > 1e-6 {
+                        *angle = dx.atan2(-dy).to_degrees();
+                    }
                 }
                 _ => {}
             }
@@ -3548,23 +3621,33 @@ impl RpeApp {
                 painter.line_segment([a - perp, a + perp], line);
                 painter.line_segment([b - perp, b + perp], line);
             }
-            MaskGeometry::Radial { center, radius, .. } => {
-                // Approximate the ellipse with a polyline in screen space.
+            MaskGeometry::Radial {
+                center,
+                radius,
+                angle,
+                ..
+            } => {
+                // Approximate the (rotated) ellipse with a polyline in screen
+                // space: each boundary point is the ellipse-frame point rotated
+                // forward by `angle`, matching the coverage exactly.
                 let c = to_screen(*center);
                 let mut prev = None;
                 for k in 0..=48 {
                     let t = k as f32 / 48.0 * std::f32::consts::TAU;
-                    let uv = [
-                        center[0] + radius[0] * t.cos(),
-                        center[1] + radius[1] * t.sin(),
-                    ];
-                    let p = to_screen(uv);
+                    let r = rotate_uv([radius[0] * t.cos(), radius[1] * t.sin()], *angle);
+                    let p = to_screen([center[0] + r[0], center[1] + r[1]]);
                     if let Some(pp) = prev {
                         painter.line_segment([pp, p], line);
                     }
                     prev = Some(p);
                 }
-                painter.line_segment([c, to_screen([center[0] + radius[0], center[1]])], line);
+                // A stem from the center to the rotation handle so the tilt reads
+                // at a glance.
+                let stem = rotate_uv([0.0, -(radius[1] + RADIAL_ROTATE_GAP)], *angle);
+                painter.line_segment(
+                    [c, to_screen([center[0] + stem[0], center[1] + stem[1]])],
+                    line,
+                );
             }
         }
         for (_, uv) in mask_handles(geometry) {
@@ -7869,6 +7952,51 @@ mod smoke {
         app.add_component(empty_brush_geometry());
         assert_eq!(app.working.masks[1].components.len(), 2);
         assert_eq!(app.mask_edit.as_ref().unwrap().active_component, 1);
+    }
+
+    #[test]
+    fn rotating_the_radial_handle_tilts_the_ellipse_and_moves_its_handles() {
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_radial_geometry()); // center [0.5,0.5], r [0.3,0.3]
+
+        // Drag the rotation handle straight right of center: that points the
+        // handle (which starts straight up) 90° clockwise in normalized space.
+        app.drag_mask_handle(MaskHandle::RadialRotate, [0.8, 0.5]);
+        let angle = match &app.working.masks[0].components[0].geometry {
+            MaskGeometry::Radial { angle, .. } => *angle,
+            _ => panic!("expected a radial component"),
+        };
+        assert!(
+            (angle - 90.0).abs() < 1e-3,
+            "cursor to the right ⇒ 90°, got {angle}"
+        );
+
+        // The edge/rotate handles track the tilt: RadialEdgeX (unrotated at
+        // [cx+rx, cy]) rotates to [cx, cy+rx] once the ellipse turns 90°.
+        let handles = mask_handles(&app.working.masks[0].components[0].geometry);
+        let edge_x = handles
+            .iter()
+            .find(|(h, _)| *h == MaskHandle::RadialEdgeX)
+            .map(|(_, uv)| *uv)
+            .expect("radial has an X edge handle");
+        assert!(
+            (edge_x[0] - 0.5).abs() < 1e-3 && (edge_x[1] - 0.8).abs() < 1e-3,
+            "rotated X edge handle sits at [0.5, 0.8], got {edge_x:?}"
+        );
+
+        // Resizing still works at a tilt: dragging the (now vertical) X edge
+        // handle sets rx from the projection onto the rotated x-axis.
+        app.drag_mask_handle(MaskHandle::RadialEdgeX, [0.5, 0.9]);
+        match &app.working.masks[0].components[0].geometry {
+            MaskGeometry::Radial { radius, .. } => {
+                assert!(
+                    (radius[0] - 0.4).abs() < 1e-3,
+                    "rx = |0.9-0.5| along tilted axis"
+                );
+            }
+            _ => unreachable!(),
+        }
     }
 
     #[test]

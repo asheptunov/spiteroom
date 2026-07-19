@@ -19,6 +19,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Changed
 
 - Develop: Start a linear or radial gradient mask in a single click, without first opening the brush tool.
+- Develop: Rotate a radial gradient mask to any angle by dragging its rotation handle, so the ellipse can tilt to match your subject.
 - Library: Single-click a grid photo to select it; double-click to open it in Develop.
 - Performance: The app remains responsive while importing large photo collections.
 

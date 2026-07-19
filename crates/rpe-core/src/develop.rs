@@ -266,12 +266,18 @@ pub enum MaskGeometry {
     /// and feathers to 0 at the boundary. `radius` is per-axis (`[rx, ry]`, each
     /// a fraction of the final frame's width/height), so the GUI can keep it
     /// circular on screen; `feather` (0..=1) is the fraction of the radius over
-    /// which it falls off. Use the mask's `invert` for the outside-the-ellipse
-    /// effect (Lightroom's default radial).
+    /// which it falls off. `angle` rotates the ellipse counter-clockwise (in
+    /// degrees) about `center` in normalized frame space, so it can tilt like a
+    /// Lightroom radial gradient; `#[serde(default)]` keeps `angle = 0` (today's
+    /// axis-aligned behavior) for catalogs written before rotation existed. Use
+    /// the mask's `invert` for the outside-the-ellipse effect (Lightroom's
+    /// default radial).
     Radial {
         center: [f32; 2],
         radius: [f32; 2],
         feather: f32,
+        #[serde(default)]
+        angle: f32,
     },
     /// A baked coverage raster (P4): `width`×`height` grid of `u8` coverage
     /// levels (0 = none, 255 = full) spanning the full `[0,1]²` cropped,
@@ -638,6 +644,42 @@ mod tests {
     #[test]
     fn default_is_identity() {
         assert!(DevelopSettings::default().is_identity());
+    }
+
+    #[test]
+    fn legacy_radial_without_angle_defaults_to_zero() {
+        // A radial serialized before rotation existed has no `angle` key; it must
+        // still deserialize, defaulting to 0 (axis-aligned) so old catalogs load
+        // unchanged (#244).
+        let json = r#"{"type":"radial","center":[0.5,0.5],"radius":[0.3,0.2],"feather":0.5}"#;
+        let geometry: MaskGeometry = serde_json::from_str(json).expect("legacy radial parses");
+        match geometry {
+            MaskGeometry::Radial {
+                center,
+                radius,
+                feather,
+                angle,
+            } => {
+                assert_eq!(center, [0.5, 0.5]);
+                assert_eq!(radius, [0.3, 0.2]);
+                assert_eq!(feather, 0.5);
+                assert_eq!(angle, 0.0, "missing angle defaults to 0");
+            }
+            other => panic!("expected Radial, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn radial_angle_round_trips_through_serde() {
+        let geometry = MaskGeometry::Radial {
+            center: [0.4, 0.6],
+            radius: [0.3, 0.2],
+            feather: 0.5,
+            angle: 37.5,
+        };
+        let json = serde_json::to_string(&geometry).unwrap();
+        let back: MaskGeometry = serde_json::from_str(&json).unwrap();
+        assert_eq!(geometry, back);
     }
 
     #[test]
