@@ -19,13 +19,14 @@ the user's adjustments. We do it in this order:
  ① Levels normalize   subtract black level, divide by white level  → [0,1]
  ② White balance      multiply R,G,B by camera (or custom temp/tint) coeffs
  ③ Demosaic           interpolate full R,G,B at every pixel
- ④ Color transform    camera-native RGB → linear sRGB (color matrix)
- ⑤ Camera profile     selectable base look (Camera default / Linear): baseline
+ ④ Noise reduction    full-res Color/Luminance Detail controls in camera RGB
+ ⑤ Color transform    camera-native RGB → linear sRGB (color matrix)
+ ⑥ Camera profile     selectable base look (Camera default / Linear): baseline
                       exposure (linear) + a base tone curve (display-referred)
- ⑥ Tone               exposure (linear) + tone curve: contrast / highlights /
+ ⑦ Tone               exposure (linear) + tone curve: contrast / highlights /
                       shadows / whites / blacks — composed onto the base curve
- ⑦ Color              vibrance / saturation (chroma scaled around luma)
- ⑧ Output             clip highlights, sRGB gamma, quantize → RGBA8
+ ⑧ Color              vibrance / saturation (chroma scaled around luma)
+ ⑨ Output             clip highlights, sRGB gamma, quantize → RGBA8
         │
         ▼
  RenderedImage { width, height, rgba }
@@ -143,26 +144,34 @@ no pattern is hard-coded. Two reconstruction paths, chosen by
   to a full pattern period for non-Bayer sensors so every color is covered).
   Fast, parallel-friendly, and artifact-free — ideal for an interactive preview.
 
-### Built-in chroma noise reduction
+### Color and Luminance noise reduction
 
-Full-res renders run an always-on **chroma NR** pass right after demosaic, in
-linear camera RGB (`denoise.rs`) — the counterpart of Lightroom's default
-Color NR = 25, which is why LR shows no chroma speckle even with "no
-denoising" applied (#89). Quarter-resolution `Y/Cr/Cb` planes are built over
-the roi by block averaging (a 50MP frame → ~3MP planes, never a full-res
-intermediate); the chroma planes are smoothed by a **guided filter** with the
-luma plane as edge guide (chroma edges luma can see survive; speckle it can't
-explain is flattened); the hot loop recombines each pixel's **own** luma with
-the smoothed chroma, bilinearly sampled. Luma noise is deliberately left
-alone, matching Lightroom (its luminance NR defaults to 0 — grain stays,
-color speckle goes). Strength/radius/epsilon live in `Calibration`
-(`chroma_nr_*`, fit by `calibrate -- nr` against 1:1 crops of the LR exports
-— see *micro-detail metrics* below); the pass applies regardless of the
-Profile (LR's Color NR is a Detail-panel default, not a profile component)
-and is skipped when downsampling, where block averaging already suppresses
-the speckle a preview can't resolve. Placed **before** white balance so it
-sits in the edit-invariant pipeline head (#83's planned preview cache) and
-its fixed strength stays meaningful under any WB/exposure.
+Develop's Detail panel exposes **Color** (0–100, default 25) and **Luminance**
+(0–100, default 0) noise reduction. Both are full-resolution operations in
+linear camera RGB (`denoise.rs`), before white balance/exposure. Fit/proxy
+views use block-average demosaic and skip NR; judge the controls at 100% zoom.
+
+The settings-free cached head retains five quarter-resolution scalar planes
+over the full sensor roi: raw `Y/Cr/Cb` plus the exact guided-filtered Cr/Cb
+targets used by the former automatic Color-25 pass. A 50MP frame therefore
+keeps roughly 15MP scalar values, not a full-resolution camera-RGB duplicate.
+Plane sample (0,0) stays anchored to the full roi even for region heads, so NR
+adds zero spatial padding and full/region pixels remain identical.
+
+The settings-dependent tail prepares one application object per render. Color
+0 bypasses recombination; 0–25 blends toward the retained target, with 25
+using the legacy target, sampling, and arithmetic byte-for-byte. Above 25, the
+tail guided-filters retained raw Cr/Cb once with proportionally larger
+radius/epsilon, then blends without overshoot. Luminance above 0 guided-filters
+retained Y against itself once, moves each full-resolution pixel's luminance
+toward that target, and adds the same neutralized-space delta to R/G/B so
+chroma and visible edges remain stable. Color runs first, then Luminance.
+
+Both range-mask derivation and final output call the same denoised-camera-pixel
+helper. Extra tail filtering is cancellable between passes and during row
+loops, so superseded slider renders stop promptly. Calibration supplies the
+Color-25 blend and base guided-filter radius/epsilon; the user amounts are
+clamped only at the render boundary. The pass applies regardless of Profile.
 
 3-color RGB mosaics (Bayer, X-Trans) develop fully; 4-color sensors (RGBE/CYGM),
 linear (already-demosaiced) files, and subsampled **sRAW/mRAW** variants (which

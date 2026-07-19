@@ -1,0 +1,54 @@
+```
+$ rpe develop set --help
+Set one or more adjustments (only provided values change)
+
+Usage: rpe[EXE] develop set [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --catalog <CATALOG>
+          Path to the catalog database [default: catalog.rpedb]
+      --profile <PROFILE>
+          Base profile: `camera` (default look), `monochrome` (B&W), or `linear` (no base look)
+      --exposure <EXPOSURE>
+          
+      --contrast <CONTRAST>
+          
+      --highlights <HIGHLIGHTS>
+          
+      --shadows <SHADOWS>
+          
+      --whites <WHITES>
+          
+      --blacks <BLACKS>
+          
+      --vibrance <VIBRANCE>
+          
+      --saturation <SATURATION>
+          
+      --dehaze <DEHAZE>
+          
+      --sharpen-amount <SHARPEN_AMOUNT>
+          Sharpening amount, 0-150 (default 40, Lightroom capture sharpening)
+      --sharpen-radius <SHARPEN_RADIUS>
+          Sharpening radius in full-res pixels, 0.5-3.0
+      --sharpen-detail <SHARPEN_DETAIL>
+          Sharpening detail (halo suppression vs texture), 0-100
+      --sharpen-masking <SHARPEN_MASKING>
+          Sharpening edge mask threshold, 0-100 (0 sharpens everywhere)
+      --color-nr <COLOR_NR>
+          Color noise reduction, 0-100 (default 25)
+      --luma-nr <LUMA_NR>
+          Luminance noise reduction, 0-100 (default 0)
+      --wb-temp <WB_TEMP>
+          Custom white-balance temperature in Kelvin
+      --wb-tint <WB_TINT>
+          Custom white-balance tint (green/magenta)
+      --wb-asshot
+          Reset white balance to as-shot
+  -h, --help
+          Print help
+
+```

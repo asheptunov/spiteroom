@@ -12,6 +12,13 @@ use crate::metadata::Orientation;
 /// catalogs can be migrated.
 pub const DEVELOP_SCHEMA_VERSION: u32 = 1;
 
+/// Lightroom-compatible default Color noise-reduction amount. A named serde
+/// default keeps catalogs written before #227 compatible without a schema
+/// migration.
+fn default_color_nr() -> f32 {
+    25.0
+}
+
 /// White balance treatment.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
@@ -529,6 +536,16 @@ pub struct DevelopSettings {
     #[serde(default)]
     pub sharpen: Sharpen,
 
+    /// Detail-panel Color noise reduction, 0..=100. Catalogs predating the
+    /// control load at 25, matching the former automatic chroma NR exactly.
+    #[serde(default = "default_color_nr")]
+    pub color_nr: f32,
+
+    /// Detail-panel Luminance noise reduction, 0..=100. Zero preserves the
+    /// pre-control render and is the serde default for older catalogs.
+    #[serde(default)]
+    pub luma_nr: f32,
+
     /// Geometry. `None` crop means full frame; orientation override rotates on
     /// top of the EXIF orientation (e.g. user-applied 90° turns).
     pub crop: Option<Crop>,
@@ -557,6 +574,8 @@ impl Default for DevelopSettings {
             saturation: 0.0,
             dehaze: 0.0,
             sharpen: Sharpen::default(),
+            color_nr: default_color_nr(),
+            luma_nr: 0.0,
             crop: None,
             orientation: None,
             masks: Vec::new(),
@@ -594,6 +613,8 @@ impl DevelopSettings {
             "sharpen_radius" => self.sharpen.radius = v,
             "sharpen_detail" => self.sharpen.detail = v,
             "sharpen_masking" => self.sharpen.masking = v,
+            "color_nr" => self.color_nr = v,
+            "luma_nr" => self.luma_nr = v,
             "temperature" => self.white_balance = self.white_balance.with_temperature(v),
             "tint" => self.white_balance = self.white_balance.with_tint(v),
             _ => return false,
@@ -666,6 +687,9 @@ mod tests {
             ),
             (7.0, 7.0, 7.0, 7.0)
         );
+        assert!(s.set_slider("color_nr", 60.0));
+        assert!(s.set_slider("luma_nr", 35.0));
+        assert_eq!((s.color_nr, s.luma_nr), (60.0, 35.0));
         assert!(s.set_slider("temperature", 6500.0) && s.set_slider("tint", 12.0));
         assert_eq!(
             s.white_balance,
@@ -742,6 +766,35 @@ mod tests {
         let back = DevelopSettings::from_json(&stripped).unwrap();
         assert_eq!(back.sharpen, Sharpen::default());
         assert!(back.is_identity());
+    }
+
+    #[test]
+    fn noise_reduction_defaults_roundtrip_and_load_in_old_json() {
+        let defaults = DevelopSettings::default();
+        assert_eq!((defaults.color_nr, defaults.luma_nr), (25.0, 0.0));
+
+        let edited = DevelopSettings {
+            color_nr: 72.5,
+            luma_nr: 34.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            DevelopSettings::from_json(&edited.to_json().unwrap()).unwrap(),
+            edited
+        );
+
+        let old = defaults.to_json().unwrap();
+        let old = old.replace("\"color_nr\":25.0,", "");
+        let old = old.replace("\"luma_nr\":0.0,", "");
+        assert!(!old.contains("color_nr") && !old.contains("luma_nr"));
+        let back = DevelopSettings::from_json(&old).unwrap();
+        assert_eq!((back.color_nr, back.luma_nr), (25.0, 0.0));
+        assert!(back.is_identity());
+
+        let mut reset = edited;
+        reset.reset();
+        assert_eq!((reset.color_nr, reset.luma_nr), (25.0, 0.0));
+        assert!(reset.is_identity());
     }
 
     /// Remove the serialized `"sharpen":{…}` object from a settings JSON.

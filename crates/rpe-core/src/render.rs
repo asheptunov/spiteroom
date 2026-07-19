@@ -6,25 +6,29 @@
 //!   3. **Demosaic** — interpolate full RGB from the Bayer mosaic
 //!      (gradient-corrected linear (MHC) at full res; block-averaged when
 //!      downsampling for a fast preview).
-//!   4. **Color space** — camera-native RGB → linear sRGB via the color matrix.
-//!   5. **Camera profile** — the base look applied on every render: a baseline
+//!   4. **Noise reduction** — full-resolution Color/Luminance Detail controls
+//!      applied in camera space. The settings-free head retains full-roi
+//!      quarter-resolution planes; the tail resolves amounts and optional
+//!      stronger filtering before both range masks and final output.
+//!   5. **Color space** — camera-native RGB → linear sRGB via the color matrix.
+//!   6. **Camera profile** — the base look applied on every render: a baseline
 //!      exposure (linear) plus a medium-contrast base tone curve, so a default
 //!      render reads like a camera-matched image instead of a flat scene-linear
 //!      one. The user's tonal sliders sit on top of this as deltas.
-//!   6. **Tone** — exposure (linear), then a parametric tone curve
+//!   7. **Tone** — exposure (linear), then a parametric tone curve
 //!      (contrast / highlights / shadows / whites / blacks) composed onto the
 //!      base curve in a single LUT.
-//!   7. **Color** — vibrance / saturation (chroma scaled around luma).
+//!   8. **Color** — vibrance / saturation (chroma scaled around luma).
 //!      Local-adjustment masks apply here too: each mask's coverage lerps the
 //!      pixel toward its locally adjusted value (same tone/color math, scoped
 //!      by the rasterized coverage — see the [`crate::mask`] module).
-//!   8. **Output** — sRGB gamma encode to 8-bit RGBA.
-//!   9. **Sharpen** — the Detail panel: a luma-only unsharp mask on the
+//!   9. **Output** — sRGB gamma encode to 8-bit RGBA.
+//!  10. **Sharpen** — the Detail panel: a luma-only unsharp mask on the
 //!      display-referred RGBA, with soft-knee halo compression (detail) and an
 //!      edge mask (masking). On by default (Lightroom capture-sharpening
 //!      parity); its radius is in full-res pixels, so downsampled previews
 //!      show it proportionally softer.
-//!  10. **Crop/geometry** — orientation (EXIF + user override), straighten, and
+//!  11. **Crop/geometry** — orientation (EXIF + user override), straighten, and
 //!      crop on the gamma-encoded RGBA; a no-op at default settings.
 //!
 //! Tone and color operate on the gamma-encoded (display-referred) value; the
@@ -259,6 +263,9 @@ pub struct WorkingImage {
     origin: (f32, f32),
     /// `width * height` linear camera-RGB triples, row-major (pre white-balance).
     cam: Vec<[f32; 3]>,
+    /// Full-roi quarter-resolution denoise planes for full-resolution heads.
+    /// Amount-dependent filtering/application remains in the tail.
+    denoise: Option<denoise::DenoisePlanes>,
 }
 
 /// Controls render resolution. A `downsample` of 1 renders the full active area
@@ -1243,8 +1250,8 @@ impl SharpenPass {
 /// the masking gradient, 0 when the pass wouldn't run at this resolution
 /// (same gating as [`SharpenPass::for_render`]). A new spatial pass adds its
 /// support here rather than inventing another region mechanism. (Chroma NR
-/// is region-safe by construction — it smooths planes computed over the full
-/// roi — so it contributes nothing.)
+/// Color/Luminance NR are region-safe by construction — their planes cover the
+/// full roi — so they contribute nothing.)
 fn spatial_support(s: &DevelopSettings, downsample: usize) -> usize {
     match sharpen_sigma(&s.sharpen, downsample) {
         Some(sigma) if sigma >= MIN_SHARPEN_SIGMA => gaussian_half_width(sigma) + 1,
@@ -1418,25 +1425,21 @@ fn build_working(
     let frame = Frame::new(raw);
     let period = frame.cfa_period();
 
-    // Built-in chroma NR (#89), part of the edit-invariant head — the preview
-    // cache includes it for free (strength is calibration, not a setting; the
-    // as-shot gains are metadata). Prepared over the whole roi (cheap at
-    // quarter res, and region renders then see identical planes — no
-    // crop-halo bookkeeping) and applied per pixel right after demosaic.
-    // Skipped when downsampling: block averaging already attenuates the
-    // speckle a preview can't resolve. Applies regardless of Profile, like
-    // Lightroom's default Color NR (a Detail-panel default, not a profile
-    // component).
-    let nr = if ds == 1 {
+    // Edit-invariant full-roi denoise planes. Region heads retain the same
+    // anchored planes as whole-frame heads, so NR adds no spatial padding.
+    // Coarser block-average heads skip this full-resolution Detail operation.
+    let denoise = if ds == 1 {
         let block = 4usize.max(period);
-        // As-shot gains align the pass's neutral axis with actual grays (see
-        // denoise::ChromaNr::wb) while staying edit-invariant.
         let c = raw.metadata.wb_coeffs;
         let g = if c[1] > 1e-6 { c[1] } else { 1.0 };
         let nr_wb = [(c[0] / g).clamp(0.1, 10.0), (c[2] / g).clamp(0.1, 10.0)];
-        denoise::ChromaNr::build(full_roi, nr_wb, calib, |mx, my| {
-            frame.demosaic_block(mx, my, block)
-        })
+        Some(denoise::DenoisePlanes::build(
+            full_roi,
+            nr_wb,
+            calib,
+            |mx, my| frame.demosaic_block(mx, my, block),
+            cancel,
+        )?)
     } else {
         None
     };
@@ -1453,15 +1456,10 @@ fn build_working(
             // Source camera RGB (linear, normalized). For non-Bayer CFAs the
             // block window grows to a full pattern period so every downsampled
             // pixel still sees all three colors.
-            let p = if ds == 1 {
+            *px = if ds == 1 {
                 frame.demosaic_full_res(x0 + ox, y0 + oy)
             } else {
                 frame.demosaic_block(x0 + ox * ds, y0 + oy * ds, ds.max(period))
-            };
-            // Built-in chroma NR: pixel's own luma, smoothed chroma.
-            *px = match &nr {
-                Some(nr) => nr.apply(x0 + ox, y0 + oy, p),
-                None => p,
             };
         }
     });
@@ -1478,6 +1476,7 @@ fn build_working(
             (y0 - full_roi.1) as f32 / ds as f32,
         ),
         cam,
+        denoise,
     })
 }
 
@@ -1550,6 +1549,26 @@ fn crop_rendered(
     }
 }
 
+/// One camera-pixel path shared by range-mask derivation and final output.
+/// Full-resolution heads apply the settings-dependent denoise tail in
+/// full-roi coordinates; coarser heads have no prepared planes and pass
+/// through their block-demosaiced camera pixel.
+#[inline]
+fn denoised_camera_pixel(
+    working: &WorkingImage,
+    denoise: &denoise::DenoiseApply<'_>,
+    x: usize,
+    y: usize,
+) -> [f32; 3] {
+    let cam = working.cam[y * working.width + x];
+    debug_assert_eq!(working.downsample, 1);
+    denoise.apply_relative(
+        working.origin.0 as usize + x,
+        working.origin.1 as usize + y,
+        cam,
+    )
+}
+
 /// The display-referred develop up to (excluding) sharpening and geometry:
 /// white balance + exposure, color-space, base profile, tone, color. The
 /// cheap per-edit work; all the calibration-hot math lives in the helpers it
@@ -1565,6 +1584,16 @@ fn develop_display(
 ) -> Option<RenderedImage> {
     let out_w = working.width;
     let out_h = working.height;
+    let denoise = match &working.denoise {
+        Some(planes) => Some(denoise::DenoiseApply::prepare(
+            planes,
+            settings.color_nr,
+            settings.luma_nr,
+            calib,
+            cancel,
+        )?),
+        None => None,
+    };
 
     let look = BaseLook::for_profile(settings.profile, calib);
     let mut wb = effective_wb(raw, settings, calib);
@@ -1645,33 +1674,34 @@ fn develop_display(
             && m.opacity > 0.0
             && m.components.iter().any(|c| c.range.is_some())
     });
-    let range_disp: Option<Vec<[f32; 3]>> = needs_range.then(|| {
-        (0..out_w * out_h)
-            .map(|i| {
-                let cam = working.cam[i];
-                let lin = [
-                    cam[0] * wb[0] * exposure_gain,
-                    cam[1] * wb[1] * exposure_gain,
-                    cam[2] * wb[2] * exposure_gain,
-                ];
-                let srgb = color::mat3_apply(&cam2rgb, lin);
-                let srgb = color::clip_highlights(shoulder(srgb));
-                let mut disp = [
-                    color::srgb_gamma(srgb[0]),
-                    color::srgb_gamma(srgb[1]),
-                    color::srgb_gamma(srgb[2]),
-                ];
-                if let Some(lut) = &tone_lut {
-                    for c in &mut disp {
-                        *c = lut[(*c * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
-                    }
-                }
-                if let Some(adj) = &color_adj {
-                    disp = adj.apply(disp);
-                }
-                disp
-            })
-            .collect()
+    let range_pixel = |cam: [f32; 3]| -> [f32; 3] {
+        let lin = [
+            cam[0] * wb[0] * exposure_gain,
+            cam[1] * wb[1] * exposure_gain,
+            cam[2] * wb[2] * exposure_gain,
+        ];
+        let srgb = color::mat3_apply(&cam2rgb, lin);
+        let srgb = color::clip_highlights(shoulder(srgb));
+        let mut disp = [
+            color::srgb_gamma(srgb[0]),
+            color::srgb_gamma(srgb[1]),
+            color::srgb_gamma(srgb[2]),
+        ];
+        if let Some(lut) = &tone_lut {
+            for c in &mut disp {
+                *c = lut[(*c * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
+            }
+        }
+        if let Some(adj) = &color_adj {
+            disp = adj.apply(disp);
+        }
+        disp
+    };
+    let range_disp: Option<Vec<[f32; 3]>> = needs_range.then(|| match denoise.as_ref() {
+        Some(pass) => (0..out_w * out_h)
+            .map(|i| range_pixel(denoised_camera_pixel(working, pass, i % out_w, i / out_w)))
+            .collect(),
+        None => working.cam.iter().copied().map(range_pixel).collect(),
     });
 
     // Local-adjustment masks, rasterized to coverage over this render's
@@ -1696,43 +1726,60 @@ fn develop_display(
             if is_cancelled(cancel) {
                 return;
             }
-            for ox in 0..out_w {
-                let cam = working.cam[oy * out_w + ox];
-                // White balance + exposure, in linear light.
-                let lin = [
-                    cam[0] * wb[0] * exposure_gain,
-                    cam[1] * wb[1] * exposure_gain,
-                    cam[2] * wb[2] * exposure_gain,
-                ];
-                // Camera-native → linear sRGB (mono mix composed into the
-                // matrix), then the linear-light shoulder and gamut-clip.
-                let srgb = color::mat3_apply(&cam2rgb, lin);
-                let srgb = color::clip_highlights(shoulder(srgb));
-                // Display-referred tone + color adjustments.
-                let mut disp = [
-                    color::srgb_gamma(srgb[0]),
-                    color::srgb_gamma(srgb[1]),
-                    color::srgb_gamma(srgb[2]),
-                ];
-                if let Some(lut) = &tone_lut {
-                    for c in &mut disp {
-                        *c = lut[(*c * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
+            macro_rules! develop_pixel {
+                ($camera:expr, $x:expr, $pixel:expr) => {{
+                    let cam = $camera;
+                    let ox = $x;
+                    let px = $pixel;
+                    // White balance + exposure, in linear light.
+                    let lin = [
+                        cam[0] * wb[0] * exposure_gain,
+                        cam[1] * wb[1] * exposure_gain,
+                        cam[2] * wb[2] * exposure_gain,
+                    ];
+                    // Camera-native → linear sRGB (mono mix composed into the
+                    // matrix), then the linear-light shoulder and gamut-clip.
+                    let srgb = color::mat3_apply(&cam2rgb, lin);
+                    let srgb = color::clip_highlights(shoulder(srgb));
+                    // Display-referred tone + color adjustments.
+                    let mut disp = [
+                        color::srgb_gamma(srgb[0]),
+                        color::srgb_gamma(srgb[1]),
+                        color::srgb_gamma(srgb[2]),
+                    ];
+                    if let Some(lut) = &tone_lut {
+                        for c in &mut disp {
+                            *c = lut[(*c * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
+                        }
+                    }
+                    if let Some(adj) = &color_adj {
+                        disp = adj.apply(disp);
+                    }
+                    for pass in &locals {
+                        let c = pass.coverage[oy * out_w + ox] * pass.opacity;
+                        if c > 0.0 {
+                            disp = pass.apply(disp, c);
+                        }
+                    }
+                    px[0] = (disp[0] * 255.0 + 0.5) as u8;
+                    px[1] = (disp[1] * 255.0 + 0.5) as u8;
+                    px[2] = (disp[2] * 255.0 + 0.5) as u8;
+                    px[3] = 255;
+                }};
+            }
+            match denoise.as_ref() {
+                Some(pass) => {
+                    for ox in 0..out_w {
+                        let cam = denoised_camera_pixel(working, pass, ox, oy);
+                        develop_pixel!(cam, ox, &mut row[ox * 4..ox * 4 + 4]);
                     }
                 }
-                if let Some(adj) = &color_adj {
-                    disp = adj.apply(disp);
-                }
-                for pass in &locals {
-                    let c = pass.coverage[oy * out_w + ox] * pass.opacity;
-                    if c > 0.0 {
-                        disp = pass.apply(disp, c);
+                None => {
+                    let source = &working.cam[oy * out_w..][..out_w];
+                    for (ox, &cam) in source.iter().enumerate() {
+                        develop_pixel!(cam, ox, &mut row[ox * 4..ox * 4 + 4]);
                     }
                 }
-                let px = &mut row[ox * 4..ox * 4 + 4];
-                px[0] = (disp[0] * 255.0 + 0.5) as u8;
-                px[1] = (disp[1] * 255.0 + 0.5) as u8;
-                px[2] = (disp[2] * 255.0 + 0.5) as u8;
-                px[3] = 255;
             }
         });
     if is_cancelled(cancel) {
@@ -1830,8 +1877,9 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
             stage: NoiseReduction,
             status: Implemented,
             note: format!(
-                "built-in chroma NR, strength {:.2} (full-res only; luma untouched)",
-                calib.chroma_nr_strength
+                "Color {:.1}, Luminance {:.1} (full-resolution only)",
+                denoise::effective_color_amount(settings.color_nr),
+                denoise::effective_luma_amount(settings.luma_nr)
             ),
         },
         RenderStep {
@@ -1971,7 +2019,7 @@ mod tests {
             .iter()
             .filter(|s| s.status == StageStatus::Implemented)
             .count();
-        // Every stage — including crop/geometry and the built-in chroma NR —
+        // Every stage — including crop/geometry and full-resolution NR —
         // produces real output now.
         assert_eq!(implemented, 12);
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
@@ -2044,6 +2092,51 @@ mod tests {
         assert_eq!((out.image.width, out.image.height), (8, 8));
         assert_eq!(out.image.rgba.len(), 8 * 8 * 4);
         assert!(out.image.rgba.iter().skip(3).step_by(4).all(|&a| a == 255));
+    }
+
+    #[test]
+    fn default_full_render_matches_the_pre_denoise_slider_bytes() {
+        // This digest and the collision-resistant spot checks were recorded
+        // before #227 moved automatic Color NR out of the cached head. They
+        // pin the untouched DevelopSettings::default() output independently
+        // of any same-code fresh-vs-cached comparison after the refactor.
+        let raw = synth_raw(24, 20, 4095, [2.0, 1.0, 1.45, 1.0], None, |x, y| {
+            let base = 280 + ((x * 173 + y * 97 + x * y * 19) % 2600);
+            let speckle = ((x * 41 + y * 67 + x * y * 11) % 181) as i32 - 90;
+            let value = match (x % 2, y % 2) {
+                (0, 0) => base as i32 + speckle,
+                (1, 1) => base as i32 - speckle,
+                _ => base as i32,
+            };
+            value.clamp(0, 4095) as u16
+        });
+        let image = render(&raw, &DevelopSettings::default(), &RenderParams::full()).image;
+        let digest = image
+            .rgba
+            .iter()
+            .fold(0xcbf29ce484222325u64, |hash, &byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        let pixel = |x: usize, y: usize| -> [u8; 4] {
+            image.rgba[(y * image.width + x) * 4..][..4]
+                .try_into()
+                .unwrap()
+        };
+        assert_eq!(
+            (
+                digest,
+                [pixel(0, 0), pixel(7, 5), pixel(13, 11), pixel(23, 19)]
+            ),
+            (
+                10_783_494_936_781_902_025,
+                [
+                    [198, 0, 199, 255],
+                    [255, 238, 255, 255],
+                    [243, 0, 226, 255],
+                    [245, 0, 222, 255],
+                ],
+            )
+        );
     }
 
     #[test]
@@ -2960,6 +3053,166 @@ mod tests {
         }
     }
 
+    fn noisy_detail_raw() -> DecodedRaw {
+        synth_raw(64, 64, 4095, [1.7, 1.0, 1.3, 1.0], None, |x, y| {
+            let base = 1200 + ((x * 29 + y * 43 + x * y * 3) % 900) as i32;
+            let chroma = ((x * 61 + y * 31 + x * y * 17) % 301) as i32 - 150;
+            let luma = ((x * 47 + y * 73 + x * y * 13) % 81) as i32 - 40;
+            let value = match (x % 2, y % 2) {
+                (0, 0) => base + chroma + luma,
+                (1, 1) => base - chroma + luma,
+                _ => base + luma,
+            };
+            value.clamp(0, 4095) as u16
+        })
+    }
+
+    fn nr_settings(color_nr: f32, luma_nr: f32) -> DevelopSettings {
+        DevelopSettings {
+            profile: Profile::Linear,
+            color_nr,
+            luma_nr,
+            sharpen: Sharpen {
+                amount: 0.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn one_cached_head_renders_distinct_nr_amounts_and_matches_fresh() {
+        let raw = noisy_detail_raw();
+        let renderer = CpuRenderer::default();
+        let params = RenderParams::full();
+        let head = renderer.working_image(&raw, &params, None).unwrap();
+        let settings = [
+            nr_settings(0.0, 0.0),
+            nr_settings(25.0, 0.0),
+            nr_settings(100.0, 0.0),
+            nr_settings(25.0, 100.0),
+        ];
+        let cached: Vec<RenderedImage> = settings
+            .iter()
+            .map(|s| {
+                let from_head = renderer.render_working(&head, &raw, s, None).unwrap();
+                let fresh = renderer.render(&raw, s, &params).unwrap().image;
+                assert_eq!(from_head, fresh);
+                from_head
+            })
+            .collect();
+        assert_ne!(cached[0], cached[1], "Color 0 and 25 must differ");
+        assert_ne!(
+            cached[1], cached[2],
+            "Color above 25 must keep changing output"
+        );
+        assert_ne!(cached[1], cached[3], "Luminance 0 and 100 must differ");
+    }
+
+    #[test]
+    fn nr_boundaries_keep_full_and_region_renders_byte_identical() {
+        let raw = noisy_detail_raw();
+        let (rx, ry, rw, rh) = (17, 11, 29, 31);
+        for settings in [
+            nr_settings(0.0, 0.0),
+            nr_settings(25.0, 0.0),
+            nr_settings(100.0, 0.0),
+            nr_settings(25.0, 100.0),
+        ] {
+            let full = render(&raw, &settings, &RenderParams::full()).image;
+            let region = render(&raw, &settings, &RenderParams::for_region(rx, ry, rw, rh)).image;
+            assert_eq!((region.width, region.height), (rw, rh));
+            for y in 0..rh {
+                for x in 0..rw {
+                    let fi = ((ry + y) * full.width + rx + x) * 4;
+                    let ri = (y * rw + x) * 4;
+                    assert_eq!(
+                        full.rgba[fi..fi + 4],
+                        region.rgba[ri..ri + 4],
+                        "NR region collision at ({x},{y}) for {settings:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coarse_heads_safely_skip_full_resolution_nr() {
+        let raw = noisy_detail_raw();
+        let params = RenderParams {
+            downsample: 2,
+            ..Default::default()
+        };
+        let off = render(&raw, &nr_settings(0.0, 0.0), &params).image;
+        let strong = render(&raw, &nr_settings(100.0, 100.0), &params).image;
+        assert_eq!(off, strong);
+    }
+
+    #[test]
+    fn range_masks_and_final_output_share_the_denoised_camera_pixel() {
+        let raw = noisy_detail_raw();
+        let plain = nr_settings(25.0, 0.0);
+        let strong = nr_settings(25.0, 100.0);
+        let plain_image = render(&raw, &plain, &RenderParams::full()).image;
+        let strong_image = render(&raw, &strong, &RenderParams::full()).image;
+
+        let ((pixel_index, channel), delta) = (0..strong_image.width * strong_image.height)
+            .flat_map(|i| (0..3).map(move |channel| (i, channel)))
+            .filter(|&(i, channel)| (20..=210).contains(&strong_image.rgba[i * 4 + channel]))
+            .map(|(i, channel)| {
+                (
+                    (i, channel),
+                    strong_image.rgba[i * 4 + channel].abs_diff(plain_image.rgba[i * 4 + channel]),
+                )
+            })
+            .max_by_key(|&(_, delta)| delta)
+            .unwrap();
+        assert!(
+            delta >= 3,
+            "fixture needs a visible luma-NR pixel collision"
+        );
+
+        let center = strong_image.rgba[pixel_index * 4 + channel] as f32 / 255.0;
+        let half_width = 1.5 / 255.0;
+        let mut mask = full_mask(LocalAdjustments {
+            exposure: 0.5,
+            ..Default::default()
+        });
+        mask.components[0].range = Some(RangeMask {
+            channel: [RangeChannel::Red, RangeChannel::Green, RangeChannel::Blue][channel],
+            low: center - half_width,
+            high: center + half_width,
+            feather: 0.0,
+        });
+        let mut ranged = strong;
+        ranged.masks = vec![mask];
+        let ranged_image = render(&raw, &ranged, &RenderParams::full()).image;
+        assert!(
+            ranged_image.rgba[pixel_index * 4 + channel]
+                > strong_image.rgba[pixel_index * 4 + channel],
+            "range selection derived from the denoised pixel must affect that same output pixel"
+        );
+    }
+
+    #[test]
+    fn render_plan_reports_effective_nr_amounts() {
+        let settings = DevelopSettings {
+            color_nr: f32::NAN,
+            luma_nr: 140.0,
+            ..Default::default()
+        };
+        let plan = build_plan(&settings, &Calibration::default());
+        let step = plan
+            .steps
+            .iter()
+            .find(|step| step.stage == RenderStage::NoiseReduction)
+            .unwrap();
+        assert_eq!(
+            step.note,
+            "Color 25.0, Luminance 100.0 (full-resolution only)"
+        );
+    }
+
     #[test]
     fn working_head_is_independent_of_settings() {
         // The head takes no settings; building it under wildly different edits
@@ -3002,6 +3255,17 @@ mod tests {
         assert!(r
             .render_working(&head, &raw, &DevelopSettings::default(), Some(&live))
             .is_some());
+
+        let strong = DevelopSettings {
+            color_nr: 100.0,
+            luma_nr: 100.0,
+            ..Default::default()
+        };
+        assert!(
+            r.render_working(&head, &raw, &strong, Some(&flag))
+                .is_none(),
+            "tail cancellation must abandon extra NR filtering"
+        );
     }
 
     use crate::develop::Sharpen;

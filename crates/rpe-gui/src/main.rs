@@ -5221,6 +5221,25 @@ impl RpeApp {
         });
         self.sharpen_mask_view = mask_gesture && masking_resp.is_pointer_button_down_on();
 
+        let (color_changed, color_resp) =
+            slider_with_response(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+        edited |= color_changed;
+        color_resp.on_hover_text(
+            "Reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom.",
+        );
+        let (luma_changed, luma_resp) = slider_with_response(
+            ui,
+            "Luminance",
+            &mut w.luma_nr,
+            0.0..=100.0,
+            d.luma_nr,
+            fine,
+        );
+        edited |= luma_changed;
+        luma_resp.on_hover_text(
+            "Smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom.",
+        );
+
         if edited {
             self.save_working();
         }
@@ -6839,7 +6858,7 @@ mod smoke {
     }
 
     #[test]
-    fn sharpen_edits_persist_and_default_to_capture_sharpening() {
+    fn detail_edits_persist_with_sharpening_and_nr_defaults() {
         let cat = Catalog::open_in_memory().unwrap();
         let id = cat.insert_asset(&fake_asset()).unwrap();
         let mut app = RpeApp::new(cat);
@@ -6850,21 +6869,135 @@ mod smoke {
         // A fresh photo carries Lightroom's raw Detail defaults, not zeros.
         assert_eq!(app.working.sharpen, rpe_core::Sharpen::default());
         assert_eq!(app.working.sharpen.amount, 40.0);
+        assert_eq!((app.working.color_nr, app.working.luma_nr), (25.0, 0.0));
 
         // A Detail slider edit persists like any other develop adjustment.
         app.working.sharpen.masking = 55.0;
+        app.working.color_nr = 60.0;
+        app.working.luma_nr = 35.0;
         app.save_working();
-        assert_eq!(
-            app.session
-                .catalog
-                .get(id)
-                .unwrap()
-                .unwrap()
-                .develop
-                .sharpen
-                .masking,
-            55.0
+        let saved = app.session.catalog.get(id).unwrap().unwrap().develop;
+        assert_eq!(saved.sharpen.masking, 55.0);
+        assert_eq!((saved.color_nr, saved.luma_nr), (60.0, 35.0));
+    }
+
+    fn detail_harness(
+        mut app: RpeApp,
+        id: rpe_catalog::AssetId,
+    ) -> egui_kittest::Harness<'static, RpeApp> {
+        app.history.settled = app.working.clone();
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                ui.spacing_mut().slider_width = 260.0;
+                app.develop_controls(ui, id);
+                let ctx = ui.ctx().clone();
+                app.record_history(&ctx);
+            },
+            app,
         );
+        harness.set_size(egui::vec2(520.0, 1600.0));
+        harness.run();
+        harness
+    }
+
+    fn primary_clicks(
+        harness: &mut egui_kittest::Harness<'static, RpeApp>,
+        pos: egui::Pos2,
+        count: usize,
+    ) {
+        let events = &mut harness.input_mut().events;
+        events.push(egui::Event::PointerMoved(pos));
+        for _ in 0..count {
+            for pressed in [true, false] {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                });
+            }
+        }
+        harness.run();
+    }
+
+    #[test]
+    fn detail_nr_controls_have_tooltips_and_double_click_defaults() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, id) = app_in_develop();
+        app.working.color_nr = 80.0;
+        app.working.luma_nr = 70.0;
+        app.save_working();
+        let mut harness = detail_harness(app, id);
+
+        let color = harness
+            .get_by_role_and_label(egui::accesskit::Role::Slider, "Color")
+            .rect();
+        let luma = harness
+            .get_by_role_and_label(egui::accesskit::Role::Slider, "Luminance")
+            .rect();
+
+        harness.event(egui::Event::PointerMoved(color.center()));
+        for _ in 0..4 {
+            harness.step();
+        }
+        assert!(harness
+            .query_by_label(
+                "Reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom."
+            )
+            .is_some());
+
+        harness.event(egui::Event::PointerMoved(luma.center()));
+        for _ in 0..4 {
+            harness.step();
+        }
+        assert!(harness
+            .query_by_label(
+                "Smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom."
+            )
+            .is_some());
+
+        primary_clicks(&mut harness, color.center(), 2);
+        assert_eq!(harness.state().working.color_nr, 25.0);
+        primary_clicks(&mut harness, luma.center(), 2);
+        assert_eq!(harness.state().working.luma_nr, 0.0);
+    }
+
+    #[test]
+    fn settled_color_nr_drag_is_exactly_one_undo_step() {
+        use egui_kittest::kittest::Queryable;
+        let (app, id) = app_in_develop();
+        let mut harness = detail_harness(app, id);
+        let rail = harness
+            .get_by_role_and_label(egui::accesskit::Role::Slider, "Color")
+            .rect();
+        let start = egui::pos2(rail.left() + rail.width() * 0.25, rail.center().y);
+        let end = egui::pos2(rail.left() + rail.width() * 0.8, rail.center().y);
+        harness.event(egui::Event::PointerMoved(start));
+        harness.step();
+        harness.event(egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default(),
+        });
+        harness.step();
+        for i in 1..=8 {
+            let t = i as f32 / 8.0;
+            harness.event(egui::Event::PointerMoved(start.lerp(end, t)));
+            harness.step();
+        }
+        harness.event(egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::default(),
+        });
+        harness.step();
+
+        assert_ne!(harness.state().working.color_nr, 25.0);
+        assert_eq!(harness.state().history.undo.len(), 1);
+        harness.state_mut().undo();
+        assert_eq!(harness.state().working.color_nr, 25.0);
     }
 
     fn app_in_develop() -> (RpeApp, rpe_catalog::AssetId) {
