@@ -12,12 +12,14 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Draw linear and radial gradient masks, combine multiple parts into one mask, and limit any mask to a luminance or color range.
 - Develop: Select a photo's subject automatically as a local-adjustment mask; the selection model downloads once on first use.
 - Develop: Adjust Color and Luminance noise reduction from the Develop Detail panel.
+- Library: Collapse and expand folders in the sidebar to fold away their subfolders; the expanded layout is remembered between sessions.
 - Updates: Automatically check for updates in the background and show a dismissible notice when a new version is available.
 - Updates: Install updates from the app on Windows while preserving your library, settings, and shortcuts.
 - Updates: Install updates from the app on macOS while preserving your library, settings, and shortcuts.
 
 ### Changed
 
+- Develop: Reorder masks in the mask list to control which one paints on top where they overlap.
 - Develop: Start a linear or radial gradient mask in a single click, without first opening the brush tool.
 - Develop: Rotate a radial gradient mask to any angle by dragging its rotation handle, so the ellipse can tilt to match your subject.
 - Library: Single-click a grid photo to select it; double-click to open it in Develop.

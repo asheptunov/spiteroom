@@ -15,6 +15,7 @@
 //! load), and a failed *save* returns a `Result` the caller surfaces to the
 //! user the same way keybinding save failures are surfaced.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -22,6 +23,12 @@ use serde::{Deserialize, Serialize};
 
 const SETTINGS_FILE: &str = "settings.json";
 const UPDATE_STATE_FILE: &str = "update_state.json";
+
+/// Directory override for config-dir files, shared with the keymap
+/// (`keymap::CONFIG_DIR_ENV`). When set, `settings.json` is read/written under
+/// this directory instead of the OS config dir, so tests can persist settings
+/// hermetically without touching the user's real profile.
+const CONFIG_DIR_ENV: &str = "RPE_CONFIG_DIR";
 
 /// How long an automatic check stays throttled after a successful one
 /// (issue #181's "more than 24h ago" acceptance criterion).
@@ -51,6 +58,11 @@ impl Channel {
 pub struct Settings {
     pub auto_check_updates: bool,
     pub channel: Channel,
+    /// Library folder-tree nodes the user has collapsed, keyed by folder path so
+    /// the expand/collapse state survives restarts (#230). Unknown paths default
+    /// to expanded, so a `BTreeSet` of the *collapsed* paths keeps the common
+    /// case (nothing collapsed) empty; `BTreeSet` also gives stable, sorted JSON.
+    pub collapsed_folders: BTreeSet<PathBuf>,
 }
 
 impl Default for Settings {
@@ -58,6 +70,7 @@ impl Default for Settings {
         Settings {
             auto_check_updates: true,
             channel: Channel::default(),
+            collapsed_folders: BTreeSet::new(),
         }
     }
 }
@@ -165,6 +178,9 @@ fn load_from_path<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
 }
 
 fn settings_path() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(CONFIG_DIR_ENV) {
+        return Some(PathBuf::from(dir).join(SETTINGS_FILE));
+    }
     crate::app_paths::config_dir().map(|dir| dir.join(SETTINGS_FILE))
 }
 
@@ -213,6 +229,10 @@ mod tests {
         let settings = Settings {
             auto_check_updates: false,
             channel: Channel::Stable,
+            collapsed_folders: BTreeSet::from([
+                PathBuf::from("/photos/2024"),
+                PathBuf::from("/photos/2025/trip"),
+            ]),
         };
         settings.save_to_path(&path).unwrap();
         assert!(path.is_file());
@@ -220,6 +240,14 @@ mod tests {
 
         let loaded: Settings = load_from_path(&path).expect("round-tripped settings must parse");
         assert_eq!(loaded, settings);
+        // The collapsed-folder set must survive the round trip so the library
+        // tree opens in the same shape after a restart (#230).
+        assert!(loaded
+            .collapsed_folders
+            .contains(&PathBuf::from("/photos/2024")));
+        assert!(loaded
+            .collapsed_folders
+            .contains(&PathBuf::from("/photos/2025/trip")));
     }
 
     #[test]

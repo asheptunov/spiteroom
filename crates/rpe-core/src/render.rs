@@ -2346,6 +2346,40 @@ mod tests {
     }
 
     #[test]
+    fn mask_application_order_changes_overlapping_output() {
+        // Two full-coverage masks with opposite strong exposure. A pixel crushed
+        // to black can't be brightened back and a pixel blown to white can't be
+        // fully recovered, so applying -EV then +EV differs from +EV then -EV.
+        // Swapping the two masks therefore changes the render — locking the
+        // render tail's sequential, Vec-order mask application (#242).
+        let raw = synth_raw(8, 8, 1000, [1.0; 4], None, |x, y| {
+            (200 + x * 20 + y * 20) as u16
+        });
+        let bright = full_mask(LocalAdjustments {
+            exposure: 5.0,
+            ..Default::default()
+        });
+        let dark = full_mask(LocalAdjustments {
+            exposure: -5.0,
+            ..Default::default()
+        });
+        let ab = DevelopSettings {
+            masks: vec![bright.clone(), dark.clone()],
+            ..Default::default()
+        };
+        let ba = DevelopSettings {
+            masks: vec![dark, bright],
+            ..Default::default()
+        };
+        let out_ab = render(&raw, &ab, &RenderParams::full());
+        let out_ba = render(&raw, &ba, &RenderParams::full());
+        assert_ne!(
+            out_ab.image.rgba, out_ba.image.rgba,
+            "swapping the order of two overlapping masks must change the render"
+        );
+    }
+
+    #[test]
     fn range_refinement_gates_the_local_effect_by_luminance() {
         // Left half dark, right half bright.
         let raw = synth_raw(

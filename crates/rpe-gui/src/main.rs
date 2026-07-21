@@ -951,6 +951,10 @@ enum MaskAction {
     Add,
     AddGeometry(MaskGeometry),
     Delete,
+    /// Move the mask at `.0` to index `.1` in `working.masks`, changing which
+    /// mask paints on top where they overlap (the render applies masks in Vec
+    /// order, later ones over earlier ones).
+    Move(usize, usize),
 }
 
 /// A component-level action within the active mask, collected from the widgets
@@ -2577,19 +2581,83 @@ impl RpeApp {
         }
     }
 
+    /// Flip a folder's collapsed state and persist it. Collapse state is
+    /// low-stakes UI state, so a failed save degrades silently (it's also
+    /// flushed again on a clean exit); we don't interrupt the user with an
+    /// error dialog the way a keybinding save failure does.
+    fn toggle_folder_collapsed(&mut self, path: PathBuf) {
+        if !self.settings.collapsed_folders.remove(&path) {
+            self.settings.collapsed_folders.insert(path);
+        }
+        let _ = self.settings.save();
+    }
+
     fn folders_section(&mut self, ui: &mut egui::Ui) {
         ui.heading("Folders");
         ui.add_space(4.0);
         let folders = rpe_catalog::folder_tree(&self.assets);
+
+        // A folder shows a collapse triangle iff some node sits below it. Build
+        // the set of ancestor paths up front rather than peeking the list order:
+        // `folder_tree` sorts by path, and a sibling whose name sorts before the
+        // path separator (e.g. "trip-2024" vs "trip/raw") can interleave between
+        // a parent and its descendants, so adjacency is not a reliable
+        // has-children signal — set membership is.
+        let mut parents: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+        for folder in &folders {
+            if let Some(path) = &folder.path {
+                for ancestor in path.ancestors().skip(1) {
+                    parents.insert(ancestor.to_path_buf());
+                }
+            }
+        }
+
         egui::ScrollArea::vertical()
             .id_salt("folders_section")
             .show(ui, |ui| {
-                for folder in folders {
+                for folder in &folders {
+                    // Skip any folder living under a collapsed ancestor. Nested
+                    // collapses are handled by checking every ancestor, not a
+                    // single running prefix (descendants aren't contiguous).
+                    if let Some(path) = &folder.path {
+                        if path
+                            .ancestors()
+                            .skip(1)
+                            .any(|a| self.settings.collapsed_folders.contains(a))
+                        {
+                            continue;
+                        }
+                    }
+
                     ui.horizontal(|ui| {
                         ui.add_space(folder.depth as f32 * 14.0);
+
+                        // Collapse/expand triangle for parent folders; leaves get
+                        // an equal-width spacer so their labels stay aligned.
+                        let has_children =
+                            folder.path.as_ref().is_some_and(|p| parents.contains(p));
+                        if has_children {
+                            let path = folder.path.clone().expect("parent has a path");
+                            let collapsed = self.settings.collapsed_folders.contains(&path);
+                            let glyph = if collapsed { "▸" } else { "▾" };
+                            let hint = if collapsed { "Expand" } else { "Collapse" };
+                            let toggled = ui
+                                .add_sized(
+                                    [FOLDER_TOGGLE_WIDTH, ui.spacing().interact_size.y],
+                                    egui::Button::new(glyph).frame(false),
+                                )
+                                .on_hover_text(hint)
+                                .clicked();
+                            if toggled {
+                                self.toggle_folder_collapsed(path);
+                            }
+                        } else {
+                            ui.add_space(FOLDER_TOGGLE_WIDTH);
+                        }
+
                         let target = LibraryFilter::Folder(folder.filter());
                         let selected = self.library_filter.as_ref() == Some(&target);
-                        let recovery_available = folder_recovery_available(&folder);
+                        let recovery_available = folder_recovery_available(folder);
                         let mut label = format!("{} ({})", folder.label, folder.total_assets);
                         if recovery_available {
                             label.push_str(" !");
@@ -5441,12 +5509,15 @@ impl RpeApp {
             .and_then(|id| self.asset(id).map(|a| (id, a.path.clone())));
         let subject_busy = self.subject.is_busy();
 
-        // --- mask list ---
+        // --- mask list (layer rows; overlap order matters) ---
         let count = self.working.masks.len();
         let active = self.mask_edit.as_ref().and_then(|e| e.active);
         let mut mask_action: Option<MaskAction> = None;
-        ui.horizontal_wrapped(|ui| {
-            for i in 0..count {
+        if count > 1 {
+            ui.small("Masks apply top-to-bottom; a lower row paints over the ones above it where they overlap.");
+        }
+        for i in 0..count {
+            ui.horizontal(|ui| {
                 let kind = mask_kind_label(&self.working.masks[i]);
                 if ui
                     .selectable_label(active == Some(i), format!("{} · {kind}", i + 1))
@@ -5454,8 +5525,24 @@ impl RpeApp {
                 {
                     mask_action = Some(MaskAction::Select(i));
                 }
-            }
-        });
+                // Reorder controls: ▲ moves a mask earlier (painted under), ▼
+                // later (painted on top). Disabled at the ends.
+                if ui
+                    .add_enabled(i > 0, egui::Button::new("▲").small())
+                    .on_hover_text("Move up (apply earlier / under)")
+                    .clicked()
+                {
+                    mask_action = Some(MaskAction::Move(i, i - 1));
+                }
+                if ui
+                    .add_enabled(i + 1 < count, egui::Button::new("▼").small())
+                    .on_hover_text("Move down (apply later / on top)")
+                    .clicked()
+                {
+                    mask_action = Some(MaskAction::Move(i, i + 1));
+                }
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label("Add:");
             if ui
@@ -5814,8 +5901,33 @@ impl RpeApp {
             Some(MaskAction::Add) => self.add_brush_mask(),
             Some(MaskAction::AddGeometry(g)) => self.add_geometry_mask(g),
             Some(MaskAction::Delete) => self.delete_active_mask(),
+            Some(MaskAction::Move(from, to)) => self.move_mask(from, to),
             None => {}
         }
+    }
+
+    /// Reorder a mask within `working.masks`, changing which mask paints on top
+    /// where masks overlap (the render tail applies them in Vec order). The
+    /// active-mask selection follows the moved mask so the editor stays on it,
+    /// and the change rides the normal settle → undo path (`commit_edit`).
+    fn move_mask(&mut self, from: usize, to: usize) {
+        let n = self.working.masks.len();
+        if from >= n || to >= n || from == to {
+            return;
+        }
+        let mask = self.working.masks.remove(from);
+        self.working.masks.insert(to, mask);
+        // Keep `active` pointing at the mask the user moved (Lightroom keeps the
+        // grabbed layer selected), and drop any stale overlay/handle drag.
+        if let Some(edit) = self.mask_edit.as_mut() {
+            if edit.active == Some(from) {
+                edit.active = Some(to);
+            }
+            edit.active_component = 0;
+            edit.handle_drag = None;
+            edit.overlay = None;
+        }
+        self.save_working();
     }
 
     /// Dispatch keyboard shortcuts. `InputContext::App` actions (e.g. the
@@ -6150,6 +6262,11 @@ const FILMSTRIP_HEIGHT: f32 = 88.0;
 
 /// Height (pt) of the zoom readout strip under the develop preview.
 const ZOOM_BAR_HEIGHT: f32 = 22.0;
+
+/// Width (pt) of the Library folder-tree collapse/expand triangle slot. Leaf
+/// folders reserve the same width so every label lines up regardless of whether
+/// a row can be collapsed (#230).
+const FOLDER_TOGGLE_WIDTH: f32 = 14.0;
 
 /// The asset `delta` steps away from `active` in `assets` order (the order the
 /// Library grid shows). `None` when `active` isn't in the list or the step
@@ -8810,6 +8927,155 @@ mod smoke {
 
         assert!(harness.query_by_label("Find missing folder...").is_some());
         assert!(harness.query_by_label("Find missing photo...").is_none());
+    }
+
+    /// An app whose catalog holds one asset per given path, so `folder_tree`
+    /// builds a nested sidebar. Content hashes are made unique per row (the
+    /// catalog dedups by hash).
+    fn app_with_folder_paths(paths: &[&str]) -> RpeApp {
+        let cat = Catalog::open_in_memory().unwrap();
+        for (i, p) in paths.iter().enumerate() {
+            let mut asset = fake_asset();
+            asset.path = PathBuf::from(p);
+            asset.filename = Path::new(p)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            asset.content_hash = format!("hash-{i}");
+            cat.insert_asset(&asset).unwrap();
+        }
+        RpeApp::new(cat)
+    }
+
+    /// Sets `RPE_CONFIG_DIR` for the duration of `body`, restoring it after, so
+    /// a test that persists settings never touches the developer's real profile
+    /// (same scoped-env posture as `with_feed_base_url`).
+    fn with_config_dir<R>(dir: &Path, body: impl FnOnce() -> R) -> R {
+        // SAFETY: single-process test env var mutation; restored before return.
+        let previous = std::env::var_os("RPE_CONFIG_DIR");
+        unsafe { std::env::set_var("RPE_CONFIG_DIR", dir) };
+        let result = body();
+        match previous {
+            Some(v) => unsafe { std::env::set_var("RPE_CONFIG_DIR", v) },
+            None => unsafe { std::env::remove_var("RPE_CONFIG_DIR") },
+        }
+        result
+    }
+
+    // Synthetic assets point at paths that don't exist on disk, so every folder
+    // row carries the "!" missing-folder recovery marker (see
+    // `folder_recovery_available`). That's orthogonal to collapse; these labels
+    // just spell out the exact rendered text the harness queries.
+    #[test]
+    fn folder_tree_triangle_collapses_descendants_and_persists() {
+        use egui_kittest::kittest::Queryable as _;
+        let cfg = tempfile::tempdir().unwrap();
+        with_config_dir(cfg.path(), || {
+            // Two photos in the same subfolder → "photos" is the only parent
+            // (the sole triangle); "2024" is a leaf. Hermetic config dir means the
+            // app starts with nothing collapsed regardless of the dev's profile.
+            let app = app_with_folder_paths(&["/photos/2024/a.arw", "/photos/2024/b.arw"]);
+            let mut harness = library_harness(app);
+            assert!(harness.state().settings.collapsed_folders.is_empty());
+
+            // Both the parent and its descendant render initially.
+            assert!(harness.query_by_label("photos (2) !").is_some());
+            assert!(harness.query_by_label("2024 (2) !").is_some());
+
+            // Clicking the collapse triangle hides the descendant and records the
+            // collapse (keyed by the parent's own path) — without filtering.
+            harness.get_by_label("▾").click();
+            harness.run();
+            assert!(
+                harness
+                    .state()
+                    .settings
+                    .collapsed_folders
+                    .contains(&PathBuf::from("/photos")),
+                "collapsing records the folder's own path"
+            );
+            assert!(
+                harness.state().library_filter.is_none(),
+                "triangle must not filter"
+            );
+            assert!(
+                harness.query_by_label("2024 (2) !").is_none(),
+                "descendant row is hidden while the parent is collapsed"
+            );
+            assert!(harness.query_by_label("photos (2) !").is_some());
+
+            // The collapse persisted to the hermetic settings.json, so a fresh
+            // load sees it — this is what survives a restart (#230).
+            let reloaded = Settings::load();
+            assert!(reloaded
+                .collapsed_folders
+                .contains(&PathBuf::from("/photos")));
+
+            // Expanding restores the descendant.
+            harness.get_by_label("▸").click();
+            harness.run();
+            assert!(harness.state().settings.collapsed_folders.is_empty());
+            assert!(harness.query_by_label("2024 (2) !").is_some());
+        });
+    }
+
+    #[test]
+    fn folder_label_click_filters_without_collapsing() {
+        use egui_kittest::kittest::Queryable as _;
+        let cfg = tempfile::tempdir().unwrap();
+        with_config_dir(cfg.path(), || {
+            let app = app_with_folder_paths(&["/photos/2024/a.arw", "/photos/2024/b.arw"]);
+            let mut harness = library_harness(app);
+
+            // Clicking the label (not the triangle) filters the library and
+            // leaves the collapse state untouched.
+            harness.get_by_label("photos (2) !").click();
+            harness.run();
+            assert_eq!(
+                harness.state().library_filter,
+                Some(LibraryFilter::Folder(rpe_catalog::FolderFilter::Known(
+                    PathBuf::from("/photos")
+                )))
+            );
+            assert!(
+                harness.state().settings.collapsed_folders.is_empty(),
+                "selecting a folder must not collapse it"
+            );
+            assert!(harness.query_by_label("2024 (2) !").is_some());
+        });
+    }
+
+    /// Collapsing a folder must hide *all* descendants, including ones that sort
+    /// after a same-parent sibling whose name orders before the path separator
+    /// ('-' < '/'), which would break a naive adjacency-based hide.
+    #[test]
+    fn collapsing_hides_non_adjacent_descendants() {
+        use egui_kittest::kittest::Queryable as _;
+        let cfg = tempfile::tempdir().unwrap();
+        with_config_dir(cfg.path(), || {
+            // Sorted by path: "/trip", "/trip-notes", "/trip/raw" — the sibling
+            // "/trip-notes" sorts between "/trip" and its child "/trip/raw".
+            let app =
+                app_with_folder_paths(&["/trip/raw/a.arw", "/trip-notes/b.arw", "/trip/c.arw"]);
+            let mut harness = library_harness(app);
+            assert!(harness.query_by_label("raw (1) !").is_some());
+
+            harness
+                .state_mut()
+                .settings
+                .collapsed_folders
+                .insert(PathBuf::from("/trip"));
+            harness.run();
+            assert!(
+                harness.query_by_label("raw (1) !").is_none(),
+                "the non-adjacent child of a collapsed folder must still hide"
+            );
+            assert!(
+                harness.query_by_label("trip-notes (1) !").is_some(),
+                "an unrelated sibling stays visible"
+            );
+        });
     }
 
     /// Headless harness rendering the pieces photo navigation flows through —
