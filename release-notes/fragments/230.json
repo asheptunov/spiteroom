@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "230",
+  "section": "Added",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Collapse and expand folders in the sidebar to fold away their subfolders; the expanded layout is remembered between sessions."
+}
