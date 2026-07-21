@@ -1807,12 +1807,79 @@ impl RpeApp {
     /// a no-op when the prompt is already open or nothing is selected, so a
     /// stray Delete/Backspace mid-edit can't fire it.
     fn open_delete_prompt(&mut self) {
+        let ids = self.delete_targets();
+        self.open_delete_prompt_for(ids);
+    }
+
+    /// The ids a thumbnail's right-click menu acts on: the whole selection
+    /// when the clicked photo is part of it, otherwise just the clicked photo —
+    /// so a right-click never disturbs an existing multi-selection (#229).
+    fn context_menu_targets(&self, id: AssetId) -> Vec<AssetId> {
+        if self.session.is_selected(id) {
+            self.session.selection().to_vec()
+        } else {
+            vec![id]
+        }
+    }
+
+    /// Open the delete confirmation for an explicit set of ids (the right-click
+    /// menu's target — the whole selection, or just the clicked photo when it
+    /// isn't part of the selection; #229). Shares the library-only / already-
+    /// open / empty guards with [`open_delete_prompt`] so a right-click can't
+    /// spawn a second prompt or a destructive path of its own.
+    fn open_delete_prompt_for(&mut self, ids: Vec<AssetId>) {
         if self.delete_prompt.is_some() || self.session.module() != Module::Library {
             return;
         }
-        let ids = self.delete_targets();
         if !ids.is_empty() {
             self.delete_prompt = Some(DeletePrompt { ids });
+        }
+    }
+
+    /// Copy the given photos' original files into `dir` (#229's right-click
+    /// "Copy to folder…"). Never overwrites — [`unique_export_path`] suffixes
+    /// name collisions, including two same-named files from different folders —
+    /// and skips any source that isn't a reachable file (e.g. an unplugged
+    /// external drive, mirroring [`delete_from_disk`]'s drive-safe behavior)
+    /// rather than erroring. Reports the copied/skipped tally in the status
+    /// line.
+    fn copy_assets_to_folder(&mut self, ids: &[AssetId], dir: &Path) {
+        let mut used = std::collections::HashSet::new();
+        let mut copied = 0;
+        let mut skipped = 0;
+        for &id in ids {
+            let Some(src) = self.asset(id).map(|a| a.path.clone()) else {
+                continue;
+            };
+            let name = src
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|_| src.is_file());
+            let Some(name) = name else {
+                skipped += 1;
+                continue;
+            };
+            let dest = unique_export_path(dir, &name, &mut used);
+            match std::fs::copy(&src, &dest) {
+                Ok(_) => copied += 1,
+                Err(_) => skipped += 1,
+            }
+        }
+        self.status = if skipped > 0 {
+            format!("Copied {copied} file(s); skipped {skipped} (unreachable or unwritable)")
+        } else {
+            format!("Copied {copied} file(s) to {}", dir.display())
+        };
+    }
+
+    /// Reveal one photo's original file in the system file browser (#229's
+    /// right-click "Reveal" entry). Surfaces any failure in the status line.
+    fn reveal_asset(&mut self, id: AssetId) {
+        let Some(path) = self.asset(id).map(|a| a.path.clone()) else {
+            return;
+        };
+        if let Err(e) = platform::reveal_path(&path) {
+            self.status = e;
         }
     }
 
@@ -2618,8 +2685,30 @@ impl RpeApp {
                 } else {
                     None
                 };
-                if self.asset(id).is_some_and(effective_missing) {
-                    response.context_menu(|ui| {
+                // Every thumbnail gets Copy / Reveal / Delete; a right-click on
+                // a *selected* tile acts on the whole selection, otherwise on
+                // just the clicked photo (Lightroom behavior), without changing
+                // the selection. Missing assets additionally offer the relink
+                // entries. (#229)
+                response.context_menu(|ui| {
+                    let targets = self.context_menu_targets(id);
+                    if ui.button("Copy to folder...").clicked() {
+                        ui.close();
+                        if let Some(dir) = platform::pick_folder() {
+                            self.copy_assets_to_folder(&targets, &dir);
+                        }
+                    }
+                    if ui.button("Reveal in file browser").clicked() {
+                        ui.close();
+                        self.reveal_asset(id);
+                    }
+                    ui.separator();
+                    if ui.button("Delete...").clicked() {
+                        ui.close();
+                        self.open_delete_prompt_for(targets);
+                    }
+                    if self.asset(id).is_some_and(effective_missing) {
+                        ui.separator();
                         if ui.button("Find missing photo...").clicked() {
                             ui.close();
                             self.relink_missing_asset_from_file(id);
@@ -2628,8 +2717,8 @@ impl RpeApp {
                             ui.close();
                             self.relink_missing_asset_from_folder(id);
                         }
-                    });
-                }
+                    }
+                });
 
                 if let Some(a) = self.asset(id) {
                     ui.label(truncate(&a.display_name(), 26));
@@ -8074,6 +8163,84 @@ mod smoke {
             "shared file preserved while a frame still references it"
         );
         assert!(app.status.contains("Removed 1"));
+    }
+
+    #[test]
+    fn context_menu_targets_the_selection_or_just_the_clicked_photo() {
+        let (mut app, ids) = app_with_photos(3);
+        // Right-clicking a tile that's part of the selection targets all of it.
+        app.session.select(vec![ids[0], ids[1]]);
+        assert_eq!(app.context_menu_targets(ids[0]), vec![ids[0], ids[1]]);
+        // Right-clicking a tile outside the selection targets only that tile
+        // and leaves the existing selection untouched.
+        assert_eq!(app.context_menu_targets(ids[2]), vec![ids[2]]);
+        assert_eq!(app.session.selection(), &[ids[0], ids[1]]);
+    }
+
+    #[test]
+    fn right_click_delete_opens_the_shared_prompt_only_in_library() {
+        let (mut app, ids) = app_with_photos(2);
+        // In Develop the library-only guard suppresses it, so a stray menu
+        // can't spawn a destructive prompt mid-edit.
+        app.open_delete_prompt_for(vec![ids[0], ids[1]]);
+        assert!(app.delete_prompt.is_none());
+        // In Library it opens the same confirmation the keybinding uses,
+        // targeting exactly the ids passed in.
+        app.session.enter_module(Module::Library);
+        app.open_delete_prompt_for(vec![ids[0], ids[1]]);
+        assert_eq!(
+            app.delete_prompt.as_ref().map(|p| p.ids.clone()),
+            Some(vec![ids[0], ids[1]])
+        );
+    }
+
+    #[test]
+    fn copy_to_folder_suffixes_collisions_and_skips_unreachable() {
+        use std::io::Write;
+        let src_a = tempfile::tempdir().unwrap();
+        let src_b = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+
+        let write_img = |dir: &std::path::Path| {
+            let p = dir.join("IMG.arw");
+            std::fs::File::create(&p)
+                .unwrap()
+                .write_all(b"raw")
+                .unwrap();
+            p
+        };
+        // Two real files sharing a filename from different folders, plus one
+        // asset on an unreachable path (fake_asset_n's /photos/*.arw never
+        // exists — stands in for an unplugged external drive).
+        let sources = [
+            Some(write_img(src_a.path())),
+            Some(write_img(src_b.path())),
+            None,
+        ];
+
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut ids = Vec::new();
+        for (i, src) in sources.into_iter().enumerate() {
+            let mut a = fake_asset_n(i);
+            if let Some(p) = src {
+                a.path = p;
+                a.filename = "IMG.arw".into();
+            }
+            ids.push(cat.insert_asset(&a).unwrap());
+        }
+        let mut app = RpeApp::new(cat);
+
+        app.copy_assets_to_folder(&ids, dest.path());
+
+        // Both real files land, the collision suffixed so neither overwrites.
+        assert!(dest.path().join("IMG.arw").is_file());
+        assert!(dest.path().join("IMG-1.arw").is_file());
+        // The unreachable source is skipped, never dropped silently.
+        assert!(
+            app.status.contains("skipped 1"),
+            "status was: {}",
+            app.status
+        );
     }
 
     #[test]

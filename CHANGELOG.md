@@ -12,6 +12,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Draw linear and radial gradient masks, combine multiple parts into one mask, and limit any mask to a luminance or color range.
 - Develop: Select a photo's subject automatically as a local-adjustment mask; the selection model downloads once on first use.
 - Develop: Adjust Color and Luminance noise reduction from the Develop Detail panel.
+- Library: Right-click a photo to copy its file to another folder, reveal it in the system file browser, or delete it.
 - Updates: Automatically check for updates in the background and show a dismissible notice when a new version is available.
 - Updates: Install updates from the app on Windows while preserving your library, settings, and shortcuts.
 - Updates: Install updates from the app on macOS while preserving your library, settings, and shortcuts.
