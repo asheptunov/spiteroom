@@ -335,18 +335,24 @@ impl RatingOp {
     }
 }
 
-/// Star/flag criteria from the filter bar above the Library grid. Orthogonal
-/// to the sidebar's folder/import selection ([`LibraryFilter`]): a photo must
-/// match both, so "3+ stars in this folder" composes naturally.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Star/flag/label/tag criteria from the filter bar above the Library grid.
+/// Orthogonal to the sidebar's folder/import selection ([`LibraryFilter`]): a
+/// photo must match both, so "3+ stars in this folder" composes naturally.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct CullFilter {
     rating: Option<RatingFilter>,
     flag: Option<Flag>,
+    /// Exact match, mirroring `rpe_catalog::Filter` (#8). `Some(ColorLabel::None)`
+    /// is a legitimate choice: "show only unlabeled photos".
+    label: Option<ColorLabel>,
+    /// Case-insensitive match against one of an asset's tags, mirroring
+    /// `rpe_catalog::Filter::matches`'s `eq_ignore_ascii_case`.
+    tag: Option<String>,
 }
 
 impl CullFilter {
     fn is_active(&self) -> bool {
-        self.rating.is_some() || self.flag.is_some()
+        self.rating.is_some() || self.flag.is_some() || self.label.is_some() || self.tag.is_some()
     }
 
     fn matches(&self, asset: &Asset) -> bool {
@@ -357,7 +363,14 @@ impl CullFilter {
             Some(RatingFilter::AtMost(n)) => asset.cull.rating <= n,
             Some(RatingFilter::Unrated) => asset.cull.rating == 0,
         };
-        rating_ok && self.flag.is_none_or(|f| asset.cull.flag == f)
+        let tag_ok = self
+            .tag
+            .as_deref()
+            .is_none_or(|tag| asset.cull.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)));
+        rating_ok
+            && tag_ok
+            && self.flag.is_none_or(|f| asset.cull.flag == f)
+            && self.label.is_none_or(|l| asset.cull.label == l)
     }
 }
 
@@ -1230,6 +1243,23 @@ impl RpeApp {
             .as_ref()
             .is_none_or(|f| f.matches(asset))
             && self.cull_filter.matches(asset)
+    }
+
+    /// Distinct tags across the loaded catalog, sorted and deduped
+    /// case-insensitively, for the filter bar's tag dropdown — offering only
+    /// tags that actually exist avoids typos that would match nothing.
+    fn distinct_tags(&self) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        let mut tags = Vec::new();
+        for a in &self.assets {
+            for t in &a.cull.tags {
+                if seen.insert(t.to_ascii_lowercase()) {
+                    tags.push(t.clone());
+                }
+            }
+        }
+        tags.sort_by_key(|t| t.to_ascii_lowercase());
+        tags
     }
 
     fn visible_asset_ids(&self) -> Vec<AssetId> {
@@ -2516,7 +2546,7 @@ impl RpeApp {
             .iter()
             .filter(|a| self.filter_matches(a))
             .count();
-        let mut next = self.cull_filter;
+        let mut next = self.cull_filter.clone();
         let mut op = self.rating_op;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Filter").weak());
@@ -2575,6 +2605,49 @@ impl RpeApp {
                 {
                     next.flag = if on { None } else { Some(flag) };
                 }
+            }
+            ui.separator();
+            for label in [
+                ColorLabel::Red,
+                ColorLabel::Yellow,
+                ColorLabel::Green,
+                ColorLabel::Blue,
+                ColorLabel::Purple,
+                ColorLabel::None,
+            ] {
+                let text = match label {
+                    ColorLabel::None => "Unlabeled",
+                    ColorLabel::Red => "Red",
+                    ColorLabel::Yellow => "Yellow",
+                    ColorLabel::Green => "Green",
+                    ColorLabel::Blue => "Blue",
+                    ColorLabel::Purple => "Purple",
+                };
+                let on = next.label == Some(label);
+                if ui
+                    .selectable_label(on, egui::RichText::new(text).color(label_color(label)))
+                    .on_hover_text(format!("Show only photos labeled {text}"))
+                    .clicked()
+                {
+                    next.label = if on { None } else { Some(label) };
+                }
+            }
+            let tags = self.distinct_tags();
+            if !tags.is_empty() {
+                ui.separator();
+                egui::ComboBox::from_id_salt("filter_tag_combo")
+                    .selected_text(next.tag.as_deref().unwrap_or("Tag"))
+                    .show_ui(ui, |ui| {
+                        for tag in &tags {
+                            let on = next
+                                .tag
+                                .as_deref()
+                                .is_some_and(|t| t.eq_ignore_ascii_case(tag));
+                            if ui.selectable_label(on, tag).clicked() {
+                                next.tag = if on { None } else { Some(tag.clone()) };
+                            }
+                        }
+                    });
             }
             if self.cull_filter.is_active() {
                 ui.separator();
@@ -8709,6 +8782,7 @@ mod smoke {
         app.set_cull_filter(CullFilter {
             rating: Some(RatingFilter::AtLeast(2)),
             flag: None,
+            ..Default::default()
         });
         assert_eq!(app.visible_asset_ids(), vec![bird, mammal]);
 
@@ -8716,11 +8790,13 @@ mod smoke {
         app.set_cull_filter(CullFilter {
             rating: Some(RatingFilter::Exactly(2)),
             flag: None,
+            ..Default::default()
         });
         assert_eq!(app.visible_asset_ids(), vec![bird]);
         app.set_cull_filter(CullFilter {
             rating: Some(RatingFilter::AtMost(2)),
             flag: None,
+            ..Default::default()
         });
         assert_eq!(app.visible_asset_ids(), vec![bird, bird2]);
 
@@ -8728,6 +8804,7 @@ mod smoke {
         app.set_cull_filter(CullFilter {
             rating: Some(RatingFilter::Unrated),
             flag: None,
+            ..Default::default()
         });
         assert_eq!(app.visible_asset_ids(), vec![bird2]);
 
@@ -8735,11 +8812,13 @@ mod smoke {
         app.set_cull_filter(CullFilter {
             rating: None,
             flag: Some(Flag::Reject),
+            ..Default::default()
         });
         assert_eq!(app.visible_asset_ids(), vec![bird2]);
         app.set_cull_filter(CullFilter {
             rating: None,
             flag: Some(Flag::Unflagged),
+            ..Default::default()
         });
         assert_eq!(app.visible_asset_ids(), vec![bird, mammal]);
 
@@ -8747,6 +8826,7 @@ mod smoke {
         app.set_cull_filter(CullFilter {
             rating: Some(RatingFilter::AtLeast(1)),
             flag: Some(Flag::Unflagged),
+            ..Default::default()
         });
         app.set_library_filter(Some(LibraryFilter::Folder(FolderFilter::known(
             "/library/birds",
@@ -8772,6 +8852,116 @@ mod smoke {
     }
 
     #[test]
+    fn cull_filter_label_matches_exact() {
+        let (mut app, ids) = app_with_photos(3);
+        app.set_label(ids[0], ColorLabel::Red);
+        app.set_label(ids[1], ColorLabel::Blue);
+        // ids[2] stays ColorLabel::None (unlabeled).
+
+        app.set_cull_filter(CullFilter {
+            label: Some(ColorLabel::Red),
+            ..Default::default()
+        });
+        assert_eq!(app.visible_asset_ids(), vec![ids[0]]);
+
+        app.set_cull_filter(CullFilter {
+            label: Some(ColorLabel::Blue),
+            ..Default::default()
+        });
+        assert_eq!(app.visible_asset_ids(), vec![ids[1]]);
+    }
+
+    #[test]
+    fn cull_filter_unlabeled_only() {
+        // ColorLabel::None is a real, selectable filter value: "show only
+        // unlabeled photos" (mirrors the existing "Unrated" rating chip).
+        let (mut app, ids) = app_with_photos(3);
+        app.set_label(ids[0], ColorLabel::Red);
+        app.set_label(ids[1], ColorLabel::Blue);
+
+        app.set_cull_filter(CullFilter {
+            label: Some(ColorLabel::None),
+            ..Default::default()
+        });
+        assert_eq!(app.visible_asset_ids(), vec![ids[2]]);
+    }
+
+    #[test]
+    fn cull_filter_tag_matches_case_insensitively() {
+        let (mut app, ids) = app_with_photos(2);
+        app.session.catalog.add_tag(ids[0], "Portrait").unwrap();
+        app.reload_assets();
+
+        app.set_cull_filter(CullFilter {
+            tag: Some("portrait".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(app.visible_asset_ids(), vec![ids[0]]);
+    }
+
+    #[test]
+    fn cull_filter_label_and_tag_and_with_rating() {
+        let (mut app, ids) = app_with_photos(3);
+        app.set_rating(ids[0], 4);
+        app.set_label(ids[0], ColorLabel::Red);
+        app.session.catalog.add_tag(ids[0], "portrait").unwrap();
+
+        app.set_rating(ids[1], 4);
+        app.set_label(ids[1], ColorLabel::Red);
+        // ids[1] has no "portrait" tag, so it must drop out below.
+
+        app.set_rating(ids[2], 4);
+        app.session.catalog.add_tag(ids[2], "portrait").unwrap();
+        // ids[2] has no Red label, so it must drop out below.
+        app.reload_assets();
+
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtLeast(4)),
+            label: Some(ColorLabel::Red),
+            tag: Some("portrait".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(
+            app.visible_asset_ids(),
+            vec![ids[0]],
+            "only the photo matching rating AND label AND tag is visible"
+        );
+    }
+
+    #[test]
+    fn cull_filter_is_active_includes_label_and_tag() {
+        assert!(CullFilter {
+            label: Some(ColorLabel::Red),
+            ..Default::default()
+        }
+        .is_active());
+        assert!(CullFilter {
+            tag: Some("portrait".to_string()),
+            ..Default::default()
+        }
+        .is_active());
+        assert!(!CullFilter::default().is_active());
+    }
+
+    #[test]
+    fn clear_resets_label_and_tag() {
+        let (mut app, ids) = app_with_photos(1);
+        app.set_label(ids[0], ColorLabel::Red);
+        app.session.catalog.add_tag(ids[0], "portrait").unwrap();
+        app.reload_assets();
+
+        app.set_cull_filter(CullFilter {
+            label: Some(ColorLabel::Red),
+            tag: Some("portrait".to_string()),
+            ..Default::default()
+        });
+        assert!(app.cull_filter.is_active());
+
+        app.set_cull_filter(CullFilter::default());
+        assert_eq!(app.cull_filter, CullFilter::default());
+    }
+
+    #[test]
     fn cull_filter_repoints_selection_and_clears_it_when_nothing_matches() {
         let (mut app, ids) = app_with_photos(3);
         app.set_rating(ids[2], 5);
@@ -8782,6 +8972,7 @@ mod smoke {
         app.set_cull_filter(CullFilter {
             rating: Some(RatingFilter::AtLeast(5)),
             flag: None,
+            ..Default::default()
         });
         assert_eq!(app.session.active_id(), Some(ids[2]));
 
@@ -8790,6 +8981,7 @@ mod smoke {
         app.set_cull_filter(CullFilter {
             rating: None,
             flag: Some(Flag::Pick),
+            ..Default::default()
         });
         assert!(app.visible_asset_ids().is_empty());
         assert!(app.session.selection().is_empty());
@@ -8803,7 +8995,7 @@ mod smoke {
         app.set_flag(ids[2], Flag::Pick);
         let mut harness =
             egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.filter_bar(ui), app);
-        harness.set_size(egui::vec2(720.0, 60.0));
+        harness.set_size(egui::vec2(1100.0, 60.0));
         harness.run();
 
         // Click the third star: "3 stars or more" (the default ≥ comparator).
@@ -8847,6 +9039,41 @@ mod smoke {
         harness.run();
         assert!(!harness.state().cull_filter.is_active());
         assert_eq!(harness.state().visible_asset_ids().len(), 3);
+    }
+
+    #[test]
+    fn filter_bar_label_chip_and_tag_combo_drive_the_cull_filter() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(3);
+        app.set_label(ids[0], ColorLabel::Red);
+        app.session.catalog.add_tag(ids[1], "portrait").unwrap();
+        app.reload_assets();
+
+        let mut harness =
+            egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.filter_bar(ui), app);
+        harness.set_size(egui::vec2(900.0, 60.0));
+        harness.run();
+
+        // Clicking the "Red" label chip narrows to the labeled photo.
+        harness.get_by_label("Red").click();
+        harness.run();
+        assert_eq!(harness.state().cull_filter.label, Some(ColorLabel::Red));
+        assert_eq!(harness.state().visible_asset_ids(), vec![ids[0]]);
+
+        // Clicking the active chip again clears it (toggle semantics).
+        harness.get_by_label("Red").click();
+        harness.run();
+        assert_eq!(harness.state().cull_filter.label, None);
+        assert_eq!(harness.state().visible_asset_ids().len(), 3);
+
+        // The tag combo offers only tags that exist in the catalog; picking
+        // one narrows to the tagged photo.
+        harness.get_by_role(egui::accesskit::Role::ComboBox).click();
+        harness.run();
+        harness.get_by_label("portrait").click();
+        harness.run();
+        assert_eq!(harness.state().cull_filter.tag.as_deref(), Some("portrait"));
+        assert_eq!(harness.state().visible_asset_ids(), vec![ids[1]]);
     }
 
     #[test]
