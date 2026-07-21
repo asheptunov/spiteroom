@@ -2722,8 +2722,8 @@ impl RpeApp {
                     }
                 });
             let (glyph, hover) = match order {
-                SortOrder::Asc => ("▲", "Ascending — click for descending"),
-                SortOrder::Desc => ("▼", "Descending — click for ascending"),
+                SortOrder::Asc => ("⏫", "Ascending — click for descending"),
+                SortOrder::Desc => ("⏬", "Descending — click for ascending"),
             };
             if ui.button(glyph).on_hover_text(hover).clicked() {
                 order = order.toggled();
@@ -9301,7 +9301,7 @@ mod smoke {
         harness.run();
 
         // Direction toggle flips Asc -> Desc.
-        harness.get_by_label("▲").click();
+        harness.get_by_label("⏫").click();
         harness.run();
         assert_eq!(harness.state().sort_order, SortOrder::Desc);
 
