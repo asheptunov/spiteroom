@@ -220,7 +220,8 @@ fn geometry_coverage(geometry: &MaskGeometry, frame: &CoverageFrame) -> Vec<f32>
             center,
             radius,
             feather,
-        } => fill_radial(&mut cov, *center, *radius, *feather, frame),
+            angle,
+        } => fill_radial(&mut cov, *center, *radius, *feather, *angle, frame),
         MaskGeometry::Raster {
             width,
             height,
@@ -298,18 +299,30 @@ fn fill_radial(
     center: [f32; 2],
     radius: [f32; 2],
     feather: f32,
+    angle: f32,
     frame: &CoverageFrame,
 ) {
     let (rx, ry) = (radius[0].max(1e-6), radius[1].max(1e-6));
     let inner = 1.0 - feather.clamp(0.0, 1.0);
+    // Rotate the sample point into the ellipse's own frame before the per-axis
+    // distance test: applying the inverse of a CCW rotation by `angle` is
+    // (cos·dx + sin·dy, -sin·dx + cos·dy). The feather math is unchanged in the
+    // rotated frame. Rotation is in normalized frame space (matching how radius
+    // is stored), so a 90° rotation with radius `[a, b]` matches an unrotated
+    // `[b, a]`.
+    let (sin, cos) = angle.to_radians().sin_cos();
     for iy in 0..frame.buf_h {
         for ix in 0..frame.buf_w {
             let (u, v) = frame.to_final(
                 frame.origin.0 + ix as f32 + 0.5,
                 frame.origin.1 + iy as f32 + 0.5,
             );
-            let nx = (u - center[0]) / rx;
-            let ny = (v - center[1]) / ry;
+            let dx = u - center[0];
+            let dy = v - center[1];
+            let rot_x = cos * dx + sin * dy;
+            let rot_y = -sin * dx + cos * dy;
+            let nx = rot_x / rx;
+            let ny = rot_y / ry;
             let d = (nx * nx + ny * ny).sqrt();
             let w = if d <= inner {
                 1.0
@@ -729,10 +742,15 @@ mod tests {
     }
 
     fn radial_mask(center: [f32; 2], radius: [f32; 2], feather: f32) -> Mask {
+        radial_mask_rot(center, radius, feather, 0.0)
+    }
+
+    fn radial_mask_rot(center: [f32; 2], radius: [f32; 2], feather: f32, angle: f32) -> Mask {
         Mask::from_geometry(MaskGeometry::Radial {
             center,
             radius,
             feather,
+            angle,
         })
     }
 
@@ -946,6 +964,42 @@ mod tests {
             prev = c;
         }
         assert!(at(&soft, 40, 20, 20) > 0.9, "soft center still near full");
+    }
+
+    #[test]
+    fn rotating_a_radial_90_degrees_swaps_its_axes() {
+        // On a square frame, a 90°-rotated ellipse with radius [a, b] must match
+        // the unrotated ellipse with radius [b, a], pixel for pixel (#244's
+        // reference identity). Uses distinct per-axis radii so the rotation is
+        // observable rather than a no-op circle.
+        let rotated = rasterize_coverage(
+            &radial_mask_rot([0.5, 0.5], [0.3, 0.15], 0.4, 90.0),
+            &frame(48, 48),
+        );
+        let swapped =
+            rasterize_coverage(&radial_mask([0.5, 0.5], [0.15, 0.3], 0.4), &frame(48, 48));
+        for (a, b) in rotated.iter().zip(swapped.iter()) {
+            assert!((a - b).abs() < 1e-5, "rotated {a} vs swapped {b}");
+        }
+    }
+
+    #[test]
+    fn rotating_a_radial_actually_changes_coverage() {
+        // A non-circular ellipse rotated 45° must differ from its unrotated form
+        // somewhere — guards against `angle` being silently ignored.
+        let straight =
+            rasterize_coverage(&radial_mask([0.5, 0.5], [0.35, 0.12], 0.3), &frame(48, 48));
+        let tilted = rasterize_coverage(
+            &radial_mask_rot([0.5, 0.5], [0.35, 0.12], 0.3, 45.0),
+            &frame(48, 48),
+        );
+        assert!(
+            straight
+                .iter()
+                .zip(tilted.iter())
+                .any(|(a, b)| (a - b).abs() > 0.1),
+            "a 45° tilt should change coverage"
+        );
     }
 
     #[test]
