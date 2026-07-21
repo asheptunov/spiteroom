@@ -38,7 +38,7 @@ use egui::load::SizedTexture;
 use rpe_catalog::{
     Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, Flag, FolderFilter,
     ImportFilter, ImportInfo, IntegrityReport, Module, OpenReport, RelinkOptions, RelinkReport,
-    RelinkSearch, RelinkTarget, Session, Severity,
+    RelinkSearch, RelinkTarget, Session, Severity, SortKey, SortOrder,
 };
 use rpe_core::{
     geometry::remap_crop, BrushStroke, CombineOp, Crop, DevelopSettings, ExportFormat,
@@ -279,6 +279,20 @@ impl LibraryFilter {
     }
 }
 
+/// Display label for a [`SortKey`] in the Library sort control (#8). The
+/// engine's `SortKey::parse` is for CLI text, not UI display, so the GUI owns
+/// its own labels here.
+fn sort_key_label(key: SortKey) -> &'static str {
+    match key {
+        SortKey::CaptureTime => "Capture time",
+        SortKey::ImportTime => "Import time",
+        SortKey::Rating => "Rating",
+        SortKey::Filename => "Filename",
+        SortKey::Iso => "ISO",
+        SortKey::FocalLength => "Focal length",
+    }
+}
+
 /// Rating half of the Library filter bar: a star count read through a
 /// comparator — Lightroom's ≥ / = / ≤ filter modes — plus an explicit
 /// "unrated only" for finding photos that still need culling.
@@ -411,6 +425,11 @@ struct RpeApp {
     /// Comparator the filter bar's star clicks read through (≥/=/≤). Kept
     /// outside [`CullFilter`] so the choice survives clearing the filter.
     rating_op: RatingOp,
+    /// Library sort key/direction (#8), applied to the filtered set. Default
+    /// reproduces `Catalog::all_assets`' capture-time-ascending order so an
+    /// unset sort is a no-op on the default view.
+    sort_key: SortKey,
+    sort_order: SortOrder,
     /// Cached `list_imports()`/`count_untracked()` for the sidebar's Imports
     /// section, refreshed in [`Self::reload_assets`] so the per-frame sidebar
     /// render never queries the catalog directly.
@@ -1164,6 +1183,8 @@ impl RpeApp {
             library_filter: None,
             cull_filter: CullFilter::default(),
             rating_op: RatingOp::default(),
+            sort_key: SortKey::CaptureTime,
+            sort_order: SortOrder::Asc,
             imports: Vec::new(),
             untracked_count: 0,
             working: DevelopSettings::default(),
@@ -1262,18 +1283,31 @@ impl RpeApp {
         tags
     }
 
-    fn visible_asset_ids(&self) -> Vec<AssetId> {
-        self.assets
+    /// The filtered, sorted asset list backing the grid, filmstrip, and
+    /// select-all order. This is the *only* call site for `rpe_catalog::sort`
+    /// (#8) — grid/filmstrip/selection all read through it so they can't drift
+    /// out of sync with each other. Borrows rather than clones the matching
+    /// assets; `rpe_catalog::sort` sorts `[&Asset]` just as well as `[Asset]`.
+    fn visible_assets_ordered(&self) -> Vec<&Asset> {
+        let mut visible: Vec<&Asset> = self
+            .assets
             .iter()
             .filter(|a| self.filter_matches(a))
+            .collect();
+        rpe_catalog::sort(&mut visible, self.sort_key, self.sort_order);
+        visible
+    }
+
+    fn visible_asset_ids(&self) -> Vec<AssetId> {
+        self.visible_assets_ordered()
+            .into_iter()
             .map(|a| a.id)
             .collect()
     }
 
     fn visible_items(&self) -> Vec<(AssetId, PathBuf)> {
-        self.assets
-            .iter()
-            .filter(|a| self.filter_matches(a))
+        self.visible_assets_ordered()
+            .into_iter()
             .map(|a| (a.id, a.path.clone()))
             .collect()
     }
@@ -1285,6 +1319,12 @@ impl RpeApp {
 
     fn set_cull_filter(&mut self, filter: CullFilter) {
         self.cull_filter = filter;
+        self.after_filter_change();
+    }
+
+    fn set_sort(&mut self, key: SortKey, order: SortOrder) {
+        self.sort_key = key;
+        self.sort_order = order;
         self.after_filter_change();
     }
 
@@ -2506,6 +2546,7 @@ impl RpeApp {
             // The bar renders even when it filters everything out — it's the
             // only way to clear the filter again.
             self.filter_bar(ui);
+            self.sort_bar(ui);
             ui.separator();
 
             let items = self.visible_items();
@@ -2660,6 +2701,36 @@ impl RpeApp {
         self.rating_op = op;
         if next != self.cull_filter {
             self.set_cull_filter(next);
+        }
+    }
+
+    /// Library sort control (#8): a key combo plus a direction toggle,
+    /// mirroring the filter bar's visual weight. Drives the single
+    /// [`Self::visible_assets_ordered`] materializer, so the grid, filmstrip,
+    /// and select-all order always agree.
+    fn sort_bar(&mut self, ui: &mut egui::Ui) {
+        let mut key = self.sort_key;
+        let mut order = self.sort_order;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Sort").weak());
+            ui.add_space(4.0);
+            egui::ComboBox::from_id_salt("sort_key_combo")
+                .selected_text(sort_key_label(key))
+                .show_ui(ui, |ui| {
+                    for k in SortKey::ALL {
+                        ui.selectable_value(&mut key, k, sort_key_label(k));
+                    }
+                });
+            let (glyph, hover) = match order {
+                SortOrder::Asc => ("▲", "Ascending — click for descending"),
+                SortOrder::Desc => ("▼", "Descending — click for ascending"),
+            };
+            if ui.button(glyph).on_hover_text(hover).clicked() {
+                order = order.toggled();
+            }
+        });
+        if key != self.sort_key || order != self.sort_order {
+            self.set_sort(key, order);
         }
     }
 
@@ -3312,9 +3383,8 @@ impl RpeApp {
         let active = self.session.active_id();
         // Snapshot to avoid borrowing self in the loop (same as the grid).
         let items: Vec<(AssetId, PathBuf, String)> = self
-            .assets
-            .iter()
-            .filter(|a| self.filter_matches(a))
+            .visible_assets_ordered()
+            .into_iter()
             .map(|a| (a.id, a.path.clone(), a.display_name()))
             .collect();
         let order: Vec<AssetId> = items.iter().map(|(id, _, _)| *id).collect();
@@ -9074,6 +9144,183 @@ mod smoke {
         harness.run();
         assert_eq!(harness.state().cull_filter.tag.as_deref(), Some("portrait"));
         assert_eq!(harness.state().visible_asset_ids(), vec![ids[1]]);
+    }
+
+    #[test]
+    fn sort_default_is_capture_time_ascending() {
+        // Deliberately insert out of capture-time order; the default sort
+        // (CaptureTime/Asc) must reproduce Catalog::all_assets()' order (#8
+        // decision 1), so the default Library view is unchanged.
+        let rows: &[(&str, &str)] = &[
+            ("zebra.arw", "2026-06-13T09:00:00"),
+            ("alpha.arw", "2026-06-13T07:00:00"),
+            ("mike.arw", "2026-06-13T08:00:00"),
+        ];
+        let cat = Catalog::open_in_memory().unwrap();
+        for (name, cap) in rows {
+            let mut a = fake_asset();
+            a.path = format!("/photos/{name}").into();
+            a.filename = (*name).to_string();
+            a.content_hash = format!("hash-{name}");
+            a.captured_at = Some((*cap).to_string());
+            a.metadata.captured_at = a.captured_at.clone();
+            cat.insert_asset(&a).unwrap();
+        }
+        let canonical: Vec<AssetId> = cat.all_assets().unwrap().iter().map(|a| a.id).collect();
+
+        let app = RpeApp::new(cat);
+        assert_eq!(app.sort_key, SortKey::CaptureTime);
+        assert_eq!(app.sort_order, SortOrder::Asc);
+        assert_eq!(app.visible_asset_ids(), canonical);
+    }
+
+    #[test]
+    fn sort_by_rating_desc_orders_grid() {
+        let (mut app, ids) = app_with_photos(3);
+        app.set_rating(ids[0], 2);
+        app.set_rating(ids[1], 5);
+        app.set_rating(ids[2], 3);
+
+        app.set_sort(SortKey::Rating, SortOrder::Desc);
+        assert_eq!(app.visible_asset_ids(), vec![ids[1], ids[2], ids[0]]);
+
+        app.set_sort(SortKey::Rating, SortOrder::Asc);
+        assert_eq!(app.visible_asset_ids(), vec![ids[0], ids[2], ids[1]]);
+    }
+
+    #[test]
+    fn sort_by_filename_asc_is_alphabetical() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut names = ["charlie.arw", "alpha.arw", "bravo.arw"]
+            .into_iter()
+            .map(|name| {
+                let mut a = fake_asset();
+                a.path = format!("/photos/{name}").into();
+                a.filename = name.to_string();
+                a.content_hash = format!("hash-{name}");
+                (name, cat.insert_asset(&a).unwrap())
+            })
+            .collect::<Vec<_>>();
+        names.sort_by_key(|(name, _)| *name);
+        let expected: Vec<AssetId> = names.into_iter().map(|(_, id)| id).collect();
+
+        let mut app = RpeApp::new(cat);
+        app.set_sort(SortKey::Filename, SortOrder::Asc);
+        assert_eq!(app.visible_asset_ids(), expected);
+    }
+
+    #[test]
+    fn sort_grid_filmstrip_and_select_all_order_agree() {
+        // Capture-time order deliberately disagrees with rating order, so a
+        // materializer that forgets to sort (or sorts inconsistently) shows
+        // up as a mismatch between the grid, filmstrip, and select-all order.
+        let rows: &[(&str, &str, u8)] = &[
+            ("zebra.arw", "2026-06-13T07:00:00", 1),
+            ("alpha.arw", "2026-06-13T08:00:00", 5),
+            ("mike.arw", "2026-06-13T09:00:00", 3),
+        ];
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut ids = Vec::new();
+        for (name, cap, rating) in rows {
+            let mut a = fake_asset();
+            a.path = format!("/photos/{name}").into();
+            a.filename = (*name).to_string();
+            a.content_hash = format!("hash-{name}");
+            a.captured_at = Some((*cap).to_string());
+            a.metadata.captured_at = a.captured_at.clone();
+            let id = cat.insert_asset(&a).unwrap();
+            cat.set_rating(id, *rating).unwrap();
+            ids.push(id);
+        }
+
+        let mut app = RpeApp::new(cat);
+        app.reload_assets();
+        app.session.enter_module(Module::Develop);
+        app.set_sort(SortKey::Rating, SortOrder::Desc);
+
+        let grid_order = app.visible_asset_ids();
+        let items_order: Vec<AssetId> = app.visible_items().into_iter().map(|(id, _)| id).collect();
+
+        let mut harness = filmstrip_harness(app);
+        harness.run();
+        let filmstrip_order: Vec<AssetId> = harness
+            .state()
+            .visible_assets_ordered()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+
+        assert_eq!(grid_order, items_order, "grid ids vs grid items disagree");
+        assert_eq!(
+            grid_order, filmstrip_order,
+            "grid and filmstrip order disagree"
+        );
+        assert_ne!(
+            grid_order, ids,
+            "sanity: rating order must differ from capture-time insertion order"
+        );
+    }
+
+    #[test]
+    fn sort_tie_break_is_stable_filename() {
+        // Two assets tie on rating; the engine's filename tie-break must
+        // decide the order deterministically, not insertion order.
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut zebra = fake_asset();
+        zebra.path = "/photos/zebra.arw".into();
+        zebra.filename = "zebra.arw".into();
+        zebra.content_hash = "hash-zebra".into();
+        let zebra_id = cat.insert_asset(&zebra).unwrap();
+        cat.set_rating(zebra_id, 3).unwrap();
+
+        let mut alpha = fake_asset();
+        alpha.path = "/photos/alpha.arw".into();
+        alpha.filename = "alpha.arw".into();
+        alpha.content_hash = "hash-alpha".into();
+        let alpha_id = cat.insert_asset(&alpha).unwrap();
+        cat.set_rating(alpha_id, 3).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.set_sort(SortKey::Rating, SortOrder::Asc);
+        assert_eq!(app.visible_asset_ids(), vec![alpha_id, zebra_id]);
+
+        app.set_sort(SortKey::Rating, SortOrder::Desc);
+        assert_eq!(app.visible_asset_ids(), vec![zebra_id, alpha_id]);
+    }
+
+    #[test]
+    fn sort_bar_combo_and_direction_toggle_update_state() {
+        use egui_kittest::kittest::{By, Queryable};
+        let (app, _ids) = app_with_photos(3);
+        assert_eq!(app.sort_key, SortKey::CaptureTime);
+        assert_eq!(app.sort_order, SortOrder::Asc);
+
+        let mut harness =
+            egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.sort_bar(ui), app);
+        harness.set_size(egui::vec2(720.0, 60.0));
+        harness.run();
+
+        // Direction toggle flips Asc -> Desc.
+        harness.get_by_label("▲").click();
+        harness.run();
+        assert_eq!(harness.state().sort_order, SortOrder::Desc);
+
+        // Opening the combo (identified by its currently selected value, since
+        // it has no separate accessible label) and picking a key updates
+        // sort_key.
+        harness
+            .get(
+                By::new()
+                    .role(egui::accesskit::Role::ComboBox)
+                    .value("Capture time"),
+            )
+            .click();
+        harness.run();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Rating")
+            .click();
+        harness.run();
+        assert_eq!(harness.state().sort_key, SortKey::Rating);
     }
 
     #[test]

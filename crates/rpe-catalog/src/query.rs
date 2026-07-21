@@ -274,6 +274,18 @@ pub enum SortKey {
 }
 
 impl SortKey {
+    /// Every variant, in the order UIs should list them. A `match` would
+    /// force call sites to update on a new variant; a hand-written list
+    /// wouldn't, so this is the one array literal callers should copy from.
+    pub const ALL: [SortKey; 6] = [
+        SortKey::CaptureTime,
+        SortKey::ImportTime,
+        SortKey::Rating,
+        SortKey::Filename,
+        SortKey::Iso,
+        SortKey::FocalLength,
+    ];
+
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "capture" | "capture_time" | "date" | "captured" => Some(SortKey::CaptureTime),
@@ -293,9 +305,21 @@ pub enum SortOrder {
     Desc,
 }
 
-/// Sort assets in place.
-pub fn sort(assets: &mut [Asset], key: SortKey, order: SortOrder) {
+impl SortOrder {
+    pub fn toggled(self) -> Self {
+        match self {
+            SortOrder::Asc => SortOrder::Desc,
+            SortOrder::Desc => SortOrder::Asc,
+        }
+    }
+}
+
+/// Sort assets in place. Works on `[Asset]` or `[&Asset]` alike, so callers
+/// that only need a re-ordered view (e.g. a GUI's filtered subset) can sort
+/// borrows instead of cloning every matching asset.
+pub fn sort<T: std::borrow::Borrow<Asset>>(assets: &mut [T], key: SortKey, order: SortOrder) {
     assets.sort_by(|a, b| {
+        let (a, b) = (a.borrow(), b.borrow());
         let ord = match key {
             SortKey::CaptureTime => a.captured_at.cmp(&b.captured_at),
             SortKey::ImportTime => a.imported_at.cmp(&b.imported_at),
@@ -473,4 +497,36 @@ pub(crate) fn default_order(a: &Asset, b: &Asset) -> Ordering {
         .cmp(&b.captured_at.is_none())
         .then_with(|| a.captured_at.cmp(&b.captured_at))
         .then_with(|| a.filename.cmp(&b.filename))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_key_all_covers_every_variant_parse_maps_to() {
+        // ALL is a hand-maintained list (Rust has no compiler-enforced
+        // enum-exhaustive array); cross-check it against `parse`'s match arms
+        // so a new SortKey variant is caught here even though ALL itself
+        // isn't exhaustiveness-checked.
+        for (text, key) in [
+            ("capture", SortKey::CaptureTime),
+            ("import", SortKey::ImportTime),
+            ("rating", SortKey::Rating),
+            ("filename", SortKey::Filename),
+            ("iso", SortKey::Iso),
+            ("focal", SortKey::FocalLength),
+        ] {
+            assert_eq!(SortKey::parse(text), Some(key));
+            assert!(SortKey::ALL.contains(&key), "{key:?} missing from ALL");
+        }
+        assert_eq!(SortKey::ALL.len(), 6, "update ALL when adding a variant");
+    }
+
+    #[test]
+    fn sort_order_toggled_flips_and_is_its_own_inverse() {
+        assert_eq!(SortOrder::Asc.toggled(), SortOrder::Desc);
+        assert_eq!(SortOrder::Desc.toggled(), SortOrder::Asc);
+        assert_eq!(SortOrder::Asc.toggled().toggled(), SortOrder::Asc);
+    }
 }
