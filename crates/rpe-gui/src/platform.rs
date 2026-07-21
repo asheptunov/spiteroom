@@ -9,6 +9,7 @@
 //! - [`pick_folder`] — a native folder-selection dialog.
 //! - [`pick_save_file`] — a native save-file dialog.
 //! - [`open_url`] — open a URL in the default browser.
+//! - [`reveal_path`] — show a file in the system file browser.
 //!
 //! The same `eframe`/`egui` view runs natively on all three platforms; only the
 //! glue below is conditional.
@@ -136,4 +137,38 @@ pub fn pick_save_file(default_name: &str) -> Option<PathBuf> {
 /// native opener (`cmd /C start`, `open`, `xdg-open`) — no extra runtime deps.
 pub fn open_url(url: &str) -> Result<(), String> {
     open::that(url).map_err(|e| format!("failed to open {url}: {e}"))
+}
+
+/// Reveal `path` in the system file browser, selecting the file itself where
+/// the OS supports it (#229's right-click "Reveal" entry).
+///
+/// macOS uses `open -R` (Finder reveals *and* highlights the file); Windows
+/// uses `explorer /select,` (same behavior in File Explorer, and it exits
+/// non-zero even on success, so we don't check the status). Elsewhere
+/// (Linux/WSLg) there is no portable file-selection verb, so we open the
+/// parent directory via the `open` crate's `xdg-open` shell-out. Returns an
+/// error string the caller can surface in the status line.
+pub fn reveal_path(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("failed to reveal {}: {e}", path.display()))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("failed to reveal {}: {e}", path.display()))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let dir = path.parent().unwrap_or(path);
+        open::that(dir).map_err(|e| format!("failed to open {}: {e}", dir.display()))
+    }
 }
