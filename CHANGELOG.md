@@ -19,6 +19,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Changed
 
+- Develop: Reorder masks in the mask list to control which one paints on top where they overlap.
 - Develop: Start a linear or radial gradient mask in a single click, without first opening the brush tool.
 - Library: Single-click a grid photo to select it; double-click to open it in Develop.
 - Performance: The app remains responsive while importing large photo collections.
