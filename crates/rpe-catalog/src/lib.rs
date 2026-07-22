@@ -25,7 +25,7 @@ pub use import::{
 pub use integrity::{Finding, IntegrityReport, Severity};
 pub use model::{Asset, AssetId, ColorLabel, CullState, Flag, ImportId};
 pub use query::{
-    filter, folder_tree, group, sort, Filter, FolderFilter, FolderNode, Group, GroupBy,
+    filter, folder_tree, group, group_ids, sort, Filter, FolderFilter, FolderNode, Group, GroupBy,
     ImportFilter, Page, QuerySpec, SortKey, SortOrder,
 };
 pub use rescan::{
