@@ -99,6 +99,10 @@ struct RequestKey {
 pub struct LivePreview {
     worker: Option<Worker>,
     texture: Option<TextureHandle>,
+    /// Raw RGBA bytes + dims backing `texture` (matches `texture`/`shown`).
+    /// Retained so overlays (clipping) can classify the exact same buffer the
+    /// user is looking at, without a second render call.
+    shown_rgba: Option<(usize, usize, Vec<u8>)>,
     /// Histogram of the currently-shown render (matches `texture`/`shown`).
     histogram: Option<RgbHistogram>,
     /// Full-resolution pixel size of the shown render (rendered dims x the
@@ -109,6 +113,11 @@ pub struct LivePreview {
     shown_downsample: Option<usize>,
     /// The asset/path the current `texture` reflects.
     shown: Option<(AssetId, PathBuf)>,
+    /// Bumped each time `poll` accepts a new frame (proxy or full) into
+    /// `texture`/`shown_rgba`. A cheap identity for "did the shown buffer
+    /// change" — cache invalidation (e.g. the clip overlay texture) keys off
+    /// this instead of hashing the RGBA buffer itself.
+    shown_generation: u64,
     /// The latest request we sent.
     requested: Option<RequestKey>,
     generation: u64,
@@ -198,6 +207,29 @@ impl LivePreview {
         }
     }
 
+    /// The raw RGBA bytes + dims backing the currently-shown texture for `id`,
+    /// if any - the same buffer `texture_for` was uploaded from, so a clip
+    /// overlay computed from this always aligns with what's on screen. `None`
+    /// before the first real render lands (e.g. while showing the fallback
+    /// embedded-JPEG texture).
+    pub fn rgba_for(&self, id: AssetId, path: &Path) -> Option<(usize, usize, &[u8])> {
+        match &self.shown {
+            Some((sid, shown_path)) if *sid == id && shown_path == path => self
+                .shown_rgba
+                .as_ref()
+                .map(|(w, h, buf)| (*w, *h, buf.as_slice())),
+            _ => None,
+        }
+    }
+
+    /// Cheap identity for the currently-shown RGBA buffer, bumped whenever
+    /// `texture`/`shown_rgba` are replaced. Lets a derived overlay (e.g. the
+    /// clipping overlay texture) know when it must rebuild without hashing the
+    /// buffer or re-deriving on every frame.
+    pub fn shown_generation(&self) -> u64 {
+        self.shown_generation
+    }
+
     /// Full-resolution pixel size of the shown render for `id`, if any - what
     /// the zoom view treats as 100%.
     pub fn full_size_for(&self, id: AssetId, path: &Path) -> Option<egui::Vec2> {
@@ -266,6 +298,8 @@ impl LivePreview {
                         [img.width, img.height],
                         &img.rgba,
                     ));
+                    self.shown_rgba = Some((img.width, img.height, img.rgba));
+                    self.shown_generation = self.shown_generation.wrapping_add(1);
                     self.histogram = Some(hist);
                     self.full_size = Some(egui::vec2(
                         (img.width * downsample) as f32,

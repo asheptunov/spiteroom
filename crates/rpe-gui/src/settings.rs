@@ -63,6 +63,10 @@ pub struct Settings {
     /// to expanded, so a `BTreeSet` of the *collapsed* paths keeps the common
     /// case (nothing collapsed) empty; `BTreeSet` also gives stable, sorted JSON.
     pub collapsed_folders: BTreeSet<PathBuf>,
+    /// Accessibility: pulse the Develop clipping overlay's opacity over time
+    /// instead of showing it as a static tint, for users who find a moving
+    /// warning easier to notice. Off by default (#102).
+    pub clip_overlay_flash: bool,
 }
 
 impl Default for Settings {
@@ -71,6 +75,7 @@ impl Default for Settings {
             auto_check_updates: true,
             channel: Channel::default(),
             collapsed_folders: BTreeSet::new(),
+            clip_overlay_flash: false,
         }
     }
 }
@@ -230,6 +235,7 @@ mod tests {
         assert_eq!(load_from_path::<Settings>(&path), None);
         assert!(Settings::default().auto_check_updates);
         assert_eq!(Settings::default().channel, Channel::Stable);
+        assert!(!Settings::default().clip_overlay_flash);
     }
 
     #[test]
@@ -243,6 +249,7 @@ mod tests {
                 PathBuf::from("/photos/2024"),
                 PathBuf::from("/photos/2025/trip"),
             ]),
+            clip_overlay_flash: true,
         };
         settings.save_to(&path).unwrap();
         assert!(path.is_file());
