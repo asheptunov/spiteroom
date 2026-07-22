@@ -79,24 +79,34 @@ impl Settings {
     /// Loads `settings.json` from the roaming config directory. Missing or
     /// corrupt files degrade silently to [`Settings::default`] — same posture
     /// as a first run, no user-visible error.
+    #[allow(dead_code)] // Retained public wrapper for the production config-dir API.
     pub fn load() -> Self {
         let Some(path) = settings_path() else {
             return Self::default();
         };
-        load_from_path(&path).unwrap_or_default()
+        Self::load_from(&path)
+    }
+
+    /// Loads settings from an explicit path. Missing or corrupt files use the
+    /// same defaults as [`Settings::load`].
+    pub(crate) fn load_from(path: &Path) -> Self {
+        load_from_path(path).unwrap_or_default()
     }
 
     /// Serializes and writes `settings.json` to the roaming config directory,
     /// atomically (temp file + rename, same as [`crate::keymap::Keymap`]).
+    #[allow(dead_code)] // Retained public wrapper for the production config-dir API.
     pub fn save(&self) -> Result<PathBuf, String> {
         let path = settings_path().ok_or_else(|| "No config directory is available".to_string())?;
-        self.save_to_path(&path)?;
-        Ok(path)
+        self.save_to(&path)
     }
 
-    fn save_to_path(&self, path: &Path) -> Result<(), String> {
+    /// Serializes and writes settings to an explicit path, returning that path
+    /// on success so callers can report the saved destination consistently.
+    pub(crate) fn save_to(&self, path: &Path) -> Result<PathBuf, String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        write_replaceable(path, &text)
+        write_replaceable(path, &text)?;
+        Ok(path.to_path_buf())
     }
 }
 
@@ -177,7 +187,7 @@ fn load_from_path<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     serde_json::from_str(&text).ok()
 }
 
-fn settings_path() -> Option<PathBuf> {
+pub(crate) fn settings_path() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(CONFIG_DIR_ENV) {
         return Some(PathBuf::from(dir).join(SETTINGS_FILE));
     }
@@ -234,7 +244,7 @@ mod tests {
                 PathBuf::from("/photos/2025/trip"),
             ]),
         };
-        settings.save_to_path(&path).unwrap();
+        settings.save_to(&path).unwrap();
         assert!(path.is_file());
         assert!(!path.with_extension("tmp").exists());
 

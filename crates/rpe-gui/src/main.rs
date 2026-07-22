@@ -505,6 +505,9 @@ struct RpeApp {
     /// General settings (auto-check-for-updates, update channel) loaded from
     /// the user profile, with defaults as fallback.
     settings: Settings,
+    /// Settings destination selected once at startup. Keeping it with the app
+    /// prevents later saves from observing a changed process environment.
+    settings_path: Option<PathBuf>,
     /// Open Settings overlay (File > Settings), if any.
     settings_overlay: Option<SettingsOverlay>,
     /// Background manual update check (File > Check for Updates, or the
@@ -532,6 +535,9 @@ struct RpeApp {
     /// top-bar toast should show at all (a manual check's result belongs in
     /// the Updates tab and status bar, not a toast).
     update_check_silent: bool,
+    /// Test-only feed endpoint for the real update-check click-through test.
+    #[cfg(test)]
+    update_feed_base_url: Option<String>,
     /// Set once the startup auto-check has been attempted, so it never fires
     /// more than once per launch regardless of how many frames render before
     /// a catalog reload or other early-frame work finishes.
@@ -1189,6 +1195,11 @@ struct EditHistory {
 
 impl RpeApp {
     fn new(catalog: Catalog) -> Self {
+        Self::new_with_settings_path(catalog, settings::settings_path())
+    }
+
+    /// Constructs an app whose settings are loaded from, and later persisted to, one path.
+    fn new_with_settings_path(catalog: Catalog, settings_path: Option<PathBuf>) -> Self {
         let keymap_report = Keymap::load_report();
         let keymap_warning = keymap_report.warning.clone();
         let mut app = RpeApp {
@@ -1228,11 +1239,17 @@ impl RpeApp {
             develop_fullscreen: false,
             preview_wheel_points: 0.0,
             keymap: keymap_report.keymap,
-            settings: Settings::load(),
+            settings: settings_path
+                .as_deref()
+                .map(Settings::load_from)
+                .unwrap_or_default(),
+            settings_path,
             settings_overlay: None,
             update_checker: UpdateChecker::default(),
             update_installer: UpdateInstaller::default(),
             update_state: UpdateState::load(),
+            #[cfg(test)]
+            update_feed_base_url: None,
             last_update_check: None,
             last_update_notes_summary: None,
             update_check_silent: false,
@@ -2932,7 +2949,7 @@ impl RpeApp {
         if !self.settings.collapsed_folders.remove(&path) {
             self.settings.collapsed_folders.insert(path);
         }
-        let _ = self.settings.save();
+        let _ = self.persist_settings();
     }
 
     fn folders_section(&mut self, ui: &mut egui::Ui) {
@@ -5128,6 +5145,15 @@ impl RpeApp {
         if !silent {
             self.status = "Checking for updates…".into();
         }
+        #[cfg(test)]
+        let feed = self
+            .update_feed_base_url
+            .as_deref()
+            .map(|base_url| {
+                rpe_update::GitLabReleaseFeed::new(base_url, rpe_update::gitlab::DEFAULT_PROJECT_ID)
+            })
+            .unwrap_or_else(rpe_update::GitLabReleaseFeed::from_env);
+        #[cfg(not(test))]
         let feed = rpe_update::GitLabReleaseFeed::from_env();
         self.update_checker
             .start(ctx, feed, rpe_update::Channel::Stable);
@@ -5241,7 +5267,7 @@ impl RpeApp {
         // checkpointing the WAL) so the installer never races an open handle
         // to the app's own files. Edits already commit to the catalog
         // synchronously as they're made, so there's nothing else to flush.
-        let _ = self.settings.save();
+        let _ = self.persist_settings();
         let _ = self.update_state.save();
 
         if let Err(e) = command.spawn_detached() {
@@ -5298,12 +5324,13 @@ impl RpeApp {
         if overlay.auto_check_updates != self.settings.auto_check_updates {
             let mut settings = self.settings.clone();
             settings.auto_check_updates = overlay.auto_check_updates;
-            match settings.save() {
+            let previous = std::mem::replace(&mut self.settings, settings);
+            match self.persist_settings() {
                 Ok(path) => {
-                    self.settings = settings;
                     messages.push(format!("Saved settings to {}", path.display()));
                 }
                 Err(e) => {
+                    self.settings = previous;
                     overlay.error = Some(e);
                     return false;
                 }
@@ -5315,6 +5342,15 @@ impl RpeApp {
         overlay.message = Some(message);
         true
     }
+    /// Writes the app's settings to its construction-time destination.
+    fn persist_settings(&self) -> Result<PathBuf, String> {
+        let path = self
+            .settings_path
+            .as_deref()
+            .ok_or_else(|| "No config directory is available".to_string())?;
+        self.settings.save_to(path)
+    }
+
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- header / cull ---
         if let Some(a) = self.asset(id) {
@@ -10011,7 +10047,7 @@ mod smoke {
     /// An app whose catalog holds one asset per given path, so `folder_tree`
     /// builds a nested sidebar. Content hashes are made unique per row (the
     /// catalog dedups by hash).
-    fn app_with_folder_paths(paths: &[&str]) -> RpeApp {
+    fn app_with_folder_paths(paths: &[&str], settings_path: PathBuf) -> RpeApp {
         let cat = Catalog::open_in_memory().unwrap();
         for (i, p) in paths.iter().enumerate() {
             let mut asset = fake_asset();
@@ -10024,22 +10060,7 @@ mod smoke {
             asset.content_hash = format!("hash-{i}");
             cat.insert_asset(&asset).unwrap();
         }
-        RpeApp::new(cat)
-    }
-
-    /// Sets `RPE_CONFIG_DIR` for the duration of `body`, restoring it after, so
-    /// a test that persists settings never touches the developer's real profile
-    /// (same scoped-env posture as `with_feed_base_url`).
-    fn with_config_dir<R>(dir: &Path, body: impl FnOnce() -> R) -> R {
-        // SAFETY: single-process test env var mutation; restored before return.
-        let previous = std::env::var_os("RPE_CONFIG_DIR");
-        unsafe { std::env::set_var("RPE_CONFIG_DIR", dir) };
-        let result = body();
-        match previous {
-            Some(v) => unsafe { std::env::set_var("RPE_CONFIG_DIR", v) },
-            None => unsafe { std::env::remove_var("RPE_CONFIG_DIR") },
-        }
-        result
+        RpeApp::new_with_settings_path(cat, Some(settings_path))
     }
 
     // Synthetic assets point at paths that don't exist on disk, so every folder
@@ -10050,79 +10071,81 @@ mod smoke {
     fn folder_tree_triangle_collapses_descendants_and_persists() {
         use egui_kittest::kittest::Queryable as _;
         let cfg = tempfile::tempdir().unwrap();
-        with_config_dir(cfg.path(), || {
-            // Two photos in the same subfolder → "photos" is the only parent
-            // (the sole triangle); "2024" is a leaf. Hermetic config dir means the
-            // app starts with nothing collapsed regardless of the dev's profile.
-            let app = app_with_folder_paths(&["/photos/2024/a.arw", "/photos/2024/b.arw"]);
-            let mut harness = library_harness(app);
-            assert!(harness.state().settings.collapsed_folders.is_empty());
+        let settings_path = cfg.path().join("settings.json");
+        // Two photos in the same subfolder → "photos" is the only parent
+        // (the sole triangle); "2024" is a leaf. Hermetic config dir means the
+        // app starts with nothing collapsed regardless of the dev's profile.
+        let app = app_with_folder_paths(
+            &["/photos/2024/a.arw", "/photos/2024/b.arw"],
+            settings_path.clone(),
+        );
+        let mut harness = library_harness(app);
+        assert!(harness.state().settings.collapsed_folders.is_empty());
 
-            // Both the parent and its descendant render initially.
-            assert!(harness.query_by_label("photos (2) !").is_some());
-            assert!(harness.query_by_label("2024 (2) !").is_some());
+        // Both the parent and its descendant render initially.
+        assert!(harness.query_by_label("photos (2) !").is_some());
+        assert!(harness.query_by_label("2024 (2) !").is_some());
 
-            // Clicking the collapse triangle hides the descendant and records the
-            // collapse (keyed by the parent's own path) — without filtering.
-            harness.get_by_label("▾").click();
-            harness.run();
-            assert!(
-                harness
-                    .state()
-                    .settings
-                    .collapsed_folders
-                    .contains(&PathBuf::from("/photos")),
-                "collapsing records the folder's own path"
-            );
-            assert!(
-                harness.state().library_filter.is_none(),
-                "triangle must not filter"
-            );
-            assert!(
-                harness.query_by_label("2024 (2) !").is_none(),
-                "descendant row is hidden while the parent is collapsed"
-            );
-            assert!(harness.query_by_label("photos (2) !").is_some());
-
-            // The collapse persisted to the hermetic settings.json, so a fresh
-            // load sees it — this is what survives a restart (#230).
-            let reloaded = Settings::load();
-            assert!(reloaded
+        // Clicking the collapse triangle hides the descendant and records the
+        // collapse (keyed by the parent's own path) — without filtering.
+        harness.get_by_label("▾").click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .settings
                 .collapsed_folders
-                .contains(&PathBuf::from("/photos")));
+                .contains(&PathBuf::from("/photos")),
+            "collapsing records the folder's own path"
+        );
+        assert!(
+            harness.state().library_filter.is_none(),
+            "triangle must not filter"
+        );
+        assert!(
+            harness.query_by_label("2024 (2) !").is_none(),
+            "descendant row is hidden while the parent is collapsed"
+        );
+        assert!(harness.query_by_label("photos (2) !").is_some());
 
-            // Expanding restores the descendant.
-            harness.get_by_label("▸").click();
-            harness.run();
-            assert!(harness.state().settings.collapsed_folders.is_empty());
-            assert!(harness.query_by_label("2024 (2) !").is_some());
-        });
+        // The collapse persisted to the hermetic settings.json, so a fresh
+        // load sees it — this is what survives a restart (#230).
+        let reloaded = Settings::load_from(&settings_path);
+        assert!(reloaded
+            .collapsed_folders
+            .contains(&PathBuf::from("/photos")));
+
+        // Expanding restores the descendant.
+        harness.get_by_label("▸").click();
+        harness.run();
+        assert!(harness.state().settings.collapsed_folders.is_empty());
+        assert!(harness.query_by_label("2024 (2) !").is_some());
     }
 
     #[test]
     fn folder_label_click_filters_without_collapsing() {
         use egui_kittest::kittest::Queryable as _;
         let cfg = tempfile::tempdir().unwrap();
-        with_config_dir(cfg.path(), || {
-            let app = app_with_folder_paths(&["/photos/2024/a.arw", "/photos/2024/b.arw"]);
-            let mut harness = library_harness(app);
+        let settings_path = cfg.path().join("settings.json");
+        let app =
+            app_with_folder_paths(&["/photos/2024/a.arw", "/photos/2024/b.arw"], settings_path);
+        let mut harness = library_harness(app);
 
-            // Clicking the label (not the triangle) filters the library and
-            // leaves the collapse state untouched.
-            harness.get_by_label("photos (2) !").click();
-            harness.run();
-            assert_eq!(
-                harness.state().library_filter,
-                Some(LibraryFilter::Folder(rpe_catalog::FolderFilter::Known(
-                    PathBuf::from("/photos")
-                )))
-            );
-            assert!(
-                harness.state().settings.collapsed_folders.is_empty(),
-                "selecting a folder must not collapse it"
-            );
-            assert!(harness.query_by_label("2024 (2) !").is_some());
-        });
+        // Clicking the label (not the triangle) filters the library and
+        // leaves the collapse state untouched.
+        harness.get_by_label("photos (2) !").click();
+        harness.run();
+        assert_eq!(
+            harness.state().library_filter,
+            Some(LibraryFilter::Folder(rpe_catalog::FolderFilter::Known(
+                PathBuf::from("/photos")
+            )))
+        );
+        assert!(
+            harness.state().settings.collapsed_folders.is_empty(),
+            "selecting a folder must not collapse it"
+        );
+        assert!(harness.query_by_label("2024 (2) !").is_some());
     }
 
     /// Collapsing a folder must hide *all* descendants, including ones that sort
@@ -10132,29 +10155,30 @@ mod smoke {
     fn collapsing_hides_non_adjacent_descendants() {
         use egui_kittest::kittest::Queryable as _;
         let cfg = tempfile::tempdir().unwrap();
-        with_config_dir(cfg.path(), || {
-            // Sorted by path: "/trip", "/trip-notes", "/trip/raw" — the sibling
-            // "/trip-notes" sorts between "/trip" and its child "/trip/raw".
-            let app =
-                app_with_folder_paths(&["/trip/raw/a.arw", "/trip-notes/b.arw", "/trip/c.arw"]);
-            let mut harness = library_harness(app);
-            assert!(harness.query_by_label("raw (1) !").is_some());
+        let settings_path = cfg.path().join("settings.json");
+        // Sorted by path: "/trip", "/trip-notes", "/trip/raw" — the sibling
+        // "/trip-notes" sorts between "/trip" and its child "/trip/raw".
+        let app = app_with_folder_paths(
+            &["/trip/raw/a.arw", "/trip-notes/b.arw", "/trip/c.arw"],
+            settings_path,
+        );
+        let mut harness = library_harness(app);
+        assert!(harness.query_by_label("raw (1) !").is_some());
 
-            harness
-                .state_mut()
-                .settings
-                .collapsed_folders
-                .insert(PathBuf::from("/trip"));
-            harness.run();
-            assert!(
-                harness.query_by_label("raw (1) !").is_none(),
-                "the non-adjacent child of a collapsed folder must still hide"
-            );
-            assert!(
-                harness.query_by_label("trip-notes (1) !").is_some(),
-                "an unrelated sibling stays visible"
-            );
-        });
+        harness
+            .state_mut()
+            .settings
+            .collapsed_folders
+            .insert(PathBuf::from("/trip"));
+        harness.run();
+        assert!(
+            harness.query_by_label("raw (1) !").is_none(),
+            "the non-adjacent child of a collapsed folder must still hide"
+        );
+        assert!(
+            harness.query_by_label("trip-notes (1) !").is_some(),
+            "an unrelated sibling stays visible"
+        );
     }
 
     /// Headless harness rendering the pieces photo navigation flows through —
@@ -10825,24 +10849,6 @@ mod smoke {
         panic!("update check did not finish in time");
     }
 
-    /// Sets `RPE_UPDATE_FEED_BASE_URL` for the duration of `body`, restoring
-    /// (or clearing) it afterward. Tests in this module never run this env var
-    /// concurrently with each other (Rust's test harness runs `#[test]`s in
-    /// parallel by default, so this is scoped narrowly and restored
-    /// immediately to minimize cross-test interference).
-    fn with_feed_base_url<R>(url: &str, body: impl FnOnce() -> R) -> R {
-        use rpe_update::gitlab::BASE_URL_ENV_VAR;
-        // SAFETY: single-process test env var mutation; restored before return.
-        let previous = std::env::var_os(BASE_URL_ENV_VAR);
-        unsafe { std::env::set_var(BASE_URL_ENV_VAR, url) };
-        let result = body();
-        match previous {
-            Some(v) => unsafe { std::env::set_var(BASE_URL_ENV_VAR, v) },
-            None => unsafe { std::env::remove_var(BASE_URL_ENV_VAR) },
-        }
-        result
-    }
-
     fn release_json(tag: &str) -> String {
         format!(
             "[{{\"tag_name\":\"{tag}\",\"description\":\"Notes: something changed.\",\"assets\":{{\"links\":[]}}}}]"
@@ -10856,15 +10862,14 @@ mod smoke {
         let body = http_ok_json(&release_json(&current_tag));
         let base_url = serve_once(Box::leak(body.into_boxed_str()));
 
-        let (app, _ids) = app_with_photos(1);
+        let (mut app, _ids) = app_with_photos(1);
+        app.update_feed_base_url = Some(base_url);
         let mut harness = settings_overlay_harness(app);
         harness.get_by_label("Updates").click();
         harness.run();
 
-        with_feed_base_url(&base_url, || {
-            harness.get_by_label("Check now").click();
-            run_until_check_finishes(&mut harness);
-        });
+        harness.get_by_label("Check now").click();
+        run_until_check_finishes(&mut harness);
 
         assert!(matches!(
             harness.state().last_update_check,
