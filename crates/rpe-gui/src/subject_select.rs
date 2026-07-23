@@ -42,6 +42,10 @@ pub struct SubjectTarget {
     /// Add/Subtract/Intersect: Subject). Ignored for `NewMask`, whose single
     /// component is always the base.
     pub op: CombineOp,
+    /// Select Background (#269): bake the *complement* of the subject coverage,
+    /// so one click masks everything the subject model does **not** select.
+    /// Uses the same model; only the bake is inverted.
+    pub invert: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,12 +127,13 @@ impl SubjectSelector {
         }
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
+        let invert = target.invert;
         thread::spawn(move || {
             let send = |msg: SubjectMsg| {
                 let _ = tx.send(msg);
                 ctx2.request_repaint();
             };
-            match run_subject_job(&path, &settings, &send) {
+            match run_subject_job(&path, &settings, invert, &send) {
                 Ok(geometry) => send(SubjectMsg::Done(geometry)),
                 Err(e) => send(SubjectMsg::Failed(e)),
             }
@@ -180,6 +185,7 @@ fn models_dir() -> PathBuf {
 fn run_subject_job(
     path: &std::path::Path,
     settings: &DevelopSettings,
+    invert: bool,
     send: &impl Fn(SubjectMsg),
 ) -> Result<MaskGeometry, String> {
     use rpe_ai::SubjectBackend;
@@ -234,11 +240,13 @@ fn run_subject_job(
     let cov = model
         .segment(&rgb, img.width, img.height)
         .map_err(|e| e.to_string())?;
-    Ok(MaskGeometry::raster_from_coverage(
-        cov.width as u32,
-        cov.height as u32,
-        &cov.data,
-    ))
+    let (w, h) = (cov.width as u32, cov.height as u32);
+    Ok(if invert {
+        // Select Background: the complement of the subject.
+        MaskGeometry::raster_from_coverage_inverted(w, h, &cov.data)
+    } else {
+        MaskGeometry::raster_from_coverage(w, h, &cov.data)
+    })
 }
 
 /// A [`SubjectSelector`] with a hand-driven worker end, so tests control
@@ -274,6 +282,7 @@ mod tests {
             asset: 7,
             kind,
             op: CombineOp::Add,
+            invert: false,
         }
     }
 
@@ -324,6 +333,24 @@ mod tests {
             total: 200,
         };
         assert_eq!(p.label(), "Downloading model… 25%");
+    }
+
+    #[test]
+    fn background_target_carries_the_invert_flag_through_to_the_outcome() {
+        // Select Background sets invert on the target; the flag survives the
+        // worker round-trip so the same start/poll plumbing serves both modes.
+        let bg = SubjectTarget {
+            asset: 7,
+            kind: SubjectTargetKind::NewMask,
+            op: CombineOp::Add,
+            invert: true,
+        };
+        let (mut s, tx) = hand_driven(bg);
+        tx.send(SubjectMsg::Done(raster_1x1())).unwrap();
+        match s.poll() {
+            Some(Ok((_, t))) => assert!(t.invert, "background target must report invert=true"),
+            other => panic!("expected Done, got {other:?}"),
+        }
     }
 
     #[test]
