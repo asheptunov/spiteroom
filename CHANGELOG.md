@@ -14,14 +14,13 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Adjust Color and Luminance noise reduction from the Develop Detail panel.
 - Library: Right-click a photo to copy its file to another folder, reveal it in the system file browser, or delete it.
 - Library: Collapse and expand folders in the sidebar to fold away their subfolders; the expanded layout is remembered between sessions.
-- Library: Group the grid into sections by date, rating, label, flag, camera, lens, tag, folder, or import.
-- Library: Sort the Library grid by capture date, import date, rating, filename, ISO, or focal length, in either direction.
 - Updates: Automatically check for updates in the background and show a dismissible notice when a new version is available.
 - Updates: Install updates from the app on Windows while preserving your library, settings, and shortcuts.
 - Updates: Install updates from the app on macOS while preserving your library, settings, and shortcuts.
 
 ### Changed
 
+- Develop: Pan a zoomed photo with a middle-button drag, including while masking, so you can reposition before painting fine detail.
 - Develop: Reorder masks in the mask list to control which one paints on top where they overlap.
 - Develop: Start a linear or radial gradient mask in a single click, without first opening the brush tool.
 - Develop: Rotate a radial gradient mask to any angle by dragging its rotation handle, so the ellipse can tilt to match your subject.
