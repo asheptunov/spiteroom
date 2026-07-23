@@ -50,8 +50,9 @@ that back it (#97).
 
 ### JSON-blob fields (no version bump needed)
 
-`metadata_json` and `develop_json` are serde JSON, not SQL columns, so most
-field additions don't need a schema bump at all:
+`assets.metadata_json`, `develop_versions.current_develop_json`, and
+`develop_history.develop_json` are serde JSON blobs rather than column-per-field
+SQL models, so most serialized field additions don't need a schema bump at all:
 
 - New fields get `#[serde(default)]` (`crates/rpe-core/src/develop.rs`,
   `metadata.rs`), so an **older-schema catalog opened by a newer build**
@@ -101,9 +102,10 @@ bare pass/fail, so a caller can point at exactly which asset is affected:
   (`CatalogError::IntegrityFailed`) rather than handing back a catalog that
   looks open but is actually broken.
 - **Deep** (`Catalog::check_deep`) — quick check's PRAGMAs plus
-  `PRAGMA integrity_check` and app-level row validation (every
-  `metadata_json`/`develop_json` parses, `label` parses via
-  `ColorLabel::parse`, `rating` is in `0..=5`). On-demand only (`rpe catalog
+  `PRAGMA integrity_check` and app-level row validation (every metadata/current
+  Develop/History JSON snapshot parses, every asset has one Primary version and
+  a valid version sequence, `label` parses via `ColorLabel::parse`, and `rating`
+  is in `0..=5`). On-demand only (`rpe catalog
   check --deep`, GUI "Check Catalog Integrity…") — too slow to run on every
   open at scale.
 

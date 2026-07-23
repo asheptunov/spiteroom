@@ -666,7 +666,7 @@ fn catalog_info_reports_schema_version_and_backups() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("schema version : 3")
+            predicate::str::contains("schema version : 4")
                 .and(predicate::str::contains("assets         : 0")),
         );
 }

@@ -67,8 +67,8 @@ later) without touching the core.
 A photo's edits are a small, versioned, JSON-serializable `DevelopSettings`
 struct (white balance, exposure, tone, color, crop/geometry). It never touches
 pixels; the render pipeline does, on demand. Because edits are pure data, they
-round-trip through the catalog, diff cleanly, and could later support virtual
-copies / history / XMP sidecars (tracked for a later milestone).
+round-trip through the catalog, diff cleanly, and are snapshotted in durable
+per-version History; virtual copies and XMP sidecars can build on that model.
 
 ## Testing strategy (where the decoupling pays off)
 

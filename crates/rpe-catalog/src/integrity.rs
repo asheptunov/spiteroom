@@ -75,28 +75,19 @@ fn foreign_key_findings(conn: &Connection) -> Result<Vec<Finding>> {
 
 fn row_findings(conn: &Connection) -> Result<Vec<Finding>> {
     let mut findings = Vec::new();
-    let mut stmt =
-        conn.prepare("SELECT id, metadata_json, develop_json, label, rating FROM assets")?;
+    let mut stmt = conn.prepare("SELECT id, metadata_json, label, rating FROM assets")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let id: AssetId = row.get(0)?;
         let metadata_json: String = row.get(1)?;
-        let develop_json: String = row.get(2)?;
-        let label: String = row.get(3)?;
-        let rating: i64 = row.get(4)?;
+        let label: String = row.get(2)?;
+        let rating: i64 = row.get(3)?;
 
         if serde_json::from_str::<ImageMetadata>(&metadata_json).is_err() {
             findings.push(Finding {
                 severity: Severity::Error,
                 asset_id: Some(id),
                 message: "metadata_json failed to parse".to_string(),
-            });
-        }
-        if DevelopSettings::from_json(&develop_json).is_err() {
-            findings.push(Finding {
-                severity: Severity::Error,
-                asset_id: Some(id),
-                message: "develop_json failed to parse".to_string(),
             });
         }
         if ColorLabel::parse(&label).is_none() {
@@ -114,6 +105,74 @@ fn row_findings(conn: &Connection) -> Result<Vec<Finding>> {
             });
         }
     }
+
+    let mut stmt = conn
+        .prepare("SELECT asset_id, id, current_develop_json FROM develop_versions ORDER BY id")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let asset_id: AssetId = row.get(0)?;
+        let version_id: i64 = row.get(1)?;
+        let develop_json: String = row.get(2)?;
+        if DevelopSettings::from_json(&develop_json).is_err() {
+            findings.push(Finding {
+                severity: Severity::Error,
+                asset_id: Some(asset_id),
+                message: format!("Develop version {version_id} current JSON failed to parse"),
+            });
+        }
+    }
+
+    let mut stmt = conn.prepare(
+        r#"SELECT versions.asset_id, history.id, history.develop_json
+           FROM develop_history history
+           JOIN develop_versions versions ON versions.id = history.version_id
+           ORDER BY history.id"#,
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let asset_id: AssetId = row.get(0)?;
+        let history_id: i64 = row.get(1)?;
+        let develop_json: String = row.get(2)?;
+        if DevelopSettings::from_json(&develop_json).is_err() {
+            findings.push(Finding {
+                severity: Severity::Error,
+                asset_id: Some(asset_id),
+                message: format!("Develop History entry {history_id} JSON failed to parse"),
+            });
+        }
+    }
+
+    let mut stmt = conn.prepare(
+        r#"SELECT assets.id
+           FROM assets
+           LEFT JOIN develop_versions versions
+             ON versions.asset_id = assets.id AND versions.is_primary = 1
+           GROUP BY assets.id HAVING COUNT(versions.id) != 1"#,
+    )?;
+    let missing_primary = stmt.query_map([], |row| row.get::<_, AssetId>(0))?;
+    for asset_id in missing_primary {
+        findings.push(Finding {
+            severity: Severity::Error,
+            asset_id: Some(asset_id?),
+            message: "asset does not have exactly one Primary Develop version".to_string(),
+        });
+    }
+
+    let mut stmt = conn.prepare(
+        r#"SELECT assets.id
+           FROM assets LEFT JOIN develop_version_sequences sequences
+             ON sequences.asset_id = assets.id
+           WHERE sequences.next_ordinal IS NULL OR sequences.next_ordinal < 2"#,
+    )?;
+    let invalid_sequences = stmt.query_map([], |row| row.get::<_, AssetId>(0))?;
+    for asset_id in invalid_sequences {
+        findings.push(Finding {
+            severity: Severity::Error,
+            asset_id: Some(asset_id?),
+            message: "asset has no valid Develop version sequence".to_string(),
+        });
+    }
+
     Ok(findings)
 }
 
