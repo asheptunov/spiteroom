@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "274",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Switch between Edit, Crop, and Mask workspaces to focus the Develop sidebar on the controls for your current task."
+}

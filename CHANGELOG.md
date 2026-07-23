@@ -25,6 +25,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Reorder masks in the mask list to control which one paints on top where they overlap.
 - Develop: Start a linear or radial gradient mask in a single click, without first opening the brush tool.
 - Develop: Rotate a radial gradient mask to any angle by dragging its rotation handle, so the ellipse can tilt to match your subject.
+- Develop: Switch between Edit, Crop, and Mask workspaces to focus the Develop sidebar on the controls for your current task.
 - Library: Single-click a grid photo to select it; double-click to open it in Develop.
 - Performance: The app remains responsive while importing large photo collections.
 
@@ -35,7 +36,6 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Deleting multiple photos from disk no longer stalls the app on macOS.
 - Library: Relink moved originals immediately from thumbnails or Develop when their saved location is no longer available.
 - Updates: Checking for and downloading updates now succeeds instead of failing every time.
-
 ## 0.1.0 - 2026-07-13
 
 ### Added

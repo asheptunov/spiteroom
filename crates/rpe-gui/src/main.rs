@@ -415,6 +415,15 @@ enum ThumbClick {
     Double,
 }
 
+/// The active workspace in the Develop sidebar. This is session-only UI state;
+/// it deliberately has no Versions destination until History has real content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DevelopToolMode {
+    Edit,
+    Crop,
+    Mask,
+}
+
 struct RpeApp {
     session: Session,
     images: ImageStore,
@@ -469,6 +478,9 @@ struct RpeApp {
     /// present a primary drag on the photo paints the active local-adjustment
     /// mask instead of panning.
     mask_edit: Option<MaskEdit>,
+    /// The selected Develop sidebar workspace. Kept synchronized with the
+    /// canvas-owning crop and mask sessions by `set_develop_tool_mode`.
+    develop_tool_mode: DevelopToolMode,
     /// Develop preview zoom/pan — pure view state, never part of the edit.
     zoom: PreviewZoom,
     /// Open import dialog (File → Import…), if any.
@@ -1225,6 +1237,7 @@ impl RpeApp {
             working_id: None,
             history: EditHistory::default(),
             crop_edit: None,
+            develop_tool_mode: DevelopToolMode::Edit,
             mask_edit: None,
             zoom: PreviewZoom::default(),
             import_overlay: None,
@@ -1503,15 +1516,13 @@ impl RpeApp {
     fn sync_working(&mut self) {
         let active = self.session.active_id();
         if active != self.working_id {
+            // Resolve any canvas-owning session against the old photo first.
+            self.set_develop_tool_mode(DevelopToolMode::Edit);
             self.working = active
                 .and_then(|id| self.asset(id))
                 .map(|a| a.develop.clone())
                 .unwrap_or_default();
             self.working_id = active;
-            // Crop and masking modes are per-photo; drop them when the active
-            // asset changes.
-            self.crop_edit = None;
-            self.mask_edit = None;
             // The zoom mode and level carry over (Lightroom-style: stepping
             // through photos at 1:1 stays at 1:1) but the pan doesn't.
             self.zoom.recenter();
@@ -1579,13 +1590,45 @@ impl RpeApp {
         }
     }
 
+    /// The single state transition for Develop tool selection. Moving away
+    /// from Crop confirms its live write-through edit; moving away from Mask
+    /// clears the session and its preview overlay.
+    fn set_develop_tool_mode(&mut self, target: DevelopToolMode) {
+        match target {
+            DevelopToolMode::Edit => {
+                self.confirm_crop();
+                self.exit_mask_mode();
+            }
+            DevelopToolMode::Crop => {
+                self.exit_mask_mode();
+                self.enter_crop_mode();
+            }
+            DevelopToolMode::Mask => {
+                self.confirm_crop();
+                self.enter_mask_mode();
+            }
+        }
+        self.develop_tool_mode = target;
+        debug_assert!(matches!(
+            (
+                self.develop_tool_mode,
+                self.crop_edit.is_some(),
+                self.mask_edit.is_some()
+            ),
+            (DevelopToolMode::Edit, false, false)
+                | (DevelopToolMode::Crop, true, false)
+                | (DevelopToolMode::Mask, false, true)
+        ));
+    }
+
     /// `M`: enter masking mode, or leave it if already active.
     fn toggle_mask_mode(&mut self) {
-        if self.mask_edit.is_some() {
-            self.exit_mask_mode();
+        let target = if self.develop_tool_mode == DevelopToolMode::Mask {
+            DevelopToolMode::Edit
         } else {
-            self.enter_mask_mode();
-        }
+            DevelopToolMode::Mask
+        };
+        self.set_develop_tool_mode(target);
     }
 
     /// Enter masking mode, selecting the most recent existing mask (Lightroom
@@ -1603,6 +1646,7 @@ impl RpeApp {
         // masking below).
         self.before_after.set_shell(ComparisonShell::Single);
         self.before_after.toggled_before = false;
+        self.develop_tool_mode = DevelopToolMode::Mask;
         self.mask_edit = Some(MaskEdit {
             active: self.working.masks.len().checked_sub(1),
             brush: BrushParams::default(),
@@ -1616,6 +1660,9 @@ impl RpeApp {
 
     fn exit_mask_mode(&mut self) {
         self.mask_edit = None;
+        if self.develop_tool_mode == DevelopToolMode::Mask {
+            self.develop_tool_mode = DevelopToolMode::Edit;
+        }
     }
 
     /// Switch the before/after comparison shell, cancelling any masking session.
@@ -5439,162 +5486,188 @@ impl RpeApp {
         });
 
         ui.separator();
-        ui.label(egui::RichText::new("Develop").strong());
+        ui.label(egui::RichText::new("Develop tools").strong());
+        ui.horizontal(|ui| {
+            for (mode, label) in [
+                (DevelopToolMode::Edit, "Edit"),
+                (DevelopToolMode::Crop, "Crop"),
+                (DevelopToolMode::Mask, "Mask"),
+            ] {
+                if ui
+                    .selectable_label(self.develop_tool_mode == mode, label)
+                    .clicked()
+                {
+                    self.set_develop_tool_mode(mode);
+                }
+            }
+        });
         ui.small("Edits live-render the preview and persist to the catalog.");
 
         ui.separator();
-        ui.label(egui::RichText::new("Compare").strong());
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(self.before_after.shell == ComparisonShell::Single, "Single")
-                .clicked()
-            {
-                self.set_comparison_shell(ComparisonShell::Single);
-            }
-            if ui
-                .selectable_label(self.before_after.shell == ComparisonShell::Wipe, "Wipe")
-                .clicked()
-            {
-                self.set_comparison_shell(ComparisonShell::Wipe);
-            }
-            if ui
-                .selectable_label(self.before_after.shell == ComparisonShell::Split, "Split")
-                .clicked()
-            {
-                self.set_comparison_shell(ComparisonShell::Split);
-            }
-        });
-        if self.before_after.shell == ComparisonShell::Single {
-            let label = if self.before_after.toggled_before {
-                "Show after"
-            } else {
-                "Show before"
-            };
-            if ui
-                .button(label)
-                .on_hover_text("Toggle the develop preview between edited and unedited")
-                .clicked()
-            {
-                self.toggle_before();
-            }
-        } else if self.before_after.toggled_before {
-            self.before_after.toggled_before = false;
-        }
-        if self.before_after.shell == ComparisonShell::Wipe {
-            ui.add(egui::Slider::new(&mut self.before_after.wipe, 0.0..=1.0).show_value(false));
-        }
-
-        // --- Geometry ---
-        ui.horizontal(|ui| {
-            ui.label("Crop");
-            if self.crop_edit.is_some() {
-                if ui
-                    .button("Apply")
-                    .on_hover_text("Apply the crop and exit crop mode")
-                    .clicked()
-                {
-                    self.confirm_crop();
-                }
-                if ui
-                    .button("Cancel")
-                    .on_hover_text("Revert to the pre-crop-mode crop and exit")
-                    .clicked()
-                {
-                    self.cancel_crop();
-                }
-                if ui
-                    .button("Reset")
-                    .on_hover_text("Reset the crop to the full frame")
-                    .clicked()
-                {
-                    self.reset_crop_edit();
-                }
-            } else if ui.button("Crop").on_hover_text("Enter crop mode").clicked() {
-                self.enter_crop_mode();
-            }
-        });
-
-        ui.horizontal(|ui| {
-            ui.label("Orient");
-            if ui
-                .button("⟲")
-                .on_hover_text("Rotate 90° counter-clockwise")
-                .clicked()
-            {
-                self.apply_orientation_delta(Orientation::Rotate270);
-            }
-            if ui
-                .button("⟳")
-                .on_hover_text("Rotate 90° clockwise")
-                .clicked()
-            {
-                self.apply_orientation_delta(Orientation::Rotate90);
-            }
-            if ui
-                .button("↔")
-                .on_hover_text("Mirror horizontally")
-                .clicked()
-            {
-                self.apply_orientation_delta(Orientation::MirrorHorizontal);
-            }
-            if ui.button("↕").on_hover_text("Mirror vertically").clicked() {
-                self.apply_orientation_delta(Orientation::MirrorVertical);
-            }
-        });
-
-        // Aspect-ratio row (crop mode only): padlock + preset picker + flip. The
-        // widgets only record an action so the nested combo box doesn't borrow
-        // `self`; it's applied once the row closes.
-        if let Some((ratio, locked)) = self.crop_edit.as_ref().map(|e| (e.ratio, e.locked)) {
-            let mut action = None;
+        let comparison_enabled = self.develop_tool_mode == DevelopToolMode::Edit;
+        ui.add_enabled_ui(comparison_enabled, |ui| {
+            ui.label(egui::RichText::new("Compare").strong());
             ui.horizontal(|ui| {
-                ui.label("Aspect");
                 if ui
-                    .selectable_label(locked, if locked { "🔒" } else { "🔓" })
-                    .on_hover_text(if locked {
-                        "Unlock — resize freely"
-                    } else {
-                        "Lock resizing to the selected ratio"
-                    })
+                    .selectable_label(self.before_after.shell == ComparisonShell::Single, "Single")
                     .clicked()
                 {
-                    action = Some(RatioAction::ToggleLock);
+                    self.set_comparison_shell(ComparisonShell::Single);
                 }
-                let selected = if locked {
-                    ratio.label()
-                } else {
-                    "Free".to_string()
-                };
-                egui::ComboBox::from_id_salt("crop_ratio")
-                    .selected_text(selected)
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_label(!locked, "Free").clicked() {
-                            action = Some(RatioAction::Unlock);
-                        }
-                        for r in crop::AspectRatio::PRESETS {
-                            if ui
-                                .selectable_label(locked && r == ratio, r.label())
-                                .clicked()
-                            {
-                                action = Some(RatioAction::Set(r));
-                            }
-                        }
-                    });
                 if ui
-                    .add_enabled(ratio.is_flippable(), egui::Button::new("Flip"))
-                    .on_hover_text("Swap the ratio's orientation")
+                    .selectable_label(self.before_after.shell == ComparisonShell::Wipe, "Wipe")
                     .clicked()
                 {
-                    action = Some(RatioAction::Flip);
+                    self.set_comparison_shell(ComparisonShell::Wipe);
+                }
+                if ui
+                    .selectable_label(self.before_after.shell == ComparisonShell::Split, "Split")
+                    .clicked()
+                {
+                    self.set_comparison_shell(ComparisonShell::Split);
                 }
             });
-            match action {
-                Some(RatioAction::Unlock) => self.unlock_crop(),
-                Some(RatioAction::ToggleLock) => self.toggle_crop_lock(),
-                Some(RatioAction::Set(r)) => self.set_crop_ratio(r),
-                Some(RatioAction::Flip) => self.flip_crop_ratio(),
-                None => {}
+            if self.before_after.shell == ComparisonShell::Single {
+                let label = if self.before_after.toggled_before {
+                    "Show after"
+                } else {
+                    "Show before"
+                };
+                if ui
+                    .button(label)
+                    .on_hover_text("Toggle the develop preview between edited and unedited")
+                    .clicked()
+                {
+                    self.toggle_before();
+                }
+            } else if self.before_after.toggled_before {
+                self.before_after.toggled_before = false;
             }
+            if self.before_after.shell == ComparisonShell::Wipe {
+                ui.add(egui::Slider::new(&mut self.before_after.wipe, 0.0..=1.0).show_value(false));
+            }
+        });
+
+        // --- Crop workspace ---
+        if self.develop_tool_mode == DevelopToolMode::Crop {
+            ui.horizontal(|ui| {
+                ui.label("Crop");
+                if self.crop_edit.is_some() {
+                    if ui
+                        .button("Apply")
+                        .on_hover_text("Apply the crop and exit crop mode")
+                        .clicked()
+                    {
+                        self.set_develop_tool_mode(DevelopToolMode::Edit);
+                    }
+                    if ui
+                        .button("Cancel")
+                        .on_hover_text("Revert to the pre-crop-mode crop and exit")
+                        .clicked()
+                    {
+                        self.cancel_crop();
+                    }
+                    if ui
+                        .button("Reset")
+                        .on_hover_text("Reset the crop to the full frame")
+                        .clicked()
+                    {
+                        self.reset_crop_edit();
+                    }
+                } else if ui.button("Crop").on_hover_text("Enter crop mode").clicked() {
+                    self.set_develop_tool_mode(DevelopToolMode::Crop);
+                }
+            });
+
+            ui.horizontal(|ui| {
+                ui.label("Orient");
+                if ui
+                    .button("⟲")
+                    .on_hover_text("Rotate 90° counter-clockwise")
+                    .clicked()
+                {
+                    self.apply_orientation_delta(Orientation::Rotate270);
+                }
+                if ui
+                    .button("⟳")
+                    .on_hover_text("Rotate 90° clockwise")
+                    .clicked()
+                {
+                    self.apply_orientation_delta(Orientation::Rotate90);
+                }
+                if ui
+                    .button("↔")
+                    .on_hover_text("Mirror horizontally")
+                    .clicked()
+                {
+                    self.apply_orientation_delta(Orientation::MirrorHorizontal);
+                }
+                if ui.button("↕").on_hover_text("Mirror vertically").clicked() {
+                    self.apply_orientation_delta(Orientation::MirrorVertical);
+                }
+            });
+
+            // Aspect-ratio row (crop mode only): padlock + preset picker + flip. The
+            // widgets only record an action so the nested combo box doesn't borrow
+            // `self`; it's applied once the row closes.
+            if let Some((ratio, locked)) = self.crop_edit.as_ref().map(|e| (e.ratio, e.locked)) {
+                let mut action = None;
+                ui.horizontal(|ui| {
+                    ui.label("Aspect");
+                    if ui
+                        .selectable_label(locked, if locked { "🔒" } else { "🔓" })
+                        .on_hover_text(if locked {
+                            "Unlock — resize freely"
+                        } else {
+                            "Lock resizing to the selected ratio"
+                        })
+                        .clicked()
+                    {
+                        action = Some(RatioAction::ToggleLock);
+                    }
+                    let selected = if locked {
+                        ratio.label()
+                    } else {
+                        "Free".to_string()
+                    };
+                    egui::ComboBox::from_id_salt("crop_ratio")
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(!locked, "Free").clicked() {
+                                action = Some(RatioAction::Unlock);
+                            }
+                            for r in crop::AspectRatio::PRESETS {
+                                if ui
+                                    .selectable_label(locked && r == ratio, r.label())
+                                    .clicked()
+                                {
+                                    action = Some(RatioAction::Set(r));
+                                }
+                            }
+                        });
+                    if ui
+                        .add_enabled(ratio.is_flippable(), egui::Button::new("Flip"))
+                        .on_hover_text("Swap the ratio's orientation")
+                        .clicked()
+                    {
+                        action = Some(RatioAction::Flip);
+                    }
+                });
+                match action {
+                    Some(RatioAction::Unlock) => self.unlock_crop(),
+                    Some(RatioAction::ToggleLock) => self.toggle_crop_lock(),
+                    Some(RatioAction::Set(r)) => self.set_crop_ratio(r),
+                    Some(RatioAction::Flip) => self.flip_crop_ratio(),
+                    None => {}
+                }
+            }
+        }
+
+        if self.develop_tool_mode != DevelopToolMode::Edit {
+            if self.develop_tool_mode == DevelopToolMode::Mask {
+                self.masking_controls(ui);
+            }
+            return;
         }
 
         // --- Histogram (of the live render, so it reflects every edit) ---
@@ -5845,8 +5918,6 @@ impl RpeApp {
             self.save_working();
         }
 
-        self.masking_controls(ui);
-
         ui.separator();
         if ui.button("Reset develop").clicked() {
             self.working = DevelopSettings::default();
@@ -5869,7 +5940,7 @@ impl RpeApp {
                     .on_hover_text("Leave masking (M)")
                     .clicked()
                 {
-                    self.exit_mask_mode();
+                    self.set_develop_tool_mode(DevelopToolMode::Edit);
                 }
             } else {
                 // Cold entry: start any mask type in one click. Brush opens a
@@ -6409,10 +6480,20 @@ impl RpeApp {
             match action {
                 Action::Undo => self.undo(),
                 Action::Redo => self.redo(),
-                Action::CropCommit => self.confirm_crop(),
-                Action::CropCancel => self.cancel_crop(),
+                Action::CropCommit => self.set_develop_tool_mode(DevelopToolMode::Edit),
+                Action::CropCancel => {
+                    self.cancel_crop();
+                    self.set_develop_tool_mode(DevelopToolMode::Edit);
+                }
                 Action::CropFlipRatio => self.flip_crop_ratio(),
-                Action::EnterCropMode => self.enter_crop_mode(),
+                Action::EnterCropMode => {
+                    let target = if self.develop_tool_mode == DevelopToolMode::Crop {
+                        DevelopToolMode::Edit
+                    } else {
+                        DevelopToolMode::Crop
+                    };
+                    self.set_develop_tool_mode(target);
+                }
                 Action::ToggleMaskMode => self.toggle_mask_mode(),
                 Action::NavigatePrevious => self.navigate(-1),
                 Action::NavigateNext => self.navigate(1),
@@ -7588,6 +7669,31 @@ mod smoke {
     }
 
     #[test]
+    fn develop_tool_modes_show_only_the_selected_workspace() {
+        use egui_kittest::kittest::Queryable;
+        let (app, id) = app_in_develop();
+        let mut harness = detail_harness(app, id);
+        let _ = harness.get_by_role_and_label(egui::accesskit::Role::Slider, "Exposure");
+        assert!(harness.query_by_label("Brush").is_none());
+
+        harness
+            .state_mut()
+            .set_develop_tool_mode(DevelopToolMode::Crop);
+        harness.run();
+        assert!(harness.query_by_label("Exposure").is_none());
+        assert!(harness.query_by_label("Apply").is_some());
+        assert_eq!(harness.state().develop_tool_mode, DevelopToolMode::Crop);
+
+        harness
+            .state_mut()
+            .set_develop_tool_mode(DevelopToolMode::Mask);
+        harness.run();
+        assert!(harness.query_by_label("Exposure").is_none());
+        assert!(harness.query_by_label("Show coverage overlay").is_some());
+        assert_eq!(harness.state().develop_tool_mode, DevelopToolMode::Mask);
+    }
+
+    #[test]
     fn detail_nr_controls_have_tooltips_and_double_click_defaults() {
         use egui_kittest::kittest::Queryable;
         let (mut app, id) = app_in_develop();
@@ -7675,6 +7781,37 @@ mod smoke {
         app.session.enter_module(Module::Develop);
         app.sync_working();
         (app, id)
+    }
+
+    #[test]
+    fn develop_tool_transition_keeps_exactly_one_canvas_session() {
+        let (mut app, _) = app_in_develop();
+        for target in [
+            DevelopToolMode::Edit,
+            DevelopToolMode::Crop,
+            DevelopToolMode::Mask,
+            DevelopToolMode::Edit,
+        ] {
+            app.set_develop_tool_mode(target);
+            assert!(matches!(
+                (target, app.crop_edit.is_some(), app.mask_edit.is_some()),
+                (DevelopToolMode::Edit, false, false)
+                    | (DevelopToolMode::Crop, true, false)
+                    | (DevelopToolMode::Mask, false, true)
+            ));
+        }
+    }
+
+    #[test]
+    fn crop_to_mask_confirms_crop_and_mask_to_edit_clears_session() {
+        let (mut app, _) = app_in_develop();
+        app.set_develop_tool_mode(DevelopToolMode::Crop);
+        app.crop_edit.as_mut().unwrap().crop.width = 0.5;
+        app.set_develop_tool_mode(DevelopToolMode::Mask);
+        assert_eq!(app.working.crop.unwrap().width, 0.5);
+        assert!(app.mask_edit.is_some());
+        app.set_develop_tool_mode(DevelopToolMode::Edit);
+        assert!(app.mask_edit.is_none());
     }
 
     #[test]
