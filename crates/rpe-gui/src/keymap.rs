@@ -55,6 +55,10 @@ pub enum Action {
     ToggleZoom,
     ToggleBeforeAfter,
     HoldBefore,
+    /// Develop: hold to preview highlight+shadow clipping overlays.
+    ClipHold,
+    /// Develop: toggle a sticky highlight+shadow clipping overlay.
+    ClipToggle,
     Rate(u8),
     Flag(Flag),
     ToggleDebugOverlay,
@@ -90,6 +94,8 @@ impl Action {
             Action::ToggleZoom => "Toggle zoom".into(),
             Action::ToggleBeforeAfter => "Toggle before/after".into(),
             Action::HoldBefore => "Hold before".into(),
+            Action::ClipHold => "Hold clipping preview".into(),
+            Action::ClipToggle => "Toggle clipping overlay".into(),
             Action::Rate(stars) => format!("Rate {stars}"),
             Action::Flag(Flag::Pick) => "Flag pick".into(),
             Action::Flag(Flag::Reject) => "Flag reject".into(),
@@ -130,6 +136,8 @@ impl Action {
             | Action::ToggleZoom
             | Action::ToggleBeforeAfter
             | Action::HoldBefore
+            | Action::ClipHold
+            | Action::ClipToggle
             | Action::Rate(_)
             | Action::Flag(_)
             | Action::ToggleFullscreen => InputContext::Develop,
@@ -154,6 +162,8 @@ impl fmt::Display for Action {
             Action::ToggleZoom => f.write_str("toggle-zoom"),
             Action::ToggleBeforeAfter => f.write_str("toggle-before-after"),
             Action::HoldBefore => f.write_str("hold-before"),
+            Action::ClipHold => f.write_str("clip-hold"),
+            Action::ClipToggle => f.write_str("clip-toggle"),
             Action::Rate(stars) => write!(f, "rate-{stars}"),
             Action::Flag(Flag::Pick) => f.write_str("flag-pick"),
             Action::Flag(Flag::Reject) => f.write_str("flag-reject"),
@@ -191,6 +201,8 @@ impl FromStr for Action {
             "toggle-zoom" => return Ok(Action::ToggleZoom),
             "toggle-before-after" => return Ok(Action::ToggleBeforeAfter),
             "hold-before" => return Ok(Action::HoldBefore),
+            "clip-hold" => return Ok(Action::ClipHold),
+            "clip-toggle" => return Ok(Action::ClipToggle),
             "flag-pick" => return Ok(Action::Flag(Flag::Pick)),
             "flag-reject" => return Ok(Action::Flag(Flag::Reject)),
             "flag-unflag" => return Ok(Action::Flag(Flag::Unflagged)),
@@ -224,6 +236,9 @@ pub enum MouseGesture {
     /// Hold while dragging the Detail panel's Masking slider to preview the
     /// sharpening edge mask (Lightroom's alt-drag overlay).
     SharpenMaskPreview,
+    /// Hold while dragging the Basic panel's Whites/Blacks/Exposure sliders to
+    /// preview the highlight/shadow clipping overlay.
+    ClippingPreview,
 }
 
 impl MouseGesture {
@@ -232,6 +247,7 @@ impl MouseGesture {
             MouseGesture::FineAdjust => "Fine-adjust drag",
             MouseGesture::RulerStraighten => "Ruler straighten drag",
             MouseGesture::SharpenMaskPreview => "Sharpen mask preview drag",
+            MouseGesture::ClippingPreview => "Clipping preview drag",
         }
     }
 }
@@ -636,6 +652,18 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         default: Some(Chord::key(Key::Backslash)),
     },
     KeyBindingDef {
+        id: "develop.clip-hold",
+        context: InputContext::Develop,
+        action: Action::ClipHold,
+        default: Some(Chord::key(Key::J)),
+    },
+    KeyBindingDef {
+        id: "develop.clip-toggle",
+        context: InputContext::Develop,
+        action: Action::ClipToggle,
+        default: None,
+    },
+    KeyBindingDef {
         id: "crop.commit",
         context: InputContext::Crop,
         action: Action::CropCommit,
@@ -702,6 +730,12 @@ const DEFAULT_GESTURE_BINDINGS: &[GestureBindingDef] = &[
         id: "develop.sharpen-mask-preview",
         context: InputContext::Develop,
         gesture: MouseGesture::SharpenMaskPreview,
+        default: ModifierBinding::alt(),
+    },
+    GestureBindingDef {
+        id: "develop.clipping-preview",
+        context: InputContext::Develop,
+        gesture: MouseGesture::ClippingPreview,
         default: ModifierBinding::alt(),
     },
 ];
@@ -1238,6 +1272,66 @@ mod tests {
 
         let km = Keymap::from_config("develop.sharpen-mask-preview = Shift\n").unwrap();
         assert!(km.gesture_active(MouseGesture::SharpenMaskPreview, Modifiers::SHIFT));
+    }
+
+    #[test]
+    fn clipping_preview_defaults_to_alt_and_is_rebindable() {
+        let km = Keymap::default();
+        assert!(km.gesture_active(MouseGesture::ClippingPreview, Modifiers::ALT));
+        assert!(!km.gesture_active(MouseGesture::ClippingPreview, Modifiers::SHIFT));
+
+        let km = Keymap::from_config("develop.clipping-preview = Shift\n").unwrap();
+        assert!(km.gesture_active(MouseGesture::ClippingPreview, Modifiers::SHIFT));
+    }
+
+    #[test]
+    fn clipping_preview_alt_gesture_is_also_satisfied_by_alt_plus_shift() {
+        // ModifierBinding::active is a subset check: an Alt-only binding is
+        // already satisfied when Alt+Shift are held together (Shift is simply
+        // not required, not excluded). This pins that behavior specifically for
+        // the new ClippingPreview gesture, so Alt+Shift-dragging a slider both
+        // fine-adjusts (Shift) and previews clipping (Alt) at once.
+        let km = Keymap::default();
+        assert!(km.gesture_active(
+            MouseGesture::ClippingPreview,
+            Modifiers::ALT | Modifiers::SHIFT
+        ));
+    }
+
+    #[test]
+    fn clip_hold_defaults_to_j_and_is_rebindable() {
+        let km = Keymap::default();
+        assert_eq!(
+            km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::J),
+            [Action::ClipHold]
+        );
+
+        let km = Keymap::from_config("develop.clip-hold = K\n").unwrap();
+        assert_eq!(
+            km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::K),
+            [Action::ClipHold]
+        );
+        assert!(km
+            .actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::J)
+            .is_empty());
+    }
+
+    #[test]
+    fn clip_toggle_has_no_default_binding() {
+        let km = Keymap::default();
+        assert!(km
+            .entries()
+            .into_iter()
+            .find(|entry| entry.id == "develop.clip-toggle")
+            .unwrap()
+            .binding
+            .is_none());
+
+        let km = Keymap::from_config("develop.clip-toggle = L\n").unwrap();
+        assert_eq!(
+            km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::L),
+            [Action::ClipToggle]
+        );
     }
 
     #[test]

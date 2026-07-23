@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "102",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "See highlight and shadow clipping warnings by Alt-dragging the Whites, Blacks, or Exposure sliders, holding or toggling a hotkey, or clicking the histogram corner triangles."
+}

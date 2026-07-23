@@ -41,9 +41,10 @@ use rpe_catalog::{
     RelinkSearch, RelinkTarget, Session, Severity, SortKey, SortOrder,
 };
 use rpe_core::{
-    geometry::remap_crop, BrushStroke, CombineOp, Crop, DevelopSettings, ExportFormat,
-    LocalAdjustments, Mask, MaskComponent, MaskGeometry, Orientation, Profile, RangeChannel,
-    RangeMask, RgbHistogram, StrokePoint, WhiteBalance, DEFAULT_JPEG_QUALITY,
+    geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, CombineOp, Crop, DevelopSettings,
+    ExportFormat, LocalAdjustments, Mask, MaskComponent, MaskGeometry, Orientation, Profile,
+    RangeChannel, RangeMask, RenderedImage, RgbHistogram, StrokePoint, WhiteBalance,
+    DEFAULT_JPEG_QUALITY,
 };
 
 use develop_preview::LivePreview;
@@ -503,6 +504,30 @@ struct RpeApp {
     /// (the Masking slider is being dragged with the mask-preview modifier
     /// held). Recomputed by the develop panel every frame.
     sharpen_mask_view: bool,
+    /// Sticky highlight clipping overlay (toggle hotkey / histogram top-right
+    /// triangle). Persists across frames until toggled off; unlike the
+    /// alt-drag/hold previews it isn't recomputed every frame.
+    clip_sticky_high: bool,
+    /// Sticky shadow clipping overlay (toggle hotkey / histogram bottom-left
+    /// triangle). See `clip_sticky_high`.
+    clip_sticky_low: bool,
+    /// This frame's Whites/Exposure alt-drag state, set by `develop_controls`'s
+    /// Basic tone panel. Only meaningful while that panel actually ran (i.e.
+    /// not in Develop fullscreen, where alt-dragging a hidden slider is
+    /// impossible) - `develop_view` resets it to `false` on frames the panel
+    /// is skipped, so a drag that was in progress when fullscreen was entered
+    /// can't wedge the overlay on.
+    clip_alt_high: bool,
+    /// This frame's Blacks/Exposure alt-drag state. See `clip_alt_high`.
+    clip_alt_low: bool,
+    /// This frame's resolved (show_high, show_low) clipping overlay
+    /// visibility: `resolve_clip_visibility`'s output, computed once in the
+    /// Basic tone panel (which sees the slider drags and the hold hotkey) and
+    /// read by the preview painter. Transient, recomputed every frame.
+    clip_overlay_visible: (bool, bool),
+    /// Rasterized clipping overlay texture, kept until stale (see
+    /// `ClipOverlayCache`).
+    clip_overlay_cache: Option<ClipOverlayCache>,
     /// The asset the filmstrip last auto-scrolled into view, so a change of
     /// active photo scrolls once instead of pinning the strip every frame.
     filmstrip_scrolled: Option<AssetId>,
@@ -612,6 +637,11 @@ struct SettingsOverlay {
     auto_check_updates: bool,
     /// `Settings::auto_check_updates` as last saved, to detect unsaved edits.
     saved_auto_check_updates: bool,
+    /// Editable copy of `Settings::clip_overlay_flash`, applied on Apply/Done
+    /// the same way `auto_check_updates` is.
+    clip_overlay_flash: bool,
+    /// `Settings::clip_overlay_flash` as last saved, to detect unsaved edits.
+    saved_clip_overlay_flash: bool,
     /// Current update channel, shown read-only (see `SettingsTab::Updates`).
     channel: settings::Channel,
     message: Option<String>,
@@ -666,6 +696,8 @@ impl SettingsOverlay {
                 .collect(),
             auto_check_updates: settings.auto_check_updates,
             saved_auto_check_updates: settings.auto_check_updates,
+            clip_overlay_flash: settings.clip_overlay_flash,
+            saved_clip_overlay_flash: settings.clip_overlay_flash,
             channel: settings.channel,
             message: None,
             error: None,
@@ -676,6 +708,7 @@ impl SettingsOverlay {
     fn is_dirty(&self) -> bool {
         self.rows.iter().any(|row| row.chord != row.saved_chord)
             || self.auto_check_updates != self.saved_auto_check_updates
+            || self.clip_overlay_flash != self.saved_clip_overlay_flash
     }
 
     fn mark_saved(&mut self) {
@@ -683,6 +716,7 @@ impl SettingsOverlay {
             row.saved_chord = row.chord.clone();
         }
         self.saved_auto_check_updates = self.auto_check_updates;
+        self.saved_clip_overlay_flash = self.clip_overlay_flash;
     }
 
     fn reset_defaults(&mut self) {
@@ -803,6 +837,17 @@ struct PreviewFrame<'a> {
     after_tex: &'a egui::TextureHandle,
     before_tex: Option<egui::TextureHandle>,
     compare: BeforeAfter,
+    /// The exact RGBA buffer `after_tex` was uploaded from (dims + bytes), if
+    /// a real render has landed yet — `None` while still showing the fallback
+    /// embedded-JPEG texture, in which case there's nothing to classify and
+    /// the clip overlay is skipped for this frame. Owned (not borrowed): the
+    /// preview painter needs `&mut self` while `LivePreview::rgba_for` borrows
+    /// `self.preview` immutably, so the clone happens once here rather than
+    /// fighting the borrow checker for a same-frame read-only alias.
+    clip_source: Option<(usize, usize, Vec<u8>)>,
+    /// `LivePreview::shown_generation`, matching `clip_source` — the clip
+    /// overlay cache's invalidation key (rebuild when this changes).
+    clip_generation: u64,
 }
 
 impl BeforeAfter {
@@ -1016,6 +1061,21 @@ struct OverlayCache {
     tex: egui::TextureHandle,
 }
 
+/// A rasterized clipping overlay, kept until the source buffer, visible ends,
+/// or (while flashing) the flash phase change. Unlike `OverlayCache` this is
+/// keyed by `LivePreview::shown_generation` rather than a value comparison —
+/// there's no cheap equality check for a multi-megapixel RGBA buffer, so a
+/// generation counter bumped on every new shown frame stands in for one.
+struct ClipOverlayCache {
+    generation: u64,
+    modes: ClipModes,
+    /// Discretized flash phase this was built for (`None` when flash is off);
+    /// rebuilding once per discrete step, not continuously, keeps the flash
+    /// from pinning the overlay texture upload to every frame.
+    flash_step: Option<u32>,
+    tex: egui::TextureHandle,
+}
+
 /// A masking-session control action, collected from the sidebar widgets and
 /// applied after the layout closure so the widgets needn't borrow `self`.
 enum MaskAction {
@@ -1196,6 +1256,27 @@ fn middle_drag_delta(
 const OVERLAY_LONG: usize = 512;
 /// Peak alpha of the red coverage tint at full coverage (Lightroom-ish 50%).
 const OVERLAY_ALPHA: f32 = 0.5;
+/// Clip-overlay flash rate when `Settings.clip_overlay_flash` is enabled.
+const CLIP_FLASH_RATE_HZ: f32 = 1.5;
+
+/// Resolve this frame's clipping-overlay visibility per end from the current
+/// triggers. `alt_high`/`alt_low`/`hold` are transient (recomputed every frame,
+/// from the live Whites/Blacks/Exposure alt-drag state and the hold hotkey);
+/// `sticky_high`/`sticky_low` are the only state that persists across frames
+/// (the toggle hotkey and histogram triangle clicks). Extracted as a pure
+/// function so the resolution logic is unit-testable without egui/App
+/// scaffolding.
+fn resolve_clip_visibility(
+    alt_high: bool,
+    alt_low: bool,
+    hold: bool,
+    sticky_high: bool,
+    sticky_low: bool,
+) -> (bool, bool) {
+    let show_high = alt_high || hold || sticky_high;
+    let show_low = alt_low || hold || sticky_low;
+    (show_high, show_low)
+}
 /// Minimum normalized move between successive stroke samples, so a still
 /// pointer held down doesn't bloat the stroke with duplicate points.
 const MIN_STROKE_STEP: f32 = 0.002;
@@ -1266,6 +1347,12 @@ impl RpeApp {
             status: String::new(),
             hist_view: HistogramView::default(),
             sharpen_mask_view: false,
+            clip_sticky_high: false,
+            clip_sticky_low: false,
+            clip_alt_high: false,
+            clip_alt_low: false,
+            clip_overlay_visible: (false, false),
+            clip_overlay_cache: None,
             filmstrip_scrolled: None,
             develop_fullscreen: false,
             preview_wheel_points: 0.0,
@@ -1709,6 +1796,16 @@ impl RpeApp {
             self.exit_mask_mode();
         }
         self.before_after.toggled_before = showing_before;
+    }
+
+    /// Toggle the sticky clipping overlay (the toggle hotkey, `develop.clip-toggle`):
+    /// both ends flip together to `!(high || low)` — pressing once when either or
+    /// both are off turns both on; pressing again turns both off. Independent of
+    /// the histogram triangles, which flip exactly one end each.
+    fn toggle_clip_sticky(&mut self) {
+        let on = !(self.clip_sticky_high || self.clip_sticky_low);
+        self.clip_sticky_high = on;
+        self.clip_sticky_low = on;
     }
 
     /// Keep the active-mask index valid after an undo/redo/reset changed
@@ -3249,7 +3346,29 @@ impl RpeApp {
                         self.develop_controls(ui, active_id);
                     });
                 });
+        } else {
+            // The Basic tone panel (source of alt-drag clip previews) doesn't
+            // run in fullscreen, so a drag that was live when fullscreen was
+            // entered can't be tracked anymore - treat it as released rather
+            // than leaving stale `true` values from the last real frame.
+            self.clip_alt_high = false;
+            self.clip_alt_low = false;
         }
+
+        // Resolved unconditionally (fullscreen or not) so the hold hotkey and
+        // sticky toggle/triangle state keep working even with the Basic panel
+        // hidden - only the alt-drag inputs go away in fullscreen (above).
+        let clip_hold = ctx.input(|i| {
+            self.keymap
+                .action_active(InputContext::Develop, i, Action::ClipHold)
+        });
+        self.clip_overlay_visible = resolve_clip_visibility(
+            self.clip_alt_high,
+            self.clip_alt_low,
+            clip_hold,
+            self.clip_sticky_high,
+            self.clip_sticky_low,
+        );
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             let Some((path, original_missing)) = self
@@ -3352,6 +3471,18 @@ impl RpeApp {
                     .full_size_for(active_id, &path)
                     .or_else(|| self.asset(active_id).map(asset_preview_full_size))
                     .unwrap_or_else(|| after_tex.size_vec2());
+                // Only present once a real render has landed (the fallback
+                // embedded-JPEG texture has no matching RGBA buffer to
+                // classify) AND at least one overlay is actually visible this
+                // frame - `clip_overlay_visible` was already resolved in
+                // `develop_controls` earlier this same frame. Skips an
+                // otherwise-unconditional multi-megabyte clone of the preview
+                // buffer on every frame the overlay isn't shown.
+                let clip_source = (self.clip_overlay_visible.0 || self.clip_overlay_visible.1)
+                    .then(|| self.preview.rgba_for(active_id, &path))
+                    .flatten()
+                    .map(|(w, h, rgba)| (w, h, rgba.to_vec()));
+                let clip_generation = self.preview.shown_generation();
                 self.preview_image(
                     ui,
                     ctx,
@@ -3360,6 +3491,8 @@ impl RpeApp {
                         after_tex: &after_tex,
                         before_tex: before_tex.flatten(),
                         compare,
+                        clip_source,
+                        clip_generation,
                     },
                 );
             } else if let Some(e) = &err {
@@ -3417,6 +3550,8 @@ impl RpeApp {
             after_tex,
             before_tex,
             compare,
+            clip_source,
+            clip_generation,
         } = frame;
         let cropping = self.crop_edit.is_some();
         let masking = self.mask_edit.is_some();
@@ -3519,6 +3654,14 @@ impl RpeApp {
                 );
             }
         }
+        // Where the "after" image is currently visible on screen, for the clip
+        // overlay below (which is always classified from the after RGBA, so it
+        // must only ever be painted where the after image itself is showing —
+        // never over a Before pane, and at Split's own right-hand rect, not
+        // the undivided `img_rect`). An extra clip rect narrows Wipe's after
+        // region to the same slice the after image itself is clipped to.
+        let mut after_overlay_rect: Option<egui::Rect> = None;
+        let mut after_overlay_clip: Option<egui::Rect> = None;
         // A zoomed (or rotated) image pokes past its area; clip so it can't
         // paint over the readout strip or neighboring panels.
         ui.scope(|ui| {
@@ -3526,14 +3669,17 @@ impl RpeApp {
             match (compare.shell, before_tex.as_ref()) {
                 (_, None) => {
                     image.paint_at(ui, img_rect);
+                    after_overlay_rect = Some(img_rect);
                 }
                 (ComparisonShell::Single, _) if compare.display() == DisplayImage::After => {
                     image.paint_at(ui, img_rect);
+                    after_overlay_rect = Some(img_rect);
                 }
                 (ComparisonShell::Single, Some(before)) => {
                     egui::Image::new(SizedTexture::new(before.id(), img_rect.size()))
                         .paint_at(ui, img_rect);
                     comparison_badge(ui, img_rect.left_top(), "Before");
+                    // Before is shown, not After — no overlay this frame.
                 }
                 (ComparisonShell::Wipe, Some(before)) => {
                     image.paint_at(ui, img_rect);
@@ -3564,6 +3710,14 @@ impl RpeApp {
                     );
                     comparison_badge(ui, img_rect.left_top(), "Before");
                     comparison_badge(ui, egui::pos2(split_x + 8.0, img_rect.top()), "After");
+                    // The after image only shows right of `split_x` here;
+                    // narrow the overlay to the same slice so it doesn't
+                    // bleed onto the before pane at the left.
+                    after_overlay_rect = Some(img_rect);
+                    after_overlay_clip = Some(egui::Rect::from_min_max(
+                        egui::pos2(split_x, img_rect.top()),
+                        img_rect.max,
+                    ));
                 }
                 (ComparisonShell::Split, Some(before)) => {
                     let gap = 12.0;
@@ -3582,9 +3736,43 @@ impl RpeApp {
                         .paint_at(ui, right_rect);
                     comparison_badge(ui, left_rect.left_top(), "Before");
                     comparison_badge(ui, right_rect.left_top(), "After");
+                    // The after image lives at `right_rect` here, not the
+                    // undivided `img_rect` — paint the overlay there instead.
+                    after_overlay_rect = Some(right_rect);
                 }
             }
         });
+        // Highlight/shadow clipping overlay, painted on top of wherever the
+        // "after" image (the buffer it was classified from) is actually
+        // visible this frame — never over a Before pane. Never during crop
+        // mode (the raw frame is shown there for dragging the rect, and
+        // clipping isn't the point of that mode); like the mask coverage
+        // overlay, clipped to the preview area.
+        if !cropping {
+            if let (Some(overlay_rect), Some((w, h, rgba))) = (after_overlay_rect, clip_source) {
+                let (show_high, show_low) = self.clip_overlay_visible;
+                if show_high || show_low {
+                    ui.scope(|ui| {
+                        let mut clip = area.intersect(ui.clip_rect());
+                        if let Some(extra) = after_overlay_clip {
+                            clip = clip.intersect(extra);
+                        }
+                        ui.set_clip_rect(clip);
+                        self.draw_clip_overlay(
+                            ui,
+                            ctx,
+                            overlay_rect,
+                            w,
+                            h,
+                            rgba,
+                            clip_generation,
+                            show_high,
+                            show_low,
+                        );
+                    });
+                }
+            }
+        }
         if !cropping && compare.shell == ComparisonShell::Wipe && resp.dragged() {
             if let Some(pos) = resp.interact_pointer_pos() {
                 self.before_after.wipe =
@@ -4261,6 +4449,92 @@ impl RpeApp {
 
         if let Some(o) = self.mask_edit.as_ref().and_then(|e| e.overlay.as_ref()) {
             egui::Image::new(SizedTexture::new(o.tex.id(), img_rect.size())).paint_at(ui, img_rect);
+        }
+    }
+
+    /// Build (or reuse) and paint the highlight/shadow clipping overlay over
+    /// `img_rect`, classified at the source RGBA's own resolution (not a
+    /// coarse grid like the mask coverage overlay — clip boundaries are
+    /// per-pixel exact, and the source is already preview-downsampled).
+    /// Cached by `(shown_generation, modes, flash_step)`, so a static overlay
+    /// (flash off) rebuilds only when the underlying render or the visible
+    /// ends change, not every frame.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_clip_overlay(
+        &mut self,
+        ui: &egui::Ui,
+        ctx: &egui::Context,
+        img_rect: egui::Rect,
+        w: usize,
+        h: usize,
+        rgba: Vec<u8>,
+        generation: u64,
+        show_high: bool,
+        show_low: bool,
+    ) {
+        let modes = ClipModes {
+            highlight: show_high,
+            shadow: show_low,
+        };
+
+        // Flash: discretize wall-clock time into steps so the texture rebuilds
+        // once per step rather than continuously, while still animating.
+        let flashing = self.settings.clip_overlay_flash;
+        let flash_step = flashing.then(|| {
+            // Stay in f64 through the multiply (egui's `i.time` already is)
+            // so the step count doesn't lose precision in long-running
+            // sessions — an f32 accumulator would start rounding wall-clock
+            // seconds after a few hours, making the flash phase jittery.
+            let t = ctx.input(|i| i.time);
+            (t * CLIP_FLASH_RATE_HZ as f64 * 32.0) as u32 // 32 steps/cycle: smooth, not continuous
+        });
+        if flashing {
+            // Keep animating while an overlay is visible; otherwise the preview
+            // stays purely event-driven, per the accessibility setting's intent.
+            ctx.request_repaint();
+        }
+
+        let stale = self.clip_overlay_cache.as_ref().is_none_or(|c| {
+            c.generation != generation || c.modes != modes || c.flash_step != flash_step
+        });
+        if stale {
+            // `rgba` is already an owned buffer (cloned once at the call site
+            // to sidestep a same-frame borrow of `self.preview`) — moved in
+            // directly rather than cloned again just to build this value.
+            let source = RenderedImage {
+                width: w,
+                height: h,
+                rgba,
+            };
+            let overlay = source.clipping_overlay(modes);
+            let flash_mul = match flash_step {
+                Some(step) => {
+                    let phase = (step as f32 / 32.0) * std::f32::consts::TAU;
+                    0.5 + 0.5 * phase.sin()
+                }
+                None => 1.0,
+            };
+            let pixels: Vec<egui::Color32> = overlay
+                .rgba
+                .chunks_exact(4)
+                .map(|px| {
+                    let a = (px[3] as f32 * flash_mul).round().clamp(0.0, 255.0) as u8;
+                    egui::Color32::from_rgba_unmultiplied(px[0], px[1], px[2], a)
+                })
+                .collect();
+            let image = egui::ColorImage::new([w, h], pixels);
+            let tex = ctx.load_texture("clip_overlay", image, egui::TextureOptions::LINEAR);
+            self.clip_overlay_cache = Some(ClipOverlayCache {
+                generation,
+                modes,
+                flash_step,
+                tex,
+            });
+        }
+
+        if let Some(cache) = &self.clip_overlay_cache {
+            egui::Image::new(SizedTexture::new(cache.tex.id(), img_rect.size()))
+                .paint_at(ui, img_rect);
         }
     }
 
@@ -4959,6 +5233,16 @@ impl RpeApp {
                             "Automatically check for updates",
                         );
                         ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        ui.checkbox(
+                            &mut overlay.clip_overlay_flash,
+                            "Flash Develop clipping overlay",
+                        )
+                        .on_hover_text(
+                            "Pulses the highlight/shadow clipping warning instead of a static tint.",
+                        );
+                        ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.label("Channel:");
                             // Read-only: only one channel exists today, so a
@@ -5415,9 +5699,12 @@ impl RpeApp {
             }
         }
 
-        if overlay.auto_check_updates != self.settings.auto_check_updates {
+        if overlay.auto_check_updates != self.settings.auto_check_updates
+            || overlay.clip_overlay_flash != self.settings.clip_overlay_flash
+        {
             let mut settings = self.settings.clone();
             settings.auto_check_updates = overlay.auto_check_updates;
+            settings.clip_overlay_flash = overlay.clip_overlay_flash;
             let previous = std::mem::replace(&mut self.settings, settings);
             match self.persist_settings() {
                 Ok(path) => {
@@ -5727,7 +6014,29 @@ impl RpeApp {
             .asset(id)
             .and_then(|a| self.preview.histogram(id, &a.path));
         if let Some(hist) = hist {
-            draw_histogram(ui, hist, self.hist_view);
+            // The histogram's own edge bins already tell us per-channel clip
+            // membership (bin 0 = clipped-low, bin `bins-1` = clipped-high) —
+            // cheaper than a second full-image scan just for the triangle
+            // color. This is an OR-across-pixels summary only ("does R clip
+            // anywhere"), not the per-pixel co-occurrence table the image
+            // overlay needs (see `ClipSummary`'s doc comment).
+            let last = hist.r.len().saturating_sub(1);
+            let clips = |bins: &[u32]| bins.first().copied().unwrap_or(0) > 0;
+            let clips_high = |bins: &[u32]| bins.get(last).copied().unwrap_or(0) > 0;
+            let summary = ClipSummary {
+                high_channels: (clips_high(&hist.r) as u8) << 2
+                    | (clips_high(&hist.g) as u8) << 1
+                    | (clips_high(&hist.b) as u8),
+                low_channels: (clips(&hist.r) as u8) << 2
+                    | (clips(&hist.g) as u8) << 1
+                    | (clips(&hist.b) as u8),
+            };
+            if let Some(end) = draw_histogram(ui, hist, self.hist_view, summary) {
+                match end {
+                    ClipEnd::High => self.clip_sticky_high = !self.clip_sticky_high,
+                    ClipEnd::Low => self.clip_sticky_low = !self.clip_sticky_low,
+                }
+            }
         } else {
             // No render yet — keep the layout stable with an empty frame.
             let (rect, _) = ui
@@ -5841,7 +6150,7 @@ impl RpeApp {
         let d = DevelopSettings::default();
         let w = &mut self.working;
         let mut edited = false;
-        edited |= slider(
+        let (exposure_changed, exposure_resp) = slider_with_response(
             ui,
             "Exposure",
             &mut w.exposure,
@@ -5849,6 +6158,7 @@ impl RpeApp {
             d.exposure,
             fine,
         );
+        edited |= exposure_changed;
         edited |= slider(
             ui,
             "Contrast",
@@ -5873,8 +6183,31 @@ impl RpeApp {
             d.shadows,
             fine,
         );
-        edited |= slider(ui, "Whites", &mut w.whites, -100.0..=100.0, d.whites, fine);
-        edited |= slider(ui, "Blacks", &mut w.blacks, -100.0..=100.0, d.blacks, fine);
+        let (whites_changed, whites_resp) =
+            slider_with_response(ui, "Whites", &mut w.whites, -100.0..=100.0, d.whites, fine);
+        edited |= whites_changed;
+        let (blacks_changed, blacks_resp) =
+            slider_with_response(ui, "Blacks", &mut w.blacks, -100.0..=100.0, d.blacks, fine);
+        edited |= blacks_changed;
+
+        // Alt-drag Whites/Blacks/Exposure previews the clipping overlay
+        // (Lightroom-style): Whites -> highlight only, Blacks -> shadow only,
+        // Exposure -> both (it can push either end). Transient, recomputed
+        // every frame this panel runs - stored in `clip_alt_high`/`clip_alt_low`
+        // (not resolved into final visibility here) because this panel is
+        // skipped entirely in Develop fullscreen mode (no sidebar), while the
+        // hold hotkey and sticky toggle must still work there; the final
+        // `resolve_clip_visibility` call happens unconditionally in
+        // `develop_view` instead, reading these as inputs.
+        let clip_gesture = ui.input(|i| {
+            self.keymap
+                .gesture_active(MouseGesture::ClippingPreview, i.modifiers)
+        });
+        let exposure_dragging = clip_gesture && exposure_resp.is_pointer_button_down_on();
+        self.clip_alt_high =
+            (clip_gesture && whites_resp.is_pointer_button_down_on()) || exposure_dragging;
+        self.clip_alt_low =
+            (clip_gesture && blacks_resp.is_pointer_button_down_on()) || exposure_dragging;
         ui.separator();
         // Vibrance/Saturation span −100..+100 — −100 fully desaturates (the
         // standard Lightroom/Capture One convention), not a 0 floor.
@@ -6549,6 +6882,8 @@ impl RpeApp {
                 Action::ToggleZoom => self.zoom.toggle(pointer),
                 Action::ToggleBeforeAfter => self.toggle_before(),
                 Action::HoldBefore => {}
+                Action::ClipToggle => self.toggle_clip_sticky(),
+                Action::ClipHold => {}
                 Action::Rate(stars) => self.rate_selection(stars),
                 Action::Flag(flag) => self.flag_selection(flag),
                 Action::ToggleFullscreen => {
@@ -6991,9 +7326,51 @@ fn fine_adjust(anchor: f32, cursor_travel: f32, range: &std::ops::RangeInclusive
 
 /// Paint a develop histogram (luma or overlaid R/G/B) into the next ~96px-tall
 /// strip of `ui`. Bars are normalized to the peak of the drawn channel(s).
-fn draw_histogram(ui: &mut egui::Ui, hist: &RgbHistogram, view: HistogramView) {
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 96.0), egui::Sense::hover());
+/// Which end a histogram clip-triangle click toggles.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ClipEnd {
+    High,
+    Low,
+}
+
+/// Side length (screen px) of each corner clip-indicator triangle.
+const CLIP_TRIANGLE_SIZE: f32 = 14.0;
+
+/// Passive corner clip color for a channel bitmask (bit 2=R, bit 1=G, bit 0=B):
+/// white if no channel clips, the single/blended channel color(s) otherwise -
+/// this is a cheap "does it clip at all" indicator, not the full per-pixel
+/// tint table `rpe_core::HIGH_CLIP_COLORS`/`LOW_CLIP_COLORS` use for the image
+/// overlay (see `RenderedImage::clip_summary`'s doc comment for why the two
+/// can't share a table: histogram bins are per-channel independent, so this
+/// mask is only ever an OR of "does R/G/B clip somewhere", never itself a
+/// per-pixel co-occurrence value).
+fn clip_indicator_color(channels: u8) -> egui::Color32 {
+    if channels == 0 {
+        return egui::Color32::from_gray(90); // no clipping: dim, inert triangle
+    }
+    let r = channels & 0b100 != 0;
+    let g = channels & 0b010 != 0;
+    let b = channels & 0b001 != 0;
+    egui::Color32::from_rgb(
+        if r { 255 } else { 40 },
+        if g { 255 } else { 40 },
+        if b { 255 } else { 40 },
+    )
+}
+
+/// Draw the develop histogram with two passive corner clip-indicator triangles
+/// (bottom-left = shadow/low, top-right = highlight/high), colored by which
+/// channels clip anywhere (`summary`). The triangles don't toggle themselves,
+/// but a click on one reports which end to flip; the caller owns the sticky
+/// overlay state (Basic-panel triangles just report, App applies).
+fn draw_histogram(
+    ui: &mut egui::Ui,
+    hist: &RgbHistogram,
+    view: HistogramView,
+    summary: ClipSummary,
+) -> Option<ClipEnd> {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 96.0), egui::Sense::click());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, egui::Color32::from_gray(20));
 
@@ -7043,6 +7420,47 @@ fn draw_histogram(ui: &mut egui::Ui, hist: &RgbHistogram, view: HistogramView) {
             );
         }
     }
+
+    // Corner triangles: bottom-left = shadow/low, top-right = highlight/high.
+    let s = CLIP_TRIANGLE_SIZE.min(rect.width()).min(rect.height());
+    let low_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), rect.bottom() - s),
+        egui::pos2(rect.left() + s, rect.bottom()),
+    );
+    let high_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.right() - s, rect.top()),
+        egui::pos2(rect.right(), rect.top() + s),
+    );
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            low_rect.left_top(),
+            low_rect.left_bottom(),
+            low_rect.right_bottom(),
+        ],
+        clip_indicator_color(summary.low_channels),
+        egui::Stroke::NONE,
+    ));
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            high_rect.right_top(),
+            high_rect.right_bottom(),
+            high_rect.left_top(),
+        ],
+        clip_indicator_color(summary.high_channels),
+        egui::Stroke::NONE,
+    ));
+
+    if response.clicked() {
+        if let Some(pos) = response.interact_pointer_pos() {
+            if low_rect.contains(pos) {
+                return Some(ClipEnd::Low);
+            }
+            if high_rect.contains(pos) {
+                return Some(ClipEnd::High);
+            }
+        }
+    }
+    None
 }
 
 /// Fit `tex` inside `bounds` preserving aspect ratio.
@@ -7150,6 +7568,217 @@ mod smoke {
         assert_eq!(before.exposure, baseline.exposure);
         assert_eq!(before.contrast, baseline.contrast);
         assert_eq!(before.saturation, baseline.saturation);
+    }
+
+    // resolve_clip_visibility: only clip_sticky_high/low persist across
+    // frames; alt_high/alt_low/hold are transient and OR'd in fresh each call.
+
+    #[test]
+    fn resolve_clip_visibility_all_off_shows_nothing() {
+        assert_eq!(
+            resolve_clip_visibility(false, false, false, false, false),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn resolve_clip_visibility_alt_drag_only() {
+        // Whites alt-drag: high only.
+        assert_eq!(
+            resolve_clip_visibility(true, false, false, false, false),
+            (true, false)
+        );
+        // Blacks alt-drag: low only.
+        assert_eq!(
+            resolve_clip_visibility(false, true, false, false, false),
+            (false, true)
+        );
+        // Exposure alt-drag: both.
+        assert_eq!(
+            resolve_clip_visibility(true, true, false, false, false),
+            (true, true)
+        );
+    }
+
+    #[test]
+    fn resolve_clip_visibility_hold_only_shows_both() {
+        assert_eq!(
+            resolve_clip_visibility(false, false, true, false, false),
+            (true, true)
+        );
+    }
+
+    #[test]
+    fn resolve_clip_visibility_sticky_high_via_triangle_then_hold_also_pressed() {
+        // Sticky high alone: only high shows.
+        assert_eq!(
+            resolve_clip_visibility(false, false, false, true, false),
+            (true, false)
+        );
+        // Hold pressed on top of that: both paths to show_high are true, low
+        // now shows too (from hold), high still shows (sticky OR hold).
+        assert_eq!(
+            resolve_clip_visibility(false, false, true, true, false),
+            (true, true)
+        );
+    }
+
+    #[test]
+    fn resolve_clip_visibility_ignores_transient_state_for_stickiness() {
+        // Sticky bits alone (no transient triggers) still show - this is what
+        // makes the toggle hotkey and triangle clicks "sticky" across frames.
+        assert_eq!(
+            resolve_clip_visibility(false, false, false, true, true),
+            (true, true)
+        );
+    }
+
+    #[test]
+    fn toggle_clip_sticky_after_only_one_triangle_was_on_turns_both_off() {
+        // Walk through the exact scenario from the design doc: a triangle
+        // click set sticky_high=true, sticky_low=false (independent single-end
+        // flip). The toggle hotkey then computes `!(high || low)` = false and
+        // sets BOTH to false - it does not simply flip each bit independently.
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut app = RpeApp::new(cat);
+        app.clip_sticky_high = true;
+        app.clip_sticky_low = false;
+        app.toggle_clip_sticky();
+        assert!(!app.clip_sticky_high, "toggle must turn sticky_high off");
+        assert!(!app.clip_sticky_low, "toggle must leave sticky_low off");
+
+        // Pressing again with both off turns both on.
+        app.toggle_clip_sticky();
+        assert!(app.clip_sticky_high);
+        assert!(app.clip_sticky_low);
+    }
+
+    #[test]
+    fn sticky_clip_overlay_still_resolves_in_develop_fullscreen() {
+        // Regression: `clip_overlay_visible` used to only be recomputed inside
+        // `develop_controls` (the Basic tone panel), which is skipped entirely
+        // in Develop fullscreen mode (no sidebar). A sticky overlay toggled on
+        // before or during fullscreen would then stay frozen at whatever
+        // `clip_overlay_visible` last was, since nothing re-ran
+        // `resolve_clip_visibility`. `develop_view` now resolves it
+        // unconditionally every frame regardless of fullscreen.
+        let (mut app, ids) = app_with_photos(1);
+        app.session.set_active(ids[0]);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        app.develop_fullscreen = true;
+        // Sticky-on before `develop_view` ever ran with this state — if
+        // visibility were only resolved inside the (skipped) Basic panel,
+        // `clip_overlay_visible` would still read its stale default (false).
+        app.clip_sticky_high = true;
+        app.clip_sticky_low = true;
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.develop_view(ui, &ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(1100.0, 720.0));
+        harness.run();
+
+        assert!(
+            harness.state().develop_fullscreen,
+            "fullscreen must still be active for this to be a meaningful check"
+        );
+        assert_eq!(
+            harness.state().clip_overlay_visible,
+            (true, true),
+            "sticky overlay must resolve to visible even while the Basic panel is hidden"
+        );
+    }
+
+    /// A histogram with some pixels clipping in every channel at both ends, so
+    /// the corner triangles paint a visible (non-dim) color regardless of
+    /// which end the geometry test targets.
+    fn clipped_histogram() -> RgbHistogram {
+        let bins = 32;
+        let mut r = vec![0u32; bins];
+        let mut g = vec![0u32; bins];
+        let mut b = vec![0u32; bins];
+        r[0] = 3;
+        r[bins - 1] = 3;
+        g[0] = 3;
+        g[bins - 1] = 3;
+        b[0] = 3;
+        b[bins - 1] = 3;
+        RgbHistogram {
+            r,
+            g,
+            b,
+            luma: vec![1; bins],
+        }
+    }
+
+    /// Clicking the histogram's bottom-left triangle reports `ClipEnd::Low`
+    /// and the top-right triangle reports `ClipEnd::High` — the geometry
+    /// `draw_histogram` uses to map a click position to an end. Driven through
+    /// a real `egui_kittest` harness with synthetic pointer events (the
+    /// triangles are painter shapes, not labeled widgets, so there's no
+    /// accessible-role query to click through instead).
+    #[test]
+    fn histogram_triangle_click_geometry_maps_to_the_correct_end() {
+        use egui::{Event, Modifiers, PointerButton};
+
+        let hist = clipped_histogram();
+        let summary = ClipSummary {
+            high_channels: 0b111,
+            low_channels: 0b111,
+        };
+
+        // (clicked end, histogram rect) — the rect is captured from the real
+        // layout pass rather than assumed at (0,0), since the harness's
+        // default panel margins would otherwise throw off the click position.
+        let click_and_get_end = |pos_frac: (f32, f32)| -> Option<ClipEnd> {
+            let hist = hist.clone();
+            let mut harness = egui_kittest::Harness::new_ui_state(
+                move |ui, state: &mut (Option<ClipEnd>, egui::Rect)| {
+                    let top_left = ui.cursor().min;
+                    let width = ui.available_width();
+                    state.0 = draw_histogram(ui, &hist, HistogramView::Rgb, summary);
+                    state.1 = egui::Rect::from_min_size(top_left, egui::vec2(width, 96.0));
+                },
+                (None::<ClipEnd>, egui::Rect::NOTHING),
+            );
+            // +16 accounts for egui_kittest's default 8px outer margin on top
+            // and bottom, so the full 96px-tall histogram rect stays inside
+            // the harness's clip rect (otherwise the bottom triangle's pointer
+            // events land outside the clipped-out region and never hit it).
+            harness.set_size(egui::vec2(300.0, 96.0 + 16.0));
+            harness.run();
+            let rect = harness.state().1;
+            let pos = egui::pos2(
+                rect.left() + rect.width() * pos_frac.0,
+                rect.top() + rect.height() * pos_frac.1,
+            );
+            let press = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::default(),
+            };
+            harness.event(Event::PointerMoved(pos));
+            harness.step();
+            harness.event(press(true));
+            harness.step();
+            harness.event(press(false));
+            harness.step();
+            harness.state().0
+        };
+
+        // Bottom-left corner (shadow/low triangle): a point well inside its
+        // small hit rect, near the bottom-left of the histogram strip.
+        assert_eq!(click_and_get_end((0.01, 0.98)), Some(ClipEnd::Low));
+        // Top-right corner (highlight/high triangle).
+        assert_eq!(click_and_get_end((0.99, 0.02)), Some(ClipEnd::High));
+        // Dead center: neither triangle, no toggle.
+        assert_eq!(click_and_get_end((0.5, 0.5)), None);
     }
 
     #[test]
