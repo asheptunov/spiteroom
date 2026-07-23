@@ -27,6 +27,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Rotate a radial gradient mask to any angle by dragging its rotation handle, so the ellipse can tilt to match your subject.
 - Develop: Switch between Edit, Crop, and Mask workspaces to focus the Develop sidebar on the controls for your current task.
 - Library: Single-click a grid photo to select it; double-click to open it in Develop.
+- Library: See a colored border on labeled photos and dimmed rejected photos in the grid and filmstrip; ratings and flags now always show in the filmstrip.
 - Performance: The app remains responsive while importing large photo collections.
 
 ### Fixed
