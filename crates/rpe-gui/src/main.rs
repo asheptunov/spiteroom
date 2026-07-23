@@ -36,9 +36,9 @@ use eframe::egui;
 use egui::load::SizedTexture;
 
 use rpe_catalog::{
-    Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, Flag, FolderFilter,
+    Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, Flag, FolderFilter, GroupBy,
     ImportFilter, ImportInfo, IntegrityReport, Module, OpenReport, RelinkOptions, RelinkReport,
-    RelinkSearch, RelinkTarget, Session, Severity,
+    RelinkSearch, RelinkTarget, Session, Severity, SortKey, SortOrder,
 };
 use rpe_core::{
     geometry::remap_crop, BrushStroke, CombineOp, Crop, DevelopSettings, ExportFormat,
@@ -279,6 +279,39 @@ impl LibraryFilter {
     }
 }
 
+/// Display label for a [`SortKey`] in the Library sort control (#8). The
+/// engine's `SortKey::parse` is for CLI text, not UI display, so the GUI owns
+/// its own labels here.
+fn sort_key_label(key: SortKey) -> &'static str {
+    match key {
+        SortKey::CaptureTime => "Capture time",
+        SortKey::ImportTime => "Import time",
+        SortKey::Rating => "Rating",
+        SortKey::Filename => "Filename",
+        SortKey::Iso => "ISO",
+        SortKey::FocalLength => "Focal length",
+    }
+}
+
+/// Display label for a [`GroupBy`] (or no grouping) in the Library group
+/// control (#8). Mirrors [`sort_key_label`] — the engine owns keying, the GUI
+/// owns display strings.
+fn group_by_label(group_by: Option<GroupBy>) -> &'static str {
+    match group_by {
+        None => "None",
+        Some(GroupBy::Date) => "Date",
+        Some(GroupBy::Rating) => "Rating",
+        Some(GroupBy::Label) => "Label",
+        Some(GroupBy::Flag) => "Flag",
+        Some(GroupBy::Make) => "Make",
+        Some(GroupBy::Model) => "Model",
+        Some(GroupBy::Lens) => "Lens",
+        Some(GroupBy::Tag) => "Tag",
+        Some(GroupBy::Folder) => "Folder",
+        Some(GroupBy::Import) => "Import",
+    }
+}
+
 /// Rating half of the Library filter bar: a star count read through a
 /// comparator — Lightroom's ≥ / = / ≤ filter modes — plus an explicit
 /// "unrated only" for finding photos that still need culling.
@@ -411,6 +444,14 @@ struct RpeApp {
     /// Comparator the filter bar's star clicks read through (≥/=/≤). Kept
     /// outside [`CullFilter`] so the choice survives clearing the filter.
     rating_op: RatingOp,
+    /// Library sort key/direction (#8), applied to the filtered set. Default
+    /// reproduces `Catalog::all_assets`' capture-time-ascending order so an
+    /// unset sort is a no-op on the default view.
+    sort_key: SortKey,
+    sort_order: SortOrder,
+    /// Library group-by dimension (#8), applied to the filtered+sorted set.
+    /// `None` renders the flat grid unchanged.
+    group_by: Option<GroupBy>,
     /// Cached `list_imports()`/`count_untracked()` for the sidebar's Imports
     /// section, refreshed in [`Self::reload_assets`] so the per-frame sidebar
     /// render never queries the catalog directly.
@@ -464,6 +505,9 @@ struct RpeApp {
     /// General settings (auto-check-for-updates, update channel) loaded from
     /// the user profile, with defaults as fallback.
     settings: Settings,
+    /// Settings destination selected once at startup. Keeping it with the app
+    /// prevents later saves from observing a changed process environment.
+    settings_path: Option<PathBuf>,
     /// Open Settings overlay (File > Settings), if any.
     settings_overlay: Option<SettingsOverlay>,
     /// Background manual update check (File > Check for Updates, or the
@@ -491,6 +535,9 @@ struct RpeApp {
     /// top-bar toast should show at all (a manual check's result belongs in
     /// the Updates tab and status bar, not a toast).
     update_check_silent: bool,
+    /// Test-only feed endpoint for the real update-check click-through test.
+    #[cfg(test)]
+    update_feed_base_url: Option<String>,
     /// Set once the startup auto-check has been attempted, so it never fires
     /// more than once per launch regardless of how many frames render before
     /// a catalog reload or other early-frame work finishes.
@@ -1166,6 +1213,11 @@ struct EditHistory {
 
 impl RpeApp {
     fn new(catalog: Catalog) -> Self {
+        Self::new_with_settings_path(catalog, settings::settings_path())
+    }
+
+    /// Constructs an app whose settings are loaded from, and later persisted to, one path.
+    fn new_with_settings_path(catalog: Catalog, settings_path: Option<PathBuf>) -> Self {
         let keymap_report = Keymap::load_report();
         let keymap_warning = keymap_report.warning.clone();
         let mut app = RpeApp {
@@ -1182,6 +1234,9 @@ impl RpeApp {
             library_filter: None,
             cull_filter: CullFilter::default(),
             rating_op: RatingOp::default(),
+            sort_key: SortKey::CaptureTime,
+            sort_order: SortOrder::Asc,
+            group_by: None,
             imports: Vec::new(),
             untracked_count: 0,
             working: DevelopSettings::default(),
@@ -1202,11 +1257,17 @@ impl RpeApp {
             develop_fullscreen: false,
             preview_wheel_points: 0.0,
             keymap: keymap_report.keymap,
-            settings: Settings::load(),
+            settings: settings_path
+                .as_deref()
+                .map(Settings::load_from)
+                .unwrap_or_default(),
+            settings_path,
             settings_overlay: None,
             update_checker: UpdateChecker::default(),
             update_installer: UpdateInstaller::default(),
             update_state: UpdateState::load(),
+            #[cfg(test)]
+            update_feed_base_url: None,
             last_update_check: None,
             last_update_notes_summary: None,
             update_check_silent: false,
@@ -1280,18 +1341,72 @@ impl RpeApp {
         tags
     }
 
-    fn visible_asset_ids(&self) -> Vec<AssetId> {
-        self.assets
+    /// The filtered, sorted asset list backing the grid, filmstrip, and
+    /// select-all order. This is the *only* call site for `rpe_catalog::sort`
+    /// (#8) — grid/filmstrip/selection all read through it so they can't drift
+    /// out of sync with each other. Borrows rather than clones the matching
+    /// assets; `rpe_catalog::sort` sorts `[&Asset]` just as well as `[Asset]`.
+    fn visible_assets_ordered(&self) -> Vec<&Asset> {
+        let mut visible: Vec<&Asset> = self
+            .assets
             .iter()
             .filter(|a| self.filter_matches(a))
+            .collect();
+        rpe_catalog::sort(&mut visible, self.sort_key, self.sort_order);
+        visible
+    }
+
+    fn visible_asset_ids(&self) -> Vec<AssetId> {
+        self.visible_assets_ordered()
+            .into_iter()
             .map(|a| a.id)
             .collect()
     }
 
+    /// The one flat id order shift-click range-select and Select All resolve
+    /// positions against, shared by the grid, the Develop filmstrip, and
+    /// `Action::SelectAll` (#8) so they can't disagree on what a "range"
+    /// means. With no grouping this is just `visible_asset_ids`. With
+    /// grouping active it's every section's ids concatenated in display
+    /// order, deduped to each id's first occurrence — under `GroupBy::Tag` a
+    /// multi-tagged asset appears in more than one section, and
+    /// `Session::select_range`/`select_all` need one canonical position per
+    /// id.
+    fn selection_order(&self) -> Vec<AssetId> {
+        if self.group_by.is_none() {
+            return self.visible_asset_ids();
+        }
+        let visible = self.visible_assets_ordered();
+        Self::dedup_section_order(&self.group_sections(&visible))
+    }
+
+    /// Concatenate `sections`' ids in display order, deduped to each id's
+    /// first occurrence (see [`Self::selection_order`]). A free function over
+    /// already-computed sections so callers that build sections for other
+    /// reasons (namely `library_view`, which also needs them for rendering)
+    /// don't pay to recompute them.
+    fn dedup_section_order(sections: &[(String, Vec<AssetId>)]) -> Vec<AssetId> {
+        let mut order: Vec<AssetId> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (_, ids) in sections {
+            for id in ids {
+                if seen.insert(*id) {
+                    order.push(*id);
+                }
+            }
+        }
+        order
+    }
+
+    /// Only a drift guard now (#8): `library_view` renders sections via
+    /// `group_sections` and a locally built id-to-path map instead of this
+    /// wrapper, but the test suite still asserts it agrees with
+    /// `visible_asset_ids` and `visible_assets_ordered` so the three can't
+    /// quietly diverge.
+    #[cfg(test)]
     fn visible_items(&self) -> Vec<(AssetId, PathBuf)> {
-        self.assets
-            .iter()
-            .filter(|a| self.filter_matches(a))
+        self.visible_assets_ordered()
+            .into_iter()
             .map(|a| (a.id, a.path.clone()))
             .collect()
     }
@@ -1304,6 +1419,37 @@ impl RpeApp {
     fn set_cull_filter(&mut self, filter: CullFilter) {
         self.cull_filter = filter;
         self.after_filter_change();
+    }
+
+    fn set_sort(&mut self, key: SortKey, order: SortOrder) {
+        self.sort_key = key;
+        self.sort_order = order;
+        self.after_filter_change();
+    }
+
+    fn set_group_by(&mut self, group_by: Option<GroupBy>) {
+        self.group_by = group_by;
+        self.after_filter_change();
+    }
+
+    /// Test convenience for [`Self::group_sections`] over a freshly computed
+    /// visible list. Production code calls `group_sections` directly so it can
+    /// reuse a `visible_assets_ordered()` it already computed this frame (see
+    /// `library_view`) instead of paying for filter+sort twice.
+    #[cfg(test)]
+    fn visible_sections(&self) -> Vec<(String, Vec<AssetId>)> {
+        self.group_sections(&self.visible_assets_ordered())
+    }
+
+    /// [`Self::visible_sections`], but over an already-computed visible list —
+    /// for callers (namely `library_view`) that also need that list for other
+    /// per-frame work and shouldn't pay for `visible_assets_ordered`'s filter
+    /// + sort twice.
+    fn group_sections(&self, visible: &[&Asset]) -> Vec<(String, Vec<AssetId>)> {
+        match self.group_by {
+            None => vec![(String::new(), visible.iter().map(|a| a.id).collect())],
+            Some(by) => rpe_catalog::group_ids(visible, by),
+        }
     }
 
     /// Re-anchor the selection after any filter change: keep it if it's still
@@ -2524,10 +2670,16 @@ impl RpeApp {
             // The bar renders even when it filters everything out — it's the
             // only way to clear the filter again.
             self.filter_bar(ui);
+            self.sort_bar(ui);
+            self.group_bar(ui);
             ui.separator();
 
-            let items = self.visible_items();
-            if items.is_empty() {
+            // Computed once and reused below for the empty check, the paths
+            // map, and the render loop — `visible_assets_ordered` filters and
+            // sorts the whole catalog, so calling it more than once per frame
+            // is wasted work on a large library (#8).
+            let visible = self.visible_assets_ordered();
+            if visible.is_empty() {
                 let msg = if self.cull_filter.is_active() {
                     "No photos match the filter."
                 } else {
@@ -2538,17 +2690,33 @@ impl RpeApp {
                 });
                 return;
             }
+            let paths: std::collections::HashMap<AssetId, PathBuf> =
+                visible.iter().map(|a| (a.id, a.path.clone())).collect();
+            let sections = self.group_sections(&visible);
+            drop(visible);
+            let order = Self::dedup_section_order(&sections);
 
-            let order: Vec<AssetId> = items.iter().map(|(id, _)| *id).collect();
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (id, path) in &items {
-                        let selected = self.session.is_selected(*id);
-                        if let Some(click) = self.thumb_cell(ui, ctx, *id, path, selected) {
-                            self.on_thumb_click(ui, *id, &order, click == ThumbClick::Double);
-                        }
+                for (key, ids) in &sections {
+                    if self.group_by.is_some() {
+                        ui.heading(format!("{key} ({})", ids.len()));
+                        ui.add_space(4.0);
                     }
-                });
+                    ui.horizontal_wrapped(|ui| {
+                        for id in ids {
+                            let Some(path) = paths.get(id) else {
+                                continue;
+                            };
+                            let selected = self.session.is_selected(*id);
+                            if let Some(click) = self.thumb_cell(ui, ctx, *id, path, selected) {
+                                self.on_thumb_click(ui, *id, &order, click == ThumbClick::Double);
+                            }
+                        }
+                    });
+                    if self.group_by.is_some() {
+                        ui.add_space(12.0);
+                    }
+                }
             });
         });
     }
@@ -2681,6 +2849,58 @@ impl RpeApp {
         }
     }
 
+    /// Library sort control (#8): a key combo plus a direction toggle,
+    /// mirroring the filter bar's visual weight. Drives the single
+    /// [`Self::visible_assets_ordered`] materializer, so the grid, filmstrip,
+    /// and select-all order always agree.
+    fn sort_bar(&mut self, ui: &mut egui::Ui) {
+        let mut key = self.sort_key;
+        let mut order = self.sort_order;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Sort").weak());
+            ui.add_space(4.0);
+            egui::ComboBox::from_id_salt("sort_key_combo")
+                .selected_text(sort_key_label(key))
+                .show_ui(ui, |ui| {
+                    for k in SortKey::ALL {
+                        ui.selectable_value(&mut key, k, sort_key_label(k));
+                    }
+                });
+            let (glyph, hover) = match order {
+                SortOrder::Asc => ("⏫", "Ascending — click for descending"),
+                SortOrder::Desc => ("⏬", "Descending — click for ascending"),
+            };
+            if ui.button(glyph).on_hover_text(hover).clicked() {
+                order = order.toggled();
+            }
+        });
+        if key != self.sort_key || order != self.sort_order {
+            self.set_sort(key, order);
+        }
+    }
+
+    /// Library group-by control (#8): a "None" + ten `GroupBy` dimensions
+    /// combo, mirroring `sort_bar`'s shape. Picking a value renders the grid
+    /// as sections (see `group_sections`/`library_view`).
+    fn group_bar(&mut self, ui: &mut egui::Ui) {
+        let mut group_by = self.group_by;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Group by").weak());
+            ui.add_space(4.0);
+            egui::ComboBox::from_id_salt("group_by_combo")
+                .selected_text(group_by_label(group_by))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut group_by, None, group_by_label(None));
+                    for g in GroupBy::ALL {
+                        ui.selectable_value(&mut group_by, Some(g), group_by_label(Some(g)));
+                    }
+                });
+        });
+        if group_by != self.group_by {
+            self.set_group_by(group_by);
+        }
+    }
+
     fn library_sidebar(&mut self, ui: &mut egui::Ui) {
         let all_label = format!("All Photos ({})", self.assets.len());
         if ui
@@ -2747,7 +2967,7 @@ impl RpeApp {
         if !self.settings.collapsed_folders.remove(&path) {
             self.settings.collapsed_folders.insert(path);
         }
-        let _ = self.settings.save();
+        let _ = self.persist_settings();
     }
 
     fn folders_section(&mut self, ui: &mut egui::Ui) {
@@ -3359,12 +3579,15 @@ impl RpeApp {
         let active = self.session.active_id();
         // Snapshot to avoid borrowing self in the loop (same as the grid).
         let items: Vec<(AssetId, PathBuf, String)> = self
-            .assets
-            .iter()
-            .filter(|a| self.filter_matches(a))
+            .visible_assets_ordered()
+            .into_iter()
             .map(|a| (a.id, a.path.clone(), a.display_name()))
             .collect();
-        let order: Vec<AssetId> = items.iter().map(|(id, _, _)| *id).collect();
+        // Shift-click range math must agree with the grid, so it reads the
+        // same grouped/deduped order as `library_view` (#8) even though the
+        // filmstrip itself always lays out flat by sort order — a range
+        // selected in one view must mean the same photos in the other.
+        let order = self.selection_order();
         ui.scope(|ui| {
             ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().show(ui, |ui| {
@@ -4969,6 +5192,15 @@ impl RpeApp {
         if !silent {
             self.status = "Checking for updates…".into();
         }
+        #[cfg(test)]
+        let feed = self
+            .update_feed_base_url
+            .as_deref()
+            .map(|base_url| {
+                rpe_update::GitLabReleaseFeed::new(base_url, rpe_update::gitlab::DEFAULT_PROJECT_ID)
+            })
+            .unwrap_or_else(rpe_update::GitLabReleaseFeed::from_env);
+        #[cfg(not(test))]
         let feed = rpe_update::GitLabReleaseFeed::from_env();
         self.update_checker
             .start(ctx, feed, rpe_update::Channel::Stable);
@@ -5082,7 +5314,7 @@ impl RpeApp {
         // checkpointing the WAL) so the installer never races an open handle
         // to the app's own files. Edits already commit to the catalog
         // synchronously as they're made, so there's nothing else to flush.
-        let _ = self.settings.save();
+        let _ = self.persist_settings();
         let _ = self.update_state.save();
 
         if let Err(e) = command.spawn_detached() {
@@ -5139,12 +5371,13 @@ impl RpeApp {
         if overlay.auto_check_updates != self.settings.auto_check_updates {
             let mut settings = self.settings.clone();
             settings.auto_check_updates = overlay.auto_check_updates;
-            match settings.save() {
+            let previous = std::mem::replace(&mut self.settings, settings);
+            match self.persist_settings() {
                 Ok(path) => {
-                    self.settings = settings;
                     messages.push(format!("Saved settings to {}", path.display()));
                 }
                 Err(e) => {
+                    self.settings = previous;
                     overlay.error = Some(e);
                     return false;
                 }
@@ -5156,6 +5389,15 @@ impl RpeApp {
         overlay.message = Some(message);
         true
     }
+    /// Writes the app's settings to its construction-time destination.
+    fn persist_settings(&self) -> Result<PathBuf, String> {
+        let path = self
+            .settings_path
+            .as_deref()
+            .ok_or_else(|| "No config directory is available".to_string())?;
+        self.settings.save_to(path)
+    }
+
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- header / cull ---
         if let Some(a) = self.asset(id) {
@@ -6172,7 +6414,7 @@ impl RpeApp {
                 self.start_update_check(ctx, false);
             }
             if action == Action::SelectAll {
-                let order = self.visible_asset_ids();
+                let order = self.selection_order();
                 self.session.select_all(&order);
             }
             if action == Action::DeletePhotos {
@@ -6773,7 +7015,7 @@ mod smoke {
     //! persist through the catalog, plus `egui_kittest` interaction tests that
     //! drive real pointer input through the actual widgets.
     use super::*;
-    use rpe_catalog::{Catalog, Module, NewAsset};
+    use rpe_catalog::{Catalog, GroupBy, Module, NewAsset};
     use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
 
     #[test]
@@ -9279,6 +9521,485 @@ mod smoke {
     }
 
     #[test]
+    fn sort_default_is_capture_time_ascending() {
+        // Deliberately insert out of capture-time order; the default sort
+        // (CaptureTime/Asc) must reproduce Catalog::all_assets()' order (#8
+        // decision 1), so the default Library view is unchanged.
+        let rows: &[(&str, &str)] = &[
+            ("zebra.arw", "2026-06-13T09:00:00"),
+            ("alpha.arw", "2026-06-13T07:00:00"),
+            ("mike.arw", "2026-06-13T08:00:00"),
+        ];
+        let cat = Catalog::open_in_memory().unwrap();
+        for (name, cap) in rows {
+            let mut a = fake_asset();
+            a.path = format!("/photos/{name}").into();
+            a.filename = (*name).to_string();
+            a.content_hash = format!("hash-{name}");
+            a.captured_at = Some((*cap).to_string());
+            a.metadata.captured_at = a.captured_at.clone();
+            cat.insert_asset(&a).unwrap();
+        }
+        let canonical: Vec<AssetId> = cat.all_assets().unwrap().iter().map(|a| a.id).collect();
+
+        let app = RpeApp::new(cat);
+        assert_eq!(app.sort_key, SortKey::CaptureTime);
+        assert_eq!(app.sort_order, SortOrder::Asc);
+        assert_eq!(app.visible_asset_ids(), canonical);
+    }
+
+    #[test]
+    fn sort_by_rating_desc_orders_grid() {
+        let (mut app, ids) = app_with_photos(3);
+        app.set_rating(ids[0], 2);
+        app.set_rating(ids[1], 5);
+        app.set_rating(ids[2], 3);
+
+        app.set_sort(SortKey::Rating, SortOrder::Desc);
+        assert_eq!(app.visible_asset_ids(), vec![ids[1], ids[2], ids[0]]);
+
+        app.set_sort(SortKey::Rating, SortOrder::Asc);
+        assert_eq!(app.visible_asset_ids(), vec![ids[0], ids[2], ids[1]]);
+    }
+
+    #[test]
+    fn sort_by_filename_asc_is_alphabetical() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut names = ["charlie.arw", "alpha.arw", "bravo.arw"]
+            .into_iter()
+            .map(|name| {
+                let mut a = fake_asset();
+                a.path = format!("/photos/{name}").into();
+                a.filename = name.to_string();
+                a.content_hash = format!("hash-{name}");
+                (name, cat.insert_asset(&a).unwrap())
+            })
+            .collect::<Vec<_>>();
+        names.sort_by_key(|(name, _)| *name);
+        let expected: Vec<AssetId> = names.into_iter().map(|(_, id)| id).collect();
+
+        let mut app = RpeApp::new(cat);
+        app.set_sort(SortKey::Filename, SortOrder::Asc);
+        assert_eq!(app.visible_asset_ids(), expected);
+    }
+
+    #[test]
+    fn sort_grid_filmstrip_and_select_all_order_agree() {
+        // Capture-time order deliberately disagrees with rating order, so a
+        // materializer that forgets to sort (or sorts inconsistently) shows
+        // up as a mismatch between the grid, filmstrip, and select-all order.
+        let rows: &[(&str, &str, u8)] = &[
+            ("zebra.arw", "2026-06-13T07:00:00", 1),
+            ("alpha.arw", "2026-06-13T08:00:00", 5),
+            ("mike.arw", "2026-06-13T09:00:00", 3),
+        ];
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut ids = Vec::new();
+        for (name, cap, rating) in rows {
+            let mut a = fake_asset();
+            a.path = format!("/photos/{name}").into();
+            a.filename = (*name).to_string();
+            a.content_hash = format!("hash-{name}");
+            a.captured_at = Some((*cap).to_string());
+            a.metadata.captured_at = a.captured_at.clone();
+            let id = cat.insert_asset(&a).unwrap();
+            cat.set_rating(id, *rating).unwrap();
+            ids.push(id);
+        }
+
+        let mut app = RpeApp::new(cat);
+        app.reload_assets();
+        app.session.enter_module(Module::Develop);
+        app.set_sort(SortKey::Rating, SortOrder::Desc);
+
+        let grid_order = app.visible_asset_ids();
+        let items_order: Vec<AssetId> = app.visible_items().into_iter().map(|(id, _)| id).collect();
+
+        let mut harness = filmstrip_harness(app);
+        harness.run();
+        let filmstrip_order: Vec<AssetId> = harness
+            .state()
+            .visible_assets_ordered()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+
+        assert_eq!(grid_order, items_order, "grid ids vs grid items disagree");
+        assert_eq!(
+            grid_order, filmstrip_order,
+            "grid and filmstrip order disagree"
+        );
+        assert_ne!(
+            grid_order, ids,
+            "sanity: rating order must differ from capture-time insertion order"
+        );
+    }
+
+    #[test]
+    fn selection_order_agrees_with_grid_sections_when_grouped() {
+        // The grid, the Develop filmstrip, and Action::SelectAll must all
+        // resolve shift-click/select-all against the same flat order (#8). A
+        // regression here (e.g. one call site reading the flat sort order
+        // while another reads the grouped/deduped order) would silently
+        // desync range-select between views whenever grouping reorders assets
+        // relative to the flat sort.
+        // Filename-ascending interleaves the two ratings (alpha, bravo,
+        // charlie, delta); rating-grouped order pulls the two 2-stars
+        // (bravo, delta) together ahead of the two 5-stars (alpha, charlie),
+        // so grouping genuinely reshuffles relative to the flat sort.
+        let rows: &[(&str, u8)] = &[
+            ("alpha.arw", 5),
+            ("bravo.arw", 2),
+            ("charlie.arw", 5),
+            ("delta.arw", 2),
+        ];
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut by_name = std::collections::HashMap::new();
+        for (name, rating) in rows {
+            let mut a = fake_asset();
+            a.path = format!("/photos/{name}").into();
+            a.filename = (*name).to_string();
+            a.content_hash = format!("hash-{name}");
+            let id = cat.insert_asset(&a).unwrap();
+            cat.set_rating(id, *rating).unwrap();
+            by_name.insert(*name, id);
+        }
+
+        let mut app = RpeApp::new(cat);
+        app.reload_assets();
+        app.set_sort(SortKey::Filename, SortOrder::Asc);
+        app.set_group_by(Some(GroupBy::Rating));
+
+        let sections = app.visible_sections();
+        let expected_order = RpeApp::dedup_section_order(&sections);
+        // Sanity: grouping really did reorder relative to the flat sort.
+        assert_ne!(expected_order, app.visible_asset_ids());
+        assert_eq!(
+            app.selection_order(),
+            expected_order,
+            "selection_order must match the grid's grouped/deduped section order"
+        );
+
+        // A shift-click range from bravo to alpha (spanning the rating
+        // section boundary) — exercised via `Session::select_range`, the same
+        // logic `on_thumb_click`'s shift-click branch calls in both the grid
+        // and the filmstrip — must select the grouped-order slice, not the
+        // flat filename-order slice.
+        let order = app.selection_order();
+        app.session.select_single(by_name["bravo.arw"]);
+        app.session.select_range(&order, by_name["alpha.arw"]);
+
+        let bravo_pos = order
+            .iter()
+            .position(|id| *id == by_name["bravo.arw"])
+            .unwrap();
+        let alpha_pos = order
+            .iter()
+            .position(|id| *id == by_name["alpha.arw"])
+            .unwrap();
+        let (lo, hi) = if bravo_pos <= alpha_pos {
+            (bravo_pos, alpha_pos)
+        } else {
+            (alpha_pos, bravo_pos)
+        };
+        assert_eq!(app.session.selection(), &order[lo..=hi]);
+    }
+
+    #[test]
+    fn sort_tie_break_is_stable_filename() {
+        // Two assets tie on rating; the engine's filename tie-break must
+        // decide the order deterministically, not insertion order.
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut zebra = fake_asset();
+        zebra.path = "/photos/zebra.arw".into();
+        zebra.filename = "zebra.arw".into();
+        zebra.content_hash = "hash-zebra".into();
+        let zebra_id = cat.insert_asset(&zebra).unwrap();
+        cat.set_rating(zebra_id, 3).unwrap();
+
+        let mut alpha = fake_asset();
+        alpha.path = "/photos/alpha.arw".into();
+        alpha.filename = "alpha.arw".into();
+        alpha.content_hash = "hash-alpha".into();
+        let alpha_id = cat.insert_asset(&alpha).unwrap();
+        cat.set_rating(alpha_id, 3).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.set_sort(SortKey::Rating, SortOrder::Asc);
+        assert_eq!(app.visible_asset_ids(), vec![alpha_id, zebra_id]);
+
+        app.set_sort(SortKey::Rating, SortOrder::Desc);
+        assert_eq!(app.visible_asset_ids(), vec![zebra_id, alpha_id]);
+    }
+
+    #[test]
+    fn sort_bar_combo_and_direction_toggle_update_state() {
+        use egui_kittest::kittest::{By, Queryable};
+        let (app, _ids) = app_with_photos(3);
+        assert_eq!(app.sort_key, SortKey::CaptureTime);
+        assert_eq!(app.sort_order, SortOrder::Asc);
+
+        let mut harness =
+            egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.sort_bar(ui), app);
+        harness.set_size(egui::vec2(720.0, 60.0));
+        harness.run();
+
+        // Direction toggle flips Asc -> Desc.
+        harness.get_by_label("⏫").click();
+        harness.run();
+        assert_eq!(harness.state().sort_order, SortOrder::Desc);
+
+        // Opening the combo (identified by its currently selected value, since
+        // it has no separate accessible label) and picking a key updates
+        // sort_key.
+        harness
+            .get(
+                By::new()
+                    .role(egui::accesskit::Role::ComboBox)
+                    .value("Capture time"),
+            )
+            .click();
+        harness.run();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Rating")
+            .click();
+        harness.run();
+        assert_eq!(harness.state().sort_key, SortKey::Rating);
+    }
+
+    #[test]
+    fn group_none_renders_flat_order() {
+        // `group_by == None` must produce exactly one section whose id order
+        // equals `visible_asset_ids()` — the pre-grouping flat grid (#8).
+        let (app, ids) = app_with_photos(3);
+        assert_eq!(app.group_by, None);
+        let sections = app.visible_sections();
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].1, app.visible_asset_ids());
+        assert_eq!(sections[0].1, ids);
+    }
+
+    #[test]
+    fn group_by_rating_sections_in_key_order() {
+        let (mut app, ids) = app_with_photos(3);
+        app.set_rating(ids[0], 2);
+        app.set_rating(ids[1], 5);
+        app.set_rating(ids[2], 2);
+
+        app.set_group_by(Some(GroupBy::Rating));
+        let sections = app.visible_sections();
+
+        // Keys are "N star" strings in BTreeMap (lexical) order, matching
+        // `rpe_catalog::group` (#8) — single digits sort correctly lexically.
+        let keys: Vec<&str> = sections.iter().map(|(k, _)| k.as_str()).collect();
+        let mut sorted_keys = keys.clone();
+        sorted_keys.sort();
+        assert_eq!(keys, sorted_keys, "sections must be in key-sorted order");
+
+        let two_star = sections
+            .iter()
+            .find(|(k, _)| k == "2 star")
+            .expect("2 star section");
+        assert_eq!(two_star.1, vec![ids[0], ids[2]]);
+        let five_star = sections
+            .iter()
+            .find(|(k, _)| k == "5 star")
+            .expect("5 star section");
+        assert_eq!(five_star.1, vec![ids[1]]);
+    }
+
+    #[test]
+    fn group_within_section_respects_active_sort() {
+        // Rating-group two photos that tie on rating but differ in filename;
+        // sort by filename descending and confirm the section preserves that
+        // order rather than insertion order (#8, decision 3: group over the
+        // already-sorted visible list, no per-section re-sort).
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut zebra = fake_asset();
+        zebra.path = "/photos/zebra.arw".into();
+        zebra.filename = "zebra.arw".into();
+        zebra.content_hash = "hash-zebra".into();
+        let zebra_id = cat.insert_asset(&zebra).unwrap();
+        cat.set_rating(zebra_id, 3).unwrap();
+
+        let mut alpha = fake_asset();
+        alpha.path = "/photos/alpha.arw".into();
+        alpha.filename = "alpha.arw".into();
+        alpha.content_hash = "hash-alpha".into();
+        let alpha_id = cat.insert_asset(&alpha).unwrap();
+        cat.set_rating(alpha_id, 3).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.set_sort(SortKey::Filename, SortOrder::Desc);
+        app.set_group_by(Some(GroupBy::Rating));
+
+        let sections = app.visible_sections();
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].1, vec![zebra_id, alpha_id]);
+    }
+
+    #[test]
+    fn group_keys_match_engine() {
+        // Guards GUI/engine keying drift (#8, decision 2): for every asset and
+        // dimension, `visible_sections`'s bucket membership must agree with
+        // `GroupBy::keys_for`, the same function `rpe_catalog::group` uses.
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut a = fake_asset_n(0);
+        a.filename = "a.arw".into();
+        let a_id = cat.insert_asset(&a).unwrap();
+        cat.set_rating(a_id, 4).unwrap();
+        cat.add_tag(a_id, "birds").unwrap();
+        cat.add_tag(a_id, "wildlife").unwrap();
+
+        let mut b = fake_asset_n(1);
+        b.filename = "b.arw".into();
+        let b_id = cat.insert_asset(&b).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.reload_assets();
+
+        for by in GroupBy::ALL {
+            app.set_group_by(Some(by));
+            let sections = app.visible_sections();
+            for (id, asset) in [
+                (a_id, app.asset(a_id).unwrap().clone()),
+                (b_id, app.asset(b_id).unwrap().clone()),
+            ] {
+                let expected_keys = by.keys_for(&asset);
+                for k in &expected_keys {
+                    let (_, ids) = sections
+                        .iter()
+                        .find(|(key, _)| key == k)
+                        .unwrap_or_else(|| panic!("missing section {k:?} for {by:?}"));
+                    assert!(ids.contains(&id), "section {k:?} missing asset {id}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn group_by_tag_multitag_asset_in_multiple_sections() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut a = fake_asset_n(0);
+        a.filename = "a.arw".into();
+        let id = cat.insert_asset(&a).unwrap();
+        cat.add_tag(id, "birds").unwrap();
+        cat.add_tag(id, "wildlife").unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.reload_assets();
+        app.set_group_by(Some(GroupBy::Tag));
+
+        let sections = app.visible_sections();
+        let membership = sections.iter().filter(|(_, ids)| ids.contains(&id)).count();
+        assert_eq!(membership, 2, "multi-tag asset must join both tag sections");
+    }
+
+    #[test]
+    fn group_tag_selection_order_dedupes_first_occurrence() {
+        // The flat `order` passed to `on_thumb_click`/`select_range` must
+        // dedupe an id that appears in multiple Tag sections, keeping its
+        // first occurrence's position — otherwise shift-range math double
+        // counts it (#8, decision 6, the load-bearing hazard).
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut multi = fake_asset_n(0);
+        multi.filename = "a.arw".into();
+        let multi_id = cat.insert_asset(&multi).unwrap();
+        cat.add_tag(multi_id, "birds").unwrap();
+        cat.add_tag(multi_id, "wildlife").unwrap();
+
+        let mut single = fake_asset_n(1);
+        single.filename = "b.arw".into();
+        let single_id = cat.insert_asset(&single).unwrap();
+        cat.add_tag(single_id, "birds").unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.reload_assets();
+        app.set_group_by(Some(GroupBy::Tag));
+
+        let sections = app.visible_sections();
+        // Reproduce library_view's flat-order construction.
+        let mut order: Vec<AssetId> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (_, ids) in &sections {
+            for id in ids {
+                if seen.insert(*id) {
+                    order.push(*id);
+                }
+            }
+        }
+
+        let occurrences = order.iter().filter(|id| **id == multi_id).count();
+        assert_eq!(occurrences, 1, "deduped order must list each id once");
+        assert!(order.contains(&single_id));
+    }
+
+    #[test]
+    fn group_partitions_filtered_set_only() {
+        // Grouping must partition the already-filtered visible list, never the
+        // full catalog (#8, decision 8).
+        let (mut app, ids) = app_with_photos(3);
+        app.set_rating(ids[0], 5);
+        app.set_rating(ids[1], 2);
+        app.set_rating(ids[2], 5);
+
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtLeast(5)),
+            ..Default::default()
+        });
+        app.set_group_by(Some(GroupBy::Rating));
+
+        let sections = app.visible_sections();
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].0, "5 star");
+        let all_ids: Vec<AssetId> = sections.iter().flat_map(|(_, ids)| ids.clone()).collect();
+        assert!(
+            !all_ids.contains(&ids[1]),
+            "filtered-out asset must not appear"
+        );
+    }
+
+    #[test]
+    fn group_bar_combo_updates_state() {
+        use egui_kittest::kittest::{By, Queryable};
+        let (app, _ids) = app_with_photos(3);
+        assert_eq!(app.group_by, None);
+
+        let mut harness =
+            egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.group_bar(ui), app);
+        harness.set_size(egui::vec2(720.0, 60.0));
+        harness.run();
+
+        harness
+            .get(
+                By::new()
+                    .role(egui::accesskit::Role::ComboBox)
+                    .value("None"),
+            )
+            .click();
+        harness.run();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Date")
+            .click();
+        harness.run();
+        assert_eq!(harness.state().group_by, Some(GroupBy::Date));
+
+        harness
+            .get(
+                By::new()
+                    .role(egui::accesskit::Role::ComboBox)
+                    .value("Date"),
+            )
+            .click();
+        harness.run();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "None")
+            .click();
+        harness.run();
+        assert_eq!(harness.state().group_by, None);
+    }
+
+    #[test]
     fn relink_report_reloads_repaired_paths_and_status() {
         let cat = Catalog::open_in_memory().unwrap();
         let mut asset = fake_asset_n(0);
@@ -9528,7 +10249,7 @@ mod smoke {
     /// An app whose catalog holds one asset per given path, so `folder_tree`
     /// builds a nested sidebar. Content hashes are made unique per row (the
     /// catalog dedups by hash).
-    fn app_with_folder_paths(paths: &[&str]) -> RpeApp {
+    fn app_with_folder_paths(paths: &[&str], settings_path: PathBuf) -> RpeApp {
         let cat = Catalog::open_in_memory().unwrap();
         for (i, p) in paths.iter().enumerate() {
             let mut asset = fake_asset();
@@ -9541,22 +10262,7 @@ mod smoke {
             asset.content_hash = format!("hash-{i}");
             cat.insert_asset(&asset).unwrap();
         }
-        RpeApp::new(cat)
-    }
-
-    /// Sets `RPE_CONFIG_DIR` for the duration of `body`, restoring it after, so
-    /// a test that persists settings never touches the developer's real profile
-    /// (same scoped-env posture as `with_feed_base_url`).
-    fn with_config_dir<R>(dir: &Path, body: impl FnOnce() -> R) -> R {
-        // SAFETY: single-process test env var mutation; restored before return.
-        let previous = std::env::var_os("RPE_CONFIG_DIR");
-        unsafe { std::env::set_var("RPE_CONFIG_DIR", dir) };
-        let result = body();
-        match previous {
-            Some(v) => unsafe { std::env::set_var("RPE_CONFIG_DIR", v) },
-            None => unsafe { std::env::remove_var("RPE_CONFIG_DIR") },
-        }
-        result
+        RpeApp::new_with_settings_path(cat, Some(settings_path))
     }
 
     // Synthetic assets point at paths that don't exist on disk, so every folder
@@ -9567,79 +10273,81 @@ mod smoke {
     fn folder_tree_triangle_collapses_descendants_and_persists() {
         use egui_kittest::kittest::Queryable as _;
         let cfg = tempfile::tempdir().unwrap();
-        with_config_dir(cfg.path(), || {
-            // Two photos in the same subfolder → "photos" is the only parent
-            // (the sole triangle); "2024" is a leaf. Hermetic config dir means the
-            // app starts with nothing collapsed regardless of the dev's profile.
-            let app = app_with_folder_paths(&["/photos/2024/a.arw", "/photos/2024/b.arw"]);
-            let mut harness = library_harness(app);
-            assert!(harness.state().settings.collapsed_folders.is_empty());
+        let settings_path = cfg.path().join("settings.json");
+        // Two photos in the same subfolder → "photos" is the only parent
+        // (the sole triangle); "2024" is a leaf. Hermetic config dir means the
+        // app starts with nothing collapsed regardless of the dev's profile.
+        let app = app_with_folder_paths(
+            &["/photos/2024/a.arw", "/photos/2024/b.arw"],
+            settings_path.clone(),
+        );
+        let mut harness = library_harness(app);
+        assert!(harness.state().settings.collapsed_folders.is_empty());
 
-            // Both the parent and its descendant render initially.
-            assert!(harness.query_by_label("photos (2) !").is_some());
-            assert!(harness.query_by_label("2024 (2) !").is_some());
+        // Both the parent and its descendant render initially.
+        assert!(harness.query_by_label("photos (2) !").is_some());
+        assert!(harness.query_by_label("2024 (2) !").is_some());
 
-            // Clicking the collapse triangle hides the descendant and records the
-            // collapse (keyed by the parent's own path) — without filtering.
-            harness.get_by_label("▾").click();
-            harness.run();
-            assert!(
-                harness
-                    .state()
-                    .settings
-                    .collapsed_folders
-                    .contains(&PathBuf::from("/photos")),
-                "collapsing records the folder's own path"
-            );
-            assert!(
-                harness.state().library_filter.is_none(),
-                "triangle must not filter"
-            );
-            assert!(
-                harness.query_by_label("2024 (2) !").is_none(),
-                "descendant row is hidden while the parent is collapsed"
-            );
-            assert!(harness.query_by_label("photos (2) !").is_some());
-
-            // The collapse persisted to the hermetic settings.json, so a fresh
-            // load sees it — this is what survives a restart (#230).
-            let reloaded = Settings::load();
-            assert!(reloaded
+        // Clicking the collapse triangle hides the descendant and records the
+        // collapse (keyed by the parent's own path) — without filtering.
+        harness.get_by_label("▾").click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .settings
                 .collapsed_folders
-                .contains(&PathBuf::from("/photos")));
+                .contains(&PathBuf::from("/photos")),
+            "collapsing records the folder's own path"
+        );
+        assert!(
+            harness.state().library_filter.is_none(),
+            "triangle must not filter"
+        );
+        assert!(
+            harness.query_by_label("2024 (2) !").is_none(),
+            "descendant row is hidden while the parent is collapsed"
+        );
+        assert!(harness.query_by_label("photos (2) !").is_some());
 
-            // Expanding restores the descendant.
-            harness.get_by_label("▸").click();
-            harness.run();
-            assert!(harness.state().settings.collapsed_folders.is_empty());
-            assert!(harness.query_by_label("2024 (2) !").is_some());
-        });
+        // The collapse persisted to the hermetic settings.json, so a fresh
+        // load sees it — this is what survives a restart (#230).
+        let reloaded = Settings::load_from(&settings_path);
+        assert!(reloaded
+            .collapsed_folders
+            .contains(&PathBuf::from("/photos")));
+
+        // Expanding restores the descendant.
+        harness.get_by_label("▸").click();
+        harness.run();
+        assert!(harness.state().settings.collapsed_folders.is_empty());
+        assert!(harness.query_by_label("2024 (2) !").is_some());
     }
 
     #[test]
     fn folder_label_click_filters_without_collapsing() {
         use egui_kittest::kittest::Queryable as _;
         let cfg = tempfile::tempdir().unwrap();
-        with_config_dir(cfg.path(), || {
-            let app = app_with_folder_paths(&["/photos/2024/a.arw", "/photos/2024/b.arw"]);
-            let mut harness = library_harness(app);
+        let settings_path = cfg.path().join("settings.json");
+        let app =
+            app_with_folder_paths(&["/photos/2024/a.arw", "/photos/2024/b.arw"], settings_path);
+        let mut harness = library_harness(app);
 
-            // Clicking the label (not the triangle) filters the library and
-            // leaves the collapse state untouched.
-            harness.get_by_label("photos (2) !").click();
-            harness.run();
-            assert_eq!(
-                harness.state().library_filter,
-                Some(LibraryFilter::Folder(rpe_catalog::FolderFilter::Known(
-                    PathBuf::from("/photos")
-                )))
-            );
-            assert!(
-                harness.state().settings.collapsed_folders.is_empty(),
-                "selecting a folder must not collapse it"
-            );
-            assert!(harness.query_by_label("2024 (2) !").is_some());
-        });
+        // Clicking the label (not the triangle) filters the library and
+        // leaves the collapse state untouched.
+        harness.get_by_label("photos (2) !").click();
+        harness.run();
+        assert_eq!(
+            harness.state().library_filter,
+            Some(LibraryFilter::Folder(rpe_catalog::FolderFilter::Known(
+                PathBuf::from("/photos")
+            )))
+        );
+        assert!(
+            harness.state().settings.collapsed_folders.is_empty(),
+            "selecting a folder must not collapse it"
+        );
+        assert!(harness.query_by_label("2024 (2) !").is_some());
     }
 
     /// Collapsing a folder must hide *all* descendants, including ones that sort
@@ -9649,29 +10357,30 @@ mod smoke {
     fn collapsing_hides_non_adjacent_descendants() {
         use egui_kittest::kittest::Queryable as _;
         let cfg = tempfile::tempdir().unwrap();
-        with_config_dir(cfg.path(), || {
-            // Sorted by path: "/trip", "/trip-notes", "/trip/raw" — the sibling
-            // "/trip-notes" sorts between "/trip" and its child "/trip/raw".
-            let app =
-                app_with_folder_paths(&["/trip/raw/a.arw", "/trip-notes/b.arw", "/trip/c.arw"]);
-            let mut harness = library_harness(app);
-            assert!(harness.query_by_label("raw (1) !").is_some());
+        let settings_path = cfg.path().join("settings.json");
+        // Sorted by path: "/trip", "/trip-notes", "/trip/raw" — the sibling
+        // "/trip-notes" sorts between "/trip" and its child "/trip/raw".
+        let app = app_with_folder_paths(
+            &["/trip/raw/a.arw", "/trip-notes/b.arw", "/trip/c.arw"],
+            settings_path,
+        );
+        let mut harness = library_harness(app);
+        assert!(harness.query_by_label("raw (1) !").is_some());
 
-            harness
-                .state_mut()
-                .settings
-                .collapsed_folders
-                .insert(PathBuf::from("/trip"));
-            harness.run();
-            assert!(
-                harness.query_by_label("raw (1) !").is_none(),
-                "the non-adjacent child of a collapsed folder must still hide"
-            );
-            assert!(
-                harness.query_by_label("trip-notes (1) !").is_some(),
-                "an unrelated sibling stays visible"
-            );
-        });
+        harness
+            .state_mut()
+            .settings
+            .collapsed_folders
+            .insert(PathBuf::from("/trip"));
+        harness.run();
+        assert!(
+            harness.query_by_label("raw (1) !").is_none(),
+            "the non-adjacent child of a collapsed folder must still hide"
+        );
+        assert!(
+            harness.query_by_label("trip-notes (1) !").is_some(),
+            "an unrelated sibling stays visible"
+        );
     }
 
     /// Headless harness rendering the pieces photo navigation flows through —
@@ -10342,24 +11051,6 @@ mod smoke {
         panic!("update check did not finish in time");
     }
 
-    /// Sets `RPE_UPDATE_FEED_BASE_URL` for the duration of `body`, restoring
-    /// (or clearing) it afterward. Tests in this module never run this env var
-    /// concurrently with each other (Rust's test harness runs `#[test]`s in
-    /// parallel by default, so this is scoped narrowly and restored
-    /// immediately to minimize cross-test interference).
-    fn with_feed_base_url<R>(url: &str, body: impl FnOnce() -> R) -> R {
-        use rpe_update::gitlab::BASE_URL_ENV_VAR;
-        // SAFETY: single-process test env var mutation; restored before return.
-        let previous = std::env::var_os(BASE_URL_ENV_VAR);
-        unsafe { std::env::set_var(BASE_URL_ENV_VAR, url) };
-        let result = body();
-        match previous {
-            Some(v) => unsafe { std::env::set_var(BASE_URL_ENV_VAR, v) },
-            None => unsafe { std::env::remove_var(BASE_URL_ENV_VAR) },
-        }
-        result
-    }
-
     fn release_json(tag: &str) -> String {
         format!(
             "[{{\"tag_name\":\"{tag}\",\"description\":\"Notes: something changed.\",\"assets\":{{\"links\":[]}}}}]"
@@ -10373,15 +11064,14 @@ mod smoke {
         let body = http_ok_json(&release_json(&current_tag));
         let base_url = serve_once(Box::leak(body.into_boxed_str()));
 
-        let (app, _ids) = app_with_photos(1);
+        let (mut app, _ids) = app_with_photos(1);
+        app.update_feed_base_url = Some(base_url);
         let mut harness = settings_overlay_harness(app);
         harness.get_by_label("Updates").click();
         harness.run();
 
-        with_feed_base_url(&base_url, || {
-            harness.get_by_label("Check now").click();
-            run_until_check_finishes(&mut harness);
-        });
+        harness.get_by_label("Check now").click();
+        run_until_check_finishes(&mut harness);
 
         assert!(matches!(
             harness.state().last_update_check,

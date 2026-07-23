@@ -43,6 +43,7 @@ pub use raw::{
     DecodedRaw, DNG_SOFTWARE,
 };
 pub use render::{
-    CpuRenderer, Histogram, RenderOutput, RenderParams, RenderStage, RenderedImage, Renderer,
-    RgbHistogram, WorkingImage,
+    ClipModes, ClipSummary, CpuRenderer, Histogram, RenderOutput, RenderParams, RenderStage,
+    RenderedImage, Renderer, RgbHistogram, WorkingImage, CLIP_OVERLAY_ALPHA, HIGH_CLIP_COLORS,
+    LOW_CLIP_COLORS,
 };

@@ -48,8 +48,7 @@ impl GitHubReleaseFeed {
     /// Builds a feed for `owner/repo`, taking the base URL from
     /// [`BASE_URL_ENV_VAR`] if set, otherwise [`DEFAULT_BASE_URL`].
     pub fn from_env(owner: impl Into<String>, repo: impl Into<String>) -> Self {
-        let base_url =
-            std::env::var(BASE_URL_ENV_VAR).unwrap_or_else(|_| DEFAULT_BASE_URL.to_string());
+        let base_url = crate::resolve_base_url(std::env::var(BASE_URL_ENV_VAR), DEFAULT_BASE_URL);
         Self::new(base_url, owner, repo)
     }
 
@@ -254,19 +253,18 @@ mod tests {
 
     #[test]
     fn from_env_defaults_to_github_when_unset() {
-        // SAFETY: single-threaded test, no other test in this module reads/writes this var.
-        unsafe { std::env::remove_var(BASE_URL_ENV_VAR) };
-        let feed = GitHubReleaseFeed::from_env("asheptunov", "raw-photo-editor");
-        assert_eq!(feed.base_url, DEFAULT_BASE_URL);
+        assert_eq!(
+            crate::resolve_base_url(Err(std::env::VarError::NotPresent), DEFAULT_BASE_URL),
+            DEFAULT_BASE_URL
+        );
     }
 
     #[test]
     fn from_env_honors_override() {
-        // SAFETY: single-threaded test; restores the var afterward.
-        unsafe { std::env::set_var(BASE_URL_ENV_VAR, "http://127.0.0.1:9") };
-        let feed = GitHubReleaseFeed::from_env("asheptunov", "raw-photo-editor");
-        assert_eq!(feed.base_url, "http://127.0.0.1:9");
-        unsafe { std::env::remove_var(BASE_URL_ENV_VAR) };
+        assert_eq!(
+            crate::resolve_base_url(Ok("http://127.0.0.1:9".to_string()), DEFAULT_BASE_URL,),
+            "http://127.0.0.1:9"
+        );
     }
 
     #[test]

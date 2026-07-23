@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::model::{Asset, ColorLabel, Flag, ImportId};
+use crate::model::{Asset, AssetId, ColorLabel, Flag, ImportId};
 
 /// Criteria for narrowing a set of assets. All set fields must match (AND).
 #[derive(Debug, Clone, Default)]
@@ -274,6 +274,18 @@ pub enum SortKey {
 }
 
 impl SortKey {
+    /// Every variant, in the order UIs should list them. A `match` would
+    /// force call sites to update on a new variant; a hand-written list
+    /// wouldn't, so this is the one array literal callers should copy from.
+    pub const ALL: [SortKey; 6] = [
+        SortKey::CaptureTime,
+        SortKey::ImportTime,
+        SortKey::Rating,
+        SortKey::Filename,
+        SortKey::Iso,
+        SortKey::FocalLength,
+    ];
+
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "capture" | "capture_time" | "date" | "captured" => Some(SortKey::CaptureTime),
@@ -293,9 +305,21 @@ pub enum SortOrder {
     Desc,
 }
 
-/// Sort assets in place.
-pub fn sort(assets: &mut [Asset], key: SortKey, order: SortOrder) {
+impl SortOrder {
+    pub fn toggled(self) -> Self {
+        match self {
+            SortOrder::Asc => SortOrder::Desc,
+            SortOrder::Desc => SortOrder::Asc,
+        }
+    }
+}
+
+/// Sort assets in place. Works on `[Asset]` or `[&Asset]` alike, so callers
+/// that only need a re-ordered view (e.g. a GUI's filtered subset) can sort
+/// borrows instead of cloning every matching asset.
+pub fn sort<T: std::borrow::Borrow<Asset>>(assets: &mut [T], key: SortKey, order: SortOrder) {
     assets.sort_by(|a, b| {
+        let (a, b) = (a.borrow(), b.borrow());
         let ord = match key {
             SortKey::CaptureTime => a.captured_at.cmp(&b.captured_at),
             SortKey::ImportTime => a.imported_at.cmp(&b.imported_at),
@@ -337,6 +361,22 @@ pub enum GroupBy {
 }
 
 impl GroupBy {
+    /// Every variant, in the order UIs should list them. A `match` would
+    /// force call sites to update on a new variant; a hand-written list
+    /// wouldn't, so this is the one array literal callers should copy from.
+    pub const ALL: [GroupBy; 10] = [
+        GroupBy::Date,
+        GroupBy::Rating,
+        GroupBy::Label,
+        GroupBy::Flag,
+        GroupBy::Make,
+        GroupBy::Model,
+        GroupBy::Lens,
+        GroupBy::Tag,
+        GroupBy::Folder,
+        GroupBy::Import,
+    ];
+
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "date" | "day" => Some(GroupBy::Date),
@@ -352,23 +392,14 @@ impl GroupBy {
             _ => None,
         }
     }
-}
 
-/// A named group of assets.
-#[derive(Debug, Clone)]
-pub struct Group {
-    pub key: String,
-    pub assets: Vec<Asset>,
-}
-
-/// Partition assets into groups. Groups are returned sorted by key; an asset
-/// with multiple tags appears in each of its tag groups.
-pub fn group(assets: Vec<Asset>, by: GroupBy) -> Vec<Group> {
-    use std::collections::BTreeMap;
-    let mut map: BTreeMap<String, Vec<Asset>> = BTreeMap::new();
-
-    for a in assets {
-        let keys: Vec<String> = match by {
+    /// The group key(s) one asset falls into under this dimension — the
+    /// per-asset core of [`group`]. An asset can fall into multiple groups
+    /// (e.g. one per tag under `GroupBy::Tag`); most dimensions produce
+    /// exactly one key. Shared by `group` and the GUI's section builder so
+    /// the two can't disagree on keying (#8).
+    pub fn keys_for(self, a: &Asset) -> Vec<String> {
+        match self {
             GroupBy::Date => vec![a
                 .captured_at
                 .as_deref()
@@ -396,22 +427,63 @@ pub fn group(assets: Vec<Asset>, by: GroupBy) -> Vec<Group> {
                     a.cull.tags.clone()
                 }
             }
-            GroupBy::Folder => vec![asset_folder(&a)
+            GroupBy::Folder => vec![asset_folder(a)
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "(unknown folder)".to_string())],
             GroupBy::Import => vec![a
                 .import_id
                 .map(|id| format!("import {id}"))
                 .unwrap_or_else(|| "(untracked)".to_string())],
-        };
-        for k in keys {
-            map.entry(k).or_default().push(a.clone());
+        }
+    }
+}
+
+/// A named group of assets.
+#[derive(Debug, Clone)]
+pub struct Group {
+    pub key: String,
+    pub assets: Vec<Asset>,
+}
+
+/// Partition assets into groups. Groups are returned sorted by key; an asset
+/// with multiple tags appears in each of its tag groups.
+pub fn group(assets: Vec<Asset>, by: GroupBy) -> Vec<Group> {
+    partition(&assets, by, |a| a.clone())
+        .into_iter()
+        .map(|(key, assets)| Group { key, assets })
+        .collect()
+}
+
+/// Partition assets into `(key, ids)` sections, in the same key-sorted order
+/// as [`group`] (they share this function). Cheaper than `group` for callers
+/// that only need ids, not owned/cloned assets — e.g. a GUI selecting a
+/// section's thumbnails by id.
+pub fn group_ids<T: std::borrow::Borrow<Asset>>(
+    assets: &[T],
+    by: GroupBy,
+) -> Vec<(String, Vec<AssetId>)> {
+    partition(assets, by, |a| a.id)
+}
+
+/// Shared assembly core of [`group`]/[`group_ids`]: bucket `assets` by
+/// `by.keys_for`, then return buckets in `BTreeMap` (i.e. key-sorted) order.
+/// `push` extracts whatever payload the caller wants to keep per membership.
+fn partition<T: std::borrow::Borrow<Asset>, U>(
+    assets: &[T],
+    by: GroupBy,
+    push: impl Fn(&Asset) -> U,
+) -> Vec<(String, Vec<U>)> {
+    use std::collections::BTreeMap;
+    let mut map: BTreeMap<String, Vec<U>> = BTreeMap::new();
+
+    for a in assets {
+        let a = a.borrow();
+        for k in by.keys_for(a) {
+            map.entry(k).or_default().push(push(a));
         }
     }
 
-    map.into_iter()
-        .map(|(key, assets)| Group { key, assets })
-        .collect()
+    map.into_iter().collect()
 }
 
 fn non_empty(s: &str) -> String {
@@ -473,4 +545,58 @@ pub(crate) fn default_order(a: &Asset, b: &Asset) -> Ordering {
         .cmp(&b.captured_at.is_none())
         .then_with(|| a.captured_at.cmp(&b.captured_at))
         .then_with(|| a.filename.cmp(&b.filename))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_key_all_covers_every_variant_parse_maps_to() {
+        // ALL is a hand-maintained list (Rust has no compiler-enforced
+        // enum-exhaustive array); cross-check it against `parse`'s match arms
+        // so a new SortKey variant is caught here even though ALL itself
+        // isn't exhaustiveness-checked.
+        for (text, key) in [
+            ("capture", SortKey::CaptureTime),
+            ("import", SortKey::ImportTime),
+            ("rating", SortKey::Rating),
+            ("filename", SortKey::Filename),
+            ("iso", SortKey::Iso),
+            ("focal", SortKey::FocalLength),
+        ] {
+            assert_eq!(SortKey::parse(text), Some(key));
+            assert!(SortKey::ALL.contains(&key), "{key:?} missing from ALL");
+        }
+        assert_eq!(SortKey::ALL.len(), 6, "update ALL when adding a variant");
+    }
+
+    #[test]
+    fn sort_order_toggled_flips_and_is_its_own_inverse() {
+        assert_eq!(SortOrder::Asc.toggled(), SortOrder::Desc);
+        assert_eq!(SortOrder::Desc.toggled(), SortOrder::Asc);
+        assert_eq!(SortOrder::Asc.toggled().toggled(), SortOrder::Asc);
+    }
+
+    #[test]
+    fn group_by_all_covers_every_variant_parse_maps_to() {
+        // Mirrors `sort_key_all_covers_every_variant_parse_maps_to`: ALL is
+        // hand-maintained, so cross-check it against `parse`'s match arms.
+        for (text, key) in [
+            ("date", GroupBy::Date),
+            ("rating", GroupBy::Rating),
+            ("label", GroupBy::Label),
+            ("flag", GroupBy::Flag),
+            ("make", GroupBy::Make),
+            ("model", GroupBy::Model),
+            ("lens", GroupBy::Lens),
+            ("tag", GroupBy::Tag),
+            ("folder", GroupBy::Folder),
+            ("import", GroupBy::Import),
+        ] {
+            assert_eq!(GroupBy::parse(text), Some(key));
+            assert!(GroupBy::ALL.contains(&key), "{key:?} missing from ALL");
+        }
+        assert_eq!(GroupBy::ALL.len(), 10, "update ALL when adding a variant");
+    }
 }

@@ -186,6 +186,74 @@ fn filter_sort_group() {
     assert_eq!(groups.iter().map(|g| g.assets.len()).sum::<usize>(), 3);
 }
 
+/// `group()` is defined in terms of `GroupBy::keys_for` (#8); this asserts the
+/// refactor didn't change `group`'s output, and that the two agree per-asset
+/// for every dimension, including the multi-tag case where one asset lands in
+/// more than one group.
+#[test]
+fn group_matches_keys_for_every_dimension() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let a = cat
+        .insert_asset(&new_asset("/p/a.arw", "h-a", "2026-06-13T08:00:00", 100))
+        .unwrap();
+    let b = cat
+        .insert_asset(&new_asset("/p/b.arw", "h-b", "2026-06-14T09:00:00", 800))
+        .unwrap();
+
+    cat.set_rating(a, 5).unwrap();
+    cat.set_flag(a, Flag::Pick).unwrap();
+    cat.set_label(a, ColorLabel::Red).unwrap();
+    cat.add_tag(a, "birds").unwrap();
+    cat.add_tag(a, "wildlife").unwrap();
+    // b is left at defaults so the "(untagged)"/"0 star"/unset-label buckets
+    // are exercised too.
+
+    let assets = cat.all_assets().unwrap();
+    for by in GroupBy::ALL {
+        let groups = group(assets.clone(), by);
+        // Reconstruct group()'s output from keys_for and assert they agree:
+        // every (key, asset) pair `group` produced also appears in keys_for,
+        // and vice versa.
+        for asset in &assets {
+            let keys = by.keys_for(asset);
+            for k in &keys {
+                let g = groups.iter().find(|g| &g.key == k).unwrap_or_else(|| {
+                    panic!("group() missing key {k:?} for {by:?} that keys_for produced")
+                });
+                assert!(
+                    g.assets.iter().any(|ga| ga.id == asset.id),
+                    "group {k:?} under {by:?} missing asset {}",
+                    asset.id
+                );
+            }
+        }
+        let total_keys: usize = assets.iter().map(|a| by.keys_for(a).len()).sum();
+        let total_memberships: usize = groups.iter().map(|g| g.assets.len()).sum();
+        assert_eq!(
+            total_keys, total_memberships,
+            "membership count mismatch for {by:?}"
+        );
+    }
+
+    // The tag hazard: `a` has two tags, so it must appear in two Tag groups.
+    let tag_groups = group(assets.clone(), GroupBy::Tag);
+    let a_membership_count = tag_groups
+        .iter()
+        .filter(|g| g.assets.iter().any(|ga| ga.id == a))
+        .count();
+    assert_eq!(
+        a_membership_count, 2,
+        "multi-tag asset should join 2 groups"
+    );
+    assert_eq!(by_keys_for_tag_count(&cat, a), 2);
+    assert_eq!(by_keys_for_tag_count(&cat, b), 1); // "(untagged)"
+}
+
+fn by_keys_for_tag_count(cat: &Catalog, id: rpe_catalog::AssetId) -> usize {
+    let asset = cat.get(id).unwrap().unwrap();
+    GroupBy::Tag.keys_for(&asset).len()
+}
+
 #[test]
 fn folder_tree_and_filtering_are_derived_from_asset_paths() {
     let cat = Catalog::open_in_memory().unwrap();

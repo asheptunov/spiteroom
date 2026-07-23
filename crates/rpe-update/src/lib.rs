@@ -53,3 +53,29 @@ pub use install::InstallCommand;
 pub use outcome::{check_for_update, UpdateOutcome};
 pub use sums::Sums;
 pub use version::Version;
+
+/// Resolves a feed base URL from a previously-read environment value. Keeping
+/// this pure lets tests cover the environment contract without mutating the
+/// process environment, which is unsafe in a multithreaded process.
+pub(crate) fn resolve_base_url(
+    env_value: std::result::Result<String, std::env::VarError>,
+    default: &str,
+) -> String {
+    env_value.unwrap_or_else(|_| default.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    #[test]
+    fn resolve_base_url_uses_default_for_non_unicode_input() {
+        assert_eq!(
+            super::resolve_base_url(
+                Err(std::env::VarError::NotUnicode(OsString::from("bad"))),
+                "default"
+            ),
+            "default"
+        );
+    }
+}
