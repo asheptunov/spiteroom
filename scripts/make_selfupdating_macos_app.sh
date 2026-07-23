@@ -99,6 +99,15 @@ set -u
 
 CLONE="$repo_root"
 BIN="\$CLONE/target/release/rpe-gui"
+# The commit the current binary was built from. Comparing this to HEAD (rather
+# than to whether *this* launch's pull moved HEAD) means an out-of-band pull —
+# a manual 'git pull', another worktree, an editor — can't leave a stale binary
+# running: we rebuild whenever the binary is behind HEAD. The stamp lives under
+# Application Support, which a .app-launched process can always write; the
+# clone's target/ dir under the home tree may be blocked by macOS TCC, which
+# would silently drop the stamp and force a needless rebuild every launch.
+STAMP_DIR="\$HOME/Library/Application Support/RawPhotoEditor"
+STAMP="\$STAMP_DIR/.rpe-gui-built-commit"
 LOG="\$HOME/Library/Logs/RawPhotoEditor-update.log"
 
 mkdir -p "\$(dirname "\$LOG")"
@@ -112,14 +121,19 @@ notify() { /usr/bin/osascript -e "display notification \"\$1\" with title \"Raw 
 launch() { [[ -x "\$BIN" ]] && exec "\$BIN" "\$@"; }
 
 if [[ -d "\$CLONE/.git" ]] && cd "\$CLONE"; then
-	before="\$(git rev-parse HEAD 2>/dev/null || echo none)"
 	if git pull --ff-only >>"\$LOG" 2>&1; then :; else
 		notify "Offline or no fast-forward — opening current build."
 	fi
-	after="\$(git rev-parse HEAD 2>/dev/null || echo none)"
-	if [[ "\$before" != "\$after" || ! -x "\$BIN" ]]; then
+	head="\$(git rev-parse HEAD 2>/dev/null || echo none)"
+	built="\$(cat "\$STAMP" 2>/dev/null || echo none)"
+
+	# Rebuild whenever the built binary is behind HEAD (or there's no binary
+	# yet); stamp the commit on success so the next launch can tell.
+	if [[ "\$built" != "\$head" || ! -x "\$BIN" ]]; then
 		notify "Updating — building latest…"
 		if cargo build -p rpe-gui --release >>"\$LOG" 2>&1; then
+			mkdir -p "\$STAMP_DIR"
+			echo "\$head" >"\$STAMP"
 			notify "Updated to \$(git rev-parse --short HEAD 2>/dev/null). Launching."
 		else
 			notify "Build failed — opening last good version."
