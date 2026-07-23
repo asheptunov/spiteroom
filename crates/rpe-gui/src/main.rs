@@ -7927,6 +7927,8 @@ mod smoke {
                         after_tex: &tex,
                         before_tex: None,
                         compare,
+                        clip_source: None,
+                        clip_generation: 0,
                     },
                 );
             },
