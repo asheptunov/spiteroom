@@ -539,6 +539,9 @@ struct RpeApp {
     preview_wheel_points: f32,
     /// Keyboard bindings loaded from the user profile, with defaults as fallback.
     keymap: Keymap,
+    /// Test-only destination for an injected keymap file.
+    #[cfg(test)]
+    keymap_path: Option<PathBuf>,
     /// General settings (auto-check-for-updates, update channel) loaded from
     /// the user profile, with defaults as fallback.
     settings: Settings,
@@ -1357,6 +1360,8 @@ impl RpeApp {
             develop_fullscreen: false,
             preview_wheel_points: 0.0,
             keymap: keymap_report.keymap,
+            #[cfg(test)]
+            keymap_path: None,
             settings: settings_path
                 .as_deref()
                 .map(Settings::load_from)
@@ -5688,7 +5693,15 @@ impl RpeApp {
 
         let mut messages = Vec::new();
 
-        match keymap.save() {
+        #[cfg(test)]
+        let save_keymap = self.keymap_path.as_deref().map_or_else(
+            || keymap.save(),
+            |path| keymap.save_to_path(path).map(|()| path.to_path_buf()),
+        );
+        #[cfg(not(test))]
+        let save_keymap = keymap.save();
+
+        match save_keymap {
             Ok(path) => {
                 self.keymap = keymap;
                 messages.push(format!("Saved keybindings to {}", path.display()));
@@ -11713,7 +11726,13 @@ mod smoke {
     #[test]
     fn updates_tab_toggle_applies_and_persists_on_done() {
         use egui_kittest::kittest::Queryable;
-        let (app, _ids) = app_with_photos(1);
+        let config = tempfile::tempdir().unwrap();
+        let settings_path = config.path().join("settings.json");
+        let keymap_path = config.path().join("keybindings.txt");
+        let (mut app, _ids) = app_with_photos(1);
+        app.settings = Settings::default();
+        app.settings_path = Some(settings_path.clone());
+        app.keymap_path = Some(keymap_path.clone());
         let starting = app.settings.auto_check_updates;
         let mut harness = settings_overlay_harness(app);
 
@@ -11750,6 +11769,15 @@ mod smoke {
         assert!(
             harness.state().settings_overlay.is_none(),
             "Done closes the overlay"
+        );
+        assert_eq!(
+            Settings::load_from(&settings_path).auto_check_updates,
+            !starting,
+            "Done persists the toggle to the injected settings path"
+        );
+        assert!(
+            keymap_path.is_file(),
+            "Done persists keybindings to the injected path"
         );
     }
 

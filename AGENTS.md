@@ -51,6 +51,19 @@ asks for local-only work.
   (`git rev-parse --is-shallow-repository` prints `true`), recover with
   `git fetch --unshallow`.
 
+## Test isolation
+
+- The environment and current directory are process-global state. Do not mutate
+  them in-process with `std::env::set_var`, `remove_var`, or `set_current_dir`;
+  Clippy mechanically rejects those calls across the workspace.
+- Tests must inject values or paths, exercise a pure resolver, or configure a
+  child process with `Command::{env, env_remove, current_dir}`. A mutex,
+  `serial_test`, or `--test-threads=1` does not make in-process environment
+  mutation safe on Unix and is not an acceptable exception.
+- Treat other mutable process globals, including panic hooks, global
+  subscribers/registries, and singleton configuration, as shared state too.
+  Use injection, a child process, or an explicitly reviewed startup boundary.
+
 ## GUI Input Bindings
 
 - Do not add ad-hoc GUI shortcut handling in views. Add a semantic action and
