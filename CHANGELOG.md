@@ -29,6 +29,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Rotate a radial gradient mask to any angle by dragging its rotation handle, so the ellipse can tilt to match your subject.
 - Develop: Switch between Edit, Crop, and Mask workspaces to focus the Develop sidebar on the controls for your current task.
 - Library: Single-click a grid photo to select it; double-click to open it in Develop.
+- Library: Groups can now be collapsed and reversed, and label and flag groups sort by color and workflow order instead of alphabetically.
 - Library: See a colored border on labeled photos and dimmed rejected photos in the grid and filmstrip; ratings and flags now always show in the filmstrip.
 - Performance: The app remains responsive while importing large photo collections.
 
@@ -39,6 +40,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Deleting multiple photos from disk no longer stalls the app on macOS.
 - Library: Relink moved originals immediately from thumbnails or Develop when their saved location is no longer available.
 - Updates: Checking for and downloading updates now succeeds instead of failing every time.
+
 ## 0.1.0 - 2026-07-13
 
 ### Added

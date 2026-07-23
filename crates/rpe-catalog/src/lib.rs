@@ -28,8 +28,8 @@ pub use model::{
     DevelopVersion, DevelopVersionId, Flag, ImportId,
 };
 pub use query::{
-    filter, folder_tree, group, group_ids, sort, Filter, FolderFilter, FolderNode, Group, GroupBy,
-    ImportFilter, Page, QuerySpec, SortKey, SortOrder,
+    filter, folder_tree, group, group_ids, group_ids_ordered, sort, Filter, FolderFilter,
+    FolderNode, Group, GroupBy, ImportFilter, Page, QuerySpec, SortKey, SortOrder,
 };
 pub use rescan::{
     relink, relink_with, rescan, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget,
