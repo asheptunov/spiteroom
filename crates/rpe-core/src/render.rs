@@ -191,7 +191,133 @@ impl RenderedImage {
         }
         h
     }
+
+    /// Which channels clip to the extreme (byte 0 or byte 255) *anywhere* in the
+    /// image, independently per end. Unlike [`Self::histogram`] this reports
+    /// per-pixel channel co-occurrence at the clip boundary (e.g. "R and B clip
+    /// high together on some pixel"), which an independent per-channel histogram
+    /// cannot express — it only tells you a channel clips *somewhere*, not which
+    /// other channels clip on the *same* pixel. Alpha is ignored.
+    pub fn clip_summary(&self) -> ClipSummary {
+        let mut high_channels = 0u8;
+        let mut low_channels = 0u8;
+        for px in self.rgba.chunks_exact(4) {
+            high_channels |= channel_mask(px, 255);
+            low_channels |= channel_mask(px, 0);
+        }
+        ClipSummary {
+            high_channels,
+            low_channels,
+        }
+    }
+
+    /// Build a same-size RGBA overlay marking clipped pixels: transparent where
+    /// nothing clips (per the requested `modes`), tinted+opaque-ish where a pixel
+    /// hits the clipped extreme on at least one channel. Meant to be composited
+    /// (alpha blended) on top of the source image it was derived from, not
+    /// displayed standalone. See [`HIGH_CLIP_COLORS`] / [`LOW_CLIP_COLORS`] for
+    /// the bitmask -> tint mapping and [`CLIP_OVERLAY_ALPHA`] for the opacity.
+    pub fn clipping_overlay(&self, modes: ClipModes) -> RenderedImage {
+        let mut rgba = vec![0u8; self.rgba.len()];
+        for (src, dst) in self.rgba.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
+            let high = channel_mask(src, 255);
+            let low = channel_mask(src, 0);
+            let color = if modes.highlight && high != 0 {
+                Some(HIGH_CLIP_COLORS[(high - 1) as usize])
+            } else if modes.shadow && low != 0 {
+                Some(LOW_CLIP_COLORS[(low - 1) as usize])
+            } else {
+                None
+            };
+            if let Some([r, g, b]) = color {
+                dst[0] = r;
+                dst[1] = g;
+                dst[2] = b;
+                dst[3] = (255.0 * CLIP_OVERLAY_ALPHA).round() as u8;
+            }
+            // else: leave fully transparent (all zeros).
+        }
+        RenderedImage {
+            width: self.width,
+            height: self.height,
+            rgba,
+        }
+    }
 }
+
+/// Bitmask of which channels of `px` (RGBA bytes) equal `extreme` (0 or 255).
+/// Bit 2 = R, bit 1 = G, bit 0 = B.
+fn channel_mask(px: &[u8], extreme: u8) -> u8 {
+    let mut mask = 0u8;
+    if px[0] == extreme {
+        mask |= 0b100;
+    }
+    if px[1] == extreme {
+        mask |= 0b010;
+    }
+    if px[2] == extreme {
+        mask |= 0b001;
+    }
+    mask
+}
+
+/// Which clip overlays are active. Independent toggles: both can be on, off, or
+/// either alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClipModes {
+    pub highlight: bool,
+    pub shadow: bool,
+}
+
+/// Which channels clip at each end, OR'd across every pixel in the image (i.e.
+/// "does this channel clip *anywhere*", not a per-pixel table). Bit 2 = R,
+/// bit 1 = G, bit 0 = B. Suitable for coloring a passive histogram clip
+/// indicator; not sufficient to reconstruct [`RenderedImage::clipping_overlay`]
+/// (which needs per-pixel co-occurrence).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClipSummary {
+    pub high_channels: u8,
+    pub low_channels: u8,
+}
+
+/// Opacity applied to clip-overlay tint pixels when composited over the source
+/// image. Deliberately separate from the mask-coverage overlay's own alpha
+/// constant (in `rpe-gui`) so tuning one never moves the other.
+pub const CLIP_OVERLAY_ALPHA: f32 = 0.65;
+
+/// Highlight-clip (byte == 255) tint by channel bitmask, indexed `[mask - 1]`
+/// for `mask` in `1..=7` (bit 2 = R, bit 1 = G, bit 0 = B). Single-channel
+/// clips tint toward that channel's complement (the two intact channels), so
+/// e.g. a clipped-red highlight (G+B intact) reads as cyan, not red. Two-channel
+/// clips tint toward the remaining intact channel. Full (all three) clip is
+/// solid red — the classic "blown highlights" warning color; the G+B partial
+/// case is nudged off pure red (to `[255, 64, 0]`, red-orange) so it stays
+/// visually distinct from the full-blowout color it would otherwise share.
+pub const HIGH_CLIP_COLORS: [[u8; 3]; 7] = [
+    [255, 255, 0], // 0b001 B only  (R+G intact) -> yellow
+    [255, 0, 255], // 0b010 G only  (R+B intact) -> magenta
+    [255, 64, 0],  // 0b011 G+B     (R intact)   -> red-orange (red-leaning, distinct from full red)
+    [0, 255, 255], // 0b100 R only  (G+B intact) -> cyan
+    [0, 255, 0],   // 0b101 R+B     (G intact)   -> green-leaning
+    [0, 0, 255],   // 0b110 R+G     (B intact)   -> blue-leaning
+    [255, 0, 0],   // 0b111 R+G+B                -> solid red (full blowout)
+];
+
+/// Shadow-clip (byte == 0) tint by channel bitmask, indexed `[mask - 1]` for
+/// `mask` in `1..=7` (bit 2 = R, bit 1 = G, bit 0 = B). Same complement logic
+/// as [`HIGH_CLIP_COLORS`] for partial clips; full (all three) clip is solid
+/// blue — the classic "crushed shadows" warning color. The R+G partial case is
+/// nudged off pure blue (to `[0, 64, 255]`) so it stays visually distinct from
+/// the full-crush color it would otherwise share.
+pub const LOW_CLIP_COLORS: [[u8; 3]; 7] = [
+    [255, 255, 0], // 0b001 B only  (R+G intact) -> yellow
+    [255, 0, 255], // 0b010 G only  (R+B intact) -> magenta
+    [255, 0, 0],   // 0b011 G+B     (R intact)   -> red-leaning
+    [0, 255, 255], // 0b100 R only  (G+B intact) -> cyan
+    [0, 255, 0],   // 0b101 R+B     (G intact)   -> green-leaning
+    [0, 64, 255],  // 0b110 R+G     (B intact)   -> blue-leaning, distinct from full blue
+    [0, 0, 255],   // 0b111 R+G+B                -> solid blue (full crush)
+];
 
 /// A per-channel + luma histogram over a **developed (display-referred)** image,
 /// i.e. computed from the final RGBA — so it shows the effect of every edit.
@@ -2009,6 +2135,137 @@ mod tests {
         assert_eq!(h.b[0], 1);
         assert_eq!(h.luma[54], 1);
         assert_eq!(h.rgb_peak(), 1);
+    }
+
+    fn solid(width: usize, height: usize, px: [u8; 4]) -> RenderedImage {
+        let mut rgba = Vec::with_capacity(width * height * 4);
+        for _ in 0..(width * height) {
+            rgba.extend_from_slice(&px);
+        }
+        RenderedImage {
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    #[test]
+    fn clipping_overlay_all_white_highlight_is_solid_red() {
+        let img = solid(2, 2, [255, 255, 255, 255]);
+        let overlay = img.clipping_overlay(ClipModes {
+            highlight: true,
+            shadow: false,
+        });
+        assert_eq!(overlay.width, img.width);
+        assert_eq!(overlay.height, img.height);
+        for px in overlay.rgba.chunks_exact(4) {
+            assert_eq!(px, &[255, 0, 0, (255.0 * CLIP_OVERLAY_ALPHA).round() as u8]);
+        }
+
+        // Shadow mode off (only) -> fully transparent, even though pixels are white.
+        let overlay = img.clipping_overlay(ClipModes {
+            highlight: false,
+            shadow: true,
+        });
+        for px in overlay.rgba.chunks_exact(4) {
+            assert_eq!(px, &[0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn clipping_overlay_all_black_shadow_is_solid_blue() {
+        let img = solid(2, 2, [0, 0, 0, 255]);
+        let overlay = img.clipping_overlay(ClipModes {
+            highlight: false,
+            shadow: true,
+        });
+        for px in overlay.rgba.chunks_exact(4) {
+            assert_eq!(px, &[0, 0, 255, (255.0 * CLIP_OVERLAY_ALPHA).round() as u8]);
+        }
+
+        // Highlight mode off (only) -> fully transparent, even though pixels are black.
+        let overlay = img.clipping_overlay(ClipModes {
+            highlight: true,
+            shadow: false,
+        });
+        for px in overlay.rgba.chunks_exact(4) {
+            assert_eq!(px, &[0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn clipping_overlay_single_channel_highlight_uses_pinned_table_color() {
+        // R clipped, G/B mid-tone: only R hits 255.
+        let img = solid(1, 1, [255, 128, 64, 255]);
+        let overlay = img.clipping_overlay(ClipModes {
+            highlight: true,
+            shadow: false,
+        });
+        let expected = HIGH_CLIP_COLORS[(0b100 - 1) as usize];
+        assert_eq!(
+            &overlay.rgba[..3],
+            &expected[..],
+            "R-only highlight clip must use the pinned table color"
+        );
+        assert_eq!(overlay.rgba[3], (255.0 * CLIP_OVERLAY_ALPHA).round() as u8);
+    }
+
+    #[test]
+    fn clipping_overlay_two_channel_highlight_uses_pinned_table_color() {
+        // R and G clipped, B mid-tone.
+        let img = solid(1, 1, [255, 255, 0, 255]);
+        let overlay = img.clipping_overlay(ClipModes {
+            highlight: true,
+            shadow: false,
+        });
+        let expected = HIGH_CLIP_COLORS[(0b110 - 1) as usize];
+        assert_eq!(
+            &overlay.rgba[..3],
+            &expected[..],
+            "R+G highlight clip must use the pinned table color"
+        );
+    }
+
+    #[test]
+    fn clipping_overlay_midtone_frame_is_fully_transparent() {
+        let img = solid(3, 3, [128, 128, 128, 255]);
+        let both = ClipModes {
+            highlight: true,
+            shadow: true,
+        };
+        let overlay = img.clipping_overlay(both);
+        for px in overlay.rgba.chunks_exact(4) {
+            assert_eq!(px, &[0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn clip_summary_reports_per_end_channel_union() {
+        // Pixel 0: R and B clip high (255), G mid-tone.
+        // Pixel 1: G clips low (0), R/B mid-tone.
+        let img = RenderedImage {
+            width: 2,
+            height: 1,
+            rgba: vec![
+                255, 128, 255, 255, // px0: R+B high
+                128, 0, 128, 255, // px1: G low
+            ],
+        };
+        let summary = img.clip_summary();
+        assert_eq!(summary.high_channels, 0b101, "R+B high");
+        assert_eq!(summary.low_channels, 0b010, "G low");
+    }
+
+    #[test]
+    fn clipping_overlay_dimensions_match_source() {
+        let img = solid(37, 5, [255, 0, 0, 255]);
+        let overlay = img.clipping_overlay(ClipModes {
+            highlight: true,
+            shadow: true,
+        });
+        assert_eq!(overlay.width, img.width);
+        assert_eq!(overlay.height, img.height);
+        assert_eq!(overlay.rgba.len(), img.rgba.len());
     }
 
     #[test]
