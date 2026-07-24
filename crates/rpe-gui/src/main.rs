@@ -7523,9 +7523,12 @@ fn stars(n: u8) -> String {
 }
 
 fn flag_glyph(f: Flag) -> &'static str {
+    // U+2713/U+2717 (✓/✗) aren't covered by any of egui's bundled default
+    // fonts and render as tofu boxes; U+2714/U+2716 (✔/✖) are in
+    // NotoEmoji-Regular and emoji-icon-font, so use those instead.
     match f {
-        Flag::Pick => "✓",
-        Flag::Reject => "✗",
+        Flag::Pick => "✔",
+        Flag::Reject => "✖",
         Flag::Unflagged => " ",
     }
 }
