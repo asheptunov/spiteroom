@@ -464,6 +464,16 @@ struct RpeApp {
     /// Library group-by dimension (#8), applied to the filtered+sorted set.
     /// `None` renders the flat grid unchanged.
     group_by: Option<GroupBy>,
+    /// Inter-group order (#8 follow-up): reverses the section order from
+    /// `rpe_catalog::group_ids_ordered` without touching within-section photo
+    /// order (that's `sort_order`, above). Ignored when `group_by` is `None`.
+    group_order: SortOrder,
+    /// Sections collapsed by a header click, keyed by the section's display
+    /// key string so membership survives re-grouping/filtering frame to frame
+    /// without an index that shifts (#8 follow-up). Collapsed = present.
+    /// View-only: the flat selection order still includes a collapsed
+    /// section's ids in position.
+    collapsed_groups: std::collections::HashSet<String>,
     /// Cached `list_imports()`/`count_untracked()` for the sidebar's Imports
     /// section, refreshed in [`Self::reload_assets`] so the per-frame sidebar
     /// render never queries the catalog directly.
@@ -1353,6 +1363,8 @@ impl RpeApp {
             sort_key: SortKey::CaptureTime,
             sort_order: SortOrder::Asc,
             group_by: None,
+            group_order: SortOrder::Asc,
+            collapsed_groups: std::collections::HashSet::new(),
             imports: Vec::new(),
             untracked_count: 0,
             working: DevelopSettings::default(),
@@ -1557,7 +1569,21 @@ impl RpeApp {
 
     fn set_group_by(&mut self, group_by: Option<GroupBy>) {
         self.group_by = group_by;
+        // Collapse state is keyed by the bare display-key string, which isn't
+        // namespaced by dimension — e.g. a `Tag` named "red" would collide
+        // with `Label`'s "red" section. Clearing on every dimension switch is
+        // simpler than namespacing the key and avoids a section silently
+        // rendering pre-collapsed under a dimension the user never touched.
+        self.collapsed_groups.clear();
         self.after_filter_change();
+    }
+
+    /// Flips inter-group order only — see `group_order`'s field doc. Doesn't
+    /// call `after_filter_change`: unlike `set_group_by`/`set_sort`, which
+    /// change *what*/how many photos are visible or their within-section
+    /// order, flipping section order can't invalidate the active selection.
+    fn set_group_order(&mut self, order: SortOrder) {
+        self.group_order = order;
     }
 
     /// Test convenience for [`Self::group_sections`] over a freshly computed
@@ -1576,7 +1602,7 @@ impl RpeApp {
     fn group_sections(&self, visible: &[&Asset]) -> Vec<(String, Vec<AssetId>)> {
         match self.group_by {
             None => vec![(String::new(), visible.iter().map(|a| a.id).collect())],
-            Some(by) => rpe_catalog::group_ids(visible, by),
+            Some(by) => rpe_catalog::group_ids_ordered(visible, by, self.group_order),
         }
     }
 
@@ -3004,21 +3030,55 @@ impl RpeApp {
 
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (key, ids) in &sections {
+                    let collapsed = self.group_by.is_some() && self.collapsed_groups.contains(key);
                     if self.group_by.is_some() {
-                        ui.heading(format!("{key} ({})", ids.len()));
-                        ui.add_space(4.0);
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        for id in ids {
-                            let Some(path) = paths.get(id) else {
-                                continue;
-                            };
-                            let selected = self.session.is_selected(*id);
-                            if let Some(click) = self.thumb_cell(ui, ctx, *id, path, selected) {
-                                self.on_thumb_click(ui, *id, &order, click == ThumbClick::Double);
+                        let caret = if collapsed { "▶" } else { "▼" };
+                        if ui
+                            .add(
+                                egui::Label::new(
+                                    egui::RichText::new(format!("{caret} {key} ({})", ids.len()))
+                                        .heading(),
+                                )
+                                .sense(egui::Sense::click()),
+                            )
+                            .on_hover_text(if collapsed {
+                                "Click to expand"
+                            } else {
+                                "Click to collapse"
+                            })
+                            .clicked()
+                        {
+                            if collapsed {
+                                self.collapsed_groups.remove(key);
+                            } else {
+                                self.collapsed_groups.insert(key.clone());
                             }
                         }
-                    });
+                        ui.add_space(4.0);
+                    }
+                    // Collapsing only skips rendering this section's
+                    // thumbnails; `order` (built from `sections` above, before
+                    // this loop) still lists a collapsed section's ids in
+                    // position, so shift-range selection and arrow navigation
+                    // are unaffected either way (#8 follow-up).
+                    if !collapsed {
+                        ui.horizontal_wrapped(|ui| {
+                            for id in ids {
+                                let Some(path) = paths.get(id) else {
+                                    continue;
+                                };
+                                let selected = self.session.is_selected(*id);
+                                if let Some(click) = self.thumb_cell(ui, ctx, *id, path, selected) {
+                                    self.on_thumb_click(
+                                        ui,
+                                        *id,
+                                        &order,
+                                        click == ThumbClick::Double,
+                                    );
+                                }
+                            }
+                        });
+                    }
                     if self.group_by.is_some() {
                         ui.add_space(12.0);
                     }
@@ -3187,9 +3247,14 @@ impl RpeApp {
 
     /// Library group-by control (#8): a "None" + ten `GroupBy` dimensions
     /// combo, mirroring `sort_bar`'s shape. Picking a value renders the grid
-    /// as sections (see `group_sections`/`library_view`).
+    /// as sections (see `group_sections`/`library_view`). A direction toggle
+    /// (#8 follow-up) mirrors `sort_bar`'s ⏫/⏬ button but flips inter-group
+    /// order only — within-section photo order is unaffected — so it's
+    /// hidden when `group_by` is `None`, where there are no sections to
+    /// reorder.
     fn group_bar(&mut self, ui: &mut egui::Ui) {
         let mut group_by = self.group_by;
+        let mut group_order = self.group_order;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Group by").weak());
             ui.add_space(4.0);
@@ -3201,9 +3266,21 @@ impl RpeApp {
                         ui.selectable_value(&mut group_by, Some(g), group_by_label(Some(g)));
                     }
                 });
+            if group_by.is_some() {
+                let (glyph, hover) = match group_order {
+                    SortOrder::Asc => ("⏫", "Group order: ascending — click for descending"),
+                    SortOrder::Desc => ("⏬", "Group order: descending — click for ascending"),
+                };
+                if ui.button(glyph).on_hover_text(hover).clicked() {
+                    group_order = group_order.toggled();
+                }
+            }
         });
         if group_by != self.group_by {
             self.set_group_by(group_by);
+        }
+        if group_order != self.group_order {
+            self.set_group_order(group_order);
         }
     }
 
@@ -11290,6 +11367,193 @@ mod smoke {
             .click();
         harness.run();
         assert_eq!(harness.state().group_by, None);
+    }
+
+    #[test]
+    fn collapsed_group_hides_thumbnails_but_keeps_selection_order() {
+        // Decision 4 (#8 follow-up): collapsing a section is view-only. The
+        // flat `selection_order()` that shift-range/arrow-nav resolve
+        // positions against must still include the collapsed section's ids
+        // in their normal position, even though `library_view` skips
+        // rendering that section's thumbnails.
+        let (mut app, ids) = app_with_photos(3);
+        app.set_rating(ids[0], 5);
+        app.set_rating(ids[1], 2);
+        app.set_rating(ids[2], 5);
+        app.set_group_by(Some(GroupBy::Rating));
+
+        let before = app.selection_order();
+        app.collapsed_groups.insert("5 star".to_string());
+        let after = app.selection_order();
+
+        assert_eq!(
+            before, after,
+            "collapsing a section must not change selection order"
+        );
+        assert!(after.contains(&ids[0]));
+        assert!(after.contains(&ids[2]));
+
+        // The rendering hazard: `library_view` checks
+        // `collapsed_groups.contains(key)` per section before drawing its
+        // thumbnails, so the collapsed "5 star" section's ids are absent from
+        // what actually gets rendered even though they remain in
+        // `selection_order()`.
+        let sections = app.visible_sections();
+        let rendered: Vec<AssetId> = sections
+            .iter()
+            .filter(|(key, _)| !app.collapsed_groups.contains(key))
+            .flat_map(|(_, ids)| ids.clone())
+            .collect();
+        assert!(!rendered.contains(&ids[0]));
+        assert!(!rendered.contains(&ids[2]));
+        assert!(rendered.contains(&ids[1]));
+    }
+
+    #[test]
+    fn switching_group_by_clears_collapsed_state() {
+        // `collapsed_groups` is keyed by the bare display-key string, which
+        // isn't namespaced by dimension — e.g. a Tag named "reject" would
+        // collide with Flag's "reject" section. Switching dimensions clears
+        // collapse state so a section can't render pre-collapsed under a
+        // dimension the user never touched.
+        let (mut app, ids) = app_with_photos(2);
+        app.set_flag(ids[0], Flag::Reject);
+        app.set_group_by(Some(GroupBy::Flag));
+        app.collapsed_groups.insert("reject".to_string());
+        assert!(!app.collapsed_groups.is_empty());
+
+        app.set_group_by(Some(GroupBy::Tag));
+        assert!(
+            app.collapsed_groups.is_empty(),
+            "collapse state must not survive a group-by dimension switch"
+        );
+    }
+
+    #[test]
+    fn toggle_collapse_via_header() {
+        use egui_kittest::kittest::{By, Queryable};
+        let (mut app, ids) = app_with_photos(2);
+        app.set_rating(ids[0], 3);
+        app.set_rating(ids[1], 3);
+        app.set_group_by(Some(GroupBy::Rating));
+        assert!(app.collapsed_groups.is_empty());
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let caret = if app.collapsed_groups.contains("3 star") {
+                    "▶"
+                } else {
+                    "▼"
+                };
+                if ui
+                    .add(
+                        egui::Label::new(format!("{caret} 3 star (2)")).sense(egui::Sense::click()),
+                    )
+                    .clicked()
+                {
+                    if app.collapsed_groups.contains("3 star") {
+                        app.collapsed_groups.remove("3 star");
+                    } else {
+                        app.collapsed_groups.insert("3 star".to_string());
+                    }
+                }
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(720.0, 60.0));
+        harness.run();
+
+        harness.get(By::new().label("▼ 3 star (2)")).click();
+        harness.run();
+        assert!(harness.state().collapsed_groups.contains("3 star"));
+
+        harness.get(By::new().label("▶ 3 star (2)")).click();
+        harness.run();
+        assert!(!harness.state().collapsed_groups.contains("3 star"));
+    }
+
+    #[test]
+    fn group_order_flip_reverses_sections() {
+        let (mut app, ids) = app_with_photos(3);
+        app.set_label(ids[0], ColorLabel::Blue);
+        app.set_label(ids[1], ColorLabel::Red);
+        app.set_label(ids[2], ColorLabel::Green);
+        app.set_group_by(Some(GroupBy::Label));
+
+        assert_eq!(app.group_order, SortOrder::Asc);
+        let asc_keys: Vec<String> = app.visible_sections().into_iter().map(|(k, _)| k).collect();
+
+        app.set_group_order(SortOrder::Desc);
+        let desc_keys: Vec<String> = app.visible_sections().into_iter().map(|(k, _)| k).collect();
+
+        let mut reversed = desc_keys.clone();
+        reversed.reverse();
+        assert_eq!(asc_keys, reversed);
+        assert_ne!(asc_keys, desc_keys, "labels aren't a palindrome order");
+    }
+
+    #[test]
+    fn group_order_flip_does_not_change_within_section_order() {
+        // Decision 5 (#8 follow-up): the group-order flip reorders which
+        // section heads the list, but must not touch photo order within any
+        // one section — that's `sort_order`'s job, not `group_order`'s.
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut zebra = fake_asset_n(0);
+        zebra.path = "/photos/zebra.arw".into();
+        zebra.filename = "zebra.arw".into();
+        zebra.content_hash = "hash-zebra".into();
+        let zebra_id = cat.insert_asset(&zebra).unwrap();
+        cat.set_rating(zebra_id, 3).unwrap();
+
+        let mut alpha = fake_asset_n(1);
+        alpha.path = "/photos/alpha.arw".into();
+        alpha.filename = "alpha.arw".into();
+        alpha.content_hash = "hash-alpha".into();
+        let alpha_id = cat.insert_asset(&alpha).unwrap();
+        cat.set_rating(alpha_id, 3).unwrap();
+
+        let mut app = RpeApp::new(cat);
+        app.set_sort(SortKey::Filename, SortOrder::Desc);
+        app.set_group_by(Some(GroupBy::Rating));
+
+        let asc_section = app
+            .visible_sections()
+            .into_iter()
+            .find(|(k, _)| k == "3 star")
+            .unwrap();
+        app.set_group_order(SortOrder::Desc);
+        let desc_section = app
+            .visible_sections()
+            .into_iter()
+            .find(|(k, _)| k == "3 star")
+            .unwrap();
+
+        assert_eq!(asc_section.1, vec![zebra_id, alpha_id]);
+        assert_eq!(
+            asc_section.1, desc_section.1,
+            "within-section order must be identical regardless of group_order"
+        );
+    }
+
+    #[test]
+    fn group_flip_toggle_updates_state() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, _ids) = app_with_photos(2);
+        app.set_group_by(Some(GroupBy::Date));
+        assert_eq!(app.group_order, SortOrder::Asc);
+
+        let mut harness =
+            egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.group_bar(ui), app);
+        harness.set_size(egui::vec2(720.0, 60.0));
+        harness.run();
+
+        harness.get_by_label("⏫").click();
+        harness.run();
+        assert_eq!(harness.state().group_order, SortOrder::Desc);
+
+        harness.get_by_label("⏬").click();
+        harness.run();
+        assert_eq!(harness.state().group_order, SortOrder::Asc);
     }
 
     #[test]

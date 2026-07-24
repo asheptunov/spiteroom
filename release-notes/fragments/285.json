@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "285",
+  "section": "Changed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Groups can now be collapsed and reversed, and label and flag groups sort by color and workflow order instead of alphabetically."
+}
