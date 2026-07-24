@@ -21,7 +21,9 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 use egui::Context;
-use rpe_core::{decode, CpuRenderer, DevelopSettings, MaskGeometry, RenderParams, Renderer};
+use rpe_core::{
+    decode, CombineOp, CpuRenderer, DevelopSettings, MaskGeometry, RenderParams, Renderer,
+};
 
 /// Long-side cap for the inference render. The model itself works at
 /// `SUBJECT_MODEL.side` (1024), so decoding/rendering much finer is wasted.
@@ -36,6 +38,10 @@ pub struct SubjectTarget {
     /// The photo the inference render was taken from.
     pub asset: rpe_catalog::AssetId,
     pub kind: SubjectTargetKind,
+    /// The combine op to apply when landing as a component (issue #267:
+    /// Add/Subtract/Intersect: Subject). Ignored for `NewMask`, whose single
+    /// component is always the base.
+    pub op: CombineOp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,7 +270,11 @@ mod tests {
     }
 
     fn target(kind: SubjectTargetKind) -> SubjectTarget {
-        SubjectTarget { asset: 7, kind }
+        SubjectTarget {
+            asset: 7,
+            kind,
+            op: CombineOp::Add,
+        }
     }
 
     #[test]

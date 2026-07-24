@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "267",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Subtract or intersect any mask tool in one click, and constrain a mask to a rectangle you drag on the photo."
+}

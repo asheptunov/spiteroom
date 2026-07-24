@@ -279,6 +279,21 @@ pub enum MaskGeometry {
         #[serde(default)]
         angle: f32,
     },
+    /// Axis-aligned rectangle: coverage is 1 inside `[min, max]` (opposite
+    /// corners in normalized frame coords) and feathers to 0 across the edges.
+    /// `feather` (0..=1) is the fraction of the rectangle's half-extent over
+    /// which each edge rolls off inward (0 = hard box, 1 = feathered to the
+    /// center), the same "fraction of the size" feel as the radial's feather.
+    /// Used to constrain a mask to a region (Lightroom's "Intersect with →
+    /// Rectangle", issue #267); like the gradients it is a pure analytic
+    /// function of position, so it needs no baking and tracks crop/orientation
+    /// for free.
+    Rect {
+        min: [f32; 2],
+        max: [f32; 2],
+        #[serde(default)]
+        feather: f32,
+    },
     /// A baked coverage raster (P4): `width`×`height` grid of `u8` coverage
     /// levels (0 = none, 255 = full) spanning the full `[0,1]²` cropped,
     /// oriented frame, sampled bilinearly. This is how AI selections persist —
@@ -434,9 +449,16 @@ pub struct MaskComponent {
 impl MaskComponent {
     /// A plain additive component with the given geometry.
     pub fn new(geometry: MaskGeometry) -> Self {
+        MaskComponent::with_op(geometry, CombineOp::Add)
+    }
+
+    /// A component with the given geometry and combine op — how the Lightroom
+    /// Add/Subtract/Intersect tool rows create a component with its op preset
+    /// (issue #267) instead of adding then flipping the Combine dropdown.
+    pub fn with_op(geometry: MaskGeometry, op: CombineOp) -> Self {
         MaskComponent {
             geometry,
-            op: CombineOp::Add,
+            op,
             invert: false,
             range: None,
         }
@@ -1038,6 +1060,58 @@ mod tests {
             "compressed raster JSON unexpectedly large: {} bytes",
             json.len()
         );
+    }
+
+    #[test]
+    fn rect_geometry_roundtrips_and_feather_defaults() {
+        // A Rect mask round-trips exactly through JSON, tagged "rect".
+        let d = DevelopSettings {
+            masks: vec![Mask::from_geometry(MaskGeometry::Rect {
+                min: [0.2, 0.3],
+                max: [0.8, 0.7],
+                feather: 0.25,
+            })],
+            ..Default::default()
+        };
+        let json = d.to_json().unwrap();
+        assert!(json.contains("\"type\":\"rect\""), "rect tag: {json}");
+        assert_eq!(DevelopSettings::from_json(&json).unwrap(), d);
+
+        // `feather` is serde-default, so a rect written without it loads as 0.
+        let no_feather = r#"{"type":"rect","min":[0.1,0.1],"max":[0.5,0.5]}"#;
+        let g: MaskGeometry = serde_json::from_str(no_feather).unwrap();
+        assert_eq!(
+            g,
+            MaskGeometry::Rect {
+                min: [0.1, 0.1],
+                max: [0.5, 0.5],
+                feather: 0.0,
+            }
+        );
+    }
+
+    #[test]
+    fn with_op_presets_the_combine_op() {
+        // The Add/Subtract/Intersect tool rows create a component with its op
+        // preset; `new` stays the plain additive default.
+        let g = || MaskGeometry::Rect {
+            min: [0.0, 0.0],
+            max: [1.0, 1.0],
+            feather: 0.0,
+        };
+        assert_eq!(MaskComponent::new(g()).op, CombineOp::Add);
+        assert_eq!(
+            MaskComponent::with_op(g(), CombineOp::Subtract).op,
+            CombineOp::Subtract
+        );
+        assert_eq!(
+            MaskComponent::with_op(g(), CombineOp::Intersect).op,
+            CombineOp::Intersect
+        );
+        // with_op leaves the other fields at their component defaults.
+        let c = MaskComponent::with_op(g(), CombineOp::Intersect);
+        assert!(!c.invert);
+        assert!(c.range.is_none());
     }
 
     #[test]
