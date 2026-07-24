@@ -42,7 +42,12 @@ pub fn renderer() -> eframe::Renderer {
 /// Wayland whenever `WAYLAND_DISPLAY` is set, so under WSL we drop it and let
 /// winit fall back to the X11 `DISPLAY`. Set `RPE_KEEP_WAYLAND=1` to opt out.
 /// No-op off Linux and on non-WSL Linux, where Wayland is fine.
+// `main` calls this during single-threaded startup, before eframe or workers.
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "WSLg backend selection must happen in the current process before windowing starts"
+)]
 fn prefer_x11_under_wsl() {
     let is_wsl = std::env::var_os("WSL_DISTRO_NAME").is_some();
     let opted_out = std::env::var_os("RPE_KEEP_WAYLAND").is_some();
