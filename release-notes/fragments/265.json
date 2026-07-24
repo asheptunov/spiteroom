@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "265",
+  "section": "Added",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Filter the grid by color label or tag, combined with existing star and flag filters."
+}
