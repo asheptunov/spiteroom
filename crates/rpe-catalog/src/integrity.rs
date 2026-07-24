@@ -143,6 +143,26 @@ fn row_findings(conn: &Connection) -> Result<Vec<Finding>> {
     }
 
     let mut stmt = conn.prepare(
+        r#"SELECT versions.asset_id, snapshots.id, snapshots.develop_json
+           FROM develop_snapshots snapshots
+           JOIN develop_versions versions ON versions.id = snapshots.version_id
+           ORDER BY snapshots.id"#,
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let asset_id: AssetId = row.get(0)?;
+        let snapshot_id: i64 = row.get(1)?;
+        let develop_json: String = row.get(2)?;
+        if DevelopSettings::from_json(&develop_json).is_err() {
+            findings.push(Finding {
+                severity: Severity::Error,
+                asset_id: Some(asset_id),
+                message: format!("Develop snapshot {snapshot_id} JSON failed to parse"),
+            });
+        }
+    }
+
+    let mut stmt = conn.prepare(
         r#"SELECT assets.id
            FROM assets
            LEFT JOIN develop_versions versions

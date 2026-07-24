@@ -31,6 +31,16 @@ pub enum CatalogError {
         actual_version_id: i64,
     },
 
+    #[error("Develop snapshot not found: {0}")]
+    DevelopSnapshotNotFound(i64),
+
+    #[error("snapshot source History entry {history_id} belongs to version {actual_version_id}, not version {requested_version_id}")]
+    DevelopSnapshotHistoryVersionMismatch {
+        history_id: i64,
+        requested_version_id: i64,
+        actual_version_id: i64,
+    },
+
     #[error(
         "catalog schema version {0} is newer than this build supports (v{1}); \
          upgrade rpe to open this catalog, or restore an older backup from the \

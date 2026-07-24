@@ -37,9 +37,10 @@ use egui::load::SizedTexture;
 
 use rpe_catalog::{
     Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, DevelopAction,
-    DevelopHistoryEntry, DevelopHistoryId, DevelopVersionId, Flag, FolderFilter, GroupBy,
-    ImportFilter, ImportInfo, IntegrityReport, Module, OpenReport, RelinkOptions, RelinkReport,
-    RelinkSearch, RelinkTarget, Session, Severity, SortKey, SortOrder,
+    DevelopHistoryEntry, DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersionId,
+    Flag, FolderFilter, GroupBy, ImportFilter, ImportInfo, IntegrityReport, Module, OpenReport,
+    RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget, Session, Severity, SnapshotSource,
+    SortKey, SortOrder,
 };
 use rpe_core::{
     geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, CombineOp, Crop, DevelopSettings,
@@ -427,6 +428,12 @@ enum DevelopToolMode {
     Versions,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VersionsView {
+    History,
+    Snapshots,
+}
+
 struct RpeApp {
     session: Session,
     images: ImageStore,
@@ -487,6 +494,13 @@ struct RpeApp {
     /// The Primary version currently edited and its durable newest-first History.
     working_version: Option<DevelopVersionId>,
     develop_history: Vec<DevelopHistoryEntry>,
+    /// Named immutable Develop milestones for the active version.
+    develop_snapshots: Vec<DevelopSnapshot>,
+    versions_view: VersionsView,
+    snapshot_name_input: String,
+    snapshot_rename_id: Option<DevelopSnapshotId>,
+    snapshot_rename_input: String,
+    selected_history: Option<DevelopHistoryId>,
     /// Entry whose restore failed and remains available for an immediate retry.
     pending_restore: Option<DevelopHistoryId>,
     /// Active crop-mode session (Develop only), entered with `R`. While present
@@ -1372,6 +1386,12 @@ impl RpeApp {
             history: EditHistory::default(),
             working_version: None,
             develop_history: Vec::new(),
+            develop_snapshots: Vec::new(),
+            versions_view: VersionsView::History,
+            snapshot_name_input: String::new(),
+            snapshot_rename_id: None,
+            snapshot_rename_input: String::new(),
+            selected_history: None,
             pending_restore: None,
             crop_edit: None,
             develop_tool_mode: DevelopToolMode::Edit,
@@ -1684,6 +1704,9 @@ impl RpeApp {
             self.working_id = active;
             self.working_version = None;
             self.develop_history.clear();
+            self.develop_snapshots.clear();
+            self.selected_history = None;
+            self.snapshot_rename_id = None;
             self.pending_restore = None;
 
             if let Some(id) = active {
@@ -1696,6 +1719,14 @@ impl RpeApp {
                             Err(error) => {
                                 self.status = format!(
                                     "Couldn't load Develop History: {error}. Switch photos to retry."
+                                );
+                            }
+                        }
+                        match self.session.catalog.develop_snapshots(version.id) {
+                            Ok(snapshots) => self.develop_snapshots = snapshots,
+                            Err(error) => {
+                                self.status = format!(
+                                    "Couldn't load Develop Snapshots: {error}. Switch photos to retry."
                                 );
                             }
                         }
@@ -1816,6 +1847,122 @@ impl RpeApp {
             self.history.pending_action = DevelopAction::Auto;
             self.sync_crop_edit();
             self.sync_mask_edit();
+        }
+    }
+
+    fn create_develop_snapshot(&mut self, source: SnapshotSource) {
+        let Some(version_id) = self.working_version else {
+            self.status = "Couldn't create snapshot: no active Primary version.".to_string();
+            return;
+        };
+        match self
+            .session
+            .catalog
+            .create_snapshot(version_id, source, &self.snapshot_name_input)
+        {
+            Ok(snapshot) => {
+                self.develop_snapshots.insert(0, snapshot);
+                self.snapshot_name_input.clear();
+                self.status = "Develop snapshot created.".to_string();
+            }
+            Err(error) => {
+                self.status = format!("Couldn't create Develop snapshot: {error}.");
+            }
+        }
+    }
+
+    fn rename_develop_snapshot(&mut self, snapshot_id: DevelopSnapshotId) {
+        let Some(version_id) = self.working_version else {
+            return;
+        };
+        let previous_name = self
+            .develop_snapshots
+            .iter()
+            .find(|candidate| candidate.id == snapshot_id)
+            .map(|snapshot| snapshot.name.clone());
+        match self.session.catalog.rename_snapshot(
+            version_id,
+            snapshot_id,
+            &self.snapshot_rename_input,
+        ) {
+            Ok(snapshot) => {
+                let changed = previous_name.as_deref() != Some(snapshot.name.as_str());
+                if let Some(existing) = self
+                    .develop_snapshots
+                    .iter_mut()
+                    .find(|candidate| candidate.id == snapshot_id)
+                {
+                    *existing = snapshot;
+                }
+                self.snapshot_rename_id = None;
+                self.snapshot_rename_input.clear();
+                self.status = if changed {
+                    "Develop snapshot renamed.".to_string()
+                } else {
+                    "Develop snapshot name unchanged.".to_string()
+                };
+            }
+            Err(error) => {
+                self.status = format!("Couldn't rename Develop snapshot: {error}.");
+            }
+        }
+    }
+
+    fn delete_develop_snapshot(&mut self, snapshot_id: DevelopSnapshotId) {
+        let Some(version_id) = self.working_version else {
+            return;
+        };
+        match self
+            .session
+            .catalog
+            .delete_snapshot(version_id, snapshot_id)
+        {
+            Ok(()) => {
+                self.develop_snapshots
+                    .retain(|snapshot| snapshot.id != snapshot_id);
+                self.status = "Develop snapshot deleted.".to_string();
+            }
+            Err(error) => {
+                self.status = format!("Couldn't delete Develop snapshot: {error}.");
+            }
+        }
+    }
+
+    fn restore_snapshot_entry(&mut self, snapshot_id: DevelopSnapshotId) {
+        let Some(version_id) = self.working_version else {
+            self.status = "Couldn't restore snapshot: no active Primary version.".to_string();
+            return;
+        };
+        match self
+            .session
+            .catalog
+            .restore_snapshot(version_id, snapshot_id)
+        {
+            Ok(entry) => {
+                let previous = self.history.settled.clone();
+                self.working = entry.develop.clone();
+                if self.working != previous {
+                    self.history.undo.push(previous);
+                    self.history.redo.clear();
+                }
+                self.history.settled = self.working.clone();
+                self.history.pending_action = DevelopAction::Auto;
+                if let Some(asset_id) = self.working_id {
+                    let working = self.working.clone();
+                    if let Some(asset) = self.asset_mut(asset_id) {
+                        asset.develop = working;
+                    }
+                }
+                self.develop_history.insert(0, entry);
+                self.sync_crop_edit();
+                self.sync_mask_edit();
+                self.status = "Develop snapshot restored.".to_string();
+            }
+            Err(error) => {
+                self.status = format!(
+                    "Couldn't restore Develop snapshot: {error}. Select it again to retry."
+                );
+            }
         }
     }
 
@@ -6603,15 +6750,51 @@ impl RpeApp {
         }
     }
 
-    /// Primary version header and durable History, newest first. Selecting any
-    /// row restores its complete snapshot and appends a new current row.
+    /// Primary version header and its durable History or named Snapshots.
     fn versions_controls(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("Primary");
-        ui.label(egui::RichText::new("History").strong());
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(self.versions_view == VersionsView::History, "History")
+                .clicked()
+            {
+                self.versions_view = VersionsView::History;
+            }
+            if ui
+                .selectable_label(self.versions_view == VersionsView::Snapshots, "Snapshots")
+                .clicked()
+            {
+                self.versions_view = VersionsView::Snapshots;
+            }
+        });
+
+        match self.versions_view {
+            VersionsView::History => self.history_versions_controls(ui),
+            VersionsView::Snapshots => self.snapshot_versions_controls(ui),
+        }
+    }
+
+    fn snapshot_create_controls(&mut self, ui: &mut egui::Ui, source: SnapshotSource) {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.snapshot_name_input)
+                    .hint_text("Snapshot name"),
+            );
+            if ui.button("Create snapshot").clicked() {
+                self.create_develop_snapshot(source);
+            }
+        });
+    }
+
+    fn history_versions_controls(&mut self, ui: &mut egui::Ui) {
+        self.snapshot_create_controls(ui, SnapshotSource::Current);
+        let create_selected =
+            self.selected_history.is_some() && ui.button("Create from selected History").clicked();
 
         let mut restore = None;
-        for (index, entry) in self.develop_history.iter().enumerate() {
+        let history = self.develop_history.clone();
+        for (index, entry) in history.iter().enumerate() {
             let timestamp = chrono::DateTime::parse_from_rfc3339(&entry.created_at)
                 .map(|value| {
                     value
@@ -6626,16 +6809,25 @@ impl RpeApp {
             } else {
                 format!("{}  ·  {timestamp}", entry.label)
             };
-            if ui
-                .selectable_label(current, label)
-                .on_hover_text("Restore this complete Develop state")
-                .clicked()
-            {
-                restore = Some(entry.id);
-            }
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(self.selected_history == Some(entry.id), &label)
+                    .on_hover_text("Select this History state")
+                    .clicked()
+                {
+                    self.selected_history = Some(entry.id);
+                }
+                if ui
+                    .button(format!("Restore  ({label})"))
+                    .on_hover_text("Restore this complete Develop state")
+                    .clicked()
+                {
+                    restore = Some(entry.id);
+                }
+            });
         }
 
-        if self.develop_history.is_empty() {
+        if history.is_empty() {
             ui.small("No History is available for this Primary version.");
         }
         if let Some(history_id) = self.pending_restore {
@@ -6643,10 +6835,75 @@ impl RpeApp {
                 restore = Some(history_id);
             }
         }
+        if create_selected {
+            if let Some(history_id) = self.selected_history {
+                self.create_develop_snapshot(SnapshotSource::History(history_id));
+            }
+        }
         if let Some(history_id) = restore {
             self.restore_history_entry(history_id);
         }
     }
+
+    fn snapshot_versions_controls(&mut self, ui: &mut egui::Ui) {
+        self.snapshot_create_controls(ui, SnapshotSource::Current);
+        let mut restore = None;
+        let mut delete = None;
+        let mut begin_rename = None;
+        let snapshots = self.develop_snapshots.clone();
+        for snapshot in &snapshots {
+            let timestamp = chrono::DateTime::parse_from_rfc3339(&snapshot.created_at)
+                .map(|value| {
+                    value
+                        .with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M:%S")
+                        .to_string()
+                })
+                .unwrap_or_else(|_| snapshot.created_at.clone());
+            ui.horizontal(|ui| {
+                if self.snapshot_rename_id == Some(snapshot.id) {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.snapshot_rename_input)
+                            .id(egui::Id::new(("snapshot-rename", snapshot.id))),
+                    );
+                    if ui.button("Save").clicked() {
+                        self.rename_develop_snapshot(snapshot.id);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.snapshot_rename_id = None;
+                        self.snapshot_rename_input.clear();
+                    }
+                } else {
+                    ui.label(&snapshot.name);
+                    ui.small(timestamp);
+                    if ui.button(format!("Rename  ({})", snapshot.name)).clicked() {
+                        begin_rename = Some((snapshot.id, snapshot.name.clone()));
+                    }
+                }
+                if ui.button(format!("Restore  ({})", snapshot.name)).clicked() {
+                    restore = Some(snapshot.id);
+                }
+                if ui.button(format!("Delete  ({})", snapshot.name)).clicked() {
+                    delete = Some(snapshot.id);
+                }
+            });
+        }
+
+        if snapshots.is_empty() {
+            ui.small("No Snapshots are available for this Primary version.");
+        }
+        if let Some((snapshot_id, name)) = begin_rename {
+            self.snapshot_rename_id = Some(snapshot_id);
+            self.snapshot_rename_input = name;
+        }
+        if let Some(snapshot_id) = restore {
+            self.restore_snapshot_entry(snapshot_id);
+        }
+        if let Some(snapshot_id) = delete {
+            self.delete_develop_snapshot(snapshot_id);
+        }
+    }
+
     /// The Masking panel section: enter/leave the tool, pick/add/delete masks,
     /// tune the brush, and edit the active mask's local adjustments. Painting
     /// itself happens over the preview (see [`Self::mask_interact_and_paint`]).
@@ -8835,6 +9092,64 @@ mod smoke {
         assert!(harness.state().crop_edit.is_none());
         assert!(harness.state().mask_edit.is_none());
         assert_eq!(harness.state().develop_tool_mode, DevelopToolMode::Versions);
+    }
+
+    #[test]
+    fn versions_mode_switches_between_history_and_snapshots() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, id) = app_in_develop();
+        app.set_develop_tool_mode(DevelopToolMode::Versions);
+        let mut harness = detail_harness(app, id);
+        assert!(harness.query_by_label("History").is_some());
+        assert!(harness.query_by_label("Snapshots").is_some());
+        harness.get_by_label("Snapshots").click();
+        harness.run();
+        assert!(harness
+            .query_by_label("No Snapshots are available for this Primary version.")
+            .is_some());
+        assert!(harness.query_by_label("Create snapshot").is_some());
+
+        harness.state_mut().snapshot_name_input = "Checkpoint".to_string();
+        harness
+            .state_mut()
+            .create_develop_snapshot(SnapshotSource::Current);
+        harness.state_mut().snapshot_name_input = "Second checkpoint".to_string();
+        harness
+            .state_mut()
+            .create_develop_snapshot(SnapshotSource::Current);
+        harness.run();
+        assert!(harness.query_by_label("Checkpoint").is_some());
+        assert!(harness.query_by_label("Second checkpoint").is_some());
+        harness.get_by_label("Rename  (Checkpoint)");
+        harness.get_by_label("Restore  (Checkpoint)");
+        harness.get_by_label("Delete  (Checkpoint)");
+        harness.get_by_label("Rename  (Second checkpoint)");
+    }
+
+    #[test]
+    fn renaming_a_snapshot_to_its_own_key_reports_no_change() {
+        let (mut app, id) = app_in_develop();
+        app.set_develop_tool_mode(DevelopToolMode::Versions);
+        let mut harness = detail_harness(app, id);
+        harness.state_mut().snapshot_name_input = "Checkpoint".to_string();
+        harness
+            .state_mut()
+            .create_develop_snapshot(SnapshotSource::Current);
+        let snapshot_id = harness.state().develop_snapshots[0].id;
+
+        harness.state_mut().snapshot_rename_input = " checkpoint ".to_string();
+        harness.state_mut().rename_develop_snapshot(snapshot_id);
+        assert_eq!(
+            harness.state().develop_snapshots[0].name,
+            "Checkpoint",
+            "case/whitespace-only rename is a no-op"
+        );
+        assert_eq!(harness.state().status, "Develop snapshot name unchanged.");
+
+        harness.state_mut().snapshot_rename_input = "Renamed".to_string();
+        harness.state_mut().rename_develop_snapshot(snapshot_id);
+        assert_eq!(harness.state().develop_snapshots[0].name, "Renamed");
+        assert_eq!(harness.state().status, "Develop snapshot renamed.");
     }
 
     #[test]
