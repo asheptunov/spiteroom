@@ -456,6 +456,15 @@ struct RpeApp {
     /// Comparator the filter bar's star clicks read through (≥/=/≤). Kept
     /// outside [`CullFilter`] so the choice survives clearing the filter.
     rating_op: RatingOp,
+    /// Typed-but-not-yet-added text in the tag editor's add field. Shared by
+    /// the Develop and Library placements since only one is ever visible at
+    /// a time (Library vs. Develop module).
+    tag_input: String,
+    /// Which photo `tag_input` was typed for. Navigating to a different photo
+    /// (in either placement) must not carry unsubmitted text over to it, so
+    /// [`Self::tag_editor`] clears the buffer whenever its `id` no longer
+    /// matches this.
+    tag_input_owner: Option<AssetId>,
     /// Library sort key/direction (#8), applied to the filtered set. Default
     /// reproduces `Catalog::all_assets`' capture-time-ascending order so an
     /// unset sort is a no-op on the default view.
@@ -1360,6 +1369,8 @@ impl RpeApp {
             library_filter: None,
             cull_filter: CullFilter::default(),
             rating_op: RatingOp::default(),
+            tag_input: String::new(),
+            tag_input_owner: None,
             sort_key: SortKey::CaptureTime,
             sort_order: SortOrder::Asc,
             group_by: None,
@@ -2323,6 +2334,61 @@ impl RpeApp {
         }
     }
 
+    /// Maps typed tag text to the spelling that should actually be stored:
+    /// trimmed, and if it case-insensitively matches an existing tag anywhere
+    /// in the catalog, the existing spelling is reused instead of the newly
+    /// typed casing (so "Portrait" and "portrait" never become two rows).
+    /// `None` for empty/whitespace-only input.
+    fn canonical_tag(&self, raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(
+            self.distinct_tags()
+                .into_iter()
+                .find(|t| t.eq_ignore_ascii_case(trimmed))
+                .unwrap_or_else(|| trimmed.to_string()),
+        )
+    }
+
+    /// Adds `raw` (normalized via [`Self::canonical_tag`]) to every photo in
+    /// [`Self::cull_targets`], mirroring [`Self::set_flag`]/[`Self::set_label`]:
+    /// write through the catalog, then update the in-memory copy so
+    /// group/filter-by-tag refresh without a reload.
+    fn add_tag_to_targets(&mut self, raw: &str) {
+        let Some(tag) = self.canonical_tag(raw) else {
+            return;
+        };
+        for id in self.cull_targets() {
+            if self.session.catalog.add_tag(id, &tag).is_ok() {
+                self.resync_tags(id);
+            }
+        }
+    }
+
+    /// Removes `tag` (the exact stored spelling, e.g. from a chip) from every
+    /// photo in [`Self::cull_targets`], mirroring [`Self::add_tag_to_targets`].
+    fn remove_tag_from_targets(&mut self, tag: &str) {
+        for id in self.cull_targets() {
+            if self.session.catalog.remove_tag(id, tag).is_ok() {
+                self.resync_tags(id);
+            }
+        }
+    }
+
+    /// Refreshes `id`'s in-memory `cull.tags` from the catalog's own
+    /// [`Catalog::tags_for`] rather than hand-splicing the `Vec`, so the
+    /// displayed order always matches what a reload would produce and can't
+    /// drift from the DB's ordering/dedup rules.
+    fn resync_tags(&mut self, id: AssetId) {
+        if let Ok(tags) = self.session.catalog.tags_for(id) {
+            if let Some(a) = self.asset_mut(id) {
+                a.cull.tags = tags;
+            }
+        }
+    }
+
     /// Which assets a cull keystroke targets: the whole multi-selection when
     /// there is one, otherwise just the active photo. Keeps single-select
     /// behavior identical to before while letting a Shift/Cmd selection be
@@ -2984,12 +3050,47 @@ impl RpeApp {
         });
     }
 
+    /// Library-side per-photo metadata panel (#299): shows the active photo's
+    /// name and the shared [`Self::tag_editor`], so tags can be assigned
+    /// without opening Develop. A muted placeholder stands in when nothing is
+    /// selected, rather than an empty panel.
+    fn library_metadata_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self
+            .session
+            .active_id()
+            .filter(|id| self.asset(*id).is_some())
+        else {
+            ui.weak("Select a photo to view and edit its tags.");
+            return;
+        };
+        ui.heading(truncate(&self.asset(id).unwrap().display_name(), 28));
+        ui.separator();
+        self.tag_editor(ui, id);
+    }
+
     fn library_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         egui::Panel::left("library_folders")
             .resizable(true)
             .default_size(260.0)
             .size_range(200.0..=420.0)
             .show_inside(ui, |ui| self.library_sidebar(ui));
+
+        // Only reserved when there's a photo to show metadata for - an empty
+        // selection would otherwise permanently cost the grid ~300px of
+        // width for a single placeholder sentence.
+        if self
+            .session
+            .active_id()
+            .is_some_and(|id| self.asset(id).is_some())
+        {
+            egui::Panel::right("library_metadata")
+                .resizable(true)
+                .default_size(300.0)
+                .size_range(240.0..=480.0)
+                .show_inside(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.library_metadata_panel(ui));
+                });
+        }
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.assets.is_empty() {
@@ -6021,6 +6122,94 @@ impl RpeApp {
         self.settings.save_to(path)
     }
 
+    /// Renders `id`'s tags as removable chips plus an add field with
+    /// autocomplete, shared by the Develop sidebar and the Library metadata
+    /// panel (#299) so the two placements can't drift out of sync. Adds/
+    /// removes apply to the whole multi-selection via
+    /// [`Self::add_tag_to_targets`]/[`Self::remove_tag_from_targets`], which
+    /// both target [`Self::cull_targets`] rather than `id` directly -
+    /// `id` **must** be the active photo, or the displayed chips and the
+    /// photos actually mutated by Add/Remove would silently disagree.
+    fn tag_editor(&mut self, ui: &mut egui::Ui, id: AssetId) {
+        debug_assert_eq!(
+            Some(id),
+            self.session.active_id(),
+            "tag_editor's chips must reflect the same photo cull_targets() mutates"
+        );
+        // Unsubmitted text belongs to whichever photo it was typed for -
+        // switching photos (Develop nav, a different Library selection) must
+        // not carry it over and silently tag the wrong photo.
+        if self.tag_input_owner != Some(id) {
+            self.tag_input.clear();
+            self.tag_input_owner = Some(id);
+        }
+
+        ui.label(egui::RichText::new("Tags").strong());
+
+        let tags = self
+            .asset(id)
+            .map(|a| a.cull.tags.clone())
+            .unwrap_or_default();
+        let mut to_remove = None;
+        ui.horizontal_wrapped(|ui| {
+            for tag in &tags {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.label(tag);
+                    if ui.small_button("✕").on_hover_text("Remove tag").clicked() {
+                        to_remove = Some(tag.clone());
+                    }
+                });
+            }
+        });
+        if let Some(tag) = to_remove {
+            self.remove_tag_from_targets(&tag);
+        }
+
+        ui.horizontal(|ui| {
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut self.tag_input)
+                    .hint_text("Add tag…")
+                    .desired_width(160.0),
+            );
+            let submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let add_clicked = ui.button("Add").clicked();
+            if submitted || add_clicked {
+                let raw = std::mem::take(&mut self.tag_input);
+                self.add_tag_to_targets(&raw);
+            }
+        });
+
+        // Autocomplete: existing tags matching the typed text (case-
+        // insensitive substring), excluding ones `id` already has.
+        if !self.tag_input.trim().is_empty() {
+            let needle = self.tag_input.trim().to_ascii_lowercase();
+            let suggestions: Vec<String> = self
+                .distinct_tags()
+                .into_iter()
+                .filter(|t| {
+                    t.to_ascii_lowercase().contains(&needle)
+                        && !tags.iter().any(|owned| owned.eq_ignore_ascii_case(t))
+                })
+                .take(8)
+                .collect();
+            if !suggestions.is_empty() {
+                let mut picked = None;
+                ui.horizontal_wrapped(|ui| {
+                    for s in &suggestions {
+                        if ui.selectable_label(false, s).clicked() {
+                            picked = Some(s.clone());
+                        }
+                    }
+                });
+                if let Some(s) = picked {
+                    self.tag_input.clear();
+                    self.add_tag_to_targets(&s);
+                }
+            }
+        }
+    }
+
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- header / cull ---
         if let Some(a) = self.asset(id) {
@@ -6107,6 +6296,9 @@ impl RpeApp {
                     }
                 });
         });
+
+        ui.separator();
+        self.tag_editor(ui, id);
 
         ui.separator();
         ui.label(egui::RichText::new("Develop tools").strong());
@@ -10648,6 +10840,366 @@ mod smoke {
     }
 
     #[test]
+    fn canonical_tag_trims_and_reuses_existing_case_variant() {
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("Portrait");
+
+        // A differently-cased, differently-spaced retype resolves to the
+        // spelling already stored, not the newly typed casing.
+        assert_eq!(
+            app.canonical_tag("  portrait  "),
+            Some("Portrait".to_string())
+        );
+        assert_eq!(app.canonical_tag("PORTRAIT"), Some("Portrait".to_string()));
+        // A genuinely new tag keeps its typed spelling (first-seen case).
+        assert_eq!(app.canonical_tag("Beach"), Some("Beach".to_string()));
+        assert_eq!(app.canonical_tag("   "), None);
+        assert_eq!(app.canonical_tag(""), None);
+        let _ = ids;
+    }
+
+    #[test]
+    fn add_tag_persists_and_updates_memory() {
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("portrait");
+
+        assert_eq!(
+            app.session.catalog.tags_for(ids[0]).unwrap(),
+            vec!["portrait".to_string()]
+        );
+        assert_eq!(app.asset(ids[0]).unwrap().cull.tags, vec!["portrait"]);
+    }
+
+    #[test]
+    fn remove_tag_persists_and_updates_memory() {
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("portrait");
+        app.remove_tag_from_targets("portrait");
+
+        assert!(app.session.catalog.tags_for(ids[0]).unwrap().is_empty());
+        assert!(app.asset(ids[0]).unwrap().cull.tags.is_empty());
+    }
+
+    #[test]
+    fn add_tag_reuses_existing_case_variant() {
+        // The anti-dupe hazard: adding "portrait" after "Portrait" already
+        // exists must not create a second `tags` row — the stored/in-memory
+        // tag must stay "Portrait" with exactly one entry.
+        let (mut app, ids) = app_with_photos(2);
+        app.add_tag_to_targets("Portrait");
+        app.session.set_active(ids[1]);
+        app.add_tag_to_targets("PORTRAIT");
+
+        assert_eq!(
+            app.session.catalog.tags_for(ids[1]).unwrap(),
+            vec!["Portrait".to_string()],
+            "the existing spelling is reused, not the newly typed casing"
+        );
+        assert_eq!(app.asset(ids[1]).unwrap().cull.tags, vec!["Portrait"]);
+        assert_eq!(
+            app.distinct_tags(),
+            vec!["Portrait".to_string()],
+            "exactly one distinct tag across the catalog"
+        );
+    }
+
+    #[test]
+    fn add_empty_tag_is_noop() {
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("   ");
+
+        assert!(app.session.catalog.tags_for(ids[0]).unwrap().is_empty());
+        assert!(app.asset(ids[0]).unwrap().cull.tags.is_empty());
+    }
+
+    #[test]
+    fn add_tag_applies_to_whole_selection() {
+        let (mut app, ids) = app_with_photos(3);
+        app.session.select([ids[0], ids[1]]);
+        app.add_tag_to_targets("beach");
+
+        assert_eq!(
+            app.session.catalog.tags_for(ids[0]).unwrap(),
+            vec!["beach".to_string()]
+        );
+        assert_eq!(
+            app.session.catalog.tags_for(ids[1]).unwrap(),
+            vec!["beach".to_string()]
+        );
+        assert!(
+            app.session.catalog.tags_for(ids[2]).unwrap().is_empty(),
+            "photo outside the selection is untouched"
+        );
+
+        // With only the active photo selected, the tag applies to it alone.
+        app.session.select_single(ids[2]);
+        app.add_tag_to_targets("solo");
+        assert_eq!(
+            app.session.catalog.tags_for(ids[2]).unwrap(),
+            vec!["solo".to_string()]
+        );
+        assert!(app.session.catalog.tags_for(ids[0]).unwrap().len() == 1);
+    }
+
+    #[test]
+    fn remove_tag_applies_to_whole_selection() {
+        let (mut app, ids) = app_with_photos(2);
+        app.session.select([ids[0], ids[1]]);
+        app.add_tag_to_targets("beach");
+        app.remove_tag_from_targets("beach");
+
+        assert!(app.session.catalog.tags_for(ids[0]).unwrap().is_empty());
+        assert!(app.session.catalog.tags_for(ids[1]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn assigned_tag_appears_in_group_and_filter_without_reload() {
+        let (mut app, ids) = app_with_photos(2);
+        app.add_tag_to_targets("portrait");
+
+        // Group-by-tag sees the new tag immediately (no `reload_assets` call).
+        app.set_group_by(Some(GroupBy::Tag));
+        let sections = app.visible_sections();
+        assert!(
+            sections
+                .iter()
+                .any(|(k, ids_in)| k == "portrait" && ids_in.contains(&ids[0])),
+            "tag section should include the just-tagged photo"
+        );
+        app.set_group_by(None);
+
+        // Filter-by-tag also sees it immediately.
+        app.set_cull_filter(CullFilter {
+            tag: Some("portrait".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(app.visible_asset_ids(), vec![ids[0]]);
+    }
+
+    #[test]
+    fn tag_editor_renders_chips_and_removes_via_x_click() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("portrait");
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.tag_editor(ui, ids[0]),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        assert!(harness.query_by_label("portrait").is_some());
+
+        harness.get_by_label("✕").click();
+        harness.run();
+
+        assert!(harness.state().asset(ids[0]).unwrap().cull.tags.is_empty());
+        assert!(harness.query_by_label("portrait").is_none());
+    }
+
+    #[test]
+    fn tag_editor_add_field_and_button_add_a_tag() {
+        use egui_kittest::kittest::Queryable;
+        let (app, ids) = app_with_photos(1);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.tag_editor(ui, ids[0]),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("sunset");
+        harness.run();
+        harness.get_by_label("Add").click();
+        harness.run();
+
+        assert_eq!(
+            harness.state().asset(ids[0]).unwrap().cull.tags,
+            vec!["sunset".to_string()]
+        );
+        assert_eq!(
+            harness.state().tag_input,
+            "",
+            "the add field clears after adding"
+        );
+    }
+
+    #[test]
+    fn tag_editor_suggests_and_adds_from_distinct_tags() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.add_tag_to_targets("portrait");
+        app.session.set_active(ids[1]);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.tag_editor(ui, ids[1]),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("port");
+        harness.run();
+
+        // The suggestion for the catalog-wide "portrait" tag appears and can
+        // be clicked directly, adding it without typing the rest.
+        harness.get_by_label("portrait").click();
+        harness.run();
+
+        assert_eq!(
+            harness.state().asset(ids[1]).unwrap().cull.tags,
+            vec!["portrait".to_string()]
+        );
+    }
+
+    #[test]
+    fn tag_editor_clears_unsubmitted_text_when_the_photo_changes() {
+        // Typing a tag for photo A, then switching to photo B without
+        // submitting, must not carry the typed text over to B - otherwise a
+        // later Enter/Add would tag the wrong photo.
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.session.set_active(ids[0]);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let id = app.session.active_id().unwrap();
+                app.tag_editor(ui, id);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("sunset");
+        harness.run();
+        assert_eq!(harness.state().tag_input, "sunset");
+
+        harness.state_mut().session.set_active(ids[1]);
+        harness.run();
+
+        assert_eq!(
+            harness.state().tag_input,
+            "",
+            "switching photos must clear unsubmitted tag text"
+        );
+        assert!(
+            harness.state().asset(ids[1]).unwrap().cull.tags.is_empty(),
+            "the abandoned text must not have been applied to the new photo"
+        );
+    }
+
+    #[test]
+    fn library_metadata_panel_hosts_the_tag_editor() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("portrait");
+        app.session.enter_module(Module::Library);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.library_metadata_panel(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(320.0, 400.0));
+        harness.run();
+
+        assert!(harness.query_by_label("Tags").is_some());
+        assert!(harness.query_by_label("portrait").is_some());
+        let _ = ids;
+    }
+
+    #[test]
+    fn library_metadata_panel_shows_placeholder_with_no_active_photo() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, _ids) = app_with_photos(1);
+        app.session.select(std::iter::empty());
+        assert_eq!(app.session.active_id(), None);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.library_metadata_panel(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(320.0, 400.0));
+        harness.run();
+
+        assert!(harness.query_by_label("Tags").is_none());
+        assert!(harness
+            .query_by_label("Select a photo to view and edit its tags.")
+            .is_some());
+    }
+
+    #[test]
+    fn library_metadata_panel_shows_placeholder_for_a_stale_active_id() {
+        // active_id() can point at an id no longer present in `self.assets`
+        // (e.g. a removed/culled photo whose selection wasn't repointed) -
+        // the panel must fall back to the placeholder rather than rendering
+        // a tag editor for a nonexistent asset.
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(1);
+        app.session.set_active(ids[0]);
+        app.assets.clear();
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.library_metadata_panel(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(320.0, 400.0));
+        harness.run();
+
+        assert!(harness.query_by_label("Tags").is_none());
+        assert!(harness
+            .query_by_label("Select a photo to view and edit its tags.")
+            .is_some());
+    }
+
+    #[test]
+    fn library_view_reserves_no_metadata_panel_width_with_nothing_selected() {
+        // The right panel must not permanently cost the grid width when
+        // there's no photo to show metadata for.
+        use egui_kittest::kittest::Queryable;
+        let (mut app, _ids) = app_with_photos(3);
+        app.session.select(std::iter::empty());
+        assert_eq!(app.session.active_id(), None);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.library_view(ui, &ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(1100.0, 720.0));
+        harness.run();
+
+        assert!(
+            harness
+                .query_by_label("Select a photo to view and edit its tags.")
+                .is_none(),
+            "the metadata panel should not render at all with no selection"
+        );
+    }
+
+    #[test]
     fn cull_filter_label_and_tag_and_with_rating() {
         let (mut app, ids) = app_with_photos(3);
         app.set_rating(ids[0], 4);
@@ -11679,7 +12231,10 @@ mod smoke {
             },
             app,
         );
-        harness.set_size(egui::vec2(1100.0, 720.0));
+        // Wider than the other Library harnesses: this test locates cells by
+        // position (`nth`), so the grid needs enough width past the folder
+        // and tag-metadata side panels to keep 3 cells on one row.
+        harness.set_size(egui::vec2(1400.0, 720.0));
         harness.run();
 
         // A single click on the second cell (fake paths have no preview, so
