@@ -17,6 +17,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Right-click a photo to copy its file to another folder, reveal it in the system file browser, or delete it.
 - Library: Collapse and expand folders in the sidebar to fold away their subfolders; the expanded layout is remembered between sessions.
 - Library: Group the grid into sections by date, rating, label, flag, camera, lens, tag, folder, or import.
+- Library: Add or remove keyword tags on one or more selected photos, with matching suggestions, from both Library and Develop.
 - Library: Sort the Library grid by capture date, import date, rating, filename, ISO, or focal length, in either direction.
 - Updates: Automatically check for updates in the background and show a dismissible notice when a new version is available.
 - Updates: Install updates from the app on Windows while preserving your library, settings, and shortcuts.
