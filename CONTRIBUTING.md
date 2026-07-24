@@ -174,21 +174,29 @@ cargo install sccache --locked        # or: brew install sccache (macOS)
 # macOS/Linux: export SCCACHE_CACHE_SIZE=20G in your shell profile.
 ```
 
-Then point cargo at it in the **repo-root** `.cargo/config.toml` (gitignored;
-lane worktrees live under the repo root, so cargo's config walk-up applies it to
-every lane automatically — do not commit it, and do not put it in `~/.cargo`,
-where it would affect unrelated projects):
+Then point cargo at it in the **repo-root** `.cargo/config.toml` (gitignored —
+do not commit it, and do not put it in `~/.cargo`, where it would affect
+unrelated projects):
 
 ```toml
 [build]
 rustc-wrapper = "sccache"
 ```
 
+This root config covers builds run from the main checkout. **It does *not*
+reach worktree lanes:** each lane writes its own `.cargo/config.toml` (for a
+per-lane `target-dir`), and cargo uses the *nearest* config in its walk-up
+without merging `[build]` tables across files — so a lane's config shadows the
+root's wrapper entirely. Lanes must restate `rustc-wrapper = "sccache"` in their
+own config; the lane template in `AGENTS.md` (**Parallel work lanes → Create a
+lane**) already does this. Without it, every new lane cold-builds all
+dependencies and `--show-stats` won't move for lane builds.
+
 Caveat: cargo resolves the wrapper by name per invocation, and a missing
-wrapper binary fails the build outright. If your repo-root config is shared by
-another build environment (e.g. a WSL config redirecting `target-dir` off the
-9p mount), either install sccache in that environment too or scope the wrapper
-to the per-lane `.cargo/config.toml` files instead of the repo root.
+wrapper binary fails the build outright. If a config is shared by another build
+environment (e.g. a WSL config redirecting `target-dir` off the 9p mount) where
+sccache isn't installed, install it there too or drop the wrapper line from that
+config.
 
 `sccache --show-stats` shows hit rates. Enabling the wrapper changes cargo's
 fingerprints, so the first build after setup is a full (cache-populating)

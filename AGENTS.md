@@ -250,6 +250,15 @@ store but have independent working trees, indexes, and branches.
   `scripts/ci-local.sh`'s own background-priority throttle (see its
   `RPE_CI_THROTTLE` env var) — the lane template's `jobs = 6` applies to any
   `cargo` invocation in the lane, not just CI runs.
+- **The template repeats `rustc-wrapper = "sccache"`.** A lane's own
+  `.cargo/config.toml` shadows the repo-root one *entirely* — cargo does not
+  merge `[build]` tables across config files; the nearest file in the walk-up
+  wins outright. So a lane that only sets `target-dir` silently drops the root's
+  sccache wrapper and cold-builds every dependency from scratch. The template
+  must restate the wrapper in each lane so lanes get cache hits too. (This
+  matters only if you use sccache; see CONTRIBUTING.md's **Build cache**
+  section. If sccache isn't installed, drop the line — a missing wrapper binary
+  fails the build.)
 
 ### Create a lane
 
@@ -261,7 +270,7 @@ $lane = "issue-NN"   # short slug, e.g. issue-39-slider-calibration
 git worktree add ".claude/worktrees/$lane" -b "feat/$lane"
 New-Item -ItemType Directory -Force ".claude/worktrees/$lane/.cargo"
 Set-Content ".claude/worktrees/$lane/.cargo/config.toml" `
-  "[build]`ntarget-dir = `"C:/Users/andri/.cache/rpe-target-$lane`"`njobs = 6"
+  "[build]`nrustc-wrapper = `"sccache`"`ntarget-dir = `"C:/Users/andri/.cache/rpe-target-$lane`"`njobs = 6"
 ```
 
 Use the repo's `feat/issue-NN-…` / `fix/issue-NN-…` branch convention. (Claude
