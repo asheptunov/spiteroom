@@ -302,7 +302,7 @@ fn group_by_label(group_by: Option<GroupBy>) -> &'static str {
         None => "None",
         Some(GroupBy::Date) => "Date",
         Some(GroupBy::Rating) => "Rating",
-        Some(GroupBy::Label) => "Label",
+        Some(GroupBy::Label) => "Color",
         Some(GroupBy::Flag) => "Flag",
         Some(GroupBy::Make) => "Make",
         Some(GroupBy::Model) => "Model",
@@ -3233,10 +3233,29 @@ impl RpeApp {
         let mut clicked = None;
         ui.allocate_ui(egui::vec2(cell_w, 200.0), |ui| {
             ui.vertical(|ui| {
+                // One lookup, reused below for the border/tint and the
+                // caption row — `asset()` is a linear scan, so a thumbnail
+                // must not pay for it twice per frame.
+                let asset_info = self.asset(id).map(|a| {
+                    (
+                        a.cull.flag,
+                        a.cull.label,
+                        a.cull.rating,
+                        a.is_edited(),
+                        a.display_name(),
+                    )
+                });
+                let tint = asset_info.as_ref().and_then(|(flag, ..)| thumb_tint(*flag));
+                let border = asset_info
+                    .as_ref()
+                    .and_then(|(_, label, ..)| thumb_border(*label));
                 let response = if let Some(tex) = self.images.thumb(ctx, id, path) {
                     let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
-                    let img = egui::Image::new(SizedTexture::new(tex.id(), size))
+                    let mut img = egui::Image::new(SizedTexture::new(tex.id(), size))
                         .maintain_aspect_ratio(true);
+                    if let Some(tint) = tint {
+                        img = img.tint(tint);
+                    }
                     ui.add(egui::Button::image(img).selected(is_selected))
                 } else {
                     ui.add_sized(
@@ -3244,6 +3263,7 @@ impl RpeApp {
                         egui::Button::new("(no preview)").selected(is_selected),
                     )
                 };
+                paint_thumb_border(ui, response.rect, border);
                 clicked = if response.double_clicked() {
                     Some(ThumbClick::Double)
                 } else if response.clicked() {
@@ -3286,15 +3306,12 @@ impl RpeApp {
                     }
                 });
 
-                if let Some(a) = self.asset(id) {
-                    ui.label(truncate(&a.display_name(), 26));
+                if let Some((flag, _, rating, is_edited, name)) = asset_info {
+                    ui.label(truncate(&name, 26));
                     ui.horizontal(|ui| {
-                        ui.label(stars(a.cull.rating));
-                        ui.label(flag_glyph(a.cull.flag));
-                        if a.cull.label != ColorLabel::None {
-                            ui.colored_label(label_color(a.cull.label), "●");
-                        }
-                        if a.is_edited() {
+                        ui.label(stars(rating));
+                        ui.label(flag_glyph(flag));
+                        if is_edited {
                             ui.label("✎");
                         }
                     });
@@ -3818,10 +3835,19 @@ impl RpeApp {
     fn filmstrip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let active = self.session.active_id();
         // Snapshot to avoid borrowing self in the loop (same as the grid).
-        let items: Vec<(AssetId, PathBuf, String)> = self
+        let items: Vec<(AssetId, PathBuf, String, u8, Flag, ColorLabel)> = self
             .visible_assets_ordered()
             .into_iter()
-            .map(|a| (a.id, a.path.clone(), a.display_name()))
+            .map(|a| {
+                (
+                    a.id,
+                    a.path.clone(),
+                    a.display_name(),
+                    a.cull.rating,
+                    a.cull.flag,
+                    a.cull.label,
+                )
+            })
             .collect();
         // Shift-click range math must agree with the grid, so it reads the
         // same grouped/deduped order as `library_view` (#8) even though the
@@ -3832,33 +3858,47 @@ impl RpeApp {
             ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (id, path, name) in &items {
+                    for (id, path, name, rating, flag, label) in &items {
                         let is_active = active == Some(*id);
                         let is_selected = self.session.is_selected(*id);
-                        let cell = egui::vec2(FILMSTRIP_HEIGHT * 1.4, FILMSTRIP_HEIGHT - 22.0);
-                        let resp = if let Some(tex) = self.images.thumb(ctx, *id, path) {
-                            let size = fit_size(tex.size_vec2(), cell);
-                            let img = egui::Image::new(SizedTexture::new(tex.id(), size))
-                                .maintain_aspect_ratio(true);
-                            ui.add(egui::Button::image(img).selected(is_selected))
-                        } else {
-                            // No embedded preview — a labelled cell keeps the
-                            // strip navigable all the same.
-                            ui.add_sized(
-                                cell,
-                                egui::Button::new(truncate(name, 12)).selected(is_selected),
-                            )
-                        }
-                        .on_hover_text(name);
-                        if is_active && self.filmstrip_scrolled != Some(*id) {
-                            resp.scroll_to_me(Some(egui::Align::Center));
-                            self.filmstrip_scrolled = Some(*id);
-                        }
-                        // Already in Develop: a filmstrip click only ever
-                        // needs to move the selection.
-                        if resp.clicked() {
-                            self.on_thumb_click(ui, *id, &order, false);
-                        }
+                        let cell = egui::vec2(FILMSTRIP_THUMB_HEIGHT * 1.4, FILMSTRIP_THUMB_HEIGHT);
+                        ui.vertical(|ui| {
+                            let tint = thumb_tint(*flag);
+                            let resp = if let Some(tex) = self.images.thumb(ctx, *id, path) {
+                                let size = fit_size(tex.size_vec2(), cell);
+                                let mut img = egui::Image::new(SizedTexture::new(tex.id(), size))
+                                    .maintain_aspect_ratio(true);
+                                if let Some(tint) = tint {
+                                    img = img.tint(tint);
+                                }
+                                ui.add(egui::Button::image(img).selected(is_selected))
+                            } else {
+                                // No embedded preview — a labelled cell keeps
+                                // the strip navigable all the same.
+                                ui.add_sized(
+                                    cell,
+                                    egui::Button::new(truncate(name, 12)).selected(is_selected),
+                                )
+                            }
+                            .on_hover_text(name);
+                            paint_thumb_border(ui, resp.rect, thumb_border(*label));
+                            if is_active && self.filmstrip_scrolled != Some(*id) {
+                                resp.scroll_to_me(Some(egui::Align::Center));
+                                self.filmstrip_scrolled = Some(*id);
+                            }
+                            // Already in Develop: a filmstrip click only ever
+                            // needs to move the selection.
+                            if resp.clicked() {
+                                self.on_thumb_click(ui, *id, &order, false);
+                            }
+                            // Rating stays visible at all times (#8 follow-up)
+                            // rather than hover-only — it's the highest-value
+                            // signal for culling from the filmstrip.
+                            ui.horizontal(|ui| {
+                                ui.label(stars(*rating));
+                                ui.label(flag_glyph(*flag));
+                            });
+                        });
                     }
                 });
             });
@@ -5813,7 +5853,7 @@ impl RpeApp {
             .map(|a| a.cull.label)
             .unwrap_or(ColorLabel::None);
         ui.horizontal(|ui| {
-            ui.label("Label");
+            ui.label("Color");
             egui::ComboBox::from_id_salt("label_combo")
                 .selected_text(cur_label.as_str())
                 .show_ui(ui, |ui| {
@@ -7138,7 +7178,12 @@ const FINE_ADJUST_SCALE: f32 = 0.2;
 const SLIDER_LABEL_RESERVE: f32 = 140.0;
 
 /// Height (px) of the Develop filmstrip panel; cells are sized from it.
-const FILMSTRIP_HEIGHT: f32 = 88.0;
+const FILMSTRIP_HEIGHT: f32 = 106.0;
+
+/// Height (px) of a filmstrip cell's thumbnail, leaving room in
+/// [`FILMSTRIP_HEIGHT`] below it for the always-visible rating/flag row
+/// (#8 follow-up — the filmstrip previously showed no cull metadata).
+const FILMSTRIP_THUMB_HEIGHT: f32 = FILMSTRIP_HEIGHT - 40.0;
 
 /// Height (pt) of the zoom readout strip under the develop preview.
 const ZOOM_BAR_HEIGHT: f32 = 22.0;
@@ -7491,9 +7536,12 @@ fn stars(n: u8) -> String {
 }
 
 fn flag_glyph(f: Flag) -> &'static str {
+    // U+2713/U+2717 (✓/✗) aren't covered by any of egui's bundled default
+    // fonts and render as tofu boxes; U+2714/U+2716 (✔/✖) are in
+    // NotoEmoji-Regular and emoji-icon-font, so use those instead.
     match f {
-        Flag::Pick => "✓",
-        Flag::Reject => "✗",
+        Flag::Pick => "✔",
+        Flag::Reject => "✖",
         Flag::Unflagged => " ",
     }
 }
@@ -7507,6 +7555,30 @@ fn label_color(l: ColorLabel) -> egui::Color32 {
         ColorLabel::Purple => egui::Color32::from_rgb(160, 90, 210),
         ColorLabel::None => egui::Color32::GRAY,
     }
+}
+
+/// Border stroke for a labeled thumbnail (grid + filmstrip), so a color label
+/// reads at a glance instead of relying on the tiny `●` swatch. `None` draws
+/// nothing rather than a gray ring.
+fn thumb_border(label: ColorLabel) -> Option<egui::Stroke> {
+    (label != ColorLabel::None).then(|| egui::Stroke::new(3.0, label_color(label)))
+}
+
+/// Paints a [`thumb_border`] stroke around a thumbnail's response rect, shared
+/// by the grid and filmstrip so both draw the same corner radius/kind.
+fn paint_thumb_border(ui: &egui::Ui, rect: egui::Rect, border: Option<egui::Stroke>) {
+    if let Some(stroke) = border {
+        ui.painter()
+            .rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
+    }
+}
+
+/// Tint applied to a rejected thumbnail so it reads as dull/culled
+/// (Lightroom's grayed rejects), shared by the grid and filmstrip. Matches
+/// the "already imported" dim used for suspected duplicates in the import
+/// dialog.
+fn thumb_tint(flag: Flag) -> Option<egui::Color32> {
+    (flag == Flag::Reject).then(|| egui::Color32::from_gray(100))
 }
 
 fn truncate(s: &str, n: usize) -> String {
@@ -10362,6 +10434,72 @@ mod smoke {
         let mut app = RpeApp::new(cat);
         app.set_sort(SortKey::Filename, SortOrder::Asc);
         assert_eq!(app.visible_asset_ids(), expected);
+    }
+
+    #[test]
+    fn thumb_border_matches_label_color_and_skips_none() {
+        assert_eq!(thumb_border(ColorLabel::None), None);
+        for label in [
+            ColorLabel::Red,
+            ColorLabel::Yellow,
+            ColorLabel::Green,
+            ColorLabel::Blue,
+            ColorLabel::Purple,
+        ] {
+            let stroke = thumb_border(label).expect("labeled thumbnail must have a border");
+            assert_eq!(stroke.color, label_color(label));
+        }
+    }
+
+    #[test]
+    fn thumb_tint_dims_only_rejects() {
+        assert_eq!(
+            thumb_tint(Flag::Reject),
+            Some(egui::Color32::from_gray(100))
+        );
+        assert_eq!(thumb_tint(Flag::Pick), None);
+        assert_eq!(thumb_tint(Flag::Unflagged), None);
+    }
+
+    #[test]
+    fn color_rename_strings() {
+        assert_eq!(group_by_label(Some(GroupBy::Label)), "Color");
+    }
+
+    #[test]
+    fn filmstrip_shows_star_rating() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.set_rating(ids[0], 3);
+        app.set_rating(ids[1], 0);
+
+        let harness = filmstrip_harness(app);
+        assert!(
+            harness.query_by_label(&stars(3)).is_some(),
+            "the rated photo's star count must always be visible in the filmstrip"
+        );
+        assert!(
+            harness.query_by_label(&stars(0)).is_some(),
+            "an unrated photo still shows its (empty) star row"
+        );
+    }
+
+    #[test]
+    fn filmstrip_shows_flag_indicator() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.set_flag(ids[0], Flag::Pick);
+        app.set_flag(ids[1], Flag::Reject);
+
+        let harness = filmstrip_harness(app);
+        assert!(
+            harness.query_by_label(flag_glyph(Flag::Pick)).is_some(),
+            "a picked photo's flag glyph must be visible in the filmstrip"
+        );
+        assert!(
+            harness.query_by_label(flag_glyph(Flag::Reject)).is_some(),
+            "a rejected photo's flag glyph must be visible in the filmstrip"
+        );
     }
 
     #[test]
