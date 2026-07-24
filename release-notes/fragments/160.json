@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "160",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Review each photo's saved Develop history in Versions and restore any earlier complete edit state after switching photos or reopening the app."
+}

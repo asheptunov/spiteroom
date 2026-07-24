@@ -36,7 +36,8 @@ use eframe::egui;
 use egui::load::SizedTexture;
 
 use rpe_catalog::{
-    Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, Flag, FolderFilter, GroupBy,
+    Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, DevelopAction,
+    DevelopHistoryEntry, DevelopHistoryId, DevelopVersionId, Flag, FolderFilter, GroupBy,
     ImportFilter, ImportInfo, IntegrityReport, Module, OpenReport, RelinkOptions, RelinkReport,
     RelinkSearch, RelinkTarget, Session, Severity, SortKey, SortOrder,
 };
@@ -417,12 +418,13 @@ enum ThumbClick {
 }
 
 /// The active workspace in the Develop sidebar. This is session-only UI state;
-/// it deliberately has no Versions destination until History has real content.
+/// Versions exposes the active Primary version's durable History.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DevelopToolMode {
     Edit,
     Crop,
     Mask,
+    Versions,
 }
 
 struct RpeApp {
@@ -472,6 +474,11 @@ struct RpeApp {
     working_id: Option<AssetId>,
     /// Undo/redo of `working` for the active asset.
     history: EditHistory,
+    /// The Primary version currently edited and its durable newest-first History.
+    working_version: Option<DevelopVersionId>,
+    develop_history: Vec<DevelopHistoryEntry>,
+    /// Entry whose restore failed and remains available for an immediate retry.
+    pending_restore: Option<DevelopHistoryId>,
     /// Active crop-mode session (Develop only), entered with `R`. While present
     /// the preview renders full-frame and a draggable crop rect is overlaid.
     crop_edit: Option<CropEdit>,
@@ -1297,7 +1304,6 @@ enum RatioAction {
 /// slider drag coalesces into a single step: a snapshot is only taken when the
 /// edit *settles* (no pointer button held), so one drag isn't 100 undo steps.
 /// Reset whenever the active asset changes.
-#[derive(Default)]
 struct EditHistory {
     /// The asset this history tracks (guards against applying it cross-asset).
     asset: Option<AssetId>,
@@ -1305,6 +1311,20 @@ struct EditHistory {
     settled: DevelopSettings,
     undo: Vec<DevelopSettings>,
     redo: Vec<DevelopSettings>,
+    /// Explicit action classification wins over Auto until the edit settles.
+    pending_action: DevelopAction,
+}
+
+impl Default for EditHistory {
+    fn default() -> Self {
+        Self {
+            asset: None,
+            settled: DevelopSettings::default(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            pending_action: DevelopAction::Auto,
+        }
+    }
 }
 
 impl RpeApp {
@@ -1338,6 +1358,9 @@ impl RpeApp {
             working: DevelopSettings::default(),
             working_id: None,
             history: EditHistory::default(),
+            working_version: None,
+            develop_history: Vec::new(),
+            pending_restore: None,
             crop_edit: None,
             develop_tool_mode: DevelopToolMode::Edit,
             mask_edit: None,
@@ -1622,7 +1645,7 @@ impl RpeApp {
             "relinked {relinked}, {still_missing} still missing ({candidates} candidate(s) checked)"
         );
     }
-    /// Ensure the edit buffer matches the active asset.
+    /// Ensure the edit buffer, Primary identity, and durable History match the active asset.
     fn sync_working(&mut self) {
         let active = self.session.active_id();
         if active != self.working_id {
@@ -1633,30 +1656,99 @@ impl RpeApp {
                 .map(|a| a.develop.clone())
                 .unwrap_or_default();
             self.working_id = active;
+            self.working_version = None;
+            self.develop_history.clear();
+            self.pending_restore = None;
+
+            if let Some(id) = active {
+                match self.session.catalog.primary_version(id) {
+                    Ok(version) => {
+                        self.working = version.develop;
+                        self.working_version = Some(version.id);
+                        match self.session.catalog.develop_history(version.id) {
+                            Ok(history) => self.develop_history = history,
+                            Err(error) => {
+                                self.status = format!(
+                                    "Couldn't load Develop History: {error}. Switch photos to retry."
+                                );
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.status = format!(
+                            "Couldn't load the Primary Develop version: {error}. Switch photos to retry."
+                        );
+                    }
+                }
+            }
+
             // The zoom mode and level carry over (Lightroom-style: stepping
             // through photos at 1:1 stays at 1:1) but the pan doesn't.
             self.zoom.recenter();
-            // Undo history doesn't cross assets — rebase it on the new buffer.
+            // Session undo/redo never crosses photos or versions.
             self.history = EditHistory {
                 asset: active,
                 settled: self.working.clone(),
                 undo: Vec::new(),
                 redo: Vec::new(),
+                pending_action: DevelopAction::Auto,
             };
         }
     }
 
-    /// Record a settled edit (drag released): push the previous settled state
-    /// onto the undo stack if `working` actually changed, and drop the redo
-    /// stack. Mid-drag changes (between settles) coalesce into this one step.
+    /// Persist the current working state atomically with one durable History row.
+    /// On failure the live working state stays available for retry, while the
+    /// asset cache is restored to the last successfully settled state.
+    fn persist_working(&mut self, action: DevelopAction) -> bool {
+        let (Some(asset_id), Some(version_id)) = (self.working_id, self.working_version) else {
+            self.status =
+                "Couldn't save Develop History: no active Primary version. Switch photos to retry."
+                    .to_string();
+            return false;
+        };
+
+        match self
+            .session
+            .catalog
+            .commit_develop(version_id, &self.working, action)
+        {
+            Ok(created) => {
+                if let Some(entry) = created {
+                    self.develop_history.insert(0, entry);
+                }
+                let working = self.working.clone();
+                if let Some(asset) = self.asset_mut(asset_id) {
+                    asset.develop = working;
+                }
+                self.status = "Develop edit saved.".to_string();
+                true
+            }
+            Err(error) => {
+                let settled = self.history.settled.clone();
+                if let Some(asset) = self.asset_mut(asset_id) {
+                    asset.develop = settled;
+                }
+                self.status = format!(
+                    "Couldn't save Develop edit: {error}. Your change is still visible; release the pointer or repeat the action to retry."
+                );
+                false
+            }
+        }
+    }
+
+    /// Record one settled edit. Mid-drag staging never writes the catalog, so a
+    /// continuous gesture coalesces into exactly this one transaction.
     fn commit_edit(&mut self) {
-        if self.history.asset != self.working_id {
+        if self.history.asset != self.working_id || self.working == self.history.settled {
             return;
         }
-        if self.working != self.history.settled {
-            self.history.undo.push(self.history.settled.clone());
+        let action = self.history.pending_action;
+        let previous = self.history.settled.clone();
+        if self.persist_working(action) {
+            self.history.undo.push(previous);
             self.history.redo.clear();
             self.history.settled = self.working.clone();
+            self.history.pending_action = DevelopAction::Auto;
         }
     }
 
@@ -1668,27 +1760,76 @@ impl RpeApp {
     }
 
     fn undo(&mut self) {
-        if let Some(prev) = self.history.undo.pop() {
-            self.history.redo.push(self.working.clone());
-            self.working = prev.clone();
-            self.history.settled = prev;
-            self.save_working();
+        let Some(previous) = self.history.undo.last().cloned() else {
+            return;
+        };
+        let current = self.working.clone();
+        self.working = previous.clone();
+        self.history.pending_action = DevelopAction::Undo;
+        if self.persist_working(DevelopAction::Undo) {
+            self.history.undo.pop();
+            self.history.redo.push(current);
+            self.history.settled = previous;
+            self.history.pending_action = DevelopAction::Auto;
             self.sync_crop_edit();
             self.sync_mask_edit();
         }
     }
 
     fn redo(&mut self) {
-        if let Some(next) = self.history.redo.pop() {
-            self.history.undo.push(self.working.clone());
-            self.working = next.clone();
+        let Some(next) = self.history.redo.last().cloned() else {
+            return;
+        };
+        let current = self.working.clone();
+        self.working = next.clone();
+        self.history.pending_action = DevelopAction::Redo;
+        if self.persist_working(DevelopAction::Redo) {
+            self.history.redo.pop();
+            self.history.undo.push(current);
             self.history.settled = next;
-            self.save_working();
+            self.history.pending_action = DevelopAction::Auto;
             self.sync_crop_edit();
             self.sync_mask_edit();
         }
     }
 
+    /// Restore a complete historical snapshot and append a new restoration row.
+    fn restore_history_entry(&mut self, history_id: DevelopHistoryId) {
+        let Some(version_id) = self.working_version else {
+            self.status =
+                "Couldn't restore Develop History: no active Primary version.".to_string();
+            return;
+        };
+        match self.session.catalog.restore_history(version_id, history_id) {
+            Ok(entry) => {
+                let previous = self.history.settled.clone();
+                self.working = entry.develop.clone();
+                if self.working != previous {
+                    self.history.undo.push(previous);
+                    self.history.redo.clear();
+                }
+                self.history.settled = self.working.clone();
+                self.history.pending_action = DevelopAction::Auto;
+                self.pending_restore = None;
+                if let Some(asset_id) = self.working_id {
+                    let working = self.working.clone();
+                    if let Some(asset) = self.asset_mut(asset_id) {
+                        asset.develop = working;
+                    }
+                }
+                self.develop_history.insert(0, entry);
+                self.sync_crop_edit();
+                self.sync_mask_edit();
+                self.status = "Develop History state restored.".to_string();
+            }
+            Err(error) => {
+                self.pending_restore = Some(history_id);
+                self.status = format!(
+                    "Couldn't restore Develop History: {error}. Select the entry again to retry."
+                );
+            }
+        }
+    }
     /// Mirror `working.crop` back into an open crop-mode session: undo/redo
     /// (or a develop reset) can change the crop out from under the overlay,
     /// which must follow rather than write the stale rect back. Any
@@ -1717,6 +1858,10 @@ impl RpeApp {
                 self.confirm_crop();
                 self.enter_mask_mode();
             }
+            DevelopToolMode::Versions => {
+                self.confirm_crop();
+                self.exit_mask_mode();
+            }
         }
         self.develop_tool_mode = target;
         debug_assert!(matches!(
@@ -1728,6 +1873,7 @@ impl RpeApp {
             (DevelopToolMode::Edit, false, false)
                 | (DevelopToolMode::Crop, true, false)
                 | (DevelopToolMode::Mask, false, true)
+                | (DevelopToolMode::Versions, false, false)
         ));
     }
 
@@ -1860,7 +2006,7 @@ impl RpeApp {
             edit.active_component = 0;
             edit.overlay = None;
         }
-        self.save_working();
+        self.stage_working(DevelopAction::Mask);
     }
 
     /// The active mask + component indices, each clamped to what exists.
@@ -1889,7 +2035,7 @@ impl RpeApp {
             edit.active_component = ci;
             edit.overlay = None;
         }
-        self.save_working();
+        self.stage_working(DevelopAction::Mask);
     }
 
     /// Absorb a finished Select Subject job: attach the baked raster to the
@@ -1926,7 +2072,7 @@ impl RpeApp {
                             }
                             edit.overlay = None;
                         }
-                        self.save_working();
+                        self.stage_working(DevelopAction::Mask);
                     }
                     // Target mask deleted mid-flight: land the result as a
                     // fresh mask rather than dropping ~a minute of work.
@@ -1954,7 +2100,7 @@ impl RpeApp {
             edit.active_component = ci.saturating_sub(1);
             edit.overlay = None;
         }
-        self.save_working();
+        self.stage_working(DevelopAction::Mask);
     }
 
     /// Remove the active mask and re-point the selection. Undoable.
@@ -1966,7 +2112,7 @@ impl RpeApp {
             return;
         }
         self.working.masks.remove(idx);
-        self.save_working();
+        self.stage_working(DevelopAction::Mask);
         self.sync_mask_edit();
     }
 
@@ -2020,7 +2166,7 @@ impl RpeApp {
         if let Some(edit) = self.mask_edit.as_mut() {
             edit.painting = true;
         }
-        self.save_working();
+        self.stage_working(DevelopAction::Mask);
     }
 
     /// Extend the in-progress stroke with another sample, skipping points that
@@ -2054,7 +2200,7 @@ impl RpeApp {
             }
         }
         if appended {
-            self.save_working();
+            self.stage_working(DevelopAction::Mask);
         }
     }
 
@@ -2070,16 +2216,20 @@ impl RpeApp {
         let target = settings_crop(edit.crop);
         if self.working.crop != target {
             self.working.crop = target;
-            self.save_working();
+            self.stage_working(DevelopAction::Crop);
         }
     }
 
-    fn save_working(&mut self) {
+    /// Stage a live preview state without touching SQLite. Explicit action
+    /// classification is retained until the next successful settle.
+    fn stage_working(&mut self, action: DevelopAction) {
+        if action != DevelopAction::Auto {
+            self.history.pending_action = action;
+        }
         if let Some(id) = self.working_id {
-            let _ = self.session.catalog.update_develop(id, &self.working);
-            let w = self.working.clone();
-            if let Some(a) = self.asset_mut(id) {
-                a.develop = w;
+            let working = self.working.clone();
+            if let Some(asset) = self.asset_mut(id) {
+                asset.develop = working;
             }
         }
     }
@@ -2104,7 +2254,14 @@ impl RpeApp {
             }
         }
 
-        self.save_working();
+        let action = match delta {
+            Orientation::Rotate270 => DevelopAction::RotateLeft,
+            Orientation::Rotate90 => DevelopAction::RotateRight,
+            Orientation::MirrorHorizontal | Orientation::MirrorVertical => DevelopAction::Mirror,
+            _ => DevelopAction::Auto,
+        };
+        self.stage_working(action);
+        self.commit_edit();
     }
 
     fn set_rating(&mut self, id: AssetId, stars: u8) {
@@ -4375,7 +4532,7 @@ impl RpeApp {
         if let Some(edit) = self.mask_edit.as_mut() {
             edit.overlay = None;
         }
-        self.save_working();
+        self.stage_working(DevelopAction::Mask);
     }
 
     /// Draw the active gradient's guide lines/ellipse and its handles.
@@ -4609,7 +4766,8 @@ impl RpeApp {
             return;
         };
         self.working.crop = settings_crop(edit.crop);
-        self.save_working();
+        self.stage_working(DevelopAction::Crop);
+        self.commit_edit();
     }
 
     /// Cancel crop mode, reverting to the crop active when the mode was
@@ -4618,7 +4776,8 @@ impl RpeApp {
     fn cancel_crop(&mut self) {
         if let Some(edit) = self.crop_edit.take() {
             self.working.crop = edit.entered;
-            self.save_working();
+            self.stage_working(DevelopAction::Crop);
+            self.commit_edit();
         }
     }
 
@@ -5879,6 +6038,7 @@ impl RpeApp {
                 (DevelopToolMode::Edit, "Edit"),
                 (DevelopToolMode::Crop, "Crop"),
                 (DevelopToolMode::Mask, "Mask"),
+                (DevelopToolMode::Versions, "Versions"),
             ] {
                 if ui
                     .selectable_label(self.develop_tool_mode == mode, label)
@@ -5888,7 +6048,12 @@ impl RpeApp {
                 }
             }
         });
-        ui.small("Edits live-render the preview and persist to the catalog.");
+        ui.small("Edits live-render immediately and save when each action settles.");
+
+        if self.develop_tool_mode == DevelopToolMode::Versions {
+            self.versions_controls(ui);
+            return;
+        }
 
         ui.separator();
         let comparison_enabled = self.develop_tool_mode == DevelopToolMode::Edit;
@@ -6128,7 +6293,7 @@ impl RpeApp {
                 });
         });
         if self.working.profile != before {
-            self.save_working();
+            self.stage_working(DevelopAction::Auto);
         }
 
         // --- White balance ---
@@ -6195,7 +6360,7 @@ impl RpeApp {
             } else {
                 WhiteBalance::AsShot
             };
-            self.save_working();
+            self.stage_working(DevelopAction::Auto);
         }
 
         // --- Tone / color sliders ---
@@ -6348,18 +6513,63 @@ impl RpeApp {
         );
 
         if edited {
-            self.save_working();
+            self.stage_working(DevelopAction::Auto);
         }
 
         ui.separator();
         if ui.button("Reset develop").clicked() {
             self.working = DevelopSettings::default();
-            self.save_working();
+            self.stage_working(DevelopAction::Reset);
+            self.commit_edit();
             self.sync_crop_edit();
             self.sync_mask_edit();
         }
     }
 
+    /// Primary version header and durable History, newest first. Selecting any
+    /// row restores its complete snapshot and appends a new current row.
+    fn versions_controls(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading("Primary");
+        ui.label(egui::RichText::new("History").strong());
+
+        let mut restore = None;
+        for (index, entry) in self.develop_history.iter().enumerate() {
+            let timestamp = chrono::DateTime::parse_from_rfc3339(&entry.created_at)
+                .map(|value| {
+                    value
+                        .with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M:%S")
+                        .to_string()
+                })
+                .unwrap_or_else(|_| entry.created_at.clone());
+            let current = index == 0;
+            let label = if current {
+                format!("{}  ·  {timestamp}  ·  Current", entry.label)
+            } else {
+                format!("{}  ·  {timestamp}", entry.label)
+            };
+            if ui
+                .selectable_label(current, label)
+                .on_hover_text("Restore this complete Develop state")
+                .clicked()
+            {
+                restore = Some(entry.id);
+            }
+        }
+
+        if self.develop_history.is_empty() {
+            ui.small("No History is available for this Primary version.");
+        }
+        if let Some(history_id) = self.pending_restore {
+            if ui.button("Retry restore").clicked() {
+                restore = Some(history_id);
+            }
+        }
+        if let Some(history_id) = restore {
+            self.restore_history_entry(history_id);
+        }
+    }
     /// The Masking panel section: enter/leave the tool, pick/add/delete masks,
     /// tune the brush, and edit the active mask's local adjustments. Painting
     /// itself happens over the preview (see [`Self::mask_interact_and_paint`]).
@@ -6778,7 +6988,7 @@ impl RpeApp {
             );
 
             if changed {
-                self.save_working();
+                self.stage_working(DevelopAction::Mask);
             }
 
             match comp_action {
@@ -6835,7 +7045,7 @@ impl RpeApp {
             edit.handle_drag = None;
             edit.overlay = None;
         }
-        self.save_working();
+        self.stage_working(DevelopAction::Mask);
     }
 
     /// Dispatch keyboard shortcuts. `InputContext::App` actions (e.g. the
@@ -8401,7 +8611,8 @@ mod smoke {
 
         // Edit a slider value and save (what a slider drag does).
         app.working.exposure = 0.75;
-        app.save_working();
+        app.stage_working(DevelopAction::Auto);
+        app.commit_edit();
         assert_eq!(
             app.session
                 .catalog
@@ -8466,7 +8677,8 @@ mod smoke {
         app.working.sharpen.masking = 55.0;
         app.working.color_nr = 60.0;
         app.working.luma_nr = 35.0;
-        app.save_working();
+        app.stage_working(DevelopAction::Auto);
+        app.commit_edit();
         let saved = app.session.catalog.get(id).unwrap().unwrap().develop;
         assert_eq!(saved.sharpen.masking, 55.0);
         assert_eq!((saved.color_nr, saved.luma_nr), (60.0, 35.0));
@@ -8534,6 +8746,18 @@ mod smoke {
         assert!(harness.query_by_label("Exposure").is_none());
         assert!(harness.query_by_label("Show coverage overlay").is_some());
         assert_eq!(harness.state().develop_tool_mode, DevelopToolMode::Mask);
+
+        harness
+            .state_mut()
+            .set_develop_tool_mode(DevelopToolMode::Versions);
+        harness.run();
+        assert!(harness.query_by_label("Exposure").is_none());
+        assert!(harness.query_by_label("Show coverage overlay").is_none());
+        assert!(harness.query_by_label("Primary").is_some());
+        assert!(harness.query_by_label("History").is_some());
+        assert!(harness.state().crop_edit.is_none());
+        assert!(harness.state().mask_edit.is_none());
+        assert_eq!(harness.state().develop_tool_mode, DevelopToolMode::Versions);
     }
 
     #[test]
@@ -8542,7 +8766,7 @@ mod smoke {
         let (mut app, id) = app_in_develop();
         app.working.color_nr = 80.0;
         app.working.luma_nr = 70.0;
-        app.save_working();
+        app.stage_working(DevelopAction::Auto);
         let mut harness = detail_harness(app, id);
 
         let color = harness
@@ -8583,6 +8807,7 @@ mod smoke {
         use egui_kittest::kittest::Queryable;
         let (app, id) = app_in_develop();
         let mut harness = detail_harness(app, id);
+        let initial_rows = harness.state().develop_history.len();
         let rail = harness
             .get_by_role_and_label(egui::accesskit::Role::Slider, "Color")
             .rect();
@@ -8597,10 +8822,12 @@ mod smoke {
             modifiers: egui::Modifiers::default(),
         });
         harness.step();
+        assert_eq!(harness.state().develop_history.len(), initial_rows);
         for i in 1..=8 {
             let t = i as f32 / 8.0;
             harness.event(egui::Event::PointerMoved(start.lerp(end, t)));
             harness.step();
+            assert_eq!(harness.state().develop_history.len(), initial_rows);
         }
         harness.event(egui::Event::PointerButton {
             pos: end,
@@ -8612,6 +8839,11 @@ mod smoke {
 
         assert_ne!(harness.state().working.color_nr, 25.0);
         assert_eq!(harness.state().history.undo.len(), 1);
+        assert_eq!(harness.state().develop_history.len(), initial_rows + 1);
+        assert_eq!(
+            harness.state().develop_history[0].action_key,
+            "color_noise_reduction"
+        );
         harness.state_mut().undo();
         assert_eq!(harness.state().working.color_nr, 25.0);
     }
@@ -8723,7 +8955,7 @@ mod smoke {
             height: 1.0,
             angle: 0.0,
         });
-        app.save_working();
+        app.stage_working(DevelopAction::Auto);
         app.commit_edit();
         let steps_before = app.history.undo.len();
 
@@ -8765,7 +8997,7 @@ mod smoke {
             height: 1.0,
             angle: 0.0,
         });
-        app.save_working();
+        app.stage_working(DevelopAction::Auto);
 
         app.apply_orientation_delta(Orientation::Rotate90);
 
@@ -8796,7 +9028,7 @@ mod smoke {
             angle: 0.0,
         };
         app.working.crop = Some(pre_mode_crop);
-        app.save_working();
+        app.stage_working(DevelopAction::Auto);
         app.enter_crop_mode();
         assert_eq!(app.crop_edit.as_ref().unwrap().entered, Some(pre_mode_crop));
 
@@ -8862,7 +9094,7 @@ mod smoke {
             height: 0.5,
             angle: 5.0,
         });
-        app.save_working();
+        app.stage_working(DevelopAction::Auto);
 
         app.apply_orientation_delta(Orientation::MirrorHorizontal);
 
@@ -8946,6 +9178,148 @@ mod smoke {
         assert_eq!(app.working.exposure, 0.0);
     }
 
+    #[test]
+    fn explicit_develop_actions_each_append_one_truthful_event() {
+        let (mut app, _) = app_in_develop();
+        let baseline = app.develop_history.len();
+
+        app.working.crop = Some(Crop {
+            x: 0.1,
+            y: 0.1,
+            width: 0.8,
+            height: 0.8,
+            angle: 0.0,
+        });
+        app.stage_working(DevelopAction::Crop);
+        app.commit_edit();
+        app.apply_orientation_delta(Orientation::Rotate90);
+        app.working
+            .masks
+            .push(Mask::from_geometry(default_linear_geometry()));
+        app.stage_working(DevelopAction::Mask);
+        app.commit_edit();
+        app.working = DevelopSettings::default();
+        app.stage_working(DevelopAction::Reset);
+        app.commit_edit();
+        app.undo();
+        app.redo();
+
+        let keys: Vec<_> = app
+            .develop_history
+            .iter()
+            .take(6)
+            .map(|entry| entry.action_key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            ["redo", "undo", "reset", "mask", "rotate_right", "crop"]
+        );
+        assert_eq!(app.develop_history.len(), baseline + 6);
+        assert_eq!(app.working, DevelopSettings::default());
+        assert_eq!(
+            app.session
+                .catalog
+                .primary_version(app.working_id.unwrap())
+                .unwrap()
+                .develop,
+            app.working
+        );
+    }
+
+    #[test]
+    fn history_survives_photo_switch_and_file_backed_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("history.sqlite");
+        let first_id;
+        {
+            let catalog = Catalog::open(&db).unwrap();
+            first_id = catalog.insert_asset(&fake_asset_n(0)).unwrap();
+            let second_id = catalog.insert_asset(&fake_asset_n(1)).unwrap();
+            let mut app = RpeApp::new(catalog);
+            app.session.set_active(first_id);
+            app.session.enter_module(Module::Develop);
+            app.sync_working();
+            app.working.exposure = 1.25;
+            app.stage_working(DevelopAction::Auto);
+            app.commit_edit();
+            assert_eq!(app.develop_history.len(), 2);
+
+            app.session.set_active(second_id);
+            app.sync_working();
+            assert_eq!(app.working.exposure, 0.0);
+            app.session.set_active(first_id);
+            app.sync_working();
+            assert_eq!(app.working.exposure, 1.25);
+            assert_eq!(app.develop_history.len(), 2);
+        }
+
+        let catalog = Catalog::open(&db).unwrap();
+        let mut reopened = RpeApp::new(catalog);
+        reopened.session.set_active(first_id);
+        reopened.session.enter_module(Module::Develop);
+        reopened.sync_working();
+        assert_eq!(reopened.working.exposure, 1.25);
+        assert_eq!(reopened.develop_history.len(), 2);
+        assert_eq!(reopened.develop_history[0].label, "Exposure +1.25");
+        assert!(reopened.history.undo.is_empty(), "redo is session-only");
+    }
+
+    #[test]
+    fn restoring_older_history_appends_and_restores_the_complete_state() {
+        let (mut app, _) = app_in_develop();
+        let crop = Crop {
+            x: 0.125,
+            y: 0.25,
+            width: 0.5,
+            height: 0.5,
+            angle: 4.0,
+        };
+        app.working.crop = Some(crop);
+        app.working.orientation = Some(Orientation::Rotate90);
+        app.working
+            .masks
+            .push(Mask::from_geometry(default_radial_geometry()));
+        app.stage_working(DevelopAction::Mask);
+        app.commit_edit();
+        let source_id = app.develop_history[0].id;
+
+        app.working = DevelopSettings::default();
+        app.stage_working(DevelopAction::Reset);
+        app.commit_edit();
+        let later_id = app.develop_history[0].id;
+        let before = app.develop_history.len();
+
+        app.restore_history_entry(source_id);
+        assert_eq!(app.develop_history.len(), before + 1);
+        assert_eq!(app.develop_history[0].action_key, "restore_history");
+        assert_eq!(app.develop_history[0].source_history_id, Some(source_id));
+        assert!(app.develop_history.iter().any(|entry| entry.id == later_id));
+        assert_eq!(app.working.crop, Some(crop));
+        assert_eq!(app.working.orientation, Some(Orientation::Rotate90));
+        assert_eq!(app.working.masks.len(), 1);
+        assert_eq!(app.history.settled, app.working);
+    }
+
+    #[test]
+    fn catalog_error_is_visible_and_does_not_advance_settled_or_cache() {
+        let (mut app, id) = app_in_develop();
+        let settled = app.history.settled.clone();
+        let history_len = app.develop_history.len();
+        app.working.exposure = 2.0;
+        app.stage_working(DevelopAction::Auto);
+        assert_eq!(app.asset(id).unwrap().develop.exposure, 2.0);
+
+        app.session.catalog.remove_asset(id).unwrap();
+        app.commit_edit();
+
+        assert_eq!(app.working.exposure, 2.0, "working remains retryable");
+        assert_eq!(app.history.settled, settled);
+        assert!(app.history.undo.is_empty());
+        assert_eq!(app.develop_history.len(), history_len);
+        assert_eq!(app.asset(id).unwrap().develop, settled);
+        assert!(app.status.contains("Couldn't save Develop edit"));
+        assert!(app.status.contains("retry"));
+    }
     /// A [`fake_asset`] variant at a distinct path/hash so several can coexist
     /// in one catalog (import dedups on both).
     fn fake_asset_n(n: usize) -> NewAsset {
@@ -10982,7 +11356,7 @@ mod smoke {
 
         // Edit photo 0 (a settled slider drag) and enter crop mode.
         app.working.exposure = 1.25;
-        app.save_working();
+        app.stage_working(DevelopAction::Auto);
         app.commit_edit();
         app.enter_crop_mode();
 

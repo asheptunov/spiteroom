@@ -9,6 +9,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Added
 
 - Develop: See highlight and shadow clipping warnings by Alt-dragging the Whites, Blacks, or Exposure sliders, holding or toggling a hotkey, or clicking the histogram corner triangles.
+- Develop: Review each photo's saved Develop history in Versions and restore any earlier complete edit state after switching photos or reopening the app.
 - Develop: Paint a brush mask over part of a photo and adjust its exposure, contrast, and color separately from the rest of the image.
 - Develop: Draw linear and radial gradient masks, combine multiple parts into one mask, and limit any mask to a luminance or color range.
 - Develop: Select a photo's subject automatically as a local-adjustment mask; the selection model downloads once on first use.
