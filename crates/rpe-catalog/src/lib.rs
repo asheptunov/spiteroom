@@ -23,7 +23,10 @@ pub use import::{
     ScanCandidate,
 };
 pub use integrity::{Finding, IntegrityReport, Severity};
-pub use model::{Asset, AssetId, ColorLabel, CullState, Flag, ImportId};
+pub use model::{
+    Asset, AssetId, ColorLabel, CullState, DevelopAction, DevelopHistoryEntry, DevelopHistoryId,
+    DevelopVersion, DevelopVersionId, Flag, ImportId,
+};
 pub use query::{
     filter, folder_tree, group, group_ids, sort, Filter, FolderFilter, FolderNode, Group, GroupBy,
     ImportFilter, Page, QuerySpec, SortKey, SortOrder,

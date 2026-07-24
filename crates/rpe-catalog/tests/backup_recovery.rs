@@ -26,6 +26,10 @@ fn populate(cat: &Catalog) {
     .unwrap();
 }
 
+fn build_v3_catalog(path: &std::path::Path) {
+    common::load_sql_into(path, include_str!("fixtures/schema_v3.sql"));
+}
+
 #[test]
 fn backup_of_a_populated_catalog_opens_with_the_same_count() {
     let tmp = tempfile::tempdir().unwrap();
@@ -109,6 +113,16 @@ fn opening_a_v1_catalog_migrates_and_leaves_a_premigration_backup() {
         2,
         "pre-existing v1 assets have no import event"
     );
+}
+
+#[test]
+fn opening_a_v3_catalog_migrates_and_leaves_a_premigration_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("v3.rpedb");
+    let (cat, backup) = assert_premigration_backup(&db, build_v3_catalog, 3);
+    let primary = cat.primary_version(1).unwrap();
+    assert_eq!(cat.develop_history(primary.id).unwrap().len(), 1);
+    assert!(backup.path.exists());
 }
 
 #[test]
@@ -220,11 +234,11 @@ fn deep_check_flags_corrupted_develop_json_with_its_asset_id() {
     populate(&cat);
     drop(cat);
 
-    // Write garbage into develop_json via a raw connection, bypassing the
-    // Catalog API (simulating on-disk corruption).
+    // Write garbage into the canonical Primary state via a raw connection,
+    // bypassing the Catalog API (simulating on-disk corruption).
     let raw = Connection::open(&db).unwrap();
     raw.execute(
-        "UPDATE assets SET develop_json = 'not json' WHERE id = 1",
+        "UPDATE develop_versions SET current_develop_json = 'not json' WHERE asset_id = 1",
         [],
     )
     .unwrap();
@@ -236,7 +250,7 @@ fn deep_check_flags_corrupted_develop_json_with_its_asset_id() {
     assert!(report
         .findings
         .iter()
-        .any(|f| f.asset_id == Some(1) && f.message.contains("develop_json")));
+        .any(|f| f.asset_id == Some(1) && f.message.contains("current JSON")));
 }
 
 #[test]

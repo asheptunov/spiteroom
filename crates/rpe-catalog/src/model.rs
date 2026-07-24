@@ -13,6 +13,192 @@ pub type AssetId = i64;
 /// Stable identifier of an import event within a catalog (SQLite rowid).
 pub type ImportId = i64;
 
+/// Stable identifier of one Develop version within a catalog.
+pub type DevelopVersionId = i64;
+
+/// Stable identifier of one durable Develop History entry.
+pub type DevelopHistoryId = i64;
+
+/// The settled user action that produced a durable Develop state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevelopAction {
+    Auto,
+    Crop,
+    RotateLeft,
+    RotateRight,
+    Mirror,
+    Mask,
+    Reset,
+    Undo,
+    Redo,
+    RestoreHistory(DevelopHistoryId),
+    ExternalUpdate,
+}
+
+/// One named Develop version. #160 exposes only the Primary version.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DevelopVersion {
+    pub id: DevelopVersionId,
+    pub asset_id: AssetId,
+    pub name: String,
+    pub is_primary: bool,
+    pub develop: DevelopSettings,
+}
+
+/// One immutable, complete Develop state in the durable History timeline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DevelopHistoryEntry {
+    pub id: DevelopHistoryId,
+    pub version_id: DevelopVersionId,
+    pub created_at: String,
+    pub action_key: String,
+    pub label: String,
+    pub develop: DevelopSettings,
+    pub source_history_id: Option<DevelopHistoryId>,
+}
+
+impl DevelopAction {
+    pub(crate) fn describe(
+        self,
+        previous: &DevelopSettings,
+        current: &DevelopSettings,
+    ) -> (&'static str, String) {
+        let (key, label) = match self {
+            Self::Auto => return describe_auto(previous, current),
+            Self::Crop => ("crop", "Crop adjusted"),
+            Self::RotateLeft => ("rotate_left", "Rotated left"),
+            Self::RotateRight => ("rotate_right", "Rotated right"),
+            Self::Mirror => ("mirror", "Mirrored photo"),
+            Self::Reset => ("reset", "Develop settings reset"),
+            Self::Undo => ("undo", "Undo"),
+            Self::Redo => ("redo", "Redo"),
+            Self::RestoreHistory(_) => ("restore_history", "Restored History state"),
+            Self::ExternalUpdate => ("external_update", "Develop settings updated"),
+            Self::Mask => {
+                let label = match current.masks.len().cmp(&previous.masks.len()) {
+                    std::cmp::Ordering::Greater => "Added mask",
+                    std::cmp::Ordering::Less => "Removed mask",
+                    std::cmp::Ordering::Equal => "Mask adjusted",
+                };
+                ("mask", label)
+            }
+        };
+        (key, label.to_string())
+    }
+}
+
+fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'static str, String) {
+    let mut changes: Vec<(&'static str, String)> = Vec::new();
+
+    if previous.profile != current.profile {
+        changes.push((
+            "profile",
+            format!("Profile changed to {}", current.profile.name()),
+        ));
+    }
+    if previous.white_balance != current.white_balance {
+        use rpe_core::WhiteBalance;
+        let label = match (previous.white_balance, current.white_balance) {
+            (
+                WhiteBalance::Custom {
+                    temperature: old_temperature,
+                    tint: old_tint,
+                },
+                WhiteBalance::Custom { temperature, tint },
+            ) if old_tint == tint && old_temperature != temperature => {
+                format!("Temperature {}", format_number(temperature))
+            }
+            (
+                WhiteBalance::Custom {
+                    temperature: old_temperature,
+                    tint: old_tint,
+                },
+                WhiteBalance::Custom { temperature, tint },
+            ) if old_temperature == temperature && old_tint != tint => {
+                format!("Tint {}", format_signed(tint))
+            }
+            _ => "White balance changed".to_string(),
+        };
+        changes.push(("white_balance", label));
+    }
+
+    macro_rules! float_change {
+        ($key:literal, $name:literal, $field:ident) => {
+            if previous.$field != current.$field {
+                changes.push(($key, format!("{} {}", $name, format_signed(current.$field))));
+            }
+        };
+    }
+    float_change!("exposure", "Exposure", exposure);
+    float_change!("contrast", "Contrast", contrast);
+    float_change!("highlights", "Highlights", highlights);
+    float_change!("shadows", "Shadows", shadows);
+    float_change!("whites", "Whites", whites);
+    float_change!("blacks", "Blacks", blacks);
+    float_change!("vibrance", "Vibrance", vibrance);
+    float_change!("saturation", "Saturation", saturation);
+    float_change!("dehaze", "Dehaze", dehaze);
+    float_change!("color_noise_reduction", "Color Noise Reduction", color_nr);
+    float_change!(
+        "luminance_noise_reduction",
+        "Luminance Noise Reduction",
+        luma_nr
+    );
+
+    macro_rules! sharpen_change {
+        ($key:literal, $name:literal, $field:ident) => {
+            if previous.sharpen.$field != current.sharpen.$field {
+                changes.push((
+                    $key,
+                    format!("{} {}", $name, format_signed(current.sharpen.$field)),
+                ));
+            }
+        };
+    }
+    sharpen_change!("sharpen_amount", "Sharpening Amount", amount);
+    sharpen_change!("sharpen_radius", "Sharpening Radius", radius);
+    sharpen_change!("sharpen_detail", "Sharpening Detail", detail);
+    sharpen_change!("sharpen_masking", "Sharpening Masking", masking);
+
+    if previous.crop != current.crop {
+        changes.push(("crop", "Crop adjusted".to_string()));
+    }
+    if previous.orientation != current.orientation {
+        changes.push(("orientation", "Orientation changed".to_string()));
+    }
+    if previous.masks != current.masks {
+        changes.push(("mask", "Mask adjusted".to_string()));
+    }
+
+    if changes.len() == 1 {
+        changes.pop().expect("one change")
+    } else {
+        (
+            "develop_adjustments",
+            "Develop adjustments changed".to_string(),
+        )
+    }
+}
+
+fn format_signed(value: f32) -> String {
+    if value > 0.0 {
+        format!("+{}", format_number(value))
+    } else {
+        format_number(value)
+    }
+}
+
+fn format_number(value: f32) -> String {
+    let mut value = format!("{value:.2}");
+    while value.contains('.') && value.ends_with('0') {
+        value.pop();
+    }
+    if value.ends_with('.') {
+        value.pop();
+    }
+    value
+}
+
 /// Lightroom-style pick/reject flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Flag {
@@ -145,5 +331,166 @@ impl Asset {
         } else {
             format!("{}#{}", self.filename, self.frame_index)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rpe_core::{Crop, Mask, MaskGeometry, Orientation, Profile, WhiteBalance};
+
+    #[test]
+    fn explicit_actions_have_stable_truthful_labels() {
+        let previous = DevelopSettings::default();
+        let current = DevelopSettings {
+            exposure: 1.0,
+            ..Default::default()
+        };
+        let cases = [
+            (DevelopAction::Crop, "crop", "Crop adjusted"),
+            (DevelopAction::RotateLeft, "rotate_left", "Rotated left"),
+            (DevelopAction::RotateRight, "rotate_right", "Rotated right"),
+            (DevelopAction::Mirror, "mirror", "Mirrored photo"),
+            (DevelopAction::Reset, "reset", "Develop settings reset"),
+            (DevelopAction::Undo, "undo", "Undo"),
+            (DevelopAction::Redo, "redo", "Redo"),
+            (
+                DevelopAction::RestoreHistory(7),
+                "restore_history",
+                "Restored History state",
+            ),
+            (
+                DevelopAction::ExternalUpdate,
+                "external_update",
+                "Develop settings updated",
+            ),
+        ];
+        for (action, key, label) in cases {
+            assert_eq!(
+                action.describe(&previous, &current),
+                (key, label.to_string())
+            );
+        }
+
+        assert_eq!(
+            DevelopAction::Mask.describe(&previous, &current),
+            ("mask", "Mask adjusted".to_string())
+        );
+        let with_mask = DevelopSettings {
+            masks: vec![Mask::from_geometry(MaskGeometry::Brush { strokes: vec![] })],
+            ..Default::default()
+        };
+        assert_eq!(
+            DevelopAction::Mask.describe(&previous, &with_mask).1,
+            "Added mask"
+        );
+        assert_eq!(
+            DevelopAction::Mask.describe(&with_mask, &previous).1,
+            "Removed mask"
+        );
+    }
+
+    #[test]
+    fn auto_labels_every_single_field_and_uses_generic_for_compound_changes() {
+        type Mutator = fn(&mut DevelopSettings);
+        let numeric: [(&str, Mutator); 15] = [
+            ("exposure", |s| s.exposure = 1.25),
+            ("contrast", |s| s.contrast = 1.0),
+            ("highlights", |s| s.highlights = 1.0),
+            ("shadows", |s| s.shadows = 1.0),
+            ("whites", |s| s.whites = 1.0),
+            ("blacks", |s| s.blacks = 1.0),
+            ("vibrance", |s| s.vibrance = 1.0),
+            ("saturation", |s| s.saturation = 1.0),
+            ("dehaze", |s| s.dehaze = 1.0),
+            ("color_noise_reduction", |s| s.color_nr = 1.0),
+            ("luminance_noise_reduction", |s| s.luma_nr = 1.0),
+            ("sharpen_amount", |s| s.sharpen.amount = 1.0),
+            ("sharpen_radius", |s| s.sharpen.radius = 2.0),
+            ("sharpen_detail", |s| s.sharpen.detail = 1.0),
+            ("sharpen_masking", |s| s.sharpen.masking = 1.0),
+        ];
+        for (key, mutate) in numeric {
+            let previous = DevelopSettings::default();
+            let mut current = previous.clone();
+            mutate(&mut current);
+            assert_eq!(DevelopAction::Auto.describe(&previous, &current).0, key);
+        }
+
+        let previous = DevelopSettings::default();
+        let profile = DevelopSettings {
+            profile: Profile::Monochrome,
+            ..previous.clone()
+        };
+        assert_eq!(
+            DevelopAction::Auto.describe(&previous, &profile).0,
+            "profile"
+        );
+
+        let custom = DevelopSettings {
+            white_balance: WhiteBalance::Custom {
+                temperature: 5_000.0,
+                tint: 2.0,
+            },
+            ..previous.clone()
+        };
+        assert_eq!(
+            DevelopAction::Auto.describe(&previous, &custom),
+            ("white_balance", "White balance changed".to_string())
+        );
+        let warmer = DevelopSettings {
+            white_balance: WhiteBalance::Custom {
+                temperature: 5_100.0,
+                tint: 2.0,
+            },
+            ..custom.clone()
+        };
+        assert_eq!(
+            DevelopAction::Auto.describe(&custom, &warmer).1,
+            "Temperature 5100"
+        );
+        let tinted = DevelopSettings {
+            white_balance: WhiteBalance::Custom {
+                temperature: 5_000.0,
+                tint: -1.25,
+            },
+            ..custom.clone()
+        };
+        assert_eq!(
+            DevelopAction::Auto.describe(&custom, &tinted).1,
+            "Tint -1.25"
+        );
+
+        let crop = DevelopSettings {
+            crop: Some(Crop::default()),
+            ..previous.clone()
+        };
+        assert_eq!(DevelopAction::Auto.describe(&previous, &crop).0, "crop");
+        let oriented = DevelopSettings {
+            orientation: Some(Orientation::Rotate90),
+            ..previous.clone()
+        };
+        assert_eq!(
+            DevelopAction::Auto.describe(&previous, &oriented).0,
+            "orientation"
+        );
+        let masked = DevelopSettings {
+            masks: vec![Mask::from_geometry(MaskGeometry::Brush { strokes: vec![] })],
+            ..previous.clone()
+        };
+        assert_eq!(DevelopAction::Auto.describe(&previous, &masked).0, "mask");
+
+        let compound = DevelopSettings {
+            exposure: 1.0,
+            contrast: 2.0,
+            ..previous.clone()
+        };
+        assert_eq!(
+            DevelopAction::Auto.describe(&previous, &compound),
+            (
+                "develop_adjustments",
+                "Develop adjustments changed".to_string()
+            )
+        );
     }
 }

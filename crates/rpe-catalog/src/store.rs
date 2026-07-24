@@ -4,13 +4,17 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::SecondsFormat;
 use rpe_core::{DevelopSettings, ImageMetadata};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::backup::{self, BackupInfo, BackupReason};
 use crate::error::{CatalogError, Result};
 use crate::integrity::{self, IntegrityReport};
-use crate::model::{Asset, AssetId, ColorLabel, CullState, Flag, ImportId};
+use crate::model::{
+    Asset, AssetId, ColorLabel, CullState, DevelopAction, DevelopHistoryEntry, DevelopHistoryId,
+    DevelopVersion, DevelopVersionId, Flag, ImportId,
+};
 
 /// A side-effect-free peek at a catalog file's schema version and asset
 /// count. Unlike [`Catalog::open`], this never migrates, backs up, or
@@ -95,7 +99,8 @@ pub struct ImportInfo {
 /// v1 = roll-file support (`frame_index` column, `UNIQUE(path, frame_index)`);
 /// v2 = import tracking (`imports` table, `assets.import_id`);
 /// v3 = burst-frame extraction provenance (`assets.roll_origin`).
-pub const SCHEMA_VERSION: i32 = 3;
+/// v4 = per-version current Develop state and durable Develop History.
+pub const SCHEMA_VERSION: i32 = 4;
 
 /// A catalog database.
 pub struct Catalog {
@@ -243,6 +248,10 @@ impl Catalog {
                 }
                 if from == 2 {
                     self.migrate_v2_to_v3()?;
+                    from = 3;
+                }
+                if from == 3 {
+                    self.migrate_v3_to_v4()?;
                 }
                 report.migrated_from = Some(version);
             } else {
@@ -261,7 +270,7 @@ impl Catalog {
         Ok(report)
     }
 
-    /// The current (v2) schema, created fresh.
+    /// The current schema, created fresh.
     fn create_schema(&self) -> Result<()> {
         self.conn.execute_batch(
             r#"
@@ -281,7 +290,6 @@ impl Catalog {
                 imported_at   TEXT NOT NULL,
                 captured_at   TEXT,
                 metadata_json TEXT NOT NULL,
-                develop_json  TEXT NOT NULL,
                 rating        INTEGER NOT NULL DEFAULT 0,
                 flag          INTEGER NOT NULL DEFAULT 0,
                 label         TEXT NOT NULL DEFAULT 'none',
@@ -297,6 +305,39 @@ impl Catalog {
             CREATE INDEX IF NOT EXISTS idx_assets_rating   ON assets(rating);
             CREATE INDEX IF NOT EXISTS idx_assets_import   ON assets(import_id);
             CREATE INDEX IF NOT EXISTS idx_assets_roll_origin ON assets(roll_origin);
+
+            CREATE TABLE IF NOT EXISTS develop_versions (
+                id                   INTEGER PRIMARY KEY,
+                asset_id             INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+                ordinal              INTEGER NOT NULL CHECK (ordinal > 0),
+                name                 TEXT NOT NULL,
+                name_key             TEXT NOT NULL,
+                is_primary           INTEGER NOT NULL CHECK (is_primary IN (0, 1)),
+                current_develop_json TEXT NOT NULL,
+                created_at           TEXT NOT NULL,
+                UNIQUE (asset_id, id),
+                UNIQUE (asset_id, ordinal),
+                UNIQUE (asset_id, name_key)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_develop_versions_one_primary
+                ON develop_versions(asset_id) WHERE is_primary = 1;
+
+            CREATE TABLE IF NOT EXISTS develop_version_sequences (
+                asset_id     INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+                next_ordinal INTEGER NOT NULL CHECK (next_ordinal > 0)
+            );
+
+            CREATE TABLE IF NOT EXISTS develop_history (
+                id                INTEGER PRIMARY KEY,
+                version_id        INTEGER NOT NULL REFERENCES develop_versions(id) ON DELETE CASCADE,
+                created_at        TEXT NOT NULL,
+                action_key        TEXT NOT NULL,
+                label             TEXT NOT NULL,
+                develop_json      TEXT NOT NULL,
+                source_history_id INTEGER REFERENCES develop_history(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_develop_history_version_id_desc
+                ON develop_history(version_id, id DESC);
 
             CREATE TABLE IF NOT EXISTS tags (
                 id   INTEGER PRIMARY KEY,
@@ -408,6 +449,117 @@ impl Catalog {
         Ok(())
     }
 
+    /// v3 -> v4: move the canonical Develop state from `assets` into a
+    /// Primary version and seed one truthful migration baseline per asset.
+    fn migrate_v3_to_v4(&self) -> Result<()> {
+        self.conn.execute_batch(
+            r#"
+            PRAGMA foreign_keys = OFF;
+            BEGIN;
+
+            CREATE TEMP TABLE develop_state_v3 (
+                asset_id    INTEGER PRIMARY KEY,
+                develop_json TEXT NOT NULL
+            );
+            INSERT INTO develop_state_v3 (asset_id, develop_json)
+                SELECT id, develop_json FROM assets;
+
+            CREATE TABLE assets_v4 (
+                id            INTEGER PRIMARY KEY,
+                path          TEXT NOT NULL,
+                frame_index   INTEGER NOT NULL DEFAULT 0,
+                filename      TEXT NOT NULL,
+                content_hash  TEXT NOT NULL,
+                file_size     INTEGER NOT NULL,
+                imported_at   TEXT NOT NULL,
+                captured_at   TEXT,
+                metadata_json TEXT NOT NULL,
+                rating        INTEGER NOT NULL DEFAULT 0,
+                flag          INTEGER NOT NULL DEFAULT 0,
+                label         TEXT NOT NULL DEFAULT 'none',
+                notes         TEXT,
+                missing       INTEGER NOT NULL DEFAULT 0,
+                import_id     INTEGER REFERENCES imports(id),
+                roll_origin   TEXT,
+                UNIQUE (path, frame_index)
+            );
+            INSERT INTO assets_v4
+                (id, path, frame_index, filename, content_hash, file_size,
+                 imported_at, captured_at, metadata_json, rating, flag, label,
+                 notes, missing, import_id, roll_origin)
+            SELECT
+                 id, path, frame_index, filename, content_hash, file_size,
+                 imported_at, captured_at, metadata_json, rating, flag, label,
+                 notes, missing, import_id, roll_origin
+            FROM assets;
+
+            DROP TABLE assets;
+            ALTER TABLE assets_v4 RENAME TO assets;
+            CREATE INDEX idx_assets_hash        ON assets(content_hash);
+            CREATE INDEX idx_assets_captured    ON assets(captured_at);
+            CREATE INDEX idx_assets_rating      ON assets(rating);
+            CREATE INDEX idx_assets_import      ON assets(import_id);
+            CREATE INDEX idx_assets_roll_origin ON assets(roll_origin);
+
+            CREATE TABLE develop_versions (
+                id                   INTEGER PRIMARY KEY,
+                asset_id             INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+                ordinal              INTEGER NOT NULL CHECK (ordinal > 0),
+                name                 TEXT NOT NULL,
+                name_key             TEXT NOT NULL,
+                is_primary           INTEGER NOT NULL CHECK (is_primary IN (0, 1)),
+                current_develop_json TEXT NOT NULL,
+                created_at           TEXT NOT NULL,
+                UNIQUE (asset_id, id),
+                UNIQUE (asset_id, ordinal),
+                UNIQUE (asset_id, name_key)
+            );
+            CREATE UNIQUE INDEX idx_develop_versions_one_primary
+                ON develop_versions(asset_id) WHERE is_primary = 1;
+
+            CREATE TABLE develop_version_sequences (
+                asset_id     INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+                next_ordinal INTEGER NOT NULL CHECK (next_ordinal > 0)
+            );
+
+            CREATE TABLE develop_history (
+                id                INTEGER PRIMARY KEY,
+                version_id        INTEGER NOT NULL REFERENCES develop_versions(id) ON DELETE CASCADE,
+                created_at        TEXT NOT NULL,
+                action_key        TEXT NOT NULL,
+                label             TEXT NOT NULL,
+                develop_json      TEXT NOT NULL,
+                source_history_id INTEGER REFERENCES develop_history(id) ON DELETE SET NULL
+            );
+            CREATE INDEX idx_develop_history_version_id_desc
+                ON develop_history(version_id, id DESC);
+
+            INSERT INTO develop_versions
+                (asset_id, ordinal, name, name_key, is_primary,
+                 current_develop_json, created_at)
+            SELECT asset_id, 1, 'Primary', 'primary', 1, develop_json,
+                   strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            FROM develop_state_v3 ORDER BY asset_id;
+
+            INSERT INTO develop_version_sequences (asset_id, next_ordinal)
+                SELECT id, 2 FROM assets ORDER BY id;
+
+            INSERT INTO develop_history
+                (version_id, created_at, action_key, label, develop_json)
+            SELECT dv.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                   'history_enabled', 'State before History was enabled',
+                   state.develop_json
+            FROM develop_versions dv
+            JOIN develop_state_v3 state ON state.asset_id = dv.asset_id
+            ORDER BY dv.id;
+
+            DROP TABLE develop_state_v3;
+            COMMIT;
+            PRAGMA foreign_keys = ON;
+            "#,
+        )?;
+        Ok(())
+    }
     /// Number of catalogued assets.
     pub fn count(&self) -> Result<u64> {
         let n: i64 = self
@@ -422,11 +574,13 @@ impl Catalog {
         let metadata_json = serde_json::to_string(&a.metadata)?;
         let develop_json = a.develop.to_json()?;
         let imported_at = chrono::Local::now().to_rfc3339();
-        self.conn.execute(
+        let created_at = utc_timestamp();
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             r#"INSERT INTO assets
                (path, frame_index, filename, content_hash, file_size, imported_at,
-                captured_at, metadata_json, develop_json, import_id, roll_origin)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"#,
+                captured_at, metadata_json, import_id, roll_origin)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,
             params![
                 a.path.to_string_lossy(),
                 a.frame_index,
@@ -436,12 +590,31 @@ impl Catalog {
                 imported_at,
                 a.captured_at,
                 metadata_json,
-                develop_json,
                 a.import_id,
                 a.roll_origin,
             ],
         )?;
-        Ok(self.conn.last_insert_rowid())
+        let asset_id = tx.last_insert_rowid();
+        tx.execute(
+            r#"INSERT INTO develop_versions
+               (asset_id, ordinal, name, name_key, is_primary,
+                current_develop_json, created_at)
+               VALUES (?1, 1, 'Primary', 'primary', 1, ?2, ?3)"#,
+            params![asset_id, develop_json, created_at],
+        )?;
+        let version_id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO develop_version_sequences (asset_id, next_ordinal) VALUES (?1, 2)",
+            params![asset_id],
+        )?;
+        tx.execute(
+            r#"INSERT INTO develop_history
+               (version_id, created_at, action_key, label, develop_json)
+               VALUES (?1, ?2, 'import', 'Imported', ?3)"#,
+            params![version_id, created_at, develop_json],
+        )?;
+        tx.commit()?;
+        Ok(asset_id)
     }
 
     /// Record the start of an import run, returning its id. Called once up
@@ -497,7 +670,7 @@ impl Catalog {
         let asset = self
             .conn
             .query_row(
-                &format!("SELECT {COLS} FROM assets WHERE path = ?1"),
+                &format!("SELECT {COLS} FROM {ASSET_FROM} WHERE path = ?1"),
                 params![path],
                 |r| self.row_to_asset(r),
             )
@@ -509,7 +682,7 @@ impl Catalog {
         let asset = self
             .conn
             .query_row(
-                &format!("SELECT {COLS} FROM assets WHERE content_hash = ?1"),
+                &format!("SELECT {COLS} FROM {ASSET_FROM} WHERE content_hash = ?1"),
                 params![hash],
                 |r| self.row_to_asset(r),
             )
@@ -524,7 +697,9 @@ impl Catalog {
         let asset = self
             .conn
             .query_row(
-                &format!("SELECT {COLS} FROM assets WHERE content_hash = ?1 AND frame_index = ?2"),
+                &format!(
+                    "SELECT {COLS} FROM {ASSET_FROM} WHERE content_hash = ?1 AND frame_index = ?2"
+                ),
                 params![hash, frame_index],
                 |r| self.row_to_asset(r),
             )
@@ -540,7 +715,7 @@ impl Catalog {
         let asset = self
             .conn
             .query_row(
-                &format!("SELECT {COLS} FROM assets WHERE roll_origin = ?1"),
+                &format!("SELECT {COLS} FROM {ASSET_FROM} WHERE roll_origin = ?1"),
                 params![roll_origin],
                 |r| self.row_to_asset(r),
             )
@@ -574,7 +749,7 @@ impl Catalog {
         let asset = self
             .conn
             .query_row(
-                &format!("SELECT {COLS} FROM assets WHERE id = ?1"),
+                &format!("SELECT {COLS} FROM {ASSET_FROM} WHERE assets.id = ?1"),
                 params![id],
                 |r| self.row_to_asset(r),
             )
@@ -585,7 +760,7 @@ impl Catalog {
     /// All assets, capture-time ascending (nulls last), then filename.
     pub fn all_assets(&self) -> Result<Vec<Asset>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {COLS} FROM assets ORDER BY captured_at IS NULL, captured_at, filename"
+            "SELECT {COLS} FROM {ASSET_FROM} ORDER BY captured_at IS NULL, captured_at, filename"
         ))?;
         let rows = stmt.query_map([], |r| self.row_to_asset(r))?;
         let mut out = Vec::new();
@@ -620,7 +795,7 @@ impl Catalog {
 
         if can_push_all {
             let order = pushable_order(spec.sort).expect("pushable checked above");
-            let mut sql = format!("SELECT {COLS} FROM assets");
+            let mut sql = format!("SELECT {COLS} FROM {ASSET_FROM}");
             if !where_sql.is_empty() {
                 sql.push_str(" WHERE ");
                 sql.push_str(&where_sql);
@@ -638,7 +813,7 @@ impl Catalog {
         // (including folder/edited and the in-memory sorts) is produced by
         // `apply`. Tags are attached first because the in-memory `tag` predicate
         // reads them.
-        let mut sql = format!("SELECT {COLS} FROM assets");
+        let mut sql = format!("SELECT {COLS} FROM {ASSET_FROM}");
         if !where_sql.is_empty() {
             sql.push_str(" WHERE ");
             sql.push_str(&where_sql);
@@ -669,11 +844,179 @@ impl Catalog {
         Ok(assets)
     }
 
+    /// The Primary Develop version for an asset. #160 always edits this one.
+    pub fn primary_version(&self, asset_id: AssetId) -> Result<DevelopVersion> {
+        self.conn
+            .query_row(
+                r#"SELECT id, asset_id, name, is_primary, current_develop_json
+                   FROM develop_versions
+                   WHERE asset_id = ?1 AND is_primary = 1"#,
+                params![asset_id],
+                |row| {
+                    let json: String = row.get(4)?;
+                    Ok(DevelopVersion {
+                        id: row.get(0)?,
+                        asset_id: row.get(1)?,
+                        name: row.get(2)?,
+                        is_primary: row.get::<_, i64>(3)? != 0,
+                        develop: DevelopSettings::from_json(&json)
+                            .map_err(|e| from_serde("current_develop_json", e))?,
+                    })
+                },
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => CatalogError::AssetNotFound(asset_id),
+                other => other.into(),
+            })
+    }
+
+    /// Durable History for one Develop version, newest first by integer id.
+    pub fn develop_history(
+        &self,
+        version_id: DevelopVersionId,
+    ) -> Result<Vec<DevelopHistoryEntry>> {
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM develop_versions WHERE id = ?1)",
+            params![version_id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(CatalogError::DevelopVersionNotFound(version_id));
+        }
+        let mut stmt = self.conn.prepare(
+            r#"SELECT id, version_id, created_at, action_key, label,
+                      develop_json, source_history_id
+               FROM develop_history WHERE version_id = ?1 ORDER BY id DESC"#,
+        )?;
+        let rows = stmt.query_map(params![version_id], row_to_history_entry)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Persist one settled Develop action. Identical semantic states are a
+    /// no-op; otherwise the History insert and current-state update commit
+    /// atomically.
+    pub fn commit_develop(
+        &self,
+        version_id: DevelopVersionId,
+        settings: &DevelopSettings,
+        action: DevelopAction,
+    ) -> Result<Option<DevelopHistoryEntry>> {
+        if let DevelopAction::RestoreHistory(history_id) = action {
+            return self.restore_history(version_id, history_id).map(Some);
+        }
+
+        let develop_json = settings.to_json()?;
+        let tx = self.conn.unchecked_transaction()?;
+        let current_json: String = tx
+            .query_row(
+                "SELECT current_develop_json FROM develop_versions WHERE id = ?1",
+                params![version_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    CatalogError::DevelopVersionNotFound(version_id)
+                }
+                other => other.into(),
+            })?;
+        let previous = DevelopSettings::from_json(&current_json)?;
+        if current_json == develop_json || previous == *settings {
+            return Ok(None);
+        }
+
+        let (action_key, label) = action.describe(&previous, settings);
+        let created_at = utc_timestamp();
+        tx.execute(
+            r#"INSERT INTO develop_history
+               (version_id, created_at, action_key, label, develop_json)
+               VALUES (?1, ?2, ?3, ?4, ?5)"#,
+            params![version_id, created_at, action_key, label, develop_json],
+        )?;
+        let history_id = tx.last_insert_rowid();
+        tx.execute(
+            "UPDATE develop_versions SET current_develop_json = ?2 WHERE id = ?1",
+            params![version_id, develop_json],
+        )?;
+        tx.commit()?;
+        Ok(Some(DevelopHistoryEntry {
+            id: history_id,
+            version_id,
+            created_at,
+            action_key: action_key.to_string(),
+            label,
+            develop: settings.clone(),
+            source_history_id: None,
+        }))
+    }
+
+    /// Restore one complete History snapshot and append a distinct newest
+    /// restoration event without deleting or reordering any existing rows.
+    pub fn restore_history(
+        &self,
+        version_id: DevelopVersionId,
+        history_id: DevelopHistoryId,
+    ) -> Result<DevelopHistoryEntry> {
+        let tx = self.conn.unchecked_transaction()?;
+        let source = tx
+            .query_row(
+                "SELECT version_id, label, develop_json FROM develop_history WHERE id = ?1",
+                params![history_id],
+                |row| {
+                    Ok((
+                        row.get::<_, DevelopVersionId>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    CatalogError::DevelopHistoryNotFound(history_id)
+                }
+                other => other.into(),
+            })?;
+        if source.0 != version_id {
+            return Err(CatalogError::DevelopHistoryVersionMismatch {
+                history_id,
+                requested_version_id: version_id,
+                actual_version_id: source.0,
+            });
+        }
+
+        let develop = DevelopSettings::from_json(&source.2)?;
+        let created_at = utc_timestamp();
+        let label = format!("Restored: {}", source.1);
+        tx.execute(
+            r#"INSERT INTO develop_history
+               (version_id, created_at, action_key, label, develop_json, source_history_id)
+               VALUES (?1, ?2, 'restore_history', ?3, ?4, ?5)"#,
+            params![version_id, created_at, label, source.2, history_id],
+        )?;
+        let restored_id = tx.last_insert_rowid();
+        tx.execute(
+            "UPDATE develop_versions SET current_develop_json = ?2 WHERE id = ?1",
+            params![version_id, source.2],
+        )?;
+        tx.commit()?;
+        Ok(DevelopHistoryEntry {
+            id: restored_id,
+            version_id,
+            created_at,
+            action_key: "restore_history".to_string(),
+            label,
+            develop,
+            source_history_id: Some(history_id),
+        })
+    }
+
     // ---- mutations -------------------------------------------------------
 
+    /// Compatibility wrapper for callers that still address Develop state by
+    /// asset. The durable event remains truthful and targets Primary.
     pub fn update_develop(&self, id: AssetId, settings: &DevelopSettings) -> Result<()> {
-        let json = settings.to_json()?;
-        self.exec_update(id, "develop_json = ?2", params![id, json])
+        let version = self.primary_version(id)?;
+        self.commit_develop(version.id, settings, DevelopAction::ExternalUpdate)?;
+        Ok(())
     }
 
     pub fn set_rating(&self, id: AssetId, rating: u8) -> Result<()> {
@@ -844,9 +1187,15 @@ impl Catalog {
 
 /// Column list shared by all asset SELECTs so [`Catalog::row_to_asset`] can use
 /// names consistently.
-const COLS: &str = "id, path, frame_index, filename, content_hash, file_size, imported_at, \
-                    captured_at, metadata_json, develop_json, rating, flag, label, \
-                    notes, missing, import_id";
+const ASSET_FROM: &str = "assets JOIN develop_versions AS primary_version \
+    ON primary_version.asset_id = assets.id AND primary_version.is_primary = 1";
+const COLS: &str = "assets.id AS id, assets.path AS path, assets.frame_index AS frame_index, \
+                    assets.filename AS filename, assets.content_hash AS content_hash, \
+                    assets.file_size AS file_size, assets.imported_at AS imported_at, \
+                    assets.captured_at AS captured_at, assets.metadata_json AS metadata_json, \
+                    primary_version.current_develop_json AS develop_json, \
+                    assets.rating AS rating, assets.flag AS flag, assets.label AS label, \
+                    assets.notes AS notes, assets.missing AS missing, assets.import_id AS import_id";
 
 /// Build the SQL `WHERE` fragment (without the `WHERE` keyword) plus its bound
 /// parameters for the predicates that map onto columns or the metadata JSON.
@@ -932,6 +1281,24 @@ fn pushable_order(
         Some((Rating, Desc)) => "rating DESC, filename DESC",
         Some((Filename, _)) | Some((Iso, _)) | Some((FocalLength, _)) => return None,
     })
+}
+
+fn row_to_history_entry(row: &Row) -> rusqlite::Result<DevelopHistoryEntry> {
+    let develop_json: String = row.get(5)?;
+    Ok(DevelopHistoryEntry {
+        id: row.get(0)?,
+        version_id: row.get(1)?,
+        created_at: row.get(2)?,
+        action_key: row.get(3)?,
+        label: row.get(4)?,
+        develop: DevelopSettings::from_json(&develop_json)
+            .map_err(|error| from_serde("develop_history.develop_json", error))?,
+        source_history_id: row.get(6)?,
+    })
+}
+
+fn utc_timestamp() -> String {
+    chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 fn from_serde(field: &str, e: serde_json::Error) -> rusqlite::Error {

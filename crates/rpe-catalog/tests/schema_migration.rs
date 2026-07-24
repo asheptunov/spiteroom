@@ -71,6 +71,15 @@ fn assert_invariants(cat: &Catalog, fixture: &str) {
         a.import_id, None,
         "{fixture}: pre-tracking assets land in the untracked fallback"
     );
+    let expected_exposure = if fixture == "schema_v3.sql" {
+        0.75
+    } else {
+        0.0
+    };
+    assert_eq!(
+        a.develop.exposure, expected_exposure,
+        "{fixture}: current edited appearance preserved"
+    );
 
     let b = cat
         .get(2)
@@ -80,6 +89,36 @@ fn assert_invariants(cat: &Catalog, fixture: &str) {
     assert_eq!(b.cull.rating, 0, "{fixture}");
     assert!(b.cull.tags.is_empty(), "{fixture}");
     assert_eq!(b.import_id, None, "{fixture}: untracked fallback");
+
+    for asset in [&a, &b] {
+        let primary = cat.primary_version(asset.id).unwrap();
+        assert_eq!(primary.asset_id, asset.id, "{fixture}: version owner");
+        assert_eq!(primary.name, "Primary", "{fixture}: Primary name");
+        assert!(primary.is_primary, "{fixture}: Primary marker");
+        assert_eq!(
+            primary.develop, asset.develop,
+            "{fixture}: current Develop state"
+        );
+        let history = cat.develop_history(primary.id).unwrap();
+        assert_eq!(history.len(), 1, "{fixture}: one truthful baseline");
+        assert_eq!(history[0].action_key, "history_enabled", "{fixture}");
+        assert_eq!(
+            history[0].label, "State before History was enabled",
+            "{fixture}"
+        );
+        assert_eq!(history[0].develop, asset.develop, "{fixture}");
+        assert_eq!(history[0].source_history_id, None, "{fixture}");
+    }
+
+    let conn = Connection::open(cat.path().expect("fixture is file-backed")).unwrap();
+    let sequences: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM develop_version_sequences WHERE next_ordinal = 2",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(sequences, 2, "{fixture}: sequence initialized to 2");
 }
 
 #[test]
@@ -123,14 +162,10 @@ fn after_migrating_from_v0_the_schema_accepts_a_second_frame_of_the_same_path() 
         conn.execute(
             r#"INSERT INTO assets
                (path, frame_index, filename, content_hash, file_size,
-                imported_at, metadata_json, develop_json)
+                 imported_at, metadata_json)
                VALUES ('/photos/a.arw', ?1, 'a.arw', 'hash1', 1000,
-                       '2026-07-01T00:00:00+00:00', ?2, ?3)"#,
-            params![
-                frame,
-                V0_METADATA_JSON,
-                rpe_core::DevelopSettings::default().to_json().unwrap()
-            ],
+                       '2026-07-01T00:00:00+00:00', ?2)"#,
+            params![frame, V0_METADATA_JSON],
         )
     };
     insert_frame(1).expect("same path, new frame: allowed after migration");
@@ -171,13 +206,10 @@ fn after_migrating_from_v1_import_id_is_a_real_foreign_key() {
     let err = conn.execute(
         r#"INSERT INTO assets
            (path, frame_index, filename, content_hash, file_size,
-            imported_at, metadata_json, develop_json, import_id)
+             imported_at, metadata_json, import_id)
            VALUES ('/photos/d.arw', 0, 'd.arw', 'hash4', 1000,
-                   '2026-07-01T00:00:00+00:00', ?1, ?2, 999999)"#,
-        params![
-            V0_METADATA_JSON,
-            rpe_core::DevelopSettings::default().to_json().unwrap()
-        ],
+                    '2026-07-01T00:00:00+00:00', ?1, 999999)"#,
+        params![V0_METADATA_JSON],
     );
     assert!(
         err.is_err(),
