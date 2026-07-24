@@ -465,6 +465,14 @@ struct RpeApp {
     /// [`Self::tag_editor`] clears the buffer whenever its `id` no longer
     /// matches this.
     tag_input_owner: Option<AssetId>,
+    /// Index into the tag editor's current autocomplete suggestion list
+    /// highlighted by Up/Down. `TextEdit` claims arrow keys itself (cursor
+    /// movement) before egui's own focus-navigation would ever see them, so
+    /// reaching the suggestion list by arrow key needs this rather than
+    /// real keyboard focus; Tab/Shift+Tab still reach it via egui's normal
+    /// focus order. `None` when nothing is arrow-highlighted, so Enter
+    /// submits the typed text as-is.
+    tag_suggestion_index: Option<usize>,
     /// Library sort key/direction (#8), applied to the filtered set. Default
     /// reproduces `Catalog::all_assets`' capture-time-ascending order so an
     /// unset sort is a no-op on the default view.
@@ -1371,6 +1379,7 @@ impl RpeApp {
             rating_op: RatingOp::default(),
             tag_input: String::new(),
             tag_input_owner: None,
+            tag_suggestion_index: None,
             sort_key: SortKey::CaptureTime,
             sort_order: SortOrder::Asc,
             group_by: None,
@@ -6142,6 +6151,7 @@ impl RpeApp {
         if self.tag_input_owner != Some(id) {
             self.tag_input.clear();
             self.tag_input_owner = Some(id);
+            self.tag_suggestion_index = None;
         }
 
         ui.label(egui::RichText::new("Tags").strong());
@@ -6156,7 +6166,10 @@ impl RpeApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.label(tag);
-                    if ui.small_button("✕").on_hover_text("Remove tag").clicked() {
+                    // Plain ASCII, not "✕" - the default egui font has no
+                    // glyph for it and renders a blank box (matches the
+                    // proven-working "x" idiom in settings_binding_cell).
+                    if ui.small_button("x").on_hover_text("Remove tag").clicked() {
                         to_remove = Some(tag.clone());
                     }
                 });
@@ -6166,46 +6179,94 @@ impl RpeApp {
             self.remove_tag_from_targets(&tag);
         }
 
-        ui.horizontal(|ui| {
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut self.tag_input)
-                    .hint_text("Add tag…")
-                    .desired_width(160.0),
-            );
-            let submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let add_clicked = ui.button("Add").clicked();
-            if submitted || add_clicked {
-                let raw = std::mem::take(&mut self.tag_input);
-                self.add_tag_to_targets(&raw);
-            }
-        });
-
-        // Autocomplete: existing tags matching the typed text (case-
-        // insensitive substring), excluding ones `id` already has.
-        if !self.tag_input.trim().is_empty() {
-            let needle = self.tag_input.trim().to_ascii_lowercase();
-            let suggestions: Vec<String> = self
-                .distinct_tags()
+        // Autocomplete candidates: existing tags matching the typed text
+        // (case-insensitive substring), excluding ones `id` already has.
+        // Computed up front so both the text field (arrow-key highlight,
+        // Enter) and the suggestion row below share one list and one
+        // highlighted index.
+        let needle = self.tag_input.trim().to_ascii_lowercase();
+        let suggestions: Vec<String> = if needle.is_empty() {
+            Vec::new()
+        } else {
+            self.distinct_tags()
                 .into_iter()
                 .filter(|t| {
                     t.to_ascii_lowercase().contains(&needle)
                         && !tags.iter().any(|owned| owned.eq_ignore_ascii_case(t))
                 })
                 .take(8)
-                .collect();
-            if !suggestions.is_empty() {
-                let mut picked = None;
-                ui.horizontal_wrapped(|ui| {
-                    for s in &suggestions {
-                        if ui.selectable_label(false, s).clicked() {
-                            picked = Some(s.clone());
-                        }
-                    }
-                });
-                if let Some(s) = picked {
-                    self.tag_input.clear();
-                    self.add_tag_to_targets(&s);
+                .collect()
+        };
+        if self
+            .tag_suggestion_index
+            .is_some_and(|i| i >= suggestions.len())
+        {
+            self.tag_suggestion_index = None;
+        }
+
+        ui.horizontal(|ui| {
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut self.tag_input)
+                    .hint_text("Add tag…")
+                    .desired_width(160.0),
+            );
+            if resp.changed() {
+                self.tag_suggestion_index = None;
+            }
+            // `TextEdit` claims Up/Down itself (single-line cursor move, a
+            // no-op here) before egui's own focus-navigation ever sees them,
+            // so reaching the suggestion list needs its own highlight index
+            // rather than relying on real keyboard focus moving there. This
+            // is in addition to Tab/Shift+Tab, which DO reach the suggestion
+            // buttons via egui's normal focus order.
+            if resp.has_focus() && !suggestions.is_empty() {
+                if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                    self.tag_suggestion_index = Some(match self.tag_suggestion_index {
+                        Some(i) if i + 1 < suggestions.len() => i + 1,
+                        _ => 0,
+                    });
+                } else if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                    self.tag_suggestion_index = Some(match self.tag_suggestion_index {
+                        Some(0) | None => suggestions.len() - 1,
+                        Some(i) => i - 1,
+                    });
                 }
+            }
+            let submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let add_clicked = ui.button("Add").clicked();
+            if submitted {
+                if let Some(i) = self.tag_suggestion_index {
+                    let s = suggestions[i].clone();
+                    self.tag_input.clear();
+                    self.tag_suggestion_index = None;
+                    self.add_tag_to_targets(&s);
+                } else {
+                    let raw = std::mem::take(&mut self.tag_input);
+                    self.add_tag_to_targets(&raw);
+                }
+            } else if add_clicked {
+                let raw = std::mem::take(&mut self.tag_input);
+                self.tag_suggestion_index = None;
+                self.add_tag_to_targets(&raw);
+            }
+        });
+
+        // Suggestion row: each is also a plain click target, and the
+        // arrow-highlighted one (if any) is drawn selected.
+        if !suggestions.is_empty() {
+            let mut picked = None;
+            ui.horizontal_wrapped(|ui| {
+                for (i, s) in suggestions.iter().enumerate() {
+                    let highlighted = self.tag_suggestion_index == Some(i);
+                    if ui.selectable_label(highlighted, s).clicked() {
+                        picked = Some(s.clone());
+                    }
+                }
+            });
+            if let Some(s) = picked {
+                self.tag_input.clear();
+                self.tag_suggestion_index = None;
+                self.add_tag_to_targets(&s);
             }
         }
     }
@@ -10991,7 +11052,7 @@ mod smoke {
 
         assert!(harness.query_by_label("portrait").is_some());
 
-        harness.get_by_label("✕").click();
+        harness.get_by_label("x").click();
         harness.run();
 
         assert!(harness.state().asset(ids[0]).unwrap().cull.tags.is_empty());
@@ -11064,6 +11125,50 @@ mod smoke {
             harness.state().asset(ids[1]).unwrap().cull.tags,
             vec!["portrait".to_string()]
         );
+    }
+
+    #[test]
+    fn tag_editor_arrow_down_highlights_a_suggestion_and_enter_picks_it() {
+        // `TextEdit` claims Up/Down itself for cursor movement, so reaching
+        // the suggestion list by arrow key needs the editor's own highlight
+        // index (Tab/Shift+Tab separately reach it via egui's normal focus
+        // order, covered by `tag_editor_suggests_and_adds_from_distinct_tags`
+        // clicking a suggestion directly).
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.add_tag_to_targets("beach");
+        app.session.set_active(ids[1]);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.tag_editor(ui, ids[1]),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("bea");
+        harness.run();
+
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run();
+        assert_eq!(harness.state().tag_suggestion_index, Some(0));
+
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+
+        assert_eq!(
+            harness.state().asset(ids[1]).unwrap().cull.tags,
+            vec!["beach".to_string()],
+            "Enter should add the arrow-highlighted suggestion, not the raw typed text"
+        );
+        assert_eq!(harness.state().tag_input, "");
+        assert_eq!(harness.state().tag_suggestion_index, None);
     }
 
     #[test]
