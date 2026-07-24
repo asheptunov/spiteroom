@@ -134,13 +134,31 @@ the Lightroom parity gate and `crates/rpe-core/tests/parity_baseline.json`.
 
 ## Opening PRs
 
-CI has two independent jobs; both must be green before merging.
+**Check hosted-CI status FIRST — don't discover it by watching a PR.** Read
+`docs/ci-status.md` before you open or update a PR. It carries the live on/off
+bit. Hosted CI is a private-repo, billing-metered resource that the owner turns
+off when free minutes run out, and a disabled state produces **zero** workflow
+runs — silent, not a red check — so watching `gh pr checks` for a PR that will
+never get a run is exactly the wasted loop this rule exists to prevent.
 
-**Hosted-CI outage (billing).** If PR checks fail within seconds and the run
-annotations say a job *"was not started"* because of failed account payments or
-a spending limit (`gh run view <id>` to read them), hosted CI is down, not your
-PR. Don't retry-thrash the checks. A green **full** `scripts/ci-local.sh --pr-body-file .git/pr-body.md` run stands in as the merge gate - run it locally and state the result in the PR body, e.g. `local-ci: full run green; hosted Actions blocked on billing`. If a local prerequisite genuinely blocks the full run, state the exact BLOCKED job and use the narrower green result only for that outage convention. This rule only triggers on the billing annotation, so it's harmless once hosted
-CI is funded again.
+- **When `docs/ci-status.md` says DISABLED** (the current state): the merge gate
+  is a green **full** `scripts/ci-local.sh --pr-body-file .git/pr-body.md` run.
+  Run it locally, state the result in the PR body — `local-ci: full run green;
+  hosted Actions disabled (see docs/ci-status.md)` — and hand back / merge on the
+  human's QA. Do **not** open the PR and poll `gh pr checks`/`gh run watch`; there
+  is nothing to watch. If a local prerequisite genuinely BLOCKs the full run,
+  name the exact blocked job and use the narrowest green result you can produce.
+- **When it says ENABLED:** the two hosted jobs must both be green before
+  merging; after opening the PR, watch them to green (`gh pr checks <N>
+  --watch`). `scripts/ci-local.sh` stays the recommended pre-push gate — it
+  catches fmt/clippy/gate failures without an Actions round-trip.
+
+**Legacy outage annotation (defence in depth).** If `docs/ci-status.md` says
+ENABLED but PR checks still fail within seconds and the run annotations say a job
+*"was not started"* because of failed account payments or a spending limit
+(`gh run view <id>` to read them), hosted CI has gone down since the status file
+was last flipped — treat it as DISABLED (use the full-local-CI gate above) and
+update `docs/ci-status.md` so the next session doesn't re-discover it.
 
 ### PR gate (description quality)
 
