@@ -49,3 +49,6 @@ egui_kittest = "0.34"
 tempfile = "3"
 # Update-install tests build a SHA256SUMS matching served MSI bytes.
 sha2.workspace = true
+
+[lints]
+workspace = true
