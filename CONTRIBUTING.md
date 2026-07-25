@@ -152,7 +152,7 @@ scripts/ci-local.sh --list
 ```
 
 See the **Running CI locally** section of [`docs/TESTING.md`](docs/TESTING.md)
-for details (fixture fetch, required tools, the PR-gate reproduction, and the optional Dockerized Linux-parity run on Windows).
+for details (fixture fetch, required tools, and the PR-gate reproduction).
 
 ### Build cache (sccache) — recommended per-machine setup
 
