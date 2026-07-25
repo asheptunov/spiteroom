@@ -8,6 +8,18 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 authors = ["RawPhotoEditor"]
 
+# Guard against warning-level regressions slipping into main. `future_incompatible`
+# is the rustc lint group for "accepted today, hard error in a future release"
+# warnings — e.g. the f32-literal fallback (`Stroke::new(3.0, …)`) that reddened
+# the `-D warnings` gate but only *warned* under a plain `cargo build`, so it
+# merged unchecked while hosted CI was disabled. Denying the group workspace-wide
+# makes EVERY `cargo build`/`test`/`clippy` fail on it — not just the ci-local
+# lint job — so this class can't slip into main again. `priority = -1` keeps it a
+# group default that a specific lint could still override later if ever needed.
+# Each crate opts in with `[lints]\nworkspace = true`.
+[workspace.lints.rust]
+future_incompatible = { level = "deny", priority = -1 }
+
 [workspace.dependencies]
 # Internal crates
 rpe-core = { path = "crates/rpe-core" }
