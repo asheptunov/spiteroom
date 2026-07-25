@@ -75,6 +75,8 @@ pub enum Action {
     RotateRight,
     MirrorHorizontal,
     MirrorVertical,
+    /// Library/Develop: focus the tag editor's add-tag field (#300).
+    FocusTagField,
 }
 
 impl Action {
@@ -110,6 +112,7 @@ impl Action {
             Action::RotateRight => "Rotate right".into(),
             Action::MirrorHorizontal => "Mirror horizontal".into(),
             Action::MirrorVertical => "Mirror vertical".into(),
+            Action::FocusTagField => "Focus tag field".into(),
         }
     }
 
@@ -125,7 +128,8 @@ impl Action {
             | Action::RotateLeft
             | Action::RotateRight
             | Action::MirrorHorizontal
-            | Action::MirrorVertical => InputContext::App,
+            | Action::MirrorVertical
+            | Action::FocusTagField => InputContext::App,
             Action::CropCommit | Action::CropCancel | Action::CropFlipRatio => InputContext::Crop,
             Action::EnterCropMode
             | Action::ToggleMaskMode
@@ -178,6 +182,7 @@ impl fmt::Display for Action {
             Action::RotateRight => f.write_str("rotate-right"),
             Action::MirrorHorizontal => f.write_str("mirror-horizontal"),
             Action::MirrorVertical => f.write_str("mirror-vertical"),
+            Action::FocusTagField => f.write_str("focus-tag-field"),
         }
     }
 }
@@ -216,6 +221,7 @@ impl FromStr for Action {
             "rotate-right" => return Ok(Action::RotateRight),
             "mirror-horizontal" => return Ok(Action::MirrorHorizontal),
             "mirror-vertical" => return Ok(Action::MirrorVertical),
+            "focus-tag-field" => return Ok(Action::FocusTagField),
             _ => {}
         }
         if let Some(stars) = s.strip_prefix("rate-") {
@@ -502,6 +508,12 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::App,
         action: Action::DeletePhotos,
         default: Some(Chord::key(Key::Backspace)),
+    },
+    KeyBindingDef {
+        id: "app.focus-tag-field",
+        context: InputContext::App,
+        action: Action::FocusTagField,
+        default: Some(Chord::key(Key::T)),
     },
     KeyBindingDef {
         id: "develop.toggle-fullscreen",
@@ -1116,6 +1128,7 @@ mod tests {
             Action::RotateRight,
             Action::MirrorHorizontal,
             Action::MirrorVertical,
+            Action::FocusTagField,
         ] {
             let s = action.to_string();
             assert_eq!(s.parse::<Action>().unwrap(), action, "round-trip {s:?}");
@@ -1528,6 +1541,37 @@ mod tests {
         assert_eq!(
             km.actions_for(InputContext::App, Modifiers::NONE, |k| k == Key::Backspace),
             [Action::DeletePhotos]
+        );
+    }
+
+    #[test]
+    fn focus_tag_field_binding_defaults_to_t_and_does_not_collide() {
+        let def = DEFAULT_KEY_BINDINGS
+            .iter()
+            .find(|d| d.id == "app.focus-tag-field")
+            .expect("app.focus-tag-field must be registered");
+        assert_eq!(def.action, Action::FocusTagField);
+        assert_eq!(def.context, InputContext::App);
+        let chord = def.default.expect("must have a default chord");
+        assert_eq!(chord, Chord::key(Key::T));
+
+        let collisions: Vec<_> = DEFAULT_KEY_BINDINGS
+            .iter()
+            .filter(|other| other.id != def.id)
+            .filter(|other| other.default == Some(chord))
+            .map(|other| other.id)
+            .collect();
+        assert!(
+            collisions.is_empty(),
+            "{chord} already bound to {collisions:?}"
+        );
+
+        // T (no modifiers) resolves to the action app-wide (App overlaps
+        // every module/context, including Develop and Crop).
+        let km = Keymap::default();
+        assert_eq!(
+            km.actions_for(InputContext::App, Modifiers::NONE, |k| k == Key::T),
+            [Action::FocusTagField]
         );
     }
 

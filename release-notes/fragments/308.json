@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "308",
+  "section": "Added",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Rename or delete a tag across every photo that has it from a new Manage Tags dialog."
+}

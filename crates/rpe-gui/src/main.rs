@@ -486,6 +486,13 @@ struct RpeApp {
     /// focus order. `None` when nothing is arrow-highlighted, so Enter
     /// submits the typed text as-is.
     tag_suggestion_index: Option<usize>,
+    /// Set when [`keymap::Action::FocusTagField`] fires (#300); consumed by
+    /// [`Self::tag_editor`] on the next render to focus its add-tag field.
+    /// A flag rather than calling `request_focus` directly from the keymap
+    /// dispatch because the field's `egui::Id`/widget only exists inside
+    /// `tag_editor`'s per-frame render, which may or may not run before the
+    /// next frame depending on which module/panel is showing.
+    want_focus_tag_field: bool,
     /// Library sort key/direction (#8), applied to the filtered set. Default
     /// reproduces `Catalog::all_assets`' capture-time-ascending order so an
     /// unset sort is a no-op on the default view.
@@ -638,6 +645,8 @@ struct RpeApp {
     auto_check_started: bool,
     /// Open "Check Catalog Integrity…" results overlay, if any.
     integrity_overlay: Option<IntegrityReport>,
+    /// Open "Manage tags…" overlay (#300), if any.
+    manage_tags_overlay: Option<ManageTagsOverlay>,
     /// Pending delete confirmation (Remove from Catalog / Delete from Disk),
     /// holding the photos snapshotted when the prompt opened.
     delete_prompt: Option<DeletePrompt>,
@@ -694,6 +703,31 @@ enum DeleteChoice {
     /// Drop the rows and move the (now-unreferenced) files to the Trash.
     Disk,
     Cancel,
+}
+
+/// "Manage tags" overlay state (#300): lists every catalog tag with its asset
+/// count and offers rename/delete. `rows` is refreshed from
+/// [`rpe_catalog::Catalog::list_tags`] after every mutation so counts and the
+/// tag list never go stale while the window stays open across multiple edits.
+struct ManageTagsOverlay {
+    rows: Vec<(String, usize)>,
+    /// Tag currently being renamed inline (its original name, so a Cancel or
+    /// a collision can restore the row), and the in-progress edit text.
+    renaming: Option<(String, String)>,
+    /// Tag pending the destructive-delete confirmation, if any.
+    confirm_delete: Option<String>,
+    error: Option<String>,
+}
+
+impl ManageTagsOverlay {
+    fn from_catalog(cat: &rpe_catalog::Catalog) -> Self {
+        ManageTagsOverlay {
+            rows: cat.list_tags().unwrap_or_default(),
+            renaming: None,
+            confirm_delete: None,
+            error: None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1549,6 +1583,7 @@ impl RpeApp {
             tag_input: String::new(),
             tag_input_owner: None,
             tag_suggestion_index: None,
+            want_focus_tag_field: false,
             sort_key: SortKey::CaptureTime,
             sort_order: SortOrder::Asc,
             group_by: None,
@@ -1608,6 +1643,7 @@ impl RpeApp {
             update_check_silent: false,
             auto_check_started: false,
             integrity_overlay: None,
+            manage_tags_overlay: None,
             delete_prompt: None,
             debug_overlay: false,
         };
@@ -2850,6 +2886,28 @@ impl RpeApp {
         )
     }
 
+    /// Whether [`Self::tag_editor`] will actually render this frame - the
+    /// only two places that call it, [`Self::library_metadata_panel`] and
+    /// Develop's `develop_panel` (see `develop_view`), both require an active
+    /// photo present in [`Self::assets`], and Develop additionally skips the
+    /// whole panel in `develop_fullscreen`. [`Action::FocusTagField`]'s
+    /// dispatch checks this before setting [`Self::want_focus_tag_field`], so
+    /// the one-shot flag can't go unconsumed this frame and then fire later
+    /// on an unrelated future photo/frame (e.g. pressing the shortcut with
+    /// nothing selected in Library, or while Develop is fullscreen).
+    fn tag_editor_will_render(&self) -> bool {
+        let Some(id) = self.session.active_id() else {
+            return false;
+        };
+        if self.asset(id).is_none() {
+            return false;
+        }
+        match self.session.module() {
+            Module::Library => true,
+            Module::Develop => !self.develop_fullscreen,
+        }
+    }
+
     /// Adds `raw` (normalized via [`Self::canonical_tag`]) to every photo in
     /// [`Self::cull_targets`], mirroring [`Self::set_flag`]/[`Self::set_label`]:
     /// write through the catalog, then update the in-memory copy so
@@ -2885,6 +2943,51 @@ impl RpeApp {
                 a.cull.tags = tags;
             }
         }
+    }
+
+    /// Resyncs every in-memory asset whose `cull.tags` case-insensitively
+    /// contains `tag` (matching SQLite's `COLLATE NOCASE` semantics that
+    /// [`Catalog::rename_tag`]/[`Catalog::delete_tag`] use), so a catalog-wide
+    /// tag mutation's affected assets can't drift from what the SQL actually
+    /// changed. Shared by [`Self::rename_tag_globally`]/
+    /// [`Self::delete_tag_globally`] so the matching rule lives in one place.
+    fn resync_assets_with_tag(&mut self, tag: &str) {
+        let affected: Vec<AssetId> = self
+            .assets
+            .iter()
+            .filter(|a| a.cull.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)))
+            .map(|a| a.id)
+            .collect();
+        for id in affected {
+            self.resync_tags(id);
+        }
+    }
+
+    /// Renames `old` to `new` catalog-wide (#300), merging into `new` if it
+    /// already exists (see [`Catalog::rename_tag`]). On success, every
+    /// in-memory asset that carried `old` is resynced via
+    /// [`Self::resync_assets_with_tag`] so group/filter-by-tag reflect the
+    /// change without a reload - the same principle as
+    /// [`Self::add_tag_to_targets`], just fanned out catalog-wide instead of
+    /// to [`Self::cull_targets`].
+    fn rename_tag_globally(&mut self, old: &str, new: &str) -> Result<(), String> {
+        self.session
+            .catalog
+            .rename_tag(old, new)
+            .map_err(|e| e.to_string())?;
+        self.resync_assets_with_tag(old);
+        Ok(())
+    }
+
+    /// Deletes `name` catalog-wide (#300), mirroring
+    /// [`Self::rename_tag_globally`]'s in-memory refresh.
+    fn delete_tag_globally(&mut self, name: &str) -> Result<(), String> {
+        self.session
+            .catalog
+            .delete_tag(name)
+            .map_err(|e| e.to_string())?;
+        self.resync_assets_with_tag(name);
+        Ok(())
     }
 
     /// Which assets a cull keystroke targets: the whole multi-selection when
@@ -3526,6 +3629,7 @@ impl RpeApp {
         self.export_overlay(&ctx);
         self.settings_overlay_ui(&ctx);
         self.integrity_overlay_ui(&ctx);
+        self.manage_tags_overlay_ui(&ctx);
         self.delete_overlay_ui(&ctx);
         self.hide_folder_overlay_ui(&ctx);
         self.debug_overlay_ui(&ctx);
@@ -3619,6 +3723,10 @@ impl RpeApp {
                     }
                     if ui.button("Check Catalog Integrity…").clicked() {
                         self.open_integrity_overlay();
+                        ui.close();
+                    }
+                    if ui.button("Manage Tags…").clicked() {
+                        self.open_manage_tags_overlay();
                         ui.close();
                     }
                 });
@@ -6740,6 +6848,189 @@ impl RpeApp {
         }
     }
 
+    /// Opens "Manage tags…" (#300), seeded with the catalog's current tags.
+    fn open_manage_tags_overlay(&mut self) {
+        self.manage_tags_overlay = Some(ManageTagsOverlay::from_catalog(&self.session.catalog));
+    }
+
+    /// "Manage tags" window (#300): every catalog tag with its asset count,
+    /// with inline rename and confirmed delete. Mirrors `delete_overlay_ui`'s
+    /// confirm-before-destroy pattern since deleting a tag here is
+    /// catalog-wide, not scoped to a selection.
+    fn manage_tags_overlay_ui(&mut self, ctx: &egui::Context) {
+        if self.manage_tags_overlay.is_none() {
+            return;
+        }
+
+        let mut keep_open = true;
+        let mut rename_commit: Option<(String, String)> = None;
+        let mut rename_cancel = false;
+        let mut delete_request: Option<String> = None;
+        egui::Window::new("Manage tags")
+            .collapsible(false)
+            .resizable(true)
+            .default_size(egui::vec2(420.0, 360.0))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut keep_open)
+            .show(ctx, |ui| {
+                let overlay = self.manage_tags_overlay.as_mut().unwrap();
+                if let Some(err) = &overlay.error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, err);
+                    ui.add_space(4.0);
+                }
+                if overlay.rows.is_empty() {
+                    ui.weak("No tags yet.");
+                }
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for (name, count) in overlay.rows.clone() {
+                        ui.horizontal(|ui| {
+                            let is_renaming = overlay
+                                .renaming
+                                .as_ref()
+                                .is_some_and(|(old, _)| old == &name);
+                            if is_renaming {
+                                let (_, text) = overlay.renaming.as_mut().unwrap();
+                                let resp = ui.text_edit_singleline(text);
+                                if resp.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                {
+                                    rename_commit = Some((name.clone(), text.clone()));
+                                }
+                                if ui.small_button("Save").clicked() {
+                                    rename_commit = Some((name.clone(), text.clone()));
+                                }
+                                if ui.small_button("Cancel").clicked() {
+                                    rename_cancel = true;
+                                }
+                            } else {
+                                ui.label(format!(
+                                    "{name} ({count} photo{})",
+                                    if count == 1 { "" } else { "s" }
+                                ));
+                                if ui.small_button("Rename").clicked() {
+                                    overlay.renaming = Some((name.clone(), name.clone()));
+                                }
+                                if ui.small_button("Delete").clicked() {
+                                    delete_request = Some(name.clone());
+                                }
+                            }
+                        });
+                    }
+                });
+            });
+
+        if rename_cancel {
+            if let Some(overlay) = &mut self.manage_tags_overlay {
+                overlay.renaming = None;
+                overlay.error = None;
+            }
+        }
+        if let Some((old, new)) = rename_commit {
+            match self.rename_tag_globally(&old, &new) {
+                Ok(()) => {
+                    if let Some(overlay) = &mut self.manage_tags_overlay {
+                        overlay.rows = self.session.catalog.list_tags().unwrap_or_default();
+                        overlay.renaming = None;
+                        overlay.error = None;
+                    }
+                }
+                Err(e) => {
+                    if let Some(overlay) = &mut self.manage_tags_overlay {
+                        overlay.error = Some(e);
+                    }
+                }
+            }
+        }
+        if let Some(name) = delete_request {
+            if let Some(overlay) = &mut self.manage_tags_overlay {
+                overlay.confirm_delete = Some(name);
+            }
+        }
+
+        let escape_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if escape_pressed
+            && self
+                .manage_tags_overlay
+                .as_ref()
+                .is_some_and(|o| o.renaming.is_some())
+        {
+            // Esc while a rename is in progress cancels just the rename, not
+            // the whole window - otherwise it's a jarring, easily-triggered
+            // way to lose the window entirely when the user only meant to
+            // back out of the inline edit (the row's own Cancel button
+            // implies that's the expected Esc scope).
+            if let Some(overlay) = &mut self.manage_tags_overlay {
+                overlay.renaming = None;
+                overlay.error = None;
+            }
+            return;
+        }
+
+        // Esc or the window's close button dismisses (a pending delete
+        // confirmation is its own nested modal, handled below).
+        if !keep_open || escape_pressed {
+            self.manage_tags_overlay = None;
+            return;
+        }
+
+        self.manage_tags_delete_confirm_ui(ctx);
+    }
+
+    /// Nested confirmation for deleting a tag catalog-wide - separated from
+    /// [`Self::manage_tags_overlay_ui`] so the destructive click always goes
+    /// through an explicit second step, matching [`Self::delete_overlay_ui`].
+    fn manage_tags_delete_confirm_ui(&mut self, ctx: &egui::Context) {
+        let Some(name) = self
+            .manage_tags_overlay
+            .as_ref()
+            .and_then(|o| o.confirm_delete.clone())
+        else {
+            return;
+        };
+
+        let mut choice: Option<bool> = None;
+        let mut keep_open = true;
+        egui::Window::new("Delete tag")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut keep_open)
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Delete the tag \"{name}\" from every photo that has it?"
+                ));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Delete").clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        choice = Some(false);
+                    }
+                });
+            });
+
+        if !keep_open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            choice = choice.or(Some(false));
+        }
+
+        if let Some(confirmed) = choice {
+            if confirmed {
+                if let Err(e) = self.delete_tag_globally(&name) {
+                    if let Some(overlay) = &mut self.manage_tags_overlay {
+                        overlay.error = Some(e);
+                    }
+                } else if let Some(overlay) = &mut self.manage_tags_overlay {
+                    overlay.rows = self.session.catalog.list_tags().unwrap_or_default();
+                    overlay.error = None;
+                }
+            }
+            if let Some(overlay) = &mut self.manage_tags_overlay {
+                overlay.confirm_delete = None;
+            }
+        }
+    }
+
     /// Spawns a background check against the GitLab releases mirror feed for
     /// `self.settings.channel` (File > Check for Updates, the Updates tab's
     /// "Check now" button, or the throttled startup auto-check). A no-op
@@ -7052,11 +7343,21 @@ impl RpeApp {
         }
 
         ui.horizontal(|ui| {
+            // A fixed literal is safe only because Library and Develop are
+            // rendered by mutually-exclusive top-level branches, so this
+            // function's two call sites never both run in the same frame -
+            // if that ever changes, this needs to become per-module/per-asset
+            // scoped or the two TextEdits will collide on one Id.
+            let field_id = egui::Id::new("tag_add_field");
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.tag_input)
+                    .id(field_id)
                     .hint_text("Add tag…")
                     .desired_width(160.0),
             );
+            if std::mem::take(&mut self.want_focus_tag_field) {
+                resp.request_focus();
+            }
             if resp.changed() {
                 self.tag_suggestion_index = None;
             }
@@ -8386,6 +8687,9 @@ impl RpeApp {
             if action == Action::DeletePhotos {
                 self.open_delete_prompt();
             }
+            if action == Action::FocusTagField && self.tag_editor_will_render() {
+                self.want_focus_tag_field = true;
+            }
         }
 
         // Esc collapses a Library multi-selection back to the active photo.
@@ -8463,6 +8767,7 @@ impl RpeApp {
                 Action::CheckForUpdates => {}
                 Action::SelectAll => {}
                 Action::DeletePhotos => {}
+                Action::FocusTagField => {}
             }
         }
 
@@ -12996,6 +13301,378 @@ mod smoke {
                 .query_by_label("Select a photo to view and edit its tags.")
                 .is_none(),
             "the metadata panel should not render at all with no selection"
+        );
+    }
+
+    #[test]
+    fn rename_tag_wrapper_refreshes_memory() {
+        let (mut app, ids) = app_with_photos(2);
+        app.session.select([ids[0], ids[1]]);
+        app.add_tag_to_targets("wip");
+        app.session.select_single(ids[0]);
+
+        app.rename_tag_globally("wip", "final").unwrap();
+
+        assert_eq!(
+            app.asset(ids[0]).unwrap().cull.tags,
+            vec!["final".to_string()],
+            "in-memory tags must reflect the rename without a reload"
+        );
+        assert_eq!(
+            app.asset(ids[1]).unwrap().cull.tags,
+            vec!["final".to_string()]
+        );
+        assert_eq!(app.distinct_tags(), vec!["final".to_string()]);
+
+        // Group/filter-by-tag also see the new name immediately.
+        app.set_cull_filter(CullFilter {
+            tag: Some("final".to_string()),
+            ..Default::default()
+        });
+        let mut visible = app.visible_asset_ids();
+        visible.sort();
+        let mut expected = vec![ids[0], ids[1]];
+        expected.sort();
+        assert_eq!(visible, expected);
+    }
+
+    #[test]
+    fn rename_tag_wrapper_into_existing_merges_in_memory() {
+        let (mut app, ids) = app_with_photos(2);
+        app.session.select_single(ids[0]);
+        app.add_tag_to_targets("old");
+        app.session.select_single(ids[1]);
+        app.add_tag_to_targets("target");
+
+        app.rename_tag_globally("old", "target").unwrap();
+
+        assert_eq!(
+            app.asset(ids[0]).unwrap().cull.tags,
+            vec!["target".to_string()]
+        );
+        assert_eq!(app.distinct_tags(), vec!["target".to_string()]);
+    }
+
+    #[test]
+    fn delete_tag_wrapper_refreshes_memory() {
+        let (mut app, ids) = app_with_photos(2);
+        app.session.select([ids[0], ids[1]]);
+        app.add_tag_to_targets("temp");
+        app.session.select_single(ids[0]);
+        app.add_tag_to_targets("keep");
+
+        app.delete_tag_globally("temp").unwrap();
+
+        assert!(app
+            .asset(ids[0])
+            .unwrap()
+            .cull
+            .tags
+            .contains(&"keep".to_string()));
+        assert!(!app
+            .asset(ids[0])
+            .unwrap()
+            .cull
+            .tags
+            .contains(&"temp".to_string()));
+        assert!(app.asset(ids[1]).unwrap().cull.tags.is_empty());
+        assert!(!app.distinct_tags().contains(&"temp".to_string()));
+    }
+
+    #[test]
+    fn manage_tags_overlay_lists_tags_with_counts() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.session.select([ids[0], ids[1]]);
+        app.add_tag_to_targets("beach");
+        app.session.select_single(ids[0]);
+        app.add_tag_to_targets("sunset");
+        app.open_manage_tags_overlay();
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.manage_tags_overlay_ui(&ctx);
+                let _ = ui;
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(500.0, 400.0));
+        harness.run();
+
+        assert!(harness.query_by_label("beach (2 photos)").is_some());
+        assert!(harness.query_by_label("sunset (1 photo)").is_some());
+    }
+
+    #[test]
+    fn manage_tags_overlay_rename_merges_and_refreshes_list() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.session.select_single(ids[0]);
+        app.add_tag_to_targets("old");
+        app.session.select_single(ids[1]);
+        app.add_tag_to_targets("target");
+        app.open_manage_tags_overlay();
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.manage_tags_overlay_ui(&ctx);
+                let _ = ui;
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(500.0, 400.0));
+        harness.run();
+
+        // Rows are sorted by name ("old" < "target"), so the first Rename
+        // button belongs to "old".
+        let rename_buttons: Vec<_> = harness.get_all_by_label("Rename").collect();
+        assert_eq!(rename_buttons.len(), 2);
+        rename_buttons[0].click();
+        harness.run();
+
+        // The field starts pre-filled with "old" (the row's current name);
+        // drive the edit through the actual widget rather than injecting
+        // state, so this exercises the real Save-click commit path.
+        harness
+            .state_mut()
+            .manage_tags_overlay
+            .as_mut()
+            .unwrap()
+            .renaming
+            .as_mut()
+            .unwrap()
+            .1
+            .clear();
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("target");
+        harness.run();
+        harness.get_by_label("Save").click();
+        harness.run();
+
+        assert_eq!(
+            harness.state().asset(ids[0]).unwrap().cull.tags,
+            vec!["target".to_string()],
+            "rename-into-existing must merge, not error"
+        );
+        assert!(harness.query_by_label("old (1 photo)").is_none());
+        assert!(harness.query_by_label("target (2 photos)").is_some());
+    }
+
+    #[test]
+    fn manage_tags_overlay_delete_requires_confirmation() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("temp");
+        app.open_manage_tags_overlay();
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.manage_tags_overlay_ui(&ctx);
+                let _ = ui;
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(500.0, 400.0));
+        harness.run();
+
+        harness.get_by_label("Delete").click();
+        harness.run();
+
+        // Clicking Delete only opens the confirmation - the tag must still
+        // be present until the confirm dialog's own Delete is clicked.
+        assert!(
+            harness
+                .state()
+                .asset(ids[0])
+                .unwrap()
+                .cull
+                .tags
+                .contains(&"temp".to_string()),
+            "tag must survive the first click; only the confirm commits the delete"
+        );
+        assert!(harness
+            .query_by_label("Delete the tag \"temp\" from every photo that has it?")
+            .is_some());
+
+        let delete_buttons: Vec<_> = harness.get_all_by_label("Delete").collect();
+        assert_eq!(
+            delete_buttons.len(),
+            2,
+            "row Delete + confirm dialog Delete"
+        );
+        delete_buttons[1].click();
+        harness.run();
+
+        assert!(harness.state().asset(ids[0]).unwrap().cull.tags.is_empty());
+        assert!(harness.query_by_label("temp (1 photo)").is_none());
+    }
+
+    #[test]
+    fn manage_tags_overlay_escape_cancels_rename_without_closing_window() {
+        // Esc while a row is mid-rename must cancel just that edit, not the
+        // whole window - otherwise it's a surprising way to lose the dialog
+        // when the user only meant to back out of the inline edit (the row's
+        // own Cancel button implies that's the expected Esc scope).
+        use egui_kittest::kittest::Queryable;
+        let (mut app, _ids) = app_with_photos(1);
+        app.add_tag_to_targets("wip");
+        app.open_manage_tags_overlay();
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.manage_tags_overlay_ui(&ctx);
+                let _ = ui;
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(500.0, 400.0));
+        harness.run();
+
+        harness.get_by_label("Rename").click();
+        harness.run();
+        assert!(harness
+            .state()
+            .manage_tags_overlay
+            .as_ref()
+            .unwrap()
+            .renaming
+            .is_some());
+
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+
+        assert!(
+            harness.state().manage_tags_overlay.is_some(),
+            "Esc must not close the whole window while a rename is in progress"
+        );
+        assert!(
+            harness
+                .state()
+                .manage_tags_overlay
+                .as_ref()
+                .unwrap()
+                .renaming
+                .is_none(),
+            "Esc must cancel the in-progress rename"
+        );
+
+        // A second Esc, with no rename in progress, does close the window.
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(harness.state().manage_tags_overlay.is_none());
+    }
+
+    #[test]
+    fn focus_tag_field_key_press_focuses_the_add_field() {
+        // End-to-end: pressing the default T binding must flow through
+        // handle_keys (App-context dispatch) into tag_editor's
+        // want_focus_tag_field consumption, actually moving keyboard focus.
+        use egui_kittest::kittest::Queryable;
+        let (app, ids) = app_with_photos(1);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.handle_keys(&ctx);
+                app.tag_editor(ui, ids[0]);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        assert!(
+            !harness
+                .get_by_role(egui::accesskit::Role::TextInput)
+                .is_focused(),
+            "the field must start unfocused"
+        );
+
+        harness.key_press(egui::Key::T);
+        harness.run();
+
+        assert!(
+            harness
+                .get_by_role(egui::accesskit::Role::TextInput)
+                .is_focused(),
+            "the default T binding must focus the tag add field"
+        );
+        assert!(
+            !harness.state().want_focus_tag_field,
+            "the one-shot flag must be consumed after focusing"
+        );
+    }
+
+    #[test]
+    fn focus_tag_field_key_press_is_a_noop_when_no_tag_editor_will_render() {
+        // If want_focus_tag_field were set unconditionally whenever T fires,
+        // it would sit stale until some later frame's tag_editor finally
+        // consumes it - stealing focus with no corresponding keypress, on
+        // whatever photo happens to be active by then. Guard: Library with no
+        // active photo (library_metadata_panel never calls tag_editor) must
+        // not set the flag at all.
+        let (mut app, _ids) = app_with_photos(1);
+        app.session.enter_module(Module::Library);
+        app.session.select(std::iter::empty());
+        assert_eq!(app.session.active_id(), None);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.handle_keys(&ctx);
+                let _ = ui;
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        harness.key_press(egui::Key::T);
+        harness.run();
+
+        assert!(
+            !harness.state().want_focus_tag_field,
+            "no tag editor will render this frame, so the flag must not be set"
+        );
+    }
+
+    #[test]
+    fn focus_tag_field_key_press_is_a_noop_in_develop_fullscreen() {
+        // Same hazard as the Library case, but for Develop: the develop_panel
+        // hosting tag_editor is skipped entirely while fullscreen, so T must
+        // not arm a focus request that would otherwise fire later - possibly
+        // on a different photo - after the user exits fullscreen or navigates.
+        let (mut app, _ids) = app_with_photos(1);
+        app.develop_fullscreen = true;
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.handle_keys(&ctx);
+                let _ = ui;
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        harness.key_press(egui::Key::T);
+        harness.run();
+
+        assert!(
+            !harness.state().want_focus_tag_field,
+            "the develop panel (and its tag_editor) is hidden in fullscreen, \
+             so the flag must not be set"
         );
     }
 
