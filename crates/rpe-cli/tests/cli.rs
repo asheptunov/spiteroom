@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
 use predicates::prelude::*;
-use rpe_catalog::{Catalog, NewAsset};
+use rpe_catalog::{Catalog, NewAsset, SCHEMA_VERSION};
 use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
@@ -666,7 +666,7 @@ fn catalog_info_reports_schema_version_and_backups() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("schema version : 4")
+            predicate::str::contains(format!("schema version : {SCHEMA_VERSION}"))
                 .and(predicate::str::contains("assets         : 0")),
         );
 }

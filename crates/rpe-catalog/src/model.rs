@@ -19,6 +19,16 @@ pub type DevelopVersionId = i64;
 /// Stable identifier of one durable Develop History entry.
 pub type DevelopHistoryId = i64;
 
+/// Stable identifier of one named Develop snapshot within a catalog.
+pub type DevelopSnapshotId = i64;
+
+/// The state from which a named Develop snapshot is created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotSource {
+    Current,
+    History(DevelopHistoryId),
+}
+
 /// The settled user action that produced a durable Develop state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DevelopAction {
@@ -53,6 +63,17 @@ pub struct DevelopHistoryEntry {
     pub created_at: String,
     pub action_key: String,
     pub label: String,
+    pub develop: DevelopSettings,
+    pub source_history_id: Option<DevelopHistoryId>,
+}
+
+/// One immutable Develop state with a mutable display name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DevelopSnapshot {
+    pub id: DevelopSnapshotId,
+    pub version_id: DevelopVersionId,
+    pub name: String,
+    pub created_at: String,
     pub develop: DevelopSettings,
     pub source_history_id: Option<DevelopHistoryId>,
 }

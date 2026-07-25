@@ -14,6 +14,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Draw linear and radial gradient masks, combine multiple parts into one mask, and limit any mask to a luminance or color range.
 - Develop: Select a photo's subject automatically as a local-adjustment mask; the selection model downloads once on first use.
 - Develop: Adjust Color and Luminance noise reduction from the Develop Detail panel.
+- Develop: Save the current or a past edit state as a named Develop snapshot, then rename, delete, or restore it anytime.
 - Library: Right-click a photo to copy its file to another folder, reveal it in the system file browser, or delete it.
 - Library: Collapse and expand folders in the sidebar to fold away their subfolders; the expanded layout is remembered between sessions.
 - Library: Filter the grid by color label or tag, combined with existing star and flag filters.

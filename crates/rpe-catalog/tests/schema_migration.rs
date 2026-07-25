@@ -108,6 +108,10 @@ fn assert_invariants(cat: &Catalog, fixture: &str) {
         );
         assert_eq!(history[0].develop, asset.develop, "{fixture}");
         assert_eq!(history[0].source_history_id, None, "{fixture}");
+        assert!(
+            cat.develop_snapshots(primary.id).unwrap().is_empty(),
+            "{fixture}: historical versions receive no snapshots"
+        );
     }
 
     let conn = Connection::open(cat.path().expect("fixture is file-backed")).unwrap();
