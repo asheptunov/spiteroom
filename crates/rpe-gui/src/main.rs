@@ -8358,7 +8358,7 @@ fn label_color(l: ColorLabel) -> egui::Color32 {
 /// reads at a glance instead of relying on the tiny `●` swatch. `None` draws
 /// nothing rather than a gray ring.
 fn thumb_border(label: ColorLabel) -> Option<egui::Stroke> {
-    (label != ColorLabel::None).then(|| egui::Stroke::new(3.0, label_color(label)))
+    (label != ColorLabel::None).then(|| egui::Stroke::new(3.0_f32, label_color(label)))
 }
 
 /// Paints a [`thumb_border`] stroke around a thumbnail's response rect, shared
