@@ -2264,6 +2264,7 @@ impl RpeApp {
         path: std::path::PathBuf,
         mask_idx: usize,
         op: CombineOp,
+        invert: bool,
     ) {
         self.subject_error = None;
         self.subject.start(
@@ -2274,6 +2275,7 @@ impl RpeApp {
                 asset,
                 kind: subject_select::SubjectTargetKind::AddToMask(mask_idx),
                 op,
+                invert,
             },
         );
     }
@@ -7354,6 +7356,29 @@ impl RpeApp {
                             kind: subject_select::SubjectTargetKind::NewMask,
                             // A new mask's single component is the base; op is ignored.
                             op: CombineOp::Add,
+                            invert: false,
+                        },
+                    );
+                }
+                if ui
+                    .add_enabled(!subject_busy, egui::Button::new("Background"))
+                    .on_hover_text(
+                        "Select everything except the subject — the complement of \
+                         Subject (uses the same model). Unlike Lightroom, this is \
+                         the complement of the detected subject only, not of people.",
+                    )
+                    .clicked()
+                {
+                    self.subject_error = None;
+                    self.subject.start(
+                        ui.ctx(),
+                        path.clone(),
+                        self.working.clone(),
+                        subject_select::SubjectTarget {
+                            asset: *id,
+                            kind: subject_select::SubjectTargetKind::NewMask,
+                            op: CombineOp::Add,
+                            invert: true,
                         },
                     );
                 }
@@ -7491,7 +7516,31 @@ impl RpeApp {
                             )
                             .clicked()
                         {
-                            self.start_subject_component(ui.ctx(), *id, path.clone(), idx, op);
+                            self.start_subject_component(
+                                ui.ctx(),
+                                *id,
+                                path.clone(),
+                                idx,
+                                op,
+                                false,
+                            );
+                        }
+                        if ui
+                            .add_enabled(!subject_busy, egui::Button::new("Background"))
+                            .on_hover_text(
+                                "The complement of the subject — everything the subject \
+                                 model does not select (uses the same model).",
+                            )
+                            .clicked()
+                        {
+                            self.start_subject_component(
+                                ui.ctx(),
+                                *id,
+                                path.clone(),
+                                idx,
+                                op,
+                                true,
+                            );
                         }
                     }
                 });
@@ -10319,6 +10368,7 @@ mod smoke {
             asset,
             kind,
             op: CombineOp::Add,
+            invert: false,
         }
     }
 

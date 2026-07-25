@@ -50,4 +50,22 @@ fn real_model_segments_a_bright_subject_when_present() {
         corner < 0.2,
         "background corner should be unselected, coverage {corner}"
     );
+
+    // Select Background (#269) bakes the complement of this same coverage, so on
+    // real weights `background ≈ 1 - subject` at every pixel: the disc center is
+    // *un*selected and the corner *is* selected — the exact inverse of Subject.
+    let bg: Vec<f32> = cov.data.iter().map(|c| 1.0 - c).collect();
+    let bg_center = bg[(side / 2) * side + side / 2];
+    let bg_corner = bg[10 * side + 10];
+    assert!(
+        bg_center < 0.2,
+        "background must exclude the subject's center, got {bg_center}"
+    );
+    assert!(
+        bg_corner > 0.8,
+        "background must include the true background corner, got {bg_corner}"
+    );
+    for (s, b) in cov.data.iter().zip(&bg) {
+        assert!((s + b - 1.0).abs() < 1e-6, "bg must equal 1 - subject");
+    }
 }

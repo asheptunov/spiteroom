@@ -324,6 +324,25 @@ impl MaskGeometry {
             data,
         }
     }
+
+    /// Bake the *complement* (`1 - coverage`) of a coverage buffer into a
+    /// [`MaskGeometry::Raster`]. Used by Select Background (#269): running the
+    /// subject model and baking the inverted coverage keeps the resulting
+    /// component self-contained — its own [`invert`](MaskComponent::invert)
+    /// flag and range/combine still compose on top, as they would for any other
+    /// raster — rather than depending on a component-level invert.
+    pub fn raster_from_coverage_inverted(width: u32, height: u32, coverage: &[f32]) -> Self {
+        debug_assert_eq!(coverage.len(), (width as usize) * (height as usize));
+        let data = coverage
+            .iter()
+            .map(|c| ((1.0 - c.clamp(0.0, 1.0)) * 255.0).round() as u8)
+            .collect();
+        MaskGeometry::Raster {
+            width,
+            height,
+            data,
+        }
+    }
 }
 
 /// Serde codec for [`MaskGeometry::Raster`] data: zlib-compress then base64 so
@@ -1112,6 +1131,27 @@ mod tests {
         let c = MaskComponent::with_op(g(), CombineOp::Intersect);
         assert!(!c.invert);
         assert!(c.range.is_none());
+    }
+
+    #[test]
+    fn raster_from_coverage_inverted_is_the_complement() {
+        // Select Background bakes 1 - coverage: a fully-covered subject pixel
+        // becomes fully-uncovered background, and vice versa, with the same
+        // clamp+quantize as the non-inverted bake.
+        // Includes out-of-range inputs (-0.3, 1.7) to confirm the clamp runs
+        // before the inversion, matching `raster_from_coverage`.
+        let coverage = [0.0f32, 1.0, 0.25, -0.3, 1.7];
+        let MaskGeometry::Raster {
+            width,
+            height,
+            data: inv,
+        } = MaskGeometry::raster_from_coverage_inverted(5, 1, &coverage)
+        else {
+            panic!("expected a raster");
+        };
+        assert_eq!((width, height), (5, 1));
+        // 1-0=1→255, 1-1=0→0, 1-0.25=0.75→191, clamp(-0.3)=0→255, clamp(1.7)=1→0.
+        assert_eq!(inv, vec![255, 0, 191, 255, 0]);
     }
 
     #[test]

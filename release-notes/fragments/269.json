@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "269",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Select Background masks everything except the photo's subject in one click, the complement of Select Subject."
+}
