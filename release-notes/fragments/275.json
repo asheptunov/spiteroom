@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "275",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Save the current or a past edit state as a named Develop snapshot, then rename, delete, or restore it anytime."
+}

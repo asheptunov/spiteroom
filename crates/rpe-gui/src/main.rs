@@ -37,9 +37,10 @@ use egui::load::SizedTexture;
 
 use rpe_catalog::{
     Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, DevelopAction,
-    DevelopHistoryEntry, DevelopHistoryId, DevelopVersionId, Flag, FolderFilter, GroupBy,
-    ImportFilter, ImportInfo, IntegrityReport, Module, OpenReport, RelinkOptions, RelinkReport,
-    RelinkSearch, RelinkTarget, Session, Severity, SortKey, SortOrder,
+    DevelopHistoryEntry, DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersionId,
+    Flag, FolderFilter, GroupBy, ImportFilter, ImportInfo, IntegrityReport, Module, OpenReport,
+    RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget, Session, Severity, SnapshotSource,
+    SortKey, SortOrder,
 };
 use rpe_core::{
     geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, CombineOp, Crop, DevelopSettings,
@@ -427,6 +428,12 @@ enum DevelopToolMode {
     Versions,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VersionsView {
+    History,
+    Snapshots,
+}
+
 struct RpeApp {
     session: Session,
     images: ImageStore,
@@ -456,6 +463,23 @@ struct RpeApp {
     /// Comparator the filter bar's star clicks read through (≥/=/≤). Kept
     /// outside [`CullFilter`] so the choice survives clearing the filter.
     rating_op: RatingOp,
+    /// Typed-but-not-yet-added text in the tag editor's add field. Shared by
+    /// the Develop and Library placements since only one is ever visible at
+    /// a time (Library vs. Develop module).
+    tag_input: String,
+    /// Which photo `tag_input` was typed for. Navigating to a different photo
+    /// (in either placement) must not carry unsubmitted text over to it, so
+    /// [`Self::tag_editor`] clears the buffer whenever its `id` no longer
+    /// matches this.
+    tag_input_owner: Option<AssetId>,
+    /// Index into the tag editor's current autocomplete suggestion list
+    /// highlighted by Up/Down. `TextEdit` claims arrow keys itself (cursor
+    /// movement) before egui's own focus-navigation would ever see them, so
+    /// reaching the suggestion list by arrow key needs this rather than
+    /// real keyboard focus; Tab/Shift+Tab still reach it via egui's normal
+    /// focus order. `None` when nothing is arrow-highlighted, so Enter
+    /// submits the typed text as-is.
+    tag_suggestion_index: Option<usize>,
     /// Library sort key/direction (#8), applied to the filtered set. Default
     /// reproduces `Catalog::all_assets`' capture-time-ascending order so an
     /// unset sort is a no-op on the default view.
@@ -487,6 +511,13 @@ struct RpeApp {
     /// The Primary version currently edited and its durable newest-first History.
     working_version: Option<DevelopVersionId>,
     develop_history: Vec<DevelopHistoryEntry>,
+    /// Named immutable Develop milestones for the active version.
+    develop_snapshots: Vec<DevelopSnapshot>,
+    versions_view: VersionsView,
+    snapshot_name_input: String,
+    snapshot_rename_id: Option<DevelopSnapshotId>,
+    snapshot_rename_input: String,
+    selected_history: Option<DevelopHistoryId>,
     /// Entry whose restore failed and remains available for an immediate retry.
     pending_restore: Option<DevelopHistoryId>,
     /// Active crop-mode session (Develop only), entered with `R`. While present
@@ -1382,6 +1413,9 @@ impl RpeApp {
             library_filter: None,
             cull_filter: CullFilter::default(),
             rating_op: RatingOp::default(),
+            tag_input: String::new(),
+            tag_input_owner: None,
+            tag_suggestion_index: None,
             sort_key: SortKey::CaptureTime,
             sort_order: SortOrder::Asc,
             group_by: None,
@@ -1394,6 +1428,12 @@ impl RpeApp {
             history: EditHistory::default(),
             working_version: None,
             develop_history: Vec::new(),
+            develop_snapshots: Vec::new(),
+            versions_view: VersionsView::History,
+            snapshot_name_input: String::new(),
+            snapshot_rename_id: None,
+            snapshot_rename_input: String::new(),
+            selected_history: None,
             pending_restore: None,
             crop_edit: None,
             develop_tool_mode: DevelopToolMode::Edit,
@@ -1706,6 +1746,9 @@ impl RpeApp {
             self.working_id = active;
             self.working_version = None;
             self.develop_history.clear();
+            self.develop_snapshots.clear();
+            self.selected_history = None;
+            self.snapshot_rename_id = None;
             self.pending_restore = None;
 
             if let Some(id) = active {
@@ -1718,6 +1761,14 @@ impl RpeApp {
                             Err(error) => {
                                 self.status = format!(
                                     "Couldn't load Develop History: {error}. Switch photos to retry."
+                                );
+                            }
+                        }
+                        match self.session.catalog.develop_snapshots(version.id) {
+                            Ok(snapshots) => self.develop_snapshots = snapshots,
+                            Err(error) => {
+                                self.status = format!(
+                                    "Couldn't load Develop Snapshots: {error}. Switch photos to retry."
                                 );
                             }
                         }
@@ -1838,6 +1889,122 @@ impl RpeApp {
             self.history.pending_action = DevelopAction::Auto;
             self.sync_crop_edit();
             self.sync_mask_edit();
+        }
+    }
+
+    fn create_develop_snapshot(&mut self, source: SnapshotSource) {
+        let Some(version_id) = self.working_version else {
+            self.status = "Couldn't create snapshot: no active Primary version.".to_string();
+            return;
+        };
+        match self
+            .session
+            .catalog
+            .create_snapshot(version_id, source, &self.snapshot_name_input)
+        {
+            Ok(snapshot) => {
+                self.develop_snapshots.insert(0, snapshot);
+                self.snapshot_name_input.clear();
+                self.status = "Develop snapshot created.".to_string();
+            }
+            Err(error) => {
+                self.status = format!("Couldn't create Develop snapshot: {error}.");
+            }
+        }
+    }
+
+    fn rename_develop_snapshot(&mut self, snapshot_id: DevelopSnapshotId) {
+        let Some(version_id) = self.working_version else {
+            return;
+        };
+        let previous_name = self
+            .develop_snapshots
+            .iter()
+            .find(|candidate| candidate.id == snapshot_id)
+            .map(|snapshot| snapshot.name.clone());
+        match self.session.catalog.rename_snapshot(
+            version_id,
+            snapshot_id,
+            &self.snapshot_rename_input,
+        ) {
+            Ok(snapshot) => {
+                let changed = previous_name.as_deref() != Some(snapshot.name.as_str());
+                if let Some(existing) = self
+                    .develop_snapshots
+                    .iter_mut()
+                    .find(|candidate| candidate.id == snapshot_id)
+                {
+                    *existing = snapshot;
+                }
+                self.snapshot_rename_id = None;
+                self.snapshot_rename_input.clear();
+                self.status = if changed {
+                    "Develop snapshot renamed.".to_string()
+                } else {
+                    "Develop snapshot name unchanged.".to_string()
+                };
+            }
+            Err(error) => {
+                self.status = format!("Couldn't rename Develop snapshot: {error}.");
+            }
+        }
+    }
+
+    fn delete_develop_snapshot(&mut self, snapshot_id: DevelopSnapshotId) {
+        let Some(version_id) = self.working_version else {
+            return;
+        };
+        match self
+            .session
+            .catalog
+            .delete_snapshot(version_id, snapshot_id)
+        {
+            Ok(()) => {
+                self.develop_snapshots
+                    .retain(|snapshot| snapshot.id != snapshot_id);
+                self.status = "Develop snapshot deleted.".to_string();
+            }
+            Err(error) => {
+                self.status = format!("Couldn't delete Develop snapshot: {error}.");
+            }
+        }
+    }
+
+    fn restore_snapshot_entry(&mut self, snapshot_id: DevelopSnapshotId) {
+        let Some(version_id) = self.working_version else {
+            self.status = "Couldn't restore snapshot: no active Primary version.".to_string();
+            return;
+        };
+        match self
+            .session
+            .catalog
+            .restore_snapshot(version_id, snapshot_id)
+        {
+            Ok(entry) => {
+                let previous = self.history.settled.clone();
+                self.working = entry.develop.clone();
+                if self.working != previous {
+                    self.history.undo.push(previous);
+                    self.history.redo.clear();
+                }
+                self.history.settled = self.working.clone();
+                self.history.pending_action = DevelopAction::Auto;
+                if let Some(asset_id) = self.working_id {
+                    let working = self.working.clone();
+                    if let Some(asset) = self.asset_mut(asset_id) {
+                        asset.develop = working;
+                    }
+                }
+                self.develop_history.insert(0, entry);
+                self.sync_crop_edit();
+                self.sync_mask_edit();
+                self.status = "Develop snapshot restored.".to_string();
+            }
+            Err(error) => {
+                self.status = format!(
+                    "Couldn't restore Develop snapshot: {error}. Select it again to retry."
+                );
+            }
         }
     }
 
@@ -2366,6 +2533,61 @@ impl RpeApp {
         if self.session.catalog.set_label(id, label).is_ok() {
             if let Some(a) = self.asset_mut(id) {
                 a.cull.label = label;
+            }
+        }
+    }
+
+    /// Maps typed tag text to the spelling that should actually be stored:
+    /// trimmed, and if it case-insensitively matches an existing tag anywhere
+    /// in the catalog, the existing spelling is reused instead of the newly
+    /// typed casing (so "Portrait" and "portrait" never become two rows).
+    /// `None` for empty/whitespace-only input.
+    fn canonical_tag(&self, raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(
+            self.distinct_tags()
+                .into_iter()
+                .find(|t| t.eq_ignore_ascii_case(trimmed))
+                .unwrap_or_else(|| trimmed.to_string()),
+        )
+    }
+
+    /// Adds `raw` (normalized via [`Self::canonical_tag`]) to every photo in
+    /// [`Self::cull_targets`], mirroring [`Self::set_flag`]/[`Self::set_label`]:
+    /// write through the catalog, then update the in-memory copy so
+    /// group/filter-by-tag refresh without a reload.
+    fn add_tag_to_targets(&mut self, raw: &str) {
+        let Some(tag) = self.canonical_tag(raw) else {
+            return;
+        };
+        for id in self.cull_targets() {
+            if self.session.catalog.add_tag(id, &tag).is_ok() {
+                self.resync_tags(id);
+            }
+        }
+    }
+
+    /// Removes `tag` (the exact stored spelling, e.g. from a chip) from every
+    /// photo in [`Self::cull_targets`], mirroring [`Self::add_tag_to_targets`].
+    fn remove_tag_from_targets(&mut self, tag: &str) {
+        for id in self.cull_targets() {
+            if self.session.catalog.remove_tag(id, tag).is_ok() {
+                self.resync_tags(id);
+            }
+        }
+    }
+
+    /// Refreshes `id`'s in-memory `cull.tags` from the catalog's own
+    /// [`Catalog::tags_for`] rather than hand-splicing the `Vec`, so the
+    /// displayed order always matches what a reload would produce and can't
+    /// drift from the DB's ordering/dedup rules.
+    fn resync_tags(&mut self, id: AssetId) {
+        if let Ok(tags) = self.session.catalog.tags_for(id) {
+            if let Some(a) = self.asset_mut(id) {
+                a.cull.tags = tags;
             }
         }
     }
@@ -3031,12 +3253,47 @@ impl RpeApp {
         });
     }
 
+    /// Library-side per-photo metadata panel (#299): shows the active photo's
+    /// name and the shared [`Self::tag_editor`], so tags can be assigned
+    /// without opening Develop. A muted placeholder stands in when nothing is
+    /// selected, rather than an empty panel.
+    fn library_metadata_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self
+            .session
+            .active_id()
+            .filter(|id| self.asset(*id).is_some())
+        else {
+            ui.weak("Select a photo to view and edit its tags.");
+            return;
+        };
+        ui.heading(truncate(&self.asset(id).unwrap().display_name(), 28));
+        ui.separator();
+        self.tag_editor(ui, id);
+    }
+
     fn library_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         egui::Panel::left("library_folders")
             .resizable(true)
             .default_size(260.0)
             .size_range(200.0..=420.0)
             .show_inside(ui, |ui| self.library_sidebar(ui));
+
+        // Only reserved when there's a photo to show metadata for - an empty
+        // selection would otherwise permanently cost the grid ~300px of
+        // width for a single placeholder sentence.
+        if self
+            .session
+            .active_id()
+            .is_some_and(|id| self.asset(id).is_some())
+        {
+            egui::Panel::right("library_metadata")
+                .resizable(true)
+                .default_size(300.0)
+                .size_range(240.0..=480.0)
+                .show_inside(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.library_metadata_panel(ui));
+                });
+        }
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.assets.is_empty() {
@@ -6085,6 +6342,146 @@ impl RpeApp {
         self.settings.save_to(path)
     }
 
+    /// Renders `id`'s tags as removable chips plus an add field with
+    /// autocomplete, shared by the Develop sidebar and the Library metadata
+    /// panel (#299) so the two placements can't drift out of sync. Adds/
+    /// removes apply to the whole multi-selection via
+    /// [`Self::add_tag_to_targets`]/[`Self::remove_tag_from_targets`], which
+    /// both target [`Self::cull_targets`] rather than `id` directly -
+    /// `id` **must** be the active photo, or the displayed chips and the
+    /// photos actually mutated by Add/Remove would silently disagree.
+    fn tag_editor(&mut self, ui: &mut egui::Ui, id: AssetId) {
+        debug_assert_eq!(
+            Some(id),
+            self.session.active_id(),
+            "tag_editor's chips must reflect the same photo cull_targets() mutates"
+        );
+        // Unsubmitted text belongs to whichever photo it was typed for -
+        // switching photos (Develop nav, a different Library selection) must
+        // not carry it over and silently tag the wrong photo.
+        if self.tag_input_owner != Some(id) {
+            self.tag_input.clear();
+            self.tag_input_owner = Some(id);
+            self.tag_suggestion_index = None;
+        }
+
+        ui.label(egui::RichText::new("Tags").strong());
+
+        let tags = self
+            .asset(id)
+            .map(|a| a.cull.tags.clone())
+            .unwrap_or_default();
+        let mut to_remove = None;
+        ui.horizontal_wrapped(|ui| {
+            for tag in &tags {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.label(tag);
+                    // Plain ASCII, not "✕" - the default egui font has no
+                    // glyph for it and renders a blank box (matches the
+                    // proven-working "x" idiom in settings_binding_cell).
+                    if ui.small_button("x").on_hover_text("Remove tag").clicked() {
+                        to_remove = Some(tag.clone());
+                    }
+                });
+            }
+        });
+        if let Some(tag) = to_remove {
+            self.remove_tag_from_targets(&tag);
+        }
+
+        // Autocomplete candidates: existing tags matching the typed text
+        // (case-insensitive substring), excluding ones `id` already has.
+        // Computed up front so both the text field (arrow-key highlight,
+        // Enter) and the suggestion row below share one list and one
+        // highlighted index.
+        let needle = self.tag_input.trim().to_ascii_lowercase();
+        let suggestions: Vec<String> = if needle.is_empty() {
+            Vec::new()
+        } else {
+            self.distinct_tags()
+                .into_iter()
+                .filter(|t| {
+                    t.to_ascii_lowercase().contains(&needle)
+                        && !tags.iter().any(|owned| owned.eq_ignore_ascii_case(t))
+                })
+                .take(8)
+                .collect()
+        };
+        if self
+            .tag_suggestion_index
+            .is_some_and(|i| i >= suggestions.len())
+        {
+            self.tag_suggestion_index = None;
+        }
+
+        ui.horizontal(|ui| {
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut self.tag_input)
+                    .hint_text("Add tag…")
+                    .desired_width(160.0),
+            );
+            if resp.changed() {
+                self.tag_suggestion_index = None;
+            }
+            // `TextEdit` claims Up/Down itself (single-line cursor move, a
+            // no-op here) before egui's own focus-navigation ever sees them,
+            // so reaching the suggestion list needs its own highlight index
+            // rather than relying on real keyboard focus moving there. This
+            // is in addition to Tab/Shift+Tab, which DO reach the suggestion
+            // buttons via egui's normal focus order.
+            if resp.has_focus() && !suggestions.is_empty() {
+                if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                    self.tag_suggestion_index = Some(match self.tag_suggestion_index {
+                        Some(i) if i + 1 < suggestions.len() => i + 1,
+                        _ => 0,
+                    });
+                } else if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                    self.tag_suggestion_index = Some(match self.tag_suggestion_index {
+                        Some(0) | None => suggestions.len() - 1,
+                        Some(i) => i - 1,
+                    });
+                }
+            }
+            let submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let add_clicked = ui.button("Add").clicked();
+            if submitted {
+                if let Some(i) = self.tag_suggestion_index {
+                    let s = suggestions[i].clone();
+                    self.tag_input.clear();
+                    self.tag_suggestion_index = None;
+                    self.add_tag_to_targets(&s);
+                } else {
+                    let raw = std::mem::take(&mut self.tag_input);
+                    self.add_tag_to_targets(&raw);
+                }
+            } else if add_clicked {
+                let raw = std::mem::take(&mut self.tag_input);
+                self.tag_suggestion_index = None;
+                self.add_tag_to_targets(&raw);
+            }
+        });
+
+        // Suggestion row: each is also a plain click target, and the
+        // arrow-highlighted one (if any) is drawn selected.
+        if !suggestions.is_empty() {
+            let mut picked = None;
+            ui.horizontal_wrapped(|ui| {
+                for (i, s) in suggestions.iter().enumerate() {
+                    let highlighted = self.tag_suggestion_index == Some(i);
+                    if ui.selectable_label(highlighted, s).clicked() {
+                        picked = Some(s.clone());
+                    }
+                }
+            });
+            if let Some(s) = picked {
+                self.tag_input.clear();
+                self.tag_suggestion_index = None;
+                self.add_tag_to_targets(&s);
+            }
+        }
+    }
+
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- header / cull ---
         if let Some(a) = self.asset(id) {
@@ -6171,6 +6568,9 @@ impl RpeApp {
                     }
                 });
         });
+
+        ui.separator();
+        self.tag_editor(ui, id);
 
         ui.separator();
         ui.label(egui::RichText::new("Develop tools").strong());
@@ -6667,15 +7067,51 @@ impl RpeApp {
         }
     }
 
-    /// Primary version header and durable History, newest first. Selecting any
-    /// row restores its complete snapshot and appends a new current row.
+    /// Primary version header and its durable History or named Snapshots.
     fn versions_controls(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("Primary");
-        ui.label(egui::RichText::new("History").strong());
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(self.versions_view == VersionsView::History, "History")
+                .clicked()
+            {
+                self.versions_view = VersionsView::History;
+            }
+            if ui
+                .selectable_label(self.versions_view == VersionsView::Snapshots, "Snapshots")
+                .clicked()
+            {
+                self.versions_view = VersionsView::Snapshots;
+            }
+        });
+
+        match self.versions_view {
+            VersionsView::History => self.history_versions_controls(ui),
+            VersionsView::Snapshots => self.snapshot_versions_controls(ui),
+        }
+    }
+
+    fn snapshot_create_controls(&mut self, ui: &mut egui::Ui, source: SnapshotSource) {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.snapshot_name_input)
+                    .hint_text("Snapshot name"),
+            );
+            if ui.button("Create snapshot").clicked() {
+                self.create_develop_snapshot(source);
+            }
+        });
+    }
+
+    fn history_versions_controls(&mut self, ui: &mut egui::Ui) {
+        self.snapshot_create_controls(ui, SnapshotSource::Current);
+        let create_selected =
+            self.selected_history.is_some() && ui.button("Create from selected History").clicked();
 
         let mut restore = None;
-        for (index, entry) in self.develop_history.iter().enumerate() {
+        let history = self.develop_history.clone();
+        for (index, entry) in history.iter().enumerate() {
             let timestamp = chrono::DateTime::parse_from_rfc3339(&entry.created_at)
                 .map(|value| {
                     value
@@ -6690,16 +7126,25 @@ impl RpeApp {
             } else {
                 format!("{}  ·  {timestamp}", entry.label)
             };
-            if ui
-                .selectable_label(current, label)
-                .on_hover_text("Restore this complete Develop state")
-                .clicked()
-            {
-                restore = Some(entry.id);
-            }
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(self.selected_history == Some(entry.id), &label)
+                    .on_hover_text("Select this History state")
+                    .clicked()
+                {
+                    self.selected_history = Some(entry.id);
+                }
+                if ui
+                    .button(format!("Restore  ({label})"))
+                    .on_hover_text("Restore this complete Develop state")
+                    .clicked()
+                {
+                    restore = Some(entry.id);
+                }
+            });
         }
 
-        if self.develop_history.is_empty() {
+        if history.is_empty() {
             ui.small("No History is available for this Primary version.");
         }
         if let Some(history_id) = self.pending_restore {
@@ -6707,10 +7152,75 @@ impl RpeApp {
                 restore = Some(history_id);
             }
         }
+        if create_selected {
+            if let Some(history_id) = self.selected_history {
+                self.create_develop_snapshot(SnapshotSource::History(history_id));
+            }
+        }
         if let Some(history_id) = restore {
             self.restore_history_entry(history_id);
         }
     }
+
+    fn snapshot_versions_controls(&mut self, ui: &mut egui::Ui) {
+        self.snapshot_create_controls(ui, SnapshotSource::Current);
+        let mut restore = None;
+        let mut delete = None;
+        let mut begin_rename = None;
+        let snapshots = self.develop_snapshots.clone();
+        for snapshot in &snapshots {
+            let timestamp = chrono::DateTime::parse_from_rfc3339(&snapshot.created_at)
+                .map(|value| {
+                    value
+                        .with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M:%S")
+                        .to_string()
+                })
+                .unwrap_or_else(|_| snapshot.created_at.clone());
+            ui.horizontal(|ui| {
+                if self.snapshot_rename_id == Some(snapshot.id) {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.snapshot_rename_input)
+                            .id(egui::Id::new(("snapshot-rename", snapshot.id))),
+                    );
+                    if ui.button("Save").clicked() {
+                        self.rename_develop_snapshot(snapshot.id);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.snapshot_rename_id = None;
+                        self.snapshot_rename_input.clear();
+                    }
+                } else {
+                    ui.label(&snapshot.name);
+                    ui.small(timestamp);
+                    if ui.button(format!("Rename  ({})", snapshot.name)).clicked() {
+                        begin_rename = Some((snapshot.id, snapshot.name.clone()));
+                    }
+                }
+                if ui.button(format!("Restore  ({})", snapshot.name)).clicked() {
+                    restore = Some(snapshot.id);
+                }
+                if ui.button(format!("Delete  ({})", snapshot.name)).clicked() {
+                    delete = Some(snapshot.id);
+                }
+            });
+        }
+
+        if snapshots.is_empty() {
+            ui.small("No Snapshots are available for this Primary version.");
+        }
+        if let Some((snapshot_id, name)) = begin_rename {
+            self.snapshot_rename_id = Some(snapshot_id);
+            self.snapshot_rename_input = name;
+        }
+        if let Some(snapshot_id) = restore {
+            self.restore_snapshot_entry(snapshot_id);
+        }
+        if let Some(snapshot_id) = delete {
+            self.delete_develop_snapshot(snapshot_id);
+        }
+    }
+
     /// The Masking panel section: enter/leave the tool, pick/add/delete masks,
     /// tune the brush, and edit the active mask's local adjustments. Painting
     /// itself happens over the preview (see [`Self::mask_interact_and_paint`]).
@@ -7940,7 +8450,7 @@ fn label_color(l: ColorLabel) -> egui::Color32 {
 /// reads at a glance instead of relying on the tiny `●` swatch. `None` draws
 /// nothing rather than a gray ring.
 fn thumb_border(label: ColorLabel) -> Option<egui::Stroke> {
-    (label != ColorLabel::None).then(|| egui::Stroke::new(3.0, label_color(label)))
+    (label != ColorLabel::None).then(|| egui::Stroke::new(3.0_f32, label_color(label)))
 }
 
 /// Paints a [`thumb_border`] stroke around a thumbnail's response rect, shared
@@ -8927,6 +9437,64 @@ mod smoke {
         assert!(harness.state().crop_edit.is_none());
         assert!(harness.state().mask_edit.is_none());
         assert_eq!(harness.state().develop_tool_mode, DevelopToolMode::Versions);
+    }
+
+    #[test]
+    fn versions_mode_switches_between_history_and_snapshots() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, id) = app_in_develop();
+        app.set_develop_tool_mode(DevelopToolMode::Versions);
+        let mut harness = detail_harness(app, id);
+        assert!(harness.query_by_label("History").is_some());
+        assert!(harness.query_by_label("Snapshots").is_some());
+        harness.get_by_label("Snapshots").click();
+        harness.run();
+        assert!(harness
+            .query_by_label("No Snapshots are available for this Primary version.")
+            .is_some());
+        assert!(harness.query_by_label("Create snapshot").is_some());
+
+        harness.state_mut().snapshot_name_input = "Checkpoint".to_string();
+        harness
+            .state_mut()
+            .create_develop_snapshot(SnapshotSource::Current);
+        harness.state_mut().snapshot_name_input = "Second checkpoint".to_string();
+        harness
+            .state_mut()
+            .create_develop_snapshot(SnapshotSource::Current);
+        harness.run();
+        assert!(harness.query_by_label("Checkpoint").is_some());
+        assert!(harness.query_by_label("Second checkpoint").is_some());
+        harness.get_by_label("Rename  (Checkpoint)");
+        harness.get_by_label("Restore  (Checkpoint)");
+        harness.get_by_label("Delete  (Checkpoint)");
+        harness.get_by_label("Rename  (Second checkpoint)");
+    }
+
+    #[test]
+    fn renaming_a_snapshot_to_its_own_key_reports_no_change() {
+        let (mut app, id) = app_in_develop();
+        app.set_develop_tool_mode(DevelopToolMode::Versions);
+        let mut harness = detail_harness(app, id);
+        harness.state_mut().snapshot_name_input = "Checkpoint".to_string();
+        harness
+            .state_mut()
+            .create_develop_snapshot(SnapshotSource::Current);
+        let snapshot_id = harness.state().develop_snapshots[0].id;
+
+        harness.state_mut().snapshot_rename_input = " checkpoint ".to_string();
+        harness.state_mut().rename_develop_snapshot(snapshot_id);
+        assert_eq!(
+            harness.state().develop_snapshots[0].name,
+            "Checkpoint",
+            "case/whitespace-only rename is a no-op"
+        );
+        assert_eq!(harness.state().status, "Develop snapshot name unchanged.");
+
+        harness.state_mut().snapshot_rename_input = "Renamed".to_string();
+        harness.state_mut().rename_develop_snapshot(snapshot_id);
+        assert_eq!(harness.state().develop_snapshots[0].name, "Renamed");
+        assert_eq!(harness.state().status, "Develop snapshot renamed.");
     }
 
     #[test]
@@ -10786,6 +11354,410 @@ mod smoke {
     }
 
     #[test]
+    fn canonical_tag_trims_and_reuses_existing_case_variant() {
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("Portrait");
+
+        // A differently-cased, differently-spaced retype resolves to the
+        // spelling already stored, not the newly typed casing.
+        assert_eq!(
+            app.canonical_tag("  portrait  "),
+            Some("Portrait".to_string())
+        );
+        assert_eq!(app.canonical_tag("PORTRAIT"), Some("Portrait".to_string()));
+        // A genuinely new tag keeps its typed spelling (first-seen case).
+        assert_eq!(app.canonical_tag("Beach"), Some("Beach".to_string()));
+        assert_eq!(app.canonical_tag("   "), None);
+        assert_eq!(app.canonical_tag(""), None);
+        let _ = ids;
+    }
+
+    #[test]
+    fn add_tag_persists_and_updates_memory() {
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("portrait");
+
+        assert_eq!(
+            app.session.catalog.tags_for(ids[0]).unwrap(),
+            vec!["portrait".to_string()]
+        );
+        assert_eq!(app.asset(ids[0]).unwrap().cull.tags, vec!["portrait"]);
+    }
+
+    #[test]
+    fn remove_tag_persists_and_updates_memory() {
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("portrait");
+        app.remove_tag_from_targets("portrait");
+
+        assert!(app.session.catalog.tags_for(ids[0]).unwrap().is_empty());
+        assert!(app.asset(ids[0]).unwrap().cull.tags.is_empty());
+    }
+
+    #[test]
+    fn add_tag_reuses_existing_case_variant() {
+        // The anti-dupe hazard: adding "portrait" after "Portrait" already
+        // exists must not create a second `tags` row — the stored/in-memory
+        // tag must stay "Portrait" with exactly one entry.
+        let (mut app, ids) = app_with_photos(2);
+        app.add_tag_to_targets("Portrait");
+        app.session.set_active(ids[1]);
+        app.add_tag_to_targets("PORTRAIT");
+
+        assert_eq!(
+            app.session.catalog.tags_for(ids[1]).unwrap(),
+            vec!["Portrait".to_string()],
+            "the existing spelling is reused, not the newly typed casing"
+        );
+        assert_eq!(app.asset(ids[1]).unwrap().cull.tags, vec!["Portrait"]);
+        assert_eq!(
+            app.distinct_tags(),
+            vec!["Portrait".to_string()],
+            "exactly one distinct tag across the catalog"
+        );
+    }
+
+    #[test]
+    fn add_empty_tag_is_noop() {
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("   ");
+
+        assert!(app.session.catalog.tags_for(ids[0]).unwrap().is_empty());
+        assert!(app.asset(ids[0]).unwrap().cull.tags.is_empty());
+    }
+
+    #[test]
+    fn add_tag_applies_to_whole_selection() {
+        let (mut app, ids) = app_with_photos(3);
+        app.session.select([ids[0], ids[1]]);
+        app.add_tag_to_targets("beach");
+
+        assert_eq!(
+            app.session.catalog.tags_for(ids[0]).unwrap(),
+            vec!["beach".to_string()]
+        );
+        assert_eq!(
+            app.session.catalog.tags_for(ids[1]).unwrap(),
+            vec!["beach".to_string()]
+        );
+        assert!(
+            app.session.catalog.tags_for(ids[2]).unwrap().is_empty(),
+            "photo outside the selection is untouched"
+        );
+
+        // With only the active photo selected, the tag applies to it alone.
+        app.session.select_single(ids[2]);
+        app.add_tag_to_targets("solo");
+        assert_eq!(
+            app.session.catalog.tags_for(ids[2]).unwrap(),
+            vec!["solo".to_string()]
+        );
+        assert!(app.session.catalog.tags_for(ids[0]).unwrap().len() == 1);
+    }
+
+    #[test]
+    fn remove_tag_applies_to_whole_selection() {
+        let (mut app, ids) = app_with_photos(2);
+        app.session.select([ids[0], ids[1]]);
+        app.add_tag_to_targets("beach");
+        app.remove_tag_from_targets("beach");
+
+        assert!(app.session.catalog.tags_for(ids[0]).unwrap().is_empty());
+        assert!(app.session.catalog.tags_for(ids[1]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn assigned_tag_appears_in_group_and_filter_without_reload() {
+        let (mut app, ids) = app_with_photos(2);
+        app.add_tag_to_targets("portrait");
+
+        // Group-by-tag sees the new tag immediately (no `reload_assets` call).
+        app.set_group_by(Some(GroupBy::Tag));
+        let sections = app.visible_sections();
+        assert!(
+            sections
+                .iter()
+                .any(|(k, ids_in)| k == "portrait" && ids_in.contains(&ids[0])),
+            "tag section should include the just-tagged photo"
+        );
+        app.set_group_by(None);
+
+        // Filter-by-tag also sees it immediately.
+        app.set_cull_filter(CullFilter {
+            tag: Some("portrait".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(app.visible_asset_ids(), vec![ids[0]]);
+    }
+
+    #[test]
+    fn tag_editor_renders_chips_and_removes_via_x_click() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("portrait");
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.tag_editor(ui, ids[0]),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        assert!(harness.query_by_label("portrait").is_some());
+
+        harness.get_by_label("x").click();
+        harness.run();
+
+        assert!(harness.state().asset(ids[0]).unwrap().cull.tags.is_empty());
+        assert!(harness.query_by_label("portrait").is_none());
+    }
+
+    #[test]
+    fn tag_editor_add_field_and_button_add_a_tag() {
+        use egui_kittest::kittest::Queryable;
+        let (app, ids) = app_with_photos(1);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.tag_editor(ui, ids[0]),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("sunset");
+        harness.run();
+        harness.get_by_label("Add").click();
+        harness.run();
+
+        assert_eq!(
+            harness.state().asset(ids[0]).unwrap().cull.tags,
+            vec!["sunset".to_string()]
+        );
+        assert_eq!(
+            harness.state().tag_input,
+            "",
+            "the add field clears after adding"
+        );
+    }
+
+    #[test]
+    fn tag_editor_suggests_and_adds_from_distinct_tags() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.add_tag_to_targets("portrait");
+        app.session.set_active(ids[1]);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.tag_editor(ui, ids[1]),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("port");
+        harness.run();
+
+        // The suggestion for the catalog-wide "portrait" tag appears and can
+        // be clicked directly, adding it without typing the rest.
+        harness.get_by_label("portrait").click();
+        harness.run();
+
+        assert_eq!(
+            harness.state().asset(ids[1]).unwrap().cull.tags,
+            vec!["portrait".to_string()]
+        );
+    }
+
+    #[test]
+    fn tag_editor_arrow_down_highlights_a_suggestion_and_enter_picks_it() {
+        // `TextEdit` claims Up/Down itself for cursor movement, so reaching
+        // the suggestion list by arrow key needs the editor's own highlight
+        // index (Tab/Shift+Tab separately reach it via egui's normal focus
+        // order, covered by `tag_editor_suggests_and_adds_from_distinct_tags`
+        // clicking a suggestion directly).
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.add_tag_to_targets("beach");
+        app.session.set_active(ids[1]);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.tag_editor(ui, ids[1]),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("bea");
+        harness.run();
+
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run();
+        assert_eq!(harness.state().tag_suggestion_index, Some(0));
+
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+
+        assert_eq!(
+            harness.state().asset(ids[1]).unwrap().cull.tags,
+            vec!["beach".to_string()],
+            "Enter should add the arrow-highlighted suggestion, not the raw typed text"
+        );
+        assert_eq!(harness.state().tag_input, "");
+        assert_eq!(harness.state().tag_suggestion_index, None);
+    }
+
+    #[test]
+    fn tag_editor_clears_unsubmitted_text_when_the_photo_changes() {
+        // Typing a tag for photo A, then switching to photo B without
+        // submitting, must not carry the typed text over to B - otherwise a
+        // later Enter/Add would tag the wrong photo.
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.session.set_active(ids[0]);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let id = app.session.active_id().unwrap();
+                app.tag_editor(ui, id);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 300.0));
+        harness.run();
+
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("sunset");
+        harness.run();
+        assert_eq!(harness.state().tag_input, "sunset");
+
+        harness.state_mut().session.set_active(ids[1]);
+        harness.run();
+
+        assert_eq!(
+            harness.state().tag_input,
+            "",
+            "switching photos must clear unsubmitted tag text"
+        );
+        assert!(
+            harness.state().asset(ids[1]).unwrap().cull.tags.is_empty(),
+            "the abandoned text must not have been applied to the new photo"
+        );
+    }
+
+    #[test]
+    fn library_metadata_panel_hosts_the_tag_editor() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(1);
+        app.add_tag_to_targets("portrait");
+        app.session.enter_module(Module::Library);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.library_metadata_panel(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(320.0, 400.0));
+        harness.run();
+
+        assert!(harness.query_by_label("Tags").is_some());
+        assert!(harness.query_by_label("portrait").is_some());
+        let _ = ids;
+    }
+
+    #[test]
+    fn library_metadata_panel_shows_placeholder_with_no_active_photo() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, _ids) = app_with_photos(1);
+        app.session.select(std::iter::empty());
+        assert_eq!(app.session.active_id(), None);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.library_metadata_panel(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(320.0, 400.0));
+        harness.run();
+
+        assert!(harness.query_by_label("Tags").is_none());
+        assert!(harness
+            .query_by_label("Select a photo to view and edit its tags.")
+            .is_some());
+    }
+
+    #[test]
+    fn library_metadata_panel_shows_placeholder_for_a_stale_active_id() {
+        // active_id() can point at an id no longer present in `self.assets`
+        // (e.g. a removed/culled photo whose selection wasn't repointed) -
+        // the panel must fall back to the placeholder rather than rendering
+        // a tag editor for a nonexistent asset.
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(1);
+        app.session.set_active(ids[0]);
+        app.assets.clear();
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.library_metadata_panel(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(320.0, 400.0));
+        harness.run();
+
+        assert!(harness.query_by_label("Tags").is_none());
+        assert!(harness
+            .query_by_label("Select a photo to view and edit its tags.")
+            .is_some());
+    }
+
+    #[test]
+    fn library_view_reserves_no_metadata_panel_width_with_nothing_selected() {
+        // The right panel must not permanently cost the grid width when
+        // there's no photo to show metadata for.
+        use egui_kittest::kittest::Queryable;
+        let (mut app, _ids) = app_with_photos(3);
+        app.session.select(std::iter::empty());
+        assert_eq!(app.session.active_id(), None);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.library_view(ui, &ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(1100.0, 720.0));
+        harness.run();
+
+        assert!(
+            harness
+                .query_by_label("Select a photo to view and edit its tags.")
+                .is_none(),
+            "the metadata panel should not render at all with no selection"
+        );
+    }
+
+    #[test]
     fn cull_filter_label_and_tag_and_with_rating() {
         let (mut app, ids) = app_with_photos(3);
         app.set_rating(ids[0], 4);
@@ -11817,7 +12789,10 @@ mod smoke {
             },
             app,
         );
-        harness.set_size(egui::vec2(1100.0, 720.0));
+        // Wider than the other Library harnesses: this test locates cells by
+        // position (`nth`), so the grid needs enough width past the folder
+        // and tag-metadata side panels to keep 3 cells on one row.
+        harness.set_size(egui::vec2(1400.0, 720.0));
         harness.run();
 
         // A single click on the second cell (fake paths have no preview, so

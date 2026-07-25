@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 
 use chrono::SecondsFormat;
 use rpe_core::{DevelopSettings, ImageMetadata};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::backup::{self, BackupInfo, BackupReason};
 use crate::error::{CatalogError, Result};
 use crate::integrity::{self, IntegrityReport};
 use crate::model::{
     Asset, AssetId, ColorLabel, CullState, DevelopAction, DevelopHistoryEntry, DevelopHistoryId,
-    DevelopVersion, DevelopVersionId, Flag, ImportId,
+    DevelopSnapshot, DevelopSnapshotId, DevelopVersion, DevelopVersionId, Flag, ImportId,
+    SnapshotSource,
 };
 
 /// A side-effect-free peek at a catalog file's schema version and asset
@@ -100,7 +101,8 @@ pub struct ImportInfo {
 /// v2 = import tracking (`imports` table, `assets.import_id`);
 /// v3 = burst-frame extraction provenance (`assets.roll_origin`).
 /// v4 = per-version current Develop state and durable Develop History.
-pub const SCHEMA_VERSION: i32 = 4;
+/// v5 = named Develop snapshots.
+pub const SCHEMA_VERSION: i32 = 5;
 
 /// A catalog database.
 pub struct Catalog {
@@ -252,6 +254,10 @@ impl Catalog {
                 }
                 if from == 3 {
                     self.migrate_v3_to_v4()?;
+                    from = 4;
+                }
+                if from == 4 {
+                    self.migrate_v4_to_v5()?;
                 }
                 report.migrated_from = Some(version);
             } else {
@@ -338,6 +344,19 @@ impl Catalog {
             );
             CREATE INDEX IF NOT EXISTS idx_develop_history_version_id_desc
                 ON develop_history(version_id, id DESC);
+
+            CREATE TABLE IF NOT EXISTS develop_snapshots (
+                id                INTEGER PRIMARY KEY,
+                version_id        INTEGER NOT NULL REFERENCES develop_versions(id) ON DELETE CASCADE,
+                name              TEXT NOT NULL,
+                name_key          TEXT NOT NULL,
+                created_at        TEXT NOT NULL,
+                develop_json      TEXT NOT NULL,
+                source_history_id INTEGER REFERENCES develop_history(id) ON DELETE SET NULL,
+                UNIQUE (version_id, name_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_develop_snapshots_version_id_desc
+                ON develop_snapshots(version_id, id DESC);
 
             CREATE TABLE IF NOT EXISTS tags (
                 id   INTEGER PRIMARY KEY,
@@ -560,6 +579,31 @@ impl Catalog {
         )?;
         Ok(())
     }
+
+    /// v4 -> v5: add immutable named Develop snapshots. Existing catalogs
+    /// intentionally receive none; snapshots are user-created milestones.
+    fn migrate_v4_to_v5(&self) -> Result<()> {
+        self.conn.execute_batch(
+            r#"
+            BEGIN;
+            CREATE TABLE develop_snapshots (
+                id                INTEGER PRIMARY KEY,
+                version_id        INTEGER NOT NULL REFERENCES develop_versions(id) ON DELETE CASCADE,
+                name              TEXT NOT NULL,
+                name_key          TEXT NOT NULL,
+                created_at        TEXT NOT NULL,
+                develop_json      TEXT NOT NULL,
+                source_history_id INTEGER REFERENCES develop_history(id) ON DELETE SET NULL,
+                UNIQUE (version_id, name_key)
+            );
+            CREATE INDEX idx_develop_snapshots_version_id_desc
+                ON develop_snapshots(version_id, id DESC);
+            COMMIT;
+            "#
+        )?;
+        Ok(())
+    }
+
     /// Number of catalogued assets.
     pub fn count(&self) -> Result<u64> {
         let n: i64 = self
@@ -984,29 +1028,204 @@ impl Catalog {
         }
 
         let develop = DevelopSettings::from_json(&source.2)?;
-        let created_at = utc_timestamp();
         let label = format!("Restored: {}", source.1);
-        tx.execute(
-            r#"INSERT INTO develop_history
-               (version_id, created_at, action_key, label, develop_json, source_history_id)
-               VALUES (?1, ?2, 'restore_history', ?3, ?4, ?5)"#,
-            params![version_id, created_at, label, source.2, history_id],
-        )?;
-        let restored_id = tx.last_insert_rowid();
-        tx.execute(
-            "UPDATE develop_versions SET current_develop_json = ?2 WHERE id = ?1",
-            params![version_id, source.2],
+        let entry = append_history_and_commit(
+            &tx,
+            version_id,
+            "restore_history",
+            label,
+            source.2,
+            develop,
+            Some(history_id),
         )?;
         tx.commit()?;
-        Ok(DevelopHistoryEntry {
-            id: restored_id,
+        Ok(entry)
+    }
+
+    /// Named snapshots for one Develop version, newest first by integer id.
+    pub fn develop_snapshots(&self, version_id: DevelopVersionId) -> Result<Vec<DevelopSnapshot>> {
+        self.ensure_version(version_id)?;
+        let mut stmt = self.conn.prepare(
+            r#"SELECT id, version_id, name, created_at, develop_json, source_history_id
+               FROM develop_snapshots WHERE version_id = ?1 ORDER BY id DESC"#,
+        )?;
+        let rows = stmt.query_map(params![version_id], row_to_snapshot)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Create a named snapshot from the current state or one History state.
+    pub fn create_snapshot(
+        &self,
+        version_id: DevelopVersionId,
+        source: SnapshotSource,
+        requested_name: &str,
+    ) -> Result<DevelopSnapshot> {
+        let tx = self.conn.unchecked_transaction()?;
+        let (develop_json, source_history_id) = match source {
+            SnapshotSource::Current => (
+                tx.query_row(
+                    "SELECT current_develop_json FROM develop_versions WHERE id = ?1",
+                    params![version_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .map_err(|error| match error {
+                    rusqlite::Error::QueryReturnedNoRows => {
+                        CatalogError::DevelopVersionNotFound(version_id)
+                    }
+                    other => other.into(),
+                })?,
+                None,
+            ),
+            SnapshotSource::History(history_id) => {
+                let source = tx
+                    .query_row(
+                        "SELECT version_id, develop_json FROM develop_history WHERE id = ?1",
+                        params![history_id],
+                        |row| Ok((row.get::<_, DevelopVersionId>(0)?, row.get::<_, String>(1)?)),
+                    )
+                    .map_err(|error| match error {
+                        rusqlite::Error::QueryReturnedNoRows => {
+                            CatalogError::DevelopHistoryNotFound(history_id)
+                        }
+                        other => other.into(),
+                    })?;
+                if source.0 != version_id {
+                    return Err(CatalogError::DevelopSnapshotHistoryVersionMismatch {
+                        history_id,
+                        requested_version_id: version_id,
+                        actual_version_id: source.0,
+                    });
+                }
+                (source.1, Some(history_id))
+            }
+        };
+        let develop = DevelopSettings::from_json(&develop_json)?;
+        let (name, name_key) = unique_snapshot_name(&tx, version_id, requested_name)?;
+        let created_at = utc_timestamp();
+        tx.execute(
+            r#"INSERT INTO develop_snapshots
+               (version_id, name, name_key, created_at, develop_json, source_history_id)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
+            params![
+                version_id,
+                name,
+                name_key,
+                created_at,
+                develop_json,
+                source_history_id,
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(DevelopSnapshot {
+            id,
             version_id,
+            name,
             created_at,
-            action_key: "restore_history".to_string(),
-            label,
             develop,
-            source_history_id: Some(history_id),
+            source_history_id,
         })
+    }
+
+    /// Rename a snapshot without changing its immutable state or History.
+    pub fn rename_snapshot(
+        &self,
+        version_id: DevelopVersionId,
+        snapshot_id: DevelopSnapshotId,
+        requested_name: &str,
+    ) -> Result<DevelopSnapshot> {
+        self.ensure_version(version_id)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let existing = tx
+            .query_row(
+                r#"SELECT id, version_id, name, created_at, develop_json, source_history_id
+                   FROM develop_snapshots WHERE id = ?1 AND version_id = ?2"#,
+                params![snapshot_id, version_id],
+                row_to_snapshot,
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    CatalogError::DevelopSnapshotNotFound(snapshot_id)
+                }
+                other => other.into(),
+            })?;
+        let (_, name_key) = normalized_snapshot_name(requested_name);
+        if name_key == normalized_snapshot_name(&existing.name).1 {
+            tx.commit()?;
+            return Ok(existing);
+        }
+        let (name, name_key) = unique_snapshot_name(&tx, version_id, requested_name)?;
+        tx.execute(
+            "UPDATE develop_snapshots SET name = ?3, name_key = ?4 WHERE id = ?1 AND version_id = ?2",
+            params![snapshot_id, version_id, name, name_key],
+        )?;
+        tx.commit()?;
+        Ok(DevelopSnapshot { name, ..existing })
+    }
+
+    /// Delete a snapshot without changing current Develop state or History.
+    pub fn delete_snapshot(
+        &self,
+        version_id: DevelopVersionId,
+        snapshot_id: DevelopSnapshotId,
+    ) -> Result<()> {
+        self.ensure_version(version_id)?;
+        let changed = self.conn.execute(
+            "DELETE FROM develop_snapshots WHERE id = ?1 AND version_id = ?2",
+            params![snapshot_id, version_id],
+        )?;
+        if changed == 0 {
+            return Err(CatalogError::DevelopSnapshotNotFound(snapshot_id));
+        }
+        Ok(())
+    }
+
+    /// Restore one complete snapshot and append exactly one newest History row.
+    pub fn restore_snapshot(
+        &self,
+        version_id: DevelopVersionId,
+        snapshot_id: DevelopSnapshotId,
+    ) -> Result<DevelopHistoryEntry> {
+        self.ensure_version(version_id)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let (name, develop_json): (String, String) = tx
+            .query_row(
+                "SELECT name, develop_json FROM develop_snapshots WHERE id = ?1 AND version_id = ?2",
+                params![snapshot_id, version_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    CatalogError::DevelopSnapshotNotFound(snapshot_id)
+                }
+                other => other.into(),
+            })?;
+        let develop = DevelopSettings::from_json(&develop_json)?;
+        let label = format!("Restored snapshot: {name}");
+        let entry = append_history_and_commit(
+            &tx,
+            version_id,
+            "restore_snapshot",
+            label,
+            develop_json,
+            develop,
+            None,
+        )?;
+        tx.commit()?;
+        Ok(entry)
+    }
+
+    fn ensure_version(&self, version_id: DevelopVersionId) -> Result<()> {
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM develop_versions WHERE id = ?1)",
+            params![version_id],
+            |row| row.get(0),
+        )?;
+        if exists {
+            Ok(())
+        } else {
+            Err(CatalogError::DevelopVersionNotFound(version_id))
+        }
     }
 
     // ---- mutations -------------------------------------------------------
@@ -1280,6 +1499,93 @@ fn pushable_order(
         Some((Rating, Asc)) => "rating ASC, filename ASC",
         Some((Rating, Desc)) => "rating DESC, filename DESC",
         Some((Filename, _)) | Some((Iso, _)) | Some((FocalLength, _)) => return None,
+    })
+}
+
+/// Append one newest History row for a restore (from either History or a
+/// Snapshot) and update the version's current state, within `tx`. Shared by
+/// [`Catalog::restore_history`] and [`Catalog::restore_snapshot`] so both
+/// restore paths commit through one transactional sequence.
+fn append_history_and_commit(
+    tx: &Transaction,
+    version_id: DevelopVersionId,
+    action_key: &str,
+    label: String,
+    develop_json: String,
+    develop: DevelopSettings,
+    source_history_id: Option<DevelopHistoryId>,
+) -> Result<DevelopHistoryEntry> {
+    let created_at = utc_timestamp();
+    tx.execute(
+        r#"INSERT INTO develop_history
+           (version_id, created_at, action_key, label, develop_json, source_history_id)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
+        params![
+            version_id,
+            created_at,
+            action_key,
+            label,
+            develop_json,
+            source_history_id,
+        ],
+    )?;
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        "UPDATE develop_versions SET current_develop_json = ?2 WHERE id = ?1",
+        params![version_id, develop_json],
+    )?;
+    Ok(DevelopHistoryEntry {
+        id,
+        version_id,
+        created_at,
+        action_key: action_key.to_string(),
+        label,
+        develop,
+        source_history_id,
+    })
+}
+
+fn normalized_snapshot_name(requested_name: &str) -> (String, String) {
+    let name = requested_name.trim();
+    let name = if name.is_empty() { "Snapshot" } else { name };
+    (name.to_string(), name.to_lowercase())
+}
+
+fn unique_snapshot_name(
+    conn: &Connection,
+    version_id: DevelopVersionId,
+    requested_name: &str,
+) -> Result<(String, String)> {
+    let (base, _) = normalized_snapshot_name(requested_name);
+    for suffix in 1.. {
+        let name = if suffix == 1 {
+            base.clone()
+        } else {
+            format!("{base} ({suffix})")
+        };
+        let name_key = name.to_lowercase();
+        let taken: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM develop_snapshots WHERE version_id = ?1 AND name_key = ?2)",
+            params![version_id, name_key],
+            |row| row.get(0),
+        )?;
+        if !taken {
+            return Ok((name, name_key));
+        }
+    }
+    unreachable!("snapshot suffix search exhausted i64")
+}
+
+fn row_to_snapshot(row: &Row) -> rusqlite::Result<DevelopSnapshot> {
+    let develop_json: String = row.get(4)?;
+    Ok(DevelopSnapshot {
+        id: row.get(0)?,
+        version_id: row.get(1)?,
+        name: row.get(2)?,
+        created_at: row.get(3)?,
+        develop: DevelopSettings::from_json(&develop_json)
+            .map_err(|error| from_serde("develop_snapshots.develop_json", error))?,
+        source_history_id: row.get(5)?,
     })
 }
 
