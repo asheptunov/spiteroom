@@ -27,7 +27,7 @@ orig_args=("$@")
 
 ALL_JOBS=(lint quick-test test parity bench transcripts deny gate)
 FAST_JOBS=(lint quick-test transcripts deny gate)
-base_ref="main"
+base_ref="$(default_base_ref)"
 pr_body_file=""
 pr_title=""
 jobs=()
@@ -88,6 +88,13 @@ run_job() {
 for job in "${jobs[@]}"; do
 	run_job "$job"
 done
+
+# Report — never fail on — broken hook wiring. This is the only automated
+# caller of the checker: bootstrap runs it once on a fresh clone, but the
+# pointer rots later, when the directory it names is torn down. It lives here
+# rather than in scripts/ci/jobs/ because hosted CI shares those job scripts and
+# has no hooks to verify.
+"$repo_root/scripts/ci/check-hooks.sh" >/dev/null || true
 
 section "summary"
 if [[ ${#failures[@]} -eq 0 && ${#blockers[@]} -eq 0 ]]; then

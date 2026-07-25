@@ -12,7 +12,8 @@ export RUSTFLAGS="-D warnings"
 ci_section() { printf '\n\033[1;34m=== %s ===\033[0m\n' "$1"; }
 ci_fail() { printf '\033[1;31m[%s] FAILED: %s\033[0m\n' "$1" "$2" >&2; exit 1; }
 ci_block() { printf '\033[1;33m[%s] BLOCKED: %s\033[0m\n' "$1" "$2" >&2; exit 3; }
-ci_warn() { printf '\033[1;33m[throttle] %s\033[0m\n' "$1" >&2; }
+ci_warn_tag() { printf '\033[1;33m[%s] %s\033[0m\n' "$1" "$2" >&2; }
+ci_warn() { ci_warn_tag throttle "$1"; }
 
 # rpe_throttle: drop this process tree to background priority and cap cargo's
 # parallelism, so a local CI/build run doesn't saturate the machine. Call once
@@ -178,8 +179,38 @@ fetch_fixtures() {
 		bash "$RPE_REPO_ROOT/scripts/fetch-sample.sh" || ci_fail "$job" "fetch_fixtures"
 }
 
+# The comparison base every local job should start from. Local `main` drifts
+# behind without saying so, and a stale base changes which files count as
+# "changed in this PR" — diff coverage and the release-note review context then
+# judge commits that landed weeks ago. The remote-tracking ref is what the PR
+# will actually merge into, and hosted CI already passes --base origin/<ref>.
+default_base_ref() {
+	if git show-ref --verify --quiet refs/remotes/origin/main; then
+		echo "origin/main"
+	else
+		echo "main"
+	fi
+}
+
+warn_if_stale_base() {
+	local job="$1" base_ref="$2"
+	# Only local branches rot. A remote-tracking ref or a raw SHA is whatever it
+	# is, and complaining about those is noise.
+	git show-ref --verify --quiet "refs/heads/$base_ref" || return 0
+	local upstream behind
+	upstream="$(git rev-parse --abbrev-ref --symbolic-full-name "$base_ref@{upstream}" 2>/dev/null)" || return 0
+	[[ -n "$upstream" ]] || return 0
+	behind="$(git rev-list --count "$base_ref..$upstream" 2>/dev/null)" || return 0
+	[[ "$behind" -gt 0 ]] || return 0
+	# A stale base silently changes which files count as "changed in this PR",
+	# so checks scoped to the diff (the release-note context gate, diff
+	# coverage) start judging commits that landed on main weeks ago.
+	ci_warn_tag "$job" "comparison base '$base_ref' is $behind commit(s) behind '$upstream'; results are computed against a stale base — pass --base $upstream or update '$base_ref'"
+}
+
 merge_base() {
 	local job="$1" base_ref="$2"
+	warn_if_stale_base "$job" "$base_ref"
 	git merge-base HEAD "$base_ref" 2>/dev/null || ci_block "$job" "cannot resolve comparison base '$base_ref'; fetch full history or pass --base"
 }
 

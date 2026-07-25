@@ -2,7 +2,7 @@
 set -uo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 cd "$RPE_REPO_ROOT"
-base_ref="main"
+base_ref="$(default_base_ref)"
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--base) [[ $# -ge 2 && -n "$2" ]] || { echo "--base requires a ref" >&2; exit 2; }; base_ref="$2"; shift 2 ;;
@@ -11,6 +11,7 @@ while [[ $# -gt 0 ]]; do
 done
 ci_section "test + coverage"
 run_or_fail test bash scripts/test_reap_lanes.sh
+run_or_fail test bash scripts/test_check_hooks.sh
 require_cargo_tool test llvm-cov cargo-llvm-cov "$CARGO_LLVM_COV_VERSION"
 if [[ "${RPE_DIFF_COVERAGE_REQUIRED:-1}" != 0 ]]; then
 	require_diff_cover test
