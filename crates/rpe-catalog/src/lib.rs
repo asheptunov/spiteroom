@@ -26,7 +26,7 @@ pub use integrity::{Finding, IntegrityReport, Severity};
 pub use model::{
     Asset, AssetId, ColorLabel, CullState, DevelopAction, DevelopHistoryEntry, DevelopHistoryId,
     DevelopSnapshot, DevelopSnapshotId, DevelopVersion, DevelopVersionId, Flag, ImportId,
-    SnapshotSource,
+    SnapshotSource, VersionSummary,
 };
 pub use query::{
     filter, folder_tree, group, group_ids, group_ids_ordered, sort, Filter, FolderFilter,

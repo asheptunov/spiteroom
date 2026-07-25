@@ -193,6 +193,48 @@ fn row_findings(conn: &Connection) -> Result<Vec<Finding>> {
         });
     }
 
+    // Every asset must have exactly one row in `asset_active_versions`, and it
+    // must point at a version that (a) exists at all and (b) belongs to that
+    // same asset. `ASSET_FROM`'s inner join silently drops an asset from every
+    // query result if its mapping is missing or dangling — the worst-case
+    // failure mode for this table, so it gets its own explicit check rather
+    // than relying on `PRAGMA foreign_key_check` alone (which only fires when
+    // `PRAGMA foreign_keys = ON`, and even then reports the violation, not the
+    // "vanished from the Library" symptom a caller would actually see).
+    let mut stmt = conn.prepare(
+        r#"SELECT assets.id
+           FROM assets LEFT JOIN asset_active_versions active
+             ON active.asset_id = assets.id
+           WHERE active.version_id IS NULL"#,
+    )?;
+    let missing_mapping = stmt.query_map([], |row| row.get::<_, AssetId>(0))?;
+    for asset_id in missing_mapping {
+        findings.push(Finding {
+            severity: Severity::Error,
+            asset_id: Some(asset_id?),
+            message: "asset has no active Develop version mapping".to_string(),
+        });
+    }
+
+    let mut stmt = conn.prepare(
+        r#"SELECT active.asset_id
+           FROM asset_active_versions active
+           LEFT JOIN develop_versions v
+             ON v.id = active.version_id AND v.asset_id = active.asset_id
+           WHERE v.id IS NULL"#,
+    )?;
+    let dangling_mapping = stmt.query_map([], |row| row.get::<_, AssetId>(0))?;
+    for asset_id in dangling_mapping {
+        findings.push(Finding {
+            severity: Severity::Error,
+            asset_id: Some(asset_id?),
+            message:
+                "asset's active Develop version mapping points at a version that doesn't exist \
+                 or belongs to a different asset"
+                    .to_string(),
+        });
+    }
+
     Ok(findings)
 }
 

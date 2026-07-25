@@ -21,6 +21,22 @@ pub enum CatalogError {
     #[error("Develop version not found: {0}")]
     DevelopVersionNotFound(i64),
 
+    #[error("Develop version {version_id} belongs to asset {actual_asset_id}, not asset {requested_asset_id}")]
+    DevelopVersionAssetMismatch {
+        version_id: i64,
+        requested_asset_id: i64,
+        actual_asset_id: i64,
+    },
+
+    #[error("the Primary Develop version cannot be deleted")]
+    CannotDeletePrimaryVersion(i64),
+
+    #[error(
+        "asset {0} has no active Develop version mapping (catalog integrity fault; \
+         run a deep integrity check)"
+    )]
+    NoActiveDevelopVersion(i64),
+
     #[error("Develop History entry not found: {0}")]
     DevelopHistoryNotFound(i64),
 

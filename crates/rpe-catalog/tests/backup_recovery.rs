@@ -30,6 +30,10 @@ fn build_v3_catalog(path: &std::path::Path) {
     common::load_sql_into(path, include_str!("fixtures/schema_v3.sql"));
 }
 
+fn build_v5_catalog(path: &std::path::Path) {
+    common::load_sql_into(path, include_str!("fixtures/schema_v5.sql"));
+}
+
 #[test]
 fn backup_of_a_populated_catalog_opens_with_the_same_count() {
     let tmp = tempfile::tempdir().unwrap();
@@ -122,6 +126,25 @@ fn opening_a_v3_catalog_migrates_and_leaves_a_premigration_backup() {
     let (cat, backup) = assert_premigration_backup(&db, build_v3_catalog, 3);
     let primary = cat.primary_version(1).unwrap();
     assert_eq!(cat.develop_history(primary.id).unwrap().len(), 1);
+    assert!(backup.path.exists());
+}
+
+/// v5->v6 (#276) adds `asset_active_versions`; opening a v5 catalog must take
+/// the same mandatory premigration backup as every other hop, and every
+/// pre-existing asset must come out selecting Primary.
+#[test]
+fn opening_a_v5_catalog_migrates_and_leaves_a_premigration_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("v5.rpedb");
+    let (cat, backup) = assert_premigration_backup(&db, build_v5_catalog, 5);
+    for asset_id in [1, 2] {
+        let active = cat.active_develop_version(asset_id).unwrap();
+        let primary = cat.primary_version(asset_id).unwrap();
+        assert_eq!(
+            active, primary,
+            "pre-existing asset {asset_id} selects Primary"
+        );
+    }
     assert!(backup.path.exists());
 }
 
