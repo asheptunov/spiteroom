@@ -222,6 +222,9 @@ fn geometry_coverage(geometry: &MaskGeometry, frame: &CoverageFrame) -> Vec<f32>
             feather,
             angle,
         } => fill_radial(&mut cov, *center, *radius, *feather, *angle, frame),
+        MaskGeometry::Rect { min, max, feather } => {
+            fill_rect(&mut cov, *min, *max, *feather, frame)
+        }
         MaskGeometry::Raster {
             width,
             height,
@@ -229,6 +232,33 @@ fn geometry_coverage(geometry: &MaskGeometry, frame: &CoverageFrame) -> Vec<f32>
         } => fill_raster(&mut cov, *width, *height, data, frame),
     }
     cov
+}
+
+/// Axis-aligned rectangle coverage: 1 inside `[min, max]` (normalized frame
+/// corners), feathering to 0 across each edge. The feather band per axis is a
+/// fraction of that axis's half-extent, so `feather = 0` is a hard box and
+/// `feather = 1` rolls all the way to the center — the same "fraction of the
+/// size" convention as the radial gradient's `feather`.
+fn fill_rect(cov: &mut [f32], min: [f32; 2], max: [f32; 2], feather: f32, frame: &CoverageFrame) {
+    let (x0, x1) = (min[0].min(max[0]), min[0].max(max[0]));
+    let (y0, y1) = (min[1].min(max[1]), min[1].max(max[1]));
+    let f = feather.clamp(0.0, 1.0);
+    let fx = (f * (x1 - x0) * 0.5).max(1e-6);
+    let fy = (f * (y1 - y0) * 0.5).max(1e-6);
+    for iy in 0..frame.buf_h {
+        for ix in 0..frame.buf_w {
+            let (u, v) = frame.to_final(
+                frame.origin.0 + ix as f32 + 0.5,
+                frame.origin.1 + iy as f32 + 0.5,
+            );
+            // Distance inside each pair of edges (negative outside the box).
+            let dx = (u - x0).min(x1 - u);
+            let dy = (v - y0).min(y1 - v);
+            let wx = (dx / fx).clamp(0.0, 1.0);
+            let wy = (dy / fy).clamp(0.0, 1.0);
+            cov[iy * frame.buf_w + ix] = wx * wy;
+        }
+    }
 }
 
 /// Baked-raster coverage (P4 AI selections): bilinearly sample the stored
@@ -758,6 +788,10 @@ mod tests {
         Mask::from_geometry(MaskGeometry::raster_from_coverage(width, height, coverage))
     }
 
+    fn rect_mask(min: [f32; 2], max: [f32; 2], feather: f32) -> Mask {
+        Mask::from_geometry(MaskGeometry::Rect { min, max, feather })
+    }
+
     #[test]
     fn raster_interpolates_bilinearly_between_texels() {
         // A 2x1 raster [0, 1]: texel centers sit at u = 0.25 and 0.75, so
@@ -944,6 +978,63 @@ mod tests {
         // A degenerate zero-length gradient leaves the buffer empty.
         let z = rasterize_coverage(&linear_mask([0.5, 0.5], [0.5, 0.5]), &frame(8, 8));
         assert!(z.iter().all(|&c| c == 0.0));
+    }
+
+    #[test]
+    fn rect_covers_inside_and_clears_outside() {
+        // Hard-edged rectangle over the middle half of a 40×40 identity frame:
+        // full inside [0.25,0.75]², zero outside, with a near-step edge.
+        let cov = rasterize_coverage(&rect_mask([0.25, 0.25], [0.75, 0.75], 0.0), &frame(40, 40));
+        assert_eq!(at(&cov, 40, 20, 20), 1.0, "full at the center");
+        assert_eq!(at(&cov, 40, 14, 14), 1.0, "inside a corner of the box");
+        assert_eq!(at(&cov, 40, 4, 20), 0.0, "left of the box is clear");
+        assert_eq!(at(&cov, 40, 20, 38), 0.0, "below the box is clear");
+        assert_eq!(at(&cov, 40, 2, 2), 0.0, "outside corner clear");
+
+        // Feathering rolls the edge off gradually and monotonically inward.
+        let soft = rasterize_coverage(&rect_mask([0.2, 0.2], [0.8, 0.8], 1.0), &frame(40, 40));
+        assert!(
+            at(&soft, 40, 20, 20) > 0.9,
+            "feathered center still near full"
+        );
+        let mut prev = f32::MAX;
+        for x in 20..34 {
+            let c = at(&soft, 40, x, 20);
+            assert!(c <= prev + 1e-6, "feathered coverage rose at x={x}");
+            prev = c;
+        }
+    }
+
+    #[test]
+    fn intersect_with_rect_constrains_the_mask_to_the_region() {
+        // AC #267: intersecting a full-frame base with a rectangle leaves the
+        // adjustment applying only inside the rectangle. A left→right linear
+        // base (coverage ≈1 on the right half) intersected with the middle box
+        // keeps coverage only where BOTH are set — inside the box — and clears
+        // it everywhere outside, including the base-covered region to its right.
+        let mut m = linear_mask([0.0, 0.5], [1.0, 0.5]);
+        m.components.push(MaskComponent::with_op(
+            MaskGeometry::Rect {
+                min: [0.4, 0.4],
+                max: [0.6, 0.6],
+                feather: 0.0,
+            },
+            CombineOp::Intersect,
+        ));
+        let cov = rasterize_coverage(&m, &frame(40, 40));
+        // Inside the box on the bright (right) side of the gradient: kept.
+        assert!(
+            at(&cov, 40, 23, 20) > 0.5,
+            "inside the rect the base survives"
+        );
+        // Right of the box, where the base alone would be ≈1: cleared by intersect.
+        assert_eq!(
+            at(&cov, 40, 34, 20),
+            0.0,
+            "outside the rect the mask is empty"
+        );
+        // Left of the box: base is low AND outside rect → cleared.
+        assert_eq!(at(&cov, 40, 6, 20), 0.0, "left of the rect is empty too");
     }
 
     #[test]

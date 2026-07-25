@@ -1102,6 +1102,9 @@ enum MaskHandle {
     RadialEdgeX,
     RadialEdgeY,
     RadialRotate,
+    /// Rectangle: two opposite corners (drag either to move/resize the box).
+    RectMin,
+    RectMax,
 }
 
 /// A rasterized coverage overlay, kept until the mask it was built from or the
@@ -1144,7 +1147,10 @@ enum MaskAction {
 /// and applied after the layout closure.
 enum ComponentAction {
     Select(usize),
-    Add(MaskGeometry),
+    /// Add a geometry component with the given combine op — Lightroom's
+    /// Add/Subtract/Intersect tool rows create the component with its op preset
+    /// (issue #267) instead of adding as Add then flipping the Combine dropdown.
+    Add(MaskGeometry, CombineOp),
     Delete,
 }
 
@@ -1172,6 +1178,17 @@ fn default_radial_geometry() -> MaskGeometry {
         radius: [0.3, 0.3],
         feather: 0.5,
         angle: 0.0,
+    }
+}
+
+/// A centered rectangle covering the middle half of the frame — the starting
+/// box for "Intersect with → Rectangle" (constrain a mask to a region), which
+/// the user then drags by its corners.
+fn default_rect_geometry() -> MaskGeometry {
+    MaskGeometry::Rect {
+        min: [0.25, 0.25],
+        max: [0.75, 0.75],
+        feather: 0.0,
     }
 }
 
@@ -1227,6 +1244,10 @@ fn mask_handles(geometry: &MaskGeometry) -> Vec<(MaskHandle, [f32; 2])> {
                 ),
             ]
         }
+        // Two opposite corners; dragging either moves/resizes the box.
+        MaskGeometry::Rect { min, max, .. } => {
+            vec![(MaskHandle::RectMin, *min), (MaskHandle::RectMax, *max)]
+        }
     }
 }
 
@@ -1236,6 +1257,7 @@ fn geometry_label(geometry: &MaskGeometry) -> &'static str {
         MaskGeometry::Brush { .. } => "Brush",
         MaskGeometry::Linear { .. } => "Linear",
         MaskGeometry::Radial { .. } => "Radial",
+        MaskGeometry::Rect { .. } => "Rectangle",
         // Today only Select Subject bakes rasters, so name them for the
         // feature (Lightroom's label), not the storage format.
         MaskGeometry::Raster { .. } => "Subject",
@@ -2215,20 +2237,45 @@ impl RpeApp {
 
     /// Add a combine component (`Add` by default) to the active mask and select
     /// it — Lightroom's "add to / subtract from" a mask.
-    fn add_component(&mut self, geometry: MaskGeometry) {
+    fn add_component(&mut self, geometry: MaskGeometry, op: CombineOp) {
         let Some(mi) = self.mask_edit.as_ref().and_then(|e| e.active) else {
             return;
         };
         let Some(mask) = self.working.masks.get_mut(mi) else {
             return;
         };
-        mask.components.push(MaskComponent::new(geometry));
+        mask.components.push(MaskComponent::with_op(geometry, op));
         let ci = mask.components.len() - 1;
         if let Some(edit) = self.mask_edit.as_mut() {
             edit.active_component = ci;
             edit.overlay = None;
         }
         self.stage_working(DevelopAction::Mask);
+    }
+
+    /// Launch Select Subject as a combine component on mask `mask_idx` with the
+    /// given op — the async equivalent of an `Add`/`Subtract`/`Intersect` tool
+    /// button. The op rides `SubjectTarget` so it survives the off-thread job and
+    /// is applied when the baked raster lands (see `pump_subject_select`).
+    fn start_subject_component(
+        &mut self,
+        ctx: &egui::Context,
+        asset: rpe_catalog::AssetId,
+        path: std::path::PathBuf,
+        mask_idx: usize,
+        op: CombineOp,
+    ) {
+        self.subject_error = None;
+        self.subject.start(
+            ctx,
+            path,
+            self.working.clone(),
+            subject_select::SubjectTarget {
+                asset,
+                kind: subject_select::SubjectTargetKind::AddToMask(mask_idx),
+                op,
+            },
+        );
     }
 
     /// Absorb a finished Select Subject job: attach the baked raster to the
@@ -2257,7 +2304,7 @@ impl RpeApp {
                         // active one, but it's still the one the user asked on.
                         self.working.masks[mi]
                             .components
-                            .push(MaskComponent::new(geometry));
+                            .push(MaskComponent::with_op(geometry, target.op));
                         let ci = self.working.masks[mi].components.len() - 1;
                         if let Some(edit) = self.mask_edit.as_mut() {
                             if edit.active == Some(mi) {
@@ -4860,6 +4907,12 @@ impl RpeApp {
                         *angle = dx.atan2(-dy).to_degrees();
                     }
                 }
+                (MaskGeometry::Rect { min, .. }, MaskHandle::RectMin) => {
+                    *min = [c(uv[0]), c(uv[1])];
+                }
+                (MaskGeometry::Rect { max, .. }, MaskHandle::RectMax) => {
+                    *max = [c(uv[0]), c(uv[1])];
+                }
                 _ => {}
             }
         }
@@ -4918,6 +4971,17 @@ impl RpeApp {
                 painter.line_segment(
                     [c, to_screen([center[0] + stem[0], center[1] + stem[1]])],
                     line,
+                );
+            }
+            MaskGeometry::Rect { min, max, .. } => {
+                // Outline the axis-aligned box through its four corners.
+                let tl = to_screen([min[0], min[1]]);
+                let br = to_screen([max[0], max[1]]);
+                painter.rect_stroke(
+                    egui::Rect::from_two_pos(tl, br),
+                    0.0,
+                    line,
+                    egui::StrokeKind::Middle,
                 );
             }
         }
@@ -7288,6 +7352,8 @@ impl RpeApp {
                         subject_select::SubjectTarget {
                             asset: *id,
                             kind: subject_select::SubjectTargetKind::NewMask,
+                            // A new mask's single component is the base; op is ignored.
+                            op: CombineOp::Add,
                         },
                     );
                 }
@@ -7375,42 +7441,64 @@ impl RpeApp {
                     }
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Add to mask:");
-                if ui.button("Brush").clicked() {
-                    comp_action = Some(ComponentAction::Add(empty_brush_geometry()));
-                }
-                if ui.button("Linear").clicked() {
-                    comp_action = Some(ComponentAction::Add(default_linear_geometry()));
-                }
-                if ui.button("Radial").clicked() {
-                    comp_action = Some(ComponentAction::Add(default_radial_geometry()));
-                }
-                if let Some((id, path)) = &subject_input {
+            // Lightroom-style component tools: each row creates a component with
+            // its combine op preset (issue #267), so subtracting/intersecting a
+            // tool is one click instead of adding it then flipping the Combine
+            // dropdown. "Intersect with… Rectangle" is how you constrain a mask
+            // to a region. (Luminance/Color range tools join these rows once
+            // ranges become components in their own right.)
+            for (label, op, hint) in [
+                (
+                    "Add:",
+                    CombineOp::Add,
+                    "Add this tool's coverage to the mask",
+                ),
+                (
+                    "Subtract:",
+                    CombineOp::Subtract,
+                    "Carve this tool's coverage out of the mask",
+                ),
+                (
+                    "Intersect with:",
+                    CombineOp::Intersect,
+                    "Keep only where the mask and this tool overlap (constrain to a region)",
+                ),
+            ] {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label).on_hover_text(hint);
+                    if ui.button("Brush").clicked() {
+                        comp_action = Some(ComponentAction::Add(empty_brush_geometry(), op));
+                    }
+                    if ui.button("Linear").clicked() {
+                        comp_action = Some(ComponentAction::Add(default_linear_geometry(), op));
+                    }
+                    if ui.button("Radial").clicked() {
+                        comp_action = Some(ComponentAction::Add(default_radial_geometry(), op));
+                    }
                     if ui
-                        .add_enabled(!subject_busy, egui::Button::new("Subject"))
-                        .on_hover_text(
-                            "Add the photo's subject as a combine component \
-                             (downloads a model on first use)",
-                        )
+                        .button("Rectangle")
+                        .on_hover_text("An axis-aligned box — drag its corners on the photo")
                         .clicked()
                     {
-                        self.subject_error = None;
-                        self.subject.start(
-                            ui.ctx(),
-                            path.clone(),
-                            self.working.clone(),
-                            subject_select::SubjectTarget {
-                                asset: *id,
-                                kind: subject_select::SubjectTargetKind::AddToMask(idx),
-                            },
-                        );
+                        comp_action = Some(ComponentAction::Add(default_rect_geometry(), op));
                     }
-                }
-                if ncomp > 1 && ui.button("Remove").clicked() {
-                    comp_action = Some(ComponentAction::Delete);
-                }
-            });
+                    if let Some((id, path)) = &subject_input {
+                        if ui
+                            .add_enabled(!subject_busy, egui::Button::new("Subject"))
+                            .on_hover_text(
+                                "The photo's subject as a combine component \
+                                 (downloads a model on first use)",
+                            )
+                            .clicked()
+                        {
+                            self.start_subject_component(ui.ctx(), *id, path.clone(), idx, op);
+                        }
+                    }
+                });
+            }
+            if ncomp > 1 && ui.button("Remove component").clicked() {
+                comp_action = Some(ComponentAction::Delete);
+            }
 
             // --- active component: combine op, invert, geometry controls ---
             if ci < ncomp {
@@ -7465,11 +7553,15 @@ impl RpeApp {
                     ui.checkbox(&mut brush.erase, "Erase")
                         .on_hover_text("Subtract strokes from this component");
                 } else {
-                    ui.small("Drag the handles on the photo to position the gradient.");
-                    if let MaskGeometry::Radial { feather, .. } =
-                        &mut self.working.masks[idx].components[ci].geometry
-                    {
-                        changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.5, fine);
+                    ui.small("Drag the handles on the photo to position it.");
+                    match &mut self.working.masks[idx].components[ci].geometry {
+                        MaskGeometry::Radial { feather, .. } => {
+                            changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.5, fine);
+                        }
+                        MaskGeometry::Rect { feather, .. } => {
+                            changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.0, fine);
+                        }
+                        _ => {}
                     }
                 }
 
@@ -7586,7 +7678,7 @@ impl RpeApp {
                         edit.overlay = None;
                     }
                 }
-                Some(ComponentAction::Add(g)) => self.add_component(g),
+                Some(ComponentAction::Add(g, op)) => self.add_component(g, op),
                 Some(ComponentAction::Delete) => self.delete_active_component(),
                 None => {}
             }
@@ -10223,7 +10315,11 @@ mod smoke {
         asset: rpe_catalog::AssetId,
         kind: subject_select::SubjectTargetKind,
     ) -> subject_select::SubjectTarget {
-        subject_select::SubjectTarget { asset, kind }
+        subject_select::SubjectTarget {
+            asset,
+            kind,
+            op: CombineOp::Add,
+        }
     }
 
     #[test]
@@ -10543,10 +10639,16 @@ mod smoke {
             _ => panic!("expected a radial component"),
         }
 
-        // Combine: add a subtract component to mask 1 and confirm it lands.
-        app.add_component(empty_brush_geometry());
+        // Combine: add a subtract component to mask 1 and confirm it lands with
+        // the op preset (issue #267).
+        app.add_component(empty_brush_geometry(), CombineOp::Subtract);
         assert_eq!(app.working.masks[1].components.len(), 2);
         assert_eq!(app.mask_edit.as_ref().unwrap().active_component, 1);
+        assert_eq!(
+            app.working.masks[1].components[1].op,
+            CombineOp::Subtract,
+            "the tool row's op preset lands on the component"
+        );
     }
 
     #[test]
@@ -10599,8 +10701,8 @@ mod smoke {
         let (mut app, _ids) = app_with_photos(1);
         app.enter_mask_mode();
         app.add_geometry_mask(default_linear_geometry()); // mask 0, component 0
-        app.add_component(default_radial_geometry()); // component 1 (active)
-        app.add_component(empty_brush_geometry()); // component 2 (active)
+        app.add_component(default_radial_geometry(), CombineOp::Add); // component 1 (active)
+        app.add_component(empty_brush_geometry(), CombineOp::Add); // component 2 (active)
         assert_eq!(app.working.masks[0].components.len(), 3);
         assert_eq!(app.mask_edit.as_ref().unwrap().active_component, 2);
         assert_eq!(app.active_mask_component(), Some((0, 2)));
@@ -10614,6 +10716,42 @@ mod smoke {
         app.delete_active_component();
         app.delete_active_component();
         assert_eq!(app.working.masks[0].components.len(), 1);
+    }
+
+    #[test]
+    fn intersect_rectangle_lands_as_an_intersect_component_and_its_corners_drag() {
+        // The "Intersect with: Rectangle" workflow (#267): a rectangle lands as
+        // an Intersect component in one step, and its two corner handles drag.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_linear_geometry()); // base component
+        app.add_component(default_rect_geometry(), CombineOp::Intersect);
+
+        let comp = &app.working.masks[0].components[1];
+        assert_eq!(
+            comp.op,
+            CombineOp::Intersect,
+            "op preset lands on the component"
+        );
+        assert!(
+            matches!(comp.geometry, MaskGeometry::Rect { .. }),
+            "the rectangle tool creates a Rect geometry"
+        );
+
+        // Dragging each corner moves only that corner (the rect component is
+        // active after the add).
+        app.drag_mask_handle(MaskHandle::RectMin, [0.1, 0.15]);
+        app.drag_mask_handle(MaskHandle::RectMax, [0.9, 0.85]);
+        match &app.working.masks[0].components[1].geometry {
+            MaskGeometry::Rect { min, max, .. } => {
+                assert_eq!(*min, [0.1, 0.15], "min corner followed its handle");
+                assert_eq!(*max, [0.9, 0.85], "max corner followed its handle");
+            }
+            _ => panic!("expected a rect component"),
+        }
+        // Two corner handles, at the two corners.
+        let handles = mask_handles(&app.working.masks[0].components[1].geometry);
+        assert_eq!(handles.len(), 2, "rect exposes exactly two corner handles");
     }
 
     #[test]
