@@ -744,6 +744,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_roll_policy_unpacks_bursts() {
+        assert_eq!(RollPolicy::default(), RollPolicy::Unpack);
+    }
+
+    #[test]
     fn frames_to_import_applies_policy_only_to_rolls() {
         // Single-frame files always import their one frame.
         for p in [RollPolicy::Unpack, RollPolicy::First, RollPolicy::Skip] {
