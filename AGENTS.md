@@ -81,6 +81,25 @@ asks for local-only work.
   The keymap's own overlap check can't catch this (the collision is inside
   eframe, not our table). Pick a different letter for the default binding.
 
+## GUI Tooltips
+
+- Every develop-panel or masking-panel slider (anything rendered through
+  `slider`/`slider_with_response` in `crates/rpe-gui/src/main.rs`) must have a
+  one-line hover description, in the shared `"<Name> — <what it does>"`
+  format, added as an entry to `slider_description` (next to `slider`'s
+  definition). `slider_with_response` attaches it automatically via
+  `.on_hover_text`, so a new call site needs no extra code at the call
+  site — just the table entry.
+- This is enforced mechanically, not just by convention: the test
+  `smoke::slider_description_is_complete` renders the full develop panel and
+  a masking session (brush geometry + a range refinement) and fails if any
+  slider label it finds has no `slider_description` entry. A new slider that
+  ships without a description fails this test.
+- The same "wire one table, get consistency automatically" pattern is the
+  model for other repeated-widget-with-description needs (e.g. future
+  checkbox/button tooltips) — prefer a shared lookup keyed by label/id plus a
+  completeness test over hand-adding `.on_hover_text` at every call site.
+
 ## Release notes
 
 Every PR must include exactly one release-impact declaration in its body:

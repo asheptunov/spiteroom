@@ -7221,23 +7221,14 @@ impl RpeApp {
         });
         self.sharpen_mask_view = mask_gesture && masking_resp.is_pointer_button_down_on();
 
-        let (color_changed, color_resp) =
-            slider_with_response(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
-        edited |= color_changed;
-        color_resp.on_hover_text(
-            "Reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom.",
-        );
-        let (luma_changed, luma_resp) = slider_with_response(
+        edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+        edited |= slider(
             ui,
             "Luminance",
             &mut w.luma_nr,
             0.0..=100.0,
             d.luma_nr,
             fine,
-        );
-        edited |= luma_changed;
-        luma_resp.on_hover_text(
-            "Smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom.",
         );
 
         if edited {
@@ -8409,6 +8400,43 @@ fn fmt_bytes(b: u64) -> String {
     }
 }
 
+/// One-line hover description for a develop-panel slider, keyed by its label.
+/// Every label passed to [`slider`]/[`slider_with_response`] must have an
+/// entry here — `slider_description_is_complete` (in `mod smoke`) renders the
+/// full develop and masking panels and fails if any rendered slider's label
+/// falls through to `None`, so a new control can't ship without a tooltip.
+/// Format: `"<Name> — <what it does>"`.
+fn slider_description(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "Temp (K)" => "Temp (K) — white balance color temperature in Kelvin",
+        "Tint" => "Tint — green↔magenta white-balance shift",
+        "Exposure" => "Exposure — overall brightness in stops",
+        "Contrast" => "Contrast — spread between midtone highlights and shadows",
+        "Highlights" => "Highlights — recovers or darkens the brightest tones",
+        "Shadows" => "Shadows — lifts or deepens the darkest tones",
+        "Whites" => "Whites — sets the white clipping point",
+        "Blacks" => "Blacks — sets the black clipping point",
+        "Vibrance" => "Vibrance — boosts muted colors while protecting skin tones",
+        "Saturation" => "Saturation — boosts all colors' intensity equally",
+        "Dehaze" => "Dehaze — cuts atmospheric haze and adds local contrast",
+        "Amount" => "Amount — sharpening strength",
+        "Radius" => "Radius — size of the sharpened edge detail",
+        "Detail" => "Detail — how strongly sharpening affects fine texture vs. edges",
+        "Masking" => "Masking — limits sharpening to edges, protecting flat areas",
+        "Opacity" => "Opacity — overall strength multiplier for this mask's adjustments",
+        "Color" => "Color — reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom.",
+        "Luminance" => "Luminance — smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom.",
+        "Size" => "Size — brush diameter",
+        "Feather" => "Feather — softness of the brush or mask edge",
+        "Flow" => "Flow — how much effect each stroke pass applies",
+        "Density" => "Density — maximum strength a stroke can build up to",
+        "Low" => "Low — lower bound of the range mask",
+        "High" => "High — upper bound of the range mask",
+        "Range feather" => "Range feather — softness at the range mask's edge",
+        _ => return None,
+    })
+}
+
 /// A develop adjustment slider with three ergonomic extras over a bare
 /// [`egui::Slider`]: **double-click resets** to `default`, holding Shift (`fine`)
 /// slows the drag for precise tweaks, and positive values carry an explicit `+`
@@ -8482,6 +8510,10 @@ fn slider_with_response(
             }
         }),
     );
+    let resp = match slider_description(label) {
+        Some(desc) => resp.on_hover_text(desc),
+        None => resp,
+    };
 
     // Hold the anchor for the duration of the press; drop it on release so the
     // next drag re-anchors.
@@ -9678,6 +9710,47 @@ mod smoke {
         assert_eq!(harness.state().develop_tool_mode, DevelopToolMode::Versions);
     }
 
+    /// Every slider actually rendered by the develop and masking panels must
+    /// have a hover description (issue #228) — a new slider that forgets to
+    /// add one to `slider_description` fails this test instead of shipping
+    /// silently.
+    #[test]
+    fn slider_description_is_complete() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        fn slider_labels(harness: &egui_kittest::Harness<'_, RpeApp>) -> Vec<String> {
+            harness
+                .query_all_by_role(egui::accesskit::Role::Slider)
+                .filter_map(|n| n.accesskit_node().label())
+                .collect()
+        }
+
+        // Edit mode: white balance, tone, presence, and detail sliders.
+        let (app, id) = app_in_develop();
+        let harness = detail_harness(app, id);
+        let mut labels = slider_labels(&harness);
+
+        // Mask mode with a brush component (Size/Feather/Flow/Density) and a
+        // range refinement (Low/High/Range feather) enabled, plus the local
+        // adjustment sliders.
+        let (mut app, id) = app_in_develop();
+        app.set_develop_tool_mode(DevelopToolMode::Mask);
+        app.add_brush_mask();
+        app.working.masks[0].components[0].range = Some(RangeMask::default());
+        let harness = detail_harness(app, id);
+        labels.extend(slider_labels(&harness));
+
+        labels.sort();
+        labels.dedup();
+        assert!(!labels.is_empty(), "expected to find rendered sliders");
+        for label in &labels {
+            assert!(
+                slider_description(label).is_some(),
+                "slider {label:?} has no hover description in slider_description()"
+            );
+        }
+    }
+
     #[test]
     fn versions_mode_switches_between_history_and_snapshots() {
         use egui_kittest::kittest::Queryable;
@@ -9758,7 +9831,7 @@ mod smoke {
         }
         assert!(harness
             .query_by_label(
-                "Reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom."
+                "Color — reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom."
             )
             .is_some());
 
@@ -9768,7 +9841,7 @@ mod smoke {
         }
         assert!(harness
             .query_by_label(
-                "Smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom."
+                "Luminance — smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom."
             )
             .is_some());
 
