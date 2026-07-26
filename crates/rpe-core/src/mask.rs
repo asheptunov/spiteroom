@@ -465,11 +465,23 @@ fn auto_mask_weight(pixel: [f32; 3], reference: [f32; 3]) -> f32 {
 }
 
 /// The pre-local display pixel under a whole-frame working position, or
-/// `None` when it falls outside this render's buffer (region renders — the
-/// gate then passes through at 1.0, see the module docs).
+/// `None` when this render's buffer doesn't hold it (region renders — the gate
+/// then passes through at 1.0, see the module docs).
+///
+/// A stroke may legitimately spill past the frame edge — the GUI does not clamp
+/// paint positions (`img_uv`), so dragging the brush off the photo records
+/// stamp centers outside `[0, full)` — while the stamp's radius still reaches
+/// back into the image. Those off-canvas centers clamp to the nearest
+/// whole-frame pixel, whose color is the right reference for the part of the
+/// stamp that does land on the photo; without this, an edge-of-frame stroke
+/// would silently paint ungated. A center that is *inside* the frame but
+/// outside this buffer is the region-render case instead: those pixels
+/// genuinely aren't here, so the caller falls back to pure geometry.
 fn sample_at(disp: &[[f32; 3]], frame: &CoverageFrame, wx: f32, wy: f32) -> Option<[f32; 3]> {
-    let bx = (wx - frame.origin.0).floor();
-    let by = (wy - frame.origin.1).floor();
+    let cx = wx.clamp(0.0, (frame.full_w as f32 - 1.0).max(0.0));
+    let cy = wy.clamp(0.0, (frame.full_h as f32 - 1.0).max(0.0));
+    let bx = (cx - frame.origin.0).floor();
+    let by = (cy - frame.origin.1).floor();
     if bx < 0.0 || by < 0.0 {
         return None;
     }
@@ -1468,6 +1480,51 @@ mod tests {
         let with_disp = rasterize_with_range(&mask, &f, Some(&disp), |_, _| 1.0);
         let without_disp = rasterize_with_range(&mask, &f, None, |_, _| 1.0);
         assert_eq!(with_disp, without_disp);
+    }
+
+    #[test]
+    fn auto_mask_gates_stamps_whose_centers_spill_past_the_frame_edge() {
+        // The GUI does not clamp paint positions (`img_uv` — dragging off the
+        // photo is allowed and records off-canvas stamp centers), so a stamp
+        // centered outside the frame can still reach back into it. Such a
+        // stamp must gate on the nearest in-frame pixel, not paint ungated:
+        // otherwise Auto Mask silently stops working within one brush radius
+        // of the border.
+        let f = frame(64, 16);
+        let disp = edge_disp(64, 16, 10); // dark left of x=10, bright right
+
+        // One stamp centered 3.2 px off the left edge, radius 16 — its disc
+        // spans x = -19.2..12.8, crossing the color edge at x=10. The nearest
+        // in-frame pixel (column 0) is dark, so the bright side must stay out.
+        let spill = |auto_mask: bool| BrushStroke {
+            points: vec![StrokePoint {
+                pos: [-0.05, 0.5],
+                pressure: 1.0,
+            }],
+            size: 0.25,
+            feather: 0.0,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+            auto_mask,
+        };
+        let on = rasterize_with_range(&brush_mask(vec![spill(true)]), &f, Some(&disp), |_, _| 1.0);
+        let off =
+            rasterize_with_range(&brush_mask(vec![spill(false)]), &f, Some(&disp), |_, _| 1.0);
+
+        assert!(
+            at(&on, 64, 5, 8) > 0.9,
+            "dark side (matching the clamped reference) still paints"
+        );
+        assert_eq!(
+            at(&on, 64, 11, 8),
+            0.0,
+            "off-canvas stamp must still stop at the color edge"
+        );
+        assert!(
+            at(&off, 64, 11, 8) > 0.0,
+            "auto mask off: the stamp bleeds across (test would be vacuous otherwise)"
+        );
     }
 
     #[test]
