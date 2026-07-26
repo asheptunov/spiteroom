@@ -22,7 +22,8 @@ use std::thread;
 
 use egui::Context;
 use rpe_core::{
-    decode, CombineOp, CpuRenderer, Crop, DevelopSettings, MaskGeometry, RenderParams, Renderer,
+    decode, CombineOp, CpuRenderer, Crop, DevelopSettings, MaskGeometry, RasterSource,
+    RenderParams, Renderer,
 };
 
 /// Long-side cap for the inference render. The model itself works at
@@ -44,16 +45,90 @@ pub struct SubjectTarget {
     /// Add/Subtract/Intersect: Subject). Ignored for `NewMask`, whose single
     /// component is always the base.
     pub op: CombineOp,
-    /// Select Background (#269): bake the *complement* of the subject coverage,
-    /// so one click masks everything the subject model does **not** select.
-    /// Uses the same model; only the bake is inverted.
-    pub invert: bool,
+    /// Which AI selection to run (#236). `AiTarget::Background` bakes the
+    /// *complement* of the subject coverage (#269) — one click masks
+    /// everything the subject model does **not** select, using the same
+    /// model with only the bake direction inverted.
+    pub ai: AiTarget,
     /// The crop active when inference was launched (#270): the frame the
     /// worker's render — and therefore the baked raster's grid — actually
     /// spans. Anchoring the landed component to this crop (rather than
     /// whatever crop is current when the result lands, up to ~a minute
     /// later) keeps the selection on the content it was segmented from.
     pub anchor: Crop,
+}
+
+/// What the AI should select. `Subject`/`Background` run the ISNet
+/// salient-object model (#176, #269); the rest run the shared ADE20K semantic
+/// model (#236), where each is a set of class indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiTarget {
+    Subject,
+    /// The complement of `Subject` — same model, inverted bake.
+    Background,
+    Semantic(rpe_ai::SemanticTarget),
+}
+
+impl AiTarget {
+    /// Every target, in the order the "AI Select" menu lists them: the two
+    /// salient-object entries first (they predate the semantic model and are
+    /// what most photos want), then the scene classes.
+    pub const ALL: [AiTarget; 8] = [
+        AiTarget::Subject,
+        AiTarget::Background,
+        AiTarget::Semantic(rpe_ai::SemanticTarget::Sky),
+        AiTarget::Semantic(rpe_ai::SemanticTarget::Vegetation),
+        AiTarget::Semantic(rpe_ai::SemanticTarget::Water),
+        AiTarget::Semantic(rpe_ai::SemanticTarget::Building),
+        AiTarget::Semantic(rpe_ai::SemanticTarget::Person),
+        AiTarget::Semantic(rpe_ai::SemanticTarget::Ground),
+    ];
+
+    /// Menu label.
+    pub fn label(self) -> &'static str {
+        match self {
+            AiTarget::Subject => "Subject",
+            AiTarget::Background => "Background",
+            AiTarget::Semantic(t) => t.label(),
+        }
+    }
+
+    /// Hover text explaining what the entry selects.
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            AiTarget::Subject => {
+                "Select the photo's subject automatically (downloads a model on first use)"
+            }
+            AiTarget::Background => {
+                "Select everything except the subject — the complement of Subject (same model). \
+                 Unlike Lightroom, this is the complement of the detected subject only, not of people."
+            }
+            AiTarget::Semantic(t) => match t {
+                rpe_ai::SemanticTarget::Sky => "Select the sky (downloads a scene model on first use)",
+                rpe_ai::SemanticTarget::Vegetation => "Select trees, grass, and plants",
+                rpe_ai::SemanticTarget::Water => "Select water, sea, river, and lake",
+                rpe_ai::SemanticTarget::Building => "Select buildings and houses",
+                rpe_ai::SemanticTarget::Person => "Select people",
+                rpe_ai::SemanticTarget::Ground => "Select ground, road, sidewalk, sand, and land",
+            },
+        }
+    }
+
+    /// The label stored on the baked raster so the mask list can name it.
+    pub fn raster_source(self) -> RasterSource {
+        match self {
+            AiTarget::Subject => RasterSource::Subject,
+            AiTarget::Background => RasterSource::Background,
+            AiTarget::Semantic(t) => match t {
+                rpe_ai::SemanticTarget::Sky => RasterSource::Sky,
+                rpe_ai::SemanticTarget::Vegetation => RasterSource::Vegetation,
+                rpe_ai::SemanticTarget::Water => RasterSource::Water,
+                rpe_ai::SemanticTarget::Building => RasterSource::Building,
+                rpe_ai::SemanticTarget::Person => RasterSource::Person,
+                rpe_ai::SemanticTarget::Ground => RasterSource::Ground,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +167,16 @@ impl SubjectPhase {
             }
             SubjectPhase::Loading => "Preparing model…".into(),
             SubjectPhase::Rendering => "Rendering photo…".into(),
-            SubjectPhase::Segmenting => "Selecting subject…".into(),
+            SubjectPhase::Segmenting => "Selecting…".into(),
+        }
+    }
+
+    /// The status line, naming the target being selected so the eight menu
+    /// entries don't all report "Selecting subject…".
+    pub fn label_for(&self, ai: AiTarget) -> String {
+        match self {
+            SubjectPhase::Segmenting => format!("Selecting {}…", ai.label().to_lowercase()),
+            other => other.label(),
         }
     }
 }
@@ -117,8 +201,9 @@ impl SubjectSelector {
 
     /// The current phase's status line, while busy.
     pub fn status(&self) -> Option<String> {
-        self.in_flight.as_ref()?;
-        self.phase.as_ref().map(|p| p.label())
+        let (_, target) = self.in_flight.as_ref()?;
+        let ai = target.ai;
+        self.phase.as_ref().map(|p| p.label_for(ai))
     }
 
     /// Spawn the real job for `path` rendered with `settings`. A no-op while
@@ -135,13 +220,13 @@ impl SubjectSelector {
         }
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
-        let invert = target.invert;
+        let ai = target.ai;
         thread::spawn(move || {
             let send = |msg: SubjectMsg| {
                 let _ = tx.send(msg);
                 ctx2.request_repaint();
             };
-            match run_subject_job(&path, &settings, invert, &send) {
+            match run_subject_job(&path, &settings, ai, &send) {
                 Ok(geometry) => send(SubjectMsg::Done(geometry)),
                 Err(e) => send(SubjectMsg::Failed(e)),
             }
@@ -193,13 +278,18 @@ fn models_dir() -> PathBuf {
 fn run_subject_job(
     path: &std::path::Path,
     settings: &DevelopSettings,
-    invert: bool,
+    ai: AiTarget,
     send: &impl Fn(SubjectMsg),
 ) -> Result<MaskGeometry, String> {
-    use rpe_ai::SubjectBackend;
+    use rpe_ai::{SemanticBackend, SubjectBackend};
 
     let dir = models_dir();
-    let spec = rpe_ai::SUBJECT_MODEL;
+    // Each target picks its own model; the fetch/load/render/segment shape is
+    // identical either way.
+    let spec = match ai {
+        AiTarget::Subject | AiTarget::Background => rpe_ai::SUBJECT_MODEL,
+        AiTarget::Semantic(_) => rpe_ai::SEMANTIC_MODEL,
+    };
     if !rpe_ai::fetch::is_fetched(&spec, &dir) {
         send(SubjectMsg::Phase(SubjectPhase::Fetching {
             downloaded: 0,
@@ -228,8 +318,17 @@ fn run_subject_job(
 
     send(SubjectMsg::Phase(SubjectPhase::Loading));
     let model_path = rpe_ai::fetch::model_path(&spec, &dir);
-    let mut model =
-        rpe_ai::SubjectModel::load(&model_path, spec.side).map_err(|e| e.to_string())?;
+    // Load eagerly per job, as Select Subject already does: session build is the
+    // expensive part, but a mask is a one-shot user action, not a hot path.
+    let mut loaded = match ai {
+        AiTarget::Subject | AiTarget::Background => LoadedModel::Subject(Box::new(
+            rpe_ai::SubjectModel::load(&model_path, spec.side).map_err(|e| e.to_string())?,
+        )),
+        AiTarget::Semantic(_) => LoadedModel::Semantic(Box::new(
+            rpe_ai::SemanticModel::load(&model_path, spec.side, spec.mean, spec.std)
+                .map_err(|e| e.to_string())?,
+        )),
+    };
 
     send(SubjectMsg::Phase(SubjectPhase::Rendering));
     let decoded = decode(path).map_err(|e| e.to_string())?;
@@ -245,16 +344,33 @@ fn run_subject_job(
     }
 
     send(SubjectMsg::Phase(SubjectPhase::Segmenting));
-    let cov = model
-        .segment(&rgb, img.width, img.height)
-        .map_err(|e| e.to_string())?;
+    let cov = match (&mut loaded, ai) {
+        (LoadedModel::Subject(m), _) => m.segment(&rgb, img.width, img.height),
+        (LoadedModel::Semantic(m), AiTarget::Semantic(t)) => {
+            m.segment_classes(&rgb, img.width, img.height, t.classes())
+        }
+        // Unreachable: `loaded` is chosen from `ai` a few lines above.
+        (LoadedModel::Semantic(_), other) => {
+            return Err(format!("{} does not use the semantic model", other.label()))
+        }
+    }
+    .map_err(|e| e.to_string())?;
+
     let (w, h) = (cov.width as u32, cov.height as u32);
-    Ok(if invert {
+    let source = Some(ai.raster_source());
+    Ok(if matches!(ai, AiTarget::Background) {
         // Select Background: the complement of the subject.
-        MaskGeometry::raster_from_coverage_inverted(w, h, &cov.data)
+        MaskGeometry::raster_from_coverage_inverted_with_source(w, h, &cov.data, source)
     } else {
-        MaskGeometry::raster_from_coverage(w, h, &cov.data)
+        MaskGeometry::raster_from_coverage_with_source(w, h, &cov.data, source)
     })
+}
+
+/// The concrete model a job loaded, so the segment step can dispatch without
+/// boxing behind a shared trait the two backends don't have.
+enum LoadedModel {
+    Subject(Box<rpe_ai::SubjectModel>),
+    Semantic(Box<rpe_ai::SemanticModel>),
 }
 
 /// A [`SubjectSelector`] with a hand-driven worker end, so tests control
@@ -290,7 +406,7 @@ mod tests {
             asset: 7,
             kind,
             op: CombineOp::Add,
-            invert: false,
+            ai: AiTarget::Subject,
             anchor: Crop::default(),
         }
     }
@@ -345,22 +461,63 @@ mod tests {
     }
 
     #[test]
-    fn background_target_carries_the_invert_flag_through_to_the_outcome() {
-        // Select Background sets invert on the target; the flag survives the
-        // worker round-trip so the same start/poll plumbing serves both modes.
-        let bg = SubjectTarget {
-            asset: 7,
-            kind: SubjectTargetKind::NewMask,
-            op: CombineOp::Add,
-            invert: true,
-            anchor: Crop::default(),
-        };
-        let (mut s, tx) = hand_driven(bg);
-        tx.send(SubjectMsg::Done(raster_1x1())).unwrap();
-        match s.poll() {
-            Some(Ok((_, t))) => assert!(t.invert, "background target must report invert=true"),
-            other => panic!("expected Done, got {other:?}"),
+    fn every_ai_target_survives_the_worker_round_trip() {
+        // The chosen target rides SubjectTarget through the off-thread job, so
+        // the outcome knows which model ran and how to label the raster. All
+        // eight menu entries, not just the two that predate #236 — including
+        // Background, whose invert semantics now live entirely in `ai`
+        // (#270 added `anchor` alongside it).
+        for ai in AiTarget::ALL {
+            let t0 = SubjectTarget {
+                asset: 7,
+                kind: SubjectTargetKind::NewMask,
+                op: CombineOp::Add,
+                ai,
+                anchor: Crop::default(),
+            };
+            let (mut s, tx) = hand_driven(t0);
+            tx.send(SubjectMsg::Done(raster_1x1())).unwrap();
+            match s.poll() {
+                Some(Ok((_, t))) => assert_eq!(t.ai, ai, "{} did not survive", ai.label()),
+                other => panic!("expected Done for {}, got {other:?}", ai.label()),
+            }
         }
+    }
+
+    #[test]
+    fn semantic_targets_carry_their_ade20k_classes() {
+        // Sky is the marquee target and its index is easy to get wrong (the
+        // canonical CSV is 1-based, the tensor is 0-based).
+        let AiTarget::Semantic(sky) = AiTarget::Semantic(rpe_ai::SemanticTarget::Sky) else {
+            unreachable!()
+        };
+        assert_eq!(sky.classes(), &[2]);
+    }
+
+    #[test]
+    fn each_target_maps_to_its_own_raster_source_label() {
+        // The mask list names a raster by its source, so the mapping must be
+        // total and must not collapse two targets onto one label.
+        let mut labels: Vec<&str> = Vec::new();
+        for ai in AiTarget::ALL {
+            let label = ai.raster_source().label();
+            assert_eq!(label, ai.label(), "menu and mask-list labels must agree");
+            assert!(!labels.contains(&label), "duplicate label {label}");
+            labels.push(label);
+        }
+        assert_eq!(labels.len(), 8);
+    }
+
+    #[test]
+    fn the_status_line_names_the_target_being_selected() {
+        let sky = AiTarget::Semantic(rpe_ai::SemanticTarget::Sky);
+        assert_eq!(SubjectPhase::Segmenting.label_for(sky), "Selecting sky…");
+        assert_eq!(
+            SubjectPhase::Segmenting.label_for(AiTarget::Subject),
+            "Selecting subject…"
+        );
+        // Non-segmenting phases are target-independent.
+        assert_eq!(SubjectPhase::Loading.label_for(sky), "Preparing model…");
     }
 
     #[test]

@@ -1361,9 +1361,13 @@ fn geometry_label(geometry: &MaskGeometry) -> &'static str {
         MaskGeometry::Linear { .. } => "Linear",
         MaskGeometry::Radial { .. } => "Radial",
         MaskGeometry::Rect { .. } => "Rectangle",
-        // Today only Select Subject bakes rasters, so name them for the
-        // feature (Lightroom's label), not the storage format.
-        MaskGeometry::Raster { .. } => "Subject",
+        // Rasters are named for the AI selection that baked them, not the
+        // storage format. Catalogs written before #236 carry no source, and the
+        // only selection that could have made them was Select Subject.
+        MaskGeometry::Raster { source, .. } => match source {
+            Some(s) => s.label(),
+            None => "Subject",
+        },
     }
 }
 
@@ -2459,7 +2463,7 @@ impl RpeApp {
             ),
         };
         let mut action = None;
-        let mut subject_choice = None;
+        let mut ai_choice = None;
         let menu = ui.menu_button(label, |ui| {
             ui.set_min_width(150.0);
             ui.label("Choose a mask component");
@@ -2493,32 +2497,27 @@ impl RpeApp {
             }
             if let Some((asset, path)) = &subject_input {
                 ui.separator();
-                if ui
-                    .add_enabled(!subject_busy, egui::Button::new("Subject"))
-                    .on_hover_text("Use the photo's detected subject (AI)")
-                    .clicked()
-                {
-                    subject_choice = Some((*asset, path.clone(), false));
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(!subject_busy, egui::Button::new("Background"))
-                    .on_hover_text("Use the complement of the detected subject (AI)")
-                    .clicked()
-                {
-                    subject_choice = Some((*asset, path.clone(), true));
-                    ui.close();
+                // Every AI Select entry (#236), not just Subject/Background.
+                for ai in subject_select::AiTarget::ALL {
+                    if ui
+                        .add_enabled(!subject_busy, egui::Button::new(ai.label()))
+                        .on_hover_text(ai.tooltip())
+                        .clicked()
+                    {
+                        ai_choice = Some((*asset, path.clone(), ai));
+                        ui.close();
+                    }
                 }
             }
         });
         menu.response.on_hover_text(hint);
-        if let Some((asset, path, invert)) = subject_choice {
-            self.start_subject_component(ui.ctx(), asset, path, mask_idx, op, invert);
+        if let Some((asset, path, ai)) = ai_choice {
+            self.start_subject_component(ui.ctx(), asset, path, mask_idx, op, ai);
         }
         action
     }
 
-    /// Launch Select Subject as a combine component on mask `mask_idx` with the
+    /// Launch an AI selection as a combine component on mask `mask_idx` with the
     /// given op — the async equivalent of an `Add`/`Subtract`/`Intersect` tool
     /// button. The op rides `SubjectTarget` so it survives the off-thread job and
     /// is applied when the baked raster lands (see `pump_subject_select`). The
@@ -2533,7 +2532,7 @@ impl RpeApp {
         path: std::path::PathBuf,
         mask_idx: usize,
         op: CombineOp,
-        invert: bool,
+        ai: subject_select::AiTarget,
     ) {
         self.subject_error = None;
         let anchor = self.working.crop.unwrap_or_default();
@@ -2545,7 +2544,7 @@ impl RpeApp {
                 asset,
                 kind: subject_select::SubjectTargetKind::AddToMask(mask_idx),
                 op,
-                invert,
+                ai,
                 anchor,
             },
         );
@@ -7954,52 +7953,34 @@ impl RpeApp {
                 mask_action = Some(MaskAction::AddGeometry(default_radial_geometry()));
             }
             if let Some((id, path)) = &subject_input {
-                if ui
-                    .add_enabled(!subject_busy, egui::Button::new("Subject"))
-                    .on_hover_text(
-                        "Select the photo's subject automatically \
-                         (downloads a model on first use)",
-                    )
-                    .clicked()
-                {
-                    self.subject_error = None;
-                    self.subject.start(
-                        ui.ctx(),
-                        path.clone(),
-                        self.working.clone(),
-                        subject_select::SubjectTarget {
-                            asset: *id,
-                            kind: subject_select::SubjectTargetKind::NewMask,
-                            // A new mask's single component is the base; op is ignored.
-                            op: CombineOp::Add,
-                            invert: false,
-                            anchor: self.working.crop.unwrap_or_default(),
-                        },
-                    );
-                }
-                if ui
-                    .add_enabled(!subject_busy, egui::Button::new("Background"))
-                    .on_hover_text(
-                        "Select everything except the subject — the complement of \
-                         Subject (uses the same model). Unlike Lightroom, this is \
-                         the complement of the detected subject only, not of people.",
-                    )
-                    .clicked()
-                {
-                    self.subject_error = None;
-                    self.subject.start(
-                        ui.ctx(),
-                        path.clone(),
-                        self.working.clone(),
-                        subject_select::SubjectTarget {
-                            asset: *id,
-                            kind: subject_select::SubjectTargetKind::NewMask,
-                            op: CombineOp::Add,
-                            invert: true,
-                            anchor: self.working.crop.unwrap_or_default(),
-                        },
-                    );
-                }
+                // One menu for every AI selection (#236), rather than a button
+                // per target — the Add row is already wide, and this is the
+                // shape Lightroom's "Create Mask" list uses.
+                ui.menu_button("AI Select ⏷", |ui| {
+                    for ai in subject_select::AiTarget::ALL {
+                        if ui
+                            .add_enabled(!subject_busy, egui::Button::new(ai.label()))
+                            .on_hover_text(ai.tooltip())
+                            .clicked()
+                        {
+                            self.subject_error = None;
+                            self.subject.start(
+                                ui.ctx(),
+                                path.clone(),
+                                self.working.clone(),
+                                subject_select::SubjectTarget {
+                                    asset: *id,
+                                    kind: subject_select::SubjectTargetKind::NewMask,
+                                    // A new mask's single component is the base; op is ignored.
+                                    op: CombineOp::Add,
+                                    ai,
+                                    anchor: self.working.crop.unwrap_or_default(),
+                                },
+                            );
+                            ui.close();
+                        }
+                    }
+                });
             }
         });
 
@@ -8011,10 +7992,7 @@ impl RpeApp {
             });
         }
         if let Some(err) = &self.subject_error {
-            ui.colored_label(
-                ui.visuals().error_fg_color,
-                format!("Select Subject: {err}"),
-            );
+            ui.colored_label(ui.visuals().error_fg_color, format!("AI Select: {err}"));
         }
 
         // Overlay toggle.
@@ -10854,6 +10832,68 @@ mod smoke {
     }
 
     #[test]
+    fn the_ai_select_menu_offers_every_target_in_the_new_mask_row() {
+        // The menu is the only way to reach an AI selection now that the
+        // Subject/Background buttons are gone (#236), so pin that opening it
+        // really lists all eight entries. Deliberately does not *click* one: a
+        // click starts the real worker, which would fetch a 187 MB model before
+        // it could fail on the fake asset's path.
+        use egui_kittest::kittest::Queryable;
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.masking_controls(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 700.0));
+        harness.run();
+
+        // The entries live in a popup, so the menu must be opened first.
+        harness.get_by_label("AI Select ⏷").click();
+        harness.run();
+
+        for ai in subject_select::AiTarget::ALL {
+            harness.get_by_label(ai.label());
+        }
+        assert!(
+            !harness.state().subject.is_busy(),
+            "opening the menu must not start a job"
+        );
+    }
+
+    #[test]
+    fn a_labeled_raster_shows_its_target_in_the_mask_list() {
+        // The mask list used to hardcode "Subject" for every raster; now it
+        // names the selection that baked it, and still says "Subject" for
+        // pre-#236 catalogs that carry no source.
+        let cov = [1.0f32, 0.0];
+        assert_eq!(
+            geometry_label(&MaskGeometry::raster_from_coverage_with_source(
+                2,
+                1,
+                &cov,
+                Some(rpe_core::RasterSource::Sky),
+            )),
+            "Sky"
+        );
+        assert_eq!(
+            geometry_label(&MaskGeometry::raster_from_coverage_with_source(
+                2,
+                1,
+                &cov,
+                Some(rpe_core::RasterSource::Building),
+            )),
+            "Building"
+        );
+        assert_eq!(
+            geometry_label(&MaskGeometry::raster_from_coverage(2, 1, &cov)),
+            "Subject",
+            "a sourceless raster predates targets and was a Subject selection"
+        );
+    }
+
+    #[test]
     fn img_uv_inverts_the_image_rect() {
         // Screen point -> normalized frame coord, the inverse of the image
         // rect the preview paints under (any) zoom/pan.
@@ -11277,7 +11317,7 @@ mod smoke {
             asset,
             kind,
             op: CombineOp::Add,
-            invert: false,
+            ai: subject_select::AiTarget::Subject,
             anchor: Crop::default(),
         }
     }
