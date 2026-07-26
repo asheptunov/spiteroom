@@ -310,10 +310,12 @@ fn geometry_coverage(
         MaskGeometry::Rect { min, max, feather } => {
             fill_rect(&mut cov, *min, *max, *feather, frame)
         }
+        // `source` is a display label only; it never affects rasterization.
         MaskGeometry::Raster {
             width,
             height,
             data,
+            source: _,
         } => fill_raster(&mut cov, *width, *height, data, frame),
     }
     cov
@@ -1053,11 +1055,13 @@ mod tests {
                 width: 4,
                 height: 4,
                 data: vec![255; 3], // truncated
+                source: None,
             },
             MaskGeometry::Raster {
                 width: 0,
                 height: 4,
                 data: Vec::new(),
+                source: None,
             },
         ] {
             let cov = rasterize_coverage(&Mask::from_geometry(geometry), &f);
