@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "266",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Turn on Auto Mask while brushing a local adjustment so strokes follow edges instead of bleeding across them."
+}

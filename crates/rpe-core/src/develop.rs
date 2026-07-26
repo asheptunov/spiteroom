@@ -241,6 +241,13 @@ pub struct BrushStroke {
     pub density: f32,
     /// Subtract this stroke from the mask instead of adding to it.
     pub erase: bool,
+    /// Lightroom's "Auto Mask": gate each stamp on how close the underlying
+    /// pixel's color is to the sample under that stamp's center, so a stroke
+    /// stops at edges instead of bleeding across them. Applies to erase
+    /// strokes too. `#[serde(default)]` keeps `false` — today's behavior —
+    /// for catalogs written before this existed, so they render unchanged.
+    #[serde(default)]
+    pub auto_mask: bool,
 }
 
 /// How a mask's coverage is defined. Every variant compiles down to the same
@@ -511,6 +518,21 @@ impl Mask {
             invert: false,
             opacity: 1.0,
         }
+    }
+
+    /// True when resolving this mask needs the render's pre-local
+    /// display-referred pixels: a range refinement, or an Auto Mask brush
+    /// stroke. Masks that need neither never pay for the extra buffer.
+    pub fn needs_pixels(&self) -> bool {
+        !self.adjustments.is_identity()
+            && self.opacity > 0.0
+            && self.components.iter().any(|c| {
+                c.range.is_some()
+                    || matches!(
+                        &c.geometry,
+                        MaskGeometry::Brush { strokes } if strokes.iter().any(|s| s.auto_mask)
+                    )
+            })
     }
 }
 
@@ -939,6 +961,7 @@ mod tests {
                     flow: 1.0,
                     density: 1.0,
                     erase: false,
+                    auto_mask: false,
                 }],
             })],
             adjustments: LocalAdjustments {
@@ -988,6 +1011,87 @@ mod tests {
         ));
         assert_eq!(legacy.components[0].op, CombineOp::Add);
         assert!(legacy.invert);
+    }
+
+    #[test]
+    fn brush_stroke_auto_mask_defaults_to_false_when_absent() {
+        // Catalogs written before Auto Mask existed have no `auto_mask` key —
+        // they must deserialize to `false`, today's behavior.
+        let stroke: BrushStroke = serde_json::from_str(
+            r#"{"points":[],"size":0.1,"feather":0.5,"flow":1.0,"density":1.0,"erase":false}"#,
+        )
+        .unwrap();
+        assert!(!stroke.auto_mask);
+
+        // A stroke with `auto_mask: true` round-trips.
+        let with_auto_mask = BrushStroke {
+            points: vec![],
+            size: 0.1,
+            feather: 0.5,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+            auto_mask: true,
+        };
+        let json = serde_json::to_string(&with_auto_mask).unwrap();
+        let back: BrushStroke = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, with_auto_mask);
+        assert!(back.auto_mask);
+    }
+
+    #[test]
+    fn masks_without_range_or_auto_mask_need_no_pixels() {
+        // A plain brush mask with real adjustments but no range gate and no
+        // auto-mask stroke never needs the pre-local buffer.
+        let plain_stroke = BrushStroke {
+            points: vec![],
+            size: 0.1,
+            feather: 0.5,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+            auto_mask: false,
+        };
+        let mut mask = Mask {
+            components: vec![MaskComponent::new(MaskGeometry::Brush {
+                strokes: vec![plain_stroke.clone()],
+            })],
+            adjustments: LocalAdjustments {
+                exposure: 0.5,
+                ..Default::default()
+            },
+            invert: false,
+            opacity: 1.0,
+        };
+        assert!(!mask.needs_pixels());
+
+        // Setting `auto_mask` on the stroke flips it to true.
+        let auto_mask_stroke = BrushStroke {
+            auto_mask: true,
+            ..plain_stroke.clone()
+        };
+        mask.components[0].geometry = MaskGeometry::Brush {
+            strokes: vec![auto_mask_stroke],
+        };
+        assert!(mask.needs_pixels());
+
+        // A ranged component also needs pixels, independent of auto_mask.
+        let mut ranged = mask.clone();
+        ranged.components[0].geometry = MaskGeometry::Brush {
+            strokes: vec![plain_stroke.clone()],
+        };
+        ranged.components[0].range = Some(RangeMask::default());
+        assert!(ranged.needs_pixels());
+
+        // Identity adjustments or zero opacity short-circuit to false even
+        // with an auto-mask stroke present.
+        let mut identity_adjustments = mask.clone();
+        identity_adjustments.adjustments = LocalAdjustments::default();
+        assert!(!identity_adjustments.needs_pixels());
+
+        let mut zero_opacity = mask.clone();
+        zero_opacity.opacity = 0.0;
+        assert!(!zero_opacity.needs_pixels());
     }
 
     #[test]

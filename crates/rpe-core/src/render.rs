@@ -9,7 +9,7 @@
 //!   4. **Noise reduction** — full-resolution Color/Luminance Detail controls
 //!      applied in camera space. The settings-free head retains full-roi
 //!      quarter-resolution planes; the tail resolves amounts and optional
-//!      stronger filtering before both range masks and final output.
+//!      stronger filtering before both range/auto-mask masks and final output.
 //!   5. **Color space** — camera-native RGB → linear sRGB via the color matrix.
 //!   6. **Camera profile** — the base look applied on every render: a baseline
 //!      exposure (linear) plus a medium-contrast base tone curve, so a default
@@ -1085,7 +1085,7 @@ impl LocalPass {
         raw: &DecodedRaw,
         settings: &DevelopSettings,
         calib: &Calibration,
-        range_disp: Option<&[[f32; 3]]>,
+        pre_local: Option<&[[f32; 3]]>,
     ) -> Option<LocalPass> {
         let a = &m.adjustments;
         if a.is_identity() || m.opacity <= 0.0 {
@@ -1127,12 +1127,13 @@ impl LocalPass {
             orientation,
             crop: settings.crop.unwrap_or_default(),
         };
-        // Gate coverage by each ranged component's underlying-pixel weight when
-        // a range refinement is present (and the display buffer was supplied);
+        // Gate coverage by each ranged component's underlying-pixel weight and
+        // any Auto Mask brush stroke's per-stamp color gate when this mask
+        // needs the render's pixels (and the display buffer was supplied);
         // otherwise the fast geometry-only fold.
-        let coverage = match range_disp {
-            Some(disp) if m.components.iter().any(|c| c.range.is_some()) => {
-                rasterize_with_range(m, &frame, |i, comp| {
+        let coverage = match pre_local {
+            Some(disp) if m.needs_pixels() => {
+                rasterize_with_range(m, &frame, Some(disp), |i, comp| {
                     comp.range.map_or(1.0, |r| r.weight(disp[i]))
                 })
             }
@@ -1791,16 +1792,13 @@ fn develop_display(
         });
     let color_adj = ColorAdjust::from_settings(settings, base_chroma, look.chroma_by_luma, calib);
 
-    // If any mask uses a range refinement, precompute the pre-local
-    // display-referred value per pixel so `LocalPass::build` can gate coverage
-    // on it. Mirrors the `disp` computed in the main loop below (up to, but not
-    // including, the local passes themselves).
-    let needs_range = settings.masks.iter().any(|m| {
-        !m.adjustments.is_identity()
-            && m.opacity > 0.0
-            && m.components.iter().any(|c| c.range.is_some())
-    });
-    let range_pixel = |cam: [f32; 3]| -> [f32; 3] {
+    // If any mask uses a range refinement or an Auto Mask brush stroke,
+    // precompute the pre-local display-referred value per pixel so
+    // `LocalPass::build` can gate coverage on it. Mirrors the `disp` computed
+    // in the main loop below (up to, but not including, the local passes
+    // themselves).
+    let needs_pixels = settings.masks.iter().any(Mask::needs_pixels);
+    let pre_local_pixel = |cam: [f32; 3]| -> [f32; 3] {
         let lin = [
             cam[0] * wb[0] * exposure_gain,
             cam[1] * wb[1] * exposure_gain,
@@ -1823,11 +1821,11 @@ fn develop_display(
         }
         disp
     };
-    let range_disp: Option<Vec<[f32; 3]>> = needs_range.then(|| match denoise.as_ref() {
+    let pre_local_disp: Option<Vec<[f32; 3]>> = needs_pixels.then(|| match denoise.as_ref() {
         Some(pass) => (0..out_w * out_h)
-            .map(|i| range_pixel(denoised_camera_pixel(working, pass, i % out_w, i / out_w)))
+            .map(|i| pre_local_pixel(denoised_camera_pixel(working, pass, i % out_w, i / out_w)))
             .collect(),
-        None => working.cam.iter().copied().map(range_pixel).collect(),
+        None => working.cam.iter().copied().map(pre_local_pixel).collect(),
     });
 
     // Local-adjustment masks, rasterized to coverage over this render's
@@ -1839,7 +1837,7 @@ fn develop_display(
             return None;
         }
         if let Some(pass) =
-            LocalPass::build(m, working, raw, settings, calib, range_disp.as_deref())
+            LocalPass::build(m, working, raw, settings, calib, pre_local_disp.as_deref())
         {
             locals.push(pass);
         }
@@ -2493,6 +2491,7 @@ mod tests {
                     flow: 1.0,
                     density: 1.0,
                     erase: false,
+                    auto_mask: false,
                 }],
             })],
             adjustments,
@@ -2724,6 +2723,7 @@ mod tests {
                     flow: 1.0,
                     density: 1.0,
                     erase: false,
+                    auto_mask: false,
                 }],
             })],
             adjustments: LocalAdjustments {
@@ -2766,6 +2766,7 @@ mod tests {
                         flow: 1.0,
                         density: 1.0,
                         erase: false,
+                        auto_mask: false,
                     }],
                 })],
                 adjustments: LocalAdjustments {
@@ -2793,6 +2794,132 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn auto_mask_brush_gates_on_the_pre_local_image() {
+        // A 16x16 sensor with a hard dark/bright split at x=8 (values vary
+        // only by x, so demosaic reproduces the step as neutral gray on both
+        // sides). Both halves stay well under the white level so a +2EV local
+        // exposure never clips either one to pure white — a clipped pixel
+        // can't show whether it was gated or not. An auto-mask stroke
+        // centered on the dark half, sized to overrun the split, must
+        // brighten the dark side and leave the bright side exactly untouched
+        // — the gate rejects it at rasterize time.
+        let raw = synth_raw(
+            16,
+            16,
+            1000,
+            [1.0; 4],
+            None,
+            |x, _| if x < 8 { 20 } else { 240 },
+        );
+        let mut plain = linear_settings();
+        plain.sharpen.amount = 0.0;
+
+        let auto_stroke = BrushStroke {
+            points: vec![StrokePoint {
+                pos: [0.25, 0.5],
+                pressure: 1.0,
+            }],
+            size: 0.75,
+            feather: 0.0,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+            auto_mask: true,
+        };
+        let build = |stroke: BrushStroke| {
+            let mut s = plain.clone();
+            s.masks = vec![Mask {
+                components: vec![MaskComponent::new(MaskGeometry::Brush {
+                    strokes: vec![stroke],
+                })],
+                adjustments: LocalAdjustments {
+                    exposure: 2.0,
+                    ..Default::default()
+                },
+                invert: false,
+                opacity: 1.0,
+            }];
+            s
+        };
+
+        let plain_out = render(&raw, &plain, &RenderParams::full()).image;
+        let masked_out = render(&raw, &build(auto_stroke.clone()), &RenderParams::full()).image;
+
+        let px = |img: &RenderedImage, x: usize, y: usize| -> [u8; 4] {
+            let i = (y * img.width + x) * 4;
+            [
+                img.rgba[i],
+                img.rgba[i + 1],
+                img.rgba[i + 2],
+                img.rgba[i + 3],
+            ]
+        };
+
+        assert!(
+            px(&masked_out, 2, 8)[0] > px(&plain_out, 2, 8)[0],
+            "dark side must brighten under the auto-masked stroke"
+        );
+        assert_eq!(
+            px(&masked_out, 13, 8),
+            px(&plain_out, 13, 8),
+            "bright side must be exactly unchanged: the auto-mask gate rejected it"
+        );
+
+        // The same geometric stroke with auto_mask off *does* bleed onto the
+        // bright side, so the assertion above isn't vacuously true.
+        let mut off_stroke = auto_stroke;
+        off_stroke.auto_mask = false;
+        let unguarded_out = render(&raw, &build(off_stroke), &RenderParams::full()).image;
+        assert_ne!(
+            px(&unguarded_out, 13, 8),
+            px(&plain_out, 13, 8),
+            "without auto mask the same stroke must bleed onto the bright side"
+        );
+    }
+
+    #[test]
+    fn existing_brush_masks_render_identically_after_auto_mask() {
+        // AC3: a plain brush mask (no auto_mask, no range) must still
+        // reproduce the equivalent global tone/color sliders bit-for-bit —
+        // the same #83 equivalence discipline as
+        // `full_coverage_mask_reproduces_the_global_tone_and_color_sliders`,
+        // now exercised through the auto-mask-aware code paths. Paired with
+        // `masks_without_range_or_auto_mask_need_no_pixels` (develop.rs),
+        // which proves `needs_pixels() == false` for this exact mask shape,
+        // so "the old path is literally untouched" is mechanical, not visual.
+        let raw = synth_raw(16, 16, 1000, [1.0; 4], None, |x, y| {
+            (90 + x * 19 + y * 27) as u16
+        });
+        let adj = LocalAdjustments {
+            contrast: 18.0,
+            highlights: -12.0,
+            shadows: 20.0,
+            whites: 8.0,
+            blacks: -10.0,
+            saturation: 15.0,
+            vibrance: -8.0,
+            ..Default::default()
+        };
+        let mask = full_mask(adj);
+        assert!(!mask.needs_pixels(), "plain brush mask needs no pixels");
+
+        let mut global = linear_settings();
+        global.contrast = adj.contrast;
+        global.highlights = adj.highlights;
+        global.shadows = adj.shadows;
+        global.whites = adj.whites;
+        global.blacks = adj.blacks;
+        global.saturation = adj.saturation;
+        global.vibrance = adj.vibrance;
+        let mut masked = linear_settings();
+        masked.masks = vec![mask];
+
+        let a = render(&raw, &global, &RenderParams::full());
+        let b = render(&raw, &masked, &RenderParams::full());
+        assert_eq!(a.image.rgba, b.image.rgba);
     }
 
     /// Settings that bypass the base look: the fitted Camera profile is
