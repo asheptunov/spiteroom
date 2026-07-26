@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "315-import",
+  "section": "Changed",
+  "area": "Import",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Burst frames are extracted to their own files by default when importing, so any single frame can be deleted independently."
+}
