@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "313",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Move a linear or radial gradient mask by dragging it directly, and adjust a radial mask's feather by dragging its inner ring."
+}
