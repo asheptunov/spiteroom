@@ -45,14 +45,36 @@ pub enum DevelopAction {
     ExternalUpdate,
 }
 
-/// One named Develop version. #160 exposes only the Primary version.
+/// One named Develop version. Every asset has exactly one non-deletable
+/// Primary version (`is_primary`, `ordinal` 1) plus zero or more alternatives,
+/// each independently editable (#276). Display order is Primary first, then
+/// alternatives by `ordinal` ascending — ordinals are assigned monotonically
+/// per asset and are never reused, even after a version is deleted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DevelopVersion {
     pub id: DevelopVersionId,
     pub asset_id: AssetId,
+    /// Stable creation order within the asset; 1 for Primary. Immutable and
+    /// never reused, including after this version is deleted.
+    pub ordinal: i64,
     pub name: String,
     pub is_primary: bool,
     pub develop: DevelopSettings,
+}
+
+/// A compact view of an asset's version set, attached to [`Asset`] so a caller
+/// (CLI, GUI) can show version info without a second round-trip: which version
+/// is currently selected, and how many versions exist in total.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionSummary {
+    pub active_version_id: DevelopVersionId,
+    pub active_version_name: String,
+    pub active_is_primary: bool,
+    /// Immutable ordinal of the active version; 1 for Primary.
+    pub active_ordinal: i64,
+    /// Total number of versions (Primary + alternatives) for this asset. Always
+    /// >= 1.
+    pub version_count: usize,
 }
 
 /// One immutable, complete Develop state in the durable History timeline.
@@ -331,15 +353,23 @@ pub struct Asset {
     pub captured_at: Option<String>,
 
     pub metadata: ImageMetadata,
+    /// The *selected* version's Develop state (Primary unless the user has
+    /// switched to an alternative; see [`Self::versions`]). Previously always
+    /// the Primary version's state before #276 introduced alternatives.
     pub develop: DevelopSettings,
     pub cull: CullState,
 
     /// True if the original file was not found at last check.
     pub missing: bool,
+
+    /// Which Develop version is currently selected for this photo, and how
+    /// many versions it has in total (#276).
+    pub versions: VersionSummary,
 }
 
 impl Asset {
-    /// Whether this asset carries any develop edits.
+    /// Whether the *selected* version carries any develop edits (see
+    /// [`Self::develop`]).
     pub fn is_edited(&self) -> bool {
         !self.develop.is_identity()
     }

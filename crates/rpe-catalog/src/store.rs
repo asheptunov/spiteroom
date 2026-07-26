@@ -14,7 +14,7 @@ use crate::integrity::{self, IntegrityReport};
 use crate::model::{
     Asset, AssetId, ColorLabel, CullState, DevelopAction, DevelopHistoryEntry, DevelopHistoryId,
     DevelopSnapshot, DevelopSnapshotId, DevelopVersion, DevelopVersionId, Flag, ImportId,
-    SnapshotSource,
+    SnapshotSource, VersionSummary,
 };
 
 /// A side-effect-free peek at a catalog file's schema version and asset
@@ -102,7 +102,8 @@ pub struct ImportInfo {
 /// v3 = burst-frame extraction provenance (`assets.roll_origin`).
 /// v4 = per-version current Develop state and durable Develop History.
 /// v5 = named Develop snapshots.
-pub const SCHEMA_VERSION: i32 = 5;
+/// v6 = per-asset active (selected) Develop version, defaulting to Primary.
+pub const SCHEMA_VERSION: i32 = 6;
 
 /// A catalog database.
 pub struct Catalog {
@@ -258,6 +259,10 @@ impl Catalog {
                 }
                 if from == 4 {
                     self.migrate_v4_to_v5()?;
+                    from = 5;
+                }
+                if from == 5 {
+                    self.migrate_v5_to_v6()?;
                 }
                 report.migrated_from = Some(version);
             } else {
@@ -357,6 +362,12 @@ impl Catalog {
             );
             CREATE INDEX IF NOT EXISTS idx_develop_snapshots_version_id_desc
                 ON develop_snapshots(version_id, id DESC);
+
+            CREATE TABLE IF NOT EXISTS asset_active_versions (
+                asset_id   INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+                version_id INTEGER NOT NULL UNIQUE,
+                FOREIGN KEY (asset_id, version_id) REFERENCES develop_versions(asset_id, id)
+            );
 
             CREATE TABLE IF NOT EXISTS tags (
                 id   INTEGER PRIMARY KEY,
@@ -604,6 +615,28 @@ impl Catalog {
         Ok(())
     }
 
+    /// v5 -> v6: add the per-asset active (selected) Develop version mapping
+    /// (#276). Purely additive (new table only), so unlike `migrate_v0_to_v1`
+    /// this needs no rebuild of `develop_versions` — the composite
+    /// `UNIQUE (asset_id, id)` the FK relies on already exists as of v3->v4.
+    /// Every existing asset selects its Primary version.
+    fn migrate_v5_to_v6(&self) -> Result<()> {
+        self.conn.execute_batch(
+            r#"
+            BEGIN;
+            CREATE TABLE asset_active_versions (
+                asset_id   INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+                version_id INTEGER NOT NULL UNIQUE,
+                FOREIGN KEY (asset_id, version_id) REFERENCES develop_versions(asset_id, id)
+            );
+            INSERT INTO asset_active_versions (asset_id, version_id)
+                SELECT asset_id, id FROM develop_versions WHERE is_primary = 1;
+            COMMIT;
+            "#,
+        )?;
+        Ok(())
+    }
+
     /// Number of catalogued assets.
     pub fn count(&self) -> Result<u64> {
         let n: i64 = self
@@ -656,6 +689,10 @@ impl Catalog {
                (version_id, created_at, action_key, label, develop_json)
                VALUES (?1, ?2, 'import', 'Imported', ?3)"#,
             params![version_id, created_at, develop_json],
+        )?;
+        tx.execute(
+            "INSERT INTO asset_active_versions (asset_id, version_id) VALUES (?1, ?2)",
+            params![asset_id, version_id],
         )?;
         tx.commit()?;
         Ok(asset_id)
@@ -888,30 +925,296 @@ impl Catalog {
         Ok(assets)
     }
 
-    /// The Primary Develop version for an asset. #160 always edits this one.
+    /// The Primary Develop version for an asset. Every asset has exactly one.
     pub fn primary_version(&self, asset_id: AssetId) -> Result<DevelopVersion> {
         self.conn
             .query_row(
-                r#"SELECT id, asset_id, name, is_primary, current_develop_json
+                r#"SELECT id, asset_id, ordinal, name, is_primary, current_develop_json
                    FROM develop_versions
                    WHERE asset_id = ?1 AND is_primary = 1"#,
                 params![asset_id],
-                |row| {
-                    let json: String = row.get(4)?;
-                    Ok(DevelopVersion {
-                        id: row.get(0)?,
-                        asset_id: row.get(1)?,
-                        name: row.get(2)?,
-                        is_primary: row.get::<_, i64>(3)? != 0,
-                        develop: DevelopSettings::from_json(&json)
-                            .map_err(|e| from_serde("current_develop_json", e))?,
-                    })
-                },
+                row_to_version,
             )
             .map_err(|error| match error {
                 rusqlite::Error::QueryReturnedNoRows => CatalogError::AssetNotFound(asset_id),
                 other => other.into(),
             })
+    }
+
+    /// Every Develop version for an asset, Primary first, then alternatives by
+    /// immutable `ordinal` ascending. Names never affect order.
+    pub fn develop_versions(&self, asset_id: AssetId) -> Result<Vec<DevelopVersion>> {
+        self.ensure_asset(asset_id)?;
+        let mut stmt = self.conn.prepare(
+            r#"SELECT id, asset_id, ordinal, name, is_primary, current_develop_json
+               FROM develop_versions
+               WHERE asset_id = ?1
+               ORDER BY is_primary DESC, ordinal ASC"#,
+        )?;
+        let rows = stmt.query_map(params![asset_id], row_to_version)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// The currently selected Develop version for an asset (Primary unless the
+    /// user switched to an alternative). Reopening the catalog restores it —
+    /// this is a plain read of the persisted [`Self::select_develop_version`]
+    /// mapping.
+    pub fn active_develop_version(&self, asset_id: AssetId) -> Result<DevelopVersion> {
+        self.conn
+            .query_row(
+                r#"SELECT v.id, v.asset_id, v.ordinal, v.name, v.is_primary, v.current_develop_json
+                   FROM asset_active_versions active
+                   JOIN develop_versions v ON v.id = active.version_id
+                   WHERE active.asset_id = ?1"#,
+                params![asset_id],
+                row_to_version,
+            )
+            .map_err(|error| match error {
+                // A missing row here doesn't necessarily mean the *asset*
+                // doesn't exist — it could exist with a broken/missing active
+                // mapping (an integrity fault; see `check_deep`). Distinguish
+                // the two so callers get a diagnosable error rather than a
+                // misleading "asset not found" for a real, present asset.
+                rusqlite::Error::QueryReturnedNoRows => {
+                    match ensure_asset_exists(&self.conn, asset_id) {
+                        Ok(()) => CatalogError::NoActiveDevelopVersion(asset_id),
+                        Err(_) => CatalogError::AssetNotFound(asset_id),
+                    }
+                }
+                other => other.into(),
+            })
+    }
+
+    /// Select which Develop version is active for an asset. Does not touch
+    /// History — switching the selection is not a Develop-state change.
+    /// Rejects (no mutation) a `version_id` that does not belong to
+    /// `asset_id`.
+    pub fn select_develop_version(
+        &self,
+        asset_id: AssetId,
+        version_id: DevelopVersionId,
+    ) -> Result<()> {
+        self.ensure_asset(asset_id)?;
+        self.ensure_version_belongs_to_asset(asset_id, version_id)?;
+        self.conn.execute(
+            "UPDATE asset_active_versions SET version_id = ?2 WHERE asset_id = ?1",
+            params![asset_id, version_id],
+        )?;
+        Ok(())
+    }
+
+    /// Create a new alternative Develop version from the currently active
+    /// version's current state (not its History or Snapshots), then select it.
+    /// One transaction: consume the next ordinal, copy the source's complete
+    /// current Develop JSON, choose a unique default name (`Version N`, or the
+    /// lowest available ` (2)`/` (3)`… suffix on a collision), insert the
+    /// version row, append a `'Created from <source name>'` baseline History
+    /// entry, and update the active mapping — all or nothing.
+    pub fn create_develop_version(&self, asset_id: AssetId) -> Result<DevelopVersion> {
+        let tx = self.conn.unchecked_transaction()?;
+        ensure_asset_exists(&tx, asset_id)?;
+
+        let (source_name, source_develop_json): (String, String) = tx
+            .query_row(
+                r#"SELECT v.name, v.current_develop_json
+               FROM asset_active_versions active
+               JOIN develop_versions v ON v.id = active.version_id
+               WHERE active.asset_id = ?1"#,
+                params![asset_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    CatalogError::NoActiveDevelopVersion(asset_id)
+                }
+                other => other.into(),
+            })?;
+
+        let ordinal: i64 = tx.query_row(
+            "SELECT next_ordinal FROM develop_version_sequences WHERE asset_id = ?1",
+            params![asset_id],
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "UPDATE develop_version_sequences SET next_ordinal = ?2 WHERE asset_id = ?1",
+            params![asset_id, ordinal + 1],
+        )?;
+
+        let default_name = format!("Version {ordinal}");
+        let (name, name_key) = unique_version_name(&tx, asset_id, &default_name)?;
+        let created_at = utc_timestamp();
+        tx.execute(
+            r#"INSERT INTO develop_versions
+               (asset_id, ordinal, name, name_key, is_primary,
+                current_develop_json, created_at)
+               VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)"#,
+            params![
+                asset_id,
+                ordinal,
+                name,
+                name_key,
+                source_develop_json,
+                created_at
+            ],
+        )?;
+        let new_version_id = tx.last_insert_rowid();
+
+        tx.execute(
+            r#"INSERT INTO develop_history
+               (version_id, created_at, action_key, label, develop_json)
+               VALUES (?1, ?2, 'create_version', ?3, ?4)"#,
+            params![
+                new_version_id,
+                created_at,
+                format!("Created from {source_name}"),
+                source_develop_json,
+            ],
+        )?;
+
+        tx.execute(
+            "UPDATE asset_active_versions SET version_id = ?2 WHERE asset_id = ?1",
+            params![asset_id, new_version_id],
+        )?;
+
+        let develop = DevelopSettings::from_json(&source_develop_json)?;
+        tx.commit()?;
+        Ok(DevelopVersion {
+            id: new_version_id,
+            asset_id,
+            ordinal,
+            name,
+            is_primary: false,
+            develop,
+        })
+    }
+
+    /// Rename a Develop version, including Primary (its `is_primary` flag is
+    /// unaffected). Collisions get the lowest available ` (2)`/` (3)`… suffix,
+    /// case-insensitively (Unicode-lowercase, same trim normalization as
+    /// snapshot names). Rejects a `version_id` that does not belong to
+    /// `asset_id`.
+    pub fn rename_develop_version(
+        &self,
+        asset_id: AssetId,
+        version_id: DevelopVersionId,
+        requested_name: &str,
+    ) -> Result<DevelopVersion> {
+        self.ensure_asset(asset_id)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let existing = tx
+            .query_row(
+                r#"SELECT id, asset_id, ordinal, name, is_primary, current_develop_json
+                   FROM develop_versions WHERE id = ?1 AND asset_id = ?2"#,
+                params![version_id, asset_id],
+                row_to_version,
+            )
+            .optional()?;
+        let existing = match existing {
+            Some(existing) => existing,
+            None => {
+                return Err(version_owner_mismatch(&tx, asset_id, version_id)?
+                    .unwrap_or(CatalogError::DevelopVersionNotFound(version_id)))
+            }
+        };
+
+        let (_, requested_key) = normalized_version_name(requested_name);
+        if requested_key == normalized_version_name(&existing.name).1 {
+            tx.commit()?;
+            return Ok(existing);
+        }
+        let (name, name_key) = unique_version_name(&tx, asset_id, requested_name)?;
+        tx.execute(
+            "UPDATE develop_versions SET name = ?3, name_key = ?4 WHERE id = ?1 AND asset_id = ?2",
+            params![version_id, asset_id, name, name_key],
+        )?;
+        tx.commit()?;
+        Ok(DevelopVersion { name, ..existing })
+    }
+
+    /// Delete an alternative Develop version. Primary cannot be deleted
+    /// (rejected, no mutation). If the deleted version was active, the
+    /// selection returns to Primary as part of the same transaction; deleting
+    /// a non-active alternative leaves the current selection untouched.
+    /// History and Snapshots for the deleted version cascade via their
+    /// existing `ON DELETE CASCADE` on `version_id`. Rejects a `version_id`
+    /// that does not belong to `asset_id`.
+    pub fn delete_develop_version(
+        &self,
+        asset_id: AssetId,
+        version_id: DevelopVersionId,
+    ) -> Result<()> {
+        self.ensure_asset(asset_id)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let is_primary: Option<bool> = tx
+            .query_row(
+                "SELECT is_primary FROM develop_versions WHERE id = ?1 AND asset_id = ?2",
+                params![version_id, asset_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(|v| v != 0);
+        let is_primary = match is_primary {
+            Some(is_primary) => is_primary,
+            None => {
+                return Err(version_owner_mismatch(&tx, asset_id, version_id)?
+                    .unwrap_or(CatalogError::DevelopVersionNotFound(version_id)))
+            }
+        };
+        if is_primary {
+            return Err(CatalogError::CannotDeletePrimaryVersion(version_id));
+        }
+
+        let active_version_id: DevelopVersionId = tx
+            .query_row(
+                "SELECT version_id FROM asset_active_versions WHERE asset_id = ?1",
+                params![asset_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    CatalogError::NoActiveDevelopVersion(asset_id)
+                }
+                other => other.into(),
+            })?;
+        if active_version_id == version_id {
+            let primary_id: DevelopVersionId = tx.query_row(
+                "SELECT id FROM develop_versions WHERE asset_id = ?1 AND is_primary = 1",
+                params![asset_id],
+                |row| row.get(0),
+            )?;
+            tx.execute(
+                "UPDATE asset_active_versions SET version_id = ?2 WHERE asset_id = ?1",
+                params![asset_id, primary_id],
+            )?;
+        }
+
+        tx.execute(
+            "DELETE FROM develop_versions WHERE id = ?1 AND asset_id = ?2",
+            params![version_id, asset_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn ensure_asset(&self, asset_id: AssetId) -> Result<()> {
+        ensure_asset_exists(&self.conn, asset_id)
+    }
+
+    /// Confirm `version_id` belongs to `asset_id`, returning the matching
+    /// typed error otherwise (not-found vs. cross-asset mismatch). Used
+    /// wherever a caller-supplied version id must be validated as a
+    /// defense-in-depth check independent of the `asset_active_versions`
+    /// composite foreign key (which only guards `select_develop_version`'s
+    /// target column, and only when `PRAGMA foreign_keys = ON`).
+    fn ensure_version_belongs_to_asset(
+        &self,
+        asset_id: AssetId,
+        version_id: DevelopVersionId,
+    ) -> Result<()> {
+        match version_owner_mismatch(&self.conn, asset_id, version_id)? {
+            None => Ok(()),
+            Some(error) => Err(error),
+        }
     }
 
     /// Durable History for one Develop version, newest first by integer id.
@@ -1231,9 +1534,12 @@ impl Catalog {
     // ---- mutations -------------------------------------------------------
 
     /// Compatibility wrapper for callers that still address Develop state by
-    /// asset. The durable event remains truthful and targets Primary.
+    /// asset rather than by version id. Targets the asset's *currently
+    /// selected* version (Primary unless the user switched to an alternative;
+    /// #276), matching what [`Self::get`]/[`Asset::develop`] read for the same
+    /// asset. The durable event remains truthful.
     pub fn update_develop(&self, id: AssetId, settings: &DevelopSettings) -> Result<()> {
-        let version = self.primary_version(id)?;
+        let version = self.active_develop_version(id)?;
         self.commit_develop(version.id, settings, DevelopAction::ExternalUpdate)?;
         Ok(())
     }
@@ -1400,21 +1706,43 @@ impl Catalog {
                 notes: r.get("notes")?,
             },
             missing: r.get::<_, i64>("missing")? != 0,
+            versions: VersionSummary {
+                active_version_id: r.get("active_version_id")?,
+                active_version_name: r.get("active_version_name")?,
+                active_is_primary: r.get::<_, i64>("active_is_primary")? != 0,
+                active_ordinal: r.get("active_ordinal")?,
+                version_count: r.get::<_, i64>("version_count")? as usize,
+            },
         })
     }
 }
 
-/// Column list shared by all asset SELECTs so [`Catalog::row_to_asset`] can use
-/// names consistently.
-const ASSET_FROM: &str = "assets JOIN develop_versions AS primary_version \
-    ON primary_version.asset_id = assets.id AND primary_version.is_primary = 1";
+/// `FROM` clause shared by all asset SELECTs, resolving each asset's Develop
+/// state through its *currently selected* version (#276) rather than always
+/// Primary. `asset_active_versions` is an inner join deliberately: every asset
+/// must have exactly one active-version row (written atomically with the
+/// asset itself in [`Catalog::insert_asset`], and by the v5->v6 migration for
+/// pre-existing assets), so a missing mapping is a genuine integrity fault,
+/// not a normal state to silently tolerate — see
+/// [`crate::integrity::check_deep`]'s `asset_active_versions` validation.
+/// `version_count` is a scalar subquery so every asset SELECT can populate
+/// [`crate::model::VersionSummary`] without a second round-trip per asset.
+const ASSET_FROM: &str = "assets \
+    JOIN asset_active_versions AS active_mapping ON active_mapping.asset_id = assets.id \
+    JOIN develop_versions AS active_version ON active_version.id = active_mapping.version_id";
 const COLS: &str = "assets.id AS id, assets.path AS path, assets.frame_index AS frame_index, \
                     assets.filename AS filename, assets.content_hash AS content_hash, \
                     assets.file_size AS file_size, assets.imported_at AS imported_at, \
                     assets.captured_at AS captured_at, assets.metadata_json AS metadata_json, \
-                    primary_version.current_develop_json AS develop_json, \
+                    active_version.current_develop_json AS develop_json, \
                     assets.rating AS rating, assets.flag AS flag, assets.label AS label, \
-                    assets.notes AS notes, assets.missing AS missing, assets.import_id AS import_id";
+                    assets.notes AS notes, assets.missing AS missing, assets.import_id AS import_id, \
+                    active_version.id AS active_version_id, \
+                    active_version.name AS active_version_name, \
+                    active_version.is_primary AS active_is_primary, \
+                    active_version.ordinal AS active_ordinal, \
+                    (SELECT COUNT(*) FROM develop_versions dv WHERE dv.asset_id = assets.id) \
+                        AS version_count";
 
 /// Build the SQL `WHERE` fragment (without the `WHERE` keyword) plus its bound
 /// parameters for the predicates that map onto columns or the metadata JSON.
@@ -1545,18 +1873,38 @@ fn append_history_and_commit(
     })
 }
 
-fn normalized_snapshot_name(requested_name: &str) -> (String, String) {
+/// Trim + fallback + Unicode-lowercase `name_key` normalization shared by
+/// every named-thing-per-scope naming scheme in the catalog: Develop
+/// snapshots (#275, scoped by `version_id`) and Develop versions (#276,
+/// scoped by `asset_id`). `fallback` is substituted for a blank/whitespace-only
+/// request (e.g. `"Snapshot"`, `"Version"`).
+fn normalized_scoped_name(requested_name: &str, fallback: &'static str) -> (String, String) {
     let name = requested_name.trim();
-    let name = if name.is_empty() { "Snapshot" } else { name };
+    let name = if name.is_empty() { fallback } else { name };
     (name.to_string(), name.to_lowercase())
 }
 
-fn unique_snapshot_name(
+fn normalized_snapshot_name(requested_name: &str) -> (String, String) {
+    normalized_scoped_name(requested_name, "Snapshot")
+}
+
+/// Find the lowest available ` (2)`, ` (3)`, … suffix for `requested_name`
+/// within one scope (case-insensitively, Unicode-lowercase), shared by
+/// [`unique_snapshot_name`] and [`unique_version_name`]: both need "the
+/// lowest free numeric suffix among sibling name_keys in table `table`,
+/// filtered to `scope_column = scope_id`" and differ only in which table/scope
+/// that is.
+fn unique_scoped_name(
     conn: &Connection,
-    version_id: DevelopVersionId,
+    table: &str,
+    scope_column: &str,
+    scope_id: i64,
     requested_name: &str,
+    fallback: &'static str,
 ) -> Result<(String, String)> {
-    let (base, _) = normalized_snapshot_name(requested_name);
+    let (base, _) = normalized_scoped_name(requested_name, fallback);
+    let sql =
+        format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE {scope_column} = ?1 AND name_key = ?2)");
     for suffix in 1.. {
         let name = if suffix == 1 {
             base.clone()
@@ -1564,16 +1912,27 @@ fn unique_snapshot_name(
             format!("{base} ({suffix})")
         };
         let name_key = name.to_lowercase();
-        let taken: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM develop_snapshots WHERE version_id = ?1 AND name_key = ?2)",
-            params![version_id, name_key],
-            |row| row.get(0),
-        )?;
+        let taken: bool = conn.query_row(&sql, params![scope_id, name_key], |row| row.get(0))?;
         if !taken {
             return Ok((name, name_key));
         }
     }
-    unreachable!("snapshot suffix search exhausted i64")
+    unreachable!("scoped-name suffix search exhausted i64")
+}
+
+fn unique_snapshot_name(
+    conn: &Connection,
+    version_id: DevelopVersionId,
+    requested_name: &str,
+) -> Result<(String, String)> {
+    unique_scoped_name(
+        conn,
+        "develop_snapshots",
+        "version_id",
+        version_id,
+        requested_name,
+        "Snapshot",
+    )
 }
 
 fn row_to_snapshot(row: &Row) -> rusqlite::Result<DevelopSnapshot> {
@@ -1605,6 +1964,93 @@ fn row_to_history_entry(row: &Row) -> rusqlite::Result<DevelopHistoryEntry> {
 
 fn utc_timestamp() -> String {
     chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+/// Trim + fallback + Unicode-lowercase `name_key`, the exact same
+/// normalization [`normalized_snapshot_name`] uses for snapshots (#275), via
+/// the shared [`normalized_scoped_name`] — so version and snapshot names
+/// collide under identical rules.
+fn normalized_version_name(requested_name: &str) -> (String, String) {
+    normalized_scoped_name(requested_name, "Version")
+}
+
+/// Find the lowest available ` (2)`, ` (3)`, … suffix for `requested_name`
+/// among this asset's version names (case-insensitively, Unicode-lowercase),
+/// via the same [`unique_scoped_name`] collision search [`unique_snapshot_name`]
+/// uses for snapshots.
+fn unique_version_name(
+    conn: &Connection,
+    asset_id: AssetId,
+    requested_name: &str,
+) -> Result<(String, String)> {
+    unique_scoped_name(
+        conn,
+        "develop_versions",
+        "asset_id",
+        asset_id,
+        requested_name,
+        "Version",
+    )
+}
+
+/// Check that `asset_id` exists, against either a live connection or an
+/// in-progress transaction (both deref to [`Connection`]).
+fn ensure_asset_exists(conn: &Connection, asset_id: AssetId) -> Result<()> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM assets WHERE id = ?1)",
+        params![asset_id],
+        |row| row.get(0),
+    )?;
+    if exists {
+        Ok(())
+    } else {
+        Err(CatalogError::AssetNotFound(asset_id))
+    }
+}
+
+fn row_to_version(row: &Row) -> rusqlite::Result<DevelopVersion> {
+    let develop_json: String = row.get(5)?;
+    Ok(DevelopVersion {
+        id: row.get(0)?,
+        asset_id: row.get(1)?,
+        ordinal: row.get(2)?,
+        name: row.get(3)?,
+        is_primary: row.get::<_, i64>(4)? != 0,
+        develop: DevelopSettings::from_json(&develop_json)
+            .map_err(|error| from_serde("develop_versions.current_develop_json", error))?,
+    })
+}
+
+/// Distinguish "no such version at all" from "version exists but belongs to
+/// a different asset" for a caller-supplied `(asset_id, version_id)` pair.
+/// Returns `Ok(None)` when `version_id` genuinely belongs to `asset_id`,
+/// `Ok(Some(error))` with the specific typed mismatch/not-found error
+/// otherwise. Shared by [`Catalog::ensure_version_belongs_to_asset`] (checked
+/// up front, against either a live connection or an in-progress transaction —
+/// both deref to [`Connection`]) and callers that already know the direct
+/// `id = ? AND asset_id = ?` lookup came back empty and need to know which of
+/// the two error cases applies.
+fn version_owner_mismatch(
+    conn: &Connection,
+    asset_id: AssetId,
+    version_id: DevelopVersionId,
+) -> Result<Option<CatalogError>> {
+    let owner: Option<AssetId> = conn
+        .query_row(
+            "SELECT asset_id FROM develop_versions WHERE id = ?1",
+            params![version_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match owner {
+        None => Some(CatalogError::DevelopVersionNotFound(version_id)),
+        Some(actual) if actual != asset_id => Some(CatalogError::DevelopVersionAssetMismatch {
+            version_id,
+            requested_asset_id: asset_id,
+            actual_asset_id: actual,
+        }),
+        Some(_) => None,
+    })
 }
 
 fn from_serde(field: &str, e: serde_json::Error) -> rusqlite::Error {
