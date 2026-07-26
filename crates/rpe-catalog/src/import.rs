@@ -107,6 +107,10 @@ pub struct ImportReport {
     /// [`Catalog::list_imports`] never surfaces it (only imports owning ≥1
     /// asset are listed), so it's effectively invisible either way.
     pub import_id: Option<ImportId>,
+    /// Frames that matched a *hidden* existing asset (issue #231's "Remove
+    /// folder from catalog") by content, and were un-hidden in place instead
+    /// of being re-imported as a duplicate or skipped.
+    pub restored: usize,
 }
 
 impl ImportReport {
@@ -138,8 +142,10 @@ fn frames_to_import(n: usize, policy: RollPolicy) -> std::ops::Range<usize> {
 pub struct ScanCandidate {
     pub path: PathBuf,
     pub file_size: u64,
-    /// Already catalogued by exact path (any frame of it): importing it again
-    /// would only count as a skipped duplicate.
+    /// Already catalogued (by exact path, any frame) *and visible*: importing
+    /// it again would only count as a skipped duplicate. A path that matches
+    /// a *hidden* asset (#231) scans in as importable instead — the actual
+    /// import restores (un-hides) it rather than duplicating.
     pub already_imported: bool,
 }
 
@@ -153,7 +159,9 @@ pub fn scan_dir(catalog: &Catalog, dir: &Path, recursive: bool) -> Result<Vec<Sc
         .map(|path| {
             let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             Ok(ScanCandidate {
-                already_imported: catalog.find_by_path(&path)?.is_some(),
+                already_imported: catalog
+                    .find_by_path(&path)?
+                    .is_some_and(|a| !a.hidden),
                 path,
                 file_size,
             })
@@ -246,10 +254,11 @@ pub fn split_new_paths(catalog: &Catalog, paths: Vec<PathBuf>) -> Result<(Vec<Pa
     let mut new = Vec::new();
     let mut already_catalogued = 0;
     for p in paths {
-        if catalog.find_by_path(&p)?.is_some() {
-            already_catalogued += 1;
-        } else {
-            new.push(p);
+        match catalog.find_by_path(&p)? {
+            // A hidden match isn't a duplicate to skip — it's a candidate for
+            // `insert_probed` to restore (#231), so it still needs probing.
+            Some(a) if !a.hidden => already_catalogued += 1,
+            _ => new.push(p),
         }
     }
     Ok((new, already_catalogued))
@@ -647,17 +656,28 @@ pub fn insert_probed(
         // `(hash, frame)` can't recognise a re-imported container — dedup on the
         // source provenance instead. A dedup hit means we just re-extracted a
         // DNG we already have; drop that orphan so a re-import leaves no litter.
-        let duplicate = match &cand.new.roll_origin {
-            Some(origin) => catalog.find_by_roll_origin(origin)?.is_some(),
-            None => catalog
-                .find_by_hash_and_frame(&cand.new.content_hash, cand.new.frame_index)?
-                .is_some(),
-        };
-        if duplicate {
-            if cand.new.roll_origin.is_some() {
-                let _ = std::fs::remove_file(&cand.new.path);
+        let existing = match &cand.new.roll_origin {
+            Some(origin) => catalog.find_by_roll_origin(origin)?,
+            None => {
+                catalog.find_by_hash_and_frame(&cand.new.content_hash, cand.new.frame_index)?
             }
-            report.skipped_duplicates += 1;
+        };
+        if let Some(existing) = existing {
+            if existing.hidden {
+                // Re-importing a hidden asset restores it in place (#231)
+                // rather than duplicating or silently skipping it — its row
+                // and `develop` state were never touched while hidden.
+                if cand.new.roll_origin.is_some() {
+                    let _ = std::fs::remove_file(&cand.new.path);
+                }
+                catalog.unhide_assets(&[existing.id])?;
+                report.restored += 1;
+            } else {
+                if cand.new.roll_origin.is_some() {
+                    let _ = std::fs::remove_file(&cand.new.path);
+                }
+                report.skipped_duplicates += 1;
+            }
             continue;
         }
         cand.new.import_id = import_id;

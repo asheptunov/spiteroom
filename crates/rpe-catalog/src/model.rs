@@ -365,6 +365,14 @@ pub struct Asset {
     /// Which Develop version is currently selected for this photo, and how
     /// many versions it has in total (#276).
     pub versions: VersionSummary,
+
+    /// True when the asset is hidden from the library (issue #231's
+    /// non-destructive "Remove folder from catalog"): the row and its
+    /// `develop` state are kept intact, but [`crate::Catalog::all_assets`]
+    /// excludes it. Re-importing a matching file un-hides it instead of
+    /// duplicating. Defaults to `false` when deserializing pre-#231 state.
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 impl Asset {

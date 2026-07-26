@@ -3124,8 +3124,13 @@ fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool) -> String 
     } else {
         String::new()
     };
+    let restored = if report.restored > 0 {
+        format!(", restored {} hidden", report.restored)
+    } else {
+        String::new()
+    };
     format!(
-        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}",
+        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}{restored}",
         report.imported_count(),
         report.skipped_duplicates,
         report.failed.len()
