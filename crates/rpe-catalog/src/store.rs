@@ -909,7 +909,8 @@ impl Catalog {
         let tx = self.conn.unchecked_transaction()?;
         let mut changed = 0;
         {
-            let mut stmt = tx.prepare("UPDATE assets SET hidden = ?1 WHERE id = ?2 AND hidden = ?3")?;
+            let mut stmt =
+                tx.prepare("UPDATE assets SET hidden = ?1 WHERE id = ?2 AND hidden = ?3")?;
             for &id in ids {
                 changed += stmt.execute(params![hidden as i64, id, !hidden as i64])?;
             }

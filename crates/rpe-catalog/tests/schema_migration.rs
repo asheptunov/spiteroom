@@ -277,7 +277,10 @@ fn after_migrating_from_v6_assets_default_visible_and_hide_unhide_round_trips() 
 
     let a = cat.get(1).unwrap().unwrap();
     let b = cat.get(2).unwrap().unwrap();
-    assert!(!a.hidden && !b.hidden, "pre-existing assets default visible");
+    assert!(
+        !a.hidden && !b.hidden,
+        "pre-existing assets default visible"
+    );
     assert_eq!(cat.all_assets().unwrap().len(), 2);
     assert!(cat.hidden_assets().unwrap().is_empty());
 

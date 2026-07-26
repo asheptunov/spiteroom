@@ -21,6 +21,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Save the current or a past edit state as a named Develop snapshot, then rename, delete, or restore it anytime.
 - Library: Right-click a photo to copy its file to another folder, reveal it in the system file browser, or delete it.
 - Library: Collapse and expand folders in the sidebar to fold away their subfolders; the expanded layout is remembered between sessions.
+- Library: Remove a folder from the library without deleting its files or edits, then restore it later from a Hidden section in the sidebar.
 - Library: Filter the grid by color label or tag, combined with existing star and flag filters.
 - Library: Group the grid into sections by date, rating, label, flag, camera, lens, tag, folder, or import.
 - Library: Add or remove keyword tags on one or more selected photos, with matching suggestions, from both Library and Develop.

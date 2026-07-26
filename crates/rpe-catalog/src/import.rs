@@ -159,9 +159,7 @@ pub fn scan_dir(catalog: &Catalog, dir: &Path, recursive: bool) -> Result<Vec<Sc
         .map(|path| {
             let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             Ok(ScanCandidate {
-                already_imported: catalog
-                    .find_by_path(&path)?
-                    .is_some_and(|a| !a.hidden),
+                already_imported: catalog.find_by_path(&path)?.is_some_and(|a| !a.hidden),
                 path,
                 file_size,
             })
@@ -658,9 +656,7 @@ pub fn insert_probed(
         // DNG we already have; drop that orphan so a re-import leaves no litter.
         let existing = match &cand.new.roll_origin {
             Some(origin) => catalog.find_by_roll_origin(origin)?,
-            None => {
-                catalog.find_by_hash_and_frame(&cand.new.content_hash, cand.new.frame_index)?
-            }
+            None => catalog.find_by_hash_and_frame(&cand.new.content_hash, cand.new.frame_index)?,
         };
         if let Some(existing) = existing {
             if existing.hidden {
