@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "315",
+  "section": "Changed",
+  "area": "Export",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Photos export at maximum quality by default instead of a slightly lossy setting."
+}

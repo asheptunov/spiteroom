@@ -1527,7 +1527,7 @@ impl RpeApp {
             importer: Importer::default(),
             roll_policy: rpe_catalog::RollPolicy::default(),
             file_handling: rpe_catalog::FileHandling::default(),
-            extract_frames: false,
+            extract_frames: true,
             status: String::new(),
             hist_view: HistogramView::default(),
             sharpen_mask_view: false,
@@ -13727,6 +13727,19 @@ mod smoke {
         assert_eq!(ov.dir, "");
         assert!(!ov.scanned);
         assert!(ov.rows.is_empty());
+    }
+
+    #[test]
+    fn open_import_defaults_to_unpacking_and_extracting_burst_frames() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let mut app = RpeApp::new(cat);
+        app.open_import_overlay();
+        let ov = app.import_overlay.as_ref().expect("overlay should open");
+        assert_eq!(ov.rolls, rpe_catalog::RollPolicy::Unpack);
+        assert!(
+            ov.extract_frames,
+            "extract-to-standalone-DNG should default on"
+        );
     }
 
     #[test]

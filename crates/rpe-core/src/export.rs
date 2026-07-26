@@ -12,9 +12,9 @@ use image::{ExtendedColorType, ImageEncoder};
 use crate::error::Result;
 use crate::render::RenderedImage;
 
-/// Default JPEG quality (1–100): visually near-lossless while keeping files
-/// reasonably small — a sane delivery default.
-pub const DEFAULT_JPEG_QUALITY: u8 = 92;
+/// Default JPEG quality (1–100). Maximum quality by default; the size/quality
+/// tradeoff is the user's call via the Export dialog's slider, not ours.
+pub const DEFAULT_JPEG_QUALITY: u8 = 100;
 
 /// A target file format for [`encode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,5 +101,10 @@ mod tests {
         let img = solid(4, 4, [0, 0, 0, 255]);
         // quality 0 would be rejected by the encoder; encode() clamps to 1.
         assert!(encode(&img, ExportFormat::Jpeg { quality: 0 }).is_ok());
+    }
+
+    #[test]
+    fn default_quality_is_maximum() {
+        assert_eq!(DEFAULT_JPEG_QUALITY, 100);
     }
 }

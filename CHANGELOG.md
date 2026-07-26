@@ -36,6 +36,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Rotate a radial gradient mask to any angle by dragging its rotation handle, so the ellipse can tilt to match your subject.
 - Develop: Switch between Edit, Crop, and Mask workspaces to focus the Develop sidebar on the controls for your current task.
 - Develop: Move a linear or radial gradient mask by dragging it directly, and adjust a radial mask's feather by dragging its inner ring.
+- Export: Photos export at maximum quality by default instead of a slightly lossy setting.
+- Import: Burst frames are extracted to their own files by default when importing, so any single frame can be deleted independently.
 - Library: Single-click a grid photo to select it; double-click to open it in Develop.
 - Library: Groups can now be collapsed and reversed, and label and flag groups sort by color and workflow order instead of alphabetically.
 - Library: See a colored border on labeled photos and dimmed rejected photos in the grid and filmstrip; ratings and flags now always show in the filmstrip.
