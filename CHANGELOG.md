@@ -14,6 +14,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Draw linear and radial gradient masks, combine multiple parts into one mask, and limit any mask to a luminance or color range.
 - Develop: Select a photo's subject automatically as a local-adjustment mask; the selection model downloads once on first use.
 - Develop: Adjust Color and Luminance noise reduction from the Develop Detail panel.
+- Develop: Turn on Auto Mask while brushing a local adjustment so strokes follow edges instead of bleeding across them.
 - Develop: Subtract or intersect any mask tool in one click, and constrain a mask to a rectangle you drag on the photo.
 - Develop: Select Background masks everything except the photo's subject in one click, the complement of Select Subject.
 - Develop: Save the current or a past edit state as a named Develop snapshot, then rename, delete, or restore it anytime.

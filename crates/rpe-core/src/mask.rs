@@ -23,10 +23,32 @@
 //! the radius, so coverage is a pure function of frame position: independent
 //! of render resolution, and identical between a region render and the same
 //! rect of a whole-frame render.
+//!
+//! # Auto Mask pixel dependence
+//!
+//! A [`BrushStroke`] with `auto_mask` set additionally depends on the
+//! render's pre-local display-referred pixels (`disp`, threaded through
+//! [`rasterize_with_range`]): each stamp gates on how close the pixel under
+//! it is to the sample under that stamp's own center. When `disp` is `None`
+//! (the GUI's coverage-overlay path, which has no rendered pixels) or a
+//! stamp's center falls outside the buffer (a region render whose region
+//! doesn't cover that stamp — see `render.rs`'s region tests), the gate
+//! passes through at `1.0`: pure geometry, exactly like an auto-mask-off
+//! stroke. So the region == same-rect-of-full invariant holds for every
+//! stamp whose center the region buffer actually contains.
 
 use crate::develop::{BrushStroke, CombineOp, Crop, Mask, MaskComponent, MaskGeometry};
 use crate::metadata::Orientation;
 use crate::render::smoothstep;
+
+/// Auto Mask tolerance band, as a fraction of the display cube's diagonal.
+/// Inside `INNER` a stamp paints at full strength; past `OUTER` it paints
+/// nothing; between, it rolls off with the same `smoothstep` the brush feather
+/// uses, so an auto-masked edge reads as soft as a feathered one.
+const AUTO_MASK_INNER: f32 = 0.10;
+const AUTO_MASK_OUTER: f32 = 0.25;
+/// 1/√3 — normalizes the RGB distance so a black-vs-white edge reads exactly 1.
+const INV_SQRT3: f32 = 0.577_350_3;
 
 /// Everything needed to place normalized final-frame strokes onto one
 /// render's working-image pixel grid.
@@ -149,8 +171,9 @@ impl CoverageFrame {
 /// Rasterize one mask into a `[0,1]` coverage buffer over `frame`'s pixels
 /// (row-major, `buf_w * buf_h`). Strokes composite in paint order.
 pub(crate) fn rasterize_coverage(mask: &Mask, frame: &CoverageFrame) -> Vec<f32> {
-    // No pixel data here (the overlay path), so range gates pass through as 1.0.
-    rasterize_with_range(mask, frame, |_, _| 1.0)
+    // No pixel data here (the overlay path): range gates pass through as 1.0
+    // and Auto Mask is inert.
+    rasterize_with_range(mask, frame, None, |_, _| 1.0)
 }
 
 /// Fold a mask's components into one `[0,1]` coverage buffer. Each component's
@@ -158,16 +181,20 @@ pub(crate) fn rasterize_coverage(mask: &Mask, frame: &CoverageFrame) -> Vec<f32>
 /// by `range_gate(buffer_index, component)` (the render supplies a pixel-based
 /// weight; the overlay passes 1.0), then combined with the running coverage by
 /// its [`CombineOp`] — the first component is the base. The mask-level `invert`
-/// complements the result.
+/// complements the result. `disp` is the render's pre-local display-referred
+/// buffer (`None` for the pixel-less overlay path); it feeds Auto Mask brush
+/// strokes, which need a per-stamp-center reference sample the buffer-indexed
+/// `range_gate` closure structurally cannot express.
 pub(crate) fn rasterize_with_range(
     mask: &Mask,
     frame: &CoverageFrame,
+    disp: Option<&[[f32; 3]]>,
     range_gate: impl Fn(usize, &MaskComponent) -> f32,
 ) -> Vec<f32> {
     let n = frame.buf_w * frame.buf_h;
     let mut cov = vec![0.0f32; n];
     for (ci, comp) in mask.components.iter().enumerate() {
-        let mut c = geometry_coverage(&comp.geometry, frame);
+        let mut c = geometry_coverage(&comp.geometry, frame, disp);
         if comp.invert {
             for v in &mut c {
                 *v = 1.0 - *v;
@@ -206,13 +233,20 @@ pub(crate) fn rasterize_with_range(
     cov
 }
 
-/// One component's geometric coverage (no combine, invert, or range).
-fn geometry_coverage(geometry: &MaskGeometry, frame: &CoverageFrame) -> Vec<f32> {
+/// One component's geometric coverage (no combine, invert, or range). `disp`
+/// is passed through to [`stamp_stroke`] for Auto Mask brush strokes; the
+/// other geometry kinds are pure analytic functions of position and never
+/// need it.
+fn geometry_coverage(
+    geometry: &MaskGeometry,
+    frame: &CoverageFrame,
+    disp: Option<&[[f32; 3]]>,
+) -> Vec<f32> {
     let mut cov = vec![0.0f32; frame.buf_w * frame.buf_h];
     match geometry {
         MaskGeometry::Brush { strokes } => {
             for stroke in strokes {
-                stamp_stroke(&mut cov, stroke, frame);
+                stamp_stroke(&mut cov, stroke, frame, disp);
             }
         }
         MaskGeometry::Linear { start, end } => fill_linear(&mut cov, *start, *end, frame),
@@ -413,10 +447,61 @@ fn stroke_stamps(points: &[(f32, f32, f32)], spacing: f32) -> Vec<(f32, f32, f32
     stamps
 }
 
+/// Auto Mask's per-pixel gate: 1 where the pixel matches the stamp's
+/// reference color, rolling to 0 across the tolerance band.
+fn auto_mask_weight(pixel: [f32; 3], reference: [f32; 3]) -> f32 {
+    let d = ((pixel[0] - reference[0]).powi(2)
+        + (pixel[1] - reference[1]).powi(2)
+        + (pixel[2] - reference[2]).powi(2))
+    .sqrt()
+        * INV_SQRT3;
+    if d <= AUTO_MASK_INNER {
+        1.0
+    } else if d >= AUTO_MASK_OUTER {
+        0.0
+    } else {
+        1.0 - smoothstep(AUTO_MASK_INNER, AUTO_MASK_OUTER, d)
+    }
+}
+
+/// The pre-local display pixel under a whole-frame working position, or
+/// `None` when this render's buffer doesn't hold it (region renders — the gate
+/// then passes through at 1.0, see the module docs).
+///
+/// A stroke may legitimately spill past the frame edge — the GUI does not clamp
+/// paint positions (`img_uv`), so dragging the brush off the photo records
+/// stamp centers outside `[0, full)` — while the stamp's radius still reaches
+/// back into the image. Those off-canvas centers clamp to the nearest
+/// whole-frame pixel, whose color is the right reference for the part of the
+/// stamp that does land on the photo; without this, an edge-of-frame stroke
+/// would silently paint ungated. A center that is *inside* the frame but
+/// outside this buffer is the region-render case instead: those pixels
+/// genuinely aren't here, so the caller falls back to pure geometry.
+fn sample_at(disp: &[[f32; 3]], frame: &CoverageFrame, wx: f32, wy: f32) -> Option<[f32; 3]> {
+    let cx = wx.clamp(0.0, (frame.full_w as f32 - 1.0).max(0.0));
+    let cy = wy.clamp(0.0, (frame.full_h as f32 - 1.0).max(0.0));
+    let bx = (cx - frame.origin.0).floor();
+    let by = (cy - frame.origin.1).floor();
+    if bx < 0.0 || by < 0.0 {
+        return None;
+    }
+    let (bx, by) = (bx as usize, by as usize);
+    (bx < frame.buf_w && by < frame.buf_h).then(|| disp[by * frame.buf_w + bx])
+}
+
 /// Accumulate one stroke onto the mask: stamp soft discs along the polyline
 /// into a bbox-bounded scratch (so `flow` accumulates and `density` clamps
 /// per stroke), then add — or for `erase`, subtract — the stroke onto `cov`.
-fn stamp_stroke(cov: &mut [f32], stroke: &BrushStroke, frame: &CoverageFrame) {
+/// `disp` is the render's pre-local display-referred buffer; when the stroke
+/// has `auto_mask` set, each stamp's deposit is additionally gated by how
+/// close the pixel under it is to the sample under that stamp's own center
+/// (see the module docs).
+fn stamp_stroke(
+    cov: &mut [f32],
+    stroke: &BrushStroke,
+    frame: &CoverageFrame,
+    disp: Option<&[[f32; 3]]>,
+) {
     let r = frame.radius(stroke.size);
     if stroke.points.is_empty() || r <= 0.0 {
         return;
@@ -458,11 +543,15 @@ fn stamp_stroke(cov: &mut [f32], stroke: &BrushStroke, frame: &CoverageFrame) {
     // (feather 0 = hard edge, 1 = falloff from the center out).
     let inner = r * (1.0 - stroke.feather.clamp(0.0, 1.0));
     let flow = stroke.flow.clamp(0.0, 1.0);
+    // Auto Mask needs this render's pixels; without them (the overlay path)
+    // the stroke stamps geometrically, exactly as before.
+    let auto = if stroke.auto_mask { disp } else { None };
     for &(sx, sy, pressure) in &stamps {
         let deposit = flow * pressure;
         if deposit <= 0.0 {
             continue;
         }
+        let reference = auto.and_then(|d| sample_at(d, frame, sx, sy));
         let (px, py) = (inv(sx, frame.origin.0), inv(sy, frame.origin.1));
         let ix0 = ((px - r - 0.5).floor().max(bx0 as f32)) as usize;
         let iy0 = ((py - r - 0.5).floor().max(by0 as f32)) as usize;
@@ -483,7 +572,13 @@ fn stamp_stroke(cov: &mut [f32], stroke: &BrushStroke, frame: &CoverageFrame) {
                     1.0 - smoothstep(inner, r, d)
                 };
                 if w > 0.0 {
-                    acc[(iy - by0) * bw + (ix - bx0)] += deposit * w;
+                    let gate = match (auto, reference) {
+                        (Some(d), Some(r)) => auto_mask_weight(d[iy * frame.buf_w + ix], r),
+                        _ => 1.0,
+                    };
+                    if gate > 0.0 {
+                        acc[(iy - by0) * bw + (ix - bx0)] += deposit * w * gate;
+                    }
                 }
             }
         }
@@ -532,6 +627,7 @@ mod tests {
             flow,
             density,
             erase: false,
+            auto_mask: false,
         }
     }
 
@@ -605,6 +701,7 @@ mod tests {
             flow: 1.0,
             density: 1.0,
             erase: false,
+            auto_mask: false,
         };
         let cov = rasterize_coverage(&brush_mask(vec![stroke]), &f);
         for x in 8..56 {
@@ -636,6 +733,7 @@ mod tests {
             flow: 1.0,
             density: 0.6,
             erase: false,
+            auto_mask: false,
         };
         let cov = rasterize_coverage(&brush_mask(vec![stroke]), &f);
         assert!(
@@ -1188,8 +1286,13 @@ mod tests {
         // halves the left half of the buffer and leaves the right untouched.
         let mask = brush_mask(vec![dot([0.5, 0.5], 0.5, 0.0, 1.0, 1.0)]);
         let f = frame(40, 40);
-        let base = rasterize_with_range(&mask, &f, |_, _| 1.0);
-        let gated = rasterize_with_range(&mask, &f, |i, _| if (i % 40) < 20 { 0.5 } else { 1.0 });
+        let base = rasterize_with_range(&mask, &f, None, |_, _| 1.0);
+        let gated = rasterize_with_range(
+            &mask,
+            &f,
+            None,
+            |i, _| if (i % 40) < 20 { 0.5 } else { 1.0 },
+        );
         assert!(
             at(&base, 40, 10, 20) > 0.0 && at(&base, 40, 30, 20) > 0.0,
             "both covered"
@@ -1226,5 +1329,283 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A `w`×`h` display buffer, black left of `edge_x` and white right of it —
+    /// the hard color boundary Auto Mask must snap to.
+    fn edge_disp(w: usize, h: usize, edge_x: usize) -> Vec<[f32; 3]> {
+        (0..w * h)
+            .map(|i| if i % w < edge_x { [0.0; 3] } else { [1.0; 3] })
+            .collect()
+    }
+
+    /// Slice a `w`×`h` sub-rect out of a row-major `disp` buffer of width
+    /// `full_w`, starting at `(ox, oy)` — used to build a region render's own
+    /// `disp` from the same pixels the whole-frame render sees.
+    fn slice_disp(
+        full: &[[f32; 3]],
+        full_w: usize,
+        ox: usize,
+        oy: usize,
+        w: usize,
+        h: usize,
+    ) -> Vec<[f32; 3]> {
+        (0..h)
+            .flat_map(|y| (0..w).map(move |x| full[(oy + y) * full_w + (ox + x)]))
+            .collect()
+    }
+
+    /// The T1 auto-mask stroke: a 0.15-radius brush dragged left-to-right
+    /// across a 64×16 frame, ending just past the hard color edge at x=32.
+    fn edge_probe_stroke(auto_mask: bool) -> BrushStroke {
+        BrushStroke {
+            points: vec![
+                StrokePoint {
+                    pos: [0.10, 0.5],
+                    pressure: 1.0,
+                },
+                StrokePoint {
+                    pos: [0.45, 0.5],
+                    pressure: 1.0,
+                },
+            ],
+            size: 0.15,
+            feather: 0.0,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+            auto_mask,
+        }
+    }
+
+    #[test]
+    fn auto_mask_stops_a_stroke_at_a_color_edge() {
+        // 64x16 frame, hard black/white edge at x=32. A stroke dragged from
+        // x=6.4 to x=28.8 (radius 9.6) has its last stamp's geometric reach
+        // cross the edge into the bright side.
+        let f = frame(64, 16);
+        let disp = edge_disp(64, 16, 32);
+
+        let on = brush_mask(vec![edge_probe_stroke(true)]);
+        let off = brush_mask(vec![edge_probe_stroke(false)]);
+        let cov_on = rasterize_with_range(&on, &f, Some(&disp), |_, _| 1.0);
+        let cov_off = rasterize_with_range(&off, &f, Some(&disp), |_, _| 1.0);
+
+        // Dark side, within the stroke: fully painted whether or not Auto
+        // Mask is on (the pixel matches every nearby stamp's own reference).
+        assert!(
+            at(&cov_on, 64, 28, 8) > 0.9,
+            "auto mask on: dark side painted"
+        );
+        assert!(
+            at(&cov_off, 64, 28, 8) > 0.9,
+            "auto mask off: dark side painted"
+        );
+
+        // Bright side, still inside the last stamp's geometric radius: Auto
+        // Mask stops the stroke there (the stamp's dark reference rejects the
+        // bright pixel); without it, the stroke bleeds across the edge.
+        assert_eq!(
+            at(&cov_on, 64, 36, 8),
+            0.0,
+            "auto mask on: stroke stops at the edge"
+        );
+        assert!(
+            at(&cov_off, 64, 36, 8) > 0.0,
+            "auto mask off: stroke bleeds across the edge (test would be vacuous otherwise)"
+        );
+    }
+
+    #[test]
+    fn auto_mask_gates_erase_strokes_the_same_way() {
+        // Same 64x16 edge frame. A wide additive stroke (Auto Mask off) paints
+        // the whole band, then an auto-masked erase stroke — geometrically
+        // reaching across the edge, same as the T1 probe — carves back only
+        // the dark-colored pixels it actually sampled.
+        let f = frame(64, 16);
+        let disp = edge_disp(64, 16, 32);
+
+        let wide = BrushStroke {
+            points: vec![
+                StrokePoint {
+                    pos: [0.02, 0.5],
+                    pressure: 1.0,
+                },
+                StrokePoint {
+                    pos: [0.98, 0.5],
+                    pressure: 1.0,
+                },
+            ],
+            size: 0.5,
+            feather: 0.0,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+            auto_mask: false,
+        };
+        let mut erase = edge_probe_stroke(true);
+        erase.erase = true;
+
+        let mask = brush_mask(vec![wide, erase]);
+        let cov = rasterize_with_range(&mask, &f, Some(&disp), |_, _| 1.0);
+
+        assert_eq!(at(&cov, 64, 28, 8), 0.0, "dark side erased to zero");
+        assert_eq!(
+            at(&cov, 64, 36, 8),
+            1.0,
+            "bright side retains full coverage: the erase gate rejected it"
+        );
+    }
+
+    #[test]
+    fn auto_mask_is_inert_without_pixel_data() {
+        // The overlay path (`rasterize_coverage`) supplies no pixel data, so
+        // an auto-masked stroke and its auto_mask:false twin must rasterize
+        // identically — Auto Mask has nothing to gate on.
+        let on = brush_mask(vec![edge_probe_stroke(true)]);
+        let off = brush_mask(vec![edge_probe_stroke(false)]);
+        let f = frame(64, 16);
+        let cov_on = rasterize_coverage(&on, &f);
+        let cov_off = rasterize_coverage(&off, &f);
+        assert_eq!(cov_on, cov_off, "auto mask must be inert with no disp");
+    }
+
+    #[test]
+    fn auto_mask_off_leaves_coverage_bit_identical() {
+        // An auto_mask:false stroke must render identically whether or not a
+        // pre-local buffer happens to be available — the gate never engages.
+        let f = frame(64, 16);
+        let disp = edge_disp(64, 16, 32);
+        let mask = brush_mask(vec![edge_probe_stroke(false)]);
+        let with_disp = rasterize_with_range(&mask, &f, Some(&disp), |_, _| 1.0);
+        let without_disp = rasterize_with_range(&mask, &f, None, |_, _| 1.0);
+        assert_eq!(with_disp, without_disp);
+    }
+
+    #[test]
+    fn auto_mask_gates_stamps_whose_centers_spill_past_the_frame_edge() {
+        // The GUI does not clamp paint positions (`img_uv` — dragging off the
+        // photo is allowed and records off-canvas stamp centers), so a stamp
+        // centered outside the frame can still reach back into it. Such a
+        // stamp must gate on the nearest in-frame pixel, not paint ungated:
+        // otherwise Auto Mask silently stops working within one brush radius
+        // of the border.
+        let f = frame(64, 16);
+        let disp = edge_disp(64, 16, 10); // dark left of x=10, bright right
+
+        // One stamp centered 3.2 px off the left edge, radius 16 — its disc
+        // spans x = -19.2..12.8, crossing the color edge at x=10. The nearest
+        // in-frame pixel (column 0) is dark, so the bright side must stay out.
+        let spill = |auto_mask: bool| BrushStroke {
+            points: vec![StrokePoint {
+                pos: [-0.05, 0.5],
+                pressure: 1.0,
+            }],
+            size: 0.25,
+            feather: 0.0,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+            auto_mask,
+        };
+        let on = rasterize_with_range(&brush_mask(vec![spill(true)]), &f, Some(&disp), |_, _| 1.0);
+        let off =
+            rasterize_with_range(&brush_mask(vec![spill(false)]), &f, Some(&disp), |_, _| 1.0);
+
+        assert!(
+            at(&on, 64, 5, 8) > 0.9,
+            "dark side (matching the clamped reference) still paints"
+        );
+        assert_eq!(
+            at(&on, 64, 11, 8),
+            0.0,
+            "off-canvas stamp must still stop at the color edge"
+        );
+        assert!(
+            at(&off, 64, 11, 8) > 0.0,
+            "auto mask off: the stamp bleeds across (test would be vacuous otherwise)"
+        );
+    }
+
+    #[test]
+    fn auto_mask_region_matches_the_same_rect_of_the_full_buffer() {
+        // Same invariant as `region_buffer_matches_the_same_rect_of_the_full_buffer`,
+        // extended to an auto-masked stroke: every stamp center must lie
+        // inside the region buffer for the fallback-to-1.0 boundary case
+        // (Decision D4) not to apply.
+        let disp = edge_disp(48, 32, 24);
+        let stroke = BrushStroke {
+            points: vec![
+                StrokePoint {
+                    pos: [0.35, 0.4],
+                    pressure: 1.0,
+                },
+                StrokePoint {
+                    pos: [0.55, 0.55],
+                    pressure: 1.0,
+                },
+            ],
+            size: 0.1,
+            feather: 0.3,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+            auto_mask: true,
+        };
+        let mask = brush_mask(vec![stroke]);
+        let full = rasterize_with_range(&mask, &frame(48, 32), Some(&disp), |_, _| 1.0);
+
+        let mut region = frame(48, 32);
+        region.origin = (13.0, 5.0);
+        region.buf_w = 20;
+        region.buf_h = 16;
+        let region_disp = slice_disp(&disp, 48, 13, 5, 20, 16);
+        let sub = rasterize_with_range(&mask, &region, Some(&region_disp), |_, _| 1.0);
+
+        for y in 0..16 {
+            for x in 0..20 {
+                assert_eq!(
+                    at(&sub, 20, x, y),
+                    at(&full, 48, x + 13, y + 5),
+                    "auto-mask region coverage differs at ({x},{y})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn auto_mask_weight_rolls_off_across_the_tolerance_band() {
+        assert_eq!(
+            auto_mask_weight([0.4, 0.4, 0.4], [0.4, 0.4, 0.4]),
+            1.0,
+            "identical colors are full strength"
+        );
+        assert_eq!(
+            auto_mask_weight([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            0.0,
+            "black vs. white is zero strength"
+        );
+
+        // A ramp of increasing gray-level distance from a fixed black
+        // reference is monotonically non-increasing.
+        let reference = [0.0, 0.0, 0.0];
+        let mut prev = f32::MAX;
+        for i in 0..=20 {
+            let v = i as f32 / 20.0;
+            let w = auto_mask_weight([v, v, v], reference);
+            assert!(w <= prev + 1e-6, "weight rose at v={v}: {w} > {prev}");
+            prev = w;
+        }
+
+        // A distance just inside AUTO_MASK_INNER still paints at full
+        // strength (a gray value `v` away from black has distance exactly
+        // `v`, since the three-channel normalization cancels for a gray
+        // ramp).
+        let just_inside = AUTO_MASK_INNER - 0.01;
+        assert_eq!(
+            auto_mask_weight([just_inside, just_inside, just_inside], reference),
+            1.0,
+            "just inside the inner band should be full strength"
+        );
     }
 }

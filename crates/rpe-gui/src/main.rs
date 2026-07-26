@@ -1048,6 +1048,8 @@ struct BrushParams {
     flow: f32,
     density: f32,
     erase: bool,
+    /// Lightroom's "Auto Mask" (see [`BrushStroke::auto_mask`]).
+    auto_mask: bool,
 }
 
 impl Default for BrushParams {
@@ -1058,6 +1060,7 @@ impl Default for BrushParams {
             flow: 0.5,
             density: 1.0,
             erase: false,
+            auto_mask: false,
         }
     }
 }
@@ -2403,6 +2406,7 @@ impl RpeApp {
                 flow: params.flow,
                 density: params.density,
                 erase: params.erase,
+                auto_mask: params.auto_mask,
             });
         }
         if let Some(edit) = self.mask_edit.as_mut() {
@@ -7601,6 +7605,11 @@ impl RpeApp {
                     );
                     ui.checkbox(&mut brush.erase, "Erase")
                         .on_hover_text("Subtract strokes from this component");
+                    ui.checkbox(&mut brush.auto_mask, "Auto Mask")
+                        .on_hover_text(
+                            "Auto Mask — limit each dab to colors like the one under the brush \
+                         center, so strokes stop at edges",
+                        );
                 } else {
                     ui.small("Drag the handles on the photo to position it.");
                     match &mut self.working.masks[idx].components[ci].geometry {
@@ -10288,6 +10297,54 @@ mod smoke {
             app.history.undo.len(),
             2,
             "the slider edit is a second step"
+        );
+    }
+
+    #[test]
+    fn auto_mask_checkbox_applies_to_subsequent_strokes_only() {
+        // AC4: ticking "Auto Mask" mid-session must not retroactively re-gate
+        // strokes already painted — only strokes painted after the click carry
+        // it.
+        use egui_kittest::kittest::Queryable;
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+
+        // First stroke, painted with the brush's default (Auto Mask off)
+        // params, directly — `masking_controls` only shows the brush block
+        // once a brush component exists, so this must come before the
+        // harness renders it.
+        let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        app.brush_begin(r, egui::pos2(50.0, 50.0));
+        app.brush_extend(r, egui::pos2(55.0, 50.0));
+
+        // Drive the real checkbox through kittest.
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.masking_controls(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 600.0));
+        harness.run();
+        harness.get_by_label("Auto Mask").click();
+        harness.run();
+        assert!(
+            harness.state().mask_edit.as_ref().unwrap().brush.auto_mask,
+            "the checkbox click must flip the session-remembered brush param"
+        );
+
+        // Second stroke, painted after the click, through the harness's owned
+        // app state.
+        harness.state_mut().brush_begin(r, egui::pos2(70.0, 50.0));
+        harness.state_mut().brush_extend(r, egui::pos2(75.0, 50.0));
+
+        let strokes = brush_strokes(harness.state(), 0);
+        assert_eq!(strokes.len(), 2, "two strokes painted");
+        assert!(
+            !strokes[0].auto_mask,
+            "the first stroke predates the checkbox click"
+        );
+        assert!(
+            strokes[1].auto_mask,
+            "the second stroke was painted after ticking Auto Mask"
         );
     }
 
