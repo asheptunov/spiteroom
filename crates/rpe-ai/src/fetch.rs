@@ -186,6 +186,9 @@ mod tests {
             sha256: Box::leak(digest.into_boxed_str()),
             bytes: body.len() as u64,
             side: 8,
+            // Irrelevant to fetching; these tests never run inference.
+            mean: [0.0; 3],
+            std: [1.0; 3],
         }
     }
 
@@ -235,6 +238,8 @@ mod tests {
             sha256: "00",
             bytes: 10,
             side: 8,
+            mean: [0.0; 3],
+            std: [1.0; 3],
         };
         let err =
             fetch_model(&ureq::Agent::new_with_defaults(), &spec, dir.path(), |_| {}).unwrap_err();
