@@ -37,10 +37,10 @@ use egui::load::SizedTexture;
 
 use rpe_catalog::{
     Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, DevelopAction,
-    DevelopHistoryEntry, DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersionId,
-    Flag, FolderFilter, GroupBy, ImportFilter, ImportInfo, IntegrityReport, Module, OpenReport,
-    RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget, Session, Severity, SnapshotSource,
-    SortKey, SortOrder,
+    DevelopHistoryEntry, DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersion,
+    DevelopVersionId, Flag, FolderFilter, GroupBy, ImportFilter, ImportInfo, IntegrityReport,
+    Module, OpenReport, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget, Session, Severity,
+    SnapshotSource, SortKey, SortOrder,
 };
 use rpe_core::{
     geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, CombineOp, Crop, DevelopSettings,
@@ -512,17 +512,28 @@ struct RpeApp {
     /// Develop adjustments for the active asset (the edit buffer).
     working: DevelopSettings,
     working_id: Option<AssetId>,
-    /// Undo/redo of `working` for the active asset.
+    /// Undo/redo of `working` for the active asset. Reset whenever the active
+    /// Develop version changes (photo switch or an explicit version
+    /// switch/create/delete, #276) — an undo/redo stack never crosses either
+    /// boundary.
     history: EditHistory,
-    /// The Primary version currently edited and its durable newest-first History.
+    /// The Develop version currently edited (Primary unless the user switched
+    /// to an alternative, #276) and its durable newest-first History.
     working_version: Option<DevelopVersionId>,
     develop_history: Vec<DevelopHistoryEntry>,
     /// Named immutable Develop milestones for the active version.
     develop_snapshots: Vec<DevelopSnapshot>,
+    /// Every Develop version of the active asset (Primary first, then
+    /// alternatives by ordinal), backing the Versions-mode picker (#276).
+    /// Refreshed alongside `working_version` by [`Self::load_version_state`].
+    develop_versions: Vec<DevelopVersion>,
     versions_view: VersionsView,
     snapshot_name_input: String,
     snapshot_rename_id: Option<DevelopSnapshotId>,
     snapshot_rename_input: String,
+    /// Version currently being renamed in the picker, if any.
+    version_rename_id: Option<DevelopVersionId>,
+    version_rename_input: String,
     selected_history: Option<DevelopHistoryId>,
     /// Entry whose restore failed and remains available for an immediate retry.
     pending_restore: Option<DevelopHistoryId>,
@@ -1494,13 +1505,18 @@ enum RatioAction {
     Flip,
 }
 
-/// In-memory undo/redo of develop adjustments for the active asset. A continuous
-/// slider drag coalesces into a single step: a snapshot is only taken when the
-/// edit *settles* (no pointer button held), so one drag isn't 100 undo steps.
-/// Reset whenever the active asset changes.
+/// In-memory undo/redo of develop adjustments for the active asset+version. A
+/// continuous slider drag coalesces into a single step: a snapshot is only
+/// taken when the edit *settles* (no pointer button held), so one drag isn't
+/// 100 undo steps. Reset whenever the active asset OR the active Develop
+/// version changes (#276) — an undo issued right after switching versions
+/// must never undo the *other* version's last change.
 struct EditHistory {
     /// The asset this history tracks (guards against applying it cross-asset).
     asset: Option<AssetId>,
+    /// The Develop version this history tracks (guards against applying it
+    /// cross-version after a version switch/create/delete, #276).
+    version: Option<DevelopVersionId>,
     /// The last settled state — what the next edit is diffed against.
     settled: DevelopSettings,
     undo: Vec<DevelopSettings>,
@@ -1513,6 +1529,7 @@ impl Default for EditHistory {
     fn default() -> Self {
         Self {
             asset: None,
+            version: None,
             settled: DevelopSettings::default(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -1562,10 +1579,13 @@ impl RpeApp {
             working_version: None,
             develop_history: Vec::new(),
             develop_snapshots: Vec::new(),
+            develop_versions: Vec::new(),
             versions_view: VersionsView::History,
             snapshot_name_input: String::new(),
             snapshot_rename_id: None,
             snapshot_rename_input: String::new(),
+            version_rename_id: None,
+            version_rename_input: String::new(),
             selected_history: None,
             pending_restore: None,
             crop_edit: None,
@@ -1867,7 +1887,11 @@ impl RpeApp {
             "relinked {relinked}, {still_missing} still missing ({candidates} candidate(s) checked)"
         );
     }
-    /// Ensure the edit buffer, Primary identity, and durable History match the active asset.
+    /// Ensure the edit buffer, active-version identity, and durable
+    /// History/Snapshots/version list match the active asset's currently
+    /// *selected* Develop version (Primary unless the user switched to an
+    /// alternative, #276) — restoring per-photo version selection on a photo
+    /// switch the same way it survives a file-backed catalog reopen.
     fn sync_working(&mut self) {
         let active = self.session.active_id();
         if active != self.working_id {
@@ -1881,35 +1905,18 @@ impl RpeApp {
             self.working_version = None;
             self.develop_history.clear();
             self.develop_snapshots.clear();
+            self.develop_versions.clear();
             self.selected_history = None;
             self.snapshot_rename_id = None;
             self.pending_restore = None;
+            self.version_rename_id = None;
 
             if let Some(id) = active {
-                match self.session.catalog.primary_version(id) {
-                    Ok(version) => {
-                        self.working = version.develop;
-                        self.working_version = Some(version.id);
-                        match self.session.catalog.develop_history(version.id) {
-                            Ok(history) => self.develop_history = history,
-                            Err(error) => {
-                                self.status = format!(
-                                    "Couldn't load Develop History: {error}. Switch photos to retry."
-                                );
-                            }
-                        }
-                        match self.session.catalog.develop_snapshots(version.id) {
-                            Ok(snapshots) => self.develop_snapshots = snapshots,
-                            Err(error) => {
-                                self.status = format!(
-                                    "Couldn't load Develop Snapshots: {error}. Switch photos to retry."
-                                );
-                            }
-                        }
-                    }
+                match self.session.catalog.active_develop_version(id) {
+                    Ok(version) => self.load_version_state(id, version),
                     Err(error) => {
                         self.status = format!(
-                            "Couldn't load the Primary Develop version: {error}. Switch photos to retry."
+                            "Couldn't load the active Develop version: {error}. Switch photos to retry."
                         );
                     }
                 }
@@ -1918,14 +1925,276 @@ impl RpeApp {
             // The zoom mode and level carry over (Lightroom-style: stepping
             // through photos at 1:1 stays at 1:1) but the pan doesn't.
             self.zoom.recenter();
-            // Session undo/redo never crosses photos or versions.
-            self.history = EditHistory {
-                asset: active,
-                settled: self.working.clone(),
-                undo: Vec::new(),
-                redo: Vec::new(),
-                pending_action: DevelopAction::Auto,
-            };
+            self.reset_edit_history();
+        }
+    }
+
+    /// Load `version`'s Develop state as the working edit buffer for `asset_id`
+    /// and refresh its durable History, Snapshots, and the asset's version
+    /// list — the single hook for "the active Develop version changed
+    /// underneath the editor" (#276), shared by a photo switch
+    /// ([`Self::sync_working`]) and an explicit version switch/create/delete
+    /// within the same photo ([`Self::select_version`],
+    /// [`Self::create_version`], [`Self::delete_version`]). Does not touch
+    /// `self.history` (undo/redo) or the crop/mask session — callers that
+    /// change the active version reset those themselves, since a photo switch
+    /// and a same-photo version switch differ in what else must reset (zoom
+    /// recenters on a photo switch but not a version switch, for instance).
+    fn load_version_state(&mut self, asset_id: AssetId, version: DevelopVersion) {
+        self.working = version.develop;
+        self.working_version = Some(version.id);
+        match self.session.catalog.develop_history(version.id) {
+            Ok(history) => self.develop_history = history,
+            Err(error) => {
+                self.status =
+                    format!("Couldn't load Develop History: {error}. Switch photos to retry.");
+            }
+        }
+        match self.session.catalog.develop_snapshots(version.id) {
+            Ok(snapshots) => self.develop_snapshots = snapshots,
+            Err(error) => {
+                self.status =
+                    format!("Couldn't load Develop Snapshots: {error}. Switch photos to retry.");
+            }
+        }
+        match self.session.catalog.develop_versions(asset_id) {
+            Ok(versions) => self.develop_versions = versions,
+            Err(error) => {
+                self.status =
+                    format!("Couldn't load Develop versions: {error}. Switch photos to retry.");
+            }
+        }
+    }
+
+    /// Reset session undo/redo to the current `working`/`working_id`/
+    /// `working_version` — session undo/redo never crosses a photo switch or
+    /// a Develop version switch (#276): an undo issued right after switching
+    /// must never undo the previous photo's or version's last change.
+    fn reset_edit_history(&mut self) {
+        self.history = EditHistory {
+            asset: self.working_id,
+            version: self.working_version,
+            settled: self.working.clone(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            pending_action: DevelopAction::Auto,
+        };
+    }
+
+    /// Resolve any canvas-owning Crop/Mask session and commit any settled but
+    /// not-yet-persisted edit — the shared precondition for every action that
+    /// changes which Develop version is active underneath the editor
+    /// (switch/create/delete, #276), so a version transition never leaves an
+    /// uncommitted crop/mask hanging or drops the user's latest tweak from a
+    /// version `create` copy.
+    ///
+    /// This is the same resolution [`Self::set_develop_tool_mode`]'s
+    /// `DevelopToolMode::Versions` arm performs on *entering* Versions mode;
+    /// it's factored out here (rather than routed back through
+    /// `set_develop_tool_mode`) because a version action can fire while
+    /// already in Versions mode, where `set_develop_tool_mode(Versions)`
+    /// would be a same-target transition and thus a confusing way to spell
+    /// "resolve Crop/Mask again." Both call sites resolve to exactly
+    /// `confirm_crop` + `exit_mask_mode`; if that resolution ever grows a
+    /// third step, add it here — `set_develop_tool_mode`'s Versions arm calls
+    /// this same function so the two can never drift apart.
+    fn resolve_for_version_change(&mut self) {
+        self.confirm_crop();
+        self.exit_mask_mode();
+        self.commit_edit();
+    }
+
+    /// Finish switching the active Develop version underneath the editor —
+    /// the single hook for "a version action just committed" shared by
+    /// [`Self::select_version`], [`Self::create_version`], and the
+    /// active-version branch of [`Self::delete_version`] (#276): clear
+    /// version-scoped UI selection state, load the new version's Develop
+    /// state/History/Snapshots/version list, reset undo/redo, resync any open
+    /// crop/mask session, and refresh the in-memory asset cache (so
+    /// `export_settings_for`/the Library grid's version-count indicator for
+    /// this asset don't read stale data if the user switches away before
+    /// anything else would have refreshed it).
+    fn finish_version_change(&mut self, asset_id: AssetId, version: DevelopVersion) {
+        self.selected_history = None;
+        self.snapshot_rename_id = None;
+        self.pending_restore = None;
+        self.version_rename_id = None;
+        self.load_version_state(asset_id, version);
+        self.reset_edit_history();
+        self.sync_crop_edit();
+        self.sync_mask_edit();
+        self.reload_assets();
+    }
+
+    /// Switch the active Develop version for the active asset (Versions mode
+    /// picker, #276): resolve Crop/Mask, persist the selection, then re-sync
+    /// `working`/`working_version`/History/Snapshots/undo-redo the same way a
+    /// photo switch does.
+    fn select_version(&mut self, version_id: DevelopVersionId) {
+        let Some(asset_id) = self.working_id else {
+            return;
+        };
+        if self.working_version == Some(version_id) {
+            return; // already active — a picker click on the current row is a no-op
+        }
+        self.resolve_for_version_change();
+        match self
+            .session
+            .catalog
+            .select_develop_version(asset_id, version_id)
+        {
+            Ok(()) => match self.session.catalog.active_develop_version(asset_id) {
+                Ok(version) => {
+                    self.finish_version_change(asset_id, version);
+                    self.status = "Switched Develop version.".to_string();
+                }
+                Err(error) => {
+                    self.status = format!("Switched Develop version, but couldn't reload it: {error}. Switch photos to retry.");
+                }
+            },
+            Err(error) => {
+                self.status = format!("Couldn't switch Develop version: {error}.");
+            }
+        }
+    }
+
+    /// Create a new alternative Develop version from the active version's
+    /// complete current state, then switch to it (#276). Resolves Crop/Mask
+    /// and commits any settled-but-unpersisted edit first, so the copy always
+    /// includes the user's latest tweak rather than a stale persisted state.
+    fn create_version(&mut self) {
+        let Some(asset_id) = self.working_id else {
+            return;
+        };
+        self.resolve_for_version_change();
+        match self.session.catalog.create_develop_version(asset_id) {
+            Ok(version) => {
+                let name = version.name.clone();
+                self.finish_version_change(asset_id, version);
+                self.status = format!("Created Develop version \"{name}\".");
+            }
+            Err(error) => {
+                self.status = format!("Couldn't create Develop version: {error}.");
+            }
+        }
+    }
+
+    /// Begin renaming `version_id` in the picker, seeding the rename buffer
+    /// with its current name.
+    fn begin_rename_version(&mut self, version_id: DevelopVersionId, current_name: &str) {
+        self.version_rename_id = Some(version_id);
+        self.version_rename_input = current_name.to_string();
+    }
+
+    /// Rename a Develop version (Primary included — only its `is_primary`
+    /// role is immutable, not its name). The catalog resolves a colliding
+    /// name to a deterministic suffix (`Version (2)`, …) and hands back the
+    /// final name; surface it in the status line whenever the *version's own
+    /// name actually changed to something other than what the user typed*,
+    /// so a silent rename never looks like data loss — mirroring
+    /// [`Self::rename_develop_snapshot`]'s before/after comparison rather
+    /// than comparing the result against the raw request (which would
+    /// misreport a case-only or whitespace-only request, where the catalog's
+    /// own no-op path returns the version's unchanged existing name, as if it
+    /// had collided with a *different* version).
+    fn rename_version(&mut self, version_id: DevelopVersionId) {
+        let Some(asset_id) = self.working_id else {
+            return;
+        };
+        let requested = self.version_rename_input.trim().to_string();
+        let previous_name = self
+            .develop_versions
+            .iter()
+            .find(|v| v.id == version_id)
+            .map(|v| v.name.clone());
+        match self
+            .session
+            .catalog
+            .rename_develop_version(asset_id, version_id, &requested)
+        {
+            Ok(version) => {
+                let changed = previous_name.as_deref() != Some(version.name.as_str());
+                if let Some(existing) = self
+                    .develop_versions
+                    .iter_mut()
+                    .find(|v| v.id == version_id)
+                {
+                    existing.name = version.name.clone();
+                }
+                self.version_rename_id = None;
+                self.version_rename_input.clear();
+                self.reload_assets();
+                self.status = if !changed {
+                    "Develop version name unchanged.".to_string()
+                } else if version.name == requested {
+                    "Develop version renamed.".to_string()
+                } else {
+                    format!(
+                        "Develop version renamed to \"{}\" (\"{requested}\" was already in use).",
+                        version.name
+                    )
+                };
+            }
+            Err(error) => {
+                self.status = format!("Couldn't rename Develop version: {error}.");
+            }
+        }
+    }
+
+    /// Delete an alternative Develop version (never Primary — the picker
+    /// disables that control, but the catalog call is also safe to make
+    /// defensively). Re-syncs to Primary when the deleted version was active
+    /// (the catalog already reselected it); otherwise only the version list
+    /// needs a refresh since the current selection is untouched.
+    fn delete_version(&mut self, version_id: DevelopVersionId) {
+        let Some(asset_id) = self.working_id else {
+            return;
+        };
+        if self
+            .develop_versions
+            .iter()
+            .any(|v| v.id == version_id && v.is_primary)
+        {
+            self.status = "The Primary Develop version can't be deleted.".to_string();
+            return;
+        }
+        let was_active = self.working_version == Some(version_id);
+        if was_active {
+            self.resolve_for_version_change();
+        }
+        match self
+            .session
+            .catalog
+            .delete_develop_version(asset_id, version_id)
+        {
+            Ok(()) => {
+                if was_active {
+                    match self.session.catalog.active_develop_version(asset_id) {
+                        Ok(version) => self.finish_version_change(asset_id, version),
+                        Err(error) => {
+                            self.status = format!(
+                                "Deleted Develop version, but couldn't reload the new active version: {error}. Switch photos to retry."
+                            );
+                            return;
+                        }
+                    }
+                } else {
+                    match self.session.catalog.develop_versions(asset_id) {
+                        Ok(versions) => self.develop_versions = versions,
+                        Err(error) => {
+                            self.status = format!(
+                                "Deleted Develop version, but couldn't refresh the version list: {error}."
+                            );
+                            return;
+                        }
+                    }
+                    self.reload_assets();
+                }
+                self.status = "Deleted Develop version.".to_string();
+            }
+            Err(error) => {
+                self.status = format!("Couldn't delete Develop version: {error}.");
+            }
         }
     }
 
@@ -1935,7 +2204,7 @@ impl RpeApp {
     fn persist_working(&mut self, action: DevelopAction) -> bool {
         let (Some(asset_id), Some(version_id)) = (self.working_id, self.working_version) else {
             self.status =
-                "Couldn't save Develop History: no active Primary version. Switch photos to retry."
+                "Couldn't save Develop History: no active Develop version. Switch photos to retry."
                     .to_string();
             return false;
         };
@@ -1972,7 +2241,10 @@ impl RpeApp {
     /// Record one settled edit. Mid-drag staging never writes the catalog, so a
     /// continuous gesture coalesces into exactly this one transaction.
     fn commit_edit(&mut self) {
-        if self.history.asset != self.working_id || self.working == self.history.settled {
+        if self.history.asset != self.working_id
+            || self.history.version != self.working_version
+            || self.working == self.history.settled
+        {
             return;
         }
         let action = self.history.pending_action;
@@ -2028,7 +2300,7 @@ impl RpeApp {
 
     fn create_develop_snapshot(&mut self, source: SnapshotSource) {
         let Some(version_id) = self.working_version else {
-            self.status = "Couldn't create snapshot: no active Primary version.".to_string();
+            self.status = "Couldn't create snapshot: no active Develop version.".to_string();
             return;
         };
         match self
@@ -2106,7 +2378,7 @@ impl RpeApp {
 
     fn restore_snapshot_entry(&mut self, snapshot_id: DevelopSnapshotId) {
         let Some(version_id) = self.working_version else {
-            self.status = "Couldn't restore snapshot: no active Primary version.".to_string();
+            self.status = "Couldn't restore snapshot: no active Develop version.".to_string();
             return;
         };
         match self
@@ -2146,7 +2418,7 @@ impl RpeApp {
     fn restore_history_entry(&mut self, history_id: DevelopHistoryId) {
         let Some(version_id) = self.working_version else {
             self.status =
-                "Couldn't restore Develop History: no active Primary version.".to_string();
+                "Couldn't restore Develop History: no active Develop version.".to_string();
             return;
         };
         match self.session.catalog.restore_history(version_id, history_id) {
@@ -4273,6 +4545,7 @@ impl RpeApp {
                         a.cull.rating,
                         a.is_edited(),
                         a.display_name(),
+                        a.versions.version_count,
                     )
                 });
                 let tint = asset_info.as_ref().and_then(|(flag, ..)| thumb_tint(*flag));
@@ -4353,13 +4626,20 @@ impl RpeApp {
                     }
                 });
 
-                if let Some((flag, _, rating, is_edited, name)) = asset_info {
+                if let Some((flag, _, rating, is_edited, name, version_count)) = asset_info {
                     ui.label(truncate(&name, 26));
                     ui.horizontal(|ui| {
                         ui.label(stars(rating));
                         ui.label(flag_glyph(flag));
                         if is_edited {
                             ui.label("✎");
+                        }
+                        // Develop versions (#276) never appear as separate
+                        // grid items — this compact count is the only trace
+                        // of there being more than one.
+                        if let Some(indicator) = version_count_indicator(version_count) {
+                            ui.small(indicator)
+                                .on_hover_text(format!("{version_count} Develop versions"));
                         }
                     });
                 }
@@ -4468,11 +4748,21 @@ impl RpeApp {
             // render has reported full resolution: sizing off the embedded-JPEG
             // stand-in would kick off a needlessly fine render on every photo
             // switch.
+            //
+            // Every preview cache lookup below is also keyed on `version` —
+            // the active Develop version, not just the asset — so switching
+            // versions of the same photo never shows the previous version's
+            // stale render/histogram/before-texture (#276). `sync_working`
+            // guarantees `working_version` matches `active_id` by the time
+            // this runs; fall back to a version that can't match any cache
+            // entry if it's somehow unset yet (first frame after a load
+            // error), rather than aliasing version 0 with a real version.
+            let version = self.working_version.unwrap_or(-1);
             let cropping = self.crop_edit.is_some();
             let full_frame;
             let downsample = self
                 .preview
-                .full_size_for(active_id, &path)
+                .full_size_for(active_id, version, &path)
                 .and(self.zoom.render_downsample());
             let settings = if cropping {
                 full_frame = DevelopSettings {
@@ -4498,6 +4788,7 @@ impl RpeApp {
             self.preview.update(
                 ctx,
                 active_id,
+                version,
                 &path,
                 settings,
                 PreviewOptions {
@@ -4518,6 +4809,7 @@ impl RpeApp {
                 self.before_preview.update(
                     ctx,
                     active_id,
+                    version,
                     &path,
                     &before_settings,
                     PreviewOptions {
@@ -4543,12 +4835,12 @@ impl RpeApp {
             let fallback = self.images.preview(ctx, active_id, &path);
             let after_tex = self
                 .preview
-                .texture_for(active_id, &path)
+                .texture_for(active_id, version, &path)
                 .cloned()
                 .or_else(|| fallback.clone());
             let before_tex = compare.needs_before().then(|| {
                 self.before_preview
-                    .texture_for(active_id, &path)
+                    .texture_for(active_id, version, &path)
                     .cloned()
                     .or_else(|| fallback.clone())
             });
@@ -4556,7 +4848,7 @@ impl RpeApp {
             if let Some(after_tex) = after_tex {
                 let full = self
                     .preview
-                    .full_size_for(active_id, &path)
+                    .full_size_for(active_id, version, &path)
                     .or_else(|| self.asset(active_id).map(asset_preview_full_size))
                     .unwrap_or_else(|| after_tex.size_vec2());
                 // Only present once a real render has landed (the fallback
@@ -4567,7 +4859,7 @@ impl RpeApp {
                 // otherwise-unconditional multi-megabyte clone of the preview
                 // buffer on every frame the overlay isn't shown.
                 let clip_source = (self.clip_overlay_visible.0 || self.clip_overlay_visible.1)
-                    .then(|| self.preview.rgba_for(active_id, &path))
+                    .then(|| self.preview.rgba_for(active_id, version, &path))
                     .flatten()
                     .map(|(w, h, rgba)| (w, h, rgba.to_vec()));
                 let clip_generation = self.preview.shown_generation();
@@ -4901,7 +5193,7 @@ impl RpeApp {
     fn filmstrip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let active = self.session.active_id();
         // Snapshot to avoid borrowing self in the loop (same as the grid).
-        let items: Vec<(AssetId, PathBuf, String, u8, Flag, ColorLabel)> = self
+        let items: Vec<(AssetId, PathBuf, String, u8, Flag, ColorLabel, usize)> = self
             .visible_assets_ordered()
             .into_iter()
             .map(|a| {
@@ -4912,6 +5204,7 @@ impl RpeApp {
                     a.cull.rating,
                     a.cull.flag,
                     a.cull.label,
+                    a.versions.version_count,
                 )
             })
             .collect();
@@ -4924,7 +5217,7 @@ impl RpeApp {
             ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (id, path, name, rating, flag, label) in &items {
+                    for (id, path, name, rating, flag, label, version_count) in &items {
                         let is_active = active == Some(*id);
                         let is_selected = self.session.is_selected(*id);
                         let cell = egui::vec2(FILMSTRIP_THUMB_HEIGHT * 1.4, FILMSTRIP_THUMB_HEIGHT);
@@ -4963,6 +5256,14 @@ impl RpeApp {
                             ui.horizontal(|ui| {
                                 ui.label(stars(*rating));
                                 ui.label(flag_glyph(*flag));
+                                // Develop versions (#276) never appear as
+                                // separate filmstrip items — this compact
+                                // count is the only trace of there being more
+                                // than one.
+                                if let Some(indicator) = version_count_indicator(*version_count) {
+                                    ui.small(indicator)
+                                        .on_hover_text(format!("{version_count} Develop versions"));
+                                }
                             });
                         });
                     }
@@ -5649,8 +5950,12 @@ impl RpeApp {
         let Some(path) = self.asset(id).map(|asset| asset.path.clone()) else {
             return;
         };
+        // Keyed on `working_version` too (see the `develop_view` render call
+        // for the full rationale) so a mask coverage overlay from a different
+        // Develop version of this same photo never bleeds through (#276).
+        let version = self.working_version.unwrap_or(-1);
         let generation = self.preview.shown_generation();
-        let Some(coverage) = self.preview.mask_coverage_for(id, &path, idx) else {
+        let Some(coverage) = self.preview.mask_coverage_for(id, version, &path, idx) else {
             // A newer photo/settings generation is still rendering. Do not
             // flash the old geometric or pixel-aware coverage over it.
             return;
@@ -7405,9 +7710,12 @@ impl RpeApp {
             ui.selectable_value(&mut self.hist_view, HistogramView::Luma, "Luma");
             ui.selectable_value(&mut self.hist_view, HistogramView::Rgb, "RGB");
         });
+        // Keyed on the active Develop version too, so the histogram never
+        // shows a stale read from the previously-active version (#276).
+        let version = self.working_version.unwrap_or(-1);
         let hist = self
             .asset(id)
-            .and_then(|a| self.preview.histogram(id, &a.path));
+            .and_then(|a| self.preview.histogram(id, version, &a.path));
         if let Some(hist) = hist {
             // The histogram's own edge bins already tell us per-channel clip
             // membership (bin 0 = clipped-low, bin `bins-1` = clipped-high) —
@@ -7694,10 +8002,13 @@ impl RpeApp {
         }
     }
 
-    /// Primary version header and its durable History or named Snapshots.
+    /// The version picker (Primary + alternatives, #276) followed by the
+    /// active version's durable History or named Snapshots.
     fn versions_controls(&mut self, ui: &mut egui::Ui) {
         ui.separator();
-        ui.heading("Primary");
+        self.version_picker_controls(ui);
+
+        ui.separator();
         ui.horizontal(|ui| {
             if ui
                 .selectable_label(self.versions_view == VersionsView::History, "History")
@@ -7716,6 +8027,116 @@ impl RpeApp {
         match self.versions_view {
             VersionsView::History => self.history_versions_controls(ui),
             VersionsView::Snapshots => self.snapshot_versions_controls(ui),
+        }
+    }
+
+    /// Draw the Primary + alternatives list: name, a Primary/alternative role
+    /// indicator kept separate from the (editable) name, which one is active,
+    /// and Create/Rename/Delete actions (#276). Selecting a non-active row,
+    /// creating, or deleting all resolve Crop/Mask and re-sync the same way a
+    /// photo switch does — see [`Self::select_version`]/[`Self::
+    /// create_version`]/[`Self::delete_version`].
+    fn version_picker_controls(&mut self, ui: &mut egui::Ui) {
+        // Only the small per-row bits the loop actually needs are cloned —
+        // not the full `Vec<DevelopVersion>` (each carrying a complete
+        // `DevelopSettings` payload), which a plain `.clone()` here would
+        // copy every frame the Versions panel is open for no reason: nothing
+        // in the loop body reads `version.develop`. `active_name` is
+        // collected from the same single pass instead of a separate `.find`
+        // scan over the list beforehand.
+        let mut active_name = None;
+        let rows: Vec<(DevelopVersionId, String, bool)> = self
+            .develop_versions
+            .iter()
+            .map(|v| {
+                if Some(v.id) == self.working_version {
+                    active_name = Some(v.name.clone());
+                }
+                (v.id, v.name.clone(), v.is_primary)
+            })
+            .collect();
+        ui.heading(active_name.as_deref().unwrap_or("Develop version"));
+
+        let mut select = None;
+        let mut delete = None;
+        let mut begin_rename = None;
+        let mut save_rename = None;
+        let mut cancel_rename = None;
+        for (version_id, name, is_primary) in &rows {
+            let version_id = *version_id;
+            let is_primary = *is_primary;
+            let is_active = self.working_version == Some(version_id);
+            let role = if is_primary { "Primary" } else { "Alternative" };
+            ui.horizontal(|ui| {
+                if self.version_rename_id == Some(version_id) {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.version_rename_input)
+                            .id(egui::Id::new(("version-rename", version_id))),
+                    );
+                    if ui.button("Save").clicked() {
+                        save_rename = Some(version_id);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel_rename = Some(());
+                    }
+                } else {
+                    if ui
+                        .selectable_label(is_active, name)
+                        .on_hover_text("Select this Develop version")
+                        .clicked()
+                        && !is_active
+                    {
+                        select = Some(version_id);
+                    }
+                    // The role indicator is a separate label from the
+                    // (editable) name — renaming an alternative never makes
+                    // it look Primary, and vice versa.
+                    ui.small(role);
+                    if is_active {
+                        ui.small("Active");
+                    }
+                    if ui.button(format!("Rename  ({name})")).clicked() {
+                        begin_rename = Some((version_id, name.clone()));
+                    }
+                    let delete_enabled = !is_primary;
+                    if ui
+                        .add_enabled(
+                            delete_enabled,
+                            egui::Button::new(format!("Delete  ({name})")),
+                        )
+                        .on_hover_text(if delete_enabled {
+                            "Delete this Develop version"
+                        } else {
+                            "The Primary Develop version can't be deleted"
+                        })
+                        .clicked()
+                    {
+                        delete = Some(version_id);
+                    }
+                }
+            });
+        }
+
+        if ui.button("Create version").clicked() {
+            self.create_version();
+        }
+        ui.small(format!("{} version(s) total", rows.len()));
+
+        if let Some(version_id) = select {
+            self.select_version(version_id);
+        }
+        if let Some((version_id, name)) = begin_rename {
+            self.begin_rename_version(version_id, &name);
+        }
+        if let Some(version_id) = save_rename {
+            self.rename_version(version_id);
+        }
+        if cancel_rename.is_some() {
+            self.version_rename_id = None;
+            self.version_rename_input.clear();
+        }
+        if let Some(version_id) = delete {
+            self.delete_version(version_id);
         }
     }
 
@@ -7772,7 +8193,7 @@ impl RpeApp {
         }
 
         if history.is_empty() {
-            ui.small("No History is available for this Primary version.");
+            ui.small("No History is available for this Develop version.");
         }
         if let Some(history_id) = self.pending_restore {
             if ui.button("Retry restore").clicked() {
@@ -7834,7 +8255,7 @@ impl RpeApp {
         }
 
         if snapshots.is_empty() {
-            ui.small("No Snapshots are available for this Primary version.");
+            ui.small("No Snapshots are available for this Develop version.");
         }
         if let Some((snapshot_id, name)) = begin_rename {
             self.snapshot_rename_id = Some(snapshot_id);
@@ -9108,6 +9529,16 @@ fn flag_glyph(f: Flag) -> &'static str {
     }
 }
 
+/// Compact `×N` text indicator for a photo with more than one Develop version
+/// (Primary + alternatives, #276), shown in the Library grid and filmstrip.
+/// `None` for the common case (exactly one version) so callers can skip
+/// rendering anything rather than showing a no-op `×1`. Versions never appear
+/// as separate grid/filmstrip items — this is the only per-photo trace of
+/// there being more than one.
+fn version_count_indicator(version_count: usize) -> Option<String> {
+    (version_count > 1).then(|| format!("×{version_count}"))
+}
+
 fn label_color(l: ColorLabel) -> egui::Color32 {
     match l {
         ColorLabel::Red => egui::Color32::from_rgb(220, 60, 60),
@@ -10117,7 +10548,11 @@ mod smoke {
         harness.run();
         assert!(harness.query_by_label("Exposure").is_none());
         assert!(harness.query_by_label("Show coverage overlay").is_none());
-        assert!(harness.query_by_label("Primary").is_some());
+        // "Primary" now legitimately appears more than once (the active
+        // version's name heading, its role indicator, and the picker row's
+        // selectable name all read "Primary" for a fresh asset) - assert
+        // presence via a count instead of the single-match query.
+        assert!(harness.get_all_by_label("Primary").count() >= 2);
         assert!(harness.query_by_label("History").is_some());
         assert!(harness.state().crop_edit.is_none());
         assert!(harness.state().mask_edit.is_none());
@@ -10247,7 +10682,7 @@ mod smoke {
         harness.get_by_label("Snapshots").click();
         harness.run();
         assert!(harness
-            .query_by_label("No Snapshots are available for this Primary version.")
+            .query_by_label("No Snapshots are available for this Develop version.")
             .is_some());
         assert!(harness.query_by_label("Create snapshot").is_some());
 
@@ -10292,6 +10727,374 @@ mod smoke {
         harness.state_mut().rename_develop_snapshot(snapshot_id);
         assert_eq!(harness.state().develop_snapshots[0].name, "Renamed");
         assert_eq!(harness.state().status, "Develop snapshot renamed.");
+    }
+
+    /// Creating an alternative from a fully-loaded, non-default source (crop +
+    /// mask + tone edits already applied) must select the new version AND
+    /// leave the source version's own persisted state completely untouched
+    /// (#276) — re-selecting the source afterward must show its original
+    /// state, not something the copy or the switch mutated.
+    #[test]
+    fn create_version_copies_full_state_and_leaves_source_untouched() {
+        let (mut app, _id) = app_in_develop();
+        app.working.exposure = 1.3;
+        app.working.crop = Some(Crop {
+            x: 0.1,
+            y: 0.05,
+            width: 0.8,
+            height: 0.7,
+            angle: 2.0,
+        });
+        app.working
+            .masks
+            .push(Mask::from_geometry(default_linear_geometry()));
+        app.stage_working(DevelopAction::Auto);
+        app.commit_edit();
+        let source_settings = app.working.clone();
+        let source_version_id = app.working_version.unwrap();
+
+        app.create_version();
+
+        assert_ne!(
+            app.working_version,
+            Some(source_version_id),
+            "create_version switches to the new alternative"
+        );
+        assert_eq!(
+            app.working, source_settings,
+            "the new version's working state is a full copy of the source's"
+        );
+        assert_eq!(app.develop_versions.len(), 2);
+        assert!(
+            app.status.starts_with("Created Develop version"),
+            "status: {}",
+            app.status
+        );
+
+        // Re-select the source and confirm its own persisted state is
+        // unchanged by the create.
+        app.select_version(source_version_id);
+        assert_eq!(
+            app.working, source_settings,
+            "the source version's state must be untouched by creating an alternative from it"
+        );
+    }
+
+    /// Create must commit an uncommitted-but-settled working edit before
+    /// copying, so the new alternative includes the user's latest tweak
+    /// rather than a stale persisted state (#276) — the same "resolve and
+    /// commit" precondition `set_develop_tool_mode` uses before entering
+    /// Versions mode.
+    #[test]
+    fn create_version_includes_uncommitted_settled_edit() {
+        let (mut app, _id) = app_in_develop();
+        // Settled (pointer released) but never explicitly committed by the
+        // test - `create_version` must commit it via `resolve_for_version_change`.
+        app.working.exposure = 2.0;
+        app.stage_working(DevelopAction::Auto);
+
+        app.create_version();
+
+        assert_eq!(
+            app.working.exposure, 2.0,
+            "the uncommitted edit survives into the new version"
+        );
+    }
+
+    /// Switching between Develop versions with distinct crop/mask/tone state
+    /// must not leak any of the previous version's preview, histogram,
+    /// History, Snapshots, or undo/redo into the newly-active version (#276).
+    #[test]
+    fn switching_versions_leaks_no_state_from_the_previous_version() {
+        let (mut app, id) = app_in_develop();
+        app.working.exposure = 1.0;
+        app.stage_working(DevelopAction::Auto);
+        app.commit_edit();
+        let primary_id = app.working_version.unwrap();
+        let primary_settings = app.working.clone();
+
+        app.create_version();
+        let alt_id = app.working_version.unwrap();
+        assert_ne!(alt_id, primary_id);
+
+        // Make the alternative's own distinct edit and commit it.
+        app.working.exposure = -1.5;
+        app.working.contrast = 20.0;
+        app.stage_working(DevelopAction::Auto);
+        app.commit_edit();
+        let alt_settings = app.working.clone();
+        assert_ne!(alt_settings, primary_settings);
+
+        // Undo/redo on the alternative must be its own, non-empty stack now.
+        assert!(!app.history.undo.is_empty());
+
+        app.select_version(primary_id);
+        assert_eq!(
+            app.working, primary_settings,
+            "switching back to Primary restores exactly its own state"
+        );
+        assert!(
+            app.history.undo.is_empty(),
+            "undo/redo must not carry the alternative's history across a version switch"
+        );
+        assert_eq!(
+            app.working_version,
+            Some(primary_id),
+            "working_version follows the switch"
+        );
+
+        // An undo right after switching must never undo the *other*
+        // version's last change - there's nothing to undo on a freshly
+        // switched-to version with no session-local edits yet.
+        app.undo();
+        assert_eq!(
+            app.working, primary_settings,
+            "undo immediately after a version switch is a no-op, not a reach into the other version's history"
+        );
+
+        app.select_version(alt_id);
+        assert_eq!(app.working, alt_settings);
+        assert_eq!(app.working_id, Some(id));
+    }
+
+    /// A version action (create/select/delete) must refresh the in-memory
+    /// asset cache (`self.assets`) for its own asset immediately, not leave it
+    /// to whatever unrelated action next calls `reload_assets` - otherwise
+    /// `export_settings_for` for that photo (once it's no longer the active
+    /// one) and the Library/filmstrip's `×N` version-count indicator would
+    /// read stale pre-mutation data (#276).
+    #[test]
+    fn version_actions_refresh_the_asset_cache_for_their_own_photo() {
+        let (mut app, id) = app_in_develop();
+        assert_eq!(app.asset(id).unwrap().versions.version_count, 1);
+
+        app.create_version();
+        app.working.exposure = 0.9;
+        app.stage_working(DevelopAction::Auto);
+        app.commit_edit();
+        assert_eq!(
+            app.asset(id).unwrap().versions.version_count,
+            2,
+            "the asset cache reflects the new version count immediately after create, \
+             with no separate reload_assets() call needed"
+        );
+        assert_eq!(
+            app.asset(id).unwrap().develop.exposure,
+            0.9,
+            "the asset cache's develop settings reflect the new active version's edits"
+        );
+
+        // Now switch the session to a different photo entirely (as a batch
+        // export that doesn't include `id` would see it) and confirm the
+        // stale-until-active-photo-changes risk doesn't apply either: `id`'s
+        // cached row must already be fresh, independent of which photo is
+        // active when a later read (e.g. an export) happens.
+        let other_id = app.session.catalog.insert_asset(&fake_asset_n(99)).unwrap();
+        app.reload_assets();
+        app.session.set_active(other_id);
+        app.sync_working();
+
+        assert_eq!(
+            app.export_settings_for(id).unwrap().exposure,
+            0.9,
+            "a batch export reading this photo after the session moved on still sees the version's own edits"
+        );
+        assert_eq!(app.asset(id).unwrap().versions.version_count, 2);
+    }
+
+    /// A rename collision must be visible in the UI via the returned
+    /// (deterministically suffixed) name, surfaced through the status line
+    /// when it differs from what the user typed (#276).
+    #[test]
+    fn rename_version_surfaces_collision_suffix_in_status() {
+        let (mut app, _id) = app_in_develop();
+        app.create_version(); // "Version 2" (or similar) alongside Primary
+        let alt_id = app.working_version.unwrap();
+
+        app.version_rename_input = "Primary".to_string();
+        app.rename_version(alt_id);
+
+        let renamed = app
+            .develop_versions
+            .iter()
+            .find(|v| v.id == alt_id)
+            .unwrap();
+        assert_ne!(
+            renamed.name, "Primary",
+            "a colliding name gets a deterministic suffix rather than clashing"
+        );
+        assert!(
+            app.status.contains(&renamed.name) && app.status.contains("Primary"),
+            "status surfaces the actual (suffixed) name when it differs from the request: {}",
+            app.status
+        );
+    }
+
+    /// A rename that doesn't collide is applied as-is with a plain
+    /// confirmation, and Primary can be renamed too (only its role is fixed).
+    #[test]
+    fn rename_version_applies_cleanly_when_no_collision() {
+        let (mut app, _id) = app_in_develop();
+        let primary_id = app.working_version.unwrap();
+
+        app.version_rename_input = "My Primary Edit".to_string();
+        app.rename_version(primary_id);
+
+        assert_eq!(app.develop_versions[0].name, "My Primary Edit");
+        assert!(
+            app.develop_versions[0].is_primary,
+            "role is unaffected by rename"
+        );
+        assert_eq!(app.status, "Develop version renamed.");
+    }
+
+    /// A case-only (or whitespace-only) rename request that resolves to the
+    /// version's own current name must NOT be reported as a collision with
+    /// "was already in use" - the catalog's no-op path returns the version's
+    /// existing name unchanged, which is not a naming collision with anyone,
+    /// let alone a different version (#276). Mirrors the equivalent snapshot
+    /// rename no-op test.
+    #[test]
+    fn rename_version_to_its_own_key_reports_no_change_not_a_collision() {
+        let (mut app, _id) = app_in_develop();
+        let primary_id = app.working_version.unwrap();
+
+        // "Primary" already is this version's name - a case-only request
+        // must be a no-op, not a report of colliding with itself.
+        app.version_rename_input = " primary ".to_string();
+        app.rename_version(primary_id);
+
+        assert_eq!(
+            app.develop_versions[0].name, "Primary",
+            "case/whitespace-only rename is a no-op"
+        );
+        assert_eq!(app.status, "Develop version name unchanged.");
+    }
+
+    /// Deleting the active alternative version returns the selection to
+    /// Primary (the catalog's own contract) and the app must re-sync to it;
+    /// deleting a non-active alternative leaves the current selection
+    /// untouched but still refreshes the version list/count (#276).
+    #[test]
+    fn delete_version_resyncs_when_active_else_only_refreshes_list() {
+        let (mut app, _id) = app_in_develop();
+        let primary_id = app.working_version.unwrap();
+
+        app.create_version();
+        let alt_id = app.working_version.unwrap();
+        app.working.exposure = 0.5;
+        app.stage_working(DevelopAction::Auto);
+        app.commit_edit();
+        assert_eq!(app.develop_versions.len(), 2);
+
+        // Delete the active (alt) version: must re-sync back to Primary.
+        app.delete_version(alt_id);
+        assert_eq!(
+            app.working_version,
+            Some(primary_id),
+            "deleting the active version returns to Primary"
+        );
+        assert_eq!(app.develop_versions.len(), 1);
+        assert!(app.develop_versions[0].is_primary);
+
+        // Create a fresh alternative, then delete it while a *different*
+        // version (Primary) is active - selection must stay put.
+        app.create_version();
+        let alt2_id = app.working_version.unwrap();
+        app.select_version(primary_id);
+        assert_eq!(app.working_version, Some(primary_id));
+        app.delete_version(alt2_id);
+        assert_eq!(
+            app.working_version,
+            Some(primary_id),
+            "deleting a non-active version doesn't disturb the current selection"
+        );
+        assert_eq!(
+            app.develop_versions.len(),
+            1,
+            "the version list refreshes even without a re-sync"
+        );
+    }
+
+    /// Primary can never be deleted: the app rejects the action locally
+    /// before it would reach the catalog, with a clear status message rather
+    /// than a raw propagated error (#276).
+    #[test]
+    fn delete_version_rejects_primary_without_a_raw_error() {
+        let (mut app, _id) = app_in_develop();
+        let primary_id = app.working_version.unwrap();
+
+        app.delete_version(primary_id);
+
+        assert_eq!(app.develop_versions.len(), 1, "Primary is still present");
+        assert_eq!(
+            app.working_version,
+            Some(primary_id),
+            "the active version is unchanged"
+        );
+        assert_eq!(app.status, "The Primary Develop version can't be deleted.");
+    }
+
+    /// A photo switch restores each photo's own previously-selected Develop
+    /// version - not always Primary (#276) - and the same holds after a
+    /// simulated file-backed catalog reopen, since selection is a plain
+    /// persisted read (`active_develop_version`), not session-local state.
+    #[test]
+    fn photo_switch_and_file_backed_reopen_restore_selected_version_per_photo() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("versions.sqlite");
+        let (first_id, second_id, first_alt_id);
+        {
+            let catalog = Catalog::open(&db).unwrap();
+            first_id = catalog.insert_asset(&fake_asset_n(0)).unwrap();
+            second_id = catalog.insert_asset(&fake_asset_n(1)).unwrap();
+            let mut app = RpeApp::new(catalog);
+
+            // Photo 0: create and select an alternative.
+            app.session.set_active(first_id);
+            app.session.enter_module(Module::Develop);
+            app.sync_working();
+            app.create_version();
+            first_alt_id = app.working_version.unwrap();
+
+            // Photo 1: stays on Primary.
+            app.session.set_active(second_id);
+            app.sync_working();
+            let second_primary_id = app.working_version.unwrap();
+
+            // Switching back to photo 0 restores its alternative, not Primary.
+            app.session.set_active(first_id);
+            app.sync_working();
+            assert_eq!(
+                app.working_version,
+                Some(first_alt_id),
+                "photo switch restores this photo's own selected version"
+            );
+
+            app.session.set_active(second_id);
+            app.sync_working();
+            assert_eq!(app.working_version, Some(second_primary_id));
+        }
+
+        // Reopen the same catalog file entirely fresh and confirm the
+        // per-photo selection survived (a plain persisted read, per
+        // `active_develop_version`'s contract).
+        {
+            let catalog = Catalog::open(&db).unwrap();
+            let mut app = RpeApp::new(catalog);
+            app.session.set_active(first_id);
+            app.session.enter_module(Module::Develop);
+            app.sync_working();
+            assert_eq!(
+                app.working_version,
+                Some(first_alt_id),
+                "the selected alternative survives a file-backed reopen"
+            );
+            assert!(!app
+                .develop_versions
+                .iter()
+                .any(|v| v.id == first_alt_id && v.is_primary));
+        }
     }
 
     #[test]
@@ -10750,10 +11553,15 @@ mod smoke {
         );
         assert_eq!(app.develop_history.len(), baseline + 6);
         assert_eq!(app.working, DevelopSettings::default());
+        // This test never switches Develop versions, so Primary is still the
+        // active version — asserting through `active_develop_version` (what
+        // the real app now reads via `sync_working`/`persist_working`, #276)
+        // rather than `primary_version` keeps this test honest about the
+        // actual code path instead of a coincidentally-equal fallback.
         assert_eq!(
             app.session
                 .catalog
-                .primary_version(app.working_id.unwrap())
+                .active_develop_version(app.working_id.unwrap())
                 .unwrap()
                 .develop,
             app.working
@@ -12122,6 +12930,81 @@ mod smoke {
         );
     }
 
+    /// A batch export must resolve *each* photo's own selected Develop version
+    /// (#276), not one global version or every photo's Primary — the real
+    /// risk this test targets is a batch path that accidentally reads a
+    /// shared/default version instead of the per-asset active selection.
+    /// `Asset.develop` is populated from the active version by the retargeted
+    /// catalog join (PR A / #276), so this also verifies `export_settings_for`
+    /// needs no version-aware code of its own — it's already correct by
+    /// construction as long as it reads `a.develop`.
+    #[test]
+    fn batch_export_resolves_each_photos_own_active_version() {
+        let (mut app, ids) = app_with_photos(4);
+
+        // Photo 0: create an alternative with distinct settings and select it.
+        let alt0 = app.session.catalog.create_develop_version(ids[0]).unwrap();
+        let alt0_settings = DevelopSettings {
+            exposure: 0.7,
+            ..DevelopSettings::default()
+        };
+        app.session
+            .catalog
+            .commit_develop(alt0.id, &alt0_settings, DevelopAction::Auto)
+            .unwrap();
+
+        // Photo 1: create two alternatives, select the second (non-default,
+        // non-first-alternative) so this isn't accidentally passing just
+        // because "the first alternative" happens to be selected.
+        let _alt1_a = app.session.catalog.create_develop_version(ids[1]).unwrap();
+        let alt1_b = app.session.catalog.create_develop_version(ids[1]).unwrap();
+        let alt1_settings = DevelopSettings {
+            contrast: 33.0,
+            ..DevelopSettings::default()
+        };
+        app.session
+            .catalog
+            .commit_develop(alt1_b.id, &alt1_settings, DevelopAction::Auto)
+            .unwrap();
+
+        // Photo 2: left on Primary with its own distinct settings, to prove
+        // the batch path doesn't force every photo onto an alternative either.
+        let primary2_settings = DevelopSettings {
+            vibrance: 12.0,
+            ..DevelopSettings::default()
+        };
+        app.session
+            .catalog
+            .update_develop(ids[2], &primary2_settings)
+            .unwrap();
+
+        // The session's active photo is a distinct fourth photo, so none of
+        // the three targets above is `working`-backed - this exercises the
+        // batch/multi-photo export path, which reads each asset's own saved
+        // `develop` (populated from its active version by PR A's join)
+        // rather than the live edit buffer.
+        app.session.set_active(ids[3]);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        app.reload_assets();
+
+        assert_eq!(
+            app.export_settings_for(ids[0]).unwrap().exposure,
+            0.7,
+            "photo 0 exports its own selected alternative, not Primary"
+        );
+        assert_eq!(
+            app.export_settings_for(ids[1]).unwrap().contrast,
+            33.0,
+            "photo 1 exports its second alternative specifically, not the first or Primary"
+        );
+        assert_eq!(
+            app.export_settings_for(ids[2]).unwrap().vibrance,
+            12.0,
+            "photo 2 (still on Primary) exports its own Primary settings"
+        );
+    }
+
     #[test]
     fn unique_export_path_suffixes_collisions_and_existing_files() {
         use std::collections::HashSet;
@@ -13305,6 +14188,30 @@ mod smoke {
         );
     }
 
+    /// A photo with more than one Develop version shows a compact `×N` count
+    /// in the filmstrip; a single-version photo shows nothing extra (#276).
+    /// The filmstrip must stay exactly one item per photo regardless.
+    #[test]
+    fn filmstrip_shows_version_count_indicator() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.session.set_active(ids[0]);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        app.create_version();
+        app.reload_assets();
+
+        let harness = filmstrip_harness(app);
+        assert!(
+            harness.query_by_label("×2").is_some(),
+            "the two-version photo shows a ×2 indicator in the filmstrip"
+        );
+        assert!(
+            harness.query_by_label("×1").is_none(),
+            "a single-version photo shows no version-count indicator at all"
+        );
+    }
+
     #[test]
     fn sort_grid_filmstrip_and_select_all_order_agree() {
         // Capture-time order deliberately disagrees with rating order, so a
@@ -14110,6 +15017,33 @@ mod smoke {
         harness.run();
         assert_eq!(harness.state().session.active_id(), Some(ids[2]));
         assert_eq!(harness.state().session.module(), Module::Develop);
+    }
+
+    /// The Library grid shows the same compact `×N` version-count indicator
+    /// as the filmstrip (#276), and stays exactly one item per photo — a
+    /// two-version photo is still a single grid cell, just with the count
+    /// visible on it.
+    #[test]
+    fn library_grid_shows_version_count_indicator() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, ids) = app_with_photos(2);
+        app.session.set_active(ids[0]);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        app.create_version();
+        app.reload_assets();
+
+        let harness = library_harness(app);
+        assert!(
+            harness.query_by_label("×2").is_some(),
+            "the two-version photo shows a ×2 indicator in the Library grid"
+        );
+        assert!(
+            harness.query_by_label("×1").is_none(),
+            "a single-version photo shows no version-count indicator at all"
+        );
+        // Still exactly 2 grid cells (one per photo), not 3 for the extra version.
+        assert_eq!(harness.get_all_by_label("(no preview)").count(), 2);
     }
 
     #[test]
