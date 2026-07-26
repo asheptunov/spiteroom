@@ -1087,10 +1087,27 @@ struct MaskEdit {
     /// The gradient handle a pointer drag is moving, for Linear/Radial masks
     /// (`None` when not dragging one). Brush masks paint instead.
     handle_drag: Option<MaskHandle>,
+    /// In-progress "grab anywhere inside a radial mask's body to move it"
+    /// drag (`None` when not dragging one). Unlike a named handle — a small,
+    /// precise target that's fine to snap under the cursor on grab — the body
+    /// can be clicked anywhere inside a potentially large ellipse, so this
+    /// remembers the click's offset from center and re-applies it each frame,
+    /// translating by the exact pointer delta instead of jumping the ellipse
+    /// to be centered under the cursor.
+    body_drag: Option<BodyDrag>,
     /// Which component of the active mask the panel + preview edit (masks
     /// combine several components, Lightroom-style). Clamped to the mask's
     /// component count on use.
     active_component: usize,
+}
+
+/// Anchor state for a mask-body move drag (see [`MaskEdit::body_drag`]):
+/// the pointer's normalized-frame position and the geometry's own anchor
+/// (e.g. a radial's `center`) at the moment the drag was grabbed.
+#[derive(Clone, Copy)]
+struct BodyDrag {
+    anchor_uv: [f32; 2],
+    origin: [f32; 2],
 }
 
 /// A draggable handle on a gradient mask, in the develop preview.
@@ -1099,12 +1116,22 @@ enum MaskHandle {
     /// Linear gradient endpoints.
     LinearStart,
     LinearEnd,
+    /// Midpoint of the gradient line: dragging translates both endpoints
+    /// together, preserving the gradient's direction and length — Lightroom's
+    /// "move pin" for the graduated filter.
+    LinearMove,
     /// Radial center (moves the ellipse), per-axis edge handles (resize), and a
     /// rotation handle off the ellipse edge (tilt).
     RadialCenter,
     RadialEdgeX,
     RadialEdgeY,
     RadialRotate,
+    /// The feather boundary, a fixed diagonal point on the ring where the
+    /// falloff begins (`1 - feather` of the way to the edge). Dragging it sets
+    /// `feather` from the drop point's ellipse-normalized distance from
+    /// center, so it can be dropped anywhere, not just back on the ring —
+    /// Lightroom's draggable inner feather ellipse.
+    RadialFeather,
     /// Rectangle: two opposite corners (drag either to move/resize the box).
     RectMin,
     RectMax,
@@ -1212,6 +1239,47 @@ fn rotate_uv(offset: [f32; 2], angle: f32) -> [f32; 2] {
 /// normalized-frame units.
 const RADIAL_ROTATE_GAP: f32 = 0.08;
 
+/// The radial's ellipse-normalized distance of `uv` from `center` (0 = center,
+/// 1 = the outer edge), mirroring `rpe_core::mask::fill_radial`'s falloff
+/// test. Used both to hit-test "is this point inside the ellipse" (for body
+/// dragging) and to derive `feather` from a dropped feather-handle position.
+fn radial_ellipse_distance(uv: [f32; 2], center: [f32; 2], radius: [f32; 2], angle: f32) -> f32 {
+    let (rx, ry) = (radius[0].max(1e-6), radius[1].max(1e-6));
+    let dx = uv[0] - center[0];
+    let dy = uv[1] - center[1];
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let rot_x = cos * dx + sin * dy;
+    let rot_y = -sin * dx + cos * dy;
+    let (nx, ny) = (rot_x / rx, rot_y / ry);
+    (nx * nx + ny * ny).sqrt()
+}
+
+/// The `feather` value (0..=1) such that the falloff's inner boundary passes
+/// through `uv` — dropping the feather handle at `uv` sets feather directly
+/// from its ellipse-normalized distance from center, so it can land anywhere,
+/// not just back on the ring it started from.
+fn radial_feather_at(uv: [f32; 2], center: [f32; 2], radius: [f32; 2], angle: f32) -> f32 {
+    (1.0 - radial_ellipse_distance(uv, center, radius, angle)).clamp(0.0, 1.0)
+}
+
+/// `geometry`'s `center` if it is a [`MaskGeometry::Radial`] and `uv` falls
+/// inside its ellipse (including the feathered ring, so a click anywhere the
+/// mask visibly paints grabs the body) — the origin a body-move drag
+/// translates from. `None` for any other geometry or an outside click; linear
+/// and rect masks move only via their named handles, since they have no
+/// bounded "inside" a click could land in.
+fn radial_body_origin(geometry: &MaskGeometry, uv: [f32; 2]) -> Option<[f32; 2]> {
+    match geometry {
+        MaskGeometry::Radial {
+            center,
+            radius,
+            angle,
+            ..
+        } if radial_ellipse_distance(uv, *center, *radius, *angle) <= 1.0 => Some(*center),
+        _ => None,
+    }
+}
+
 /// The draggable handles of a gradient geometry, as `(handle, uv)` pairs in
 /// normalized final-frame coords. Empty for a brush (painted, not handle-driven).
 fn mask_handles(geometry: &MaskGeometry) -> Vec<(MaskHandle, [f32; 2])> {
@@ -1222,13 +1290,17 @@ fn mask_handles(geometry: &MaskGeometry) -> Vec<(MaskHandle, [f32; 2])> {
             vec![
                 (MaskHandle::LinearStart, *start),
                 (MaskHandle::LinearEnd, *end),
+                (
+                    MaskHandle::LinearMove,
+                    [(start[0] + end[0]) * 0.5, (start[1] + end[1]) * 0.5],
+                ),
             ]
         }
         MaskGeometry::Radial {
             center,
             radius,
             angle,
-            ..
+            feather,
         } => {
             // Edge/rotate handles ride the rotated ellipse frame, so they track
             // the tilt (`angle` CCW). The rotate handle sits just past the ry
@@ -1237,6 +1309,11 @@ fn mask_handles(geometry: &MaskGeometry) -> Vec<(MaskHandle, [f32; 2])> {
                 let r = rotate_uv(off, *angle);
                 [center[0] + r[0], center[1] + r[1]]
             };
+            // The feather handle rests on the diagonal at the falloff's inner
+            // radius (`1 - feather` of the way out), so it visibly slides
+            // toward the edge as feather shrinks to 0.
+            let inner = 1.0 - feather.clamp(0.0, 1.0);
+            let diag = std::f32::consts::FRAC_1_SQRT_2;
             vec![
                 (MaskHandle::RadialCenter, *center),
                 (MaskHandle::RadialEdgeX, at([radius[0], 0.0])),
@@ -1244,6 +1321,10 @@ fn mask_handles(geometry: &MaskGeometry) -> Vec<(MaskHandle, [f32; 2])> {
                 (
                     MaskHandle::RadialRotate,
                     at([0.0, -(radius[1] + RADIAL_ROTATE_GAP)]),
+                ),
+                (
+                    MaskHandle::RadialFeather,
+                    at([radius[0] * inner * diag, radius[1] * inner * diag]),
                 ),
             ]
         }
@@ -2128,6 +2209,7 @@ impl RpeApp {
             show_overlay: true,
             overlay: None,
             handle_drag: None,
+            body_drag: None,
             active_component: 0,
         });
     }
@@ -4807,7 +4889,9 @@ impl RpeApp {
 
     /// Gradient handle manipulation: a primary press near a handle grabs it, a
     /// drag moves it (translating a radial from its center, resizing from an
-    /// edge). One settled drag is one undo step, like a brush stroke.
+    /// edge). Failing that, a press inside a radial's ellipse body grabs the
+    /// whole mask to move it (Lightroom's "click anywhere inside to move").
+    /// One settled drag is one undo step, like a brush stroke.
     fn gradient_interact(
         &mut self,
         ui: &egui::Ui,
@@ -4841,12 +4925,34 @@ impl RpeApp {
                 if let Some(h) = handle {
                     if let Some(e) = self.mask_edit.as_mut() {
                         e.handle_drag = Some(h);
+                        e.body_drag = None;
                     }
                     self.drag_mask_handle(h, img_uv(img_rect, pos));
+                } else {
+                    // No named handle in reach: keep dragging a body grab
+                    // already in progress, otherwise start one if the press
+                    // landed inside the ellipse.
+                    let uv = img_uv(img_rect, pos);
+                    let held_body = self.mask_edit.as_ref().and_then(|e| e.body_drag);
+                    let body = held_body.or_else(|| {
+                        radial_body_origin(&self.working.masks[mi].components[ci].geometry, uv).map(
+                            |origin| BodyDrag {
+                                anchor_uv: uv,
+                                origin,
+                            },
+                        )
+                    });
+                    if let Some(bd) = body {
+                        if let Some(e) = self.mask_edit.as_mut() {
+                            e.body_drag = Some(bd);
+                        }
+                        self.drag_mask_body(bd, uv);
+                    }
                 }
             }
         } else if let Some(edit) = self.mask_edit.as_mut() {
             edit.handle_drag = None;
+            edit.body_drag = None;
         }
         if area.contains(resp.hover_pos().unwrap_or(area.min)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -4869,8 +4975,27 @@ impl RpeApp {
                 (MaskGeometry::Linear { end, .. }, MaskHandle::LinearEnd) => {
                     *end = [c(uv[0]), c(uv[1])];
                 }
+                (MaskGeometry::Linear { start, end }, MaskHandle::LinearMove) => {
+                    // Translate both endpoints by the same delta so the
+                    // gradient's direction and length are unchanged.
+                    let mid = [(start[0] + end[0]) * 0.5, (start[1] + end[1]) * 0.5];
+                    let delta = [uv[0] - mid[0], uv[1] - mid[1]];
+                    *start = [c(start[0] + delta[0]), c(start[1] + delta[1])];
+                    *end = [c(end[0] + delta[0]), c(end[1] + delta[1])];
+                }
                 (MaskGeometry::Radial { center, .. }, MaskHandle::RadialCenter) => {
                     *center = [c(uv[0]), c(uv[1])];
+                }
+                (
+                    MaskGeometry::Radial {
+                        center,
+                        radius,
+                        angle,
+                        feather,
+                    },
+                    MaskHandle::RadialFeather,
+                ) => {
+                    *feather = radial_feather_at(uv, *center, *radius, *angle);
                 }
                 (
                     MaskGeometry::Radial {
@@ -4922,6 +5047,30 @@ impl RpeApp {
                 _ => {}
             }
         }
+        self.finish_mask_geometry_edit();
+    }
+
+    /// Translate the active radial's `center` by the drag from `drag.anchor_uv`
+    /// to `uv`, applied on top of `drag.origin` (the center at grab time) —
+    /// the exact-delta counterpart of [`Self::drag_mask_handle`] used for
+    /// dragging a radial's body instead of a named handle.
+    fn drag_mask_body(&mut self, drag: BodyDrag, uv: [f32; 2]) {
+        let Some((mi, ci)) = self.active_mask_component() else {
+            return;
+        };
+        let c = |x: f32| x.clamp(-0.5, 1.5);
+        if let MaskGeometry::Radial { center, .. } =
+            &mut self.working.masks[mi].components[ci].geometry
+        {
+            let delta = [uv[0] - drag.anchor_uv[0], uv[1] - drag.anchor_uv[1]];
+            *center = [c(drag.origin[0] + delta[0]), c(drag.origin[1] + delta[1])];
+        }
+        self.finish_mask_geometry_edit();
+    }
+
+    /// Invalidate the active mask's overlay cache and stage the edit for the
+    /// live render/undo — the common tail of every gradient geometry drag.
+    fn finish_mask_geometry_edit(&mut self) {
         if let Some(edit) = self.mask_edit.as_mut() {
             edit.overlay = None;
         }
@@ -4955,21 +5104,43 @@ impl RpeApp {
                 center,
                 radius,
                 angle,
-                ..
+                feather,
             } => {
                 // Approximate the (rotated) ellipse with a polyline in screen
                 // space: each boundary point is the ellipse-frame point rotated
                 // forward by `angle`, matching the coverage exactly.
+                let ellipse_point = |scale: f32, t: f32| {
+                    let r = rotate_uv(
+                        [radius[0] * scale * t.cos(), radius[1] * scale * t.sin()],
+                        *angle,
+                    );
+                    to_screen([center[0] + r[0], center[1] + r[1]])
+                };
                 let c = to_screen(*center);
                 let mut prev = None;
                 for k in 0..=48 {
                     let t = k as f32 / 48.0 * std::f32::consts::TAU;
-                    let r = rotate_uv([radius[0] * t.cos(), radius[1] * t.sin()], *angle);
-                    let p = to_screen([center[0] + r[0], center[1] + r[1]]);
+                    let p = ellipse_point(1.0, t);
                     if let Some(pp) = prev {
                         painter.line_segment([pp, p], line);
                     }
                     prev = Some(p);
+                }
+                // The feather boundary — where the falloff begins, at
+                // `1 - feather` of the way to the edge — as a dashed ring
+                // (Lightroom's draggable inner feather ellipse). Hidden once
+                // it coincides with the outer edge (feather ~ 0).
+                let inner = 1.0 - feather.clamp(0.0, 1.0);
+                if inner < 0.995 {
+                    let dash = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 190, 60));
+                    for k in (0..48).step_by(2) {
+                        let t0 = k as f32 / 48.0 * std::f32::consts::TAU;
+                        let t1 = (k + 1) as f32 / 48.0 * std::f32::consts::TAU;
+                        painter.line_segment(
+                            [ellipse_point(inner, t0), ellipse_point(inner, t1)],
+                            dash,
+                        );
+                    }
                 }
                 // A stem from the center to the rotation handle so the tilt reads
                 // at a glance.
@@ -4991,9 +5162,19 @@ impl RpeApp {
                 );
             }
         }
-        for (_, uv) in mask_handles(geometry) {
+        for (handle, uv) in mask_handles(geometry) {
             let p = to_screen(uv);
-            painter.circle_filled(p, 5.0, egui::Color32::from_black_alpha(160));
+            // Move handles (translate the whole mask) get a distinct accent
+            // color, and the feather handle matches its dashed ring, so the
+            // handle set doesn't read as one undifferentiated blob of dots.
+            let fill = match handle {
+                MaskHandle::LinearMove | MaskHandle::RadialCenter => {
+                    egui::Color32::from_rgb(80, 160, 255)
+                }
+                MaskHandle::RadialFeather => egui::Color32::from_rgb(255, 190, 60),
+                _ => egui::Color32::from_black_alpha(160),
+            };
+            painter.circle_filled(p, 5.0, fill);
             painter.circle_stroke(p, 5.0, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
         }
     }
@@ -10755,6 +10936,123 @@ mod smoke {
             app.working.masks[1].components[1].op,
             CombineOp::Subtract,
             "the tool row's op preset lands on the component"
+        );
+    }
+
+    #[test]
+    fn linear_move_handle_translates_both_endpoints() {
+        // The midpoint pin (issue: better "move entire mask" for gradients):
+        // dragging it shifts start and end by the same delta, so the
+        // gradient's direction and length are unchanged.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_linear_geometry()); // start [0.5,0.35], end [0.5,0.65]
+
+        let handles = mask_handles(&app.working.masks[0].components[0].geometry);
+        let mid = handles
+            .iter()
+            .find(|(h, _)| *h == MaskHandle::LinearMove)
+            .map(|(_, uv)| *uv)
+            .expect("linear gradient exposes a move handle");
+        assert_eq!(mid, [0.5, 0.5], "move handle starts at the midpoint");
+
+        // Drag the move handle by (0.2, -0.1): both endpoints follow by the
+        // same delta.
+        app.drag_mask_handle(MaskHandle::LinearMove, [mid[0] + 0.2, mid[1] - 0.1]);
+        match &app.working.masks[0].components[0].geometry {
+            MaskGeometry::Linear { start, end } => {
+                assert!((start[0] - 0.7).abs() < 1e-6 && (start[1] - 0.25).abs() < 1e-6);
+                assert!((end[0] - 0.7).abs() < 1e-6 && (end[1] - 0.55).abs() < 1e-6);
+                // The vector between them (direction + length) is unchanged.
+                assert!((end[0] - start[0]).abs() < 1e-6);
+                assert!((end[1] - start[1] - 0.3).abs() < 1e-6);
+            }
+            _ => panic!("expected a linear component"),
+        }
+    }
+
+    #[test]
+    fn radial_feather_handle_sets_feather_from_drop_position() {
+        // The feather handle (issue: draggable feathering like Lightroom):
+        // dropping it at the center maxes feather out, dropping it past the
+        // outer edge zeroes it, and a mid-ring drop lands in between —
+        // regardless of where on the handle you actually grabbed.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_radial_geometry()); // center [0.5,0.5], r [0.3,0.3], feather 0.5
+
+        app.drag_mask_handle(MaskHandle::RadialFeather, [0.5, 0.5]);
+        let feather = |app: &RpeApp| match &app.working.masks[0].components[0].geometry {
+            MaskGeometry::Radial { feather, .. } => *feather,
+            _ => panic!("expected a radial component"),
+        };
+        assert!(
+            (feather(&app) - 1.0).abs() < 1e-6,
+            "dropped at center: full feather"
+        );
+
+        app.drag_mask_handle(MaskHandle::RadialFeather, [0.8, 0.5]); // exactly on the outer edge (d=1)
+        assert!(
+            feather(&app).abs() < 1e-6,
+            "dropped on the outer edge: no feather"
+        );
+
+        app.drag_mask_handle(MaskHandle::RadialFeather, [0.65, 0.5]); // halfway to the edge (d=0.5)
+        assert!(
+            (feather(&app) - 0.5).abs() < 1e-3,
+            "dropped halfway: feather ~0.5, got {}",
+            feather(&app)
+        );
+    }
+
+    #[test]
+    fn dragging_inside_a_radial_body_moves_the_whole_mask() {
+        // Grabbing anywhere inside the ellipse — not just the tiny center
+        // dot — moves the whole mask (issue: better "move entire mask"),
+        // and it translates by the exact pointer delta rather than
+        // recentering under wherever was first clicked.
+        use egui::{Event, PointerButton};
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_radial_geometry()); // center [0.5,0.5], r [0.3,0.3]
+
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.mask_interact_and_paint(ui, &ctx, rect, rect);
+            },
+            app,
+        );
+        let press = |pressed, p: egui::Pos2| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        // Grab off-center at uv (0.6, 0.5) = screen (120, 100) — inside the
+        // ellipse (center (100,100), rx=ry=60px) but nowhere near any named
+        // handle — and drag by (20, 10) px = uv (0.1, 0.05).
+        harness.event(press(true, egui::pos2(120.0, 100.0)));
+        harness.step();
+        harness.event(Event::PointerMoved(egui::pos2(140.0, 110.0)));
+        harness.step();
+        harness.event(press(false, egui::pos2(140.0, 110.0)));
+        harness.step();
+
+        let app = harness.state();
+        match &app.working.masks[0].components[0].geometry {
+            MaskGeometry::Radial { center, .. } => {
+                assert!(
+                    (center[0] - 0.6).abs() < 0.02 && (center[1] - 0.55).abs() < 0.02,
+                    "center translated by the drag delta (0.1, 0.05), got {center:?}"
+                );
+            }
+            _ => panic!("expected a radial mask"),
+        }
+        assert!(
+            app.mask_edit.as_ref().unwrap().body_drag.is_none(),
+            "body drag released"
         );
     }
 
