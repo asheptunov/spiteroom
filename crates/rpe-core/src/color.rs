@@ -262,6 +262,48 @@ pub fn srgb_linearize(v: f32) -> f32 {
     }
 }
 
+/// Rotate a display-referred `[0,1]` RGB triple around the hue wheel by
+/// `degrees`, leaving its HSV **saturation and value exactly untouched** —
+/// only the hue angle moves.
+///
+/// Going through HSV rather than a luma-preserving opponent-space matrix is
+/// deliberate: the matrix form is cheaper per pixel but drifts saturation on
+/// near-neutral colors, whereas this form makes the two invariants a hue
+/// control must have — a gray stays gray, and a full turn is the identity —
+/// exactly true, so they can be asserted rather than approximated.
+pub fn rotate_hue(rgb: [f32; 3], degrees: f32) -> [f32; 3] {
+    let max = rgb[0].max(rgb[1]).max(rgb[2]);
+    let min = rgb[0].min(rgb[1]).min(rgb[2]);
+    let delta = max - min;
+    // A neutral has no hue to rotate, and a whole number of turns is a no-op.
+    let turn = degrees.rem_euclid(360.0);
+    if delta <= 1e-6 || turn == 0.0 {
+        return rgb;
+    }
+    // Hue in degrees on the standard six-sector wheel (R=0, G=120, B=240).
+    let hue = 60.0
+        * if max == rgb[0] {
+            ((rgb[1] - rgb[2]) / delta).rem_euclid(6.0)
+        } else if max == rgb[1] {
+            (rgb[2] - rgb[0]) / delta + 2.0
+        } else {
+            (rgb[0] - rgb[1]) / delta + 4.0
+        };
+    let hue = (hue + turn).rem_euclid(360.0);
+    // HSV → RGB with saturation/value carried over as `delta`/`max`.
+    let sector = hue / 60.0;
+    let x = delta * (1.0 - (sector.rem_euclid(2.0) - 1.0).abs());
+    let [r, g, b] = match sector as u32 {
+        0 => [delta, x, 0.0],
+        1 => [x, delta, 0.0],
+        2 => [0.0, delta, x],
+        3 => [0.0, x, delta],
+        4 => [x, 0.0, delta],
+        _ => [delta, 0.0, x],
+    };
+    [min + r, min + g, min + b]
+}
+
 // CIELAB reference white (D65) and the f(t) knee, δ = 6/29.
 const LAB_WHITE_D65: [f32; 3] = [0.950489, 1.0, 1.08884];
 const LAB_DELTA: f32 = 6.0 / 29.0;
@@ -403,6 +445,55 @@ mod tests {
         // Pure red is reddish: +a*, and not neutral.
         let r = linear_srgb_to_lab([1.0, 0.0, 0.0]);
         assert!(r[1] > 50.0, "{}", r[1]);
+    }
+
+    /// HSV saturation/value of a display triple — the two quantities
+    /// [`rotate_hue`] promises not to touch.
+    fn hsv_sat_val(rgb: [f32; 3]) -> (f32, f32) {
+        let max = rgb[0].max(rgb[1]).max(rgb[2]);
+        let min = rgb[0].min(rgb[1]).min(rgb[2]);
+        (if max > 0.0 { (max - min) / max } else { 0.0 }, max)
+    }
+
+    #[test]
+    fn rotate_hue_is_identity_at_zero_and_full_turn() {
+        let c = [0.8, 0.3, 0.15];
+        assert_eq!(rotate_hue(c, 0.0), c);
+        for turn in [360.0, -360.0, 720.0] {
+            let out = rotate_hue(c, turn);
+            for i in 0..3 {
+                assert!(approx(out[i], c[i], 1e-5), "{turn}° gave {out:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rotate_hue_leaves_neutrals_alone() {
+        // A gray has no hue to rotate — this must hold at any angle, or the
+        // Hue slider would tint the masked area's neutrals.
+        for gray in [[0.0; 3], [0.5; 3], [1.0; 3]] {
+            assert_eq!(rotate_hue(gray, 90.0), gray);
+            assert_eq!(rotate_hue(gray, -137.0), gray);
+        }
+    }
+
+    #[test]
+    fn rotate_hue_moves_red_toward_green_preserving_sat_and_value() {
+        let red = [0.9, 0.1, 0.1];
+        let (sat, val) = hsv_sat_val(red);
+        let out = rotate_hue(red, 120.0);
+        assert!(
+            out[1] > out[0] && out[1] > out[2],
+            "red + 120° should be green-dominant, got {out:?}"
+        );
+        let (sat_out, val_out) = hsv_sat_val(out);
+        assert!(approx(sat_out, sat, 1e-5), "saturation drifted: {sat_out}");
+        assert!(approx(val_out, val, 1e-5), "value drifted: {val_out}");
+        // And the rotation is reversible.
+        let back = rotate_hue(out, -120.0);
+        for i in 0..3 {
+            assert!(approx(back[i], red[i], 1e-5), "round trip gave {back:?}");
+        }
     }
 
     #[test]

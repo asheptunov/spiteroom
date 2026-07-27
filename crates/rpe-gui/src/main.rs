@@ -8262,6 +8262,19 @@ impl RpeApp {
             );
             changed |= slider(ui, "Whites", &mut a.whites, -100.0..=100.0, d.whites, fine);
             changed |= slider(ui, "Blacks", &mut a.blacks, -100.0..=100.0, d.blacks, fine);
+
+            // Lightroom's mask "Color" group. Temp/Tint are relative
+            // −100..+100 shifts here, not the global panel's absolute Kelvin —
+            // a mask has no illuminant of its own to be absolute about. The
+            // labels "Tint" and "Dehaze" repeat the global panel's, which is
+            // safe (and already the pattern for Exposure/Contrast/…):
+            // `develop_controls` returns into this panel instead of drawing the
+            // global sliders, so the two never render in the same frame.
+            ui.separator();
+            ui.label("Color");
+            changed |= slider(ui, "Temp", &mut a.temp, -100.0..=100.0, d.temp, fine);
+            changed |= slider(ui, "Tint", &mut a.tint, -100.0..=100.0, d.tint, fine);
+            changed |= slider(ui, "Hue", &mut a.hue, -100.0..=100.0, d.hue, fine);
             changed |= slider(
                 ui,
                 "Vibrance",
@@ -8278,6 +8291,10 @@ impl RpeApp {
                 d.saturation,
                 fine,
             );
+
+            ui.separator();
+            ui.label("Effects");
+            changed |= slider(ui, "Dehaze", &mut a.dehaze, -100.0..=100.0, d.dehaze, fine);
 
             if changed {
                 self.stage_working(DevelopAction::Mask);
@@ -8796,7 +8813,11 @@ fn fmt_bytes(b: u64) -> String {
 fn slider_description(label: &str) -> Option<&'static str> {
     Some(match label {
         "Temp (K)" => "Temp (K) — white balance color temperature in Kelvin",
+        // Shared by the global WB panel and the mask panel's relative shift;
+        // the two never render together, so one entry serves both.
         "Tint" => "Tint — green↔magenta white-balance shift",
+        "Temp" => "Temp — warms or cools the masked area (blue↔yellow)",
+        "Hue" => "Hue — rotates the masked area's colors around the color wheel",
         "Exposure" => "Exposure — overall brightness in stops",
         "Contrast" => "Contrast — spread between midtone highlights and shadows",
         "Highlights" => "Highlights — recovers or darkens the brightest tones",
@@ -11183,6 +11204,60 @@ mod smoke {
             app.history.undo.len(),
             2,
             "the slider edit is a second step"
+        );
+    }
+
+    #[test]
+    fn mask_color_and_effects_sliders_are_present() {
+        // The masking panel must expose Lightroom's mask Color group and
+        // Dehaze, not just tone. `slider_description_is_complete` separately
+        // guarantees each of them carries a tooltip.
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        // The adjustments block only renders once a mask exists.
+        let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        app.brush_begin(r, egui::pos2(50.0, 50.0));
+        app.brush_extend(r, egui::pos2(55.0, 50.0));
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.masking_controls(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(400.0, 1200.0));
+        harness.run();
+        let labels: Vec<String> = harness
+            .query_all_by_role(egui::accesskit::Role::Slider)
+            .filter_map(|n| n.accesskit_node().label())
+            .collect();
+        for want in ["Temp", "Tint", "Hue", "Dehaze"] {
+            assert!(
+                labels.iter().any(|l| l == want),
+                "masking panel is missing the {want} slider; found {labels:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mask_color_slider_edit_is_one_undo_step() {
+        // Same settle-per-step contract the tone sliders already have: the
+        // panel's shared `changed` flag routes every new slider through one
+        // `stage_working(DevelopAction::Mask)`.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        app.brush_begin(r, egui::pos2(50.0, 50.0));
+        app.brush_extend(r, egui::pos2(55.0, 50.0));
+        app.commit_edit();
+        let before = app.history.undo.len();
+
+        app.working.masks[0].adjustments.dehaze = 40.0;
+        app.working.masks[0].adjustments.temp = -25.0;
+        app.commit_edit();
+        assert_eq!(
+            app.history.undo.len(),
+            before + 1,
+            "one settle of the color/effects sliders is one undo step"
         );
     }
 
