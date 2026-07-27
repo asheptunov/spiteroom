@@ -1154,11 +1154,13 @@ enum MaskHandle {
     RectMax,
 }
 
-/// A rasterized coverage overlay, kept until the mask it was built from or the
-/// grid dims change.
+/// A rasterized coverage overlay, kept until the mask it was built from, the
+/// grid dims, or the view crop change (#270: coverage depends on the view
+/// crop now, so a crop change with an unchanged mask must still rebuild it).
 struct OverlayCache {
     mask: Mask,
     dims: (usize, usize),
+    view: Crop,
     tex: egui::TextureHandle,
 }
 
@@ -1405,6 +1407,22 @@ fn img_uv(img_rect: egui::Rect, screen: egui::Pos2) -> [f32; 2] {
         (screen.x - img_rect.left()) / img_rect.width().max(1.0),
         (screen.y - img_rect.top()) / img_rect.height().max(1.0),
     ]
+}
+
+/// The photo's whole oriented frame in preview pixels, inferred from the
+/// displayed (view-cropped) frame `full` (#270). Only the *ratio* matters to
+/// the mask mapping below — both the anchor and view crops divide the same
+/// oriented frame — so a preview-scale value is exact for this purpose; the
+/// GUI has no need (and no cheap way) to know the sensor's true dimensions.
+/// Self-consistent by construction: `view.final_dims(ow, oh) == (full.x,
+/// full.y)`. Callers pass `img_rect.size()` for `full`: it is a uniform
+/// scale of the true preview `full` size (`zoom::image_rect` never distorts
+/// aspect ratio), so it carries the identical ratio.
+fn oriented_from_view(full: egui::Vec2, view: Crop) -> (f32, f32) {
+    (
+        full.x / view.width.max(1e-6),
+        full.y / view.height.max(1e-6),
+    )
 }
 
 /// Pan delta for a middle-button drag over the preview: the frame's pointer
@@ -2302,9 +2320,21 @@ impl RpeApp {
         self.add_geometry_mask(empty_brush_geometry());
     }
 
-    /// Append a single-component mask carrying `geometry`, select it, and persist.
+    /// Append a single-component mask carrying `geometry`, anchored to the
+    /// current crop (#270), select it, and persist.
     fn add_geometry_mask(&mut self, geometry: MaskGeometry) {
-        self.push_mask(Mask::from_geometry(geometry));
+        let anchor = self.working.crop.unwrap_or_default();
+        self.push_anchored_geometry_mask(geometry, anchor);
+    }
+
+    /// As [`Self::add_geometry_mask`], but anchored to an explicit crop
+    /// rather than the current one (#270) — used to land an async Select
+    /// Subject result under the crop captured at spawn time, which may no
+    /// longer be the current crop by the time inference finishes.
+    fn push_anchored_geometry_mask(&mut self, geometry: MaskGeometry, anchor: Crop) {
+        let mut mask = Mask::from_geometry(geometry);
+        mask.components[0].anchor = Some(anchor);
+        self.push_mask(mask);
     }
 
     /// One-click gradient entry: enter masking (if not cropping) and immediately
@@ -2340,16 +2370,63 @@ impl RpeApp {
         Some((mi, edit.active_component.min(mask.components.len() - 1)))
     }
 
-    /// Add a combine component (`Add` by default) to the active mask and select
-    /// it — Lightroom's "add to / subtract from" a mask.
+    /// The active mask component's anchor crop, or the current crop when
+    /// there is no active component or it isn't anchored (#270) — the same
+    /// "`None` means the current crop" fallback [`rpe_core::mask`] applies.
+    fn active_anchor(&self) -> Crop {
+        self.active_mask_component()
+            .and_then(|(mi, ci)| self.working.masks[mi].components.get(ci))
+            .and_then(|c| c.anchor)
+            .unwrap_or_else(|| self.working.crop.unwrap_or_default())
+    }
+
+    /// Display uv → the active component's anchor uv (#270). `full` is the
+    /// displayed frame's size (see [`oriented_from_view`]); identity when the
+    /// active component's anchor equals the current crop, which is the
+    /// overwhelmingly common case (a component just authored, or one never
+    /// anchored under an older crop).
+    fn to_anchor_uv(&self, uv: [f32; 2], full: egui::Vec2) -> [f32; 2] {
+        let view = self.working.crop.unwrap_or_default();
+        let anchor = self.active_anchor();
+        let (ow, oh) = oriented_from_view(full, view);
+        view.remap_uv(&anchor, uv, ow, oh)
+    }
+
+    /// The active component's anchor uv → display uv (#270) — the exact
+    /// inverse of [`Self::to_anchor_uv`], used to draw a component's own
+    /// stored (anchor-space) geometry at its correct on-screen position.
+    fn to_display_uv(&self, uv: [f32; 2], full: egui::Vec2) -> [f32; 2] {
+        let view = self.working.crop.unwrap_or_default();
+        let anchor = self.active_anchor();
+        let (ow, oh) = oriented_from_view(full, view);
+        anchor.remap_uv(&view, uv, ow, oh)
+    }
+
+    /// Convert a brush size (fraction of the *current view's* long edge, what
+    /// the size slider means to the user) into the fraction of the active
+    /// component's anchor frame that spans the same on-screen pixel extent
+    /// (#270) — so a stroke painted onto a component anchored under an older
+    /// crop keeps the radius the user actually set.
+    fn remap_size_to_anchor(&self, size: f32, full: egui::Vec2) -> f32 {
+        let view = self.working.crop.unwrap_or_default();
+        let anchor = self.active_anchor();
+        let (ow, oh) = oriented_from_view(full, view);
+        view.remap_size(&anchor, size, ow, oh)
+    }
+
+    /// Add a combine component (`Add` by default) to the active mask,
+    /// anchored to the current crop (#270), and select it — Lightroom's "add
+    /// to / subtract from" a mask.
     fn add_component(&mut self, geometry: MaskGeometry, op: CombineOp) {
+        let anchor = self.working.crop.unwrap_or_default();
         let Some(mi) = self.mask_edit.as_ref().and_then(|e| e.active) else {
             return;
         };
         let Some(mask) = self.working.masks.get_mut(mi) else {
             return;
         };
-        mask.components.push(MaskComponent::with_op(geometry, op));
+        mask.components
+            .push(MaskComponent::anchored(geometry, op, anchor));
         let ci = mask.components.len() - 1;
         if let Some(edit) = self.mask_edit.as_mut() {
             edit.active_component = ci;
@@ -2444,7 +2521,11 @@ impl RpeApp {
     /// Launch Select Subject as a combine component on mask `mask_idx` with the
     /// given op — the async equivalent of an `Add`/`Subtract`/`Intersect` tool
     /// button. The op rides `SubjectTarget` so it survives the off-thread job and
-    /// is applied when the baked raster lands (see `pump_subject_select`).
+    /// is applied when the baked raster lands (see `pump_subject_select`). The
+    /// current crop is captured now as the raster's anchor (#270) — the same
+    /// clone-point as the settings the worker renders with (`self.working`),
+    /// since the raster's grid spans the frame it was segmented from, which
+    /// may no longer be the current crop by the time inference finishes.
     fn start_subject_component(
         &mut self,
         ctx: &egui::Context,
@@ -2455,6 +2536,7 @@ impl RpeApp {
         invert: bool,
     ) {
         self.subject_error = None;
+        let anchor = self.working.crop.unwrap_or_default();
         self.subject.start(
             ctx,
             path,
@@ -2464,6 +2546,7 @@ impl RpeApp {
                 kind: subject_select::SubjectTargetKind::AddToMask(mask_idx),
                 op,
                 invert,
+                anchor,
             },
         );
     }
@@ -2494,7 +2577,7 @@ impl RpeApp {
                         // active one, but it's still the one the user asked on.
                         self.working.masks[mi]
                             .components
-                            .push(MaskComponent::with_op(geometry, target.op));
+                            .push(MaskComponent::anchored(geometry, target.op, target.anchor));
                         let ci = self.working.masks[mi].components.len() - 1;
                         if let Some(edit) = self.mask_edit.as_mut() {
                             if edit.active == Some(mi) {
@@ -2505,10 +2588,12 @@ impl RpeApp {
                         self.stage_working(DevelopAction::Mask);
                     }
                     // Target mask deleted mid-flight: land the result as a
-                    // fresh mask rather than dropping ~a minute of work.
+                    // fresh mask rather than dropping ~a minute of work. Still
+                    // anchored to the crop captured at spawn (#270), not
+                    // whatever the current crop is now.
                     subject_select::SubjectTargetKind::AddToMask(_)
                     | subject_select::SubjectTargetKind::NewMask => {
-                        self.add_geometry_mask(geometry)
+                        self.push_anchored_geometry_mask(geometry, target.anchor)
                     }
                 }
             }
@@ -2553,13 +2638,16 @@ impl RpeApp {
         let Some(params) = self.mask_edit.as_ref().map(|e| e.brush) else {
             return;
         };
-        // Resolve (or lazily create) the mask to paint into.
+        // Resolve (or lazily create) the mask to paint into. A freshly
+        // created mask is anchored to the current crop (#270) — as is every
+        // authoring site — so painting into it is the identity mapping below.
         let mi = match self.mask_edit.as_ref().and_then(|e| e.active) {
             Some(i) if i < self.working.masks.len() => i,
             _ => {
-                self.working
-                    .masks
-                    .push(Mask::from_geometry(empty_brush_geometry()));
+                let anchor = self.working.crop.unwrap_or_default();
+                let mut mask = Mask::from_geometry(empty_brush_geometry());
+                mask.components[0].anchor = Some(anchor);
+                self.working.masks.push(mask);
                 let i = self.working.masks.len() - 1;
                 if let Some(edit) = self.mask_edit.as_mut() {
                     edit.active = Some(i);
@@ -2573,7 +2661,14 @@ impl RpeApp {
             .as_ref()
             .map_or(0, |e| e.active_component)
             .min(self.working.masks[mi].components.len().saturating_sub(1));
-        let uv = img_uv(img_rect, screen);
+        // Map the click through the target component's anchor (#270): a
+        // no-op for the common just-created/never-re-cropped case, but keeps
+        // the stroke on the pixels under the cursor when painting more onto a
+        // component anchored under an older crop. `size` converts the same
+        // way so the on-screen brush radius the user set is preserved.
+        let full = img_rect.size();
+        let uv = self.to_anchor_uv(img_uv(img_rect, screen), full);
+        let size = self.remap_size_to_anchor(params.size, full);
         // Only brush components take strokes; on a gradient component the tool is
         // a no-op (the preview drives handles there instead).
         if let Some(MaskGeometry::Brush { strokes }) = self.working.masks[mi]
@@ -2586,7 +2681,7 @@ impl RpeApp {
                     pos: uv,
                     pressure: 1.0,
                 }],
-                size: params.size,
+                size,
                 feather: params.feather,
                 flow: params.flow,
                 density: params.density,
@@ -2608,7 +2703,9 @@ impl RpeApp {
         let Some((mi, ci)) = self.active_mask_component() else {
             return;
         };
-        let uv = img_uv(img_rect, screen);
+        // Map through the active component's anchor (#270), same as
+        // `brush_begin` — a no-op unless it outlived a crop change.
+        let uv = self.to_anchor_uv(img_uv(img_rect, screen), img_rect.size());
         let mut appended = false;
         // Only brush components take strokes (see `brush_begin`).
         if let Some(MaskGeometry::Brush { strokes }) = self.working.masks[mi]
@@ -5188,6 +5285,7 @@ impl RpeApp {
         let Some((mi, ci)) = self.active_mask_component() else {
             return;
         };
+        let full = img_rect.size();
         let to_screen = |uv: [f32; 2]| {
             img_rect.min + egui::vec2(uv[0] * img_rect.width(), uv[1] * img_rect.height())
         };
@@ -5196,14 +5294,18 @@ impl RpeApp {
         if primary_down {
             if let Some(pos) = resp.interact_pointer_pos() {
                 // Keep dragging the grabbed handle; otherwise grab the nearest
-                // one within reach on this press.
+                // one within reach on this press. `mask_handles` returns
+                // anchor-space uv (#270), so hit-testing against the screen
+                // position goes through `to_display_uv` first.
                 let held = self.mask_edit.as_ref().and_then(|e| e.handle_drag);
                 let handle = held.or_else(|| {
                     const GRAB: f32 = 12.0;
                     let handles = mask_handles(&self.working.masks[mi].components[ci].geometry);
                     handles
                         .into_iter()
-                        .map(|(h, uv)| (h, (to_screen(uv) - pos).length()))
+                        .map(|(h, uv)| {
+                            (h, (to_screen(self.to_display_uv(uv, full)) - pos).length())
+                        })
                         .filter(|(_, d)| *d <= GRAB)
                         .min_by(|a, b| a.1.total_cmp(&b.1))
                         .map(|(h, _)| h)
@@ -5213,12 +5315,15 @@ impl RpeApp {
                         e.handle_drag = Some(h);
                         e.body_drag = None;
                     }
-                    self.drag_mask_handle(h, img_uv(img_rect, pos));
+                    let uv = self.to_anchor_uv(img_uv(img_rect, pos), full);
+                    self.drag_mask_handle(h, uv);
                 } else {
                     // No named handle in reach: keep dragging a body grab
                     // already in progress, otherwise start one if the press
-                    // landed inside the ellipse.
-                    let uv = img_uv(img_rect, pos);
+                    // landed inside the ellipse. Mapped through the anchor
+                    // (#270) so both the hit-test and the drag delta operate
+                    // in the same space as the stored geometry.
+                    let uv = self.to_anchor_uv(img_uv(img_rect, pos), full);
                     let held_body = self.mask_edit.as_ref().and_then(|e| e.body_drag);
                     let body = held_body.or_else(|| {
                         radial_body_origin(&self.working.masks[mi].components[ci].geometry, uv).map(
@@ -5370,7 +5475,12 @@ impl RpeApp {
         };
         let geometry = &self.working.masks[mi].components[ci].geometry;
         let painter = ui.painter_at(area);
+        let full = img_rect.size();
+        // The geometry's own coordinates are anchor-space (#270); map through
+        // the anchor before converting to screen, so a component that
+        // outlived a crop change still draws at its correct content position.
         let to_screen = |uv: [f32; 2]| {
+            let uv = self.to_display_uv(uv, full);
             img_rect.min + egui::vec2(uv[0] * img_rect.width(), uv[1] * img_rect.height())
         };
         let line = egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha(200));
@@ -5466,8 +5576,10 @@ impl RpeApp {
     }
 
     /// Build (or reuse) and paint the active mask's coverage overlay over
-    /// `img_rect`. Cached by mask value + grid dims, so it only rebuilds when
-    /// the mask changes (a new stroke, edited param) or the aspect changes.
+    /// `img_rect`. Cached by mask value + grid dims + view crop, so it only
+    /// rebuilds when the mask changes (a new stroke, edited param), the
+    /// aspect changes, or the crop changes (#270: coverage depends on it now,
+    /// even for a mask whose own value didn't change).
     fn draw_coverage_overlay(&mut self, ui: &egui::Ui, ctx: &egui::Context, img_rect: egui::Rect) {
         let show = self.mask_edit.as_ref().is_some_and(|e| e.show_overlay);
         let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
@@ -5491,15 +5603,25 @@ impl RpeApp {
             )
         };
         let (w, h) = (w.max(1), h.max(1));
+        let view = self.working.crop.unwrap_or_default();
 
         let stale = self
             .mask_edit
             .as_ref()
             .and_then(|e| e.overlay.as_ref())
-            .is_none_or(|o| o.dims != (w, h) || o.mask != self.working.masks[idx]);
+            .is_none_or(|o| {
+                o.dims != (w, h) || o.view != view || o.mask != self.working.masks[idx]
+            });
         if stale {
             let mask = &self.working.masks[idx];
-            let cov = rpe_core::coverage_in_frame(mask, w, h);
+            let (ow, oh) = oriented_from_view(img_rect.size(), view);
+            let cov = rpe_core::coverage_in_frame(
+                mask,
+                w,
+                h,
+                (ow.round() as usize, oh.round() as usize),
+                view,
+            );
             let opacity = mask.opacity.clamp(0.0, 1.0);
             let pixels: Vec<egui::Color32> = cov
                 .iter()
@@ -5513,6 +5635,7 @@ impl RpeApp {
             let cache = OverlayCache {
                 mask: mask.clone(),
                 dims: (w, h),
+                view,
                 tex,
             };
             if let Some(edit) = self.mask_edit.as_mut() {
@@ -7819,6 +7942,7 @@ impl RpeApp {
                             // A new mask's single component is the base; op is ignored.
                             op: CombineOp::Add,
                             invert: false,
+                            anchor: self.working.crop.unwrap_or_default(),
                         },
                     );
                 }
@@ -7841,6 +7965,7 @@ impl RpeApp {
                             kind: subject_select::SubjectTargetKind::NewMask,
                             op: CombineOp::Add,
                             invert: true,
+                            anchor: self.working.crop.unwrap_or_default(),
                         },
                     );
                 }
@@ -10707,6 +10832,156 @@ mod smoke {
     }
 
     #[test]
+    fn oriented_from_view_inverts_the_view_crop() {
+        // #270: `view.final_dims(ow, oh)` must recover the displayed `full`
+        // size `oriented_from_view` was derived from — the self-consistency
+        // the mask-anchor mapping relies on.
+        let view = Crop {
+            x: 0.1,
+            y: 0.2,
+            width: 0.5,
+            height: 0.3,
+            angle: 0.0,
+        };
+        let full = egui::vec2(320.0, 240.0);
+        let (ow, oh) = oriented_from_view(full, view);
+        let recovered = view.final_dims(ow, oh);
+        assert!(
+            (recovered.0 - full.x).abs() < 1e-3 && (recovered.1 - full.y).abs() < 1e-3,
+            "recovered {recovered:?}, expected {full:?}"
+        );
+    }
+
+    #[test]
+    fn new_components_are_anchored_to_the_current_crop() {
+        // #270: every authoring site anchors a fresh component to the crop
+        // active right now, so a mask created and re-cropped in the same
+        // session (before any save) is fixed too, not just a loaded catalog.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        let crop = Crop {
+            x: 0.1,
+            y: 0.05,
+            width: 0.7,
+            height: 0.6,
+            angle: 3.0,
+        };
+        app.working.crop = Some(crop);
+
+        app.add_geometry_mask(default_linear_geometry());
+        assert_eq!(
+            app.working.masks[0].components[0].anchor,
+            Some(crop),
+            "add_geometry_mask must anchor to the current crop"
+        );
+
+        app.add_component(default_radial_geometry(), CombineOp::Add);
+        let ci = app.working.masks[0].components.len() - 1;
+        assert_eq!(
+            app.working.masks[0].components[ci].anchor,
+            Some(crop),
+            "add_component must anchor to the current crop"
+        );
+    }
+
+    #[test]
+    fn handle_drag_lands_on_content_for_a_component_anchored_under_an_older_crop() {
+        // #270: a component authored under crop A must still take a handle
+        // drag onto the correct *content* position after the current crop
+        // moves to B — the drag's display-space uv maps through the anchor,
+        // not straight into the geometry.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_linear_geometry());
+        let anchor = app.working.masks[0].components[0]
+            .anchor
+            .expect("just-authored component is anchored");
+        assert_eq!(anchor, Crop::default(), "authored at the full-frame crop");
+
+        // Re-crop after authoring: tighter and aspect-changed vs. the anchor.
+        let view = Crop {
+            x: 0.25,
+            y: 0.0,
+            width: 0.5,
+            height: 0.5,
+            angle: 0.0,
+        };
+        app.working.crop = Some(view);
+
+        let full = egui::vec2(400.0, 300.0);
+        let display_uv = [0.5, 0.5]; // the point the user actually clicked
+        let anchor_uv = app.to_anchor_uv(display_uv, full);
+        app.drag_mask_handle(MaskHandle::LinearStart, anchor_uv);
+
+        let MaskGeometry::Linear { start, .. } = app.working.masks[0].components[0].geometry else {
+            panic!("expected Linear geometry");
+        };
+        assert_eq!(start, anchor_uv, "drag writes the anchor-space coordinate");
+
+        // That anchor-space coordinate must map back to the exact content
+        // point the user clicked, through the current view.
+        let (ow, oh) = oriented_from_view(full, view);
+        let back_to_display = anchor.remap_uv(&view, start, ow, oh);
+        assert!(
+            (back_to_display[0] - display_uv[0]).abs() < 1e-4
+                && (back_to_display[1] - display_uv[1]).abs() < 1e-4,
+            "handle must land on the clicked content point: {back_to_display:?}"
+        );
+    }
+
+    #[test]
+    fn overlay_cache_invalidates_when_the_crop_changes() {
+        // #270: the overlay's coverage now depends on the view crop, so a
+        // crop change alone — the mask value itself unchanged — must still
+        // invalidate the cached texture rather than serving a stale one.
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_radial_geometry());
+
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 150.0));
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.mask_interact_and_paint(ui, &ctx, rect, rect);
+            },
+            app,
+        );
+        harness.step();
+
+        let view_a = harness
+            .state()
+            .mask_edit
+            .as_ref()
+            .and_then(|e| e.overlay.as_ref())
+            .map(|o| o.view)
+            .expect("overlay must build on the first frame");
+        assert_eq!(view_a, Crop::default(), "starts at the identity crop");
+
+        // Change the crop; the mask itself is untouched.
+        let new_crop = Crop {
+            x: 0.1,
+            y: 0.1,
+            width: 0.6,
+            height: 0.5,
+            angle: 0.0,
+        };
+        harness.state_mut().working.crop = Some(new_crop);
+        harness.step();
+
+        let view_b = harness
+            .state()
+            .mask_edit
+            .as_ref()
+            .and_then(|e| e.overlay.as_ref())
+            .map(|o| o.view)
+            .expect("overlay must still exist");
+        assert_eq!(
+            view_b, new_crop,
+            "overlay cache must rebuild against the new view crop"
+        );
+    }
+
+    #[test]
     fn middle_drag_delta_pans_only_with_middle_down_over_the_preview() {
         let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 150.0));
         let inside = egui::pos2(100.0, 75.0);
@@ -10968,6 +11243,7 @@ mod smoke {
             kind,
             op: CombineOp::Add,
             invert: false,
+            anchor: Crop::default(),
         }
     }
 
