@@ -1201,7 +1201,7 @@ fn local_wb_gains(temp: f32, tint: f32) -> [f32; 3] {
 /// highlight shoulder/clip engaged first.) Saturation/vibrance reuse
 /// [`ColorAdjust`] with the profile terms neutral: masks *scope* the global
 /// slider math, they never fork it.
-struct LocalPass {
+struct LocalPass<'a> {
     /// `[0,1]` coverage per working pixel (see [`crate::mask`]).
     coverage: Vec<f32>,
     opacity: f32,
@@ -1214,20 +1214,35 @@ struct LocalPass {
     /// Hue rotation in degrees; `None` when the slider is at rest.
     hue: Option<f32>,
     color: Option<ColorAdjust>,
+    /// Local Sharpness: a whole-image spatial pass, so unlike the other
+    /// fields it isn't run per-pixel by [`Self::apply`] — the caller applies
+    /// it as a post-pass over the full buffer, blended by [`Self::coverage`].
+    sharpen: Option<SharpenPass>,
+    /// Local Noise: prepared against this mask's own amount (`a.noise` for
+    /// both color and luminance — there's no per-mask two-slider split).
+    /// `None` when the slider is at rest *or* this render has no denoise
+    /// planes (coarse/preview heads). Applied per-pixel like the LUT/color
+    /// fields, but needs the camera pixel and (x, y), not just `disp`, so it
+    /// is blended in by the caller before calling [`Self::apply`].
+    noise: Option<denoise::DenoiseApply<'a>>,
 }
 
-impl LocalPass {
+impl<'a> LocalPass<'a> {
     /// Resolve one mask for this render, or `None` when it cannot change any
     /// pixel (identity adjustments or zero opacity) — identity masks cost
     /// nothing, so `masks: []` and unpainted masks leave renders untouched.
+    /// Returns `None` on cancellation too (propagated from preparing the
+    /// mask's own Local Noise pass, the only part of `build` that can be
+    /// cancelled).
     fn build(
         m: &Mask,
-        working: &WorkingImage,
+        working: &'a WorkingImage,
         raw: &DecodedRaw,
         settings: &DevelopSettings,
         calib: &Calibration,
         pre_local: Option<&[[f32; 3]]>,
-    ) -> Option<LocalPass> {
+        cancel: Option<&AtomicBool>,
+    ) -> Option<LocalPass<'a>> {
         let a = &m.adjustments;
         if a.is_identity() || m.opacity <= 0.0 {
             return None;
@@ -1278,12 +1293,27 @@ impl LocalPass {
             [1.0; 4],
             calib,
         );
+        let sharpen = (a.sharpness > 0.0)
+            .then(|| SharpenPass::for_local(a.sharpness, calib, working))
+            .flatten();
+        let noise = if a.noise > 0.0 {
+            match &working.denoise {
+                Some(planes) => Some(denoise::DenoiseApply::prepare(
+                    planes, a.noise, a.noise, calib, cancel,
+                )?),
+                None => None,
+            }
+        } else {
+            None
+        };
         let coverage = resolve_mask_coverage(m, working, raw, settings, pre_local);
         Some(LocalPass {
             coverage,
             opacity: m.opacity.clamp(0.0, 1.0),
             wb: (a.temp != 0.0 || a.tint != 0.0).then(|| local_wb_gains(a.temp, a.tint)),
             lut,
+            sharpen,
+            noise,
             hue: (a.hue != 0.0).then(|| a.hue / 100.0 * 180.0),
             color,
         })
@@ -1333,6 +1363,13 @@ impl LocalPass {
 /// masking overlay at any zoom).
 const MIN_SHARPEN_SIGMA: f32 = 0.35;
 
+/// Fixed radius/detail a per-mask Local Sharpness slider resolves against —
+/// the global Detail panel's own defaults, since there's no per-mask
+/// radius/detail control to reuse. Shared by [`SharpenPass::for_local`] and
+/// [`spatial_support`] so their gating can't drift apart.
+const LOCAL_SHARPEN_RADIUS: f32 = 1.0;
+const LOCAL_SHARPEN_DETAIL: f32 = 25.0;
+
 /// The Detail-panel sharpening pass, resolved from settings + calibration at
 /// one render's resolution: a **luma-only unsharp mask** over the final
 /// display-referred RGBA. The high-pass is soft-knee compressed (halo
@@ -1363,7 +1400,7 @@ impl SharpenPass {
         calib: &Calibration,
         working: &WorkingImage,
     ) -> Option<SharpenPass> {
-        Self::resolve(s, calib, working).filter(|p| p.sigma >= MIN_SHARPEN_SIGMA)
+        Self::resolve(&s.sharpen, calib, working).filter(|p| p.sigma >= MIN_SHARPEN_SIGMA)
     }
 
     /// The pass for the **mask overlay**: `None` only at amount 0; the sigma
@@ -1374,10 +1411,25 @@ impl SharpenPass {
         calib: &Calibration,
         working: &WorkingImage,
     ) -> Option<SharpenPass> {
-        Self::resolve(s, calib, working).map(|mut p| {
+        Self::resolve(&s.sharpen, calib, working).map(|mut p| {
             p.sigma = p.sigma.max(MIN_SHARPEN_SIGMA);
             p
         })
+    }
+
+    /// The pass for one mask's **local Sharpness** slider: a synthetic
+    /// [`Sharpen`] at the global default radius/detail and no edge masking
+    /// (there's no per-mask slider for those), amount taken from the mask.
+    /// `None` at amount 0 or, like [`Self::for_render`], below
+    /// [`MIN_SHARPEN_SIGMA`] at this render's resolution.
+    fn for_local(amount: f32, calib: &Calibration, working: &WorkingImage) -> Option<SharpenPass> {
+        let sh = crate::develop::Sharpen {
+            amount,
+            radius: LOCAL_SHARPEN_RADIUS,
+            detail: LOCAL_SHARPEN_DETAIL,
+            masking: 0.0,
+        };
+        Self::resolve(&sh, calib, working).filter(|p| p.sigma >= MIN_SHARPEN_SIGMA)
     }
 
     /// Shared resolution of settings + calibration into pass parameters, with
@@ -1385,11 +1437,10 @@ impl SharpenPass {
     /// pixels, so it's scaled by the head's recorded downsample (a region
     /// render's *width* says nothing about its resolution).
     fn resolve(
-        s: &DevelopSettings,
+        sh: &crate::develop::Sharpen,
         calib: &Calibration,
         working: &WorkingImage,
     ) -> Option<SharpenPass> {
-        let sh = &s.sharpen;
         let sigma = sharpen_sigma(sh, working.downsample)?;
         let t = (sh.masking / 100.0).clamp(0.0, 1.0);
         Some(SharpenPass {
@@ -1529,18 +1580,37 @@ impl SharpenPass {
 
 /// The total neighborhood (in output pixels) the settings-dependent spatial
 /// passes read at `downsample` — what a region render must over-render by for
-/// its pixels to match a whole-frame render. Today that's just sharpening:
-/// the Gaussian kernel half-width (matching [`gaussian_blur`]) plus one for
-/// the masking gradient, 0 when the pass wouldn't run at this resolution
-/// (same gating as [`SharpenPass::for_render`]). A new spatial pass adds its
-/// support here rather than inventing another region mechanism. (Chroma NR
-/// Color/Luminance NR are region-safe by construction — their planes cover the
-/// full roi — so they contribute nothing.)
+/// its pixels to match a whole-frame render. That's the global sharpening
+/// pass (Gaussian kernel half-width, matching [`gaussian_blur`], plus one for
+/// the masking gradient) *and* any mask's Local Sharpness, which reads the
+/// same kind of neighborhood at [`LOCAL_SHARPEN_RADIUS`] regardless of the
+/// mask's own coverage — the support is the larger of the two, 0 when neither
+/// pass would run at this resolution (same gating as
+/// [`SharpenPass::for_render`]/[`SharpenPass::for_local`]). A new spatial pass
+/// adds its support here rather than inventing another region mechanism.
+/// (Chroma NR Color/Luminance NR — global or per-mask — are region-safe by
+/// construction: their planes cover the full roi — so they contribute
+/// nothing.)
 fn spatial_support(s: &DevelopSettings, downsample: usize) -> usize {
-    match sharpen_sigma(&s.sharpen, downsample) {
+    let global = match sharpen_sigma(&s.sharpen, downsample) {
         Some(sigma) if sigma >= MIN_SHARPEN_SIGMA => gaussian_half_width(sigma) + 1,
         _ => 0,
-    }
+    };
+    let local = if s
+        .masks
+        .iter()
+        .any(|m| m.opacity > 0.0 && m.adjustments.sharpness > 0.0)
+    {
+        let sigma = LOCAL_SHARPEN_RADIUS / downsample.max(1) as f32;
+        if sigma >= MIN_SHARPEN_SIGMA {
+            gaussian_half_width(sigma) + 1
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    global.max(local)
 }
 
 /// The sharpen pass's Gaussian sigma at `downsample` — the full-resolution
@@ -2020,9 +2090,15 @@ fn develop_display(
         if is_cancelled(cancel) {
             return None;
         }
-        if let Some(pass) =
-            LocalPass::build(m, working, raw, settings, calib, pre_local_disp.as_deref())
-        {
+        if let Some(pass) = LocalPass::build(
+            m,
+            working,
+            raw,
+            settings,
+            calib,
+            pre_local_disp.as_deref(),
+            cancel,
+        ) {
             locals.push(pass);
         }
     }
@@ -2043,6 +2119,18 @@ fn develop_display(
                     for pass in &locals {
                         let c = pass.coverage[oy * out_w + ox] * pass.opacity;
                         if c > 0.0 {
+                            // Local Noise is an absolute replacement of this
+                            // region's denoise strength (see `LocalAdjustments::noise`
+                            // doc), so it blends the mask's own denoised pixel
+                            // in by coverage rather than folding into the LUT
+                            // math `pass.apply` runs below.
+                            if let Some(noise) = &pass.noise {
+                                let noise_cam = denoised_camera_pixel(working, noise, ox, oy);
+                                let noise_disp = pipeline.apply(noise_cam);
+                                disp = std::array::from_fn(|i| {
+                                    disp[i] + (noise_disp[i] - disp[i]) * c
+                                });
+                            }
                             disp = pass.apply(disp, c);
                         }
                     }
@@ -2071,11 +2159,39 @@ fn develop_display(
         return None;
     }
 
-    Some(RenderedImage {
+    let mut image = RenderedImage {
         width: out_w,
         height: out_h,
         rgba,
-    })
+    };
+    // Local Sharpness is a whole-image spatial pass (unlike the per-pixel
+    // fields `locals` already folded in above), so it runs as its own
+    // post-pass here: sharpen a scratch copy at this mask's amount, then
+    // blend it back in by coverage — same shape as the global capture-sharpen
+    // pass in `develop_working`, just scoped and run one mask earlier.
+    for pass in &locals {
+        if let Some(sharpen) = &pass.sharpen {
+            let mut sharpened = image.clone();
+            sharpen.apply(&mut sharpened, cancel)?;
+            for i in 0..out_w * out_h {
+                let c = pass.coverage[i] * pass.opacity;
+                if c <= 0.0 {
+                    continue;
+                }
+                for ch in 0..3 {
+                    let base = image.rgba[i * 4 + ch] as f32;
+                    let sharp = sharpened.rgba[i * 4 + ch] as f32;
+                    image.rgba[i * 4 + ch] =
+                        (base + (sharp - base) * c).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+    if is_cancelled(cancel) {
+        return None;
+    }
+
+    Some(image)
 }
 
 /// The `CropAndGeometry` stage: orient (the photo's EXIF orientation, then the
@@ -2811,6 +2927,144 @@ mod tests {
                 "row {y}: local color leaked outside the mask"
             );
         }
+    }
+
+    /// A hard-edged Rect mask covering the right half of the frame
+    /// (`x >= width/2`), feather 0 — the containment fixture shared by the
+    /// Local Sharpness and Local Noise tests below.
+    fn right_half_mask(adjustments: LocalAdjustments) -> Mask {
+        Mask {
+            components: vec![MaskComponent::new(MaskGeometry::Rect {
+                min: [0.5, 0.0],
+                max: [1.0, 1.0],
+                feather: 0.0,
+            })],
+            adjustments,
+            invert: false,
+            opacity: 1.0,
+        }
+    }
+
+    #[test]
+    fn local_sharpness_only_affects_the_covered_half_and_sharpens_its_edge() {
+        // Local Sharpness is a whole-image spatial pass blended back in by
+        // coverage, unlike the per-pixel color/tone masks above — so the
+        // contract to prove is the same containment plus the classic
+        // unsharp-mask signature (overshoot) actually landing on the covered
+        // side. Global sharpen off so only the local pass is in play.
+        let raw = step_raw(); // step edge at x = 12 of a 24-wide frame
+        let mut settings = linear_settings();
+        settings.sharpen = Sharpen {
+            amount: 0.0,
+            ..Default::default()
+        };
+        let base = render(&raw, &settings, &RenderParams::full()).image;
+
+        let mut masked = settings.clone();
+        masked.masks = vec![right_half_mask(LocalAdjustments {
+            sharpness: 100.0,
+            ..Default::default()
+        })];
+        let out = render(&raw, &masked, &RenderParams::full()).image;
+
+        // Uncovered (dark, left) half is untouched, including the pixels
+        // right up to the mask's own hard edge.
+        for y in 0..out.height {
+            for x in 0..12 {
+                let i = (y * out.width + x) * 4;
+                assert_eq!(
+                    base.rgba[i..i + 4],
+                    out.rgba[i..i + 4],
+                    "local sharpness leaked into the uncovered half at ({x},{y})"
+                );
+            }
+        }
+        // Covered (bright) side of the step overshoots, the same signature
+        // `sharpening_overshoots_at_edges_and_leaves_flat_areas_alone` checks
+        // for the global pass.
+        let px = |img: &RenderedImage, x: usize, y: usize| img.rgba[(y * img.width + x) * 4];
+        assert!(
+            px(&out, 13, 8) > px(&base, 13, 8),
+            "covered side of the edge should overshoot"
+        );
+    }
+
+    #[test]
+    fn local_noise_only_affects_the_covered_half_and_denoises() {
+        // Chroma speckle straight on the mosaic (same construction as
+        // `built_in_chroma_nr_flattens_speckle_but_strength_zero_keeps_it`),
+        // covering the whole frame so both halves start out equally noisy.
+        // Global Color NR off so only the mask's own Local Noise amount can
+        // be responsible for any flattening.
+        let n = 64usize;
+        let mut state = 99u32;
+        let mut noise = vec![0i32; n * n];
+        for v in noise.iter_mut() {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            *v = ((state >> 8) % 200) as i32 - 100;
+        }
+        let raw = synth_raw(n, n, 1000, [1.0; 4], None, |x, y| {
+            let nz = noise[y * n + x];
+            let v = match (x % 2, y % 2) {
+                (0, 0) => 500 + nz,
+                (1, 1) => 500 - nz,
+                _ => 500,
+            };
+            v.clamp(0, 1000) as u16
+        });
+        let mut settings = linear_settings();
+        settings.color_nr = 0.0;
+        // Global capture-sharpen is on by default (`Sharpen::default`) and is
+        // a spatial pass that reads a few neighboring pixels — left on, its
+        // Gaussian blur would smear the covered half's denoising a pixel or
+        // two across the mask boundary and break the containment check below
+        // for reasons that have nothing to do with Local Noise. Off isolates
+        // the one effect this test is about.
+        settings.sharpen = Sharpen {
+            amount: 0.0,
+            ..Default::default()
+        };
+        let base = render(&raw, &settings, &RenderParams::full()).image;
+
+        let mut masked = settings.clone();
+        masked.masks = vec![right_half_mask(LocalAdjustments {
+            noise: 100.0,
+            ..Default::default()
+        })];
+        let out = render(&raw, &masked, &RenderParams::full()).image;
+
+        // Uncovered (left) half is byte-identical to the no-mask render.
+        for y in 0..out.height {
+            for x in 0..n / 2 {
+                let i = (y * out.width + x) * 4;
+                assert_eq!(
+                    base.rgba[i..i + 4],
+                    out.rgba[i..i + 4],
+                    "local noise leaked into the uncovered half at ({x},{y})"
+                );
+            }
+        }
+
+        // Covered (right) half: mean |R - B| speckle spread must drop sharply
+        // relative to the same half of the unmasked render.
+        let rb_spread = |img: &RenderedImage, xs: std::ops::Range<usize>| -> f32 {
+            let mut sum = 0.0f32;
+            let mut count = 0usize;
+            for y in 0..img.height {
+                for x in xs.clone() {
+                    let i = (y * img.width + x) * 4;
+                    sum += (img.rgba[i] as f32 - img.rgba[i + 2] as f32).abs();
+                    count += 1;
+                }
+            }
+            sum / count as f32
+        };
+        let base_spread = rb_spread(&base, n / 2..n);
+        let out_spread = rb_spread(&out, n / 2..n);
+        assert!(
+            out_spread < base_spread / 3.0,
+            "local noise should flatten speckle in the covered half: {out_spread:.2} vs {base_spread:.2}"
+        );
     }
 
     #[test]

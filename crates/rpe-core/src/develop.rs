@@ -290,6 +290,25 @@ pub struct LocalAdjustments {
     /// contrast, and chroma terms scoped to this mask.
     #[serde(default)]
     pub dehaze: f32,
+    /// Local unsharp-mask boost, 0..=100 — an *extra* sharpening pass layered
+    /// on top of the whole edit (including the global Detail-panel Sharpen),
+    /// scoped to this mask. Unlike [`Self::dehaze`] it does not replay the
+    /// global slider's own math: there is no single per-mask radius/detail/
+    /// masking to reuse, so this fixes those at the global default (radius
+    /// 1.0, detail 25, no edge masking) and only the amount varies. 0 is a
+    /// no-op (the same `#[serde(default)]` discipline as the rest).
+    #[serde(default)]
+    pub sharpness: f32,
+    /// Local noise reduction, 0..=100 — unlike every other field here, this
+    /// is an *absolute* replacement of the region's denoise strength, not an
+    /// add-on-top: Lightroom's masking-panel Noise slider sets how strongly
+    /// the masked region is denoised, independent of the global Detail panel's
+    /// Color/Luminance amounts, and "stacking" extra denoising on top of an
+    /// already-denoised region has no natural meaning. A single slider drives
+    /// both the color and luminance passes at this same amount (the global
+    /// panel's two-slider split isn't exposed per-mask). 0 is a no-op.
+    #[serde(default)]
+    pub noise: f32,
 }
 
 impl LocalAdjustments {
@@ -1429,6 +1448,14 @@ mod tests {
                 dehaze: 5.0,
                 ..Default::default()
             },
+            LocalAdjustments {
+                sharpness: 5.0,
+                ..Default::default()
+            },
+            LocalAdjustments {
+                noise: 5.0,
+                ..Default::default()
+            },
         ] {
             assert!(!a.is_identity(), "{a:?} read as identity");
         }
@@ -1436,10 +1463,10 @@ mod tests {
 
     #[test]
     fn local_adjustments_without_color_fields_load_as_identity() {
-        // A mask serialized before Temp/Tint/Hue/Dehaze existed must still
-        // load, with the new sliders at rest — so an existing catalog renders
-        // exactly as it did. This is the whole reason the fields are
-        // `#[serde(default)]` instead of a schema bump.
+        // A mask serialized before Temp/Tint/Hue/Dehaze/Sharpness/Noise existed
+        // must still load, with the new sliders at rest — so an existing
+        // catalog renders exactly as it did. This is the whole reason the
+        // fields are `#[serde(default)]` instead of a schema bump.
         let legacy = r#"{
             "exposure": 0.5, "contrast": 10.0, "highlights": 0.0,
             "shadows": 0.0, "whites": 0.0, "blacks": 0.0,
@@ -1448,7 +1475,10 @@ mod tests {
         let a: LocalAdjustments = serde_json::from_str(legacy).unwrap();
         assert_eq!(a.exposure, 0.5);
         assert_eq!(a.contrast, 10.0);
-        assert_eq!((a.temp, a.tint, a.hue, a.dehaze), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!(
+            (a.temp, a.tint, a.hue, a.dehaze, a.sharpness, a.noise),
+            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        );
 
         // And the extended struct round-trips.
         let full = LocalAdjustments {
@@ -1456,6 +1486,8 @@ mod tests {
             tint: 35.0,
             hue: 60.0,
             dehaze: -15.0,
+            sharpness: 45.0,
+            noise: 30.0,
             ..a
         };
         let back: LocalAdjustments =

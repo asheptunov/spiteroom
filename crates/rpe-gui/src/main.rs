@@ -8296,6 +8296,18 @@ impl RpeApp {
             ui.label("Effects");
             changed |= slider(ui, "Dehaze", &mut a.dehaze, -100.0..=100.0, d.dehaze, fine);
 
+            ui.separator();
+            ui.label("Detail");
+            changed |= slider(
+                ui,
+                "Local Sharpness",
+                &mut a.sharpness,
+                0.0..=100.0,
+                d.sharpness,
+                fine,
+            );
+            changed |= slider(ui, "Local Noise", &mut a.noise, 0.0..=100.0, d.noise, fine);
+
             if changed {
                 self.stage_working(DevelopAction::Mask);
             }
@@ -8827,6 +8839,10 @@ fn slider_description(label: &str) -> Option<&'static str> {
         "Vibrance" => "Vibrance — boosts muted colors while protecting skin tones",
         "Saturation" => "Saturation — boosts all colors' intensity equally",
         "Dehaze" => "Dehaze — cuts atmospheric haze and adds local contrast",
+        "Local Sharpness" => {
+            "Local Sharpness — adds extra edge sharpening within the masked area"
+        }
+        "Local Noise" => "Local Noise — denoises the masked area independently of the global Detail panel",
         "Amount" => "Amount — sharpening strength",
         "Radius" => "Radius — size of the sharpened edge detail",
         "Detail" => "Detail — how strongly sharpening affects fine texture vs. edges",
