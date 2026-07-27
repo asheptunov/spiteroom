@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "mask-operation-menus",
+    "sha256": "0ea5b63d4de1b7a9f7706577aaced66a9d0969d0042d930f1f4b664e93771318",
+    "context_sha256": "7d32698962879ec4720723e58fa3594c33164a9cd69c3fc34a46141fb186a4f1"
+  },
+  "reviewed_entries": [
+    "mask-operation-menus"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

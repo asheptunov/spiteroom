@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "mask-operation-menus",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Choose Brush, Linear, Radial, Rectangle, Subject, or Background from compact Add, Subtract, and Intersect menus when refining a mask."
+}
