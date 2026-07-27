@@ -3419,6 +3419,11 @@ impl RpeApp {
             let sections = self.group_sections(&visible);
             drop(visible);
             let order = Self::dedup_section_order(&sections);
+            // Decoding an embedded JPEG (and especially rendering a fallback
+            // preview from RAW) is synchronous. Limit fresh thumbnail work so
+            // changing a filter keeps the UI responsive while the matching
+            // photos fill in over subsequent frames.
+            let mut thumb_budget = LIBRARY_THUMB_BUDGET;
 
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (key, ids) in &sections {
@@ -3460,7 +3465,9 @@ impl RpeApp {
                                     continue;
                                 };
                                 let selected = self.session.is_selected(*id);
-                                if let Some(click) = self.thumb_cell(ui, ctx, *id, path, selected) {
+                                if let Some(click) =
+                                    self.thumb_cell(ui, ctx, *id, path, selected, &mut thumb_budget)
+                                {
                                     self.on_thumb_click(
                                         ui,
                                         *id,
@@ -3476,6 +3483,12 @@ impl RpeApp {
                     }
                 }
             });
+            if thumb_budget == 0 {
+                // There may be more matching thumbnails to decode. Ask egui
+                // for another frame so the grid progresses without requiring
+                // user input or making the filter change feel stuck.
+                ctx.request_repaint();
+            }
         });
     }
 
@@ -3854,6 +3867,7 @@ impl RpeApp {
         id: AssetId,
         path: &std::path::Path,
         is_selected: bool,
+        thumb_budget: &mut usize,
     ) -> Option<ThumbClick> {
         let cell_w = 210.0;
         let mut clicked = None;
@@ -3875,7 +3889,23 @@ impl RpeApp {
                 let border = asset_info
                     .as_ref()
                     .and_then(|(_, label, ..)| thumb_border(*label));
-                let response = if let Some(tex) = self.images.thumb(ctx, id, path) {
+                // The wrapped layout still visits every cell in the scroll
+                // area, but only decode thumbnails that intersect the
+                // viewport. This makes scrolling and filter changes lazy in
+                // both dimensions rather than merely rate-limited.
+                let cell_visible = ui.is_rect_visible(ui.max_rect());
+                let cached = self.images.thumb_cached(id, path);
+                let (tex, pending) = if cached {
+                    (self.images.thumb(ctx, id, path), false)
+                } else if !cell_visible {
+                    (None, true)
+                } else if *thumb_budget > 0 {
+                    *thumb_budget -= 1;
+                    (self.images.thumb(ctx, id, path), false)
+                } else {
+                    (None, true)
+                };
+                let response = if let Some(tex) = tex {
                     let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
                     let mut img = egui::Image::new(SizedTexture::new(tex.id(), size))
                         .maintain_aspect_ratio(true);
@@ -3886,7 +3916,8 @@ impl RpeApp {
                 } else {
                     ui.add_sized(
                         egui::vec2(cell_w, 150.0),
-                        egui::Button::new("(no preview)").selected(is_selected),
+                        egui::Button::new(if pending { "…" } else { "(no preview)" })
+                            .selected(is_selected),
                     )
                 };
                 paint_thumb_border(ui, response.rect, border);
@@ -8325,6 +8356,10 @@ fn neighbor(assets: &[AssetId], active: AssetId, delta: isize) -> Option<AssetId
 /// How many *new* import-grid thumbnails may decode in one frame. Cached ones
 /// are free; fresh embedded-JPEG decodes are what would stall the UI.
 const IMPORT_THUMB_BUDGET: usize = 4;
+
+/// How many new Library thumbnails may decode in one frame. Keep this small:
+/// filter changes can reveal many uncached photos, and decoding is synchronous.
+const LIBRARY_THUMB_BUDGET: usize = 4;
 
 /// One cell of the import grid: a thumbnail (budgeted lazy decode), a checkbox
 /// with the filename, and an "in catalog" marker on rows that can't re-import.
@@ -13238,6 +13273,41 @@ mod smoke {
         harness.set_size(egui::vec2(1100.0, 720.0));
         harness.run();
         harness
+    }
+
+    #[test]
+    fn library_grid_loads_only_visible_uncached_thumbnails() {
+        let (app, ids) = app_with_photos(20);
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.library_view(ui, &ctx);
+            },
+            {
+                let mut app = app;
+                app.session.enter_module(Module::Library);
+                app
+            },
+        );
+        harness.set_size(egui::vec2(1100.0, 720.0));
+        harness.step();
+
+        let attempted = ids
+            .iter()
+            .filter(|id| {
+                let path = &harness.state().asset(**id).unwrap().path;
+                harness.state().images.thumb_cached(**id, path)
+            })
+            .count();
+        assert!(
+            attempted > 0,
+            "the visible grid should start loading thumbnails"
+        );
+        assert!(
+            attempted < ids.len(),
+            "off-screen thumbnails should remain lazy: attempted={attempted} total={}",
+            ids.len()
+        );
     }
 
     fn secondary_click(harness: &mut egui_kittest::Harness<'static, RpeApp>, pos: egui::Pos2) {

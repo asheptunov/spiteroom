@@ -42,6 +42,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Single-click a grid photo to select it; double-click to open it in Develop.
 - Library: Groups can now be collapsed and reversed, and label and flag groups sort by color and workflow order instead of alphabetically.
 - Library: See a colored border on labeled photos and dimmed rejected photos in the grid and filmstrip; ratings and flags now always show in the filmstrip.
+- Library: Library filter changes keep the photo grid responsive while matching thumbnails load progressively.
 - Performance: The app remains responsive while importing large photo collections.
 
 ### Fixed

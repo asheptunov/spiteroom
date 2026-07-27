@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "library-filter-loading",
+    "sha256": "db03dd1d3036470cb7dc24bfb1818c43e17dbc8bc26f92ed39287f1951c4ae8f",
+    "context_sha256": "7d32698962879ec4720723e58fa3594c33164a9cd69c3fc34a46141fb186a4f1"
+  },
+  "reviewed_entries": [
+    "library-filter-loading"
+  ],
+  "verdict": "pass",
+  "findings": []
+}
