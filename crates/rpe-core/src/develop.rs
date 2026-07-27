@@ -241,10 +241,16 @@ impl Crop {
 
 /// Local adjustments applied within one [`Mask`] — a subset of the global
 /// sliders, in the same units/ranges, applied display-referred where the
-/// global tone/color adjustments run. v1 carries the sliders that compose
-/// cleanly per-pixel; local temperature/tint are deferred (global WB is a
-/// camera-space gain applied before the color matrix, which doesn't commute
-/// with it — a local counterpart needs its own design, see #173).
+/// global tone/color adjustments run.
+///
+/// [`Self::dehaze`] is the *same* math as the global slider, merely scoped:
+/// dehaze is a value-domain veil term plus a chroma gain, so it folds into the
+/// per-mask tone LUT exactly. [`Self::temp`]/[`Self::tint`]/[`Self::hue`]
+/// have no global counterpart to reuse — global white balance is a
+/// camera-space gain applied *before* the color matrix, and it doesn't commute
+/// with it, so a local pass (which only ever sees display-referred pixels)
+/// cannot replay it. They use Lightroom's own model instead: a relative,
+/// luma-preserving working-space shift (see `render::local_wb_gains`).
 ///
 /// Per-field `#[serde(default)]` so masks serialized before a future slider
 /// existed keep loading (the same discipline as [`DevelopSettings`] itself).
@@ -269,6 +275,21 @@ pub struct LocalAdjustments {
     pub vibrance: f32,
     #[serde(default)]
     pub saturation: f32,
+    /// Local white balance, each -100..=100 — *relative* shifts (Lightroom's
+    /// local Temp/Tint scale), not the global panel's absolute Kelvin/tint.
+    /// `+temp` warms, `+tint` goes magenta.
+    #[serde(default)]
+    pub temp: f32,
+    #[serde(default)]
+    pub tint: f32,
+    /// Hue rotation, -100..=100 mapped to a full ±180° turn of the color
+    /// wheel, leaving saturation and value untouched.
+    #[serde(default)]
+    pub hue: f32,
+    /// Dehaze, -100..=100 (+ cuts haze, − adds it) — the global slider's veil,
+    /// contrast, and chroma terms scoped to this mask.
+    #[serde(default)]
+    pub dehaze: f32,
 }
 
 impl LocalAdjustments {
@@ -1388,6 +1409,58 @@ mod tests {
             ..Default::default()
         }
         .is_identity());
+        // The color/effects sliders count toward identity too, or a mask
+        // carrying only a Dehaze or Hue edit would be silently dropped by
+        // `LocalPass::build`'s identity fast path.
+        for a in [
+            LocalAdjustments {
+                temp: 5.0,
+                ..Default::default()
+            },
+            LocalAdjustments {
+                tint: -5.0,
+                ..Default::default()
+            },
+            LocalAdjustments {
+                hue: 5.0,
+                ..Default::default()
+            },
+            LocalAdjustments {
+                dehaze: 5.0,
+                ..Default::default()
+            },
+        ] {
+            assert!(!a.is_identity(), "{a:?} read as identity");
+        }
+    }
+
+    #[test]
+    fn local_adjustments_without_color_fields_load_as_identity() {
+        // A mask serialized before Temp/Tint/Hue/Dehaze existed must still
+        // load, with the new sliders at rest — so an existing catalog renders
+        // exactly as it did. This is the whole reason the fields are
+        // `#[serde(default)]` instead of a schema bump.
+        let legacy = r#"{
+            "exposure": 0.5, "contrast": 10.0, "highlights": 0.0,
+            "shadows": 0.0, "whites": 0.0, "blacks": 0.0,
+            "vibrance": 0.0, "saturation": 0.0
+        }"#;
+        let a: LocalAdjustments = serde_json::from_str(legacy).unwrap();
+        assert_eq!(a.exposure, 0.5);
+        assert_eq!(a.contrast, 10.0);
+        assert_eq!((a.temp, a.tint, a.hue, a.dehaze), (0.0, 0.0, 0.0, 0.0));
+
+        // And the extended struct round-trips.
+        let full = LocalAdjustments {
+            temp: -20.0,
+            tint: 35.0,
+            hue: 60.0,
+            dehaze: -15.0,
+            ..a
+        };
+        let back: LocalAdjustments =
+            serde_json::from_str(&serde_json::to_string(&full).unwrap()).unwrap();
+        assert_eq!(back, full);
     }
 
     #[test]

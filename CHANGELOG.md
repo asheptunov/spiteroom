@@ -32,6 +32,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Changed
 
+- Develop: Adjust a mask's Temp, Tint, Hue, and Dehaze independently from the rest of the photo.
 - Develop: Pan a zoomed photo with a middle-button drag, including while masking, so you can reposition before painting fine detail.
 - Develop: Reorder masks in the mask list to control which one paints on top where they overlap.
 - Develop: Start a linear or radial gradient mask in a single click, without first opening the brush tool.

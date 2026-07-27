@@ -1148,6 +1148,50 @@ fn resolve_mask_coverage(
     }
 }
 
+/// Per-slider strength of the local Temp/Tint shift at ±100, as a fractional
+/// channel gain before luma normalization.
+///
+/// Unlike everything in [`Calibration`], these are **not** fit against
+/// Lightroom reference renders — the calibration harness fits *global* slider
+/// sweeps (see `crate::test_support`'s sweep table, which has no per-mask
+/// entries), so there is no fixture to fit a per-mask slider against. They're
+/// chosen so ±100 is a visibly strong but non-destructive shift, in the same
+/// range as Lightroom's local Temp/Tint extremes. Keeping them here rather
+/// than in `Calibration` keeps that struct's contract honest: everything in it
+/// was measured.
+const LOCAL_TEMP_GAIN: f32 = 0.30;
+const LOCAL_TINT_GAIN: f32 = 0.20;
+
+/// Slider → linear-light RGB gains for a mask's Temp/Tint.
+///
+/// Deliberately *not* the global white balance ([`effective_wb`]): that is a
+/// **camera-space** gain applied before `cam2rgb`, and it doesn't commute with
+/// the matrix, so a [`LocalPass`] — which only ever sees display-referred
+/// pixels, long after the matrix — cannot replay it. (That non-commutation is
+/// why P1 deferred local WB entirely.) This is Lightroom's own model for local
+/// temp/tint: a relative working-space channel gain, documented as a
+/// divergence from the global Kelvin slider rather than an estimate of it.
+///
+/// The gains are normalized to preserve a neutral pixel's luma, so these
+/// sliders shift color and never brightness — that stays Exposure's job.
+fn local_wb_gains(temp: f32, tint: f32) -> [f32; 3] {
+    let t = (temp / 100.0).clamp(-1.0, 1.0);
+    let u = (tint / 100.0).clamp(-1.0, 1.0);
+    // +temp warms (red up, blue down); +tint goes magenta (green down, red and
+    // blue up by half as much each, so the pair stays roughly luma-balanced
+    // before normalization).
+    let mut gains = [
+        (1.0 + LOCAL_TEMP_GAIN * t) * (1.0 + 0.5 * LOCAL_TINT_GAIN * u),
+        1.0 - LOCAL_TINT_GAIN * u,
+        (1.0 - LOCAL_TEMP_GAIN * t) * (1.0 + 0.5 * LOCAL_TINT_GAIN * u),
+    ];
+    let luma = 0.2126 * gains[0] + 0.7152 * gains[1] + 0.0722 * gains[2];
+    for gain in &mut gains {
+        *gain = (*gain / luma.max(1e-4)).max(0.0);
+    }
+    gains
+}
+
 /// One local-adjustment mask resolved against a specific render: rasterized
 /// coverage plus the mask's adjustments compiled into apply-ready form. The
 /// tonal chain — exposure applied in linear light, then the shared
@@ -1161,8 +1205,14 @@ struct LocalPass {
     /// `[0,1]` coverage per working pixel (see [`crate::mask`]).
     coverage: Vec<f32>,
     opacity: f32,
-    /// Exposure + tone as one display-domain LUT; `None` when both at rest.
+    /// Temp/Tint as linear-light RGB gains ([`local_wb_gains`]); `None` when
+    /// both sliders are at rest.
+    wb: Option<[f32; 3]>,
+    /// Exposure + dehaze + tone as one display-domain LUT; `None` when all
+    /// three are at rest.
     lut: Option<Box<[f32; TONE_LUT_SIZE]>>,
+    /// Hue rotation in degrees; `None` when the slider is at rest.
+    hue: Option<f32>,
     color: Option<ColorAdjust>,
 }
 
@@ -1186,7 +1236,19 @@ impl LocalPass {
             [a.contrast, a.highlights, a.shadows, a.whites, a.blacks],
             calib,
         );
-        let lut = (a.exposure != 0.0 || tone.is_some()).then(|| {
+        // Dehaze is the global slider's own math (see `DisplayPipeline::new`),
+        // not a local variant: it is a value-domain veil term plus a chroma
+        // gain, so it folds into this LUT and into `ColorAdjust`'s already
+        // parameterized `chroma_gain` exactly. Ordering matters for that
+        // equivalence — globally, exposure is a linear gain applied *before*
+        // the LUT and the LUT runs `look.tone → dehaze → slider tone`. Here
+        // exposure is folded into the LUT's front and there is no base look,
+        // so `exposure → dehaze → tone` reproduces the global order, and a
+        // full-coverage mask matches the global slider bit for bit.
+        let dehaze = a.dehaze / 100.0;
+        let dehaze_amount =
+            (dehaze * Calibration::signed(calib.dehaze_strength, dehaze)).clamp(-0.9, 0.9);
+        let lut = (a.exposure != 0.0 || tone.is_some() || dehaze_amount != 0.0).then(|| {
             let gain = 2.0f32.powf(a.exposure);
             Box::new(std::array::from_fn(|i| {
                 let v = i as f32 / (TONE_LUT_SIZE - 1) as f32;
@@ -1195,18 +1257,34 @@ impl LocalPass {
                 } else {
                     v
                 };
+                if dehaze_amount != 0.0 {
+                    v = if dehaze_amount > 0.0 {
+                        ((v - dehaze_amount) / (1.0 - dehaze_amount)).clamp(0.0, 1.0)
+                    } else {
+                        v * (1.0 + dehaze_amount) - dehaze_amount
+                    };
+                    v = contrast_blend(v, calib.dehaze_contrast * dehaze);
+                }
                 if let Some(tone) = &tone {
                     v = tone.apply(v);
                 }
                 v
             }))
         });
-        let color = ColorAdjust::from_sliders(a.saturation, a.vibrance, 1.0, [1.0; 4], calib);
+        let color = ColorAdjust::from_sliders(
+            a.saturation,
+            a.vibrance,
+            1.0 + calib.dehaze_chroma * dehaze,
+            [1.0; 4],
+            calib,
+        );
         let coverage = resolve_mask_coverage(m, working, raw, settings, pre_local);
         Some(LocalPass {
             coverage,
             opacity: m.opacity.clamp(0.0, 1.0),
+            wb: (a.temp != 0.0 || a.tint != 0.0).then(|| local_wb_gains(a.temp, a.tint)),
             lut,
+            hue: (a.hue != 0.0).then(|| a.hue / 100.0 * 180.0),
             color,
         })
     }
@@ -1215,10 +1293,25 @@ impl LocalPass {
     #[inline]
     fn apply(&self, disp: [f32; 3], c: f32) -> [f32; 3] {
         let mut local = disp;
+        // Stage order mirrors the global pipeline (`DisplayPipeline::apply`:
+        // white balance → exposure → tone → color) as closely as a
+        // display-referred pass can. Hue sits between tone and saturation so
+        // Vibrance/Saturation act on the rotated color, which is what dragging
+        // Hue and then Saturation looks like it should do.
+        if let Some(gains) = &self.wb {
+            // Channel gains are multiplicative on linear radiance, so this has
+            // to happen in linear light, not on the gamma-encoded values.
+            local = std::array::from_fn(|i| {
+                color::srgb_gamma(color::srgb_linearize(local[i]) * gains[i])
+            });
+        }
         if let Some(lut) = &self.lut {
             for ch in &mut local {
                 *ch = lut[(*ch * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
             }
+        }
+        if let Some(degrees) = self.hue {
+            local = color::rotate_hue(local, degrees);
         }
         if let Some(adj) = &self.color {
             local = adj.apply(local);
@@ -2641,6 +2734,112 @@ mod tests {
         let a = render(&raw, &global, &RenderParams::full());
         let b = render(&raw, &masked, &RenderParams::full());
         assert_eq!(a.image.rgba, b.image.rgba);
+    }
+
+    #[test]
+    fn full_coverage_dehaze_mask_reproduces_the_global_slider() {
+        // Dehaze is a value-domain veil term plus a chroma gain, not a spatial
+        // op, so scoping it to a mask must be *exact*, not approximate: a mask
+        // covering every pixel has to render byte-identically to the global
+        // slider. Both signs — the positive and negative veil branches are
+        // separate code paths, and only the positive one clamps.
+        let raw = synth_raw(16, 16, 1000, [1.0; 4], None, |x, y| {
+            (80 + x * 23 + y * 31) as u16
+        });
+        for amount in [40.0, -40.0] {
+            let mut global = linear_settings();
+            global.dehaze = amount;
+            let mut masked = linear_settings();
+            masked.masks = vec![full_mask(LocalAdjustments {
+                dehaze: amount,
+                ..Default::default()
+            })];
+            let a = render(&raw, &global, &RenderParams::full());
+            let b = render(&raw, &masked, &RenderParams::full());
+            assert_eq!(
+                a.image.rgba, b.image.rgba,
+                "local dehaze {amount:+} diverged from the global slider"
+            );
+        }
+    }
+
+    #[test]
+    fn local_color_sliders_change_only_the_covered_region() {
+        // Temp/Tint/Hue have no global counterpart to compare against (see
+        // `local_wb_gains`), so the contract they *do* have to meet is
+        // containment: they change covered pixels and leave the rest of the
+        // frame byte-identical to a render with no mask at all.
+        let raw = synth_raw(16, 16, 1000, [1.0; 4], None, |x, y| {
+            (300 + x * 37 + y * 13) as u16
+        });
+        let base = render(&raw, &linear_settings(), &RenderParams::full());
+        let mut masked = linear_settings();
+        // A linear gradient running right-to-left: coverage clamps to 1 at and
+        // past `end` and to 0 at and before `start`, so this is full coverage
+        // at the left edge, ramping to none by a third of the way across —
+        // leaving the right edge firmly outside any falloff.
+        masked.masks = vec![Mask {
+            components: vec![MaskComponent::new(MaskGeometry::Linear {
+                start: [0.33, 0.5],
+                end: [0.0, 0.5],
+            })],
+            adjustments: LocalAdjustments {
+                temp: 60.0,
+                tint: -40.0,
+                hue: 35.0,
+                ..Default::default()
+            },
+            invert: false,
+            opacity: 1.0,
+        }];
+        let out = render(&raw, &masked, &RenderParams::full());
+        let stride = out.image.width * 4;
+
+        // Covered: the leftmost column must have moved.
+        let left_changed = (0..out.image.height).any(|y| {
+            base.image.rgba[y * stride..y * stride + 3]
+                != out.image.rgba[y * stride..y * stride + 3]
+        });
+        assert!(left_changed, "local temp/tint/hue changed nothing");
+
+        // Uncovered: the rightmost column must be untouched.
+        for y in 0..out.image.height {
+            let x0 = y * stride + (out.image.width - 1) * 4;
+            assert_eq!(
+                base.image.rgba[x0..x0 + 4],
+                out.image.rgba[x0..x0 + 4],
+                "row {y}: local color leaked outside the mask"
+            );
+        }
+    }
+
+    #[test]
+    fn local_wb_gains_preserve_neutral_luma_and_direction() {
+        let luma = |g: [f32; 3]| 0.2126 * g[0] + 0.7152 * g[1] + 0.0722 * g[2];
+
+        // At rest the mapping is exactly the identity, so a mask that never
+        // touches Temp/Tint cannot perturb a single pixel.
+        let rest = local_wb_gains(0.0, 0.0);
+        for gain in rest {
+            assert!((gain - 1.0).abs() < 1e-6, "at-rest gains {rest:?}");
+        }
+
+        for (temp, tint) in [(100.0, 0.0), (-100.0, 0.0), (0.0, 100.0), (55.0, -30.0)] {
+            let g = local_wb_gains(temp, tint);
+            assert!(
+                (luma(g) - 1.0).abs() < 1e-5,
+                "temp {temp}, tint {tint}: gains {g:?} shift luma to {}",
+                luma(g)
+            );
+            assert!(g.iter().all(|&v| v >= 0.0), "negative gain in {g:?}");
+        }
+
+        // Direction: +temp warms (red over blue), −temp cools, +tint pushes
+        // magenta by pulling green down.
+        assert!(local_wb_gains(80.0, 0.0)[0] > local_wb_gains(80.0, 0.0)[2]);
+        assert!(local_wb_gains(-80.0, 0.0)[0] < local_wb_gains(-80.0, 0.0)[2]);
+        assert!(local_wb_gains(0.0, 80.0)[1] < 1.0);
+        assert!(local_wb_gains(0.0, -80.0)[1] > 1.0);
     }
 
     #[test]
