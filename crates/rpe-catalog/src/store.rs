@@ -103,7 +103,8 @@ pub struct ImportInfo {
 /// v4 = per-version current Develop state and durable Develop History.
 /// v5 = named Develop snapshots.
 /// v6 = per-asset active (selected) Develop version, defaulting to Primary.
-pub const SCHEMA_VERSION: i32 = 6;
+/// v7 = `assets.hidden` (issue #231's non-destructive folder removal).
+pub const SCHEMA_VERSION: i32 = 7;
 
 /// A catalog database.
 pub struct Catalog {
@@ -263,6 +264,10 @@ impl Catalog {
                 }
                 if from == 5 {
                     self.migrate_v5_to_v6()?;
+                    from = 6;
+                }
+                if from == 6 {
+                    self.migrate_v6_to_v7()?;
                 }
                 report.migrated_from = Some(version);
             } else {
@@ -308,6 +313,7 @@ impl Catalog {
                 missing       INTEGER NOT NULL DEFAULT 0,
                 import_id     INTEGER REFERENCES imports(id),
                 roll_origin   TEXT,
+                hidden        INTEGER NOT NULL DEFAULT 0,
                 UNIQUE (path, frame_index)
             );
 
@@ -637,6 +643,15 @@ impl Catalog {
         Ok(())
     }
 
+    /// v6 -> v7: add `assets.hidden` (issue #231's non-destructive "Remove
+    /// folder from catalog"). Purely additive — every existing asset defaults
+    /// to visible (`hidden = 0`).
+    fn migrate_v6_to_v7(&self) -> Result<()> {
+        self.conn
+            .execute_batch("ALTER TABLE assets ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;")?;
+        Ok(())
+    }
+
     /// Number of catalogued assets.
     pub fn count(&self) -> Result<u64> {
         let n: i64 = self
@@ -838,10 +853,12 @@ impl Catalog {
         self.attach_tags(asset)
     }
 
-    /// All assets, capture-time ascending (nulls last), then filename.
+    /// All *visible* assets (excludes hidden — see [`Self::hide_assets`]),
+    /// capture-time ascending (nulls last), then filename.
     pub fn all_assets(&self) -> Result<Vec<Asset>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {COLS} FROM {ASSET_FROM} ORDER BY captured_at IS NULL, captured_at, filename"
+            "SELECT {COLS} FROM {ASSET_FROM} WHERE assets.hidden = 0 \
+             ORDER BY captured_at IS NULL, captured_at, filename"
         ))?;
         let rows = stmt.query_map([], |r| self.row_to_asset(r))?;
         let mut out = Vec::new();
@@ -852,6 +869,54 @@ impl Catalog {
             a.cull.tags = self.tags_for(a.id)?;
         }
         Ok(out)
+    }
+
+    /// Every hidden asset (see [`Self::hide_assets`]), same ordering as
+    /// [`Self::all_assets`] — feeds the Library sidebar's "Hidden" section so
+    /// a folder can be restored.
+    pub fn hidden_assets(&self) -> Result<Vec<Asset>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {COLS} FROM {ASSET_FROM} WHERE assets.hidden = 1 \
+             ORDER BY captured_at IS NULL, captured_at, filename"
+        ))?;
+        let rows = stmt.query_map([], |r| self.row_to_asset(r))?;
+        let mut out = Vec::new();
+        for a in rows {
+            out.push(a?);
+        }
+        for a in &mut out {
+            a.cull.tags = self.tags_for(a.id)?;
+        }
+        Ok(out)
+    }
+
+    /// Hide assets from the library without touching their rows, `develop`
+    /// state, or original files (issue #231): [`Self::all_assets`] excludes
+    /// them, but [`Self::get`], [`Self::find_by_path`], and the other
+    /// by-content lookups used by import dedup still see them, so a matching
+    /// re-import can [`Self::unhide_assets`] them instead of duplicating.
+    /// Returns the number of rows actually flipped from visible to hidden.
+    pub fn hide_assets(&self, ids: &[AssetId]) -> Result<usize> {
+        self.set_hidden(ids, true)
+    }
+
+    /// Undo [`Self::hide_assets`] — the paired restore action.
+    pub fn unhide_assets(&self, ids: &[AssetId]) -> Result<usize> {
+        self.set_hidden(ids, false)
+    }
+
+    fn set_hidden(&self, ids: &[AssetId], hidden: bool) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut changed = 0;
+        {
+            let mut stmt =
+                tx.prepare("UPDATE assets SET hidden = ?1 WHERE id = ?2 AND hidden = ?3")?;
+            for &id in ids {
+                changed += stmt.execute(params![hidden as i64, id, !hidden as i64])?;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
     }
 
     /// Run a [`QuerySpec`](crate::query::QuerySpec) against the catalog, pushing
@@ -1706,6 +1771,7 @@ impl Catalog {
                 notes: r.get("notes")?,
             },
             missing: r.get::<_, i64>("missing")? != 0,
+            hidden: r.get::<_, i64>("hidden")? != 0,
             versions: VersionSummary {
                 active_version_id: r.get("active_version_id")?,
                 active_version_name: r.get("active_version_name")?,
@@ -1737,6 +1803,7 @@ const COLS: &str = "assets.id AS id, assets.path AS path, assets.frame_index AS 
                     active_version.current_develop_json AS develop_json, \
                     assets.rating AS rating, assets.flag AS flag, assets.label AS label, \
                     assets.notes AS notes, assets.missing AS missing, assets.import_id AS import_id, \
+                    assets.hidden AS hidden, \
                     active_version.id AS active_version_id, \
                     active_version.name AS active_version_name, \
                     active_version.is_primary AS active_is_primary, \

@@ -106,6 +106,44 @@ fn import_files_imports_exactly_the_given_subset() {
     assert_eq!(rerun.skipped_duplicates, 1);
 }
 
+/// #231: a file matching a *hidden* asset scans in as importable (not
+/// "already in catalog") and re-importing it restores (un-hides) the
+/// existing row instead of duplicating or silently skipping it.
+#[test]
+fn reimporting_a_hidden_file_restores_it_instead_of_duplicating() {
+    let Some(paths) = rpe_core::test_support::fixtures_or_skip(&["DSC00121.ARW"]) else {
+        return;
+    };
+    let path = paths[0].clone();
+
+    let cat = Catalog::open_in_memory().unwrap();
+    let first = import_files(&cat, std::slice::from_ref(&path), RollPolicy::Unpack).unwrap();
+    assert_eq!(first.imported_count(), 1);
+    let id = first.imported[0];
+
+    assert_eq!(cat.hide_assets(&[id]).unwrap(), 1);
+    assert_eq!(cat.all_assets().unwrap().len(), 0, "hidden, not visible");
+
+    // A rescan of the same path no longer reads as "already in catalog" —
+    // it's importable again (that's what lets it be checked/re-imported).
+    let scan = scan_dir(&cat, path.parent().unwrap(), false).unwrap();
+    let candidate = scan.iter().find(|c| c.path == path).unwrap();
+    assert!(
+        !candidate.already_imported,
+        "a hidden match must not block re-import"
+    );
+
+    let second = import_files(&cat, std::slice::from_ref(&path), RollPolicy::Unpack).unwrap();
+    assert_eq!(second.imported_count(), 0, "restored, not re-inserted");
+    assert_eq!(second.restored, 1);
+    assert_eq!(second.skipped_duplicates, 0);
+
+    let restored = cat.get(id).unwrap().unwrap();
+    assert!(!restored.hidden);
+    assert_eq!(cat.all_assets().unwrap().len(), 1, "visible again");
+    assert_eq!(cat.count().unwrap(), 1, "no duplicate row was created");
+}
+
 #[test]
 fn import_files_reports_bad_files_and_ignores_unsupported_ones() {
     let tmp = tempfile::tempdir().unwrap();

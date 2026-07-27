@@ -268,6 +268,40 @@ fn after_migrating_roll_origin_is_null_and_drives_dedup() {
     );
 }
 
+/// v7-specific behavior (#231): migrating from v6 gives every pre-existing
+/// asset `hidden = 0` (visible), and the new hide/unhide API round-trips.
+#[test]
+fn after_migrating_from_v6_assets_default_visible_and_hide_unhide_round_trips() {
+    let (_tmp, db) = build_fixture_db("schema_v6.sql");
+    let cat = Catalog::open(&db).unwrap(); // migrate v6 -> v7
+
+    let a = cat.get(1).unwrap().unwrap();
+    let b = cat.get(2).unwrap().unwrap();
+    assert!(
+        !a.hidden && !b.hidden,
+        "pre-existing assets default visible"
+    );
+    assert_eq!(cat.all_assets().unwrap().len(), 2);
+    assert!(cat.hidden_assets().unwrap().is_empty());
+
+    assert_eq!(cat.hide_assets(&[a.id]).unwrap(), 1);
+    assert!(cat.get(a.id).unwrap().unwrap().hidden);
+    assert_eq!(
+        cat.all_assets().unwrap().len(),
+        1,
+        "hidden asset excluded from the library listing"
+    );
+    assert_eq!(cat.hidden_assets().unwrap().len(), 1);
+
+    // Hiding an already-hidden asset changes nothing further.
+    assert_eq!(cat.hide_assets(&[a.id]).unwrap(), 0);
+
+    assert_eq!(cat.unhide_assets(&[a.id]).unwrap(), 1);
+    assert!(!cat.get(a.id).unwrap().unwrap().hidden);
+    assert_eq!(cat.all_assets().unwrap().len(), 2);
+    assert!(cat.hidden_assets().unwrap().is_empty());
+}
+
 #[test]
 fn catalogs_from_a_newer_build_refuse_to_open() {
     let tmp = tempfile::tempdir().unwrap();

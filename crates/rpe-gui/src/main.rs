@@ -454,6 +454,12 @@ struct RpeApp {
     export_dialog: Option<ExportDialog>,
     /// In-memory snapshot of the catalog, kept in sync with edits.
     assets: Vec<Asset>,
+    /// Hidden assets (issue #231's non-destructive "Remove folder from
+    /// catalog"), refreshed alongside `assets`. Feeds the sidebar's "Hidden"
+    /// section so a folder can be restored.
+    hidden_assets: Vec<Asset>,
+    /// A pending "Remove folder from catalog" confirmation.
+    hide_folder_prompt: Option<HideFolderPrompt>,
     /// Folder or import currently selected in the Library sidebar; `None`
     /// means all photos.
     library_filter: Option<LibraryFilter>,
@@ -666,6 +672,17 @@ impl ExportDialog {
 /// A pending delete confirmation. `ids` is snapshotted when the prompt opens
 /// so a later selection change can't retarget the delete mid-dialog.
 struct DeletePrompt {
+    ids: Vec<AssetId>,
+}
+
+/// A pending "Remove folder from catalog" confirmation (issue #231).
+/// `filter`/`ids` are snapshotted when the prompt opens, same rationale as
+/// [`DeletePrompt`].
+struct HideFolderPrompt {
+    filter: rpe_catalog::FolderFilter,
+    /// Display label for the dialog (the folder's sidebar label, or the
+    /// "(unknown folder)" bucket's).
+    label: String,
     ids: Vec<AssetId>,
 }
 
@@ -1494,6 +1511,8 @@ impl RpeApp {
             subject_error: None,
             export_dialog: None,
             assets: Vec::new(),
+            hidden_assets: Vec::new(),
+            hide_folder_prompt: None,
             library_filter: None,
             cull_filter: CullFilter::default(),
             rating_op: RatingOp::default(),
@@ -1590,6 +1609,7 @@ impl RpeApp {
 
     fn reload_assets(&mut self) {
         self.assets = self.session.catalog.all_assets().unwrap_or_default();
+        self.hidden_assets = self.session.catalog.hidden_assets().unwrap_or_default();
         self.images.clear();
         self.imports = self.session.catalog.list_imports().unwrap_or_default();
         self.untracked_count = self.session.catalog.count_untracked().unwrap_or(0);
@@ -2959,6 +2979,130 @@ impl RpeApp {
         }
     }
 
+    /// Open the "Remove folder from catalog" confirmation for a folder row
+    /// (issue #231's non-destructive alternative to Delete). A no-op if the
+    /// folder is currently empty or a prompt is already open, mirroring
+    /// [`Self::open_delete_prompt_for`]'s guards.
+    fn open_hide_folder_prompt(&mut self, filter: rpe_catalog::FolderFilter, label: String) {
+        if self.hide_folder_prompt.is_some() {
+            return;
+        }
+        let ids: Vec<AssetId> = self
+            .assets
+            .iter()
+            .filter(|a| filter.matches(a))
+            .map(|a| a.id)
+            .collect();
+        if !ids.is_empty() {
+            self.hide_folder_prompt = Some(HideFolderPrompt { filter, label, ids });
+        }
+    }
+
+    /// Hide a folder's assets from the library (issue #231): rows and
+    /// `develop` state are untouched, and original files are never read or
+    /// written — only [`rpe_catalog::Catalog::all_assets`] stops listing
+    /// them. If the hidden folder was the active Library filter, clear it
+    /// (the folder disappears from the sidebar, so nothing is left to filter
+    /// by).
+    fn hide_folder(&mut self, prompt: HideFolderPrompt) {
+        let n = match self.session.catalog.hide_assets(&prompt.ids) {
+            Ok(n) => n,
+            Err(e) => {
+                self.status = format!("couldn't remove folder from catalog: {e}");
+                return;
+            }
+        };
+        if self.library_filter.as_ref() == Some(&LibraryFilter::Folder(prompt.filter)) {
+            self.library_filter = None;
+        }
+        self.reload_assets();
+        self.fixup_selection_after_delete();
+        self.status = format!(
+            "Removed “{}” from the catalog ({n} photo{}); restore it from Hidden in the sidebar",
+            prompt.label,
+            if n == 1 { "" } else { "s" }
+        );
+    }
+
+    /// Restore every hidden asset under `filter` (issue #231's "Hidden"
+    /// sidebar section) — the paired undo for [`Self::hide_folder`].
+    fn restore_hidden_folder(&mut self, filter: rpe_catalog::FolderFilter) {
+        let ids: Vec<AssetId> = self
+            .hidden_assets
+            .iter()
+            .filter(|a| filter.matches(a))
+            .map(|a| a.id)
+            .collect();
+        match self.session.catalog.unhide_assets(&ids) {
+            Ok(n) => {
+                self.reload_assets();
+                self.status = format!(
+                    "Restored {n} photo{} to the catalog",
+                    if n == 1 { "" } else { "s" }
+                );
+            }
+            Err(e) => self.status = format!("couldn't restore folder: {e}"),
+        }
+    }
+
+    /// Confirmation modal for removing a folder from the catalog (#231).
+    fn hide_folder_overlay_ui(&mut self, ctx: &egui::Context) {
+        let label = match &self.hide_folder_prompt {
+            Some(p) => p.label.clone(),
+            None => return,
+        };
+        let n = self
+            .hide_folder_prompt
+            .as_ref()
+            .expect("checked above")
+            .ids
+            .len();
+
+        let mut confirmed = false;
+        let mut cancelled = false;
+        let mut keep_open = true;
+        egui::Window::new("Remove folder from catalog")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut keep_open)
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Remove “{label}” ({n} photo{}) from the catalog?",
+                    if n == 1 { "" } else { "s" }
+                ));
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "This only hides the folder from the library — develop edits are \
+                         kept and original files are never touched. Restore it anytime from \
+                         Hidden in the sidebar, or re-import the folder to bring it back.",
+                    )
+                    .weak(),
+                );
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Remove from Catalog").clicked() {
+                        confirmed = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancelled = true;
+                    }
+                });
+            });
+
+        if !keep_open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            cancelled = true;
+        }
+        if confirmed {
+            if let Some(prompt) = self.hide_folder_prompt.take() {
+                self.hide_folder(prompt);
+            }
+        } else if cancelled {
+            self.hide_folder_prompt = None;
+        }
+    }
+
     /// Open the import dialog. Opens blank — the dialog's own "📂 Choose
     /// folder…" button or manual path entry is how a source gets picked — and
     /// is a no-op if the dialog is already open, so it never clobbers
@@ -3124,8 +3268,13 @@ fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool) -> String 
     } else {
         String::new()
     };
+    let restored = if report.restored > 0 {
+        format!(", restored {} hidden", report.restored)
+    } else {
+        String::new()
+    };
     format!(
-        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}",
+        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}{restored}",
         report.imported_count(),
         report.skipped_duplicates,
         report.failed.len()
@@ -3191,6 +3340,7 @@ impl RpeApp {
         self.settings_overlay_ui(&ctx);
         self.integrity_overlay_ui(&ctx);
         self.delete_overlay_ui(&ctx);
+        self.hide_folder_overlay_ui(&ctx);
         self.debug_overlay_ui(&ctx);
         self.pump_import();
         if let Some(outcome) = self.exporter.poll() {
@@ -3689,6 +3839,47 @@ impl RpeApp {
         self.imports_section(ui);
         ui.separator();
         self.folders_section(ui);
+        if !self.hidden_assets.is_empty() {
+            ui.separator();
+            self.hidden_folders_section(ui);
+        }
+    }
+
+    /// Folders removed from the catalog (issue #231), each with a "Restore"
+    /// action. Only rendered when at least one asset is hidden. Reuses
+    /// [`rpe_catalog::folder_tree`] over `hidden_assets`, so nesting and
+    /// recursive counts match `folders_section` exactly.
+    fn hidden_folders_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Hidden");
+        ui.add_space(4.0);
+        let folders = rpe_catalog::folder_tree(&self.hidden_assets);
+        let mut restore: Option<rpe_catalog::FolderFilter> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("hidden_folders_section")
+            .show(ui, |ui| {
+                for folder in &folders {
+                    ui.horizontal(|ui| {
+                        ui.add_space(folder.depth as f32 * 14.0);
+                        let hover = folder
+                            .path
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|| "Assets with no known parent folder".to_string());
+                        ui.weak(format!("{} ({})", folder.label, folder.total_assets))
+                            .on_hover_text(hover);
+                        if ui
+                            .small_button("Restore")
+                            .on_hover_text("Bring this folder back into the catalog")
+                            .clicked()
+                        {
+                            restore = Some(folder.filter());
+                        }
+                    });
+                }
+            });
+        if let Some(filter) = restore {
+            self.restore_hidden_folder(filter);
+        }
     }
 
     fn imports_section(&mut self, ui: &mut egui::Ui) {
@@ -3824,16 +4015,28 @@ impl RpeApp {
                         if response.clicked() {
                             self.set_library_filter(Some(target));
                         }
-                        if let Some(path) = folder.path.clone() {
-                            if recovery_available {
-                                response.context_menu(|ui| {
-                                    if ui.button("Find missing folder...").clicked() {
-                                        ui.close();
-                                        self.relink_missing_folder(path.clone());
-                                    }
-                                });
+                        let filter = folder.filter();
+                        let hide_label = folder.label.clone();
+                        let missing_path = folder.path.clone().filter(|_| recovery_available);
+                        response.context_menu(|ui| {
+                            if let Some(path) = &missing_path {
+                                if ui.button("Find missing folder...").clicked() {
+                                    ui.close();
+                                    self.relink_missing_folder(path.clone());
+                                }
                             }
-                        }
+                            if ui
+                                .button("Remove from catalog...")
+                                .on_hover_text(
+                                    "Hide this folder from the library; edits are kept and \
+                                     files on disk are untouched",
+                                )
+                                .clicked()
+                            {
+                                ui.close();
+                                self.open_hide_folder_prompt(filter.clone(), hide_label.clone());
+                            }
+                        });
                     });
                 }
             });
@@ -13411,6 +13614,92 @@ mod smoke {
             cat.insert_asset(&asset).unwrap();
         }
         RpeApp::new_with_settings_path(cat, Some(settings_path))
+    }
+
+    /// Issue #231, full click-through: a folder's right-click "Remove from
+    /// catalog..." hides its photos (grid + sidebar), the confirmation
+    /// discloses the non-destructive behavior, "Hidden" lists it with a
+    /// Restore action, and Restore brings it back exactly.
+    #[test]
+    fn removing_a_folder_hides_it_and_restore_brings_it_back() {
+        use egui_kittest::kittest::Queryable as _;
+        let cfg = tempfile::tempdir().unwrap();
+        let settings_path = cfg.path().join("settings.json");
+        let app = app_with_folder_paths(
+            &[
+                "/photos/tripA/a.arw",
+                "/photos/tripA/b.arw",
+                "/photos/tripB/c.arw",
+            ],
+            settings_path,
+        );
+        // `library_view` alone doesn't render the hide-folder confirmation —
+        // like every modal overlay (delete, settings, import), it's rendered
+        // at the top level alongside the active module — so this harness
+        // renders both in one frame, matching `RpeApp::ui`'s real order.
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                app.library_view(ui, &ctx);
+                app.hide_folder_overlay_ui(&ctx);
+            },
+            app,
+        );
+        harness.set_size(egui::vec2(1100.0, 720.0));
+        harness.run();
+        assert_eq!(harness.state().assets.len(), 3);
+        assert!(
+            harness.query_by_label("Hidden").is_none(),
+            "nothing hidden yet"
+        );
+
+        let row_center = harness.get_by_label("tripA (2) !").rect().center();
+        secondary_click(&mut harness, row_center);
+        assert!(harness.query_by_label("Remove from catalog...").is_some());
+        harness.get_by_label("Remove from catalog...").click();
+        harness.run();
+
+        // The confirmation names the count and discloses non-destructive
+        // behavior before anything is actually hidden.
+        assert!(harness
+            .query_by_label("Remove “tripA” (2 photos) from the catalog?")
+            .is_some());
+        assert_eq!(harness.state().assets.len(), 3, "not yet hidden");
+        harness.get_by_label("Remove from Catalog").click();
+        harness.run();
+
+        // tripA's photos are gone from the grid and its sidebar row, but the
+        // rows and their develop state are intact (not deleted).
+        assert!(harness.query_by_label("tripA (2) !").is_none());
+        assert_eq!(
+            harness.state().assets.len(),
+            1,
+            "tripA's 2 photos are hidden"
+        );
+        let hidden_ids: Vec<_> = harness.state().hidden_assets.iter().map(|a| a.id).collect();
+        assert_eq!(hidden_ids.len(), 2);
+        for id in &hidden_ids {
+            let hidden = harness.state().session.catalog.get(*id).unwrap().unwrap();
+            assert!(hidden.hidden);
+            assert!(
+                hidden.develop.is_identity(),
+                "row and develop state are intact, just not listed"
+            );
+        }
+
+        // Restorable from the Hidden section. "photos" (the recursive parent
+        // bucket) and "tripA" (the leaf) both get a Restore button here since
+        // tripA is the only hidden folder — sorted parent-before-child, so
+        // the leaf's is the second; either restores the same 2 photos.
+        assert!(harness.query_by_label("Hidden").is_some());
+        assert!(harness.query_by_label("tripA (2)").is_some());
+        harness.get_all_by_label("Restore").nth(1).unwrap().click();
+        harness.run();
+
+        assert!(harness.query_by_label("tripA (2) !").is_some());
+        assert_eq!(harness.state().assets.len(), 3);
+        assert!(harness.state().hidden_assets.is_empty());
+        assert!(harness.query_by_label("Hidden").is_none());
     }
 
     // Synthetic assets point at paths that don't exist on disk, so every folder
