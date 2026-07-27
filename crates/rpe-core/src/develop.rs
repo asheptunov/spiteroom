@@ -171,6 +171,72 @@ impl Crop {
     pub fn is_full_frame(&self) -> bool {
         *self == Crop::default()
     }
+
+    /// This crop's final-frame pixel dims for an oriented frame of `ow`×`oh`
+    /// pixels — matching `apply_crop_straighten`'s output dims.
+    pub fn final_dims(&self, ow: f32, oh: f32) -> (f32, f32) {
+        (
+            (self.width * ow).max(1.0).round().max(1.0),
+            (self.height * oh).max(1.0).round().max(1.0),
+        )
+    }
+
+    /// Map a normalized point of this crop's final frame to oriented-frame
+    /// pixels — the crop sampler's own forward formula (offset from the crop
+    /// center, rotated by `R(−angle)` into the source).
+    pub fn uv_to_oriented(&self, uv: [f32; 2], ow: f32, oh: f32) -> [f32; 2] {
+        let (fw, fh) = self.final_dims(ow, oh);
+        let crop_w = (self.width * ow).max(1.0);
+        let crop_h = (self.height * oh).max(1.0);
+        let center_x = self.x * ow + crop_w / 2.0;
+        let center_y = self.y * oh + crop_h / 2.0;
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        let dx = uv[0] * fw - fw / 2.0;
+        let dy = uv[1] * fh - fh / 2.0;
+        [
+            center_x + (cos * dx + sin * dy),
+            center_y + (-sin * dx + cos * dy),
+        ]
+    }
+
+    /// Map an oriented-frame pixel position to this crop's normalized
+    /// final-frame coords — the exact inverse of [`Self::uv_to_oriented`].
+    /// Values may fall outside `[0,1]` for pixels the final frame doesn't
+    /// cover.
+    pub fn oriented_to_uv(&self, px: [f32; 2], ow: f32, oh: f32) -> [f32; 2] {
+        let (fw, fh) = self.final_dims(ow, oh);
+        let crop_w = (self.width * ow).max(1.0);
+        let crop_h = (self.height * oh).max(1.0);
+        let center_x = self.x * ow + crop_w / 2.0;
+        let center_y = self.y * oh + crop_h / 2.0;
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        let (ax, ay) = (px[0] - center_x, px[1] - center_y);
+        let dx = cos * ax - sin * ay;
+        let dy = sin * ax + cos * ay;
+        [(dx + fw / 2.0) / fw, (dy + fh / 2.0) / fh]
+    }
+
+    /// Re-express a normalized point of `self`'s final frame in `other`'s
+    /// final frame, for an oriented frame of `ow`×`oh` pixels. The identity
+    /// when `self == other` (#270): the common case of an un-moved anchor
+    /// takes no float path at all, so it stays bit-identical.
+    pub fn remap_uv(&self, other: &Crop, uv: [f32; 2], ow: f32, oh: f32) -> [f32; 2] {
+        if self == other {
+            return uv;
+        }
+        other.oriented_to_uv(self.uv_to_oriented(uv, ow, oh), ow, oh)
+    }
+
+    /// Convert a size fraction of `self`'s long edge into the fraction of
+    /// `other`'s long edge that spans the same pixel extent.
+    pub fn remap_size(&self, other: &Crop, size: f32, ow: f32, oh: f32) -> f32 {
+        if self == other {
+            return size;
+        }
+        let (aw, ah) = self.final_dims(ow, oh);
+        let (bw, bh) = other.final_dims(ow, oh);
+        size * aw.max(ah) / bw.max(bh).max(1.0)
+    }
 }
 
 /// Local adjustments applied within one [`Mask`] — a subset of the global
@@ -470,6 +536,21 @@ pub struct MaskComponent {
     /// Optional luminance/color range refinement.
     #[serde(default)]
     pub range: Option<RangeMask>,
+    /// The crop (incl. straighten angle) whose final frame this component's
+    /// coordinates are expressed in — its **anchor**. Coordinates stay glued
+    /// to image content: a later crop change re-maps them through the anchor
+    /// instead of re-interpreting them in the new frame (Lightroom behavior;
+    /// see #270). `None` means "the settings' current crop":
+    /// [`DevelopSettings::from_json`] resolves it to the file's own crop at
+    /// load, so legacy catalogs render exactly as saved.
+    ///
+    /// `skip_serializing_if` keeps an un-anchored component's JSON
+    /// byte-for-byte legacy-shaped (no `anchor` key at all) rather than an
+    /// explicit `null` — so a settings value that never goes through
+    /// [`DevelopSettings::from_json`]'s back-fill still round-trips through a
+    /// pre-#270 shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Crop>,
 }
 
 impl MaskComponent {
@@ -487,6 +568,15 @@ impl MaskComponent {
             op,
             invert: false,
             range: None,
+            anchor: None,
+        }
+    }
+
+    /// A component anchored to the crop it was authored under (#270).
+    pub fn anchored(geometry: MaskGeometry, op: CombineOp, anchor: Crop) -> Self {
+        MaskComponent {
+            anchor: Some(anchor),
+            ..MaskComponent::with_op(geometry, op)
         }
     }
 }
@@ -696,7 +786,20 @@ impl DevelopSettings {
     }
 
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(s)
+        let mut d: DevelopSettings = serde_json::from_str(s)?;
+        // Anchor back-fill (#270): components serialized before anchors
+        // existed hold coordinates in the frame of the crop they were saved
+        // with — which for a stored catalog is exactly the settings' own crop.
+        // Pinning that crop as the anchor preserves those renders bit-for-bit
+        // while making any *future* crop change leave the masks glued to
+        // image content.
+        let anchor = d.crop.unwrap_or_default();
+        for m in &mut d.masks {
+            for c in &mut m.components {
+                c.anchor.get_or_insert(anchor);
+            }
+        }
+        Ok(d)
     }
 }
 
@@ -707,6 +810,105 @@ mod tests {
     #[test]
     fn default_is_identity() {
         assert!(DevelopSettings::default().is_identity());
+    }
+
+    #[test]
+    fn crop_uv_maps_round_trip_through_the_oriented_frame() {
+        // `oriented_to_uv` must be the exact inverse of `uv_to_oriented` for
+        // any crop (offset, aspect-changed, straightened) and any point,
+        // since every mask geometry relies on that round trip (#270).
+        let crops = [
+            Crop::default(),
+            Crop {
+                x: 0.1,
+                y: 0.2,
+                width: 0.6,
+                height: 0.5,
+                angle: 0.0,
+            },
+            Crop {
+                x: 0.0,
+                y: 0.3,
+                width: 0.9,
+                height: 0.2,
+                angle: -15.0,
+            },
+            Crop {
+                x: 0.25,
+                y: 0.1,
+                width: 0.4,
+                height: 0.75,
+                angle: 33.0,
+            },
+        ];
+        let (ow, oh) = (137.0, 89.0);
+        for crop in crops {
+            for uv in [[0.0, 0.0], [1.0, 1.0], [0.5, 0.5], [0.1, 0.9], [0.8, 0.35]] {
+                let oriented = crop.uv_to_oriented(uv, ow, oh);
+                let back = crop.oriented_to_uv(oriented, ow, oh);
+                assert!(
+                    (back[0] - uv[0]).abs() < 1e-4 && (back[1] - uv[1]).abs() < 1e-4,
+                    "crop {crop:?}, uv {uv:?}: round trip gave {back:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn remap_uv_is_the_identity_for_an_equal_crop() {
+        // The D5 short-circuit: mapping through an unchanged crop must be
+        // bit-identical, not merely close, so the overwhelmingly common case
+        // (anchor == current crop) costs no float arithmetic (requirement 8).
+        let crop = Crop {
+            x: 0.15,
+            y: 0.05,
+            width: 0.7,
+            height: 0.6,
+            angle: 7.0,
+        };
+        for uv in [[0.0, 0.0], [0.5, 0.5], [0.3, 0.9], [1.0, 0.0]] {
+            assert_eq!(crop.remap_uv(&crop, uv, 200.0, 150.0), uv);
+        }
+        // Also true for the default crop against itself.
+        assert_eq!(
+            Crop::default().remap_uv(&Crop::default(), [0.42, 0.17], 64.0, 64.0),
+            [0.42, 0.17]
+        );
+    }
+
+    #[test]
+    fn remap_size_preserves_the_pixel_extent() {
+        // A size fraction of one crop's long edge must convert to a fraction
+        // of another crop's long edge that spans the identical pixel extent —
+        // this is how a brush stamp's on-screen radius survives a crop change
+        // to a different aspect (requirement 7).
+        let (ow, oh) = (400.0, 300.0);
+        let a = Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+            angle: 0.0,
+        };
+        let b = Crop {
+            x: 0.1,
+            y: 0.1,
+            width: 0.5,
+            height: 0.25, // aspect-changed vs. `a`
+            angle: 0.0,
+        };
+        let size = 0.2;
+        let remapped = a.remap_size(&b, size, ow, oh);
+        let (aw, ah) = a.final_dims(ow, oh);
+        let (bw, bh) = b.final_dims(ow, oh);
+        assert!(
+            (size * aw.max(ah) - remapped * bw.max(bh)).abs() < 1e-3,
+            "pixel extent drifted: {} vs {}",
+            size * aw.max(ah),
+            remapped * bw.max(bh)
+        );
+        // Identity crop: no-op, bit-identical (same short-circuit as remap_uv).
+        assert_eq!(a.remap_size(&a, size, ow, oh), size);
     }
 
     #[test]
@@ -978,7 +1180,17 @@ mod tests {
         };
         assert!(!d.is_identity());
         let json = d.to_json().unwrap();
-        assert_eq!(DevelopSettings::from_json(&json).unwrap(), d);
+        // `from_json` back-fills un-anchored components with the settings'
+        // own crop (#270) — here the full-frame identity; everything else
+        // round-trips unchanged, and a second round trip is stable.
+        let back = DevelopSettings::from_json(&json).unwrap();
+        let mut expected = d.clone();
+        expected.masks[0].components[0].anchor = Some(Crop::default());
+        assert_eq!(back, expected);
+        assert_eq!(
+            DevelopSettings::from_json(&back.to_json().unwrap()).unwrap(),
+            expected
+        );
 
         // A mask serialized without the serde-defaulted knobs loads with
         // invert off and full opacity.
@@ -1095,6 +1307,43 @@ mod tests {
     }
 
     #[test]
+    fn from_json_anchors_legacy_components_to_the_files_own_crop() {
+        // A catalog serialized before anchors existed stored mask coordinates
+        // in the frame of its saved crop. Loading must pin that crop as each
+        // component's anchor (#270) so the render is unchanged today and a
+        // future crop edit can't move the mask.
+        let crop = Crop {
+            x: 0.1,
+            y: 0.2,
+            width: 0.6,
+            height: 0.5,
+            angle: -4.0,
+        };
+        let d = DevelopSettings {
+            crop: Some(crop),
+            masks: vec![Mask::from_geometry(MaskGeometry::Linear {
+                start: [0.2, 0.1],
+                end: [0.8, 0.9],
+            })],
+            ..Default::default()
+        };
+        assert_eq!(d.masks[0].components[0].anchor, None, "pre-serde: unset");
+        let json = d.to_json().unwrap();
+        assert!(
+            !json.contains("anchor"),
+            "None anchor must serialize away (legacy-shaped JSON): {json}"
+        );
+        let back = DevelopSettings::from_json(&json).unwrap();
+        assert_eq!(back.masks[0].components[0].anchor, Some(crop));
+        // An already-anchored component keeps its own anchor, even when the
+        // settings' crop has since moved on.
+        let mut moved = back.clone();
+        moved.crop = Some(Crop::default());
+        let back2 = DevelopSettings::from_json(&moved.to_json().unwrap()).unwrap();
+        assert_eq!(back2.masks[0].components[0].anchor, Some(crop));
+    }
+
+    #[test]
     fn range_mask_weight_gates_by_channel() {
         // Hard luminance band [0.4, 0.6]: inside → 1, outside → 0.
         let hard = RangeMask {
@@ -1173,7 +1422,9 @@ mod tests {
             ..Default::default()
         };
         let json = d.to_json().unwrap();
-        assert_eq!(DevelopSettings::from_json(&json).unwrap(), d);
+        let mut expected = d.clone();
+        expected.masks[0].components[0].anchor = Some(Crop::default()); // #270 back-fill
+        assert_eq!(DevelopSettings::from_json(&json).unwrap(), expected);
         assert!(
             !json.contains("\"data\":["),
             "raster data must not serialize as a number array"
@@ -1198,7 +1449,9 @@ mod tests {
         };
         let json = d.to_json().unwrap();
         assert!(json.contains("\"type\":\"rect\""), "rect tag: {json}");
-        assert_eq!(DevelopSettings::from_json(&json).unwrap(), d);
+        let mut expected = d.clone();
+        expected.masks[0].components[0].anchor = Some(Crop::default()); // #270 back-fill
+        assert_eq!(DevelopSettings::from_json(&json).unwrap(), expected);
 
         // `feather` is serde-default, so a rect written without it loads as 0.
         let no_feather = r#"{"type":"rect","min":[0.1,0.1],"max":[0.5,0.5]}"#;

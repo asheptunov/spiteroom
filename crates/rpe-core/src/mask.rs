@@ -5,17 +5,26 @@
 //!
 //! # Coordinate story
 //!
-//! Strokes are stored in normalized `[0,1]` coordinates of the **cropped,
-//! oriented** frame — the image the user sees — so masks track crop and
-//! orientation edits by construction. Coverage, however, is applied in the
-//! render tail, *before* the `CropAndGeometry` stage, so the rasterizer maps
-//! each stroke point backwards through that stage: final frame → undo the
-//! straighten/crop sampling (`geometry::apply_crop_straighten`) → undo the
-//! effective orientation (`geometry::apply_orientation`) → the whole-frame
-//! working grid. The chain is rotations, mirrors, and translations only —
-//! never a rescale — so a brush disc maps to an exact circle of the same
-//! radius, and a stroke's `size` (a fraction of the final frame's long edge)
-//! converts to one radius valid anywhere in the frame.
+//! Strokes are stored in normalized `[0,1]` coordinates of the cropped,
+//! oriented frame of the component's **anchor crop** — the crop that was
+//! active when the component was authored (`MaskComponent::anchor`). Anchoring
+//! is what keeps masks glued to image content when the crop later changes
+//! (#270): the stored coordinates always mean the same oriented-frame pixels,
+//! no matter what the *current* crop is. Coverage is applied in the render
+//! tail, *before* the `CropAndGeometry` stage, so the rasterizer maps each
+//! stroke point backwards: anchor's final frame → undo the anchor's
+//! straighten/crop sampling (`Crop::uv_to_oriented`) → undo the effective
+//! orientation (`geometry::apply_orientation`) → the whole-frame working
+//! grid. The chain is rotations, mirrors, and translations only — never a
+//! rescale — so a brush disc maps to an exact circle of the same radius, and
+//! a stroke's `size` (a fraction of the anchor frame's long edge) converts to
+//! one radius valid anywhere in the frame.
+//!
+//! The GUI's coverage overlay instead wants coverage over the *currently
+//! displayed* (view-cropped) frame; [`FrameSpace::Final`] swaps the grid
+//! mapping's last leg from "undo orientation into the working grid" to
+//! "apply the view crop and scale to the overlay grid" while keeping the
+//! anchor leg identical, so overlay and render agree disc-for-disc.
 //!
 //! All positions use a continuous convention where pixel `i` spans
 //! `[i, i+1)` with its center at `i + 0.5` — the same convention as the
@@ -50,15 +59,33 @@ const AUTO_MASK_OUTER: f32 = 0.25;
 /// 1/√3 — normalizes the RGB distance so a black-vs-white edge reads exactly 1.
 const INV_SQRT3: f32 = 0.577_350_3;
 
-/// Everything needed to place normalized final-frame strokes onto one
-/// render's working-image pixel grid.
+/// Which grid a [`CoverageFrame`] rasterizes onto.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum FrameSpace {
+    /// The whole un-oriented working grid (the render tail): the mapping's
+    /// last leg undoes the effective orientation.
+    Working,
+    /// The `view` crop's final (cropped, oriented) frame, scaled to the
+    /// `buf_w`×`buf_h` grid (the GUI's coverage overlay). Pixel sampling
+    /// (`sample_at`, Auto Mask) is not defined here — `full_w`/`full_h`/
+    /// `origin` mean something else in this space — and it is unreachable in
+    /// practice: the only constructor of `Final` is [`coverage_in_frame`],
+    /// which always rasterizes with `disp: None`.
+    Final { view: Crop },
+}
+
+/// Everything needed to place a component's normalized anchor-frame strokes
+/// onto one rasterization grid.
+#[derive(Clone)]
 pub(crate) struct CoverageFrame {
     /// Whole-frame working dims at this render's downsample (what a
-    /// region-less render of the same params produces).
+    /// region-less render of the same params produces). In
+    /// [`FrameSpace::Final`] these are the photo's whole-frame dims in true
+    /// pixels (any uniform scale: only direction and aspect matter there).
     pub full_w: usize,
     pub full_h: usize,
     /// This buffer's offset within the whole-frame working grid, in working
-    /// pixels; (0,0) for whole-frame renders.
+    /// pixels; (0,0) for whole-frame renders and always in `Final` space.
     pub origin: (f32, f32),
     /// The buffer being covered.
     pub buf_w: usize,
@@ -66,11 +93,25 @@ pub(crate) struct CoverageFrame {
     /// Effective orientation (EXIF then the user override), as the
     /// `CropAndGeometry` stage will apply it downstream.
     pub orientation: Orientation,
-    /// The crop the stage will apply (`Crop::default()` when none).
+    /// The **anchor** crop of the coordinates being placed. Construct with
+    /// the settings' current crop (`Crop::default()` when none) — the
+    /// fallback for un-anchored components — and the component fold swaps in
+    /// each component's own anchor via [`Self::with_anchor`].
     pub crop: Crop,
+    /// The grid being rasterized onto.
+    pub space: FrameSpace,
 }
 
 impl CoverageFrame {
+    /// This frame re-anchored to `anchor` (same grid, different stored-coord
+    /// crop) — how the component fold applies per-component anchors.
+    fn with_anchor(&self, anchor: Crop) -> CoverageFrame {
+        CoverageFrame {
+            crop: anchor,
+            ..self.clone()
+        }
+    }
+
     /// Oriented whole-frame dims (what `apply_orientation` will produce).
     fn oriented_dims(&self) -> (f32, f32) {
         let (transpose, _, _) = self.orientation.decompose();
@@ -81,90 +122,89 @@ impl CoverageFrame {
         }
     }
 
-    /// The final (cropped) frame's pixel extent, matching
-    /// `apply_crop_straighten`'s output dims.
+    /// The anchor's final-frame pixel extent, matching
+    /// `apply_crop_straighten`'s output dims — the space stored coordinates
+    /// are normalized to.
     fn final_dims(&self) -> (f32, f32) {
         let (ow, oh) = self.oriented_dims();
-        (
-            (self.crop.width * ow).max(1.0).round().max(1.0),
-            (self.crop.height * oh).max(1.0).round().max(1.0),
-        )
+        self.crop.final_dims(ow, oh)
     }
 
-    /// Stamp radius in working pixels for a stroke `size` (fraction of the
-    /// final frame's long edge). Exact at any resolution: the geometry chain
-    /// never rescales.
+    /// Stamp radius in grid pixels for a stroke `size` (fraction of the
+    /// anchor frame's long edge). Exact at any resolution: the geometry
+    /// chain never rescales, and `Final` grids apply one uniform scale.
     fn radius(&self, size: f32) -> f32 {
         let (fw, fh) = self.final_dims();
-        size * fw.max(fh)
+        let r = size * fw.max(fh);
+        match &self.space {
+            FrameSpace::Working => r,
+            FrameSpace::Final { view } => {
+                let (ow, oh) = self.oriented_dims();
+                let (vw, vh) = view.final_dims(ow, oh);
+                r * (self.buf_w.max(self.buf_h) as f32) / vw.max(vh)
+            }
+        }
     }
 
-    /// Map a normalized point of the final frame to a position on the
-    /// *whole-frame* working grid (before the `origin` offset), inverting
-    /// exactly the sampling `apply_orientation` + `apply_crop_straighten`
-    /// will do downstream.
+    /// Map a normalized point of the anchor's final frame to a position on
+    /// the grid (before the `origin` offset): forward through the anchor's
+    /// crop sampling into the oriented frame, then either undo the effective
+    /// orientation (`Working`) or apply the view crop and grid scale
+    /// (`Final`).
     fn to_frame(&self, u: f32, v: f32) -> (f32, f32) {
         let (ow, oh) = self.oriented_dims();
-        let (fw, fh) = self.final_dims();
-        // Undo the crop sampling: final position → oriented position. This is
-        // the crop sampler's own forward formula (output offset from the crop
-        // center, rotated by R(−angle) into the source).
-        let crop_w = (self.crop.width * ow).max(1.0);
-        let crop_h = (self.crop.height * oh).max(1.0);
-        let center_x = self.crop.x * ow + crop_w / 2.0;
-        let center_y = self.crop.y * oh + crop_h / 2.0;
-        let (sin, cos) = self.crop.angle.to_radians().sin_cos();
-        let dx = u * fw - fw / 2.0;
-        let dy = v * fh - fh / 2.0;
-        let sx = center_x + (cos * dx + sin * dy);
-        let sy = center_y + (-sin * dx + cos * dy);
-        // Undo the orientation: reverse the flips, then the transpose (the
-        // inverse order of `apply_orientation`'s decomposition).
-        let (transpose, flip_x, flip_y) = self.orientation.decompose();
-        let (mut px, mut py) = (sx, sy);
-        if flip_x {
-            px = ow - px;
-        }
-        if flip_y {
-            py = oh - py;
-        }
-        if transpose {
-            (py, px)
-        } else {
-            (px, py)
+        let [sx, sy] = self.crop.uv_to_oriented([u, v], ow, oh);
+        match &self.space {
+            FrameSpace::Working => {
+                // Undo the orientation: reverse the flips, then the transpose
+                // (the inverse order of `apply_orientation`'s decomposition).
+                let (transpose, flip_x, flip_y) = self.orientation.decompose();
+                let (mut px, mut py) = (sx, sy);
+                if flip_x {
+                    px = ow - px;
+                }
+                if flip_y {
+                    py = oh - py;
+                }
+                if transpose {
+                    (py, px)
+                } else {
+                    (px, py)
+                }
+            }
+            FrameSpace::Final { view } => {
+                let [fu, fv] = view.oriented_to_uv([sx, sy], ow, oh);
+                (fu * self.buf_w as f32, fv * self.buf_h as f32)
+            }
         }
     }
 
-    /// Map a whole-frame working position back to the final (cropped, oriented)
-    /// frame's normalized coords — the exact inverse of [`Self::to_frame`], for
-    /// analytic geometry that evaluates coverage per working pixel. Undoes the
-    /// orientation (transpose then flips), then the crop-straighten sampling
-    /// (rotate the offset from the crop center by `R(angle)`). Values may fall
-    /// outside `[0,1]` for pixels the final frame doesn't cover.
+    /// Map a grid position back to the anchor frame's normalized coords —
+    /// the exact inverse of [`Self::to_frame`], for analytic geometry that
+    /// evaluates coverage per grid pixel. Values may fall outside `[0,1]`
+    /// for pixels the anchor frame doesn't cover.
     fn to_final(&self, wx: f32, wy: f32) -> (f32, f32) {
         let (ow, oh) = self.oriented_dims();
-        let (fw, fh) = self.final_dims();
-        // Undo orientation: reverse the transpose swap, then the flips (the
-        // inverse order of `to_frame`'s final steps).
-        let (transpose, flip_x, flip_y) = self.orientation.decompose();
-        let (mut px, mut py) = if transpose { (wy, wx) } else { (wx, wy) };
-        if flip_x {
-            px = ow - px;
-        }
-        if flip_y {
-            py = oh - py;
-        }
-        // Undo the crop sampling: oriented position → final offset, rotating by
-        // R(angle) (the inverse of `to_frame`'s R(−angle)).
-        let crop_w = (self.crop.width * ow).max(1.0);
-        let crop_h = (self.crop.height * oh).max(1.0);
-        let center_x = self.crop.x * ow + crop_w / 2.0;
-        let center_y = self.crop.y * oh + crop_h / 2.0;
-        let (sin, cos) = self.crop.angle.to_radians().sin_cos();
-        let (ax, ay) = (px - center_x, py - center_y);
-        let dx = cos * ax - sin * ay;
-        let dy = sin * ax + cos * ay;
-        ((dx + fw / 2.0) / fw, (dy + fh / 2.0) / fh)
+        let [px, py] = match &self.space {
+            FrameSpace::Working => {
+                // Undo orientation: reverse the transpose swap, then the
+                // flips (the inverse order of `to_frame`'s final steps).
+                let (transpose, flip_x, flip_y) = self.orientation.decompose();
+                let (mut px, mut py) = if transpose { (wy, wx) } else { (wx, wy) };
+                if flip_x {
+                    px = ow - px;
+                }
+                if flip_y {
+                    py = oh - py;
+                }
+                [px, py]
+            }
+            FrameSpace::Final { view } => {
+                view.uv_to_oriented([wx / self.buf_w as f32, wy / self.buf_h as f32], ow, oh)
+            }
+        };
+        let uv = self.crop.oriented_to_uv([px, py], ow, oh);
+        (uv[0], uv[1])
     }
 }
 
@@ -194,7 +234,18 @@ pub(crate) fn rasterize_with_range(
     let n = frame.buf_w * frame.buf_h;
     let mut cov = vec![0.0f32; n];
     for (ci, comp) in mask.components.iter().enumerate() {
-        let mut c = geometry_coverage(&comp.geometry, frame, disp);
+        // Rasterize through the component's own anchor crop (#270); the
+        // frame's constructed crop is only the fallback for un-anchored
+        // (legacy in-memory) components.
+        let anchored;
+        let comp_frame = match comp.anchor {
+            Some(a) if a != frame.crop => {
+                anchored = frame.with_anchor(a);
+                &anchored
+            }
+            _ => frame,
+        };
+        let mut c = geometry_coverage(&comp.geometry, comp_frame, disp);
         if comp.invert {
             for v in &mut c {
                 *v = 1.0 - *v;
@@ -400,26 +451,37 @@ fn fill_radial(
     }
 }
 
-/// Rasterize a mask's coverage directly in its final (cropped, oriented) frame
-/// — the space the develop preview displays — for the GUI's coverage overlay.
-/// `width`×`height` is the overlay grid (any resolution: coverage is
-/// resolution-independent). Strokes are already stored in this normalized
-/// final-frame space, so the mapping is the identity — no crop/orientation
-/// inversion — and the result matches, disc-for-disc, the coverage the render
-/// tail applies (the geometry chain never rescales). Includes `invert`; the
-/// mask's `opacity` is left to the caller to fold into the overlay tint.
-pub fn coverage_in_frame(mask: &Mask, width: usize, height: usize) -> Vec<f32> {
+/// Rasterize a mask's coverage in the *currently displayed* (view-cropped,
+/// oriented) frame — for the GUI's coverage overlay. `width`×`height` is the
+/// overlay grid (any resolution: coverage is resolution-independent);
+/// `oriented` is the photo's whole oriented frame in pixels and `view` the
+/// crop being displayed — together they let components anchored under an
+/// older crop land on the image content they were painted on (#270). The
+/// result matches, disc-for-disc, the coverage the render tail applies (the
+/// geometry chain never rescales; the overlay grid is one uniform scale).
+/// Includes `invert`; the mask's `opacity` is left to the caller to fold
+/// into the overlay tint.
+pub fn coverage_in_frame(
+    mask: &Mask,
+    width: usize,
+    height: usize,
+    oriented: (usize, usize),
+    view: Crop,
+) -> Vec<f32> {
     if width == 0 || height == 0 {
         return Vec::new();
     }
     let frame = CoverageFrame {
-        full_w: width,
-        full_h: height,
+        // In `Final` space the whole-frame dims serve only direction/aspect,
+        // in the *oriented* frame — so pass them pre-oriented with `Normal`.
+        full_w: oriented.0.max(1),
+        full_h: oriented.1.max(1),
         origin: (0.0, 0.0),
         buf_w: width,
         buf_h: height,
         orientation: Orientation::Normal,
-        crop: Crop::default(),
+        crop: view,
+        space: FrameSpace::Final { view },
     };
     rasterize_coverage(mask, &frame)
 }
@@ -478,6 +540,10 @@ fn auto_mask_weight(pixel: [f32; 3], reference: [f32; 3]) -> f32 {
 /// outside this buffer is the region-render case instead: those pixels
 /// genuinely aren't here, so the caller falls back to pure geometry.
 fn sample_at(disp: &[[f32; 3]], frame: &CoverageFrame, wx: f32, wy: f32) -> Option<[f32; 3]> {
+    debug_assert!(
+        matches!(frame.space, FrameSpace::Working),
+        "pixel sampling is only defined in working space (#270)"
+    );
     let cx = wx.clamp(0.0, (frame.full_w as f32 - 1.0).max(0.0));
     let cy = wy.clamp(0.0, (frame.full_h as f32 - 1.0).max(0.0));
     let bx = (cx - frame.origin.0).floor();
@@ -616,6 +682,7 @@ mod tests {
             buf_h: h,
             orientation: Orientation::Normal,
             crop: Crop::default(),
+            space: FrameSpace::Working,
         }
     }
 
@@ -849,7 +916,7 @@ mod tests {
         // The public overlay helper builds an identity `CoverageFrame`, so it
         // agrees exactly with rasterizing over the same-size identity frame.
         let mask = brush_mask(vec![dot([0.5, 0.5], 0.25, 0.0, 1.0, 1.0)]);
-        let via_public = coverage_in_frame(&mask, 40, 40);
+        let via_public = coverage_in_frame(&mask, 40, 40, (40, 40), Crop::default());
         let via_engine = rasterize_coverage(&mask, &frame(40, 40));
         assert_eq!(via_public, via_engine);
         assert_eq!(at(&via_public, 40, 20, 20), 1.0, "center covered");
@@ -858,11 +925,11 @@ mod tests {
         // `invert` carries through, and degenerate dims yield an empty buffer.
         let mut inverted = mask;
         inverted.invert = true;
-        let inv = coverage_in_frame(&inverted, 40, 40);
+        let inv = coverage_in_frame(&inverted, 40, 40, (40, 40), Crop::default());
         assert_eq!(at(&inv, 40, 20, 20), 0.0, "inverted disc is empty");
         assert_eq!(at(&inv, 40, 0, 0), 1.0, "inverted background is full");
-        assert!(coverage_in_frame(&inverted, 0, 10).is_empty());
-        assert!(coverage_in_frame(&inverted, 10, 0).is_empty());
+        assert!(coverage_in_frame(&inverted, 0, 10, (10, 10), Crop::default()).is_empty());
+        assert!(coverage_in_frame(&inverted, 10, 0, (10, 10), Crop::default()).is_empty());
     }
 
     fn linear_mask(start: [f32; 2], end: [f32; 2]) -> Mask {
@@ -927,7 +994,7 @@ mod tests {
         // gradient direction. The frame below is 61x47 at Rotate90 (oriented
         // 47x61) cropped 0.7x0.6 -> a 32.9x36.6 px final frame; bake at 10x.
         let baked = {
-            let grid = coverage_in_frame(&analytic, 329, 366);
+            let grid = coverage_in_frame(&analytic, 329, 366, (329, 366), Crop::default());
             raster_mask(329, 366, &grid)
         };
         let f = CoverageFrame {
@@ -944,6 +1011,7 @@ mod tests {
                 height: 0.6,
                 angle: 8.0,
             },
+            space: FrameSpace::Working,
         };
         let want = rasterize_coverage(&analytic, &f);
         let got = rasterize_coverage(&baked, &f);
@@ -1043,6 +1111,7 @@ mod tests {
                     buf_h: 37,
                     orientation,
                     crop,
+                    space: FrameSpace::Working,
                 };
                 for &(u, v) in &[(0.1, 0.2), (0.5, 0.5), (0.8, 0.35), (0.3, 0.9)] {
                     let (wx, wy) = f.to_frame(u, v);
@@ -1251,6 +1320,7 @@ mod tests {
             op,
             invert: false,
             range: None,
+            anchor: None,
         };
         Mask {
             components: vec![a, b],
@@ -1607,5 +1677,258 @@ mod tests {
             1.0,
             "just inside the inner band should be full strength"
         );
+    }
+
+    /// The #270 fix itself: an anchored component's working-grid coverage is a
+    /// pure function of its anchor — the *current* crop cannot move, stretch,
+    /// or squash it.
+    #[test]
+    fn anchored_coverage_ignores_the_current_crop() {
+        let mut mask = brush_mask(vec![dot([0.5, 0.5], 0.1, 0.0, 1.0, 1.0)]);
+        mask.components[0].anchor = Some(Crop::default());
+        let baseline = rasterize_coverage(&mask, &frame(60, 40));
+        for crop in [
+            Crop {
+                x: 0.25,
+                y: 0.1,
+                width: 0.5,
+                height: 0.8,
+                angle: 0.0,
+            },
+            Crop {
+                x: 0.1,
+                y: 0.2,
+                width: 0.7,
+                height: 0.4, // aspect-changing: would distort un-anchored discs
+                angle: 12.0,
+            },
+        ] {
+            let mut f = frame(60, 40);
+            f.crop = crop;
+            assert_eq!(
+                rasterize_coverage(&mask, &f),
+                baseline,
+                "current crop {crop:?} moved an anchored mask"
+            );
+        }
+    }
+
+    /// Legacy fallback: an un-anchored component still reads its coordinates
+    /// in the frame of the current crop, exactly as before anchors existed.
+    #[test]
+    fn unanchored_component_falls_back_to_the_frame_crop() {
+        let anchor = Crop {
+            x: 0.25,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+            angle: 0.0,
+        };
+        let unanchored = brush_mask(vec![dot([0.5, 0.5], 0.1, 0.0, 1.0, 1.0)]);
+        let mut anchored = unanchored.clone();
+        anchored.components[0].anchor = Some(anchor);
+        let mut f = frame(60, 40);
+        f.crop = anchor;
+        assert_eq!(
+            rasterize_coverage(&unanchored, &f),
+            rasterize_coverage(&anchored, &f),
+            "None anchor must mean 'the frame's current crop'"
+        );
+    }
+
+    /// Overlay (`Final`) space: a component anchored to the full frame lands
+    /// on the same image content when a narrower view crop is displayed — and
+    /// a disc stays a disc even when the view's aspect differs wildly.
+    #[test]
+    fn overlay_maps_anchored_components_through_the_view_crop() {
+        // Photo 100x100; disc anchored full-frame at content center (50, 50),
+        // radius 0.1 * 100 = 10 px.
+        let mut mask = brush_mask(vec![dot([0.5, 0.5], 0.1, 0.0, 1.0, 1.0)]);
+        mask.components[0].anchor = Some(Crop::default());
+        // View = left half: the disc's center sits on the view's right edge.
+        let view = Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+            angle: 0.0,
+        };
+        let cov = coverage_in_frame(&mask, 50, 100, (100, 100), view);
+        assert!(
+            at(&cov, 50, 49, 50) > 0.99,
+            "content at the view's right edge is covered"
+        );
+        assert_eq!(at(&cov, 50, 0, 50), 0.0, "view's left edge is clear");
+        // Circularity: the grid (50x100) matches the view's pixel extent, so
+        // the 10 px radius reads 10 grid px along both axes.
+        assert!(at(&cov, 50, 49, 58) > 0.0, "inside the disc vertically");
+        assert_eq!(at(&cov, 50, 49, 62), 0.0, "outside the disc vertically");
+        // View = the anchor: the mapping degenerates to the identity, so the
+        // disc paints through at its own content center. (Not `argmax`: this
+        // is a hard, unfeathered disc, so its interior is a plateau of tied
+        // maxima — `argmax`'s first-in-row-major tie-break would land on the
+        // disc's top edge, not its center.)
+        let identity = coverage_in_frame(&mask, 100, 100, (100, 100), Crop::default());
+        assert!(
+            at(&identity, 100, 50, 50) > 0.99,
+            "identity view must paint through at the anchor's disc center"
+        );
+    }
+
+    /// AC2 (#270), stated literally: an anchored radial's covered region must
+    /// stay circular in image content no matter how the *current* crop
+    /// distorts the displayed aspect ratio.
+    #[test]
+    fn aspect_changing_crop_leaves_a_radial_mask_circular() {
+        let mut mask = Mask::from_geometry(MaskGeometry::Radial {
+            center: [0.5, 0.5],
+            radius: [0.2, 0.2],
+            feather: 0.0,
+            angle: 0.0,
+        });
+        mask.components[0].anchor = Some(Crop::default());
+        let mut f = frame(100, 100); // square oriented frame
+        f.crop = Crop {
+            x: 0.0,
+            y: 0.3,
+            width: 1.0,
+            height: 0.2, // wildly aspect-changing current crop
+            angle: 0.0,
+        };
+        let cov = rasterize_coverage(&mask, &f);
+
+        // Horizontal extent through the row at the disc's center, vertical
+        // extent through the column at the disc's center: equal within one
+        // pixel means the disc is still a circle, not an ellipse.
+        let row: Vec<f32> = (0..100).map(|x| at(&cov, 100, x, 50)).collect();
+        let col: Vec<f32> = (0..100).map(|y| at(&cov, 100, 50, y)).collect();
+        let extent = |line: &[f32]| -> usize {
+            let first = line
+                .iter()
+                .position(|&v| v > 0.5)
+                .expect("row must intersect the disc");
+            let last = line.iter().rposition(|&v| v > 0.5).unwrap();
+            last - first
+        };
+        let (h_extent, v_extent) = (extent(&row), extent(&col));
+        assert!(
+            (h_extent as i32 - v_extent as i32).abs() <= 1,
+            "radial distorted by the current crop: horizontal extent {h_extent}, vertical extent {v_extent}"
+        );
+    }
+
+    /// The geometry kind the issue flagged as needing special handling: a
+    /// baked raster's grid spans its anchor's final frame (D2), so an
+    /// anchored `Raster` component must land on the same working-grid
+    /// content no matter what the *current* crop is.
+    #[test]
+    fn anchored_raster_lands_on_the_same_content_after_a_crop_change() {
+        let (grid_w, grid_h) = (20usize, 20usize);
+        let mut grid = vec![0.0f32; grid_w * grid_h];
+        grid[7 * grid_w + 14] = 1.0; // a distinctive off-center blob
+        let mut mask = raster_mask(grid_w as u32, grid_h as u32, &grid);
+        mask.components[0].anchor = Some(Crop::default());
+
+        let baseline = rasterize_coverage(&mask, &frame(60, 40));
+        let baseline_peak = argmax(&baseline, 60);
+
+        for crop in [
+            Crop {
+                x: 0.25,
+                y: 0.1,
+                width: 0.5,
+                height: 0.8,
+                angle: 0.0,
+            },
+            Crop {
+                x: 0.1,
+                y: 0.2,
+                width: 0.7,
+                height: 0.4, // aspect-changing
+                angle: 12.0,
+            },
+        ] {
+            let mut f = frame(60, 40);
+            f.crop = crop;
+            let cov = rasterize_coverage(&mask, &f);
+            assert_eq!(
+                argmax(&cov, 60),
+                baseline_peak,
+                "current crop {crop:?} moved the anchored raster's content"
+            );
+        }
+    }
+
+    /// AC3 (#270): a catalog written before anchors existed — masks and a
+    /// non-default, straightened crop, no `"anchor"` key anywhere — must
+    /// rasterize identically whether read directly (`anchor: None`, so it
+    /// falls back to the frame's crop) or through the `from_json` back-fill
+    /// (`anchor: Some(saved crop)`), because both resolve to exactly the same
+    /// crop. The JSON is written by hand so it cannot drift with the
+    /// serializer.
+    #[test]
+    fn legacy_json_renders_bit_identically_at_its_saved_crop() {
+        use crate::develop::DevelopSettings;
+
+        const LEGACY_JSON: &str = r#"{
+            "version": 1,
+            "white_balance": {"mode": "as_shot"},
+            "exposure": 0.0,
+            "contrast": 0.0,
+            "highlights": 0.0,
+            "shadows": 0.0,
+            "whites": 0.0,
+            "blacks": 0.0,
+            "vibrance": 0.0,
+            "saturation": 0.0,
+            "crop": {"x": 0.1, "y": 0.05, "width": 0.6, "height": 0.5, "angle": 8.0},
+            "orientation": null,
+            "masks": [
+                {
+                    "components": [{"geometry": {"type": "brush", "strokes": [
+                        {"points": [{"pos": [0.3, 0.4], "pressure": 1.0}],
+                         "size": 0.1, "feather": 0.3, "flow": 1.0, "density": 1.0, "erase": false}
+                    ]}}],
+                    "adjustments": {"exposure": 1.0}
+                },
+                {
+                    "components": [{"geometry": {"type": "radial", "center": [0.6, 0.5],
+                        "radius": [0.2, 0.15], "feather": 0.4}}],
+                    "adjustments": {"contrast": 20.0}
+                }
+            ]
+        }"#;
+        assert!(
+            !LEGACY_JSON.contains("anchor"),
+            "fixture must be genuinely legacy-shaped"
+        );
+
+        let direct: DevelopSettings = serde_json::from_str(LEGACY_JSON).unwrap();
+        assert!(
+            direct
+                .masks
+                .iter()
+                .all(|m| m.components.iter().all(|c| c.anchor.is_none())),
+            "direct parse must not have anchors"
+        );
+        let migrated = DevelopSettings::from_json(LEGACY_JSON).unwrap();
+        let saved_crop = migrated.crop.unwrap();
+        assert!(
+            migrated
+                .masks
+                .iter()
+                .all(|m| m.components.iter().all(|c| c.anchor == Some(saved_crop))),
+            "from_json must back-fill every component to the saved crop"
+        );
+
+        let mut f = frame(80, 60);
+        f.crop = saved_crop;
+        for (d, m) in direct.masks.iter().zip(migrated.masks.iter()) {
+            assert_eq!(
+                rasterize_coverage(d, &f),
+                rasterize_coverage(m, &f),
+                "legacy render must match the back-filled render exactly"
+            );
+        }
     }
 }

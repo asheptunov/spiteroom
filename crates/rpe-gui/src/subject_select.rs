@@ -22,7 +22,7 @@ use std::thread;
 
 use egui::Context;
 use rpe_core::{
-    decode, CombineOp, CpuRenderer, DevelopSettings, MaskGeometry, RenderParams, Renderer,
+    decode, CombineOp, CpuRenderer, Crop, DevelopSettings, MaskGeometry, RenderParams, Renderer,
 };
 
 /// Long-side cap for the inference render. The model itself works at
@@ -33,7 +33,9 @@ const INFER_MAX_DIM: usize = 1024;
 /// Both are captured at click time and validated when the result lands: the
 /// user can switch photos or delete masks while inference runs, and a stale
 /// result must never attach to the wrong image.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Not `Eq`: `anchor` carries `f32` fields (`Crop`), which can't implement it.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SubjectTarget {
     /// The photo the inference render was taken from.
     pub asset: rpe_catalog::AssetId,
@@ -46,6 +48,12 @@ pub struct SubjectTarget {
     /// so one click masks everything the subject model does **not** select.
     /// Uses the same model; only the bake is inverted.
     pub invert: bool,
+    /// The crop active when inference was launched (#270): the frame the
+    /// worker's render — and therefore the baked raster's grid — actually
+    /// spans. Anchoring the landed component to this crop (rather than
+    /// whatever crop is current when the result lands, up to ~a minute
+    /// later) keeps the selection on the content it was segmented from.
+    pub anchor: Crop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,6 +291,7 @@ mod tests {
             kind,
             op: CombineOp::Add,
             invert: false,
+            anchor: Crop::default(),
         }
     }
 
@@ -344,6 +353,7 @@ mod tests {
             kind: SubjectTargetKind::NewMask,
             op: CombineOp::Add,
             invert: true,
+            anchor: Crop::default(),
         };
         let (mut s, tx) = hand_driven(bg);
         tx.send(SubjectMsg::Done(raster_1x1())).unwrap();

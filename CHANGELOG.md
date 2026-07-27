@@ -51,6 +51,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Develop: Before/after comparisons now keep the same crop and orientation on both sides.
 - Develop: Switching to a before/after comparison now exits masking, so mask handles and the brush no longer draw over the compared image.
+- Develop: Masks now stay on the image content they were applied to when the crop changes, instead of shifting or stretching.
 - Library: Deleting multiple photos from disk no longer stalls the app on macOS.
 - Library: Relink moved originals immediately from thumbnails or Develop when their saved location is no longer available.
 - Updates: Checking for and downloading updates now succeeds instead of failing every time.

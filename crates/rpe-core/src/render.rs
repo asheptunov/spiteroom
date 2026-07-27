@@ -50,7 +50,7 @@ use crate::color;
 use crate::denoise;
 use crate::develop::{DevelopSettings, Mask, Profile, WhiteBalance};
 use crate::error::Result;
-use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame};
+use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame, FrameSpace};
 use crate::raw::DecodedRaw;
 
 /// Cheap cooperative-cancel check: `true` once the (optional) flag is tripped.
@@ -1111,8 +1111,10 @@ impl LocalPass {
             }))
         });
         let color = ColorAdjust::from_sliders(a.saturation, a.vibrance, 1.0, [1.0; 4], calib);
-        // The effective orientation and crop the CropAndGeometry stage will
-        // apply downstream — the frame the strokes are anchored to.
+        // The effective orientation the CropAndGeometry stage will apply
+        // downstream. The settings' current crop is only the anchor fallback
+        // for un-anchored components — each component rasterizes through its
+        // own anchor crop (#270), so the current crop cannot move a mask.
         let orientation = raw.metadata.orientation.then(
             settings
                 .orientation
@@ -1126,6 +1128,7 @@ impl LocalPass {
             buf_h: working.height,
             orientation,
             crop: settings.crop.unwrap_or_default(),
+            space: FrameSpace::Working,
         };
         // Gate coverage by each ranged component's underlying-pixel weight and
         // any Auto Mask brush stroke's per-stamp color gate when this mask
@@ -2472,8 +2475,8 @@ mod tests {
     }
 
     use crate::develop::{
-        BrushStroke, LocalAdjustments, Mask, MaskComponent, MaskGeometry, RangeChannel, RangeMask,
-        StrokePoint,
+        BrushStroke, CombineOp, LocalAdjustments, Mask, MaskComponent, MaskGeometry, RangeChannel,
+        RangeMask, StrokePoint,
     };
 
     /// A hard-edged giant dot (radius 2× the long edge): full `1.0` coverage
@@ -2743,6 +2746,93 @@ mod tests {
         assert!(diff(2, 1) > 0, "dot must brighten the final frame's top");
         assert_eq!(diff(2, 6), 0, "bottom of the frame untouched");
         assert_eq!(diff(0, 7), 0, "far corner untouched");
+    }
+
+    #[test]
+    fn masked_adjustment_stays_on_the_content_when_the_crop_changes() {
+        // AC1 (#270): a mask anchored to the frame it was authored under must
+        // keep brightening the same image content after the settings' crop
+        // changes to a tighter, aspect-changed window. 64x64 uniform raw; the
+        // stroke is anchored to the identity crop at working pixel (32, 16).
+        let raw = synth_raw(64, 64, 1000, [1.0; 4], None, |_, _| 200);
+        let anchor = Crop::default();
+        let mask = Mask {
+            components: vec![MaskComponent::anchored(
+                MaskGeometry::Brush {
+                    strokes: vec![BrushStroke {
+                        points: vec![StrokePoint {
+                            pos: [0.5, 0.25],
+                            pressure: 1.0,
+                        }],
+                        size: 0.15,
+                        feather: 0.0,
+                        flow: 1.0,
+                        density: 1.0,
+                        erase: false,
+                        auto_mask: false,
+                    }],
+                },
+                CombineOp::Add,
+                anchor,
+            )],
+            adjustments: LocalAdjustments {
+                exposure: 2.0,
+                ..Default::default()
+            },
+            invert: false,
+            opacity: 1.0,
+        };
+
+        let mut plain = linear_settings();
+        plain.sharpen.amount = 0.0;
+        let mut masked = plain.clone();
+        masked.masks = vec![mask];
+
+        // At the anchor's own crop (no crop applied), the dot lands exactly
+        // at the working pixel it was painted on.
+        let a = render(&raw, &plain, &RenderParams::full());
+        let b = render(&raw, &masked, &RenderParams::full());
+        assert_eq!((b.image.width, b.image.height), (64, 64));
+        let diff_a = |x: usize, y: usize| -> i16 {
+            let i = (y * 64 + x) * 4;
+            b.image.rgba[i] as i16 - a.image.rgba[i] as i16
+        };
+        assert!(diff_a(32, 16) > 0, "dot must brighten its painted content");
+        assert_eq!(diff_a(0, 0), 0, "far corner untouched at the anchor crop");
+
+        // A tighter, aspect-changed crop: an exact-pixel 32x24 window at
+        // source offset (16, 0), aspect 4:3 vs. the anchor's 1:1. The same
+        // content pixel (32,16) is now crop-local pixel (16,16). Before this
+        // fix, a crop change re-interpreted the stroke's stored numbers
+        // against the new crop's frame instead of anchoring them, so the
+        // brightened spot would slide to a different pixel (here, (16,8) —
+        // see the fail-check performed by hand before this test was kept).
+        let tight = Crop {
+            x: 0.25,
+            y: 0.0,
+            width: 0.5,
+            height: 0.375,
+            angle: 0.0,
+        };
+        plain.crop = Some(tight);
+        masked.crop = Some(tight);
+        let a2 = render(&raw, &plain, &RenderParams::full());
+        let b2 = render(&raw, &masked, &RenderParams::full());
+        assert_eq!((b2.image.width, b2.image.height), (32, 24));
+        let diff_b = |x: usize, y: usize| -> i16 {
+            let i = (y * 32 + x) * 4;
+            b2.image.rgba[i] as i16 - a2.image.rgba[i] as i16
+        };
+        assert!(
+            diff_b(16, 16) > 0,
+            "the same content must still be brightened after the crop changes"
+        );
+        assert_eq!(diff_b(0, 0), 0, "far corner untouched under the new crop");
+        assert_eq!(
+            diff_b(31, 23),
+            0,
+            "opposite far corner untouched under the new crop"
+        );
     }
 
     #[test]

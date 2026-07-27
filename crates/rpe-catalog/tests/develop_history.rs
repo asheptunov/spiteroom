@@ -326,6 +326,11 @@ fn large_mask_snapshot_round_trips_and_reports_storage_cost() {
     let bytes = std::fs::metadata(&db).unwrap().len();
     eprintln!("large mask History snapshot: {bytes} bytes, commit {elapsed:?}");
     let reopened = Catalog::open(&db).unwrap();
-    assert_eq!(reopened.primary_version(1).unwrap().develop, settings);
+    // Reading back goes through `DevelopSettings::from_json`, which back-fills
+    // each component's anchor to the settings' own crop (#270) — here the
+    // full-frame identity, since `settings` has no crop set.
+    let mut expected = settings.clone();
+    expected.masks[0].components[0].anchor = Some(Crop::default());
+    assert_eq!(reopened.primary_version(1).unwrap().develop, expected);
     assert_eq!(reopened.develop_history(version_id).unwrap().len(), 2);
 }
