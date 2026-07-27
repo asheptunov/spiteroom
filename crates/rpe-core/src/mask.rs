@@ -37,14 +37,12 @@
 //!
 //! A [`BrushStroke`] with `auto_mask` set additionally depends on the
 //! render's pre-local display-referred pixels (`disp`, threaded through
-//! [`rasterize_with_range`]): each stamp gates on how close the pixel under
-//! it is to the sample under that stamp's own center. When `disp` is `None`
-//! (the GUI's coverage-overlay path, which has no rendered pixels) or a
-//! stamp's center falls outside the buffer (a region render whose region
-//! doesn't cover that stamp — see `render.rs`'s region tests), the gate
-//! passes through at `1.0`: pure geometry, exactly like an auto-mask-off
-//! stroke. So the region == same-rect-of-full invariant holds for every
-//! stamp whose center the region buffer actually contains.
+//! [`rasterize_with_range`]): every stamp gates on how close its covered pixel
+//! is to the sample under the stroke's first recorded point. Holding one
+//! reference for the full stroke keeps coverage on the initially selected
+//! side when the pointer crosses an edge. When a region render does not contain
+//! that first point, stamps fall back to their own local center samples; when
+//! `disp` is `None`, Auto Mask remains inert.
 
 use crate::develop::{BrushStroke, CombineOp, Crop, Mask, MaskComponent, MaskGeometry};
 use crate::metadata::Orientation;
@@ -211,8 +209,8 @@ impl CoverageFrame {
 /// Rasterize one mask into a `[0,1]` coverage buffer over `frame`'s pixels
 /// (row-major, `buf_w * buf_h`). Strokes composite in paint order.
 pub(crate) fn rasterize_coverage(mask: &Mask, frame: &CoverageFrame) -> Vec<f32> {
-    // No pixel data here (the overlay path): range gates pass through as 1.0
-    // and Auto Mask is inert.
+    // No pixel data here: range gates pass through as 1.0 and Auto Mask is
+    // inert. Pixel-aware render/preview callers use `rasterize_with_range`.
     rasterize_with_range(mask, frame, None, |_, _| 1.0)
 }
 
@@ -222,9 +220,9 @@ pub(crate) fn rasterize_coverage(mask: &Mask, frame: &CoverageFrame) -> Vec<f32>
 /// weight; the overlay passes 1.0), then combined with the running coverage by
 /// its [`CombineOp`] — the first component is the base. The mask-level `invert`
 /// complements the result. `disp` is the render's pre-local display-referred
-/// buffer (`None` for the pixel-less overlay path); it feeds Auto Mask brush
-/// strokes, which need a per-stamp-center reference sample the buffer-indexed
-/// `range_gate` closure structurally cannot express.
+/// buffer (`None` for pixel-less callers); it feeds Auto Mask brush strokes,
+/// whose stable first-point reference the buffer-indexed `range_gate` closure
+/// structurally cannot express.
 pub(crate) fn rasterize_with_range(
     mask: &Mask,
     frame: &CoverageFrame,
@@ -560,7 +558,7 @@ fn sample_at(disp: &[[f32; 3]], frame: &CoverageFrame, wx: f32, wy: f32) -> Opti
 /// per stroke), then add — or for `erase`, subtract — the stroke onto `cov`.
 /// `disp` is the render's pre-local display-referred buffer; when the stroke
 /// has `auto_mask` set, each stamp's deposit is additionally gated by how
-/// close the pixel under it is to the sample under that stamp's own center
+/// close the pixel under it is to the sample under the stroke's first point
 /// (see the module docs).
 fn stamp_stroke(
     cov: &mut [f32],
@@ -609,15 +607,18 @@ fn stamp_stroke(
     // (feather 0 = hard edge, 1 = falloff from the center out).
     let inner = r * (1.0 - stroke.feather.clamp(0.0, 1.0));
     let flow = stroke.flow.clamp(0.0, 1.0);
-    // Auto Mask needs this render's pixels; without them (the overlay path)
-    // the stroke stamps geometrically, exactly as before.
+    // Auto Mask needs this render's pixels; without them the stroke stamps
+    // geometrically, exactly as before. Resolve one reference from pointer-down
+    // for the entire stroke. A region that cannot see pointer-down falls back
+    // to the current stamp's local sample rather than becoming ungated.
     let auto = if stroke.auto_mask { disp } else { None };
+    let stroke_reference = auto.and_then(|d| sample_at(d, frame, pts[0].0, pts[0].1));
     for &(sx, sy, pressure) in &stamps {
         let deposit = flow * pressure;
         if deposit <= 0.0 {
             continue;
         }
-        let reference = auto.and_then(|d| sample_at(d, frame, sx, sy));
+        let reference = stroke_reference.or_else(|| auto.and_then(|d| sample_at(d, frame, sx, sy)));
         let (px, py) = (inv(sx, frame.origin.0), inv(sy, frame.origin.1));
         let ix0 = ((px - r - 0.5).floor().max(bx0 as f32)) as usize;
         let iy0 = ((py - r - 0.5).floor().max(by0 as f32)) as usize;
@@ -1462,7 +1463,7 @@ mod tests {
         let cov_off = rasterize_with_range(&off, &f, Some(&disp), |_, _| 1.0);
 
         // Dark side, within the stroke: fully painted whether or not Auto
-        // Mask is on (the pixel matches every nearby stamp's own reference).
+        // Mask is on (the pixel matches the stroke's pointer-down reference).
         assert!(
             at(&cov_on, 64, 28, 8) > 0.9,
             "auto mask on: dark side painted"
@@ -1483,6 +1484,88 @@ mod tests {
         assert!(
             at(&cov_off, 64, 36, 8) > 0.0,
             "auto mask off: stroke bleeds across the edge (test would be vacuous otherwise)"
+        );
+    }
+
+    #[test]
+    fn auto_mask_crossing_pointer_keeps_first_point_reference() {
+        // The pointer starts on black and crosses well into white. Per-stamp
+        // resampling incorrectly retargets the white side; Auto Mask must hold
+        // the pointer-down sample for the whole stroke.
+        let f = frame(64, 16);
+        let disp = edge_disp(64, 16, 32);
+        let crossing = |auto_mask| BrushStroke {
+            points: vec![
+                StrokePoint {
+                    pos: [0.10, 0.5],
+                    pressure: 1.0,
+                },
+                StrokePoint {
+                    pos: [0.85, 0.5],
+                    pressure: 1.0,
+                },
+            ],
+            size: 0.10,
+            feather: 0.0,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+            auto_mask,
+        };
+
+        let on = rasterize_with_range(
+            &brush_mask(vec![crossing(true)]),
+            &f,
+            Some(&disp),
+            |_, _| 1.0,
+        );
+        let off = rasterize_with_range(
+            &brush_mask(vec![crossing(false)]),
+            &f,
+            Some(&disp),
+            |_, _| 1.0,
+        );
+
+        assert!(
+            at(&on, 64, 20, 8) > 0.9,
+            "the initially sampled black region remains painted"
+        );
+        assert_eq!(
+            at(&on, 64, 50, 8),
+            0.0,
+            "crossing the edge must not retarget Auto Mask to white"
+        );
+        assert!(
+            at(&off, 64, 50, 8) > 0.9,
+            "the same stroke paints white when Auto Mask is disabled"
+        );
+    }
+
+    #[test]
+    fn saved_auto_mask_stroke_adopts_first_point_semantics_without_schema_change() {
+        let stroke: BrushStroke = serde_json::from_str(
+            r#"{
+                "points": [
+                    {"pos": [0.10, 0.5], "pressure": 1.0},
+                    {"pos": [0.85, 0.5], "pressure": 1.0}
+                ],
+                "size": 0.10,
+                "feather": 0.0,
+                "flow": 1.0,
+                "density": 1.0,
+                "erase": false,
+                "auto_mask": true
+            }"#,
+        )
+        .unwrap();
+        let f = frame(64, 16);
+        let disp = edge_disp(64, 16, 32);
+        let coverage = rasterize_with_range(&brush_mask(vec![stroke]), &f, Some(&disp), |_, _| 1.0);
+
+        assert_eq!(
+            at(&coverage, 64, 50, 8),
+            0.0,
+            "an existing serialized stroke renders with corrected first-point semantics"
         );
     }
 
@@ -1529,7 +1612,7 @@ mod tests {
 
     #[test]
     fn auto_mask_is_inert_without_pixel_data() {
-        // The overlay path (`rasterize_coverage`) supplies no pixel data, so
+        // The pixel-less path (`rasterize_coverage`) supplies no pixel data, so
         // an auto-masked stroke and its auto_mask:false twin must rasterize
         // identically — Auto Mask has nothing to gate on.
         let on = brush_mask(vec![edge_probe_stroke(true)]);
@@ -1641,6 +1724,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn auto_mask_region_without_first_point_uses_local_stamp_fallback() {
+        let f = frame(64, 16);
+        let disp = edge_disp(64, 16, 32);
+        let stroke = BrushStroke {
+            points: vec![
+                StrokePoint {
+                    pos: [0.10, 0.5],
+                    pressure: 1.0,
+                },
+                StrokePoint {
+                    pos: [0.85, 0.5],
+                    pressure: 1.0,
+                },
+            ],
+            size: 0.10,
+            feather: 0.0,
+            flow: 1.0,
+            density: 1.0,
+            erase: false,
+            auto_mask: true,
+        };
+        let mask = brush_mask(vec![stroke]);
+        let full = rasterize_with_range(&mask, &f, Some(&disp), |_, _| 1.0);
+
+        // This region contains later white-side stamps but excludes the first
+        // black-side point at x=6.4. It cannot resolve the stable reference,
+        // so those stamps intentionally use their own available local samples.
+        let mut region = frame(64, 16);
+        region.origin = (40.0, 0.0);
+        region.buf_w = 20;
+        let region_disp = slice_disp(&disp, 64, 40, 0, 20, 16);
+        let sub = rasterize_with_range(&mask, &region, Some(&region_disp), |_, _| 1.0);
+
+        assert_eq!(
+            at(&full, 64, 50, 8),
+            0.0,
+            "the full render holds the first-point black reference"
+        );
+        assert!(
+            at(&sub, 20, 10, 8) > 0.9,
+            "a region lacking pointer-down falls back to its local white stamp reference"
+        );
     }
 
     #[test]
