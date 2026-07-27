@@ -36,6 +36,13 @@ struct CachedTexture {
 }
 
 impl ImageStore {
+    /// Whether an asset thumbnail has already been attempted for this path.
+    /// Negative results count as cached so an unavailable preview is not
+    /// retried on every frame.
+    pub fn thumb_cached(&self, id: AssetId, path: &Path) -> bool {
+        self.thumbs.get(&id).is_some_and(|slot| slot.path == path)
+    }
+
     /// Get (loading once) a downscaled thumbnail texture for an asset.
     pub fn thumb(&mut self, ctx: &Context, id: AssetId, path: &Path) -> Option<TextureHandle> {
         if let Some(slot) = self.thumbs.get(&id) {
@@ -182,10 +189,14 @@ mod tests {
         let new_path = Path::new("/missing/new.arw");
         let mut images = ImageStore::default();
 
+        assert!(!images.thumb_cached(id, old_path));
         assert!(images.thumb(&ctx, id, old_path).is_none());
+        assert!(images.thumb_cached(id, old_path));
         assert_eq!(images.thumbs.get(&id).unwrap().path, old_path);
 
+        assert!(!images.thumb_cached(id, new_path));
         assert!(images.thumb(&ctx, id, new_path).is_none());
+        assert!(images.thumb_cached(id, new_path));
         assert_eq!(images.thumbs.get(&id).unwrap().path, new_path);
     }
 
