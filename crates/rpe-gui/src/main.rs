@@ -2338,6 +2338,89 @@ impl RpeApp {
         self.stage_working(DevelopAction::Mask);
     }
 
+    /// Render one compact Lightroom-style component-operation menu. Synchronous
+    /// geometry choices return through `ComponentAction` so the caller can
+    /// apply them after the panel has finished borrowing its widgets; AI
+    /// choices start the existing worker after the popup closes.
+    fn component_operation_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        mask_idx: usize,
+        op: CombineOp,
+        subject_input: Option<(rpe_catalog::AssetId, std::path::PathBuf)>,
+        subject_busy: bool,
+    ) -> Option<ComponentAction> {
+        let (label, hint) = match op {
+            CombineOp::Add => ("Add", "Add another mask component to the active mask"),
+            CombineOp::Subtract => (
+                "Subtract",
+                "Remove another mask component from the active mask",
+            ),
+            CombineOp::Intersect => (
+                "Intersect with",
+                "Keep only the overlap between the active mask and another component",
+            ),
+        };
+        let mut action = None;
+        let mut subject_choice = None;
+        let menu = ui.menu_button(label, |ui| {
+            ui.set_min_width(150.0);
+            ui.label("Choose a mask component");
+            ui.separator();
+            for (name, geometry, option_hint) in [
+                (
+                    "Brush",
+                    empty_brush_geometry(),
+                    "Paint this component on the photo",
+                ),
+                (
+                    "Linear",
+                    default_linear_geometry(),
+                    "Use a linear gradient component",
+                ),
+                (
+                    "Radial",
+                    default_radial_geometry(),
+                    "Use a radial gradient component",
+                ),
+                (
+                    "Rectangle",
+                    default_rect_geometry(),
+                    "Constrain the component to an axis-aligned rectangle",
+                ),
+            ] {
+                if ui.button(name).on_hover_text(option_hint).clicked() {
+                    action = Some(ComponentAction::Add(geometry, op));
+                    ui.close();
+                }
+            }
+            if let Some((asset, path)) = &subject_input {
+                ui.separator();
+                if ui
+                    .add_enabled(!subject_busy, egui::Button::new("Subject"))
+                    .on_hover_text("Use the photo's detected subject (AI)")
+                    .clicked()
+                {
+                    subject_choice = Some((*asset, path.clone(), false));
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(!subject_busy, egui::Button::new("Background"))
+                    .on_hover_text("Use the complement of the detected subject (AI)")
+                    .clicked()
+                {
+                    subject_choice = Some((*asset, path.clone(), true));
+                    ui.close();
+                }
+            }
+        });
+        menu.response.on_hover_text(hint);
+        if let Some((asset, path, invert)) = subject_choice {
+            self.start_subject_component(ui.ctx(), asset, path, mask_idx, op, invert);
+        }
+        action
+    }
+
     /// Launch Select Subject as a combine component on mask `mask_idx` with the
     /// given op — the async equivalent of an `Add`/`Subtract`/`Intersect` tool
     /// button. The op rides `SubjectTarget` so it survives the off-thread job and
@@ -7642,84 +7725,15 @@ impl RpeApp {
                     }
                 }
             });
-            // Lightroom-style component tools: each row creates a component with
-            // its combine op preset (issue #267), so subtracting/intersecting a
-            // tool is one click instead of adding it then flipping the Combine
-            // dropdown. "Intersect with… Rectangle" is how you constrain a mask
-            // to a region. (Luminance/Color range tools join these rows once
-            // ranges become components in their own right.)
-            for (label, op, hint) in [
-                (
-                    "Add:",
-                    CombineOp::Add,
-                    "Add this tool's coverage to the mask",
-                ),
-                (
-                    "Subtract:",
-                    CombineOp::Subtract,
-                    "Carve this tool's coverage out of the mask",
-                ),
-                (
-                    "Intersect with:",
-                    CombineOp::Intersect,
-                    "Keep only where the mask and this tool overlap (constrain to a region)",
-                ),
-            ] {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(label).on_hover_text(hint);
-                    if ui.button("Brush").clicked() {
-                        comp_action = Some(ComponentAction::Add(empty_brush_geometry(), op));
-                    }
-                    if ui.button("Linear").clicked() {
-                        comp_action = Some(ComponentAction::Add(default_linear_geometry(), op));
-                    }
-                    if ui.button("Radial").clicked() {
-                        comp_action = Some(ComponentAction::Add(default_radial_geometry(), op));
-                    }
-                    if ui
-                        .button("Rectangle")
-                        .on_hover_text("An axis-aligned box — drag its corners on the photo")
-                        .clicked()
-                    {
-                        comp_action = Some(ComponentAction::Add(default_rect_geometry(), op));
-                    }
-                    if let Some((id, path)) = &subject_input {
-                        if ui
-                            .add_enabled(!subject_busy, egui::Button::new("Subject"))
-                            .on_hover_text(
-                                "The photo's subject as a combine component \
-                                 (downloads a model on first use)",
-                            )
-                            .clicked()
-                        {
-                            self.start_subject_component(
-                                ui.ctx(),
-                                *id,
-                                path.clone(),
-                                idx,
-                                op,
-                                false,
-                            );
-                        }
-                        if ui
-                            .add_enabled(!subject_busy, egui::Button::new("Background"))
-                            .on_hover_text(
-                                "The complement of the subject — everything the subject \
-                                 model does not select (uses the same model).",
-                            )
-                            .clicked()
-                        {
-                            self.start_subject_component(
-                                ui.ctx(),
-                                *id,
-                                path.clone(),
-                                idx,
-                                op,
-                                true,
-                            );
-                        }
-                    }
-                });
+            // Each operation is a compact menu whose choices create a component
+            // with that operation preset. This keeps the Lightroom workflow
+            // discoverable without expanding the panel by one row per operation.
+            for op in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
+                if let Some(action) =
+                    self.component_operation_menu(ui, idx, op, subject_input.clone(), subject_busy)
+                {
+                    comp_action = Some(action);
+                }
             }
             if ncomp > 1 && ui.button("Remove component").clicked() {
                 comp_action = Some(ComponentAction::Delete);
@@ -9749,6 +9763,77 @@ mod smoke {
                 "slider {label:?} has no hover description in slider_description()"
             );
         }
+    }
+
+    #[test]
+    fn mask_operation_menus_create_the_selected_component_kind_and_op() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        let (mut app, _ids) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_linear_geometry());
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.masking_controls(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(520.0, 1600.0));
+        harness.run();
+
+        // The three operation entry points are compact menus, not three
+        // permanently expanded rows of geometry buttons.
+        for label in ["Add", "Subtract", "Intersect with"] {
+            assert!(
+                harness.query_by_label(label).is_some(),
+                "missing {label} menu"
+            );
+        }
+        assert!(harness.query_by_label("Rectangle").is_none());
+
+        // Add → Rectangle.
+        harness.get_by_label("Add").click();
+        harness.run();
+        assert!(harness.query_by_label("Rectangle").is_some());
+        harness.get_by_label("Rectangle").click();
+        harness.run();
+        assert!(matches!(
+            harness.state().working.masks[0].components[1].geometry,
+            MaskGeometry::Rect { .. }
+        ));
+        assert_eq!(
+            harness.state().working.masks[0].components[1].op,
+            CombineOp::Add
+        );
+
+        // Subtract → Brush.
+        harness.get_by_label("Subtract").click();
+        harness.run();
+        let brush_options: Vec<_> = harness
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .filter(|node| node.accesskit_node().label().as_deref() == Some("Brush"))
+            .collect();
+        assert_eq!(
+            brush_options.len(),
+            2,
+            "the menu and top-level brush are visible"
+        );
+        brush_options
+            .last()
+            .expect("subtract menu brush option")
+            .click();
+        harness.run();
+        let subtract = harness.state().working.masks[0].components.last().unwrap();
+        assert!(matches!(subtract.geometry, MaskGeometry::Brush { .. }));
+        assert_eq!(subtract.op, CombineOp::Subtract);
+
+        // Intersect with → Rectangle uses the same menu affordance and the
+        // existing Lightroom-style per-pixel combine operation.
+        harness.get_by_label("Intersect with").click();
+        harness.run();
+        harness.get_by_label("Rectangle").click();
+        harness.run();
+        let intersect = harness.state().working.masks[0].components.last().unwrap();
+        assert!(matches!(intersect.geometry, MaskGeometry::Rect { .. }));
+        assert_eq!(intersect.op, CombineOp::Intersect);
     }
 
     #[test]
