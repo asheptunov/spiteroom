@@ -30,8 +30,8 @@ use std::time::Instant;
 use egui::{Context, TextureHandle};
 use rpe_catalog::AssetId;
 use rpe_core::{
-    decode, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage, RgbHistogram,
-    WorkingImage,
+    decode, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage,
+    RenderedMaskCoverage, RgbHistogram, WorkingImage,
 };
 
 use crate::textures::rgba_to_texture;
@@ -47,6 +47,21 @@ const PROXY_MAX_DIM: usize = 800;
 /// Bin count for the develop histogram (one per 8-bit output level).
 const HISTOGRAM_BINS: usize = 256;
 
+#[derive(Clone, Copy, Default)]
+pub struct PreviewOptions {
+    pub downsample: Option<usize>,
+    pub sharpen_mask: bool,
+    pub mask_overlay: Option<usize>,
+}
+
+type RenderPassOutput = (
+    RenderedImage,
+    RgbHistogram,
+    usize,
+    Option<(usize, RenderedMaskCoverage)>,
+);
+type RenderPassResult = Result<RenderPassOutput, String>;
+
 /// A render request handed to the worker.
 struct Request {
     generation: u64,
@@ -59,6 +74,8 @@ struct Request {
     /// Render the sharpening mask overlay instead of the photo (the Detail
     /// panel's held-modifier Masking preview).
     sharpen_mask: bool,
+    /// Active mask whose exact coverage should accompany the photo render.
+    mask_overlay: Option<usize>,
     /// Tripped by the UI when a newer edit supersedes this one, so an in-flight
     /// render abandons instead of finishing work nobody will show.
     cancel: Arc<AtomicBool>,
@@ -71,7 +88,7 @@ struct Request {
 /// two responses (proxy then full), both tagged with the same `generation`.
 struct Response {
     generation: u64,
-    result: Result<(RenderedImage, RgbHistogram, usize), String>,
+    result: RenderPassResult,
     /// Wall-clock time of the render pass that produced this response (the
     /// settings-dependent tail only, not decode), for the debug overlay.
     render_ms: f32,
@@ -90,6 +107,7 @@ struct RequestKey {
     settings: DevelopSettings,
     downsample: Option<usize>,
     sharpen_mask: bool,
+    mask_overlay: Option<usize>,
 }
 
 /// Drives the live preview: requests renders as edits change and exposes the
@@ -103,6 +121,8 @@ pub struct LivePreview {
     /// Retained so overlays (clipping) can classify the exact same buffer the
     /// user is looking at, without a second render call.
     shown_rgba: Option<(usize, usize, Vec<u8>)>,
+    /// Exact effective coverage delivered with the currently shown photo.
+    shown_mask_overlay: Option<(usize, RenderedMaskCoverage)>,
     /// Histogram of the currently-shown render (matches `texture`/`shown`).
     histogram: Option<RgbHistogram>,
     /// Full-resolution pixel size of the shown render (rendered dims x the
@@ -144,9 +164,13 @@ impl LivePreview {
         id: AssetId,
         path: &Path,
         settings: &DevelopSettings,
-        downsample: Option<usize>,
-        sharpen_mask: bool,
+        options: PreviewOptions,
     ) {
+        let PreviewOptions {
+            downsample,
+            sharpen_mask,
+            mask_overlay,
+        } = options;
         self.ensure_worker(ctx);
         self.poll(ctx);
 
@@ -156,6 +180,7 @@ impl LivePreview {
             settings: settings.clone(),
             downsample,
             sharpen_mask,
+            mask_overlay,
         };
         if self.requested.as_ref() != Some(&desired) && !self.shown_suffices(&desired) {
             self.generation += 1;
@@ -171,6 +196,7 @@ impl LivePreview {
                 settings: settings.clone(),
                 downsample,
                 sharpen_mask,
+                mask_overlay,
                 cancel: cancel.clone(),
             };
             if let Some(w) = &self.worker {
@@ -178,6 +204,9 @@ impl LivePreview {
                     self.cancel = Some(cancel);
                     self.requested = Some(desired);
                     self.in_flight = true;
+                    // Never show coverage from an older settings generation
+                    // while the matching photo/coverage pair is in flight.
+                    self.shown_mask_overlay = None;
                     self.error = None;
                 }
             }
@@ -222,6 +251,36 @@ impl LivePreview {
         }
     }
 
+    /// Exact effective mask coverage matching the currently shown photo.
+    pub fn mask_coverage_for(
+        &self,
+        id: AssetId,
+        path: &Path,
+        mask_index: usize,
+    ) -> Option<&RenderedMaskCoverage> {
+        match &self.shown {
+            Some((shown_id, shown_path)) if *shown_id == id && shown_path == path => self
+                .shown_mask_overlay
+                .as_ref()
+                .filter(|(index, _)| *index == mask_index)
+                .map(|(_, coverage)| coverage),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_mask_coverage_for_test(
+        &mut self,
+        id: AssetId,
+        path: &Path,
+        mask_index: usize,
+        coverage: RenderedMaskCoverage,
+    ) {
+        self.shown = Some((id, path.to_path_buf()));
+        self.shown_mask_overlay = Some((mask_index, coverage));
+        self.shown_generation += 1;
+    }
+
     /// Cheap identity for the currently-shown RGBA buffer, bumped whenever
     /// `texture`/`shown_rgba` are replaced. Lets a derived overlay (e.g. the
     /// clipping overlay texture) know when it must rebuild without hashing the
@@ -262,6 +321,7 @@ impl LivePreview {
                 && requested.path == desired.path
                 && requested.settings == desired.settings
                 && requested.sharpen_mask == desired.sharpen_mask
+                && requested.mask_overlay == desired.mask_overlay
         }) && self
             .shown
             .as_ref()
@@ -288,7 +348,7 @@ impl LivePreview {
             self.in_flight = false;
             self.last_render_ms = Some(resp.render_ms);
             match resp.result {
-                Ok((img, hist, downsample)) => {
+                Ok((img, hist, downsample, mask_overlay)) => {
                     // One reused texture slot (single active asset); the old
                     // handle drops when replaced, so it's intentionally not
                     // keyed per asset like the thumbnail store is.
@@ -299,6 +359,7 @@ impl LivePreview {
                         &img.rgba,
                     ));
                     self.shown_rgba = Some((img.width, img.height, img.rgba));
+                    self.shown_mask_overlay = mask_overlay;
                     self.shown_generation = self.shown_generation.wrapping_add(1);
                     self.histogram = Some(hist);
                     self.full_size = Some(egui::vec2(
@@ -464,7 +525,7 @@ fn render_pass(
     caches: &mut Caches,
     req: &Request,
     ds: usize,
-) -> Option<Result<(RenderedImage, RgbHistogram, usize), String>> {
+) -> Option<RenderPassResult> {
     let cancel = Some(req.cancel.as_ref());
 
     // Build (and cache) the demosaic head for this resolution if we lack it.
@@ -499,7 +560,22 @@ fn render_pass(
         renderer.render_working(head, decoded, &req.settings, cancel)?
     };
     let hist = image.histogram(HISTOGRAM_BINS);
-    Some(Ok((image, hist, ds)))
+    let mask_overlay = if req.sharpen_mask {
+        None
+    } else if let Some(index) = req.mask_overlay {
+        match req.settings.masks.get(index) {
+            Some(mask) => Some((
+                index,
+                renderer.render_mask_coverage(head, decoded, &req.settings, mask, cancel)?,
+            )),
+            // The active mask may have been removed while a request was
+            // queued. The photo still lands; only the stale overlay is absent.
+            None => None,
+        }
+    } else {
+        None
+    };
+    Some(Ok((image, hist, ds, mask_overlay)))
 }
 
 #[cfg(test)]
@@ -541,7 +617,13 @@ mod tests {
         let path = Path::new("unused.raw");
 
         for i in 0..4 {
-            lp.update(&ctx, ID, path, &edit(i as f32 * 0.1), None, false);
+            lp.update(
+                &ctx,
+                ID,
+                path,
+                &edit(i as f32 * 0.1),
+                PreviewOptions::default(),
+            );
         }
 
         let reqs: Vec<_> = req_rx.try_iter().collect();
@@ -568,13 +650,59 @@ mod tests {
         let (mut lp, req_rx, _resp_tx) = headless();
         let path = Path::new("unused.raw");
         let s = edit(0.2);
-        lp.update(&ctx, ID, path, &s, None, false);
-        lp.update(&ctx, ID, path, &s, None, false);
-        lp.update(&ctx, ID, path, &s, None, false);
+        lp.update(&ctx, ID, path, &s, PreviewOptions::default());
+        lp.update(&ctx, ID, path, &s, PreviewOptions::default());
+        lp.update(&ctx, ID, path, &s, PreviewOptions::default());
         assert_eq!(
             req_rx.try_iter().count(),
             1,
             "identical edits coalesce to one request"
+        );
+    }
+
+    #[test]
+    fn mask_overlay_selection_invalidates_the_request_and_hides_stale_coverage() {
+        let ctx = Context::default();
+        let (mut preview, requests, _responses) = headless();
+        let path = Path::new("unused.raw");
+        let settings = DevelopSettings::default();
+        preview.shown_mask_overlay = Some((
+            0,
+            RenderedMaskCoverage {
+                width: 1,
+                height: 1,
+                coverage: vec![1.0],
+            },
+        ));
+
+        preview.update(
+            &ctx,
+            ID,
+            path,
+            &settings,
+            PreviewOptions {
+                mask_overlay: Some(0),
+                ..Default::default()
+            },
+        );
+        preview.update(
+            &ctx,
+            ID,
+            path,
+            &settings,
+            PreviewOptions {
+                mask_overlay: Some(1),
+                ..Default::default()
+            },
+        );
+
+        let requests: Vec<_> = requests.try_iter().collect();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].mask_overlay, Some(0));
+        assert_eq!(requests[1].mask_overlay, Some(1));
+        assert!(
+            preview.shown_mask_overlay.is_none(),
+            "coverage from the older generation must disappear immediately"
         );
     }
 
@@ -593,7 +721,7 @@ mod tests {
         resp_tx
             .send(Response {
                 generation: 2,
-                result: Ok((img, hist, 1)),
+                result: Ok((img, hist, 1, None)),
                 render_ms: 1.0,
             })
             .unwrap();
@@ -603,6 +731,57 @@ mod tests {
             "stale generation is dropped"
         );
         assert!(lp.error().is_none());
+    }
+
+    #[test]
+    fn accepted_response_exposes_matching_scalar_mask_coverage() {
+        let ctx = Context::default();
+        let (mut preview, _requests, responses) = headless();
+        let path = PathBuf::from("unused.raw");
+        preview.generation = 1;
+        preview.requested = Some(RequestKey {
+            id: ID,
+            path: path.clone(),
+            settings: DevelopSettings::default(),
+            downsample: Some(1),
+            sharpen_mask: false,
+            mask_overlay: Some(2),
+        });
+        let image = RenderedImage {
+            width: 2,
+            height: 1,
+            rgba: vec![0, 0, 0, 255, 255, 255, 255, 255],
+        };
+        let histogram = image.histogram(HISTOGRAM_BINS);
+        responses
+            .send(Response {
+                generation: 1,
+                result: Ok((
+                    image,
+                    histogram,
+                    1,
+                    Some((
+                        2,
+                        RenderedMaskCoverage {
+                            width: 2,
+                            height: 1,
+                            coverage: vec![0.25, 0.75],
+                        },
+                    )),
+                )),
+                render_ms: 1.0,
+            })
+            .unwrap();
+
+        preview.poll(&ctx);
+
+        assert_eq!(
+            preview
+                .mask_coverage_for(ID, &path, 2)
+                .map(|coverage| coverage.coverage.as_slice()),
+            Some([0.25, 0.75].as_slice())
+        );
+        assert!(preview.mask_coverage_for(ID, &path, 1).is_none());
     }
 
     /// End-to-end worker behaviour on a real RAW: a burst of edits converges to
@@ -635,6 +814,7 @@ mod tests {
                     settings: edit(gen as f32 * 0.05),
                     downsample: None,
                     sharpen_mask: false,
+                    mask_overlay: None,
                     cancel: cancel.clone(),
                 })
                 .unwrap();
@@ -653,7 +833,7 @@ mod tests {
                 resp.render_ms >= 0.0,
                 "every delivered response carries a real render duration"
             );
-            if let Ok((img, _, _)) = &resp.result {
+            if let Ok((img, _, _, _)) = &resp.result {
                 if resp.generation == LAST {
                     let longest = img.width.max(img.height);
                     gen_last.push(longest);
@@ -688,6 +868,77 @@ mod tests {
     }
 
     #[test]
+    fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() {
+        let Some(paths) = fixtures_or_skip(&["canon.CR2"]) else {
+            return;
+        };
+        let path = paths[0].clone();
+        let renderer = CpuRenderer::default();
+        let mut caches = Caches::default();
+        caches.ensure_decoded(ID, &path).unwrap();
+        let mask = rpe_core::Mask {
+            components: vec![rpe_core::MaskComponent::new(
+                rpe_core::MaskGeometry::Brush {
+                    strokes: vec![rpe_core::BrushStroke {
+                        points: vec![rpe_core::StrokePoint {
+                            pos: [0.5, 0.5],
+                            pressure: 1.0,
+                        }],
+                        size: 0.2,
+                        feather: 0.0,
+                        flow: 1.0,
+                        density: 1.0,
+                        erase: false,
+                        auto_mask: true,
+                    }],
+                },
+            )],
+            adjustments: Default::default(),
+            invert: false,
+            opacity: 0.5,
+        };
+        let settings = DevelopSettings {
+            masks: vec![mask],
+            ..Default::default()
+        };
+        let request = |mask_overlay| Request {
+            generation: 1,
+            id: ID,
+            path: path.clone(),
+            settings: settings.clone(),
+            downsample: Some(16),
+            sharpen_mask: false,
+            mask_overlay,
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+
+        let (image, _, _, overlay) = render_pass(&renderer, &mut caches, &request(Some(0)), 16)
+            .unwrap()
+            .unwrap();
+        let (_, coverage) = overlay.expect("valid active mask returns coverage");
+        assert_eq!(
+            (coverage.width, coverage.height),
+            (image.width, image.height)
+        );
+        assert!(
+            coverage
+                .coverage
+                .iter()
+                .copied()
+                .any(|value| value > 0.0 && value <= 0.5),
+            "effective scalar coverage includes the half-opacity painted mask"
+        );
+
+        let (_, _, _, overlay) = render_pass(&renderer, &mut caches, &request(Some(99)), 16)
+            .unwrap()
+            .unwrap();
+        assert!(
+            overlay.is_none(),
+            "an invalid active mask drops only the overlay; the image still lands"
+        );
+    }
+
+    #[test]
     fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
         let ctx = Context::default();
         let (mut lp, _req_rx, resp_tx) = headless();
@@ -700,7 +951,7 @@ mod tests {
                 rgba: vec![0, 0, 0, 255],
             };
             let hist = img.histogram(HISTOGRAM_BINS);
-            Ok((img, hist, 1))
+            Ok((img, hist, 1, None))
         };
 
         // Proxy pass lands first, then the full pass — both for the same
@@ -738,6 +989,7 @@ mod tests {
             settings: settings.clone(),
             downsample: Some(4),
             sharpen_mask: false,
+            mask_overlay: None,
         };
         let new = RequestKey {
             id: 7,
@@ -745,8 +997,32 @@ mod tests {
             settings,
             downsample: Some(4),
             sharpen_mask: false,
+            mask_overlay: None,
         };
 
         assert!(old != new);
+    }
+
+    #[test]
+    fn request_key_is_mask_overlay_sensitive() {
+        let settings = DevelopSettings::default();
+        let base = RequestKey {
+            id: 7,
+            path: PathBuf::from("/photo.arw"),
+            settings: settings.clone(),
+            downsample: Some(4),
+            sharpen_mask: false,
+            mask_overlay: Some(0),
+        };
+        let changed = RequestKey {
+            mask_overlay: Some(1),
+            ..base.clone()
+        };
+        let hidden = RequestKey {
+            mask_overlay: None,
+            ..base
+        };
+        assert!(changed != hidden);
+        assert!(changed.mask_overlay != Some(0));
     }
 }

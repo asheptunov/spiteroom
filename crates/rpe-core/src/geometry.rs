@@ -150,6 +150,39 @@ pub fn apply_orientation(
     (out, out_w, out_h)
 }
 
+/// Apply an orientation to a row-major scalar buffer. This is the coverage
+/// counterpart of [`apply_orientation`]: it uses the same pixel mapping without
+/// quantizing mask weights through RGBA8.
+pub fn apply_orientation_scalar(
+    values: &[f32],
+    width: usize,
+    height: usize,
+    orientation: Orientation,
+) -> (Vec<f32>, usize, usize) {
+    debug_assert_eq!(values.len(), width * height);
+    let (transpose, flip_x, flip_y) = orientation.decompose();
+    let (out_w, out_h) = if transpose {
+        (height, width)
+    } else {
+        (width, height)
+    };
+
+    let mut out = vec![0.0; out_w * out_h];
+    for sy in 0..height {
+        for sx in 0..width {
+            let (mut tx, mut ty) = if transpose { (sy, sx) } else { (sx, sy) };
+            if flip_x {
+                tx = out_w - 1 - tx;
+            }
+            if flip_y {
+                ty = out_h - 1 - ty;
+            }
+            out[ty * out_w + tx] = values[sy * width + sx];
+        }
+    }
+    (out, out_w, out_h)
+}
+
 /// Apply the crop rectangle and straighten angle, returning the cropped buffer
 /// and its dimensions. The crop is interpreted in normalized `[0,1]` coordinates
 /// of the (already oriented) input; `angle` rotates the framing about the crop
@@ -195,6 +228,39 @@ pub fn apply_crop_straighten(
                 row[ox * 4..ox * 4 + 4].copy_from_slice(&px);
             }
         });
+    (out, out_w, out_h)
+}
+
+/// Apply crop and straighten to a row-major scalar buffer. Coordinates and
+/// bilinear sampling match [`apply_crop_straighten`] exactly, preserving
+/// unquantized coverage for mask overlays.
+pub fn apply_crop_straighten_scalar(
+    values: &[f32],
+    width: usize,
+    height: usize,
+    crop: &Crop,
+) -> (Vec<f32>, usize, usize) {
+    debug_assert_eq!(values.len(), width * height);
+    let w = width as f32;
+    let h = height as f32;
+    let crop_w = (crop.width * w).max(1.0);
+    let crop_h = (crop.height * h).max(1.0);
+    let center_x = crop.x * w + crop_w / 2.0;
+    let center_y = crop.y * h + crop_h / 2.0;
+    let out_w = crop_w.round().max(1.0) as usize;
+    let out_h = crop_h.round().max(1.0) as usize;
+    let (sin, cos) = crop.angle.to_radians().sin_cos();
+
+    let mut out = vec![0.0; out_w * out_h];
+    out.par_chunks_mut(out_w).enumerate().for_each(|(oy, row)| {
+        for (ox, value) in row.iter_mut().enumerate() {
+            let dx = ox as f32 + 0.5 - out_w as f32 / 2.0;
+            let dy = oy as f32 + 0.5 - out_h as f32 / 2.0;
+            let src_x = center_x + (cos * dx + sin * dy);
+            let src_y = center_y + (-sin * dx + cos * dy);
+            *value = sample_bilinear_scalar(values, width, height, src_x - 0.5, src_y - 0.5);
+        }
+    });
     (out, out_w, out_h)
 }
 
@@ -259,6 +325,22 @@ fn sample_bilinear(rgba: &[u8], width: usize, height: usize, fx: f32, fy: f32) -
     out
 }
 
+fn sample_bilinear_scalar(values: &[f32], width: usize, height: usize, fx: f32, fy: f32) -> f32 {
+    let x0 = fx.floor();
+    let y0 = fy.floor();
+    let tx = fx - x0;
+    let ty = fy - y0;
+
+    let x0 = (x0 as i64).clamp(0, width as i64 - 1) as usize;
+    let y0 = (y0 as i64).clamp(0, height as i64 - 1) as usize;
+    let x1 = (x0 + 1).min(width - 1);
+    let y1 = (y0 + 1).min(height - 1);
+    let at = |x: usize, y: usize| values[y * width + x];
+    let top = at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx;
+    let bottom = at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx;
+    top * (1.0 - ty) + bottom * ty
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +397,26 @@ mod tests {
     }
 
     #[test]
+    fn scalar_orientation_matches_rgba_pixel_mapping() {
+        let scalar = vec![0.0, 0.1, 0.2, 0.3, 0.4, 0.5];
+        let rgba: Vec<u8> = scalar
+            .iter()
+            .flat_map(|v| {
+                let byte = (*v * 100.0 + 0.5) as u8;
+                [byte, byte, byte, 255]
+            })
+            .collect();
+        for orientation in ALL_ORIENTATIONS {
+            let (sv, sw, sh) = apply_orientation_scalar(&scalar, 2, 3, orientation);
+            let (rv, rw, rh) = apply_orientation(&rgba, 2, 3, orientation);
+            assert_eq!((sw, sh), (rw, rh));
+            for (value, pixel) in sv.iter().zip(rv.chunks_exact(4)) {
+                assert_eq!((*value * 100.0 + 0.5) as u8, pixel[0]);
+            }
+        }
+    }
+
+    #[test]
     fn mirror_horizontal_flips_x() {
         let src = ramp(2, 3);
         let (out, w, h) = apply_orientation(&src, 2, 3, Orientation::MirrorHorizontal);
@@ -364,6 +466,21 @@ mod tests {
         // Output (0,0) is source (2,0).
         assert_eq!(red_at(&out, w, 0, 0), red_at(&src, 4, 2, 0));
         assert_eq!(red_at(&out, w, 1, 3), red_at(&src, 4, 3, 3));
+    }
+
+    #[test]
+    fn scalar_crop_preserves_fractional_coverage() {
+        let src = vec![0.0, 0.25, 0.5, 0.75];
+        let crop = Crop {
+            x: 0.25,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+            angle: 0.0,
+        };
+        let (out, w, h) = apply_crop_straighten_scalar(&src, 4, 1, &crop);
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(out, vec![0.25, 0.5]);
     }
 
     #[test]

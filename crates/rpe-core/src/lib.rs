@@ -44,6 +44,6 @@ pub use raw::{
 };
 pub use render::{
     ClipModes, ClipSummary, CpuRenderer, Histogram, RenderOutput, RenderParams, RenderStage,
-    RenderedImage, Renderer, RgbHistogram, WorkingImage, CLIP_OVERLAY_ALPHA, HIGH_CLIP_COLORS,
-    LOW_CLIP_COLORS,
+    RenderedImage, RenderedMaskCoverage, Renderer, RgbHistogram, WorkingImage, CLIP_OVERLAY_ALPHA,
+    HIGH_CLIP_COLORS, LOW_CLIP_COLORS,
 };

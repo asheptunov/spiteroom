@@ -166,6 +166,15 @@ pub struct RenderedImage {
     pub rgba: Vec<u8>,
 }
 
+/// Exact mask coverage aligned to the final developed frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderedMaskCoverage {
+    pub width: usize,
+    pub height: usize,
+    /// Effective mask coverage after mask opacity, row-major in `0..=1`.
+    pub coverage: Vec<f32>,
+}
+
 impl RenderedImage {
     /// Per-channel + luma histogram over the **displayed** pixels, `bins` buckets
     /// spanning the 0..=255 output range. Because it reads the final RGBA the user
@@ -530,6 +539,56 @@ impl CpuRenderer {
             },
         };
         Some(apply_geometry(mask, raw.metadata.orientation, settings))
+    }
+
+    /// Render one mask's exact effective coverage against the cached working
+    /// image. Pixel-dependent Auto Mask and range refinements use the same
+    /// current pre-local display values as the photo render; geometry is then
+    /// applied so the scalar result aligns with the final preview.
+    ///
+    /// `None` is reserved for cancellation. Callers validate any selected mask
+    /// index before passing `mask`.
+    pub fn render_mask_coverage(
+        &self,
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        mask: &Mask,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<RenderedMaskCoverage> {
+        let denoise = match &working.denoise {
+            Some(planes) => Some(denoise::DenoiseApply::prepare(
+                planes,
+                settings.color_nr,
+                settings.luma_nr,
+                &self.calibration,
+                cancel,
+            )?),
+            None => None,
+        };
+        let pipeline = DisplayPipeline::new(raw, settings, &self.calibration);
+        let pre_local = mask
+            .coverage_needs_pixels()
+            .then(|| pre_local_pixels(working, denoise.as_ref(), &pipeline));
+        if is_cancelled(cancel) {
+            return None;
+        }
+        let opacity = mask.opacity.clamp(0.0, 1.0);
+        let mut coverage =
+            resolve_mask_coverage(mask, working, raw, settings, pre_local.as_deref());
+        for value in &mut coverage {
+            *value *= opacity;
+        }
+        let rendered = RenderedMaskCoverage {
+            width: working.width,
+            height: working.height,
+            coverage,
+        };
+        Some(apply_mask_geometry(
+            rendered,
+            raw.metadata.orientation,
+            settings,
+        ))
     }
 }
 
@@ -1057,6 +1116,38 @@ impl ColorAdjust {
     }
 }
 
+fn resolve_mask_coverage(
+    mask: &Mask,
+    working: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    pre_local: Option<&[[f32; 3]]>,
+) -> Vec<f32> {
+    let orientation = raw.metadata.orientation.then(
+        settings
+            .orientation
+            .unwrap_or(crate::metadata::Orientation::Normal),
+    );
+    let frame = CoverageFrame {
+        full_w: working.full_dims.0,
+        full_h: working.full_dims.1,
+        origin: working.origin,
+        buf_w: working.width,
+        buf_h: working.height,
+        orientation,
+        crop: settings.crop.unwrap_or_default(),
+        space: FrameSpace::Working,
+    };
+    match pre_local {
+        Some(disp) if mask.coverage_needs_pixels() => {
+            rasterize_with_range(mask, &frame, Some(disp), |i, component| {
+                component.range.map_or(1.0, |range| range.weight(disp[i]))
+            })
+        }
+        _ => rasterize_coverage(mask, &frame),
+    }
+}
+
 /// One local-adjustment mask resolved against a specific render: rasterized
 /// coverage plus the mask's adjustments compiled into apply-ready form. The
 /// tonal chain — exposure applied in linear light, then the shared
@@ -1111,37 +1202,7 @@ impl LocalPass {
             }))
         });
         let color = ColorAdjust::from_sliders(a.saturation, a.vibrance, 1.0, [1.0; 4], calib);
-        // The effective orientation the CropAndGeometry stage will apply
-        // downstream. The settings' current crop is only the anchor fallback
-        // for un-anchored components — each component rasterizes through its
-        // own anchor crop (#270), so the current crop cannot move a mask.
-        let orientation = raw.metadata.orientation.then(
-            settings
-                .orientation
-                .unwrap_or(crate::metadata::Orientation::Normal),
-        );
-        let frame = CoverageFrame {
-            full_w: working.full_dims.0,
-            full_h: working.full_dims.1,
-            origin: working.origin,
-            buf_w: working.width,
-            buf_h: working.height,
-            orientation,
-            crop: settings.crop.unwrap_or_default(),
-            space: FrameSpace::Working,
-        };
-        // Gate coverage by each ranged component's underlying-pixel weight and
-        // any Auto Mask brush stroke's per-stamp color gate when this mask
-        // needs the render's pixels (and the display buffer was supplied);
-        // otherwise the fast geometry-only fold.
-        let coverage = match pre_local {
-            Some(disp) if m.needs_pixels() => {
-                rasterize_with_range(m, &frame, Some(disp), |i, comp| {
-                    comp.range.map_or(1.0, |r| r.weight(disp[i]))
-                })
-            }
-            _ => rasterize_coverage(m, &frame),
-        };
+        let coverage = resolve_mask_coverage(m, working, raw, settings, pre_local);
         Some(LocalPass {
             coverage,
             opacity: m.opacity.clamp(0.0, 1.0),
@@ -1699,6 +1760,128 @@ fn denoised_camera_pixel(
     )
 }
 
+/// Settings-dependent global develop math shared by the photo render and
+/// pixel-aware mask coverage. Keeping it in one object guarantees Auto Mask
+/// compares pixels from the same edit state the final render uses.
+struct DisplayPipeline {
+    wb: [f32; 3],
+    exposure_gain: f32,
+    cam2rgb: [[f32; 3]; 3],
+    shoulder: [f32; 2],
+    tone_lut: Option<[f32; TONE_LUT_SIZE]>,
+    color_adjust: Option<ColorAdjust>,
+}
+
+impl DisplayPipeline {
+    fn new(raw: &DecodedRaw, settings: &DevelopSettings, calib: &Calibration) -> Self {
+        let look = BaseLook::for_profile(settings.profile, calib);
+        let mut wb = effective_wb(raw, settings, calib);
+        wb[0] *= look.wb_trim[0];
+        wb[2] *= look.wb_trim[1];
+        let dehaze = settings.dehaze / 100.0;
+        let dehaze_amount =
+            (dehaze * Calibration::signed(calib.dehaze_strength, dehaze)).clamp(-0.9, 0.9);
+        let base_chroma = look.chroma * (1.0 + calib.dehaze_chroma * dehaze);
+        let exposure_gain = 2.0f32.powf(look.exposure_ev + settings.exposure);
+        let camera = color::cam_to_srgb(&raw.metadata.color_matrix);
+        let mut cam2rgb = match &look.look_matrix {
+            Some(matrix) => color::mat3_mul(matrix, &camera),
+            None => camera,
+        };
+        if let Some(weights) = look.mono {
+            cam2rgb = color::mat3_mul(&[weights, weights, weights], &cam2rgb);
+        }
+        let slider_tone = ToneCurve::from_settings(settings, calib);
+        let tone_lut =
+            (look.tone.is_some() || slider_tone.is_some() || dehaze_amount != 0.0).then(|| {
+                std::array::from_fn(|i| {
+                    let mut value = i as f32 / (TONE_LUT_SIZE - 1) as f32;
+                    if let Some(spline) = &look.tone {
+                        value = spline.eval(value).clamp(0.0, 1.0);
+                    }
+                    if dehaze_amount != 0.0 {
+                        value = if dehaze_amount > 0.0 {
+                            ((value - dehaze_amount) / (1.0 - dehaze_amount)).clamp(0.0, 1.0)
+                        } else {
+                            value * (1.0 + dehaze_amount) - dehaze_amount
+                        };
+                        value = contrast_blend(value, calib.dehaze_contrast * dehaze);
+                    }
+                    if let Some(tone) = &slider_tone {
+                        value = tone.apply(value);
+                    }
+                    value
+                })
+            });
+        let color_adjust =
+            ColorAdjust::from_settings(settings, base_chroma, look.chroma_by_luma, calib);
+        DisplayPipeline {
+            wb,
+            exposure_gain,
+            cam2rgb,
+            shoulder: look.shoulder,
+            tone_lut,
+            color_adjust,
+        }
+    }
+
+    #[inline]
+    fn apply(&self, camera: [f32; 3]) -> [f32; 3] {
+        let linear = [
+            camera[0] * self.wb[0] * self.exposure_gain,
+            camera[1] * self.wb[1] * self.exposure_gain,
+            camera[2] * self.wb[2] * self.exposure_gain,
+        ];
+        let mut srgb = color::mat3_apply(&self.cam2rgb, linear);
+        let [knee, softness] = self.shoulder;
+        if softness > 0.0 {
+            srgb = srgb.map(|value| {
+                if value > knee {
+                    knee + (value - knee) / (1.0 + softness * (value - knee))
+                } else {
+                    value
+                }
+            });
+        }
+        srgb = color::clip_highlights(srgb);
+        let mut display = srgb.map(color::srgb_gamma);
+        if let Some(lut) = &self.tone_lut {
+            for channel in &mut display {
+                *channel = lut[(*channel * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
+            }
+        }
+        if let Some(adjustment) = &self.color_adjust {
+            display = adjustment.apply(display);
+        }
+        display
+    }
+}
+
+fn pre_local_pixels(
+    working: &WorkingImage,
+    denoise: Option<&denoise::DenoiseApply<'_>>,
+    pipeline: &DisplayPipeline,
+) -> Vec<[f32; 3]> {
+    match denoise {
+        Some(pass) => (0..working.width * working.height)
+            .map(|i| {
+                pipeline.apply(denoised_camera_pixel(
+                    working,
+                    pass,
+                    i % working.width,
+                    i / working.width,
+                ))
+            })
+            .collect(),
+        None => working
+            .cam
+            .iter()
+            .copied()
+            .map(|camera| pipeline.apply(camera))
+            .collect(),
+    }
+}
+
 /// The display-referred develop up to (excluding) sharpening and geometry:
 /// white balance + exposure, color-space, base profile, tone, color. The
 /// cheap per-edit work; all the calibration-hot math lives in the helpers it
@@ -1725,75 +1908,7 @@ fn develop_display(
         None => None,
     };
 
-    let look = BaseLook::for_profile(settings.profile, calib);
-    let mut wb = effective_wb(raw, settings, calib);
-    wb[0] *= look.wb_trim[0];
-    wb[2] *= look.wb_trim[1];
-    // Dehaze, applied display-referred inside the tone LUT: + subtracts the
-    // (white) airlight veil and adds S-contrast, − blends the veil back in
-    // and flattens. The signed value picks the per-direction fitted strength.
-    let dehaze = settings.dehaze / 100.0;
-    let dehaze_amt = (dehaze * Calibration::signed(calib.dehaze_strength, dehaze)).clamp(-0.9, 0.9);
-    // Dehaze also moves saturation (haze desaturates; cutting it saturates).
-    let base_chroma = look.chroma * (1.0 + calib.dehaze_chroma * dehaze);
-    // Baseline exposure plus the user's exposure slider, in linear light.
-    let exposure_gain = 2.0f32.powf(look.exposure_ev + settings.exposure);
-    // Camera→sRGB with the profile's look matrix composed in, then the gray
-    // conversion (a rank-1 matrix: three identical weight rows) for
-    // Monochrome — all one matrix, so the pixel loop stays branch-free.
-    let cam = color::cam_to_srgb(&raw.metadata.color_matrix);
-    let mut cam2rgb = match &look.look_matrix {
-        Some(m) => color::mat3_mul(m, &cam),
-        None => cam,
-    };
-    if let Some(w) = look.mono {
-        cam2rgb = color::mat3_mul(&[w, w, w], &cam2rgb);
-    }
-    // Tone LUT: the profile's base curve with the user's `ToneCurve` (when any
-    // tonal slider is non-zero) composed on top as a delta; skipped entirely
-    // when neither contributes. Color adjust is applied per pixel and
-    // short-circuits at defaults.
-    // Highlight shoulder (part of the camera look): soft-knee the linear
-    // value into the clip instead of slamming into it, like Lightroom's
-    // rolloff under +EV. Inactive at softness 0 and for Linear.
-    let [knee, soft] = look.shoulder;
-    let shoulder = move |p: [f32; 3]| -> [f32; 3] {
-        if soft <= 0.0 {
-            return p;
-        }
-        p.map(|v| {
-            if v > knee {
-                knee + (v - knee) / (1.0 + soft * (v - knee))
-            } else {
-                v
-            }
-        })
-    };
-    let slider_tone = ToneCurve::from_settings(settings, calib);
-    let tone_lut: Option<[f32; TONE_LUT_SIZE]> =
-        (look.tone.is_some() || slider_tone.is_some() || dehaze_amt != 0.0).then(|| {
-            std::array::from_fn(|i| {
-                let mut v = i as f32 / (TONE_LUT_SIZE - 1) as f32;
-                if let Some(spline) = &look.tone {
-                    v = spline.eval(v).clamp(0.0, 1.0);
-                }
-                if dehaze_amt != 0.0 {
-                    // + removes the veil (levels toward black); − blends it
-                    // back in. The fitted contrast term rebalances either way.
-                    v = if dehaze_amt > 0.0 {
-                        ((v - dehaze_amt) / (1.0 - dehaze_amt)).clamp(0.0, 1.0)
-                    } else {
-                        v * (1.0 + dehaze_amt) - dehaze_amt
-                    };
-                    v = contrast_blend(v, calib.dehaze_contrast * dehaze);
-                }
-                if let Some(tone) = &slider_tone {
-                    v = tone.apply(v);
-                }
-                v
-            })
-        });
-    let color_adj = ColorAdjust::from_settings(settings, base_chroma, look.chroma_by_luma, calib);
+    let pipeline = DisplayPipeline::new(raw, settings, calib);
 
     // If any mask uses a range refinement or an Auto Mask brush stroke,
     // precompute the pre-local display-referred value per pixel so
@@ -1801,35 +1916,8 @@ fn develop_display(
     // in the main loop below (up to, but not including, the local passes
     // themselves).
     let needs_pixels = settings.masks.iter().any(Mask::needs_pixels);
-    let pre_local_pixel = |cam: [f32; 3]| -> [f32; 3] {
-        let lin = [
-            cam[0] * wb[0] * exposure_gain,
-            cam[1] * wb[1] * exposure_gain,
-            cam[2] * wb[2] * exposure_gain,
-        ];
-        let srgb = color::mat3_apply(&cam2rgb, lin);
-        let srgb = color::clip_highlights(shoulder(srgb));
-        let mut disp = [
-            color::srgb_gamma(srgb[0]),
-            color::srgb_gamma(srgb[1]),
-            color::srgb_gamma(srgb[2]),
-        ];
-        if let Some(lut) = &tone_lut {
-            for c in &mut disp {
-                *c = lut[(*c * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
-            }
-        }
-        if let Some(adj) = &color_adj {
-            disp = adj.apply(disp);
-        }
-        disp
-    };
-    let pre_local_disp: Option<Vec<[f32; 3]>> = needs_pixels.then(|| match denoise.as_ref() {
-        Some(pass) => (0..out_w * out_h)
-            .map(|i| pre_local_pixel(denoised_camera_pixel(working, pass, i % out_w, i / out_w)))
-            .collect(),
-        None => working.cam.iter().copied().map(pre_local_pixel).collect(),
-    });
+    let pre_local_disp: Option<Vec<[f32; 3]>> =
+        needs_pixels.then(|| pre_local_pixels(working, denoise.as_ref(), &pipeline));
 
     // Local-adjustment masks, rasterized to coverage over this render's
     // pixels. Rasterizing can be real work for full-res renders, so honor
@@ -1858,30 +1946,7 @@ fn develop_display(
                     let cam = $camera;
                     let ox = $x;
                     let px = $pixel;
-                    // White balance + exposure, in linear light.
-                    let lin = [
-                        cam[0] * wb[0] * exposure_gain,
-                        cam[1] * wb[1] * exposure_gain,
-                        cam[2] * wb[2] * exposure_gain,
-                    ];
-                    // Camera-native → linear sRGB (mono mix composed into the
-                    // matrix), then the linear-light shoulder and gamut-clip.
-                    let srgb = color::mat3_apply(&cam2rgb, lin);
-                    let srgb = color::clip_highlights(shoulder(srgb));
-                    // Display-referred tone + color adjustments.
-                    let mut disp = [
-                        color::srgb_gamma(srgb[0]),
-                        color::srgb_gamma(srgb[1]),
-                        color::srgb_gamma(srgb[2]),
-                    ];
-                    if let Some(lut) = &tone_lut {
-                        for c in &mut disp {
-                            *c = lut[(*c * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
-                        }
-                    }
-                    if let Some(adj) = &color_adj {
-                        disp = adj.apply(disp);
-                    }
+                    let mut disp = pipeline.apply(cam);
                     for pass in &locals {
                         let c = pass.coverage[oy * out_w + ox] * pass.opacity;
                         if c > 0.0 {
@@ -1963,6 +2028,46 @@ fn apply_geometry(
         width,
         height,
         rgba,
+    }
+}
+
+fn apply_mask_geometry(
+    rendered: RenderedMaskCoverage,
+    exif_orientation: crate::metadata::Orientation,
+    settings: &DevelopSettings,
+) -> RenderedMaskCoverage {
+    use crate::metadata::Orientation;
+
+    let RenderedMaskCoverage {
+        mut width,
+        mut height,
+        mut coverage,
+    } = rendered;
+    for orientation in [Some(exif_orientation), settings.orientation]
+        .into_iter()
+        .flatten()
+    {
+        if orientation != Orientation::Normal {
+            let (values, next_width, next_height) =
+                crate::geometry::apply_orientation_scalar(&coverage, width, height, orientation);
+            coverage = values;
+            width = next_width;
+            height = next_height;
+        }
+    }
+    if let Some(crop) = &settings.crop {
+        if !crop.is_full_frame() {
+            let (values, next_width, next_height) =
+                crate::geometry::apply_crop_straighten_scalar(&coverage, width, height, crop);
+            coverage = values;
+            width = next_width;
+            height = next_height;
+        }
+    }
+    RenderedMaskCoverage {
+        width,
+        height,
+        coverage,
     }
 }
 
@@ -2968,6 +3073,124 @@ mod tests {
             px(&plain_out, 13, 8),
             "without auto mask the same stroke must bleed onto the bright side"
         );
+    }
+
+    #[test]
+    fn rendered_mask_coverage_is_pixel_aware_and_applies_opacity_once() {
+        let raw = synth_raw(
+            16,
+            16,
+            1000,
+            [1.0; 4],
+            None,
+            |x, _| if x < 8 { 20 } else { 240 },
+        );
+        let mask = Mask {
+            components: vec![MaskComponent::new(MaskGeometry::Brush {
+                strokes: vec![BrushStroke {
+                    points: vec![
+                        StrokePoint {
+                            pos: [0.15, 0.5],
+                            pressure: 1.0,
+                        },
+                        StrokePoint {
+                            pos: [0.85, 0.5],
+                            pressure: 1.0,
+                        },
+                    ],
+                    size: 0.2,
+                    feather: 0.0,
+                    flow: 1.0,
+                    density: 1.0,
+                    erase: false,
+                    auto_mask: true,
+                }],
+            })],
+            adjustments: LocalAdjustments::default(),
+            invert: false,
+            opacity: 0.5,
+        };
+        let settings = DevelopSettings {
+            masks: vec![mask.clone()],
+            ..linear_settings()
+        };
+        let renderer = CpuRenderer::default();
+        let working = renderer
+            .working_image(&raw, &RenderParams::full(), None)
+            .unwrap();
+        let rendered = renderer
+            .render_mask_coverage(&working, &raw, &settings, &mask, None)
+            .unwrap();
+
+        let at = |x: usize, y: usize| rendered.coverage[y * rendered.width + x];
+        assert_eq!((rendered.width, rendered.height), (16, 16));
+        assert!(
+            (at(3, 8) - 0.5).abs() < 1e-6,
+            "full geometric coverage must carry mask opacity exactly once"
+        );
+        assert_eq!(
+            at(13, 8),
+            0.0,
+            "the render-derived overlay must reject the opposite side of the edge"
+        );
+    }
+
+    #[test]
+    fn rendered_mask_coverage_aligns_with_final_orientation() {
+        let mut raw = synth_raw(8, 4, 1000, [1.0; 4], None, |_, _| 200);
+        raw.metadata.orientation = Orientation::Rotate90;
+        let mask = Mask {
+            components: vec![MaskComponent::new(MaskGeometry::Brush {
+                strokes: vec![BrushStroke {
+                    points: vec![StrokePoint {
+                        pos: [0.5, 0.125],
+                        pressure: 1.0,
+                    }],
+                    size: 0.15,
+                    feather: 0.0,
+                    flow: 1.0,
+                    density: 1.0,
+                    erase: false,
+                    auto_mask: false,
+                }],
+            })],
+            adjustments: LocalAdjustments::default(),
+            invert: false,
+            opacity: 1.0,
+        };
+        let settings = DevelopSettings {
+            masks: vec![mask.clone()],
+            ..linear_settings()
+        };
+        let renderer = CpuRenderer::default();
+        let working = renderer
+            .working_image(&raw, &RenderParams::full(), None)
+            .unwrap();
+        let rendered = renderer
+            .render_mask_coverage(&working, &raw, &settings, &mask, None)
+            .unwrap();
+
+        assert_eq!((rendered.width, rendered.height), (4, 8));
+        assert!(rendered.coverage[rendered.width + 2] > 0.0);
+        assert_eq!(rendered.coverage[6 * rendered.width + 2], 0.0);
+    }
+
+    #[test]
+    fn rendered_mask_coverage_reserves_none_for_cancellation() {
+        let raw = synth_raw(4, 4, 1000, [1.0; 4], None, |_, _| 200);
+        let mask = full_mask(LocalAdjustments::default());
+        let settings = DevelopSettings {
+            masks: vec![mask.clone()],
+            ..Default::default()
+        };
+        let renderer = CpuRenderer::default();
+        let working = renderer
+            .working_image(&raw, &RenderParams::full(), None)
+            .unwrap();
+        let cancel = AtomicBool::new(true);
+        assert!(renderer
+            .render_mask_coverage(&working, &raw, &settings, &mask, Some(&cancel))
+            .is_none());
     }
 
     #[test]

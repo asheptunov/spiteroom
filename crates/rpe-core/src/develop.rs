@@ -614,15 +614,20 @@ impl Mask {
     /// display-referred pixels: a range refinement, or an Auto Mask brush
     /// stroke. Masks that need neither never pay for the extra buffer.
     pub fn needs_pixels(&self) -> bool {
-        !self.adjustments.is_identity()
-            && self.opacity > 0.0
-            && self.components.iter().any(|c| {
-                c.range.is_some()
-                    || matches!(
-                        &c.geometry,
-                        MaskGeometry::Brush { strokes } if strokes.iter().any(|s| s.auto_mask)
-                    )
-            })
+        !self.adjustments.is_identity() && self.opacity > 0.0 && self.coverage_needs_pixels()
+    }
+
+    /// Whether the coverage itself depends on image pixels, independent of
+    /// whether the mask currently has a visible local adjustment. The overlay
+    /// uses this while a newly painted identity mask is still being edited.
+    pub(crate) fn coverage_needs_pixels(&self) -> bool {
+        self.components.iter().any(|component| {
+            component.range.is_some()
+                || matches!(
+                    &component.geometry,
+                    MaskGeometry::Brush { strokes } if strokes.iter().any(|stroke| stroke.auto_mask)
+                )
+        })
     }
 }
 

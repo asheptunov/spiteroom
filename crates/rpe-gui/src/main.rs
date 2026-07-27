@@ -45,11 +45,11 @@ use rpe_catalog::{
 use rpe_core::{
     geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, CombineOp, Crop, DevelopSettings,
     ExportFormat, LocalAdjustments, Mask, MaskComponent, MaskGeometry, Orientation, Profile,
-    RangeChannel, RangeMask, RenderedImage, RgbHistogram, StrokePoint, WhiteBalance,
-    DEFAULT_JPEG_QUALITY,
+    RangeChannel, RangeMask, RenderedImage, RenderedMaskCoverage, RgbHistogram, StrokePoint,
+    WhiteBalance, DEFAULT_JPEG_QUALITY,
 };
 
-use develop_preview::LivePreview;
+use develop_preview::{LivePreview, PreviewOptions};
 use export::{ExportJob, Exporter};
 use import::{ImportOutcome, Importer};
 use keymap::{Action, InputContext, Keymap, MouseGesture};
@@ -1154,14 +1154,25 @@ enum MaskHandle {
     RectMax,
 }
 
-/// A rasterized coverage overlay, kept until the mask it was built from, the
-/// grid dims, or the view crop change (#270: coverage depends on the view
-/// crop now, so a crop change with an unchanged mask must still rebuild it).
+/// A pixel-aware mask overlay matching one accepted live-preview generation.
 struct OverlayCache {
-    mask: Mask,
+    generation: u64,
+    mask_index: usize,
     dims: (usize, usize),
     view: Crop,
     tex: egui::TextureHandle,
+}
+
+fn mask_overlay_image(coverage: &RenderedMaskCoverage) -> egui::ColorImage {
+    let pixels = coverage
+        .coverage
+        .iter()
+        .map(|&value| {
+            let alpha = (value * OVERLAY_ALPHA).clamp(0.0, 1.0);
+            egui::Color32::from_rgba_unmultiplied(255, 60, 60, (alpha * 255.0) as u8)
+        })
+        .collect();
+    egui::ColorImage::new([coverage.width, coverage.height], pixels)
 }
 
 /// A rasterized clipping overlay, kept until the source buffer, visible ends,
@@ -1443,9 +1454,6 @@ fn middle_drag_delta(
     }
 }
 
-/// Overlay coverage grid long-edge, in pixels. Coverage is resolution
-/// independent, so this only trades overlay crispness for rebuild cost.
-const OVERLAY_LONG: usize = 512;
 /// Peak alpha of the red coverage tint at full coverage (Lightroom-ish 50%).
 const OVERLAY_ALPHA: f32 = 0.5;
 /// Clip-overlay flash rate when `Settings.clip_overlay_flash` is enabled.
@@ -4480,8 +4488,25 @@ impl RpeApp {
             // overlay in place of the photo (never during crop mode, which
             // needs the real frame under its rect).
             let mask_view = self.sharpen_mask_view && !cropping;
-            self.preview
-                .update(ctx, active_id, &path, settings, downsample, mask_view);
+            let mask_overlay = (!cropping && !mask_view)
+                .then(|| {
+                    self.mask_edit
+                        .as_ref()
+                        .filter(|edit| edit.show_overlay)
+                        .and_then(|edit| edit.active)
+                })
+                .flatten();
+            self.preview.update(
+                ctx,
+                active_id,
+                &path,
+                settings,
+                PreviewOptions {
+                    downsample,
+                    sharpen_mask: mask_view,
+                    mask_overlay,
+                },
+            );
 
             let compare = if cropping {
                 BeforeAfter::default()
@@ -4496,8 +4521,10 @@ impl RpeApp {
                     active_id,
                     &path,
                     &before_settings,
-                    downsample,
-                    false,
+                    PreviewOptions {
+                        downsample,
+                        ..Default::default()
+                    },
                 );
             }
 
@@ -5606,11 +5633,9 @@ impl RpeApp {
         }
     }
 
-    /// Build (or reuse) and paint the active mask's coverage overlay over
-    /// `img_rect`. Cached by mask value + grid dims + view crop, so it only
-    /// rebuilds when the mask changes (a new stroke, edited param), the
-    /// aspect changes, or the crop changes (#270: coverage depends on it now,
-    /// even for a mask whose own value didn't change).
+    /// Build (or reuse) and paint the active mask's exact render-derived
+    /// coverage over `img_rect`. Coverage already includes mask opacity and all
+    /// pixel gates; this layer only applies the red visualization tint.
     fn draw_coverage_overlay(&mut self, ui: &egui::Ui, ctx: &egui::Context, img_rect: egui::Rect) {
         let show = self.mask_edit.as_ref().is_some_and(|e| e.show_overlay);
         let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
@@ -5619,52 +5644,37 @@ impl RpeApp {
         if !show || idx >= self.working.masks.len() {
             return;
         }
-
-        // Grid: ~OVERLAY_LONG on the long edge, in the frame's aspect.
-        let aspect = img_rect.width() / img_rect.height().max(1.0);
-        let (w, h) = if aspect >= 1.0 {
-            (
-                OVERLAY_LONG,
-                (OVERLAY_LONG as f32 / aspect).round() as usize,
-            )
-        } else {
-            (
-                (OVERLAY_LONG as f32 * aspect).round() as usize,
-                OVERLAY_LONG,
-            )
+        let Some(id) = self.session.active_id() else {
+            return;
         };
-        let (w, h) = (w.max(1), h.max(1));
+        let Some(path) = self.asset(id).map(|asset| asset.path.clone()) else {
+            return;
+        };
+        let generation = self.preview.shown_generation();
+        let Some(coverage) = self.preview.mask_coverage_for(id, &path, idx) else {
+            // A newer photo/settings generation is still rendering. Do not
+            // flash the old geometric or pixel-aware coverage over it.
+            return;
+        };
+        let (w, h) = (coverage.width, coverage.height);
         let view = self.working.crop.unwrap_or_default();
 
         let stale = self
             .mask_edit
             .as_ref()
             .and_then(|e| e.overlay.as_ref())
-            .is_none_or(|o| {
-                o.dims != (w, h) || o.view != view || o.mask != self.working.masks[idx]
+            .is_none_or(|overlay| {
+                overlay.generation != generation
+                    || overlay.mask_index != idx
+                    || overlay.dims != (w, h)
+                    || overlay.view != view
             });
         if stale {
-            let mask = &self.working.masks[idx];
-            let (ow, oh) = oriented_from_view(img_rect.size(), view);
-            let cov = rpe_core::coverage_in_frame(
-                mask,
-                w,
-                h,
-                (ow.round() as usize, oh.round() as usize),
-                view,
-            );
-            let opacity = mask.opacity.clamp(0.0, 1.0);
-            let pixels: Vec<egui::Color32> = cov
-                .iter()
-                .map(|&c| {
-                    let a = (c * opacity * OVERLAY_ALPHA).clamp(0.0, 1.0);
-                    egui::Color32::from_rgba_unmultiplied(255, 60, 60, (a * 255.0) as u8)
-                })
-                .collect();
-            let image = egui::ColorImage::new([w, h], pixels);
+            let image = mask_overlay_image(coverage);
             let tex = ctx.load_texture("mask_overlay", image, egui::TextureOptions::LINEAR);
             let cache = OverlayCache {
-                mask: mask.clone(),
+                generation,
+                mask_index: idx,
                 dims: (w, h),
                 view,
                 tex,
@@ -9140,6 +9150,18 @@ mod smoke {
     use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
 
     #[test]
+    fn mask_overlay_tints_effective_coverage_without_reapplying_opacity() {
+        let image = mask_overlay_image(&RenderedMaskCoverage {
+            width: 3,
+            height: 1,
+            coverage: vec![0.0, 0.5, 1.0],
+        });
+        assert_eq!(image.pixels[0].a(), 0);
+        assert_eq!(image.pixels[1].a(), 63);
+        assert_eq!(image.pixels[2].a(), 127);
+    }
+
+    #[test]
     fn ensure_catalog_parent_creates_missing_directory() {
         let root = tempfile::tempdir().unwrap();
         let catalog = root.path().join("missing").join("catalog.rpedb");
@@ -10972,6 +10994,18 @@ mod smoke {
         let (mut app, _ids) = app_with_photos(1);
         app.enter_mask_mode();
         app.add_geometry_mask(default_radial_geometry());
+        let id = app.session.active_id().expect("active test asset");
+        let path = app.asset(id).expect("test asset").path.clone();
+        app.preview.seed_mask_coverage_for_test(
+            id,
+            &path,
+            0,
+            RenderedMaskCoverage {
+                width: 2,
+                height: 2,
+                coverage: vec![1.0; 4],
+            },
+        );
 
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 150.0));
         let mut harness = egui_kittest::Harness::new_ui_state(
