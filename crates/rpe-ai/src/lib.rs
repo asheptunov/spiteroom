@@ -202,9 +202,10 @@ pub const SUBJECT_MODEL: ModelSpec = ModelSpec {
 /// facade and a glass tower from sky and pavement. ~2.1 s CPU inference.
 pub const SEMANTIC_MODEL: ModelSpec = ModelSpec {
     name: "ade20k-resnet50-ppm.onnx",
-    // NOTE: this asset must be uploaded to a *publicly readable* release before
-    // first-run download works for end users — `fetch_model` is unauthenticated.
-    url: "https://github.com/asheptunov/raw-photo-editor/releases/download/ai-models/ade20k-resnet50-ppm.onnx",
+    // Hosted on a separate public repo, not this one — `raw-photo-editor` is
+    // private and `fetch_model` is unauthenticated, so a release asset here
+    // would 404 for end users. Mirrors SUBJECT_MODEL's off-repo hosting.
+    url: "https://github.com/bryanw121/rpe-ai-models/releases/download/ai-models/ade20k-resnet50-ppm.onnx",
     sha256: "97022dd1fb08c6d823b79c00def4c6f3d8c49a5da3bfbcc90252bbd7b3b010d9",
     bytes: 187_049_454,
     side: 576,

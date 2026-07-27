@@ -89,16 +89,21 @@ impl SemanticBackend for SemanticModel {
         // Trust the graph's own spatial dims rather than assuming `side`: the
         // decoder interpolates to its configured output grid, which need not
         // match the input side if the export ever changes.
-        let dims: Vec<usize> = shape.iter().map(|&d| d as usize).collect();
-        let (h_out, w_out) = match dims.as_slice() {
-            [_, _, oh, ow] => (*oh, *ow),
-            other => {
-                return Err(AiError::Inference(format!(
-                    "expected a 4-D [1,C,H,W] output, got {other:?}"
-                )))
-            }
-        };
+        let (h_out, w_out) = output_dims(shape)?;
         class_coverage(data, ADE20K_CLASSES, h_out, w_out, classes)
+    }
+}
+
+/// Extract `(h, w)` from a `[1, C, H, W]` output shape. Split from
+/// [`SemanticModel::segment_classes`] so the shape-validation logic is
+/// unit-testable without the 187 MB weights or a live `ort::Session`.
+pub(crate) fn output_dims(shape: &[i64]) -> Result<(usize, usize), AiError> {
+    let dims: Vec<usize> = shape.iter().map(|&d| d as usize).collect();
+    match dims.as_slice() {
+        [_, _, h, w] => Ok((*h, *w)),
+        other => Err(AiError::Inference(format!(
+            "expected a 4-D [1,C,H,W] output, got {other:?}"
+        ))),
     }
 }
 
@@ -250,6 +255,24 @@ mod tests {
     fn sky_is_ade20k_class_two() {
         // Verified against object150_info.csv, which is 1-based: row 3 is sky.
         assert_eq!(SemanticTarget::Sky.classes(), &[2]);
+    }
+
+    #[test]
+    fn output_dims_reads_h_w_from_a_4d_shape() {
+        assert_eq!(output_dims(&[1, 150, 72, 72]).unwrap(), (72, 72));
+        // Non-square is legitimate too (a non-square input side).
+        assert_eq!(output_dims(&[1, 150, 40, 64]).unwrap(), (40, 64));
+    }
+
+    #[test]
+    fn output_dims_rejects_a_non_4d_shape() {
+        // Missing the batch dim.
+        assert!(matches!(
+            output_dims(&[150, 72, 72]),
+            Err(AiError::Inference(_))
+        ));
+        // Missing the spatial dims entirely.
+        assert!(matches!(output_dims(&[1, 150]), Err(AiError::Inference(_))));
     }
 
     #[test]
