@@ -65,7 +65,8 @@ impl SubjectModel {
 
 impl SubjectBackend for SubjectModel {
     fn segment(&mut self, rgb: &[u8], w: usize, h: usize) -> Result<Coverage, AiError> {
-        let chw = preprocess(rgb, w, h, self.side)?;
+        let spec = crate::SUBJECT_MODEL;
+        let chw = preprocess(rgb, w, h, self.side, spec.mean, spec.std)?;
         let side = self.side;
         let tensor = Tensor::from_array(([1usize, 3, side, side], chw))
             .map_err(|e| AiError::Inference(e.to_string()))?;
@@ -80,10 +81,19 @@ impl SubjectBackend for SubjectModel {
     }
 }
 
-/// ISNet preprocessing: validate, bilinear-resize to `side`², scale to
-/// `[0,1]`, shift by mean 0.5 (std 1.0), NCHW. Split from [`SubjectModel`] so
-/// the tensor recipe is unit-testable without the 176 MB weights.
-fn preprocess(rgb: &[u8], w: usize, h: usize, side: usize) -> Result<Vec<f32>, AiError> {
+/// Shared preprocessing: validate, bilinear-resize to `side`², scale to
+/// `[0,1]`, apply `(v - mean) / std` per channel, NCHW. Split from
+/// [`SubjectModel`] so the tensor recipe is unit-testable without weights, and
+/// parameterized by mean/std so the ISNet and ADE20K models share one path
+/// (ISNet is mean 0.5 / std 1.0, i.e. the original `v/255 - 0.5`).
+pub(crate) fn preprocess(
+    rgb: &[u8],
+    w: usize,
+    h: usize,
+    side: usize,
+    mean: [f32; 3],
+    std: [f32; 3],
+) -> Result<Vec<f32>, AiError> {
     if w == 0 || h == 0 || rgb.len() < w * h * 3 {
         return Err(AiError::BadInput(format!(
             "expected {w}x{h}x3 = {} bytes, got {}",
@@ -95,7 +105,7 @@ fn preprocess(rgb: &[u8], w: usize, h: usize, side: usize) -> Result<Vec<f32>, A
     let mut chw = vec![0f32; 3 * side * side];
     for i in 0..side * side {
         for c in 0..3 {
-            chw[c * side * side + i] = resized[i * 3 + c] as f32 / 255.0 - 0.5;
+            chw[c * side * side + i] = (resized[i * 3 + c] as f32 / 255.0 - mean[c]) / std[c];
         }
     }
     Ok(chw)
@@ -183,11 +193,16 @@ mod tests {
         }
     }
 
+    /// ISNet's mean/std, spelled out so these tests read the same as before the
+    /// preprocess generalization.
+    const ISNET_MEAN: [f32; 3] = [0.5, 0.5, 0.5];
+    const ISNET_STD: [f32; 3] = [1.0, 1.0, 1.0];
+
     #[test]
     fn preprocess_normalizes_and_lays_out_nchw() {
         // A 1x1 pure-red pixel at side 2: R plane = (255/255 - 0.5) = 0.5,
         // G/B planes = -0.5, planes contiguous in NCHW order.
-        let chw = preprocess(&[255, 0, 0], 1, 1, 2).unwrap();
+        let chw = preprocess(&[255, 0, 0], 1, 1, 2, ISNET_MEAN, ISNET_STD).unwrap();
         assert_eq!(chw.len(), 3 * 2 * 2);
         assert!(chw[..4].iter().all(|&v| (v - 0.5).abs() < 1e-6), "R plane");
         assert!(
@@ -199,13 +214,56 @@ mod tests {
     #[test]
     fn preprocess_rejects_undersized_or_empty_input() {
         assert!(matches!(
-            preprocess(&[0u8; 10], 4, 4, 2),
+            preprocess(&[0u8; 10], 4, 4, 2, ISNET_MEAN, ISNET_STD),
             Err(AiError::BadInput(_))
         ));
         assert!(matches!(
-            preprocess(&[], 0, 4, 2),
+            preprocess(&[], 0, 4, 2, ISNET_MEAN, ISNET_STD),
             Err(AiError::BadInput(_))
         ));
+    }
+
+    #[test]
+    fn preprocess_bit_identical_to_isnet_recipe() {
+        // Select Subject and Select Background must be byte-for-byte unchanged
+        // by the mean/std generalization (#236). Recompute the pre-change
+        // formula (`v/255 - 0.5`) independently and require exact equality —
+        // not approximate — on a non-trivial input.
+        let (w, h, side) = (9usize, 5usize, 8usize);
+        let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 37 % 256) as u8).collect();
+
+        let spec = crate::SUBJECT_MODEL;
+        let got = preprocess(&rgb, w, h, side, spec.mean, spec.std).unwrap();
+
+        let resized = resize_rgb(&rgb, w, h, side, side);
+        let mut want = vec![0f32; 3 * side * side];
+        for i in 0..side * side {
+            for c in 0..3 {
+                want[c * side * side + i] = resized[i * 3 + c] as f32 / 255.0 - 0.5;
+            }
+        }
+        assert_eq!(got, want, "ISNet preprocessing must not have shifted");
+    }
+
+    #[test]
+    fn preprocess_applies_per_channel_mean_and_std() {
+        // ImageNet normalization: a mid-gray pixel maps to (0.5 - mean)/std,
+        // which differs per channel — proving std actually divides.
+        let spec = crate::SEMANTIC_MODEL;
+        let chw = preprocess(&[128, 128, 128], 1, 1, 1, spec.mean, spec.std).unwrap();
+        for (c, (&got, (&mean, &std))) in chw
+            .iter()
+            .zip(spec.mean.iter().zip(spec.std.iter()))
+            .enumerate()
+        {
+            let want = (128.0 / 255.0 - mean) / std;
+            assert!(
+                (got - want).abs() < 1e-6,
+                "channel {c}: got {got}, want {want}"
+            );
+        }
+        // The three channels must not coincide, or the test would pass with std ignored.
+        assert!((chw[0] - chw[1]).abs() > 1e-3);
     }
 
     #[test]

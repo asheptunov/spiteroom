@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "236",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "An AI Select menu masks the sky, vegetation, water, buildings, people, or ground in one click, alongside subject and background."
+}

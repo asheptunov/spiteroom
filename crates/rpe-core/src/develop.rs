@@ -419,13 +419,61 @@ pub enum MaskGeometry {
         height: u32,
         #[serde(with = "raster_codec")]
         data: Vec<u8>,
+        /// Which AI selection baked this raster, for the mask list's label
+        /// (#236). `None` in catalogs written before targets existed, where the
+        /// only possible source was Select Subject.
+        #[serde(default)]
+        source: Option<RasterSource>,
     },
+}
+
+/// The AI selection a [`MaskGeometry::Raster`] came from.
+///
+/// An enum rather than a `String` so [`MaskGeometry`] stays `Clone`-cheap and
+/// the GUI's label lookup can return `&'static str`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RasterSource {
+    Subject,
+    Background,
+    Sky,
+    Vegetation,
+    Water,
+    Building,
+    Person,
+    Ground,
+}
+
+impl RasterSource {
+    /// Label for the mask list.
+    pub const fn label(self) -> &'static str {
+        match self {
+            RasterSource::Subject => "Subject",
+            RasterSource::Background => "Background",
+            RasterSource::Sky => "Sky",
+            RasterSource::Vegetation => "Vegetation",
+            RasterSource::Water => "Water",
+            RasterSource::Building => "Building",
+            RasterSource::Person => "Person",
+            RasterSource::Ground => "Ground",
+        }
+    }
 }
 
 impl MaskGeometry {
     /// Bake a `[0,1]` coverage buffer (row-major, `width`×`height`) into a
     /// [`MaskGeometry::Raster`], quantizing to `u8`.
     pub fn raster_from_coverage(width: u32, height: u32, coverage: &[f32]) -> Self {
+        Self::raster_from_coverage_with_source(width, height, coverage, None)
+    }
+
+    /// [`Self::raster_from_coverage`], recording which AI selection produced it
+    /// so the mask list can name it (#236).
+    pub fn raster_from_coverage_with_source(
+        width: u32,
+        height: u32,
+        coverage: &[f32],
+        source: Option<RasterSource>,
+    ) -> Self {
         debug_assert_eq!(coverage.len(), (width as usize) * (height as usize));
         let data = coverage
             .iter()
@@ -435,6 +483,7 @@ impl MaskGeometry {
             width,
             height,
             data,
+            source,
         }
     }
 
@@ -445,6 +494,16 @@ impl MaskGeometry {
     /// flag and range/combine still compose on top, as they would for any other
     /// raster — rather than depending on a component-level invert.
     pub fn raster_from_coverage_inverted(width: u32, height: u32, coverage: &[f32]) -> Self {
+        Self::raster_from_coverage_inverted_with_source(width, height, coverage, None)
+    }
+
+    /// [`Self::raster_from_coverage_inverted`], recording its AI source (#236).
+    pub fn raster_from_coverage_inverted_with_source(
+        width: u32,
+        height: u32,
+        coverage: &[f32],
+        source: Option<RasterSource>,
+    ) -> Self {
         debug_assert_eq!(coverage.len(), (width as usize) * (height as usize));
         let data = coverage
             .iter()
@@ -454,6 +513,7 @@ impl MaskGeometry {
             width,
             height,
             data,
+            source,
         }
     }
 }
@@ -1612,6 +1672,7 @@ mod tests {
             width,
             height,
             data: inv,
+            ..
         } = MaskGeometry::raster_from_coverage_inverted(5, 1, &coverage)
         else {
             panic!("expected a raster");
@@ -1619,6 +1680,83 @@ mod tests {
         assert_eq!((width, height), (5, 1));
         // 1-0=1→255, 1-1=0→0, 1-0.25=0.75→191, clamp(-0.3)=0→255, clamp(1.7)=1→0.
         assert_eq!(inv, vec![255, 0, 191, 255, 0]);
+    }
+
+    #[test]
+    fn raster_without_a_source_key_loads_as_subject() {
+        // Catalogs written before #236 have no `source`. They must still load,
+        // and the only AI selection that could have made them was Subject —
+        // so `None` is what the GUI renders as "Subject".
+        let json = serde_json::to_string(&MaskGeometry::raster_from_coverage(2, 1, &[1.0, 0.0]))
+            .expect("serializes");
+        let stripped = json.replace(",\"source\":null", "");
+        assert!(
+            !stripped.contains("source"),
+            "test needs a payload with no source key, got {stripped}"
+        );
+        let MaskGeometry::Raster { source, .. } =
+            serde_json::from_str::<MaskGeometry>(&stripped).expect("legacy raster still loads")
+        else {
+            panic!("expected a raster");
+        };
+        assert_eq!(source, None);
+    }
+
+    #[test]
+    fn raster_source_round_trips_and_labels() {
+        for want in [
+            RasterSource::Subject,
+            RasterSource::Background,
+            RasterSource::Sky,
+            RasterSource::Vegetation,
+            RasterSource::Water,
+            RasterSource::Building,
+            RasterSource::Person,
+            RasterSource::Ground,
+        ] {
+            let baked =
+                MaskGeometry::raster_from_coverage_with_source(2, 1, &[1.0, 0.0], Some(want));
+            let json = serde_json::to_string(&baked).expect("serializes");
+            let MaskGeometry::Raster { source, .. } =
+                serde_json::from_str::<MaskGeometry>(&json).expect("round-trips")
+            else {
+                panic!("expected a raster");
+            };
+            assert_eq!(source, Some(want));
+            assert!(!want.label().is_empty());
+        }
+    }
+
+    #[test]
+    fn the_plain_bake_constructors_record_no_source() {
+        // Requirement: the pre-#236 constructors keep their exact behavior.
+        for g in [
+            MaskGeometry::raster_from_coverage(2, 1, &[1.0, 0.0]),
+            MaskGeometry::raster_from_coverage_inverted(2, 1, &[1.0, 0.0]),
+        ] {
+            let MaskGeometry::Raster { source, .. } = g else {
+                panic!("expected a raster");
+            };
+            assert_eq!(source, None);
+        }
+    }
+
+    #[test]
+    fn labeling_a_raster_does_not_change_its_coverage_bytes() {
+        // The label is metadata: identical coverage must bake to identical data
+        // whether or not a source is attached.
+        let cov = [0.0f32, 0.5, 1.0];
+        let MaskGeometry::Raster { data: plain, .. } =
+            MaskGeometry::raster_from_coverage(3, 1, &cov)
+        else {
+            panic!("expected a raster");
+        };
+        let MaskGeometry::Raster { data: tagged, .. } =
+            MaskGeometry::raster_from_coverage_with_source(3, 1, &cov, Some(RasterSource::Sky))
+        else {
+            panic!("expected a raster");
+        };
+        assert_eq!(plain, tagged);
     }
 
     #[test]
