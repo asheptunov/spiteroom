@@ -101,6 +101,59 @@ rpe_throttle() {
 	esac
 }
 
+# rpe_require_free_space: check free space on the volume holding the
+# worktrees and cargo caches, and report whether a given requirement (in GiB)
+# is satisfiable. Follows the rpe_throttle() idiom above: branch on `uname -s`,
+# best-effort, never hard-fail on an unrecognized platform — an admission
+# check that can't determine free space must not itself become a blocker.
+#
+# Measured 2026-07-25: reserve 8G headroom for the OS/other apps, budget 6G
+# per lane, worst-observed single lane 13G. All three are overridable by env
+# var so a contributor with a large disk can raise or disable them.
+RPE_DISK_RESERVE_GB="${RPE_DISK_RESERVE_GB:-8}"
+RPE_DISK_LANE_BUDGET_GB="${RPE_DISK_LANE_BUDGET_GB:-6}"
+RPE_DISK_WORST_LANE_GB="${RPE_DISK_WORST_LANE_GB:-13}"
+
+# rpe_free_space_gb PATH: print free space in whole GiB on the filesystem
+# containing PATH, or nothing (empty stdout) if it can't be determined.
+rpe_free_space_gb() {
+	local path="${1:-.}"
+	local uname_s
+	uname_s="$(uname -s)"
+	case "$uname_s" in
+	Darwin | Linux)
+		df -Pk "$path" 2>/dev/null | awk 'NR==2 { printf "%d", $4 / 1048576 }'
+		;;
+	MINGW* | MSYS* | CYGWIN*)
+		df -Pk "$path" 2>/dev/null | awk 'NR==2 { printf "%d", $4 / 1048576 }'
+		;;
+	*)
+		return 1
+		;;
+	esac
+}
+
+# rpe_require_free_space JOB REQUIRED_GB [PATH]: block with ci_block (exit 3)
+# unless free space on PATH's filesystem (default: repo root) is at least
+# REQUIRED_GB. Disable entirely with RPE_DISK_CHECK=0 (for a contributor with
+# a large disk). If free space can't be determined on this platform, warn and
+# continue rather than blocking on an unknown.
+rpe_require_free_space() {
+	local job="$1" required_gb="$2" path="${3:-$RPE_REPO_ROOT}"
+	[[ "${RPE_DISK_CHECK:-1}" != 0 ]] || return 0
+
+	local free_gb
+	free_gb="$(rpe_free_space_gb "$path")"
+	if [[ -z "$free_gb" ]]; then
+		ci_warn "could not determine free space on '$path'; skipping disk admission check"
+		return 0
+	fi
+
+	if ((free_gb < required_gb)); then
+		ci_block "$job" "not enough free disk: ${free_gb}G free, need ${required_gb}G on '$path'. Levers: cap the compiler cache, clean an idle lane's rebuildable target dir, or run scripts/reap-lanes.sh for genuinely finished work."
+	fi
+}
+
 ci_run() {
 	local job="$1"
 	shift
