@@ -18,7 +18,8 @@ enforces that it is.
    done, scope your PR to the genuine remainder and note in the PR what already
    landed. (Example: #38's render half was already fixed by the anchored-WB
    work, so its PR covered only the remaining UI gap plus a regression test.)
-3. Branch from `main`: `area/short-slug` (e.g. `render/demosaic`, `gui/filmstrip`).
+3. Branch from `main`: `feat/issue-NN-short-slug` or `fix/issue-NN-short-slug`
+   (e.g. `feat/issue-276-versions-gui`, `fix/issue-89-recover-noise-stack`).
 4. Commit using [Conventional Commits](https://www.conventionalcommits.org/)
    (`feat:`, `fix:`, `perf:`, `refactor:`, `docs:`, `test:`, `chore:`). Keep the
    subject to one line.

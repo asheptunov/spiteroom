@@ -121,10 +121,7 @@ rpe_free_space_gb() {
 	local uname_s
 	uname_s="$(uname -s)"
 	case "$uname_s" in
-	Darwin | Linux)
-		df -Pk "$path" 2>/dev/null | awk 'NR==2 { printf "%d", $4 / 1048576 }'
-		;;
-	MINGW* | MSYS* | CYGWIN*)
+	Darwin | Linux | MINGW* | MSYS* | CYGWIN*)
 		df -Pk "$path" 2>/dev/null | awk 'NR==2 { printf "%d", $4 / 1048576 }'
 		;;
 	*)
@@ -151,6 +148,14 @@ rpe_require_free_space() {
 
 	if ((free_gb < required_gb)); then
 		ci_block "$job" "not enough free disk: ${free_gb}G free, need ${required_gb}G on '$path'. Levers: cap the compiler cache, clean an idle lane's rebuildable target dir, or run scripts/reap-lanes.sh for genuinely finished work."
+	fi
+
+	# Admission passed, but warn if the worst-observed single lane could still
+	# exhaust the disk on top of what's already committed (reserve). This does
+	# not block: it's a heads-up for a lane that might be larger than the
+	# common case, not a hard requirement.
+	if ((free_gb < RPE_DISK_RESERVE_GB + RPE_DISK_WORST_LANE_GB)); then
+		ci_warn "free disk (${free_gb}G) is below reserve + worst-observed lane size (${RPE_DISK_RESERVE_GB}G + ${RPE_DISK_WORST_LANE_GB}G); a larger-than-typical lane could exhaust the disk"
 	fi
 }
 
