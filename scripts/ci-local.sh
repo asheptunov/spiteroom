@@ -60,6 +60,14 @@ done
 # above shifted it away) so a Darwin/Linux re-exec replays the same invocation.
 rpe_throttle ${orig_args[@]+"${orig_args[@]}"}
 
+# Admission control: refuse to start a build when the disk is already too
+# tight for one lane's worth of headroom (reserve + lane budget). See
+# rpe_require_free_space() in scripts/ci/lib.sh for the measured thresholds
+# and RPE_DISK_CHECK / RPE_DISK_RESERVE_GB / RPE_DISK_LANE_BUDGET_GB to
+# override or disable. This is a local convenience gate, not a required CI
+# check: it exits 3 (BLOCKED), same code as a missing prerequisite.
+rpe_require_free_space "ci-local" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET_GB))"
+
 run_job() {
 	local job="$1" status script
 	local -a args=()

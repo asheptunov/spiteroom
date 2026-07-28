@@ -281,6 +281,23 @@ store but have independent working trees, indexes, and branches.
 
 ### Create a lane
 
+**Before creating the worktree, check free disk space.** A new lane's target-dir
+is the exact pressure that exhausts a nearly-full disk, and catching that at
+first build is too late — the lane (and its git worktree, its cargo config)
+already exists. From the main checkout:
+
+```bash
+source scripts/ci/lib.sh
+rpe_require_free_space "lane-create" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET_GB))"
+```
+
+If it blocks, don't widen parallelism to work around it — queue the lane and
+free space first (cap the compiler cache, clean an idle lane's rebuildable
+target dir, or run `scripts/reap-lanes.sh` for genuinely finished work). This
+check is optional tooling (see **Optionality model** below): it protects a
+local convenience workflow, not a required gate, and is skippable with
+`RPE_DISK_CHECK=0`.
+
 Create the worktree under `.claude/worktrees/<name>`, then **immediately** write
 a worktree-local cargo config so it doesn't share the main target-dir:
 
@@ -331,3 +348,46 @@ Remove-Item -Recurse -Force "C:/Users/andri/.cache/rpe-target-$lane"   # optiona
 - If a lane runs the GUI, two instances can both open windows, but watch for
   fixed config/cache paths that both instances would read/write; parameterize
   per lane if it matters.
+
+### Admission control
+
+A transcript audit of implementer stalls found the overwhelming majority were
+environmental — a full disk, not a design decision — and that starting several
+lanes at once on a nearly-full disk can make them **fail simultaneously and
+correlatedly**, costing hours per lane. `scripts/reap-lanes.sh` only reclaims
+space from finished (merged/closed) lanes; it cannot free a single byte during
+a live-lane disk-pressure incident, because it deliberately leaves dirty and
+open lanes alone. Cleanup is a recovery lever for finished work, never a fix
+for pressure from lanes that are still running.
+
+The mechanism that actually helps is **a gate before work starts**, not a
+better janitor:
+
+- **Admission rule:** a new lane should not start unless
+  `free space >= reserve + one lane budget` (see the measured, overridable
+  thresholds `RPE_DISK_RESERVE_GB` / `RPE_DISK_LANE_BUDGET_GB` /
+  `RPE_DISK_WORST_LANE_GB` next to `rpe_require_free_space()` in
+  `scripts/ci/lib.sh`). When the arithmetic doesn't allow a lane, **queue it**
+  — never widen parallelism because the DAG looks wide.
+- **Leave the lane clean.** A dirty lane (uncommitted changes, unmerged
+  branch) can never be reclaimed by the reaper and pins its target-dir's
+  gigabytes indefinitely. Commit or discard before stepping away from a lane.
+
+#### Optionality model
+
+Everything in this repo's tooling falls into exactly one of three tiers:
+
+| Tier | What it is | Obligation |
+| --- | --- | --- |
+| Required | Correctness gates every contributor must pass | Must not depend on optional tooling |
+| Recommended | Conventions that make lanes cheap and reclaimable | Documented, not enforced |
+| Optional | Personal tooling (reaper, skills, tier agents) | Must be ignorable with zero loss |
+
+The governing rule: **no required workflow may depend on optional tooling.**
+`scripts/reap-lanes.sh` is Optional, not generic infrastructure — it pins a
+specific origin, needs authenticated `gh`, and checks for this repo's
+`AGENTS.md` — so nothing required may call it, and a contributor who never
+touches it loses nothing. The disk-admission check above is similarly
+Optional/Recommended: it can warn and block the *local* `ci-local.sh`
+convenience script, but it is not and must not become a required gate that a
+contributor without the override env vars can't satisfy or bypass.
