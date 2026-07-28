@@ -69,6 +69,12 @@ pub enum CatalogError {
 
     #[error("catalog integrity check failed: {0:?}")]
     IntegrityFailed(IntegrityReport),
+
+    #[error("tag name cannot be empty")]
+    EmptyTagName,
+
+    #[error("tag not found: {0}")]
+    TagNotFound(String),
 }
 
 pub type Result<T> = std::result::Result<T, CatalogError>;

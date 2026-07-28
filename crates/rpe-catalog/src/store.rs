@@ -1729,6 +1729,96 @@ impl Catalog {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// Every tag in the catalog with how many assets carry it, sorted by name.
+    /// A tag can have a zero count: removing its last asset (`remove_tag`)
+    /// deletes only the `asset_tags` join, leaving the `tags` row itself, so
+    /// the manage-tags UI can surface (and clean up) orphaned tag rows.
+    pub fn list_tags(&self) -> Result<Vec<(String, usize)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.name, COUNT(at.asset_id) FROM tags t
+             LEFT JOIN asset_tags at ON at.tag_id = t.id
+             GROUP BY t.id ORDER BY t.name",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Delete a tag from every asset that carries it. Case-insensitive match
+    /// on `name`, matching the rest of the tag system. `asset_tags` rows
+    /// cascade off the `tags` delete, so this is a single statement.
+    pub fn delete_tag(&self, name: &str) -> Result<()> {
+        let n = self.conn.execute(
+            "DELETE FROM tags WHERE name = ?1 COLLATE NOCASE",
+            params![name.trim()],
+        )?;
+        if n == 0 {
+            return Err(crate::error::CatalogError::TagNotFound(name.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Rename a tag across every asset that carries it. If `new` (trimmed)
+    /// case-insensitively matches a *different* existing tag, this merges:
+    /// every asset tagged `old` becomes tagged with the existing target
+    /// instead (deduped, since `asset_tags`'s primary key is
+    /// `(asset_id, tag_id)`), and the now-empty `old` row is removed. If `new`
+    /// differs from `old` only in case, the row's stored spelling is updated
+    /// in place. Otherwise it's a plain rename. Runs in a transaction since
+    /// the merge path is multiple statements that must commit atomically.
+    pub fn rename_tag(&self, old: &str, new: &str) -> Result<()> {
+        let old = old.trim();
+        let new = new.trim();
+        if new.is_empty() {
+            return Err(crate::error::CatalogError::EmptyTagName);
+        }
+        if old.eq_ignore_ascii_case(new) && old == new {
+            return Ok(());
+        }
+
+        let tx = self.conn.unchecked_transaction()?;
+        let old_id: i64 = tx
+            .query_row(
+                "SELECT id FROM tags WHERE name = ?1 COLLATE NOCASE",
+                params![old],
+                |r| r.get(0),
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    crate::error::CatalogError::TagNotFound(old.to_string())
+                }
+                other => other.into(),
+            })?;
+
+        let existing_target: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM tags WHERE name = ?1 COLLATE NOCASE AND id != ?2",
+                params![new, old_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+
+        match existing_target {
+            Some(target_id) => {
+                tx.execute(
+                    "INSERT OR IGNORE INTO asset_tags(asset_id, tag_id)
+                     SELECT asset_id, ?1 FROM asset_tags WHERE tag_id = ?2",
+                    params![target_id, old_id],
+                )?;
+                tx.execute("DELETE FROM tags WHERE id = ?1", params![old_id])?;
+            }
+            None => {
+                tx.execute(
+                    "UPDATE tags SET name = ?1 WHERE id = ?2",
+                    params![new, old_id],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     // ---- row mapping -----------------------------------------------------
 
     fn attach_tags(&self, mut asset: Option<Asset>) -> Result<Option<Asset>> {
