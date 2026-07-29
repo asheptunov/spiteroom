@@ -1,2 +1,6 @@
 *.sh text eol=lf
+# Git hooks carry no extension, so the *.sh rule misses them. Checked out with
+# CRLF, the shebang becomes "#!/usr/bin/env bash\r" and POSIX shells refuse to
+# run the hook at all ("bad interpreter").
+scripts/hooks/* text eol=lf
 scripts/fixture-checksums.sha256 text eol=lf

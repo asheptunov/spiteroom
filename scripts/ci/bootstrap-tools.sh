@@ -49,3 +49,8 @@ if have_diff_cover "$PY"; then
 else
 	"$PY" -m pip install --user "diff-cover==$DIFF_COVER_VERSION"
 fi
+
+# Point core.hooksPath at scripts/hooks so the pre-push PR gate actually runs.
+# Bootstrapping is the one place guaranteed to run on a fresh clone, and a
+# hooksPath left dangling disables every hook without a word from git.
+"$repo_root/scripts/ci/check-hooks.sh" --install

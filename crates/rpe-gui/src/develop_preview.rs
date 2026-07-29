@@ -28,7 +28,7 @@ use std::thread;
 use std::time::Instant;
 
 use egui::{Context, TextureHandle};
-use rpe_catalog::AssetId;
+use rpe_catalog::{AssetId, DevelopVersionId};
 use rpe_core::{
     decode, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage,
     RenderedMaskCoverage, RgbHistogram, WorkingImage,
@@ -62,7 +62,12 @@ type RenderPassOutput = (
 );
 type RenderPassResult = Result<RenderPassOutput, String>;
 
-/// A render request handed to the worker.
+/// A render request handed to the worker. It carries no `DevelopVersionId` —
+/// the worker only needs `id`/`path` (for the decode cache) and `settings`
+/// (the fully-resolved state to render); the *version* only matters for the
+/// UI-side cache identity (see [`RequestKey`]/[`LivePreview::shown`]), which
+/// is reconstructed from the `RequestKey` in `self.requested` once the render
+/// lands, not from this struct.
 struct Request {
     generation: u64,
     id: AssetId,
@@ -103,6 +108,7 @@ struct Worker {
 #[derive(Clone, PartialEq)]
 struct RequestKey {
     id: AssetId,
+    version: DevelopVersionId,
     path: PathBuf,
     settings: DevelopSettings,
     downsample: Option<usize>,
@@ -131,8 +137,10 @@ pub struct LivePreview {
     /// Downsample of the shown render, to skip re-renders that would only
     /// produce a *coarser* image than the one on screen.
     shown_downsample: Option<usize>,
-    /// The asset/path the current `texture` reflects.
-    shown: Option<(AssetId, PathBuf)>,
+    /// The asset/version/path the current `texture` reflects. The version id
+    /// is part of the identity so switching Develop versions of the same
+    /// asset never shows the previous version's stale render (#276).
+    shown: Option<(AssetId, DevelopVersionId, PathBuf)>,
     /// Bumped each time `poll` accepts a new frame (proxy or full) into
     /// `texture`/`shown_rgba`. A cheap identity for "did the shown buffer
     /// change" — cache invalidation (e.g. the clip overlay texture) keys off
@@ -154,14 +162,22 @@ pub struct LivePreview {
 }
 
 impl LivePreview {
-    /// Render `settings` for `id` at `downsample` (`None`: the default
-    /// resolution cap) if anything changed, and absorb any finished render.
-    /// `sharpen_mask` swaps the photo for the sharpening mask overlay while
-    /// held. Call once per frame from the develop view.
+    /// Render `settings` for `id`'s `version` at `downsample` (`None`: the
+    /// default resolution cap) if anything changed, and absorb any finished
+    /// render. `sharpen_mask` swaps the photo for the sharpening mask overlay
+    /// while held. Call once per frame from the develop view.
+    ///
+    /// `version` (added for #276, alongside `id`) is why this crosses
+    /// clippy's default argument-count threshold; the two together are the
+    /// full cache identity (see `RequestKey`) and splitting them into a
+    /// wrapper type would only move the same five call sites' worth of
+    /// destructuring elsewhere, not reduce it.
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         ctx: &Context,
         id: AssetId,
+        version: DevelopVersionId,
         path: &Path,
         settings: &DevelopSettings,
         options: PreviewOptions,
@@ -176,6 +192,7 @@ impl LivePreview {
 
         let desired = RequestKey {
             id,
+            version,
             path: path.to_path_buf(),
             settings: settings.clone(),
             downsample,
@@ -219,51 +236,85 @@ impl LivePreview {
         }
     }
 
-    /// The rendered texture for `id`, or `None` if we haven't produced one for
-    /// this asset yet (the caller can fall back to the embedded JPEG).
-    pub fn texture_for(&self, id: AssetId, path: &Path) -> Option<&TextureHandle> {
+    /// The rendered texture for `id`'s `version`, or `None` if we haven't
+    /// produced one for this asset+version yet (the caller can fall back to
+    /// the embedded JPEG). Keying on `version` too keeps two Develop versions
+    /// of the same asset from ever showing each other's stale render (#276).
+    pub fn texture_for(
+        &self,
+        id: AssetId,
+        version: DevelopVersionId,
+        path: &Path,
+    ) -> Option<&TextureHandle> {
         match &self.shown {
-            Some((sid, shown_path)) if *sid == id && shown_path == path => self.texture.as_ref(),
+            Some((sid, sversion, shown_path))
+                if *sid == id && *sversion == version && shown_path == path =>
+            {
+                self.texture.as_ref()
+            }
             _ => None,
         }
     }
 
-    /// The histogram of the currently-shown render for `id`, if any.
-    pub fn histogram(&self, id: AssetId, path: &Path) -> Option<&RgbHistogram> {
+    /// The histogram of the currently-shown render for `id`'s `version`, if any.
+    pub fn histogram(
+        &self,
+        id: AssetId,
+        version: DevelopVersionId,
+        path: &Path,
+    ) -> Option<&RgbHistogram> {
         match &self.shown {
-            Some((sid, shown_path)) if *sid == id && shown_path == path => self.histogram.as_ref(),
+            Some((sid, sversion, shown_path))
+                if *sid == id && *sversion == version && shown_path == path =>
+            {
+                self.histogram.as_ref()
+            }
             _ => None,
         }
     }
 
-    /// The raw RGBA bytes + dims backing the currently-shown texture for `id`,
-    /// if any - the same buffer `texture_for` was uploaded from, so a clip
-    /// overlay computed from this always aligns with what's on screen. `None`
-    /// before the first real render lands (e.g. while showing the fallback
-    /// embedded-JPEG texture).
-    pub fn rgba_for(&self, id: AssetId, path: &Path) -> Option<(usize, usize, &[u8])> {
+    /// The raw RGBA bytes + dims backing the currently-shown texture for
+    /// `id`'s `version`, if any - the same buffer `texture_for` was uploaded
+    /// from, so a clip overlay computed from this always aligns with what's
+    /// on screen. `None` before the first real render lands (e.g. while
+    /// showing the fallback embedded-JPEG texture).
+    pub fn rgba_for(
+        &self,
+        id: AssetId,
+        version: DevelopVersionId,
+        path: &Path,
+    ) -> Option<(usize, usize, &[u8])> {
         match &self.shown {
-            Some((sid, shown_path)) if *sid == id && shown_path == path => self
-                .shown_rgba
-                .as_ref()
-                .map(|(w, h, buf)| (*w, *h, buf.as_slice())),
+            Some((sid, sversion, shown_path))
+                if *sid == id && *sversion == version && shown_path == path =>
+            {
+                self.shown_rgba
+                    .as_ref()
+                    .map(|(w, h, buf)| (*w, *h, buf.as_slice()))
+            }
             _ => None,
         }
     }
 
-    /// Exact effective mask coverage matching the currently shown photo.
+    /// Exact effective mask coverage matching the currently shown photo's
+    /// `version`, if any — keyed the same way as `texture_for`/`histogram`/etc
+    /// so coverage from one Develop version never leaks into another (#276).
     pub fn mask_coverage_for(
         &self,
         id: AssetId,
+        version: DevelopVersionId,
         path: &Path,
         mask_index: usize,
     ) -> Option<&RenderedMaskCoverage> {
         match &self.shown {
-            Some((shown_id, shown_path)) if *shown_id == id && shown_path == path => self
-                .shown_mask_overlay
-                .as_ref()
-                .filter(|(index, _)| *index == mask_index)
-                .map(|(_, coverage)| coverage),
+            Some((shown_id, shown_version, shown_path))
+                if *shown_id == id && *shown_version == version && shown_path == path =>
+            {
+                self.shown_mask_overlay
+                    .as_ref()
+                    .filter(|(index, _)| *index == mask_index)
+                    .map(|(_, coverage)| coverage)
+            }
             _ => None,
         }
     }
@@ -272,11 +323,12 @@ impl LivePreview {
     pub(crate) fn seed_mask_coverage_for_test(
         &mut self,
         id: AssetId,
+        version: DevelopVersionId,
         path: &Path,
         mask_index: usize,
         coverage: RenderedMaskCoverage,
     ) {
-        self.shown = Some((id, path.to_path_buf()));
+        self.shown = Some((id, version, path.to_path_buf()));
         self.shown_mask_overlay = Some((mask_index, coverage));
         self.shown_generation += 1;
     }
@@ -289,11 +341,20 @@ impl LivePreview {
         self.shown_generation
     }
 
-    /// Full-resolution pixel size of the shown render for `id`, if any - what
-    /// the zoom view treats as 100%.
-    pub fn full_size_for(&self, id: AssetId, path: &Path) -> Option<egui::Vec2> {
+    /// Full-resolution pixel size of the shown render for `id`'s `version`, if
+    /// any - what the zoom view treats as 100%.
+    pub fn full_size_for(
+        &self,
+        id: AssetId,
+        version: DevelopVersionId,
+        path: &Path,
+    ) -> Option<egui::Vec2> {
         match &self.shown {
-            Some((sid, shown_path)) if *sid == id && shown_path == path => self.full_size,
+            Some((sid, sversion, shown_path))
+                if *sid == id && *sversion == version && shown_path == path =>
+            {
+                self.full_size
+            }
             _ => None,
         }
     }
@@ -318,15 +379,14 @@ impl LivePreview {
         };
         self.requested.as_ref().is_some_and(|requested| {
             requested.id == desired.id
+                && requested.version == desired.version
                 && requested.path == desired.path
                 && requested.settings == desired.settings
                 && requested.sharpen_mask == desired.sharpen_mask
                 && requested.mask_overlay == desired.mask_overlay
-        }) && self
-            .shown
-            .as_ref()
-            .is_some_and(|(id, path)| *id == desired.id && path == &desired.path)
-            && self.shown_downsample.is_some_and(|have| have <= want)
+        }) && self.shown.as_ref().is_some_and(|(id, version, path)| {
+            *id == desired.id && *version == desired.version && path == &desired.path
+        }) && self.shown_downsample.is_some_and(|have| have <= want)
     }
 
     /// The last render error, if the most recent attempt failed.
@@ -370,7 +430,7 @@ impl LivePreview {
                     self.shown = self
                         .requested
                         .as_ref()
-                        .map(|key| (key.id, key.path.clone()));
+                        .map(|key| (key.id, key.version, key.path.clone()));
                     // `error` was already cleared when this request was sent.
                 }
                 Err(e) => self.error = Some(e),
@@ -620,6 +680,7 @@ mod tests {
             lp.update(
                 &ctx,
                 ID,
+                1,
                 path,
                 &edit(i as f32 * 0.1),
                 PreviewOptions::default(),
@@ -650,9 +711,9 @@ mod tests {
         let (mut lp, req_rx, _resp_tx) = headless();
         let path = Path::new("unused.raw");
         let s = edit(0.2);
-        lp.update(&ctx, ID, path, &s, PreviewOptions::default());
-        lp.update(&ctx, ID, path, &s, PreviewOptions::default());
-        lp.update(&ctx, ID, path, &s, PreviewOptions::default());
+        lp.update(&ctx, ID, 1, path, &s, PreviewOptions::default());
+        lp.update(&ctx, ID, 1, path, &s, PreviewOptions::default());
+        lp.update(&ctx, ID, 1, path, &s, PreviewOptions::default());
         assert_eq!(
             req_rx.try_iter().count(),
             1,
@@ -678,6 +739,7 @@ mod tests {
         preview.update(
             &ctx,
             ID,
+            1,
             path,
             &settings,
             PreviewOptions {
@@ -688,6 +750,7 @@ mod tests {
         preview.update(
             &ctx,
             ID,
+            1,
             path,
             &settings,
             PreviewOptions {
@@ -727,7 +790,7 @@ mod tests {
             .unwrap();
         lp.poll(&ctx);
         assert!(
-            lp.texture_for(ID, Path::new("unused.raw")).is_none(),
+            lp.texture_for(ID, 1, Path::new("unused.raw")).is_none(),
             "stale generation is dropped"
         );
         assert!(lp.error().is_none());
@@ -741,6 +804,7 @@ mod tests {
         preview.generation = 1;
         preview.requested = Some(RequestKey {
             id: ID,
+            version: 1,
             path: path.clone(),
             settings: DevelopSettings::default(),
             downsample: Some(1),
@@ -777,11 +841,11 @@ mod tests {
 
         assert_eq!(
             preview
-                .mask_coverage_for(ID, &path, 2)
+                .mask_coverage_for(ID, 1, &path, 2)
                 .map(|coverage| coverage.coverage.as_slice()),
             Some([0.25, 0.75].as_slice())
         );
-        assert!(preview.mask_coverage_for(ID, &path, 1).is_none());
+        assert!(preview.mask_coverage_for(ID, 1, &path, 1).is_none());
     }
 
     /// End-to-end worker behaviour on a real RAW: a burst of edits converges to
@@ -985,6 +1049,7 @@ mod tests {
         let settings = DevelopSettings::default();
         let old = RequestKey {
             id: 7,
+            version: 1,
             path: PathBuf::from("/missing/old.arw"),
             settings: settings.clone(),
             downsample: Some(4),
@@ -993,6 +1058,7 @@ mod tests {
         };
         let new = RequestKey {
             id: 7,
+            version: 1,
             path: PathBuf::from("/recovered/new.arw"),
             settings,
             downsample: Some(4),
@@ -1008,6 +1074,7 @@ mod tests {
         let settings = DevelopSettings::default();
         let base = RequestKey {
             id: 7,
+            version: 1,
             path: PathBuf::from("/photo.arw"),
             settings: settings.clone(),
             downsample: Some(4),
@@ -1024,5 +1091,97 @@ mod tests {
         };
         assert!(changed != hidden);
         assert!(changed.mask_overlay != Some(0));
+    }
+
+    /// Two Develop versions of the *same* asset+path must never alias one
+    /// cache entry (#276) — otherwise switching versions would flash the
+    /// previous version's stale preview/histogram until a fresh render lands.
+    #[test]
+    fn request_key_is_version_sensitive() {
+        let settings = DevelopSettings::default();
+        let path = PathBuf::from("/photos/shared.arw");
+        let primary = RequestKey {
+            id: 7,
+            version: 1,
+            path: path.clone(),
+            settings: settings.clone(),
+            downsample: Some(4),
+            sharpen_mask: false,
+            mask_overlay: None,
+        };
+        let alternative = RequestKey {
+            id: 7,
+            version: 2,
+            path,
+            settings,
+            downsample: Some(4),
+            sharpen_mask: false,
+            mask_overlay: None,
+        };
+
+        assert!(
+            primary != alternative,
+            "distinct versions of one asset must not share a request key"
+        );
+    }
+
+    /// `LivePreview::update`'s accessors (`texture_for`/`histogram`/`rgba_for`/
+    /// `full_size_for`) key on `(AssetId, DevelopVersionId, PathBuf)`, so a
+    /// finished render for one version must not be visible to a query for a
+    /// different version of the same asset+path, while decoded-RAW reuse
+    /// across versions is untouched (that cache stays `AssetId`-only; see
+    /// `Caches::decoded`).
+    #[test]
+    fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
+        let ctx = Context::default();
+        let (mut lp, _req_rx, resp_tx) = headless();
+        let path = Path::new("/photos/shared.arw");
+
+        // Simulate a finished render for version 1.
+        lp.generation = 1;
+        lp.requested = Some(RequestKey {
+            id: ID,
+            version: 1,
+            path: path.to_path_buf(),
+            settings: DevelopSettings::default(),
+            downsample: Some(4),
+            sharpen_mask: false,
+            mask_overlay: None,
+        });
+        let img = RenderedImage {
+            width: 2,
+            height: 2,
+            rgba: vec![1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 255],
+        };
+        let hist = img.histogram(HISTOGRAM_BINS);
+        resp_tx
+            .send(Response {
+                generation: 1,
+                result: Ok((img, hist, 4, None)),
+                render_ms: 1.0,
+            })
+            .unwrap();
+        lp.poll(&ctx);
+
+        assert!(
+            lp.texture_for(ID, 1, path).is_some(),
+            "version 1's own render is visible to a version-1 query"
+        );
+        assert!(
+            lp.texture_for(ID, 2, path).is_none(),
+            "version 1's render must not leak to a version-2 query for the same asset+path"
+        );
+        assert!(
+            lp.histogram(ID, 2, path).is_none(),
+            "histogram must not leak across versions either"
+        );
+        assert!(
+            lp.rgba_for(ID, 2, path).is_none(),
+            "rgba buffer must not leak across versions either"
+        );
+        assert!(
+            lp.full_size_for(ID, 2, path).is_none(),
+            "full-resolution size must not leak across versions either"
+        );
     }
 }

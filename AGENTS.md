@@ -161,6 +161,22 @@ and reproduce the full hosted CI locally before you touch a PR:
 
 Native Windows full CI is expected to go green after the bootstrap step. Any remaining local-only limitations belong in `docs/local-ci-concessions.md`; do not treat required full-mode checks as optional or expected-red.
 
+**A green run only covers the commit it ran against.** If you merge or rebase
+`main` into your lane after running local CI, the earlier result no longer
+describes what you are about to merge — re-run at least `gate` before handing
+back. This is not hypothetical: #305 merged `main` in and merged the PR eight
+seconds later, dropping a `CHANGELOG.md` entry that the stale green run could
+not have seen. The `pre-push` hook (`scripts/hooks/pre-push`, installed by
+`scripts/ci/bootstrap-tools.sh`) re-checks the gate at push time for exactly
+this reason; `scripts/ci/check-hooks.sh` verifies it is actually wired up.
+
+**Pass `--base origin/main`, not the default.** `scripts/ci-local.sh` compares
+against local `main`, which silently falls behind. A stale base changes which
+files count as "changed in this PR", so diff-scoped checks — the release-note
+review context, diff coverage — start judging commits that landed weeks ago and
+report failures that do not exist. CI now warns when the base is behind its
+upstream; do not ignore that warning.
+
 Render/color changes have extra parity expectations. See `docs/TESTING.md` for
 the Lightroom parity gate and `crates/rpe-core/tests/parity_baseline.json`.
 

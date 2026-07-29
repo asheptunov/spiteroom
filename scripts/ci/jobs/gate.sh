@@ -2,7 +2,7 @@
 set -uo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 cd "$RPE_REPO_ROOT"
-base_ref="main"
+base_ref="$(default_base_ref)"
 pr_body_file=""
 pr_title=""
 while [[ $# -gt 0 ]]; do
