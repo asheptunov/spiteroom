@@ -4,15 +4,25 @@
 set -uo pipefail
 
 usage() {
-  echo "usage: scripts/reap-lanes.sh [--dry-run]" >&2
+  echo "usage: scripts/reap-lanes.sh [--dry-run] [--issue-proof]" >&2
 }
 
 DRY_RUN=0
-case "$#" in
-  0) ;;
-  1) [[ "$1" == "--dry-run" ]] || { usage; exit 2; }; DRY_RUN=1 ;;
-  *) usage; exit 2 ;;
-esac
+ISSUE_PROOF=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    --issue-proof) ISSUE_PROOF=1 ;;
+    *) usage; exit 2 ;;
+  esac
+done
+# Opt-in only: a closed *issue* (as opposed to a terminal PR) is proof enough to
+# reclaim a lane only when explicitly requested, never inherited on upgrade.
+# The unattended hourly scheduled job does not set this and must not gain this
+# destructive power for free (see AGENTS.md's Optionality model, PR #332).
+if [[ "${RPE_REAP_ISSUE_PROOF:-0}" == "1" ]]; then
+  ISSUE_PROOF=1
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)" || {
   echo "cannot resolve script directory" >&2
@@ -25,6 +35,7 @@ DEFAULT_REPO="$(cd "$SCRIPT_DIR/.." 2>/dev/null && pwd -P)" || {
 REPO="${RPE_REPO:-$DEFAULT_REPO}"
 CACHE_DIR="${RPE_CACHE_DIR:-$HOME/.cache}"
 LOG_DIR="${RPE_LOG_DIR:-$HOME/scratch/rpe-cleanup}"
+ARCHIVE_DIR="${RPE_ARCHIVE_DIR:-$HOME/scratch/rpe-lane-archive}"
 
 mkdir -p "$LOG_DIR" || { echo "cannot create log directory: $LOG_DIR" >&2; exit 1; }
 LOG="$LOG_DIR/reap-$(date +%Y-%m-%d).log"
@@ -303,6 +314,93 @@ terminal_state_for_oid() {
   return 1
 }
 
+# Extract an issue number from a lane, per AGENTS.md's branch convention
+# (fix/issue-232-fixture-checksums, feat/issue-276-versions-gui). Branch name
+# is tried first, falling back to the lane directory name (issue-232). A lane
+# that matches neither yields no issue number and must be treated exactly as
+# it is today -- this is an additional proof source, never a relaxation.
+issue_number_for_lane() {
+  local branch="$1" dir_name="$2" n
+  case "$branch" in
+    */issue-[0-9]*|issue-[0-9]*)
+      n="${branch##*issue-}"; n="${n%%-*}"
+      case "$n" in ''|*[!0-9]*) ;; *) printf '%s\n' "$n"; return 0 ;; esac
+      ;;
+  esac
+  case "$dir_name" in
+    issue-[0-9]*)
+      n="${dir_name#issue-}"; n="${n%%-*}"
+      case "$n" in ''|*[!0-9]*) ;; *) printf '%s\n' "$n"; return 0 ;; esac
+      ;;
+  esac
+  return 1
+}
+
+# Consult `gh issue view` for closed/open state. gh failures of any kind (no
+# auth, network, rate limit, missing issue, malformed JSON) are inconclusive
+# and must never authorize a reclaim: caller treats a non-zero return as
+# "keep". Precedence: only ever called when PR-based proof was absent or
+# inconclusive for this lane; issue state never overrides a PR signal.
+issue_state_for_number() {
+  local n="$1" out state
+  out="$(gh issue view "$n" --json state,closedAt,title 2>>"$LOG")" || return 1
+  state="$(printf '%s' "$out" | tr ',' '\n' | sed -n 's/.*"state"[[:space:]]*:[[:space:]]*"\([A-Z]*\)".*/\1/p' | head -n1)"
+  case "$state" in OPEN|CLOSED) printf '%s\n' "$state"; return 0 ;; esac
+  return 1
+}
+
+# Archive-then-delete, never the reverse: a closed issue does not prove a
+# dirty lane's contents are safe to lose, so the issue-proof reclaim path must
+# be reversible. Write uncommitted.patch, untracked.txt, meta.txt, and
+# RESTORE.md before any deletion is attempted. Any write failure aborts the
+# archive (and the caller must then keep the lane, never delete first).
+archive_lane() {
+  local wt="$1" branch="$2" head_sha="$3" issue_num="$4" issue_state="$5" out
+  local upstream="" pushed="no"
+  out="$ARCHIVE_DIR/$(basename "$wt")-$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$out" || { log "FAIL: could not create archive dir $out"; return 1; }
+
+  if git -C "$wt" diff HEAD >"$out/uncommitted.patch" 2>>"$LOG"; then
+    [[ -s "$out/uncommitted.patch" ]] || rm -f "$out/uncommitted.patch"
+  else
+    log "FAIL: could not write uncommitted.patch for $wt"
+    return 1
+  fi
+
+  if ! git -C "$wt" status --porcelain --untracked-files=all 2>>"$LOG" \
+      | sed -n 's/^?? //p' >"$out/untracked.txt"; then
+    log "FAIL: could not write untracked.txt for $wt"
+    return 1
+  fi
+
+  upstream="$(git -C "$wt" for-each-ref --format='%(upstream:short)' "refs/heads/$branch" 2>>"$LOG")"
+  [[ -n "$upstream" ]] && pushed="yes (upstream $upstream)"
+
+  {
+    printf 'lane path: %s\n' "$wt"
+    printf 'branch: %s\n' "$branch"
+    printf 'head sha: %s\n' "$head_sha"
+    printf 'pushed: %s\n' "$pushed"
+    printf 'issue: #%s (%s)\n' "$issue_num" "$issue_state"
+    printf 'reclaim timestamp (UTC): %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')"
+  } >"$out/meta.txt" || { log "FAIL: could not write meta.txt for $wt"; return 1; }
+
+  {
+    printf '# Restoring %s\n\n' "$(basename "$wt")"
+    printf 'git worktree add %s %s\n' "$wt" "$branch"
+    printf 'git branch %s %s   # if the branch itself was also deleted\n' "$branch" "$head_sha"
+    if [[ -f "$out/uncommitted.patch" ]]; then
+      printf 'git -C %s apply %s\n' "$wt" "$out/uncommitted.patch"
+    else
+      printf '# no uncommitted.patch was written: tree was clean at reclaim time\n'
+    fi
+    printf '# untracked files (see untracked.txt) are not archived by content and are not restored by this script.\n'
+  } >"$out/RESTORE.md" || { log "FAIL: could not write RESTORE.md for $wt"; return 1; }
+
+  printf '%s\n' "$out"
+  return 0
+}
+
 is_removed() { grep -Fqx -- "$1" "$REMOVED"; }
 remaining_claims() {
   local wanted="$1" wt head br kind cache count=0
@@ -356,12 +454,57 @@ while IFS=$'\t' read -r wt head br kind cache; do
     keep_reason="OPEN PR with the same branch name"
   fi
 
+  # Existing PR proof (open-PR check above, terminal-state checks below) always
+  # wins outright; issue proof is consulted only where PR proof is absent or
+  # inconclusive, and only when explicitly opted in. This determines
+  # issue_num/issue_state up front so both the dirty-lane path below and the
+  # no-terminal-PR path further down can use the same lookup.
+  issue_num=""
+  issue_state=""
+  if [[ -z "$keep_reason" && "$ISSUE_PROOF" -eq 1 ]]; then
+    issue_num="$(issue_number_for_lane "$br" "$name" || true)"
+    if [[ -n "$issue_num" ]]; then
+      issue_state="$(issue_state_for_number "$issue_num" || true)"
+      if [[ "$issue_state" == "OPEN" ]]; then
+        keep_reason="issue #$issue_num is OPEN (positive signal to keep, not just absent proof)"
+      fi
+    fi
+  fi
+
   if [[ -z "$keep_reason" ]]; then
     status_output="$STATE_DIR/status.$$"
     if ! git -C "$wt" status --porcelain --untracked-files=all >"$status_output" 2>>"$LOG"; then
       keep_reason="worktree status unreadable"
     elif [[ -s "$status_output" ]]; then
-      keep_reason="dirty tracked or untracked content"
+      if [[ "$ISSUE_PROOF" -eq 1 && -n "$issue_num" && "$issue_state" == "CLOSED" ]]; then
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+          archive_path="$ARCHIVE_DIR/$name-<UTC timestamp>"
+          log "DRY-RUN would: archive lane to $archive_path then git worktree remove --force $wt"
+          log "REAP worktree $name via issue proof (path=$wt branch=$br issue=#$issue_num state=CLOSED head=$head): would archive to $archive_path"
+          printf '%s\n' "$wt" >>"$REMOVED"
+          continue
+        fi
+        archive_path="$(archive_lane "$wt" "$br" "$head" "$issue_num" "$issue_state")"
+        if [[ -n "$archive_path" ]]; then
+          log "REAP worktree $name via issue proof (path=$wt branch=$br issue=#$issue_num state=CLOSED head=$head): archived to $archive_path"
+          if git -C "$REPO" worktree remove --force -- "$wt" >>"$LOG" 2>&1; then
+            printf '%s\n' "$wt" >>"$REMOVED"
+            log "DID: remove worktree $wt"
+            if [[ -n "$cache" && "$(remaining_claims "$cache")" -eq 0 ]]; then
+              remove_cache "$cache" "unclaimed owner"
+            fi
+          else
+            log "FAIL: worktree removal failed for $wt; directory, cache, and branch retained"
+            ACTION_FAILURE=1
+          fi
+          continue
+        fi
+        # Archive failed: abort this lane and keep it, never delete first.
+        log "KEEP worktree $name: archive write failed for issue-proof reclaim; lane retained"
+        keep_reason="archive write failed for issue-proof reclaim"
+      else
+        keep_reason="dirty tracked or untracked content"
+      fi
     fi
     rm -f "$status_output"
   fi
@@ -414,6 +557,48 @@ while IFS=$'\t' read -r wt head br kind cache; do
       proof_oid="$head"
       [[ -n "$proof_state" ]] || keep_reason="no upstream and no terminal PR exactly matches local HEAD"
     fi
+  fi
+
+  # Clean lane, but no terminal PR proof: fall back to issue proof (still
+  # opt-in only). Issue proof never overrides a keep reason already set above
+  # (e.g. ambiguous/unreadable upstream, HEAD ahead of upstream) -- those are
+  # "still in flight" or "can't tell" signals, not "no PR proof".
+  if [[ -n "$keep_reason" && "$ISSUE_PROOF" -eq 1 && -z "$issue_num" ]]; then
+    case "$keep_reason" in
+      "no terminal PR exactly matches fetched upstream"|\
+      "no upstream and no terminal PR exactly matches local HEAD"|\
+      "upstream deleted and no terminal PR exactly matches local HEAD")
+        issue_num="$(issue_number_for_lane "$br" "$name" || true)"
+        [[ -n "$issue_num" ]] && issue_state="$(issue_state_for_number "$issue_num" || true)"
+        ;;
+    esac
+  fi
+  if [[ -n "$keep_reason" && "$ISSUE_PROOF" -eq 1 && -n "$issue_num" ]]; then
+    case "$keep_reason" in
+      "no terminal PR exactly matches fetched upstream"|\
+      "no upstream and no terminal PR exactly matches local HEAD"|\
+      "upstream deleted and no terminal PR exactly matches local HEAD")
+        if [[ "$issue_state" == "OPEN" ]]; then
+          keep_reason="issue #$issue_num is OPEN (positive signal to keep, not just absent proof)"
+        elif [[ "$issue_state" == "CLOSED" ]]; then
+          if [[ "$DRY_RUN" -eq 1 ]]; then
+            archive_path="$ARCHIVE_DIR/$name-<UTC timestamp>"
+            log "DRY-RUN would: archive lane to $archive_path then reap it via issue proof"
+            log "REAP worktree $name via issue proof (path=$wt branch=$br issue=#$issue_num state=CLOSED head=$head): would archive to $archive_path"
+            keep_reason=""
+          else
+            archive_path="$(archive_lane "$wt" "$br" "$head" "$issue_num" "$issue_state")"
+            if [[ -n "$archive_path" ]]; then
+              log "REAP worktree $name via issue proof (path=$wt branch=$br issue=#$issue_num state=CLOSED head=$head): archived to $archive_path"
+              keep_reason=""
+            else
+              log "KEEP worktree $name: archive write failed for issue-proof reclaim; lane retained"
+              keep_reason="archive write failed for issue-proof reclaim"
+            fi
+          fi
+        fi
+        ;;
+    esac
   fi
 
   if [[ -n "$keep_reason" ]]; then
