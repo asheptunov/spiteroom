@@ -34,6 +34,19 @@ fragments. Releases are cut from SemVer tags (`vX.Y.Z`) through
 have a matching non-empty `## X.Y.Z` section in `CHANGELOG.md`; CI validates
 this because the release workflow uses that section as GitHub Release notes.
 
+**Pre-push gate (install this).** `scripts/ci/bootstrap-tools.sh` points
+`core.hooksPath` at `scripts/hooks`, which installs a `pre-push` hook that runs
+the same PR gate against your branch's live PR body and blocks the push when it
+fails. This matters most while hosted CI is disabled, because a local run only
+proves the commit it ran against — merging `main` into your branch afterwards
+silently invalidates it, and the push is the last chance to re-check.
+
+Verify the wiring with `scripts/ci/check-hooks.sh`. Git accepts a
+`core.hooksPath` that points at a missing directory and then runs **no** hooks
+at all — not even the defaults in `.git/hooks` — without printing a warning, so
+a broken pointer is otherwise invisible. Bypass in an emergency with
+`git push --no-verify`.
+
 **Enforcement on `main`:** the repo is private on a free plan, where GitHub's
 mechanical branch protection/rulesets aren't available. So enforcement is by
 **convention**: CI runs and is visible on every PR (don't merge red), `CODEOWNERS`
