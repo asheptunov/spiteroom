@@ -262,6 +262,24 @@ enumeration, or GitHub PR lookup fails. Daily logs and branch restore SHAs are
 written under `~/scratch/rpe-cleanup`; restore a logged branch with the exact
 `git branch <name> <sha>` command shown before its deletion.
 
+**Optional: reclaim a lane on a closed issue, not just a terminal PR.** Some
+lanes (e.g. a fixture-checksum fix that never shipped as its own PR) never get
+MERGED/CLOSED PR proof even though the underlying GitHub *issue* is closed. Pass
+`--issue-proof`, or set `RPE_REAP_ISSUE_PROOF=1`, to also derive an issue number
+from the lane's branch (`fix/issue-232-...`) or directory name (`issue-232`) and
+treat a `CLOSED` issue as reclaimable. This is **opt-in and default off** —
+existing PR-based proof always takes precedence, an **OPEN** issue is logged and
+treated as a reason to *keep* the lane, and any `gh` failure (auth, network,
+rate limit, missing issue) is inconclusive and also keeps the lane. **The
+scheduled hourly job does not enable this flag unless you opt in yourself** —
+see the install steps below, which run the unmodified default (PR-proof only).
+Because a closed issue doesn't prove a dirty lane's contents are disposable
+(that's why the default path refuses dirty lanes at all), every issue-proof
+reclaim first archives the lane to
+`~/scratch/rpe-lane-archive/<lane>-<UTC timestamp>/` (`uncommitted.patch`,
+`untracked.txt`, `meta.txt`, `RESTORE.md`) before removing it; if the archive
+write fails for any reason, the lane is kept, never deleted first.
+
 On macOS, install the hourly LaunchAgent only from the primary checkout:
 
 ```bash
