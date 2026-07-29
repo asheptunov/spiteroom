@@ -6,60 +6,45 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+No user-facing changes yet.
+
+## 0.2.0 - 2026-07-28
+
 ### Added
 
-- Develop: See highlight and shadow clipping warnings by Alt-dragging the Whites, Blacks, or Exposure sliders, holding or toggling a hotkey, or clicking the histogram corner triangles.
-- Develop: Review each photo's saved Develop history in Versions and restore any earlier complete edit state after switching photos or reopening the app.
-- Develop: Paint a brush mask over part of a photo and adjust its exposure, contrast, and color separately from the rest of the image.
-- Develop: Draw linear and radial gradient masks, combine multiple parts into one mask, and limit any mask to a luminance or color range.
-- Develop: Select a photo's subject automatically as a local-adjustment mask; the selection model downloads once on first use.
+- Develop: See highlight and shadow clipping warnings while adjusting Whites, Blacks, or Exposure.
+- Develop: Review edit history, save named snapshots, and create alternative edit versions without duplicating the original.
+- Develop: Use brush, gradient, range, and AI selections to make local adjustments to a photo.
 - Develop: Adjust Color and Luminance noise reduction from the Develop Detail panel.
 - Develop: Hover any Develop or masking slider to see a one-line description of what it does.
-- Develop: An AI Select menu masks the sky, vegetation, water, buildings, people, or ground in one click, alongside subject and background.
 - Develop: Turn on Auto Mask while brushing a local adjustment so strokes follow edges instead of bleeding across them.
-- Develop: Subtract or intersect any mask tool in one click, and constrain a mask to a rectangle you drag on the photo.
-- Develop: Select Background masks everything except the photo's subject in one click, the complement of Select Subject.
-- Develop: Save the current or a past edit state as a named Develop snapshot, then rename, delete, or restore it anytime.
+- Develop: Refine local masks by combining tools or limiting selections to rectangles, colors, and luminance.
 - Develop: Use Color Grading wheels for shadows, midtones, highlights, and the whole image, with blending and balance controls globally or within masks.
-- Library: Right-click a photo to copy its file to another folder, reveal it in the system file browser, or delete it.
-- Library: Collapse and expand folders in the sidebar to fold away their subfolders; the expanded layout is remembered between sessions.
-- Library: Remove a folder from the library without deleting its files or edits, then restore it later from a Hidden section in the sidebar.
-- Library: Filter the grid by color label or tag, combined with existing star and flag filters.
-- Library: Group the grid into sections by date, rating, label, flag, camera, lens, tag, folder, or import.
-- Library: Add or remove keyword tags on one or more selected photos, with matching suggestions, from both Library and Develop.
-- Library: Rename or delete a tag across every photo that has it from a new Manage Tags dialog.
-- Library: Sort the Library grid by capture date, import date, rating, filename, ISO, or focal length, in either direction.
-- Updates: Automatically check for updates in the background and show a dismissible notice when a new version is available.
-- Updates: Install updates from the app on Windows while preserving your library, settings, and shortcuts.
-- Updates: Install updates from the app on macOS while preserving your library, settings, and shortcuts.
+- Library: Copy, reveal, or delete a photo from its context menu.
+- Library: Hide folders without deleting their files or edits, and keep your sidebar folder layout between sessions.
+- Library: Organize the grid with tags, labels, filters, sorting, grouping, and collapsible groups.
+- Updates: Get automatic update notices and install updates in the app while preserving your library, settings, and shortcuts.
 
 ### Changed
 
-- Develop: Adjust a mask's Temp, Tint, Hue, and Dehaze independently from the rest of the photo.
-- Develop: Sharpen or reduce noise in a mask independently from the rest of the photo.
-- Develop: Pan a zoomed photo with a middle-button drag, including while masking, so you can reposition before painting fine detail.
-- Develop: Reorder masks in the mask list to control which one paints on top where they overlap.
-- Develop: Start a linear or radial gradient mask in a single click, without first opening the brush tool.
-- Develop: Rotate a radial gradient mask to any angle by dragging its rotation handle, so the ellipse can tilt to match your subject.
+- Develop: Adjust color, sharpening, and noise reduction independently in each local mask.
+- Develop: Pan a zoomed photo while masking for precise local adjustments.
+- Develop: Reorder, reposition, rotate, and feather masks to refine overlapping local adjustments.
 - Develop: Switch between Edit, Crop, and Mask workspaces to focus the Develop sidebar on the controls for your current task.
-- Develop: Move a linear or radial gradient mask by dragging it directly, and adjust a radial mask's feather by dragging its inner ring.
-- Develop: Choose Brush, Linear, Radial, Rectangle, Subject, or Background from compact Add, Subtract, and Intersect menus when refining a mask.
-- Export: Photos export at maximum quality by default instead of a slightly lossy setting.
-- Import: Burst frames are extracted to their own files by default when importing, so any single frame can be deleted independently.
+- Export: Photos export at maximum quality by default.
+- Import: Extract burst frames into individual files by default so you can delete a single frame.
 - Library: Single-click a grid photo to select it; double-click to open it in Develop.
-- Library: Groups can now be collapsed and reversed, and label and flag groups sort by color and workflow order instead of alphabetically.
-- Library: See a colored border on labeled photos and dimmed rejected photos in the grid and filmstrip; ratings and flags now always show in the filmstrip.
-- Library: Library filter changes keep the photo grid responsive while matching thumbnails load progressively.
+- Library: See labels, ratings, flags, and rejected status more clearly in the grid and filmstrip.
+- Library: Keep the photo grid responsive while filter results load.
 - Performance: The app remains responsive while importing large photo collections.
 
 ### Fixed
 
-- Develop: Before/after comparisons now keep the same crop and orientation on both sides.
-- Develop: Switching to a before/after comparison now exits masking, so mask handles and the brush no longer draw over the compared image.
-- Develop: Masks now stay on the image content they were applied to when the crop changes, instead of shifting or stretching.
+- Develop: Before/after comparisons preserve framing and hide active masking controls.
+- Develop: Local masks remain aligned with the image when you change the crop.
 - Library: Deleting multiple photos from disk no longer stalls the app on macOS.
-- Library: Relink moved originals immediately from thumbnails or Develop when their saved location is no longer available.
-- Updates: Checking for and downloading updates now succeeds instead of failing every time.
+- Library: Relink moved originals directly from a thumbnail or Develop.
+- Updates: Check for and download updates reliably.
 
 ## 0.1.0 - 2026-07-13
 
