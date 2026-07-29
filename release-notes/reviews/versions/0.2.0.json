@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "changelog",
+    "id": "0.2.0",
+    "sha256": "f37cab3dcf3b259a151fada64cd4020148ee312363deda25117a6df3cee4e613"
+  },
+  "reviewed_entries": [
+    "0.2.0/added/1",
+    "0.2.0/added/2",
+    "0.2.0/added/3",
+    "0.2.0/added/4",
+    "0.2.0/added/5",
+    "0.2.0/added/6",
+    "0.2.0/added/7",
+    "0.2.0/added/8",
+    "0.2.0/added/9",
+    "0.2.0/added/10",
+    "0.2.0/added/11",
+    "0.2.0/added/12",
+    "0.2.0/changed/1",
+    "0.2.0/changed/2",
+    "0.2.0/changed/3",
+    "0.2.0/changed/4",
+    "0.2.0/changed/5",
+    "0.2.0/changed/6",
+    "0.2.0/changed/7",
+    "0.2.0/changed/8",
+    "0.2.0/changed/9",
+    "0.2.0/changed/10",
+    "0.2.0/fixed/1",
+    "0.2.0/fixed/2",
+    "0.2.0/fixed/3",
+    "0.2.0/fixed/4",
+    "0.2.0/fixed/5"
+  ],
+  "verdict": "pass",
+  "findings": []
+}
