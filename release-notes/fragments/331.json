@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "331",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Use Color Grading wheels for shadows, midtones, highlights, and the whole image, with blending and balance controls globally or within masks."
+}

@@ -143,6 +143,68 @@ impl Default for Sharpen {
     }
 }
 
+/// One Color Grading wheel: hue picks the tint direction, saturation its
+/// strength, and luminance lifts or drops the wheel's tonal band.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub struct GradeWheel {
+    /// Tint hue in degrees, 0..=360.
+    #[serde(default)]
+    pub hue: f32,
+    /// Tint strength, 0..=100. Zero makes hue inert.
+    #[serde(default)]
+    pub sat: f32,
+    /// Band lightness, -100..=100.
+    #[serde(default)]
+    pub luma: f32,
+}
+
+/// Lightroom-style Color Grading settings shared verbatim by global develop
+/// settings and per-mask adjustments.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ColorGrade {
+    #[serde(default)]
+    pub shadows: GradeWheel,
+    #[serde(default)]
+    pub midtones: GradeWheel,
+    #[serde(default)]
+    pub highlights: GradeWheel,
+    #[serde(default)]
+    pub global: GradeWheel,
+    /// Band overlap, 0..=100. Lightroom's default is 50.
+    #[serde(default = "default_grade_blending")]
+    pub blending: f32,
+    /// Crossover shift, -100..=100; positive gives highlights more reach.
+    #[serde(default)]
+    pub balance: f32,
+}
+
+fn default_grade_blending() -> f32 {
+    50.0
+}
+
+impl Default for ColorGrade {
+    fn default() -> Self {
+        ColorGrade {
+            shadows: GradeWheel::default(),
+            midtones: GradeWheel::default(),
+            highlights: GradeWheel::default(),
+            global: GradeWheel::default(),
+            blending: default_grade_blending(),
+            balance: 0.0,
+        }
+    }
+}
+
+impl ColorGrade {
+    /// True when no wheel can change a pixel. Hue, blending, and balance are
+    /// inert unless at least one saturation or luminance value is non-zero.
+    pub fn is_identity(&self) -> bool {
+        [self.shadows, self.midtones, self.highlights, self.global]
+            .iter()
+            .all(|wheel| wheel.sat == 0.0 && wheel.luma == 0.0)
+    }
+}
+
 /// A crop rectangle in normalized [0,1] coordinates relative to the oriented
 /// image, plus a straightening angle in degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -290,6 +352,10 @@ pub struct LocalAdjustments {
     /// contrast, and chroma terms scoped to this mask.
     #[serde(default)]
     pub dehaze: f32,
+    /// Color Grading wheels, using the same display-referred math as the
+    /// global panel but scoped to this mask.
+    #[serde(default)]
+    pub color_grade: ColorGrade,
     /// Local unsharp-mask boost, 0..=100 — an *extra* sharpening pass layered
     /// on top of the whole edit (including the global Detail-panel Sharpen),
     /// scoped to this mask. Unlike [`Self::dehaze`] it does not replay the
@@ -795,6 +861,11 @@ pub struct DevelopSettings {
     #[serde(default)]
     pub dehaze: f32,
 
+    /// Color Grading, after global color and before Detail. Older catalogs
+    /// load the identity grade without a schema bump.
+    #[serde(default)]
+    pub color_grade: ColorGrade,
+
     /// Detail-panel sharpening. `#[serde(default)]` so catalogs predating the
     /// field load with the Lightroom capture-sharpening defaults.
     #[serde(default)]
@@ -837,6 +908,7 @@ impl Default for DevelopSettings {
             vibrance: 0.0,
             saturation: 0.0,
             dehaze: 0.0,
+            color_grade: ColorGrade::default(),
             sharpen: Sharpen::default(),
             color_nr: default_color_nr(),
             luma_nr: 0.0,
@@ -873,6 +945,20 @@ impl DevelopSettings {
             "vibrance" => self.vibrance = v,
             "saturation" => self.saturation = v,
             "dehaze" => self.dehaze = v,
+            "grade_shadows_hue" => self.color_grade.shadows.hue = v,
+            "grade_shadows_sat" => self.color_grade.shadows.sat = v,
+            "grade_shadows_luma" => self.color_grade.shadows.luma = v,
+            "grade_midtones_hue" => self.color_grade.midtones.hue = v,
+            "grade_midtones_sat" => self.color_grade.midtones.sat = v,
+            "grade_midtones_luma" => self.color_grade.midtones.luma = v,
+            "grade_highlights_hue" => self.color_grade.highlights.hue = v,
+            "grade_highlights_sat" => self.color_grade.highlights.sat = v,
+            "grade_highlights_luma" => self.color_grade.highlights.luma = v,
+            "grade_global_hue" => self.color_grade.global.hue = v,
+            "grade_global_sat" => self.color_grade.global.sat = v,
+            "grade_global_luma" => self.color_grade.global.luma = v,
+            "grade_blending" => self.color_grade.blending = v,
+            "grade_balance" => self.color_grade.balance = v,
             "sharpen_amount" => self.sharpen.amount = v,
             "sharpen_radius" => self.sharpen.radius = v,
             "sharpen_detail" => self.sharpen.detail = v,
@@ -1098,6 +1184,43 @@ mod tests {
                 s.sharpen.masking
             ),
             (7.0, 7.0, 7.0, 7.0)
+        );
+        for name in [
+            "grade_shadows_hue",
+            "grade_shadows_sat",
+            "grade_shadows_luma",
+            "grade_midtones_hue",
+            "grade_midtones_sat",
+            "grade_midtones_luma",
+            "grade_highlights_hue",
+            "grade_highlights_sat",
+            "grade_highlights_luma",
+            "grade_global_hue",
+            "grade_global_sat",
+            "grade_global_luma",
+            "grade_blending",
+            "grade_balance",
+        ] {
+            assert!(s.set_slider(name, 23.0), "unknown slider '{name}'");
+        }
+        assert_eq!(
+            [
+                s.color_grade.shadows.hue,
+                s.color_grade.shadows.sat,
+                s.color_grade.shadows.luma,
+                s.color_grade.midtones.hue,
+                s.color_grade.midtones.sat,
+                s.color_grade.midtones.luma,
+                s.color_grade.highlights.hue,
+                s.color_grade.highlights.sat,
+                s.color_grade.highlights.luma,
+                s.color_grade.global.hue,
+                s.color_grade.global.sat,
+                s.color_grade.global.luma,
+                s.color_grade.blending,
+                s.color_grade.balance,
+            ],
+            [23.0; 14]
         );
         assert!(s.set_slider("color_nr", 60.0));
         assert!(s.set_slider("luma_nr", 35.0));
@@ -1509,6 +1632,16 @@ mod tests {
                 ..Default::default()
             },
             LocalAdjustments {
+                color_grade: ColorGrade {
+                    shadows: GradeWheel {
+                        sat: 5.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            LocalAdjustments {
                 sharpness: 5.0,
                 ..Default::default()
             },
@@ -1523,7 +1656,8 @@ mod tests {
 
     #[test]
     fn local_adjustments_without_color_fields_load_as_identity() {
-        // A mask serialized before Temp/Tint/Hue/Dehaze/Sharpness/Noise existed
+        // A mask serialized before Temp/Tint/Hue/Dehaze/Color Grading/
+        // Sharpness/Noise existed
         // must still load, with the new sliders at rest — so an existing
         // catalog renders exactly as it did. This is the whole reason the
         // fields are `#[serde(default)]` instead of a schema bump.
@@ -1539,6 +1673,7 @@ mod tests {
             (a.temp, a.tint, a.hue, a.dehaze, a.sharpness, a.noise),
             (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         );
+        assert_eq!(a.color_grade, ColorGrade::default());
 
         // And the extended struct round-trips.
         let full = LocalAdjustments {
@@ -1546,6 +1681,15 @@ mod tests {
             tint: 35.0,
             hue: 60.0,
             dehaze: -15.0,
+            color_grade: ColorGrade {
+                highlights: GradeWheel {
+                    hue: 35.0,
+                    sat: 40.0,
+                    luma: 10.0,
+                },
+                balance: -20.0,
+                ..Default::default()
+            },
             sharpness: 45.0,
             noise: 30.0,
             ..a
@@ -1553,6 +1697,51 @@ mod tests {
         let back: LocalAdjustments =
             serde_json::from_str(&serde_json::to_string(&full).unwrap()).unwrap();
         assert_eq!(back, full);
+    }
+
+    #[test]
+    fn color_grade_defaults_and_old_develop_json_are_identity() {
+        let defaults = ColorGrade::default();
+        assert!(defaults.is_identity());
+        assert_eq!(defaults.blending, 50.0);
+        assert!(ColorGrade {
+            shadows: GradeWheel {
+                hue: 220.0,
+                ..Default::default()
+            },
+            balance: 75.0,
+            ..Default::default()
+        }
+        .is_identity());
+
+        let json = DevelopSettings::default().to_json().unwrap();
+        let start = json
+            .find("\"color_grade\":")
+            .expect("color_grade serialized");
+        let open = json[start..].find('{').unwrap() + start;
+        let mut depth = 0;
+        let close = json[open..]
+            .char_indices()
+            .find_map(|(offset, ch)| {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(open + offset);
+                        }
+                    }
+                    _ => {}
+                }
+                None
+            })
+            .unwrap();
+        let mut old = String::from(&json[..start]);
+        let rest = &json[close + 1..];
+        old.push_str(rest.strip_prefix(',').unwrap_or(rest));
+        let back = DevelopSettings::from_json(&old).unwrap();
+        assert_eq!(back.color_grade, defaults);
+        assert!(back.is_identity());
     }
 
     #[test]

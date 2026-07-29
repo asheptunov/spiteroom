@@ -12,6 +12,7 @@
 //! to the camera's embedded JPEG until the first render lands.
 
 mod app_paths;
+mod color_wheel;
 mod crop;
 mod develop_preview;
 mod export;
@@ -43,12 +44,13 @@ use rpe_catalog::{
     SortKey, SortOrder,
 };
 use rpe_core::{
-    geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, CombineOp, Crop, DevelopSettings,
-    ExportFormat, LocalAdjustments, Mask, MaskComponent, MaskGeometry, Orientation, Profile,
-    RangeChannel, RangeMask, RenderedImage, RenderedMaskCoverage, RgbHistogram, StrokePoint,
-    WhiteBalance, DEFAULT_JPEG_QUALITY,
+    geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, ColorGrade, CombineOp, Crop,
+    DevelopSettings, ExportFormat, LocalAdjustments, Mask, MaskComponent, MaskGeometry,
+    Orientation, Profile, RangeChannel, RangeMask, RenderedImage, RenderedMaskCoverage,
+    RgbHistogram, StrokePoint, WhiteBalance, DEFAULT_JPEG_QUALITY,
 };
 
+use color_wheel::color_wheel;
 use develop_preview::{LivePreview, PreviewOptions};
 use export::{ExportJob, Exporter};
 use import::{ImportOutcome, Importer};
@@ -428,6 +430,17 @@ enum DevelopToolMode {
     Versions,
 }
 
+/// Selected Color Grading wheel. This is view state, shared by the global and
+/// per-mask panels and never serialized into a photo's settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum GradeBand {
+    #[default]
+    Shadows,
+    Midtones,
+    Highlights,
+    Global,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VersionsView {
     History,
@@ -561,6 +574,8 @@ struct RpeApp {
     status: String,
     /// Which channels the develop histogram draws.
     hist_view: HistogramView,
+    /// Color Grading wheel selected in the global or mask panel.
+    grade_band: GradeBand,
     /// Show the sharpening edge-mask overlay instead of the photo this frame
     /// (the Masking slider is being dragged with the mask-preview modifier
     /// held). Recomputed by the develop panel every frame.
@@ -1614,6 +1629,7 @@ impl RpeApp {
             extract_frames: true,
             status: String::new(),
             hist_view: HistogramView::default(),
+            grade_band: GradeBand::default(),
             sharpen_mask_view: false,
             clip_sticky_high: false,
             clip_sticky_low: false,
@@ -7925,6 +7941,10 @@ impl RpeApp {
         );
         edited |= slider(ui, "Dehaze", &mut w.dehaze, -100.0..=100.0, d.dehaze, fine);
 
+        ui.separator();
+        ui.label("Color Grading");
+        edited |= color_grading_controls(ui, &mut w.color_grade, &mut self.grade_band, fine);
+
         // --- Detail (sharpening) ---
         // Lightroom's Detail panel, with its raw-file defaults pre-applied
         // (capture sharpening). Holding the mask-preview modifier (Alt) while
@@ -8572,6 +8592,10 @@ impl RpeApp {
             );
 
             ui.separator();
+            ui.label("Color Grading");
+            changed |= color_grading_controls(ui, &mut a.color_grade, &mut self.grade_band, fine);
+
+            ui.separator();
             ui.label("Effects");
             changed |= slider(ui, "Dehaze", &mut a.dehaze, -100.0..=100.0, d.dehaze, fine);
 
@@ -9122,6 +9146,15 @@ fn slider_description(label: &str) -> Option<&'static str> {
         "Vibrance" => "Vibrance — boosts muted colors while protecting skin tones",
         "Saturation" => "Saturation — boosts all colors' intensity equally",
         "Dehaze" => "Dehaze — cuts atmospheric haze and adds local contrast",
+        "Grade Hue" => "Grade Hue — tint color for the selected tonal band's wheel",
+        "Grade Saturation" => {
+            "Grade Saturation — tint strength for the selected band; 0 disables the wheel"
+        }
+        "Grade Luminance" => {
+            "Grade Luminance — brightens or darkens the selected tonal band"
+        }
+        "Blending" => "Blending — how much the shadow/midtone/highlight bands overlap",
+        "Balance" => "Balance — shifts the crossovers; positive gives highlights more reach",
         "Local Sharpness" => {
             "Local Sharpness — adds extra edge sharpening within the masked area"
         }
@@ -9142,6 +9175,65 @@ fn slider_description(label: &str) -> Option<&'static str> {
         "Range feather" => "Range feather — softness at the range mask's edge",
         _ => return None,
     })
+}
+
+fn color_grading_controls(
+    ui: &mut egui::Ui,
+    grade: &mut ColorGrade,
+    band: &mut GradeBand,
+    fine: bool,
+) -> bool {
+    ui.horizontal(|ui| {
+        for (candidate, label) in [
+            (GradeBand::Shadows, "Shadows"),
+            (GradeBand::Midtones, "Midtones"),
+            (GradeBand::Highlights, "Highlights"),
+            (GradeBand::Global, "Global"),
+        ] {
+            if ui.selectable_label(*band == candidate, label).clicked() {
+                *band = candidate;
+            }
+        }
+    });
+
+    let mut changed = false;
+    let wheel = match band {
+        GradeBand::Shadows => &mut grade.shadows,
+        GradeBand::Midtones => &mut grade.midtones,
+        GradeBand::Highlights => &mut grade.highlights,
+        GradeBand::Global => &mut grade.global,
+    };
+    ui.vertical_centered(|ui| {
+        let size = ui.available_width().clamp(80.0, 140.0);
+        changed |= color_wheel(
+            ui,
+            "grade_color_wheel",
+            &mut wheel.hue,
+            &mut wheel.sat,
+            size,
+        )
+        .changed();
+    });
+    changed |= slider(ui, "Grade Hue", &mut wheel.hue, 0.0..=360.0, 0.0, fine);
+    changed |= slider(
+        ui,
+        "Grade Saturation",
+        &mut wheel.sat,
+        0.0..=100.0,
+        0.0,
+        fine,
+    );
+    changed |= slider(
+        ui,
+        "Grade Luminance",
+        &mut wheel.luma,
+        -100.0..=100.0,
+        0.0,
+        fine,
+    );
+    changed |= slider(ui, "Blending", &mut grade.blending, 0.0..=100.0, 50.0, fine);
+    changed |= slider(ui, "Balance", &mut grade.balance, -100.0..=100.0, 0.0, fine);
+    changed
 }
 
 /// A develop adjustment slider with three ergonomic extras over a bare
@@ -10471,6 +10563,54 @@ mod smoke {
     }
 
     #[test]
+    fn color_grading_band_selector_routes_the_wheel_to_the_selected_band() {
+        use egui_kittest::kittest::Queryable;
+
+        #[derive(Default)]
+        struct State {
+            grade: ColorGrade,
+            band: GradeBand,
+        }
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, state: &mut State| {
+                color_grading_controls(ui, &mut state.grade, &mut state.band, false);
+            },
+            State::default(),
+        );
+        harness.set_size(egui::vec2(420.0, 520.0));
+        harness.run();
+        harness.get_by_label("Highlights").click();
+        harness.run();
+        assert_eq!(harness.state().band, GradeBand::Highlights);
+
+        let wheel = harness.get_by_label("Color wheel").rect();
+        let start = wheel.center();
+        let end = egui::pos2(wheel.right() - 3.0, wheel.center().y);
+        for event in [
+            egui::Event::PointerMoved(start),
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            },
+            egui::Event::PointerMoved(end),
+            egui::Event::PointerButton {
+                pos: end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            },
+        ] {
+            harness.event(event);
+            harness.step();
+        }
+        assert!(harness.state().grade.highlights.sat > 90.0);
+        assert_eq!(harness.state().grade.shadows.sat, 0.0);
+    }
+
+    #[test]
     fn mask_operation_menus_create_the_selected_component_kind_and_op() {
         use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -10685,6 +10825,51 @@ mod smoke {
         );
         harness.state_mut().undo();
         assert_eq!(harness.state().working.color_nr, 25.0);
+    }
+
+    #[test]
+    fn settled_grade_hue_drag_is_exactly_one_undo_step() {
+        use egui_kittest::kittest::Queryable;
+        let (app, id) = app_in_develop();
+        let mut harness = detail_harness(app, id);
+        let initial_rows = harness.state().develop_history.len();
+        let rail = harness
+            .get_by_role_and_label(egui::accesskit::Role::Slider, "Grade Hue")
+            .rect();
+        let start = egui::pos2(rail.left() + rail.width() * 0.1, rail.center().y);
+        let end = egui::pos2(rail.left() + rail.width() * 0.65, rail.center().y);
+        harness.event(egui::Event::PointerMoved(start));
+        harness.step();
+        harness.event(egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default(),
+        });
+        harness.step();
+        for i in 1..=8 {
+            let t = i as f32 / 8.0;
+            harness.event(egui::Event::PointerMoved(start.lerp(end, t)));
+            harness.step();
+            assert_eq!(harness.state().develop_history.len(), initial_rows);
+        }
+        harness.event(egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::default(),
+        });
+        harness.step();
+
+        assert!(harness.state().working.color_grade.shadows.hue > 0.0);
+        assert_eq!(harness.state().history.undo.len(), 1);
+        assert_eq!(harness.state().develop_history.len(), initial_rows + 1);
+        assert_eq!(
+            harness.state().develop_history[0].action_key,
+            "grade_shadows_hue"
+        );
+        harness.state_mut().undo();
+        assert_eq!(harness.state().working.color_grade.shadows.hue, 0.0);
     }
 
     fn app_in_develop() -> (RpeApp, rpe_catalog::AssetId) {

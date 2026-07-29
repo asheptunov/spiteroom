@@ -10,7 +10,7 @@ Arguments:
 
 Options:
       --catalog <CATALOG>          Path to the catalog database [default: catalog.rpedb]
-      --set <FIELD=VALUE>          Develop adjustments as `field=value` (repeatable), e.g. `--set exposure=1.0 --set contrast=50`. Fields: exposure, contrast, highlights, shadows, whites, blacks, vibrance, saturation, dehaze, sharpen_amount, sharpen_radius, sharpen_detail, sharpen_masking, color_nr, luma_nr, temperature, tint, profile (camera|monochrome|linear). Omit for a defaults render
+      --set <FIELD=VALUE>          Develop adjustments as `field=value` (repeatable), e.g. `--set exposure=1.0 --set contrast=50`. Fields: exposure, contrast, highlights, shadows, whites, blacks, vibrance, saturation, dehaze, grade_shadows_hue/sat/luma, grade_midtones_hue/sat/luma, grade_highlights_hue/sat/luma, grade_global_hue/sat/luma, grade_blending, grade_balance, sharpen_amount, sharpen_radius, sharpen_detail, sharpen_masking, color_nr, luma_nr, temperature, tint, profile (camera|monochrome|linear). Omit for a defaults render
       --compare-dim <COMPARE_DIM>  Longer side both images are resized to before comparison [default: 512]
       --diff <DIFF>                Write a grayscale ΔE heatmap (brighter = larger difference) here
   -h, --help                       Print help

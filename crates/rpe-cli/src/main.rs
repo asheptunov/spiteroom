@@ -129,6 +129,9 @@ enum Command {
         /// Develop adjustments as `field=value` (repeatable), e.g.
         /// `--set exposure=1.0 --set contrast=50`. Fields: exposure, contrast,
         /// highlights, shadows, whites, blacks, vibrance, saturation, dehaze,
+        /// grade_shadows_hue/sat/luma, grade_midtones_hue/sat/luma,
+        /// grade_highlights_hue/sat/luma, grade_global_hue/sat/luma,
+        /// grade_blending, grade_balance,
         /// sharpen_amount, sharpen_radius, sharpen_detail, sharpen_masking,
         /// color_nr, luma_nr, temperature, tint, profile
         /// (camera|monochrome|linear). Omit for a defaults render.
@@ -227,6 +230,11 @@ enum CatalogAction {
     },
 }
 
+// clap constructs this command enum once at startup. Keeping the scalar Set
+// arguments inline makes its generated help and destructuring straightforward;
+// boxing individual flags would only trade a small, bounded stack value for
+// parser complexity.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum DevelopAction {
     /// Print current develop settings.
@@ -259,6 +267,48 @@ enum DevelopAction {
         saturation: Option<f32>,
         #[arg(long)]
         dehaze: Option<f32>,
+        /// Shadow Color Grading hue, 0-360 degrees.
+        #[arg(long)]
+        grade_shadows_hue: Option<f32>,
+        /// Shadow Color Grading saturation, 0-100.
+        #[arg(long)]
+        grade_shadows_sat: Option<f32>,
+        /// Shadow Color Grading luminance, -100 to 100.
+        #[arg(long)]
+        grade_shadows_luma: Option<f32>,
+        /// Midtone Color Grading hue, 0-360 degrees.
+        #[arg(long)]
+        grade_midtones_hue: Option<f32>,
+        /// Midtone Color Grading saturation, 0-100.
+        #[arg(long)]
+        grade_midtones_sat: Option<f32>,
+        /// Midtone Color Grading luminance, -100 to 100.
+        #[arg(long)]
+        grade_midtones_luma: Option<f32>,
+        /// Highlight Color Grading hue, 0-360 degrees.
+        #[arg(long)]
+        grade_highlights_hue: Option<f32>,
+        /// Highlight Color Grading saturation, 0-100.
+        #[arg(long)]
+        grade_highlights_sat: Option<f32>,
+        /// Highlight Color Grading luminance, -100 to 100.
+        #[arg(long)]
+        grade_highlights_luma: Option<f32>,
+        /// Whole-image Color Grading hue, 0-360 degrees.
+        #[arg(long)]
+        grade_global_hue: Option<f32>,
+        /// Whole-image Color Grading saturation, 0-100.
+        #[arg(long)]
+        grade_global_sat: Option<f32>,
+        /// Whole-image Color Grading luminance, -100 to 100.
+        #[arg(long)]
+        grade_global_luma: Option<f32>,
+        /// Color Grading overlap between tonal bands, 0-100.
+        #[arg(long)]
+        grade_blending: Option<f32>,
+        /// Color Grading tonal balance, -100 to 100.
+        #[arg(long)]
+        grade_balance: Option<f32>,
         /// Sharpening amount, 0-150 (default 40, Lightroom capture sharpening).
         #[arg(long)]
         sharpen_amount: Option<f32>,
@@ -877,6 +927,20 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             vibrance,
             saturation,
             dehaze,
+            grade_shadows_hue,
+            grade_shadows_sat,
+            grade_shadows_luma,
+            grade_midtones_hue,
+            grade_midtones_sat,
+            grade_midtones_luma,
+            grade_highlights_hue,
+            grade_highlights_sat,
+            grade_highlights_luma,
+            grade_global_hue,
+            grade_global_sat,
+            grade_global_luma,
+            grade_blending,
+            grade_balance,
             sharpen_amount,
             sharpen_radius,
             sharpen_detail,
@@ -920,6 +984,27 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             }
             if let Some(v) = dehaze {
                 d.dehaze = v;
+            }
+            for (name, value) in [
+                ("grade_shadows_hue", grade_shadows_hue),
+                ("grade_shadows_sat", grade_shadows_sat),
+                ("grade_shadows_luma", grade_shadows_luma),
+                ("grade_midtones_hue", grade_midtones_hue),
+                ("grade_midtones_sat", grade_midtones_sat),
+                ("grade_midtones_luma", grade_midtones_luma),
+                ("grade_highlights_hue", grade_highlights_hue),
+                ("grade_highlights_sat", grade_highlights_sat),
+                ("grade_highlights_luma", grade_highlights_luma),
+                ("grade_global_hue", grade_global_hue),
+                ("grade_global_sat", grade_global_sat),
+                ("grade_global_luma", grade_global_luma),
+                ("grade_blending", grade_blending),
+                ("grade_balance", grade_balance),
+            ] {
+                if let Some(value) = value {
+                    let known = d.set_slider(name, value);
+                    debug_assert!(known);
+                }
             }
             if let Some(v) = sharpen_amount {
                 d.sharpen.amount = v;
@@ -1140,6 +1225,25 @@ fn print_develop(d: &DevelopSettings) {
     f("vibrance", d.vibrance);
     f("saturation", d.saturation);
     f("dehaze", d.dehaze);
+    if !d.color_grade.is_identity() {
+        for (name, wheel) in [
+            ("shadows", d.color_grade.shadows),
+            ("midtones", d.color_grade.midtones),
+            ("highlights", d.color_grade.highlights),
+            ("global", d.color_grade.global),
+        ] {
+            if wheel.sat != 0.0 || wheel.luma != 0.0 {
+                println!(
+                    "  grade {name:<6} : hue {:.0}, saturation {:.0}, luminance {:+.0}",
+                    wheel.hue, wheel.sat, wheel.luma
+                );
+            }
+        }
+        println!(
+            "  grade bands    : blending {:.0}, balance {:+.0}",
+            d.color_grade.blending, d.color_grade.balance
+        );
+    }
     if d.sharpen != rpe_core::Sharpen::default() {
         let s = d.sharpen;
         println!(
@@ -1211,5 +1315,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!((settings.color_nr, settings.luma_nr), (60.0, 35.0));
+    }
+
+    #[test]
+    fn parity_apply_set_reaches_color_grading() {
+        let mut settings = DevelopSettings::default();
+        apply_set(
+            &mut settings,
+            &[
+                "grade_shadows_hue=205".to_string(),
+                "grade_shadows_sat=60".to_string(),
+                "grade_shadows_luma=-8".to_string(),
+                "grade_blending=35".to_string(),
+                "grade_balance=12".to_string(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(settings.color_grade.shadows.hue, 205.0);
+        assert_eq!(settings.color_grade.shadows.sat, 60.0);
+        assert_eq!(settings.color_grade.shadows.luma, -8.0);
+        assert_eq!(settings.color_grade.blending, 35.0);
+        assert_eq!(settings.color_grade.balance, 12.0);
     }
 }
