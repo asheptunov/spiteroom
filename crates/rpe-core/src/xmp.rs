@@ -14,7 +14,8 @@
 //! `crs:Highlights2012`, `crs:Shadows2012`, `crs:Whites2012`, `crs:Blacks2012`,
 //! `crs:Vibrance`, `crs:Saturation`), `crs:Dehaze`, the Detail-panel sharpening
 //! (`crs:Sharpness`, `crs:SharpenRadius`, `crs:SharpenDetail`,
-//! `crs:SharpenEdgeMasking`), the crop rectangle (`crs:HasCrop` +
+//! `crs:SharpenEdgeMasking`), global Color Grading (`crs:SplitToning*` and
+//! `crs:ColorGrade*`), the crop rectangle (`crs:HasCrop` +
 //! `crs:CropTop`/`Left`/`Bottom`/`Right`/`CropAngle`), and orientation
 //! (`tiff:Orientation`).
 //!
@@ -157,6 +158,30 @@ impl XmpSidecar {
         if let Some(v) = props.get(NS_CRS, "Dehaze").and_then(parse_f32) {
             d.dehaze = v;
         }
+        macro_rules! grade_prop {
+            ($tag:literal, $target:expr) => {
+                if let Some(value) = props.get(NS_CRS, $tag).and_then(parse_f32) {
+                    $target = value;
+                }
+            };
+        }
+        grade_prop!("SplitToningShadowHue", d.color_grade.shadows.hue);
+        grade_prop!("SplitToningShadowSaturation", d.color_grade.shadows.sat);
+        grade_prop!("SplitToningHighlightHue", d.color_grade.highlights.hue);
+        grade_prop!(
+            "SplitToningHighlightSaturation",
+            d.color_grade.highlights.sat
+        );
+        grade_prop!("SplitToningBalance", d.color_grade.balance);
+        grade_prop!("ColorGradeMidtoneHue", d.color_grade.midtones.hue);
+        grade_prop!("ColorGradeMidtoneSat", d.color_grade.midtones.sat);
+        grade_prop!("ColorGradeShadowLum", d.color_grade.shadows.luma);
+        grade_prop!("ColorGradeMidtoneLum", d.color_grade.midtones.luma);
+        grade_prop!("ColorGradeHighlightLum", d.color_grade.highlights.luma);
+        grade_prop!("ColorGradeGlobalHue", d.color_grade.global.hue);
+        grade_prop!("ColorGradeGlobalSat", d.color_grade.global.sat);
+        grade_prop!("ColorGradeGlobalLum", d.color_grade.global.luma);
+        grade_prop!("ColorGradeBlending", d.color_grade.blending);
 
         // Sharpening: only override fields the sidecar actually carries so a
         // partial sidecar keeps the capture-sharpening defaults elsewhere.
@@ -282,6 +307,65 @@ impl XmpSidecar {
             fmt_signed_int(d.saturation)
         ));
         attrs.push(format!("   crs:Dehaze=\"{}\"", fmt_signed_int(d.dehaze)));
+
+        if !d.color_grade.is_identity() {
+            let grade = &d.color_grade;
+            attrs.extend([
+                format!(
+                    "   crs:SplitToningShadowHue=\"{}\"",
+                    fmt_int(grade.shadows.hue)
+                ),
+                format!(
+                    "   crs:SplitToningShadowSaturation=\"{}\"",
+                    fmt_int(grade.shadows.sat)
+                ),
+                format!(
+                    "   crs:SplitToningHighlightHue=\"{}\"",
+                    fmt_int(grade.highlights.hue)
+                ),
+                format!(
+                    "   crs:SplitToningHighlightSaturation=\"{}\"",
+                    fmt_int(grade.highlights.sat)
+                ),
+                format!(
+                    "   crs:SplitToningBalance=\"{}\"",
+                    fmt_signed_int(grade.balance)
+                ),
+                format!(
+                    "   crs:ColorGradeMidtoneHue=\"{}\"",
+                    fmt_int(grade.midtones.hue)
+                ),
+                format!(
+                    "   crs:ColorGradeMidtoneSat=\"{}\"",
+                    fmt_int(grade.midtones.sat)
+                ),
+                format!(
+                    "   crs:ColorGradeShadowLum=\"{}\"",
+                    fmt_signed_int(grade.shadows.luma)
+                ),
+                format!(
+                    "   crs:ColorGradeMidtoneLum=\"{}\"",
+                    fmt_signed_int(grade.midtones.luma)
+                ),
+                format!(
+                    "   crs:ColorGradeHighlightLum=\"{}\"",
+                    fmt_signed_int(grade.highlights.luma)
+                ),
+                format!(
+                    "   crs:ColorGradeGlobalHue=\"{}\"",
+                    fmt_int(grade.global.hue)
+                ),
+                format!(
+                    "   crs:ColorGradeGlobalSat=\"{}\"",
+                    fmt_int(grade.global.sat)
+                ),
+                format!(
+                    "   crs:ColorGradeGlobalLum=\"{}\"",
+                    fmt_signed_int(grade.global.luma)
+                ),
+                format!("   crs:ColorGradeBlending=\"{}\"", fmt_int(grade.blending)),
+            ]);
+        }
 
         attrs.push(format!(
             "   crs:Sharpness=\"{}\"",
@@ -437,7 +521,7 @@ fn xml_escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::develop::Profile;
+    use crate::develop::{ColorGrade, GradeWheel, Profile};
 
     fn sample_settings() -> DevelopSettings {
         DevelopSettings {
@@ -455,6 +539,30 @@ mod tests {
             vibrance: 20.0,
             saturation: -5.0,
             dehaze: 8.0,
+            color_grade: ColorGrade {
+                shadows: GradeWheel {
+                    hue: 215.0,
+                    sat: 45.0,
+                    luma: -12.0,
+                },
+                midtones: GradeWheel {
+                    hue: 28.0,
+                    sat: 15.0,
+                    luma: 5.0,
+                },
+                highlights: GradeWheel {
+                    hue: 42.0,
+                    sat: 55.0,
+                    luma: 10.0,
+                },
+                global: GradeWheel {
+                    hue: 300.0,
+                    sat: 8.0,
+                    luma: -3.0,
+                },
+                blending: 65.0,
+                balance: -20.0,
+            },
             sharpen: Sharpen {
                 amount: 55.0,
                 radius: 1.2,
@@ -503,6 +611,7 @@ mod tests {
         assert_eq!(d.vibrance, 20.0);
         assert_eq!(d.saturation, -5.0);
         assert_eq!(d.dehaze, 8.0);
+        assert_eq!(d.color_grade, original.develop.color_grade);
         assert_eq!(d.sharpen.amount, 55.0);
         assert!((d.sharpen.radius - 1.2).abs() < 1e-4);
         assert_eq!(d.sharpen.detail, 30.0);
@@ -524,7 +633,9 @@ mod tests {
             label: None,
             develop: DevelopSettings::default(),
         };
-        let parsed = XmpSidecar::from_xmp(&original.to_xmp()).expect("parse");
+        let xmp = original.to_xmp();
+        assert!(!xmp.contains("ColorGrade") && !xmp.contains("SplitToning"));
+        let parsed = XmpSidecar::from_xmp(&xmp).expect("parse");
         assert_eq!(parsed, original);
         assert_eq!(parsed.develop.white_balance, WhiteBalance::AsShot);
         assert_eq!(parsed.develop.crop, None);
@@ -544,6 +655,13 @@ mod tests {
                crs:WhiteBalance=\"Custom\" crs:Temperature=\"4800\" crs:Tint=\"-8\" \
                crs:Exposure2012=\"-0.75\" crs:Contrast2012=\"+15\" \
                crs:Highlights2012=\"-100\" crs:Shadows2012=\"+50\" \
+               crs:SplitToningShadowHue=\"210\" crs:SplitToningShadowSaturation=\"35\" \
+               crs:SplitToningHighlightHue=\"40\" crs:SplitToningHighlightSaturation=\"55\" \
+               crs:SplitToningBalance=\"-15\" crs:ColorGradeMidtoneHue=\"25\" \
+               crs:ColorGradeMidtoneSat=\"20\" crs:ColorGradeShadowLum=\"-10\" \
+               crs:ColorGradeMidtoneLum=\"+5\" crs:ColorGradeHighlightLum=\"+12\" \
+               crs:ColorGradeGlobalHue=\"300\" crs:ColorGradeGlobalSat=\"8\" \
+               crs:ColorGradeGlobalLum=\"-3\" crs:ColorGradeBlending=\"70\" \
                crs:HasCrop=\"True\" crs:CropTop=\"0.0\" crs:CropLeft=\"0.0\" \
                crs:CropBottom=\"1.0\" crs:CropRight=\"0.5\" crs:CropAngle=\"0\" \
                tiff:Orientation=\"6\"/>\
@@ -563,6 +681,33 @@ mod tests {
         assert_eq!(s.develop.contrast, 15.0);
         assert_eq!(s.develop.highlights, -100.0);
         assert_eq!(s.develop.shadows, 50.0);
+        assert_eq!(
+            s.develop.color_grade,
+            ColorGrade {
+                shadows: GradeWheel {
+                    hue: 210.0,
+                    sat: 35.0,
+                    luma: -10.0,
+                },
+                midtones: GradeWheel {
+                    hue: 25.0,
+                    sat: 20.0,
+                    luma: 5.0,
+                },
+                highlights: GradeWheel {
+                    hue: 40.0,
+                    sat: 55.0,
+                    luma: 12.0,
+                },
+                global: GradeWheel {
+                    hue: 300.0,
+                    sat: 8.0,
+                    luma: -3.0,
+                },
+                blending: 70.0,
+                balance: -15.0,
+            }
+        );
         let crop = s.develop.crop.expect("crop");
         assert!((crop.width - 0.5).abs() < 1e-5);
         assert_eq!(s.develop.orientation, Some(Orientation::Rotate90));

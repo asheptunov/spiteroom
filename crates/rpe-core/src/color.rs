@@ -262,6 +262,27 @@ pub fn srgb_linearize(v: f32) -> f32 {
     }
 }
 
+/// Convert an HSV triple to RGB. Hue wraps in degrees; saturation and value
+/// use normalized 0..=1 units.
+pub fn hsv_to_rgb(h_deg: f32, s: f32, v: f32) -> [f32; 3] {
+    let h = h_deg.rem_euclid(360.0);
+    let s = s.clamp(0.0, 1.0);
+    let v = v.clamp(0.0, 1.0);
+    let chroma = v * s;
+    let sector = h / 60.0;
+    let x = chroma * (1.0 - (sector.rem_euclid(2.0) - 1.0).abs());
+    let [r, g, b] = match sector as u32 {
+        0 => [chroma, x, 0.0],
+        1 => [x, chroma, 0.0],
+        2 => [0.0, chroma, x],
+        3 => [0.0, x, chroma],
+        4 => [x, 0.0, chroma],
+        _ => [chroma, 0.0, x],
+    };
+    let m = v - chroma;
+    [r + m, g + m, b + m]
+}
+
 /// Rotate a display-referred `[0,1]` RGB triple around the hue wheel by
 /// `degrees`, leaving its HSV **saturation and value exactly untouched** —
 /// only the hue angle moves.
@@ -431,6 +452,16 @@ mod tests {
             let round = srgb_linearize(srgb_gamma(v));
             assert!(approx(round, v, 1e-4), "{v} -> {round}");
         }
+    }
+
+    #[test]
+    fn hsv_to_rgb_covers_primaries_wrap_and_neutral() {
+        assert_eq!(hsv_to_rgb(0.0, 1.0, 1.0), [1.0, 0.0, 0.0]);
+        assert_eq!(hsv_to_rgb(120.0, 1.0, 1.0), [0.0, 1.0, 0.0]);
+        assert_eq!(hsv_to_rgb(240.0, 1.0, 1.0), [0.0, 0.0, 1.0]);
+        assert_eq!(hsv_to_rgb(360.0, 1.0, 1.0), hsv_to_rgb(0.0, 1.0, 1.0));
+        assert_eq!(hsv_to_rgb(-120.0, 1.0, 1.0), hsv_to_rgb(240.0, 1.0, 1.0));
+        assert_eq!(hsv_to_rgb(73.0, 0.0, 0.4), [0.4, 0.4, 0.4]);
     }
 
     #[test]

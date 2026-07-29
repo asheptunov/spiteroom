@@ -30,6 +30,34 @@ Options:
           
       --dehaze <DEHAZE>
           
+      --grade-shadows-hue <GRADE_SHADOWS_HUE>
+          Shadow Color Grading hue, 0-360 degrees
+      --grade-shadows-sat <GRADE_SHADOWS_SAT>
+          Shadow Color Grading saturation, 0-100
+      --grade-shadows-luma <GRADE_SHADOWS_LUMA>
+          Shadow Color Grading luminance, -100 to 100
+      --grade-midtones-hue <GRADE_MIDTONES_HUE>
+          Midtone Color Grading hue, 0-360 degrees
+      --grade-midtones-sat <GRADE_MIDTONES_SAT>
+          Midtone Color Grading saturation, 0-100
+      --grade-midtones-luma <GRADE_MIDTONES_LUMA>
+          Midtone Color Grading luminance, -100 to 100
+      --grade-highlights-hue <GRADE_HIGHLIGHTS_HUE>
+          Highlight Color Grading hue, 0-360 degrees
+      --grade-highlights-sat <GRADE_HIGHLIGHTS_SAT>
+          Highlight Color Grading saturation, 0-100
+      --grade-highlights-luma <GRADE_HIGHLIGHTS_LUMA>
+          Highlight Color Grading luminance, -100 to 100
+      --grade-global-hue <GRADE_GLOBAL_HUE>
+          Whole-image Color Grading hue, 0-360 degrees
+      --grade-global-sat <GRADE_GLOBAL_SAT>
+          Whole-image Color Grading saturation, 0-100
+      --grade-global-luma <GRADE_GLOBAL_LUMA>
+          Whole-image Color Grading luminance, -100 to 100
+      --grade-blending <GRADE_BLENDING>
+          Color Grading overlap between tonal bands, 0-100
+      --grade-balance <GRADE_BALANCE>
+          Color Grading tonal balance, -100 to 100
       --sharpen-amount <SHARPEN_AMOUNT>
           Sharpening amount, 0-150 (default 40, Lightroom capture sharpening)
       --sharpen-radius <SHARPEN_RADIUS>

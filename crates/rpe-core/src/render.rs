@@ -22,13 +22,15 @@
 //!      Local-adjustment masks apply here too: each mask's coverage lerps the
 //!      pixel toward its locally adjusted value (same tone/color math, scoped
 //!      by the rasterized coverage — see the [`crate::mask`] module).
-//!   9. **Output** — sRGB gamma encode to 8-bit RGBA.
-//!  10. **Sharpen** — the Detail panel: a luma-only unsharp mask on the
+//!   9. **Color Grading** — shadow/midtone/highlight/global chroma and
+//!      luminance wheels, with blending and balance.
+//!  10. **Output** — sRGB gamma encode to 8-bit RGBA.
+//!  11. **Sharpen** — the Detail panel: a luma-only unsharp mask on the
 //!      display-referred RGBA, with soft-knee halo compression (detail) and an
 //!      edge mask (masking). On by default (Lightroom capture-sharpening
 //!      parity); its radius is in full-res pixels, so downsampled previews
 //!      show it proportionally softer.
-//!  11. **Crop/geometry** — orientation (EXIF + user override), straighten, and
+//!  12. **Crop/geometry** — orientation (EXIF + user override), straighten, and
 //!      crop on the gamma-encoded RGBA; a no-op at default settings.
 //!
 //! Tone and color operate on the gamma-encoded (display-referred) value; the
@@ -48,7 +50,7 @@ use serde::{Deserialize, Serialize};
 use crate::calibration::{Calibration, MonotoneSpline, BASE_CURVE_XS};
 use crate::color;
 use crate::denoise;
-use crate::develop::{DevelopSettings, Mask, Profile, WhiteBalance};
+use crate::develop::{ColorGrade, DevelopSettings, GradeWheel, Mask, Profile, WhiteBalance};
 use crate::error::Result;
 use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame, FrameSpace};
 use crate::raw::DecodedRaw;
@@ -71,6 +73,7 @@ pub enum RenderStage {
     CameraProfile,
     ToneAndContrast,
     ColorAdjustments,
+    ColorGrading,
     Sharpen,
     CropAndGeometry,
     Output,
@@ -90,6 +93,7 @@ impl RenderStage {
             CameraProfile,
             ToneAndContrast,
             ColorAdjustments,
+            ColorGrading,
             Sharpen,
             CropAndGeometry,
             Output,
@@ -1161,6 +1165,10 @@ fn resolve_mask_coverage(
 /// was measured.
 const LOCAL_TEMP_GAIN: f32 = 0.30;
 const LOCAL_TINT_GAIN: f32 = 0.20;
+/// By-eye display-space chroma push at saturation 100 and full band weight.
+const GRADE_TINT_GAIN: f32 = 0.20;
+/// By-eye lightness shift at luminance ±100 and full band weight.
+const GRADE_LUMA_GAIN: f32 = 0.25;
 
 /// Slider → linear-light RGB gains for a mask's Temp/Tint.
 ///
@@ -1192,6 +1200,95 @@ fn local_wb_gains(temp: f32, tint: f32) -> [f32; 3] {
     gains
 }
 
+#[inline]
+fn display_luma(rgb: [f32; 3]) -> f32 {
+    0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+}
+
+#[derive(Clone, Copy)]
+struct PreparedGradeWheel {
+    tint: [f32; 3],
+    luma: f32,
+}
+
+impl PreparedGradeWheel {
+    fn new(wheel: GradeWheel) -> Self {
+        let mut tint = color::hsv_to_rgb(wheel.hue, 1.0, 1.0);
+        let tint_luma = display_luma(tint);
+        let strength = wheel.sat.clamp(0.0, 100.0) / 100.0 * GRADE_TINT_GAIN;
+        for channel in &mut tint {
+            *channel = (*channel - tint_luma) * strength;
+        }
+        PreparedGradeWheel {
+            tint,
+            luma: wheel.luma.clamp(-100.0, 100.0) / 100.0 * GRADE_LUMA_GAIN,
+        }
+    }
+}
+
+/// Display-referred Color Grading compiled into per-wheel tint vectors,
+/// luminance shifts, and tonal crossover edges.
+struct GradePass {
+    shadows: PreparedGradeWheel,
+    midtones: PreparedGradeWheel,
+    highlights: PreparedGradeWheel,
+    global: PreparedGradeWheel,
+    edges: [f32; 4],
+}
+
+impl GradePass {
+    fn from_grade(grade: &ColorGrade) -> Option<Self> {
+        if grade.is_identity() {
+            return None;
+        }
+        let balance = grade.balance.clamp(-100.0, 100.0) / 100.0;
+        let blending = grade.blending.clamp(0.0, 100.0) / 100.0;
+        let low_center = 0.25 - 0.25 * balance;
+        let high_center = 0.75 - 0.25 * balance;
+        let half_width = 0.05 + 0.30 * blending;
+        Some(GradePass {
+            shadows: PreparedGradeWheel::new(grade.shadows),
+            midtones: PreparedGradeWheel::new(grade.midtones),
+            highlights: PreparedGradeWheel::new(grade.highlights),
+            global: PreparedGradeWheel::new(grade.global),
+            edges: [
+                low_center - half_width,
+                low_center + half_width,
+                high_center - half_width,
+                high_center + half_width,
+            ],
+        })
+    }
+
+    #[inline]
+    fn apply(&self, display: [f32; 3]) -> [f32; 3] {
+        let y = display_luma(display);
+        let shadow_weight = 1.0 - smoothstep(self.edges[0], self.edges[1], y);
+        let highlight_weight = smoothstep(self.edges[2], self.edges[3], y);
+        let midtone_weight = (1.0 - shadow_weight - highlight_weight).max(0.0);
+        let guard = (4.0 * y * (1.0 - y)).clamp(0.0, 1.0);
+
+        let mut out = std::array::from_fn(|channel| {
+            display[channel]
+                + (self.shadows.tint[channel] * shadow_weight
+                    + self.midtones.tint[channel] * midtone_weight
+                    + self.highlights.tint[channel] * highlight_weight
+                    + self.global.tint[channel])
+                    * guard
+        });
+        let delta_luma = (self.shadows.luma * shadow_weight
+            + self.midtones.luma * midtone_weight
+            + self.highlights.luma * highlight_weight
+            + self.global.luma)
+            * guard;
+        if delta_luma != 0.0 {
+            let scale = (y + delta_luma).max(0.0) / y.max(1e-4);
+            out = out.map(|channel| channel * scale);
+        }
+        out.map(|channel| channel.clamp(0.0, 1.0))
+    }
+}
+
 /// One local-adjustment mask resolved against a specific render: rasterized
 /// coverage plus the mask's adjustments compiled into apply-ready form. The
 /// tonal chain — exposure applied in linear light, then the shared
@@ -1214,6 +1311,7 @@ struct LocalPass<'a> {
     /// Hue rotation in degrees; `None` when the slider is at rest.
     hue: Option<f32>,
     color: Option<ColorAdjust>,
+    grade: Option<GradePass>,
     /// Local Sharpness: a whole-image spatial pass, so unlike the other
     /// fields it isn't run per-pixel by [`Self::apply`] — the caller applies
     /// it as a post-pass over the full buffer, blended by [`Self::coverage`].
@@ -1316,6 +1414,7 @@ impl<'a> LocalPass<'a> {
             noise,
             hue: (a.hue != 0.0).then(|| a.hue / 100.0 * 180.0),
             color,
+            grade: GradePass::from_grade(&a.color_grade),
         })
     }
 
@@ -1345,6 +1444,9 @@ impl<'a> LocalPass<'a> {
         }
         if let Some(adj) = &self.color {
             local = adj.apply(local);
+        }
+        if let Some(grade) = &self.grade {
+            local = grade.apply(local);
         }
         if c >= 1.0 {
             // Exact at full coverage, so a full-coverage mask reproduces the
@@ -1933,6 +2035,7 @@ struct DisplayPipeline {
     shoulder: [f32; 2],
     tone_lut: Option<[f32; TONE_LUT_SIZE]>,
     color_adjust: Option<ColorAdjust>,
+    grade: Option<GradePass>,
 }
 
 impl DisplayPipeline {
@@ -1985,6 +2088,7 @@ impl DisplayPipeline {
             shoulder: look.shoulder,
             tone_lut,
             color_adjust,
+            grade: GradePass::from_grade(&settings.color_grade),
         }
     }
 
@@ -2015,6 +2119,9 @@ impl DisplayPipeline {
         }
         if let Some(adjustment) = &self.color_adjust {
             display = adjustment.apply(display);
+        }
+        if let Some(grade) = &self.grade {
+            display = grade.apply(display);
         }
         display
     }
@@ -2365,6 +2472,30 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
             ),
         },
         RenderStep {
+            stage: ColorGrading,
+            status: Implemented,
+            note: {
+                let grade = &settings.color_grade;
+                if grade.is_identity() {
+                    "off".to_string()
+                } else {
+                    let active = [
+                        grade.shadows,
+                        grade.midtones,
+                        grade.highlights,
+                        grade.global,
+                    ]
+                    .iter()
+                    .filter(|wheel| wheel.sat != 0.0 || wheel.luma != 0.0)
+                    .count();
+                    format!(
+                        "active ({active} wheels), blending {:.0}, balance {:+.0}",
+                        grade.blending, grade.balance
+                    )
+                }
+            },
+        },
+        RenderStep {
             stage: Sharpen,
             status: Implemented,
             note: if settings.sharpen.amount > 0.0 {
@@ -2593,7 +2724,7 @@ mod tests {
             .count();
         // Every stage — including crop/geometry and full-resolution NR —
         // produces real output now.
-        assert_eq!(implemented, 12);
+        assert_eq!(implemented, RenderStage::pipeline().len());
         assert_eq!(plan.steps.len(), RenderStage::pipeline().len());
     }
 
@@ -2789,8 +2920,8 @@ mod tests {
     }
 
     use crate::develop::{
-        BrushStroke, CombineOp, LocalAdjustments, Mask, MaskComponent, MaskGeometry, RangeChannel,
-        RangeMask, StrokePoint,
+        BrushStroke, ColorGrade, CombineOp, GradeWheel, LocalAdjustments, Mask, MaskComponent,
+        MaskGeometry, RangeChannel, RangeMask, StrokePoint,
     };
 
     /// A hard-edged giant dot (radius 2× the long edge): full `1.0` coverage
@@ -2850,6 +2981,161 @@ mod tests {
         let a = render(&raw, &global, &RenderParams::full());
         let b = render(&raw, &masked, &RenderParams::full());
         assert_eq!(a.image.rgba, b.image.rgba);
+    }
+
+    #[test]
+    fn full_coverage_grade_mask_reproduces_the_global_wheels() {
+        let raw = synth_raw(16, 16, 1000, [1.0; 4], None, |x, y| {
+            (80 + x * 23 + y * 31) as u16
+        });
+        let grade = ColorGrade {
+            shadows: GradeWheel {
+                hue: 205.0,
+                sat: 55.0,
+                luma: -8.0,
+            },
+            midtones: GradeWheel {
+                hue: 30.0,
+                sat: 18.0,
+                luma: 5.0,
+            },
+            highlights: GradeWheel {
+                hue: 42.0,
+                sat: 48.0,
+                luma: 10.0,
+            },
+            global: GradeWheel {
+                hue: 310.0,
+                sat: 7.0,
+                luma: 0.0,
+            },
+            blending: 35.0,
+            balance: 12.0,
+        };
+        let mut global = linear_settings();
+        global.color_grade = grade;
+        let mut masked = linear_settings();
+        masked.masks = vec![full_mask(LocalAdjustments {
+            color_grade: grade,
+            ..Default::default()
+        })];
+        let global = render(&raw, &global, &RenderParams::full());
+        let masked = render(&raw, &masked, &RenderParams::full());
+        assert_eq!(global.image.rgba, masked.image.rgba);
+    }
+
+    #[test]
+    fn inert_grade_hue_keeps_render_bytes_unchanged() {
+        let raw = synth_raw(16, 16, 1000, [1.0; 4], None, |x, y| {
+            (80 + x * 23 + y * 31) as u16
+        });
+        let base = render(&raw, &linear_settings(), &RenderParams::full());
+        let mut spun = linear_settings();
+        spun.color_grade.shadows.hue = 217.0;
+        spun.color_grade.midtones.hue = 81.0;
+        spun.color_grade.highlights.hue = 33.0;
+        spun.color_grade.global.hue = 295.0;
+        spun.color_grade.blending = 95.0;
+        spun.color_grade.balance = -70.0;
+        let out = render(&raw, &spun, &RenderParams::full());
+        assert_eq!(base.image.rgba, out.image.rgba);
+    }
+
+    #[test]
+    fn grade_pass_preserves_endpoints_and_tint_luma() {
+        let pass = GradePass::from_grade(&ColorGrade {
+            shadows: GradeWheel {
+                hue: 205.0,
+                sat: 100.0,
+                luma: -100.0,
+            },
+            midtones: GradeWheel {
+                hue: 30.0,
+                sat: 100.0,
+                luma: 100.0,
+            },
+            highlights: GradeWheel {
+                hue: 75.0,
+                sat: 100.0,
+                luma: -100.0,
+            },
+            global: GradeWheel {
+                hue: 310.0,
+                sat: 100.0,
+                luma: 100.0,
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(pass.apply([0.0; 3]), [0.0; 3]);
+        assert_eq!(pass.apply([1.0; 3]), [1.0; 3]);
+
+        let tint_only = GradePass::from_grade(&ColorGrade {
+            global: GradeWheel {
+                hue: 215.0,
+                sat: 100.0,
+                luma: 0.0,
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        let input = [0.5; 3];
+        let out = tint_only.apply(input);
+        assert!(
+            (display_luma(out) - display_luma(input)).abs() <= 1e-3,
+            "{input:?} -> {out:?}"
+        );
+    }
+
+    #[test]
+    fn grade_band_weights_respond_to_blending_and_balance() {
+        let shadow = |blending| {
+            GradePass::from_grade(&ColorGrade {
+                shadows: GradeWheel {
+                    hue: 200.0,
+                    sat: 100.0,
+                    ..Default::default()
+                },
+                blending,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let hard = shadow(0.0);
+        assert_ne!(hard.apply([0.1; 3]), [0.1; 3]);
+        assert_eq!(hard.apply([0.9; 3]), [0.9; 3]);
+        let broad_delta = {
+            let out = shadow(100.0).apply([0.5; 3]);
+            (out[0] - 0.5).abs() + (out[1] - 0.5).abs() + (out[2] - 0.5).abs()
+        };
+        let hard_delta = {
+            let out = hard.apply([0.5; 3]);
+            (out[0] - 0.5).abs() + (out[1] - 0.5).abs() + (out[2] - 0.5).abs()
+        };
+        assert!(
+            broad_delta > hard_delta + 0.01,
+            "{broad_delta} <= {hard_delta}"
+        );
+
+        let highlight_delta = |balance| {
+            let pass = GradePass::from_grade(&ColorGrade {
+                highlights: GradeWheel {
+                    hue: 35.0,
+                    sat: 100.0,
+                    ..Default::default()
+                },
+                blending: 0.0,
+                balance,
+                ..Default::default()
+            })
+            .unwrap();
+            let out = pass.apply([0.55; 3]);
+            (out[0] - 0.55).abs() + (out[1] - 0.55).abs() + (out[2] - 0.55).abs()
+        };
+        assert!(
+            highlight_delta(100.0) > highlight_delta(0.0) + 0.01,
+            "positive balance should give highlights more reach"
+        );
     }
 
     #[test]
@@ -4394,6 +4680,32 @@ mod tests {
         assert_eq!(
             step.note,
             "Color 25.0, Luminance 100.0 (full-resolution only)"
+        );
+    }
+
+    #[test]
+    fn render_plan_reports_color_grading_status() {
+        fn grading_note(plan: &RenderPlan) -> &str {
+            &plan
+                .steps
+                .iter()
+                .find(|step| step.stage == RenderStage::ColorGrading)
+                .unwrap()
+                .note
+        }
+
+        let mut settings = DevelopSettings::default();
+        let off = build_plan(&settings, &Calibration::default());
+        assert_eq!(grading_note(&off), "off");
+
+        settings.color_grade.shadows.sat = 30.0;
+        settings.color_grade.global.luma = 12.0;
+        settings.color_grade.blending = 65.0;
+        settings.color_grade.balance = -20.0;
+        let active = build_plan(&settings, &Calibration::default());
+        assert_eq!(
+            grading_note(&active),
+            "active (2 wheels), blending 65, balance -20"
         );
     }
 

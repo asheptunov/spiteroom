@@ -203,6 +203,86 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
     sharpen_change!("sharpen_detail", "Sharpening Detail", detail);
     sharpen_change!("sharpen_masking", "Sharpening Masking", masking);
 
+    macro_rules! grade_change {
+        ($key:literal, $name:literal, $wheel:ident, $field:ident) => {
+            if previous.color_grade.$wheel.$field != current.color_grade.$wheel.$field {
+                changes.push((
+                    $key,
+                    format!(
+                        "{} {}",
+                        $name,
+                        format_signed(current.color_grade.$wheel.$field)
+                    ),
+                ));
+            }
+        };
+    }
+    grade_change!("grade_shadows_hue", "Grade Shadows Hue", shadows, hue);
+    grade_change!(
+        "grade_shadows_sat",
+        "Grade Shadows Saturation",
+        shadows,
+        sat
+    );
+    grade_change!(
+        "grade_shadows_luma",
+        "Grade Shadows Luminance",
+        shadows,
+        luma
+    );
+    grade_change!("grade_midtones_hue", "Grade Midtones Hue", midtones, hue);
+    grade_change!(
+        "grade_midtones_sat",
+        "Grade Midtones Saturation",
+        midtones,
+        sat
+    );
+    grade_change!(
+        "grade_midtones_luma",
+        "Grade Midtones Luminance",
+        midtones,
+        luma
+    );
+    grade_change!(
+        "grade_highlights_hue",
+        "Grade Highlights Hue",
+        highlights,
+        hue
+    );
+    grade_change!(
+        "grade_highlights_sat",
+        "Grade Highlights Saturation",
+        highlights,
+        sat
+    );
+    grade_change!(
+        "grade_highlights_luma",
+        "Grade Highlights Luminance",
+        highlights,
+        luma
+    );
+    grade_change!("grade_global_hue", "Grade Global Hue", global, hue);
+    grade_change!("grade_global_sat", "Grade Global Saturation", global, sat);
+    grade_change!("grade_global_luma", "Grade Global Luminance", global, luma);
+    if previous.color_grade.blending != current.color_grade.blending {
+        changes.push((
+            "grade_blending",
+            format!(
+                "Grade Blending {}",
+                format_signed(current.color_grade.blending)
+            ),
+        ));
+    }
+    if previous.color_grade.balance != current.color_grade.balance {
+        changes.push((
+            "grade_balance",
+            format!(
+                "Grade Balance {}",
+                format_signed(current.color_grade.balance)
+            ),
+        ));
+    }
+
     if previous.crop != current.crop {
         changes.push(("crop", "Crop adjusted".to_string()));
     }
@@ -452,7 +532,7 @@ mod tests {
     #[test]
     fn auto_labels_every_single_field_and_uses_generic_for_compound_changes() {
         type Mutator = fn(&mut DevelopSettings);
-        let numeric: [(&str, Mutator); 15] = [
+        let numeric: [(&str, Mutator); 29] = [
             ("exposure", |s| s.exposure = 1.25),
             ("contrast", |s| s.contrast = 1.0),
             ("highlights", |s| s.highlights = 1.0),
@@ -468,6 +548,26 @@ mod tests {
             ("sharpen_radius", |s| s.sharpen.radius = 2.0),
             ("sharpen_detail", |s| s.sharpen.detail = 1.0),
             ("sharpen_masking", |s| s.sharpen.masking = 1.0),
+            ("grade_shadows_hue", |s| s.color_grade.shadows.hue = 1.0),
+            ("grade_shadows_sat", |s| s.color_grade.shadows.sat = 1.0),
+            ("grade_shadows_luma", |s| s.color_grade.shadows.luma = 1.0),
+            ("grade_midtones_hue", |s| s.color_grade.midtones.hue = 1.0),
+            ("grade_midtones_sat", |s| s.color_grade.midtones.sat = 1.0),
+            ("grade_midtones_luma", |s| s.color_grade.midtones.luma = 1.0),
+            ("grade_highlights_hue", |s| {
+                s.color_grade.highlights.hue = 1.0
+            }),
+            ("grade_highlights_sat", |s| {
+                s.color_grade.highlights.sat = 1.0
+            }),
+            ("grade_highlights_luma", |s| {
+                s.color_grade.highlights.luma = 1.0
+            }),
+            ("grade_global_hue", |s| s.color_grade.global.hue = 1.0),
+            ("grade_global_sat", |s| s.color_grade.global.sat = 1.0),
+            ("grade_global_luma", |s| s.color_grade.global.luma = 1.0),
+            ("grade_blending", |s| s.color_grade.blending = 1.0),
+            ("grade_balance", |s| s.color_grade.balance = 1.0),
         ];
         for (key, mutate) in numeric {
             let previous = DevelopSettings::default();

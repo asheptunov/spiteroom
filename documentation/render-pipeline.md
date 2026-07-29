@@ -26,7 +26,9 @@ the user's adjustments. We do it in this order:
  ⑦ Tone               exposure (linear) + tone curve: contrast / highlights /
                       shadows / whites / blacks — composed onto the base curve
  ⑧ Color              vibrance / saturation (chroma scaled around luma)
- ⑨ Output             clip highlights, sRGB gamma, quantize → RGBA8
+ ⑨ Color grading      shadow / midtone / highlight / global tint and luminance
+                      wheels, with blending and balance
+ ⑩ Output             clip highlights, sRGB gamma, quantize → RGBA8
         │
         ▼
  RenderedImage { width, height, rgba }
@@ -234,8 +236,19 @@ baseline EV — B&W profiles render a touch brighter.
 Vibrance/saturation (`ColorAdjust`)
 then scale chroma around luma — responses `1 + sign·scale·|v|^gamma` with
 fitted per-sign scales, vibrance weighted by `(1 − current_sat)^w` to spare
-already-saturated pixels — and short-circuit at defaults. Output is quantized
-to 8-bit RGBA.
+already-saturated pixels — and short-circuit at defaults.
+
+**Color Grading** runs next, still in display-referred space. Smoothstep
+weights divide each pixel's luma among shadows, midtones, and highlights;
+Balance shifts the two crossovers and Blending controls their width. Each
+wheel contributes a zero-luma chroma vector in its hue direction and a
+chroma-preserving luminance shift. A luma guard tapers both effects to zero at
+pure black and white, keeping endpoints neutral. The Global wheel uses the
+same math at full weight. One shared pass serves global settings and local
+masks, so a full-coverage grading mask is exactly equivalent to the global
+wheels. Identity grades allocate no pass and leave output bytes unchanged.
+
+Output is then quantized to 8-bit RGBA.
 
 ### Resolution (why previews are fast)
 A 50MP full-res develop takes ~1–2s. An interactive preview doesn't need full

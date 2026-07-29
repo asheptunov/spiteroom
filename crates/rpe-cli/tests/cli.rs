@@ -198,6 +198,65 @@ fn develop_noise_reduction_set_show_and_catalog_reload() {
     assert_eq!((settings.color_nr, settings.luma_nr), (60.0, 35.0));
 }
 
+#[test]
+fn develop_color_grading_flags_set_show_and_catalog_reload() {
+    let dir = tempdir().unwrap();
+    let cat_path = dir.path().join("t.rpedb");
+    let cat = Catalog::open(&cat_path).unwrap();
+    let id = insert_missing_asset(
+        &cat,
+        &dir.path().join("graded.arw"),
+        "grade-settings-hash",
+        "2026-07-27T10:00:00",
+    );
+    drop(cat);
+
+    rpe(&cat_path)
+        .args([
+            "develop",
+            "set",
+            &id.to_string(),
+            "--grade-shadows-hue",
+            "205",
+            "--grade-shadows-sat",
+            "60",
+            "--grade-shadows-luma",
+            "-8",
+            "--grade-blending",
+            "35",
+            "--grade-balance",
+            "12",
+        ])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("grade shadows : hue 205, saturation 60, luminance -8").and(
+                predicate::str::contains("grade bands    : blending 35, balance +12"),
+            ),
+        );
+
+    rpe(&cat_path)
+        .args(["develop", "show", &id.to_string()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "grade shadows : hue 205, saturation 60, luminance -8",
+        ));
+
+    let reopened = Catalog::open(&cat_path).unwrap();
+    let grade = reopened.get(id).unwrap().unwrap().develop.color_grade;
+    assert_eq!(
+        (
+            grade.shadows.hue,
+            grade.shadows.sat,
+            grade.shadows.luma,
+            grade.blending,
+            grade.balance,
+        ),
+        (205.0, 60.0, -8.0, 35.0, 12.0)
+    );
+}
+
 /// The full user flow over a real RAW, through the binary: import a roll,
 /// see its frames in `list`, inspect one in `info`, develop one with
 /// `render`. This is the CLI-level counterpart of the engine E2Es — it pins
