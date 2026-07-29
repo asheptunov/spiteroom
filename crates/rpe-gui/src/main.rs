@@ -10750,7 +10750,13 @@ mod smoke {
             .push(Mask::from_geometry(default_linear_geometry()));
         app.stage_working(DevelopAction::Auto);
         app.commit_edit();
-        let source_settings = app.working.clone();
+        // Every catalog read resolves through `DevelopSettings::from_json`,
+        // which back-fills any unset mask-component `anchor` to the settings'
+        // own crop (#270) — a documented, render-equivalent normalization,
+        // not a mutation `create_version`/`select_version` introduce. Compare
+        // against the same round-tripped shape so this test tracks "is the
+        // copy a faithful one" rather than "did anchor stay literally unset."
+        let source_settings = DevelopSettings::from_json(&app.working.to_json().unwrap()).unwrap();
         let source_version_id = app.working_version.unwrap();
 
         app.create_version();
@@ -11881,8 +11887,10 @@ mod smoke {
         app.add_geometry_mask(default_radial_geometry());
         let id = app.session.active_id().expect("active test asset");
         let path = app.asset(id).expect("test asset").path.clone();
+        let version = app.working_version.expect("sync_working loaded a version");
         app.preview.seed_mask_coverage_for_test(
             id,
+            version,
             &path,
             0,
             RenderedMaskCoverage {

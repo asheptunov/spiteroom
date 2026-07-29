@@ -5,5 +5,5 @@
   "area": "Develop",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "Add alternative versions of a photo's edits — separate copies you can switch, rename, or delete — without duplicating the original file."
+  "summary": "Create alternative edit versions of a photo, separate copies you can switch between, rename, or delete, without duplicating the original file."
 }
