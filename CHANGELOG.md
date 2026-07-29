@@ -20,6 +20,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Subtract or intersect any mask tool in one click, and constrain a mask to a rectangle you drag on the photo.
 - Develop: Select Background masks everything except the photo's subject in one click, the complement of Select Subject.
 - Develop: Save the current or a past edit state as a named Develop snapshot, then rename, delete, or restore it anytime.
+- Develop: Create alternative edit versions of a photo, separate copies you can switch between, rename, or delete, without duplicating the original file.
 - Library: Right-click a photo to copy its file to another folder, reveal it in the system file browser, or delete it.
 - Library: Collapse and expand folders in the sidebar to fold away their subfolders; the expanded layout is remembered between sessions.
 - Library: Remove a folder from the library without deleting its files or edits, then restore it later from a Hidden section in the sidebar.

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "314",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Create alternative edit versions of a photo, separate copies you can switch between, rename, or delete, without duplicating the original file."
+}
