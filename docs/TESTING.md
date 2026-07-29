@@ -112,22 +112,6 @@ Run `scripts/ci/bootstrap-tools.sh` once to install Rust components plus the exa
 
 Shared project commands live in `scripts/ci/jobs/` and common helpers live in `scripts/ci/lib.sh`. `scripts/ci-local.sh` owns job selection, PR metadata resolution, and aggregate summaries; GitHub workflows own runner provisioning, caches, fixture setup, event metadata, summaries, and artifact upload before invoking the same shared job scripts.
 
-### Dockerized Linux parity on Windows
-
-`scripts/ci-docker.ps1` is the supported Windows entry point for a local Linux-parity run without WSL. It requires Docker Desktop running Linux containers. The script never installs Docker, never uses privileged mode, and never mounts the Docker socket, your home directory, SSH config, or GitHub config.
-
-The Docker wrapper is intentionally stricter than native local CI: it refuses dirty worktrees, mounts the common Git directory read-only, clones exact `HEAD` inside the container with `git clone --no-local`, restores the GitHub `origin`, and runs the shared `scripts/ci-local.sh` there. Use native `scripts/ci-local.sh --fast` for dirty iteration; use Docker after committing the state you want to test.
-
-```powershell
-.\scripts\ci-docker.ps1 --rebuild --list
-.\scripts\ci-docker.ps1 --fast --pr-body-file .git\pr-body.md
-.\scripts\ci-docker.ps1 --pr-body-file .git\pr-body.md
-```
-
-Reports are exported to `.ci-artifacts/<short-sha>/`. Cargo registry/git caches, the Linux target directory, and fetched samples live in repository-scoped Docker named volumes. Fixture jobs need `GH_TOKEN` or an authenticated host `gh`; the token is forwarded as an environment variable and is not baked into the image or mounted from host config.
-
-Docker proves Linux CI parity only. It does not validate MSVC, Win32 or Cocoa dialogs, native Windows/macOS path behavior, MSI/DMG packaging, or native GUI behavior. The image is built from `docker/ci/Dockerfile` on Ubuntu 24.04 with the same pinned auxiliary tools in `scripts/ci/tool-versions.env`; that makes it suitable as a future GitLab Docker executor image, but this repository still uses GitHub Actions and the GitHub `test-fixtures` release for fixtures.
-
 ## Test fixtures
 
 Decode/render tests need a real RAW, and the parity gate needs its Lightroom

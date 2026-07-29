@@ -1,10 +1,8 @@
 # Local CI concessions (things to revisit)
 
 `scripts/ci-local.sh` mirrors the hosted GitHub Actions jobs so a full CI pass
-can be reproduced without spending Actions minutes. Native runs and Dockerized
-Linux parity have different roles: native Windows is the fast developer loop and
-full native gate after bootstrap, while Docker proves Linux parity in a clean
-exact-HEAD clone.
+can be reproduced without spending Actions minutes. It runs natively: on Windows
+it is both the fast developer loop and the full gate after bootstrap.
 
 ## Open concessions
 
