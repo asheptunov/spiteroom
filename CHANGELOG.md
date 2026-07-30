@@ -6,7 +6,9 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Added
+
+- Develop: Right-click photos in the filmstrip to copy, reveal, export, or delete one photo or the current selection.
 
 ## 0.2.0 - 2026-07-28
 
