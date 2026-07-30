@@ -6,7 +6,9 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Added
+
+- Develop: Drag the filmstrip's top edge to resize it, showing larger or smaller photo thumbnails.
 
 ## 0.2.0 - 2026-07-28
 
