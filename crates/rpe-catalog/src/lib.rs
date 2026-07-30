@@ -24,9 +24,10 @@ pub use import::{
 };
 pub use integrity::{Finding, IntegrityReport, Severity};
 pub use model::{
-    Asset, AssetId, ColorLabel, CullState, DevelopAction, DevelopHistoryEntry, DevelopHistoryId,
-    DevelopSnapshot, DevelopSnapshotId, DevelopVersion, DevelopVersionId, Flag, ImportId,
-    SnapshotSource, VersionSummary,
+    Asset, AssetId, ColorLabel, CullState, DevelopAction, DevelopBatchControl,
+    DevelopBatchProgress, DevelopBatchReport, DevelopBatchScope, DevelopHistoryEntry,
+    DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersion, DevelopVersionId, Flag,
+    ImportId, SnapshotSource, VersionSummary,
 };
 pub use query::{
     filter, folder_tree, group, group_ids, group_ids_ordered, sort, Filter, FolderFilter,

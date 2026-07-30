@@ -29,6 +29,33 @@ pub enum SnapshotSource {
     History(DevelopHistoryId),
 }
 
+/// Which photo-specific parts accompany the source photo's global Develop
+/// settings in an explicit selection-wide apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DevelopBatchScope {
+    /// Copy crop and orientation instead of preserving each target's framing.
+    pub include_geometry: bool,
+    /// Copy local masks instead of preserving each target's masks.
+    pub include_masks: bool,
+}
+
+impl DevelopBatchScope {
+    /// Apply the source recipe to one target while preserving every
+    /// photo-specific category the user did not explicitly opt into.
+    pub fn apply(self, source: &DevelopSettings, target: &mut DevelopSettings) {
+        let geometry = (!self.include_geometry).then_some((target.crop, target.orientation));
+        let masks = (!self.include_masks).then(|| target.masks.clone());
+        *target = source.clone();
+        if let Some((crop, orientation)) = geometry {
+            target.crop = crop;
+            target.orientation = orientation;
+        }
+        if let Some(masks) = masks {
+            target.masks = masks;
+        }
+    }
+}
+
 /// The settled user action that produced a durable Develop state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DevelopAction {
@@ -38,6 +65,7 @@ pub enum DevelopAction {
     RotateRight,
     Mirror,
     Mask,
+    ApplyBatch,
     Reset,
     Undo,
     Redo,
@@ -89,6 +117,30 @@ pub struct DevelopHistoryEntry {
     pub source_history_id: Option<DevelopHistoryId>,
 }
 
+/// Progress passed to a controllable selection-wide Develop transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DevelopBatchProgress {
+    pub completed: usize,
+    pub total: usize,
+    pub asset_id: AssetId,
+}
+
+/// Whether a selection-wide Develop transaction should continue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevelopBatchControl {
+    Continue,
+    Cancel,
+}
+
+/// Committed outcome of one selection-wide Develop transaction.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DevelopBatchReport {
+    pub total: usize,
+    pub changed: usize,
+    pub unchanged: usize,
+    pub history: Vec<DevelopHistoryEntry>,
+}
+
 /// One immutable Develop state with a mutable display name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DevelopSnapshot {
@@ -112,6 +164,7 @@ impl DevelopAction {
             Self::RotateLeft => ("rotate_left", "Rotated left"),
             Self::RotateRight => ("rotate_right", "Rotated right"),
             Self::Mirror => ("mirror", "Mirrored photo"),
+            Self::ApplyBatch => ("apply_batch", "Applied Develop settings from selection"),
             Self::Reset => ("reset", "Develop settings reset"),
             Self::Undo => ("undo", "Undo"),
             Self::Redo => ("redo", "Redo"),
@@ -490,6 +543,11 @@ mod tests {
             (DevelopAction::RotateLeft, "rotate_left", "Rotated left"),
             (DevelopAction::RotateRight, "rotate_right", "Rotated right"),
             (DevelopAction::Mirror, "mirror", "Mirrored photo"),
+            (
+                DevelopAction::ApplyBatch,
+                "apply_batch",
+                "Applied Develop settings from selection",
+            ),
             (DevelopAction::Reset, "reset", "Develop settings reset"),
             (DevelopAction::Undo, "undo", "Undo"),
             (DevelopAction::Redo, "redo", "Redo"),
@@ -527,6 +585,63 @@ mod tests {
             DevelopAction::Mask.describe(&with_mask, &previous).1,
             "Removed mask"
         );
+    }
+
+    #[test]
+    fn batch_scope_preserves_unchecked_photo_specific_categories() {
+        let source_mask = Mask::from_geometry(MaskGeometry::Linear {
+            start: [0.1, 0.2],
+            end: [0.8, 0.9],
+        });
+        let target_mask = Mask::from_geometry(MaskGeometry::Radial {
+            center: [0.5, 0.5],
+            radius: [0.3, 0.2],
+            feather: 0.4,
+            angle: 8.0,
+        });
+        let source = DevelopSettings {
+            exposure: 1.5,
+            crop: Some(Crop {
+                x: 0.1,
+                y: 0.1,
+                width: 0.7,
+                height: 0.7,
+                angle: 1.0,
+            }),
+            orientation: Some(Orientation::Rotate90),
+            masks: vec![source_mask.clone()],
+            ..Default::default()
+        };
+        let target_crop = Crop {
+            x: 0.2,
+            y: 0.2,
+            width: 0.6,
+            height: 0.6,
+            angle: -2.0,
+        };
+        let mut target = DevelopSettings {
+            contrast: 30.0,
+            crop: Some(target_crop),
+            orientation: Some(Orientation::Rotate270),
+            masks: vec![target_mask.clone()],
+            ..Default::default()
+        };
+
+        DevelopBatchScope::default().apply(&source, &mut target);
+        assert_eq!(target.exposure, 1.5);
+        assert_eq!(target.contrast, 0.0);
+        assert_eq!(target.crop, Some(target_crop));
+        assert_eq!(target.orientation, Some(Orientation::Rotate270));
+        assert_eq!(target.masks, vec![target_mask]);
+
+        DevelopBatchScope {
+            include_geometry: true,
+            include_masks: true,
+        }
+        .apply(&source, &mut target);
+        assert_eq!(target.crop, source.crop);
+        assert_eq!(target.orientation, source.orientation);
+        assert_eq!(target.masks, vec![source_mask]);
     }
 
     #[test]

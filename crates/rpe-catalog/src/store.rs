@@ -2,6 +2,7 @@
 //! store holds pointers to them plus cached metadata, non-destructive develop
 //! settings, and cull state.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use chrono::SecondsFormat;
@@ -12,9 +13,10 @@ use crate::backup::{self, BackupInfo, BackupReason};
 use crate::error::{CatalogError, Result};
 use crate::integrity::{self, IntegrityReport};
 use crate::model::{
-    Asset, AssetId, ColorLabel, CullState, DevelopAction, DevelopHistoryEntry, DevelopHistoryId,
-    DevelopSnapshot, DevelopSnapshotId, DevelopVersion, DevelopVersionId, Flag, ImportId,
-    SnapshotSource, VersionSummary,
+    Asset, AssetId, ColorLabel, CullState, DevelopAction, DevelopBatchControl,
+    DevelopBatchProgress, DevelopBatchReport, DevelopBatchScope, DevelopHistoryEntry,
+    DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersion, DevelopVersionId, Flag,
+    ImportId, SnapshotSource, VersionSummary,
 };
 
 /// A side-effect-free peek at a catalog file's schema version and asset
@@ -1359,6 +1361,97 @@ impl Catalog {
             develop: settings.clone(),
             source_history_id: None,
         }))
+    }
+
+    /// Apply one source recipe to the active Develop version of every target
+    /// in one transaction. A missing target, serialization error, injected
+    /// database failure, or cancellation rolls back every target and History
+    /// row; duplicate ids are processed once in caller order.
+    pub fn apply_develop_batch(
+        &self,
+        ids: &[AssetId],
+        source: &DevelopSettings,
+        scope: DevelopBatchScope,
+    ) -> Result<DevelopBatchReport> {
+        self.apply_develop_batch_with_control(ids, source, scope, |_| DevelopBatchControl::Continue)
+    }
+
+    /// Controllable form of [`Self::apply_develop_batch`]. `control` runs
+    /// before each target with the committed-so-far count; returning Cancel
+    /// aborts and rolls back the entire transaction.
+    pub fn apply_develop_batch_with_control(
+        &self,
+        ids: &[AssetId],
+        source: &DevelopSettings,
+        scope: DevelopBatchScope,
+        mut control: impl FnMut(DevelopBatchProgress) -> DevelopBatchControl,
+    ) -> Result<DevelopBatchReport> {
+        let mut seen = HashSet::new();
+        let ids: Vec<AssetId> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+        let total = ids.len();
+        let tx = self.conn.unchecked_transaction()?;
+        let mut history = Vec::new();
+        let mut unchanged = 0;
+
+        for (completed, asset_id) in ids.into_iter().enumerate() {
+            if control(DevelopBatchProgress {
+                completed,
+                total,
+                asset_id,
+            }) == DevelopBatchControl::Cancel
+            {
+                return Err(CatalogError::DevelopBatchCancelled { completed, total });
+            }
+
+            let row: Option<(DevelopVersionId, String)> = tx
+                .query_row(
+                    r#"SELECT v.id, v.current_develop_json
+                       FROM asset_active_versions active
+                       JOIN develop_versions v ON v.id = active.version_id
+                       WHERE active.asset_id = ?1"#,
+                    params![asset_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((version_id, current_json)) = row else {
+                let asset_exists: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM assets WHERE id = ?1)",
+                    params![asset_id],
+                    |row| row.get(0),
+                )?;
+                return Err(if asset_exists {
+                    CatalogError::NoActiveDevelopVersion(asset_id)
+                } else {
+                    CatalogError::AssetNotFound(asset_id)
+                });
+            };
+
+            let previous = DevelopSettings::from_json(&current_json)?;
+            let mut next = previous.clone();
+            scope.apply(source, &mut next);
+            if next == previous {
+                unchanged += 1;
+                continue;
+            }
+            let develop_json = next.to_json()?;
+            history.push(append_history_and_commit(
+                &tx,
+                version_id,
+                "apply_batch",
+                "Applied Develop settings from selection".to_string(),
+                develop_json,
+                next,
+                None,
+            )?);
+        }
+
+        tx.commit()?;
+        Ok(DevelopBatchReport {
+            total,
+            changed: history.len(),
+            unchanged,
+            history,
+        })
     }
 
     /// Restore one complete History snapshot and append a distinct newest

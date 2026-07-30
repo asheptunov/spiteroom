@@ -6,7 +6,9 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Added
+
+- Develop: Apply the active photo’s Develop settings to other selected photos, with separate choices for crop, orientation, and local masks.
 
 ## 0.2.0 - 2026-07-28
 

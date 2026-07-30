@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "325",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Apply the active photo’s Develop settings to other selected photos, with separate choices for crop, orientation, and local masks."
+}

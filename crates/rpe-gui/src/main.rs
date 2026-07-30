@@ -31,6 +31,10 @@ mod zoom;
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
 };
 
 use eframe::egui;
@@ -38,6 +42,7 @@ use egui::load::SizedTexture;
 
 use rpe_catalog::{
     Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, DevelopAction,
+    DevelopBatchControl, DevelopBatchProgress, DevelopBatchReport, DevelopBatchScope,
     DevelopHistoryEntry, DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersion,
     DevelopVersionId, Flag, FolderFilter, GroupBy, ImportFilter, ImportInfo, IntegrityReport,
     Module, OpenReport, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget, Session, Severity,
@@ -465,6 +470,12 @@ struct RpeApp {
     subject_error: Option<String>,
     /// Open export-configuration overlay (File → Export), if any.
     export_dialog: Option<ExportDialog>,
+    /// Explicit source/scope confirmation for applying the active photo's
+    /// live Develop recipe to the rest of a snapshotted selection (#325).
+    batch_develop_dialog: Option<BatchDevelopDialog>,
+    /// On-disk catalogs apply a confirmed Develop batch on a separate
+    /// connection/thread so the app can show progress and accept cancellation.
+    batch_develop_job: Option<BatchDevelopJob>,
     /// In-memory snapshot of the catalog, kept in sync with edits.
     assets: Vec<Asset>,
     /// Hidden assets (issue #231's non-destructive "Remove folder from
@@ -693,6 +704,31 @@ struct ExportDialog {
     assets: Vec<AssetId>,
     /// JPEG quality, 1–100.
     quality: u8,
+}
+
+/// Pending selection-wide Develop application. The source recipe and target
+/// ids are snapshotted when the dialog opens so later edits or selection
+/// changes cannot silently retarget the confirmed operation.
+#[derive(Clone)]
+struct BatchDevelopDialog {
+    source_name: String,
+    source: DevelopSettings,
+    targets: Vec<AssetId>,
+    include_geometry: bool,
+    include_masks: bool,
+}
+
+enum BatchDevelopMessage {
+    Progress(DevelopBatchProgress),
+    Done(Result<DevelopBatchReport, String>),
+}
+
+struct BatchDevelopJob {
+    receiver: mpsc::Receiver<BatchDevelopMessage>,
+    cancel: Arc<AtomicBool>,
+    completed: usize,
+    total: usize,
+    source_name: String,
 }
 
 impl ExportDialog {
@@ -1606,6 +1642,8 @@ impl RpeApp {
             subject: subject_select::SubjectSelector::default(),
             subject_error: None,
             export_dialog: None,
+            batch_develop_dialog: None,
+            batch_develop_job: None,
             assets: Vec::new(),
             hidden_assets: Vec::new(),
             hide_folder_prompt: None,
@@ -3915,6 +3953,7 @@ impl RpeApp {
         // The modal overlays live at the top level, so they surface over whichever module is active.
         self.import_overlay_ui(&ctx);
         self.export_overlay(&ctx);
+        self.batch_develop_overlay_ui(&ctx);
         self.settings_overlay_ui(&ctx);
         self.integrity_overlay_ui(&ctx);
         self.manage_tags_overlay_ui(&ctx);
@@ -3928,8 +3967,10 @@ impl RpeApp {
         self.pump_update_check();
         self.pump_update_install(&ctx);
         self.pump_subject_select();
+        self.pump_batch_develop();
         if self.exporter.is_busy()
             || self.importer.is_busy()
+            || self.batch_develop_job.is_some()
             || self.update_checker.is_busy()
             || self.update_installer.is_busy()
             || self.subject.is_busy()
@@ -6560,6 +6601,251 @@ impl RpeApp {
         }
     }
 
+    /// Snapshot the active photo's live recipe and every other selected photo
+    /// into an explicit source/scope confirmation.
+    fn open_batch_develop_dialog(&mut self) {
+        let Some(source_id) = self.session.active_id() else {
+            return;
+        };
+        let targets: Vec<AssetId> = self
+            .session
+            .selection()
+            .iter()
+            .copied()
+            .filter(|id| *id != source_id)
+            .collect();
+        if targets.is_empty() {
+            self.status =
+                "Select at least one other photo before applying Develop settings.".to_string();
+            return;
+        }
+        // Settle the source once before snapshotting it. `working` remains the
+        // live visible recipe even if persistence reports a retryable failure.
+        self.commit_edit();
+        let source_name = self
+            .asset(source_id)
+            .map(|asset| asset.display_name())
+            .unwrap_or_else(|| format!("Photo {source_id}"));
+        self.batch_develop_dialog = Some(BatchDevelopDialog {
+            source_name,
+            source: self.working.clone(),
+            targets,
+            include_geometry: false,
+            include_masks: false,
+        });
+    }
+
+    fn apply_batch_develop(&mut self, dialog: &BatchDevelopDialog) -> bool {
+        let scope = DevelopBatchScope {
+            include_geometry: dialog.include_geometry,
+            include_masks: dialog.include_masks,
+        };
+        match self
+            .session
+            .catalog
+            .apply_develop_batch(&dialog.targets, &dialog.source, scope)
+        {
+            Ok(report) => {
+                self.finish_batch_develop(&dialog.source_name, report);
+                true
+            }
+            Err(error) => {
+                self.status = format!(
+                    "Couldn't apply Develop settings: {error}. No selected photo was changed."
+                );
+                false
+            }
+        }
+    }
+
+    fn finish_batch_develop(&mut self, source_name: &str, report: DevelopBatchReport) {
+        self.reload_assets();
+        self.status = format!(
+            "Applied Develop settings from “{}” to {}/{} photo(s){}.",
+            source_name,
+            report.changed,
+            report.total,
+            if report.unchanged > 0 {
+                format!("; {} already matched", report.unchanged)
+            } else {
+                String::new()
+            }
+        );
+    }
+
+    /// Start the real production batch on a separate catalog connection. The
+    /// in-memory catalog used by headless GUI tests keeps the direct seam.
+    fn start_batch_develop(&mut self, dialog: &BatchDevelopDialog, ctx: &egui::Context) -> bool {
+        let Some(path) = self.session.catalog.path().map(Path::to_path_buf) else {
+            return self.apply_batch_develop(dialog);
+        };
+        if self.batch_develop_job.is_some() {
+            return false;
+        }
+
+        let ids = dialog.targets.clone();
+        let source = dialog.source.clone();
+        let source_name = dialog.source_name.clone();
+        let scope = DevelopBatchScope {
+            include_geometry: dialog.include_geometry,
+            include_masks: dialog.include_masks,
+        };
+        let (sender, receiver) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            let result = Catalog::open(path)
+                .and_then(|catalog| {
+                    catalog.apply_develop_batch_with_control(&ids, &source, scope, |progress| {
+                        let _ = sender.send(BatchDevelopMessage::Progress(progress));
+                        if worker_cancel.load(Ordering::Relaxed) {
+                            DevelopBatchControl::Cancel
+                        } else {
+                            DevelopBatchControl::Continue
+                        }
+                    })
+                })
+                .map_err(|error| error.to_string());
+            let _ = sender.send(BatchDevelopMessage::Done(result));
+        });
+        self.batch_develop_job = Some(BatchDevelopJob {
+            receiver,
+            cancel,
+            completed: 0,
+            total: dialog.targets.len(),
+            source_name,
+        });
+        self.status = format!(
+            "Applying Develop settings to {} selected photo(s)…",
+            dialog.targets.len()
+        );
+        ctx.request_repaint();
+        true
+    }
+
+    fn pump_batch_develop(&mut self) {
+        let mut done = None;
+        if let Some(job) = self.batch_develop_job.as_mut() {
+            while let Ok(message) = job.receiver.try_recv() {
+                match message {
+                    BatchDevelopMessage::Progress(progress) => {
+                        job.completed = progress.completed;
+                    }
+                    BatchDevelopMessage::Done(result) => {
+                        done = Some((job.source_name.clone(), result));
+                        break;
+                    }
+                }
+            }
+        }
+        let Some((source_name, result)) = done else {
+            return;
+        };
+        self.batch_develop_job = None;
+        match result {
+            Ok(report) => self.finish_batch_develop(&source_name, report),
+            Err(error) if error.contains("cancelled") => {
+                self.status = "Develop batch cancelled; no selected photo was changed.".to_string();
+            }
+            Err(error) => {
+                self.status = format!(
+                    "Couldn't apply Develop settings: {error}. No selected photo was changed."
+                );
+            }
+        }
+    }
+
+    /// Confirmation for selection-wide Develop application. Global settings
+    /// always copy; crop/orientation and local masks require separate opt-ins.
+    fn batch_develop_overlay_ui(&mut self, ctx: &egui::Context) {
+        if let Some(job) = self.batch_develop_job.as_ref() {
+            let completed = job.completed;
+            let total = job.total;
+            let cancel = Arc::clone(&job.cancel);
+            egui::Window::new("Applying Develop settings")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(format!("{completed} of {total} photos"));
+                    ui.add(
+                        egui::ProgressBar::new(completed as f32 / total.max(1) as f32)
+                            .show_percentage(),
+                    );
+                    if ui.button("Cancel").clicked() {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                });
+            return;
+        }
+        let Some(mut dialog) = self.batch_develop_dialog.clone() else {
+            return;
+        };
+        let total = dialog.targets.len();
+        let mut keep_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Apply Develop settings")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut keep_open)
+            .show(ctx, |ui| {
+                egui::Grid::new("batch_develop_scope")
+                    .num_columns(2)
+                    .spacing([16.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("Source");
+                        ui.label(format!("{} (live edits)", dialog.source_name));
+                        ui.end_row();
+                        ui.label("Targets");
+                        ui.label(format!(
+                            "{total} selected photo{}",
+                            if total == 1 { "" } else { "s" }
+                        ));
+                        ui.end_row();
+                    });
+                ui.separator();
+                ui.label(egui::RichText::new("Settings scope").strong());
+                ui.label("Global adjustments (always included)");
+                ui.checkbox(
+                    &mut dialog.include_geometry,
+                    "Include crop and orientation",
+                );
+                ui.checkbox(&mut dialog.include_masks, "Include local masks");
+                ui.small(
+                    "Each target receives its own Develop History entry. Original files are never modified.",
+                );
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(format!("Apply to {total} photo(s)"))
+                        .clicked()
+                    {
+                        apply = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if !keep_open || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            cancel = true;
+        }
+        if apply {
+            if self.start_batch_develop(&dialog, ctx) {
+                self.batch_develop_dialog = None;
+            } else {
+                self.batch_develop_dialog = Some(dialog);
+            }
+        } else if cancel {
+            self.batch_develop_dialog = None;
+        } else {
+            self.batch_develop_dialog = Some(dialog);
+        }
+    }
+
     fn open_export_dialog(&mut self) {
         let assets = self.export_targets();
         if assets.is_empty() {
@@ -7829,6 +8115,25 @@ impl RpeApp {
 
         ui.separator();
         self.tag_editor(ui, id);
+
+        let batch_target_count = self
+            .session
+            .selection()
+            .iter()
+            .filter(|selected| **selected != id)
+            .count();
+        if ui
+            .add_enabled(
+                self.develop_tool_mode == DevelopToolMode::Edit && batch_target_count > 0,
+                egui::Button::new("Apply edits to selection…"),
+            )
+            .on_hover_text(
+                "Copy this photo's live global Develop settings to the other selected photos",
+            )
+            .clicked()
+        {
+            self.open_batch_develop_dialog();
+        }
 
         ui.separator();
         ui.label(egui::RichText::new("Develop tools").strong());
@@ -12192,6 +12497,140 @@ mod smoke {
         app.session.enter_module(Module::Develop);
         app.sync_working();
         (app, ids)
+    }
+
+    #[test]
+    fn batch_develop_dialog_identifies_source_scope_and_applies_to_selection() {
+        use egui_kittest::kittest::Queryable;
+
+        let (mut app, ids) = app_with_photos(3);
+        app.session.select(ids.clone());
+        app.sync_working();
+        app.working.exposure = 1.5;
+        app.stage_working(DevelopAction::Auto);
+        app.commit_edit();
+        app.open_batch_develop_dialog();
+
+        let pending = app.batch_develop_dialog.as_ref().expect("dialog opens");
+        assert_eq!(pending.source_name, "0.arw");
+        assert_eq!(pending.targets, vec![ids[1], ids[2]]);
+        assert!(!pending.include_geometry);
+        assert!(!pending.include_masks);
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.batch_develop_overlay_ui(ui.ctx()),
+            app,
+        );
+        harness.set_size(egui::vec2(640.0, 420.0));
+        harness.run();
+        harness.get_by_label("0.arw (live edits)");
+        harness.get_by_label("2 selected photos");
+        harness.get_by_label("Global adjustments (always included)");
+        harness.get_by_label("Include crop and orientation");
+        harness.get_by_label("Include local masks");
+        harness.get_by_label("Apply to 2 photo(s)").click();
+        harness.run();
+
+        assert!(harness.state().batch_develop_dialog.is_none());
+        assert!(harness.state().status.contains("to 2/2 photo(s)"));
+        for id in &ids[1..] {
+            let version = harness
+                .state()
+                .session
+                .catalog
+                .active_develop_version(*id)
+                .unwrap();
+            assert_eq!(version.develop.exposure, 1.5);
+            let history = harness
+                .state()
+                .session
+                .catalog
+                .develop_history(version.id)
+                .unwrap();
+            assert_eq!(history[0].action_key, "apply_batch");
+        }
+        assert_eq!(
+            harness.state().session.selection(),
+            ids.as_slice(),
+            "batch apply must not collapse or retarget the selection"
+        );
+    }
+
+    #[test]
+    fn cancelling_batch_develop_dialog_changes_nothing() {
+        use egui_kittest::kittest::Queryable;
+
+        let (mut app, ids) = app_with_photos(2);
+        app.session.select(ids.clone());
+        app.sync_working();
+        app.working.exposure = 2.0;
+        app.open_batch_develop_dialog();
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.batch_develop_overlay_ui(ui.ctx()),
+            app,
+        );
+        harness.set_size(egui::vec2(640.0, 420.0));
+        harness.run();
+        harness.get_by_label("Cancel").click();
+        harness.run();
+
+        assert!(harness.state().batch_develop_dialog.is_none());
+        assert_eq!(
+            harness
+                .state()
+                .session
+                .catalog
+                .active_develop_version(ids[1])
+                .unwrap()
+                .develop,
+            DevelopSettings::default()
+        );
+    }
+
+    #[test]
+    fn on_disk_batch_develop_runs_off_thread_and_reports_total() {
+        let temp = tempfile::tempdir().unwrap();
+        let catalog_path = temp.path().join("batch.rpedb");
+        let catalog = Catalog::open(&catalog_path).unwrap();
+        let ids: Vec<_> = (0..3)
+            .map(|index| catalog.insert_asset(&fake_asset_n(index)).unwrap())
+            .collect();
+        let mut app = RpeApp::new(catalog);
+        app.session.select(ids.clone());
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        app.working.exposure = 1.75;
+        app.stage_working(DevelopAction::Auto);
+        app.commit_edit();
+        app.open_batch_develop_dialog();
+        let dialog = app.batch_develop_dialog.clone().unwrap();
+        let ctx = egui::Context::default();
+
+        assert!(app.start_batch_develop(&dialog, &ctx));
+        let job = app.batch_develop_job.as_ref().expect("worker started");
+        assert_eq!(job.total, 2);
+        assert_eq!(job.completed, 0);
+
+        for _ in 0..200 {
+            app.pump_batch_develop();
+            if app.batch_develop_job.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.batch_develop_job.is_none(), "worker completed");
+        assert!(app.status.contains("to 2/2 photo(s)"));
+        for id in &ids[1..] {
+            assert_eq!(
+                app.session
+                    .catalog
+                    .active_develop_version(*id)
+                    .unwrap()
+                    .develop
+                    .exposure,
+                1.75
+            );
+        }
     }
 
     #[test]

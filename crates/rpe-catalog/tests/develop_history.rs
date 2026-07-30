@@ -4,7 +4,9 @@ mod common;
 
 use std::time::Instant;
 
-use rpe_catalog::{Catalog, CatalogError, DevelopAction, NewAsset};
+use rpe_catalog::{
+    Catalog, CatalogError, DevelopAction, DevelopBatchControl, DevelopBatchScope, NewAsset,
+};
 use rpe_core::{Crop, DevelopSettings, LocalAdjustments, Mask, MaskGeometry, Orientation};
 use rusqlite::{params, Connection};
 
@@ -333,4 +335,176 @@ fn large_mask_snapshot_round_trips_and_reports_storage_cost() {
     expected.masks[0].components[0].anchor = Some(Crop::default());
     assert_eq!(reopened.primary_version(1).unwrap().develop, expected);
     assert_eq!(reopened.develop_history(version_id).unwrap().len(), 2);
+}
+
+#[test]
+fn batch_apply_commits_each_target_history_and_preserves_default_scope() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let (_, source_version) = insert(&cat, "batch-source");
+    let (first_id, first_version) = insert(&cat, "batch-first");
+    let (missing_id, missing_version) = insert(&cat, "batch-missing");
+    cat.set_missing(missing_id, true).unwrap();
+
+    let source_mask = Mask::from_geometry(MaskGeometry::Linear {
+        start: [0.1, 0.2],
+        end: [0.8, 0.9],
+    });
+    let source = DevelopSettings {
+        exposure: 1.25,
+        contrast: 20.0,
+        crop: Some(Crop {
+            x: 0.1,
+            y: 0.1,
+            width: 0.8,
+            height: 0.8,
+            angle: 1.0,
+        }),
+        orientation: Some(Orientation::Rotate90),
+        masks: vec![source_mask],
+        ..Default::default()
+    };
+    cat.commit_develop(source_version, &source, DevelopAction::ExternalUpdate)
+        .unwrap();
+
+    let target_crop = Crop {
+        x: 0.2,
+        y: 0.2,
+        width: 0.6,
+        height: 0.6,
+        angle: -2.0,
+    };
+    let target_mask = Mask::from_geometry(MaskGeometry::Radial {
+        center: [0.5, 0.5],
+        radius: [0.3, 0.2],
+        feather: 0.5,
+        angle: 0.0,
+    });
+    let target = DevelopSettings {
+        crop: Some(target_crop),
+        orientation: Some(Orientation::Rotate270),
+        masks: vec![target_mask.clone()],
+        ..Default::default()
+    };
+    cat.commit_develop(first_version, &target, DevelopAction::ExternalUpdate)
+        .unwrap();
+    cat.commit_develop(missing_version, &target, DevelopAction::ExternalUpdate)
+        .unwrap();
+    let preserved_masks = cat.active_develop_version(first_id).unwrap().develop.masks;
+
+    let paths_before = [
+        cat.get(first_id).unwrap().unwrap().path,
+        cat.get(missing_id).unwrap().unwrap().path,
+    ];
+    let report = cat
+        .apply_develop_batch(
+            &[first_id, missing_id],
+            &source,
+            DevelopBatchScope::default(),
+        )
+        .unwrap();
+
+    assert_eq!(report.total, 2);
+    assert_eq!(report.changed, 2);
+    assert_eq!(report.unchanged, 0);
+    assert_eq!(report.history.len(), 2);
+    for (index, (asset_id, version_id)) in
+        [(first_id, first_version), (missing_id, missing_version)]
+            .into_iter()
+            .enumerate()
+    {
+        let applied = cat.active_develop_version(asset_id).unwrap().develop;
+        assert_eq!(applied.exposure, source.exposure);
+        assert_eq!(applied.contrast, source.contrast);
+        assert_eq!(applied.crop, Some(target_crop));
+        assert_eq!(applied.orientation, Some(Orientation::Rotate270));
+        assert_eq!(applied.masks, preserved_masks);
+        let history = cat.develop_history(version_id).unwrap();
+        assert_eq!(history[0].action_key, "apply_batch");
+        assert_eq!(history[0].label, "Applied Develop settings from selection");
+        assert_eq!(
+            cat.get(asset_id).unwrap().unwrap().path,
+            paths_before[index],
+            "batch Develop never touches the original path"
+        );
+    }
+    assert!(
+        cat.get(missing_id).unwrap().unwrap().missing,
+        "an unreachable original still accepts non-destructive catalog edits"
+    );
+}
+
+#[test]
+fn cancelled_batch_reports_progress_and_rolls_back_every_target() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let (first_id, first_version) = insert(&cat, "cancel-first");
+    let (second_id, second_version) = insert(&cat, "cancel-second");
+    let source = DevelopSettings {
+        exposure: 2.0,
+        ..Default::default()
+    };
+    let mut progress = Vec::new();
+
+    let error = cat
+        .apply_develop_batch_with_control(
+            &[first_id, second_id],
+            &source,
+            DevelopBatchScope::default(),
+            |update| {
+                progress.push(update);
+                if update.completed == 1 {
+                    DevelopBatchControl::Cancel
+                } else {
+                    DevelopBatchControl::Continue
+                }
+            },
+        )
+        .unwrap_err();
+
+    assert!(matches!(
+        error,
+        CatalogError::DevelopBatchCancelled {
+            completed: 1,
+            total: 2
+        }
+    ));
+    assert_eq!(progress.len(), 2);
+    assert_eq!(progress[0].completed, 0);
+    assert_eq!(progress[0].total, 2);
+    assert_eq!(progress[1].completed, 1);
+    for (asset_id, version_id) in [(first_id, first_version), (second_id, second_version)] {
+        assert_eq!(
+            cat.active_develop_version(asset_id).unwrap().develop,
+            DevelopSettings::default()
+        );
+        assert_eq!(
+            cat.develop_history(version_id).unwrap().len(),
+            1,
+            "cancel rolls back even the target processed before cancellation"
+        );
+    }
+}
+
+#[test]
+fn mid_batch_missing_target_rolls_back_prior_targets() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let (first_id, first_version) = insert(&cat, "failure-first");
+    let source = DevelopSettings {
+        exposure: 1.0,
+        ..Default::default()
+    };
+    let missing_id = i64::MAX;
+
+    assert!(matches!(
+        cat.apply_develop_batch(
+            &[first_id, missing_id],
+            &source,
+            DevelopBatchScope::default()
+        ),
+        Err(CatalogError::AssetNotFound(id)) if id == missing_id
+    ));
+    assert_eq!(
+        cat.active_develop_version(first_id).unwrap().develop,
+        DevelopSettings::default()
+    );
+    assert_eq!(cat.develop_history(first_version).unwrap().len(), 1);
 }

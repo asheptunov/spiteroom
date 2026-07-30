@@ -50,6 +50,9 @@ pub enum CatalogError {
     #[error("Develop snapshot not found: {0}")]
     DevelopSnapshotNotFound(i64),
 
+    #[error("Develop batch cancelled after {completed} of {total} photos")]
+    DevelopBatchCancelled { completed: usize, total: usize },
+
     #[error("snapshot source History entry {history_id} belongs to version {actual_version_id}, not version {requested_version_id}")]
     DevelopSnapshotHistoryVersionMismatch {
         history_id: i64,
