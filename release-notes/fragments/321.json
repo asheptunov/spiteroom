@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "321",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Preview a mask’s before state while masking, omitting only the active mask so global edits and other masks remain visible."
+}
