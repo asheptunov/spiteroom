@@ -8,7 +8,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
-- Develop: Right-click photos in the filmstrip to copy, reveal, export, or delete one photo or the current selection.
+- Develop: Drag the filmstrip's top edge to resize it, showing larger or smaller photo thumbnails.
 
 ## 0.2.0 - 2026-07-28
 

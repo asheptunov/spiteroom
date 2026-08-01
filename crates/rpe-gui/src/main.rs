@@ -621,6 +621,13 @@ struct RpeApp {
     /// Develop: when true, hide the filmstrip and controls sidebar and show
     /// only the image (distraction-free). Toggled with `F`, exited with `Esc`.
     develop_fullscreen: bool,
+    /// Live height (px) of the Develop filmstrip panel, updated from the
+    /// panel's actual rect every frame it's shown (#323). Session-only: a
+    /// plain field, not on-disk settings — general layout persistence is
+    /// #27's to own. Skipping the panel in fullscreen leaves this untouched,
+    /// so leaving fullscreen restores the last chosen height rather than
+    /// resetting it.
+    filmstrip_height: f32,
     /// Residual point-based wheel motion toward the next photo, kept so high-
     /// resolution scroll devices scrub one image at a time without overshoot.
     preview_wheel_points: f32,
@@ -1677,6 +1684,7 @@ impl RpeApp {
             clip_overlay_cache: None,
             filmstrip_scrolled: None,
             develop_fullscreen: false,
+            filmstrip_height: FILMSTRIP_DEFAULT_HEIGHT,
             preview_wheel_points: 0.0,
             keymap: keymap_report.keymap,
             #[cfg(test)]
@@ -4882,12 +4890,32 @@ impl RpeApp {
         if !self.develop_fullscreen {
             // Laid out first so the strip spans the window's full width, running
             // under both the preview and the sidebar (Lightroom's filmstrip).
-            egui::Panel::bottom("filmstrip")
-                .resizable(false)
-                .exact_size(FILMSTRIP_HEIGHT)
+            // Resizable (#323): dragging the top edge changes the strip's
+            // height between FILMSTRIP_MIN_HEIGHT and FILMSTRIP_MAX_HEIGHT.
+            // `default_size` only seeds the very first render — egui then
+            // tracks the dragged size itself — but we also mirror the live
+            // rect back into `filmstrip_height` every frame so `filmstrip()`
+            // can derive cell sizing from it and the value survives photo
+            // switches and fullscreen toggles without relying on egui's
+            // internal panel memory.
+            let filmstrip_response = egui::Panel::bottom("filmstrip")
+                .resizable(true)
+                .default_size(self.filmstrip_height)
+                .size_range(FILMSTRIP_MIN_HEIGHT..=FILMSTRIP_MAX_HEIGHT)
                 .show_inside(ui, |ui| {
+                    // `Panel::show_inside` persists its content response rect
+                    // as the next panel size. The horizontal ScrollArea only
+                    // asks for its content's natural height, so without this
+                    // fill constraint every frame shrinks the panel back to
+                    // the minimum and discards a resize drag.
+                    ui.set_min_height(ui.max_rect().height());
                     self.filmstrip(ui, ctx);
                 });
+            self.filmstrip_height = filmstrip_response
+                .response
+                .rect
+                .height()
+                .clamp(FILMSTRIP_MIN_HEIGHT, FILMSTRIP_MAX_HEIGHT);
 
             egui::Panel::right("develop_panel")
                 .resizable(true)
@@ -5398,6 +5426,15 @@ impl RpeApp {
         });
     }
 
+    /// Thumbnail cell height (px) derived from the live filmstrip panel
+    /// height (#323), leaving [`FILMSTRIP_METADATA_ROW_HEIGHT`] below it for
+    /// the rating/flag row. `filmstrip_height` is always clamped to
+    /// [`FILMSTRIP_MIN_HEIGHT`, `FILMSTRIP_MAX_HEIGHT`], so this stays
+    /// positive and legible across the whole resizable range.
+    fn filmstrip_thumb_height(&self) -> f32 {
+        (self.filmstrip_height - FILMSTRIP_METADATA_ROW_HEIGHT).max(1.0)
+    }
+
     /// Bottom strip of thumbnails in library order (Lightroom's filmstrip):
     /// click a cell to switch photos, ←/→ step through them (see
     /// [`Self::handle_keys`]), right-click for Copy / Reveal / Export /
@@ -5428,6 +5465,7 @@ impl RpeApp {
         // filmstrip itself always lays out flat by sort order — a range
         // selected in one view must mean the same photos in the other.
         let order = self.selection_order();
+        let thumb_height = self.filmstrip_thumb_height();
         ui.scope(|ui| {
             ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().show(ui, |ui| {
@@ -5435,7 +5473,7 @@ impl RpeApp {
                     for (id, path, name, rating, flag, label, version_count) in &items {
                         let is_active = active == Some(*id);
                         let is_selected = self.session.is_selected(*id);
-                        let cell = egui::vec2(FILMSTRIP_THUMB_HEIGHT * 1.4, FILMSTRIP_THUMB_HEIGHT);
+                        let cell = egui::vec2(thumb_height * 1.4, thumb_height);
                         ui.vertical(|ui| {
                             let tint = thumb_tint(*flag);
                             let resp = if let Some(tex) = self.images.thumb(ctx, *id, path) {
@@ -9564,13 +9602,29 @@ const FINE_ADJUST_SCALE: f32 = 0.2;
 /// box and text label, so the rail itself can fill the rest of the pane.
 const SLIDER_LABEL_RESERVE: f32 = 140.0;
 
-/// Height (px) of the Develop filmstrip panel; cells are sized from it.
-const FILMSTRIP_HEIGHT: f32 = 106.0;
+/// Initial height (px) of the Develop filmstrip panel, used only to seed the
+/// very first render (#323 made the panel resizable — after that, the live
+/// height comes from `RpeApp::filmstrip_height`, which tracks the user's
+/// drag). Matches the pre-#323 fixed height so existing sessions don't jump.
+const FILMSTRIP_DEFAULT_HEIGHT: f32 = 106.0;
 
-/// Height (px) of a filmstrip cell's thumbnail, leaving room in
-/// [`FILMSTRIP_HEIGHT`] below it for the always-visible rating/flag row
-/// (#8 follow-up — the filmstrip previously showed no cull metadata).
-const FILMSTRIP_THUMB_HEIGHT: f32 = FILMSTRIP_HEIGHT - 40.0;
+/// Minimum height (px) the Develop filmstrip panel can be dragged to. A bit
+/// below the pre-#323 fixed height (106px): enough for a legible thumbnail
+/// plus the rating/flag row, without the thumbnail collapsing to unreadable.
+const FILMSTRIP_MIN_HEIGHT: f32 = 90.0;
+
+/// Maximum height (px) the Develop filmstrip panel can be dragged to. Large
+/// enough for a genuinely useful "browse at a glance" strip (Lightroom's own
+/// filmstrip caps out in a similar range) while still leaving the central
+/// preview and the develop controls sidebar usable on a typical display.
+const FILMSTRIP_MAX_HEIGHT: f32 = 320.0;
+
+/// Height (px) reserved below a filmstrip cell's thumbnail for the
+/// always-visible rating/flag row (#8 follow-up — the filmstrip previously
+/// showed no cull metadata). Fixed regardless of panel height so the row
+/// stays legible at every size in [`FILMSTRIP_MIN_HEIGHT`,
+/// `FILMSTRIP_MAX_HEIGHT`]; see [`RpeApp::filmstrip_thumb_height`].
+const FILMSTRIP_METADATA_ROW_HEIGHT: f32 = 40.0;
 
 /// Height (pt) of the zoom readout strip under the develop preview.
 const ZOOM_BAR_HEIGHT: f32 = 22.0;
@@ -16580,6 +16634,139 @@ mod smoke {
         harness.set_size(egui::vec2(640.0, 220.0));
         harness.run();
         harness
+    }
+
+    #[test]
+    fn filmstrip_panel_drag_resizes_within_bounds_and_survives_view_changes() {
+        // Drive the real resizable `egui::Panel::bottom("filmstrip")` from
+        // `develop_view`, including pointer input on its top separator. This
+        // is the outermost headlessly drivable #323 surface: it proves the
+        // user gesture, live thumbnail sizing, bounds, photo switches, and
+        // fullscreen round-trip together.
+        use egui::{Event, PointerButton};
+        use egui_kittest::kittest::Queryable;
+
+        let (mut app, ids) = app_with_photos(2);
+        app.session.set_active(ids[0]);
+        // Set the viewport on the builder so the panel's persistent egui state
+        // is initialized at the real test size, rather than at Harness's small
+        // default and then carried over after `set_size`.
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1400.0, 900.0))
+            .build_ui_state(
+                |ui, app: &mut RpeApp| {
+                    let ctx = ui.ctx().clone();
+                    app.develop_view(ui, &ctx);
+                },
+                app,
+            );
+        harness.run();
+
+        let initial = harness.state().filmstrip_height;
+        assert_eq!(
+            initial, FILMSTRIP_DEFAULT_HEIGHT,
+            "the first frame must preserve the pre-#323 default height"
+        );
+        // The fallback thumbnail is an accessibility Button labelled with the
+        // filename. Its top is one standard egui panel margin below the
+        // separator hit target.
+        let photo_rect = harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "0.arw")
+            .rect();
+        let separator = egui::pos2(700.0, photo_rect.top() - 8.0);
+        harness.event(Event::PointerMoved(separator));
+        harness.step();
+        harness.event(Event::PointerButton {
+            pos: separator,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        harness.event(Event::PointerMoved(separator - egui::vec2(0.0, 80.0)));
+        harness.step();
+        harness.event(Event::PointerButton {
+            pos: separator - egui::vec2(0.0, 80.0),
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+
+        let resized = harness.state().filmstrip_height;
+        assert!(
+            resized > initial + 50.0,
+            "dragging the top edge upward must make the filmstrip taller: {initial} -> {resized}; photo={photo_rect:?}, separator={separator:?}"
+        );
+        assert!(
+            (FILMSTRIP_MIN_HEIGHT..=FILMSTRIP_MAX_HEIGHT).contains(&resized),
+            "the dragged height must remain bounded, got {resized}"
+        );
+        assert_eq!(
+            harness.state().filmstrip_thumb_height(),
+            resized - FILMSTRIP_METADATA_ROW_HEIGHT,
+            "thumbnail cell height must derive from the live panel height"
+        );
+
+        // Switching photos does not rebuild the layout state.
+        harness.state_mut().session.set_active(ids[1]);
+        harness.run();
+        assert_eq!(
+            harness.state().filmstrip_height,
+            resized,
+            "photo switches must preserve the chosen height"
+        );
+
+        // Fullscreen temporarily omits the panel but must not reset it.
+        harness.state_mut().develop_fullscreen = true;
+        harness.run();
+        assert_eq!(
+            harness.state().filmstrip_height,
+            resized,
+            "fullscreen must retain the session-only height while the strip is hidden"
+        );
+        harness.state_mut().develop_fullscreen = false;
+        harness.run();
+        assert_eq!(
+            harness.state().filmstrip_height,
+            resized,
+            "leaving fullscreen must restore the chosen height"
+        );
+    }
+
+    #[test]
+    fn filmstrip_panel_clamps_out_of_range_session_heights() {
+        // Fresh panel state for each probe proves the `size_range` wiring
+        // itself. The interaction test above proves a real separator drag;
+        // these extremes pin the bounds without relying on egui accepting
+        // several synthetic drags in one pointer session.
+        for input in [
+            FILMSTRIP_MIN_HEIGHT - 1_000.0,
+            FILMSTRIP_MAX_HEIGHT + 1_000.0,
+        ] {
+            let (mut app, ids) = app_with_photos(1);
+            app.session.set_active(ids[0]);
+            app.filmstrip_height = input;
+            let harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1400.0, 900.0))
+                .build_ui_state(
+                    |ui, app: &mut RpeApp| {
+                        let ctx = ui.ctx().clone();
+                        app.develop_view(ui, &ctx);
+                    },
+                    app,
+                );
+            let clamped = harness.state().filmstrip_height;
+            assert!(
+                (FILMSTRIP_MIN_HEIGHT..=FILMSTRIP_MAX_HEIGHT).contains(&clamped),
+                "the panel must clamp an out-of-range session height, got {clamped}"
+            );
+            if input < FILMSTRIP_MIN_HEIGHT {
+                assert!(clamped <= FILMSTRIP_DEFAULT_HEIGHT);
+            } else {
+                assert!(clamped >= FILMSTRIP_DEFAULT_HEIGHT);
+            }
+        }
     }
 
     #[test]

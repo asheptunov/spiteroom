@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "323",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Drag the filmstrip's top edge to resize it, showing larger or smaller photo thumbnails."
+}
