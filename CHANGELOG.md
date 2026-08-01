@@ -6,7 +6,9 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Added
+
+- Develop: Preview a mask’s before state while masking, omitting only the active mask so global edits and other masks remain visible.
 
 ## 0.2.0 - 2026-07-28
 
