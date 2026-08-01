@@ -20,6 +20,7 @@ mod import;
 mod keymap;
 mod logging;
 mod platform;
+mod presets;
 mod settings;
 mod subject_select;
 mod tasks;
@@ -45,9 +46,9 @@ use rpe_catalog::{
 };
 use rpe_core::{
     geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, ColorGrade, CombineOp, Crop,
-    DevelopSettings, ExportFormat, LocalAdjustments, Mask, MaskComponent, MaskGeometry,
-    Orientation, Profile, RangeChannel, RangeMask, RenderedImage, RenderedMaskCoverage,
-    RgbHistogram, StrokePoint, WhiteBalance, DEFAULT_JPEG_QUALITY,
+    DevelopPreset, DevelopSettings, ExportFormat, LocalAdjustments, Mask, MaskComponent,
+    MaskGeometry, Orientation, Profile, RangeChannel, RangeMask, RenderedImage,
+    RenderedMaskCoverage, RgbHistogram, StrokePoint, WhiteBalance, DEFAULT_JPEG_QUALITY,
 };
 
 use color_wheel::color_wheel;
@@ -55,6 +56,7 @@ use develop_preview::{LivePreview, PreviewOptions};
 use export::{ExportJob, Exporter};
 use import::{ImportOutcome, Importer};
 use keymap::{Action, InputContext, Keymap, MouseGesture};
+use presets::PresetLibrary;
 use settings::{Settings, UpdateState};
 use tasks::TaskStatus;
 use textures::ImageStore;
@@ -547,6 +549,13 @@ struct RpeApp {
     /// alternatives by ordinal), backing the Versions-mode picker (#276).
     /// Refreshed alongside `working_version` by [`Self::load_version_state`].
     develop_versions: Vec<DevelopVersion>,
+    /// Original built-ins plus the atomically persisted user preset library.
+    presets: PresetLibrary,
+    /// Name entered beside "Save current" in the Develop Presets section.
+    preset_name_input: String,
+    /// User-preset row currently showing its inline rename editor.
+    preset_rename_index: Option<usize>,
+    preset_rename_input: String,
     versions_view: VersionsView,
     snapshot_name_input: String,
     snapshot_rename_id: Option<DevelopSnapshotId>,
@@ -1621,6 +1630,7 @@ impl RpeApp {
     fn new_with_settings_path(catalog: Catalog, settings_path: Option<PathBuf>) -> Self {
         let keymap_report = Keymap::load_report();
         let keymap_warning = keymap_report.warning.clone();
+        let (presets, preset_warning) = PresetLibrary::load(settings_path.as_deref());
         let mut app = RpeApp {
             session: Session::new(catalog),
             images: ImageStore::default(),
@@ -1655,6 +1665,10 @@ impl RpeApp {
             develop_history: Vec::new(),
             develop_snapshots: Vec::new(),
             develop_versions: Vec::new(),
+            presets,
+            preset_name_input: String::new(),
+            preset_rename_index: None,
+            preset_rename_input: String::new(),
             versions_view: VersionsView::History,
             snapshot_name_input: String::new(),
             snapshot_rename_id: None,
@@ -1710,11 +1724,18 @@ impl RpeApp {
             debug_overlay: false,
         };
         app.reload_assets();
-        app.status = if let Some(warning) = keymap_warning {
-            format!("{} asset(s); {warning}", app.assets.len())
-        } else {
-            format!("{} asset(s)", app.assets.len())
-        };
+        let mut warnings = Vec::new();
+        if let Some(warning) = keymap_warning {
+            warnings.push(warning);
+        }
+        if let Some(warning) = preset_warning {
+            warnings.push(warning);
+        }
+        app.status = format!("{} asset(s)", app.assets.len());
+        if !warnings.is_empty() {
+            app.status.push_str("; ");
+            app.status.push_str(&warnings.join("; "));
+        }
         app
     }
 
@@ -7885,6 +7906,167 @@ impl RpeApp {
         }
     }
 
+    /// Apply one explicitly scoped preset as a single durable, undoable edit.
+    fn apply_develop_preset(&mut self, preset: &DevelopPreset) {
+        let previous = self.working.clone();
+        preset.payload.apply_to(&mut self.working);
+        if self.working == previous {
+            self.status = format!("{} already matches this photo.", preset.name);
+            return;
+        }
+        self.stage_working(DevelopAction::ApplyPreset);
+        self.commit_edit();
+        self.sync_crop_edit();
+        self.sync_mask_edit();
+        if self.history.settled == self.working {
+            self.status = format!("Applied preset “{}”.", preset.name);
+        }
+    }
+
+    fn save_current_preset(&mut self) {
+        match self
+            .presets
+            .save_current(&self.preset_name_input, &self.working)
+        {
+            Ok(name) => {
+                self.preset_name_input.clear();
+                self.status = format!("Saved user preset “{name}”.");
+            }
+            Err(error) => {
+                self.status = format!("Couldn't save Develop preset: {error}.");
+            }
+        }
+    }
+
+    fn rename_user_preset(&mut self, index: usize) {
+        match self.presets.rename(index, &self.preset_rename_input) {
+            Ok(name) => {
+                self.preset_rename_index = None;
+                self.preset_rename_input.clear();
+                self.status = format!("Renamed user preset to “{name}”.");
+            }
+            Err(error) => {
+                self.status = format!("Couldn't rename Develop preset: {error}.");
+            }
+        }
+    }
+
+    fn delete_user_preset(&mut self, index: usize) {
+        match self.presets.delete(index) {
+            Ok(name) => {
+                self.preset_rename_index = None;
+                self.preset_rename_input.clear();
+                self.status = format!("Deleted user preset “{name}”.");
+            }
+            Err(error) => {
+                self.status = format!("Couldn't delete Develop preset: {error}.");
+            }
+        }
+    }
+
+    /// Preset apply/save/rename/delete UI. Built-ins are immutable and expose
+    /// their source/license in hover text; user presets share the same apply
+    /// menu and get inline lifecycle actions.
+    fn preset_controls(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("Presets").strong());
+
+        let built_ins = self.presets.built_ins().to_vec();
+        let users = self.presets.users().to_vec();
+        let mut chosen = None;
+        egui::ComboBox::from_id_salt("develop_preset_apply")
+            .selected_text("Apply preset…")
+            .show_ui(ui, |ui| {
+                ui.label(egui::RichText::new("Built-in").strong());
+                for preset in &built_ins {
+                    let provenance = &preset.provenance;
+                    if ui
+                        .selectable_label(false, &preset.name)
+                        .on_hover_text(format!(
+                            "{} · {} · {}",
+                            provenance.author,
+                            provenance.source.as_deref().unwrap_or("No source"),
+                            provenance.license
+                        ))
+                        .clicked()
+                    {
+                        chosen = Some(preset.clone());
+                    }
+                }
+                if !users.is_empty() {
+                    ui.separator();
+                    ui.label(egui::RichText::new("User").strong());
+                    for preset in &users {
+                        if ui.selectable_label(false, &preset.name).clicked() {
+                            chosen = Some(preset.clone());
+                        }
+                    }
+                }
+            });
+        if let Some(preset) = chosen {
+            self.apply_develop_preset(&preset);
+        }
+
+        let mut save = false;
+        ui.horizontal(|ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.preset_name_input)
+                    .hint_text("Preset name")
+                    .desired_width(130.0),
+            );
+            save = ui.button("Save current").clicked()
+                || (response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+        });
+        if save {
+            self.save_current_preset();
+        }
+
+        if !users.is_empty() {
+            egui::CollapsingHeader::new("Manage user presets")
+                .id_salt("manage_user_presets")
+                .show(ui, |ui| {
+                    let mut rename = None;
+                    let mut delete = None;
+                    for (index, preset) in users.iter().enumerate() {
+                        if self.preset_rename_index == Some(index) {
+                            ui.horizontal(|ui| {
+                                let response = ui.add(
+                                    egui::TextEdit::singleline(&mut self.preset_rename_input)
+                                        .desired_width(120.0),
+                                );
+                                if ui.button("Save").clicked()
+                                    || (response.lost_focus()
+                                        && ui.input(|input| input.key_pressed(egui::Key::Enter)))
+                                {
+                                    rename = Some(index);
+                                }
+                                if ui.button("Cancel").clicked() {
+                                    self.preset_rename_index = None;
+                                    self.preset_rename_input.clear();
+                                }
+                            });
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label(&preset.name);
+                                if ui.small_button("Rename").clicked() {
+                                    self.preset_rename_index = Some(index);
+                                    self.preset_rename_input = preset.name.clone();
+                                }
+                                if ui.small_button("Delete").clicked() {
+                                    delete = Some(index);
+                                }
+                            });
+                        }
+                    }
+                    if let Some(index) = rename {
+                        self.rename_user_preset(index);
+                    }
+                    if let Some(index) = delete {
+                        self.delete_user_preset(index);
+                    }
+                });
+        }
+    }
+
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- header / cull ---
         if let Some(a) = self.asset(id) {
@@ -8166,7 +8348,11 @@ impl RpeApp {
             return;
         }
 
+        ui.separator();
+        self.preset_controls(ui);
+
         // --- Histogram (of the live render, so it reflects every edit) ---
+        ui.separator();
         ui.horizontal(|ui| {
             ui.label("Histogram");
             ui.selectable_value(&mut self.hist_view, HistogramView::Luma, "Luma");
@@ -12495,6 +12681,159 @@ mod smoke {
         app.session.enter_module(Module::Develop);
         app.sync_working();
         (app, ids)
+    }
+
+    #[test]
+    fn preset_apply_is_scoped_undoable_and_persists_through_catalog_reopen() {
+        let temp = tempfile::tempdir().unwrap();
+        let catalog_path = temp.path().join("catalog.rpedb");
+        let settings_path = temp.path().join("config").join("settings.json");
+        let asset_id;
+        let before;
+
+        {
+            let catalog = Catalog::open(&catalog_path).unwrap();
+            asset_id = catalog.insert_asset(&fake_asset_n(0)).unwrap();
+            let mut app = RpeApp::new_with_settings_path(catalog, Some(settings_path.clone()));
+            app.session.set_active(asset_id);
+            app.session.enter_module(Module::Develop);
+            app.sync_working();
+
+            app.working.exposure = 3.0;
+            app.working.contrast = 70.0;
+            app.working.crop = Some(Crop::default());
+            app.working.orientation = Some(Orientation::Rotate90);
+            app.working.masks = vec![Mask::from_geometry(MaskGeometry::Brush {
+                strokes: Vec::new(),
+            })];
+            app.stage_working(DevelopAction::Auto);
+            app.commit_edit();
+            before = app.working.clone();
+            app.history.undo.clear();
+
+            let preset = DevelopPreset::built_ins()
+                .into_iter()
+                .find(|preset| preset.name == "Vivid Color")
+                .unwrap();
+            app.apply_develop_preset(&preset);
+
+            assert_eq!(app.working.contrast, 15.0);
+            assert_eq!(app.working.vibrance, 25.0);
+            assert_eq!(
+                app.working.exposure, 0.0,
+                "applying replaces/resets every field in the declared scope"
+            );
+            assert_eq!(app.working.crop, before.crop);
+            assert_eq!(app.working.orientation, before.orientation);
+            assert_eq!(app.working.masks, before.masks);
+            assert_eq!(app.history.undo, vec![before.clone()]);
+            assert_eq!(app.develop_history[0].action_key, "apply_preset");
+            assert_eq!(app.develop_history[0].label, "Develop preset applied");
+
+            app.undo();
+            assert_eq!(
+                app.working, before,
+                "one undo restores the complete prior state"
+            );
+            app.redo();
+            assert_eq!(app.working.contrast, 15.0);
+        }
+
+        let catalog = Catalog::open(&catalog_path).unwrap();
+        let mut reopened = RpeApp::new_with_settings_path(catalog, Some(settings_path));
+        reopened.session.set_active(asset_id);
+        reopened.session.enter_module(Module::Develop);
+        reopened.sync_working();
+        assert_eq!(reopened.working.contrast, 15.0);
+        assert_eq!(reopened.working.vibrance, 25.0);
+        assert_eq!(reopened.working.crop, before.crop);
+        assert_eq!(reopened.working.masks.len(), before.masks.len());
+        assert_eq!(
+            reopened.working.masks[0].adjustments,
+            before.masks[0].adjustments,
+            "catalog reopen may add the existing crop anchor, but the preset must preserve mask adjustments"
+        );
+    }
+
+    #[test]
+    fn preset_ui_exposes_apply_save_rename_and_delete_lifecycle() {
+        use egui_kittest::kittest::Queryable;
+
+        let temp = tempfile::tempdir().unwrap();
+        let settings_path = temp.path().join("config").join("settings.json");
+        let catalog = Catalog::open_in_memory().unwrap();
+        let asset_id = catalog.insert_asset(&fake_asset_n(0)).unwrap();
+        let mut app = RpeApp::new_with_settings_path(catalog, Some(settings_path.clone()));
+        app.session.set_active(asset_id);
+        app.session.enter_module(Module::Develop);
+        app.sync_working();
+        app.working.exposure = 1.25;
+        app.preset_name_input = "UI Look".to_string();
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.preset_controls(ui),
+            app,
+        );
+        harness.set_size(egui::vec2(520.0, 500.0));
+        harness.run();
+
+        harness.get_by_label("Save current").click();
+        harness.run();
+        assert_eq!(harness.state().presets.users()[0].name, "UI Look");
+        assert_eq!(
+            harness.state().presets.users()[0].payload.settings.exposure,
+            1.25
+        );
+
+        harness.get_by_role(egui::accesskit::Role::ComboBox).click();
+        harness.run();
+        harness.get_by_label("Vivid Color").click();
+        harness.run();
+        assert_eq!(harness.state().working.contrast, 15.0);
+        assert_eq!(harness.state().working.vibrance, 25.0);
+        assert_eq!(
+            harness.state().develop_history[0].action_key,
+            "apply_preset"
+        );
+
+        harness.get_by_label("Manage user presets").click();
+        harness.run();
+        harness.get_by_label("Rename").click();
+        harness.run();
+        harness.state_mut().preset_rename_input = "Renamed Look".to_string();
+        harness.get_by_label("Save").click();
+        harness.run();
+        assert_eq!(harness.state().presets.users()[0].name, "Renamed Look");
+
+        harness.get_by_label("Delete").click();
+        harness.run();
+        assert!(harness.state().presets.users().is_empty());
+
+        let (reloaded, warning) = PresetLibrary::load(Some(&settings_path));
+        assert_eq!(warning, None);
+        assert!(reloaded.users().is_empty(), "delete persists to disk");
+    }
+
+    #[test]
+    fn preset_file_validation_error_is_visible_in_app_status() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings_path = temp.path().join("config").join("settings.json");
+        std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            settings_path.parent().unwrap().join("develop-presets.json"),
+            r#"{"schema_version":999,"presets":[]}"#,
+        )
+        .unwrap();
+
+        let app =
+            RpeApp::new_with_settings_path(Catalog::open_in_memory().unwrap(), Some(settings_path));
+        assert!(app.status.contains("Couldn't load Develop presets"));
+        assert!(app.status.contains("unsupported preset library schema"));
+        assert_eq!(
+            app.presets.built_ins().len(),
+            3,
+            "bad user data must not take away safe built-ins"
+        );
     }
 
     #[test]

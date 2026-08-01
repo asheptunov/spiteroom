@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "324",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Save and manage reusable Develop presets, apply them without changing crop or masks, and see source and license details for built-in looks."
+}

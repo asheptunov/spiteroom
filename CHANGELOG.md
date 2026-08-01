@@ -8,7 +8,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
-- Develop: Drag the filmstrip's top edge to resize it, showing larger or smaller photo thumbnails.
+- Develop: Save and manage reusable Develop presets, apply them without changing crop or masks, and see source and license details for built-in looks.
 
 ## 0.2.0 - 2026-07-28
 
