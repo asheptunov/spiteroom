@@ -3383,8 +3383,12 @@ impl RpeApp {
 
     /// Open the delete confirmation for the current selection. Library-only and
     /// a no-op when the prompt is already open or nothing is selected, so a
-    /// stray Delete/Backspace mid-edit can't fire it.
+    /// stray Delete/Backspace mid-edit can't fire it. Develop's filmstrip
+    /// context menu uses [`Self::open_delete_prompt_for`] explicitly instead.
     fn open_delete_prompt(&mut self) {
+        if self.session.module() != Module::Library {
+            return;
+        }
         let ids = self.delete_targets();
         self.open_delete_prompt_for(ids);
     }
@@ -3392,6 +3396,9 @@ impl RpeApp {
     /// The ids a thumbnail's right-click menu acts on: the whole selection
     /// when the clicked photo is part of it, otherwise just the clicked photo —
     /// so a right-click never disturbs an existing multi-selection (#229).
+    /// Module-agnostic: it only reads the live selection, so the same
+    /// resolution rule applies to the Library grid and the Develop filmstrip
+    /// (#322).
     fn context_menu_targets(&self, id: AssetId) -> Vec<AssetId> {
         if self.session.is_selected(id) {
             self.session.selection().to_vec()
@@ -3402,11 +3409,14 @@ impl RpeApp {
 
     /// Open the delete confirmation for an explicit set of ids (the right-click
     /// menu's target — the whole selection, or just the clicked photo when it
-    /// isn't part of the selection; #229). Shares the library-only / already-
-    /// open / empty guards with [`open_delete_prompt`] so a right-click can't
-    /// spawn a second prompt or a destructive path of its own.
+    /// isn't part of the selection; #229). A right-click can't spawn a second
+    /// prompt or a destructive path of its own. Allowed from both Library and
+    /// Develop (#322) — [`fixup_selection_after_delete`] and [`develop_view`]'s
+    /// missing-active-photo fallback keep Develop's active photo and filmstrip
+    /// selection valid after the removal either way.
     fn open_delete_prompt_for(&mut self, ids: Vec<AssetId>) {
-        if self.delete_prompt.is_some() || self.session.module() != Module::Library {
+        let module_allows = matches!(self.session.module(), Module::Library | Module::Develop);
+        if self.delete_prompt.is_some() || !module_allows {
             return;
         }
         if !ids.is_empty() {
@@ -4693,6 +4703,50 @@ impl RpeApp {
             });
     }
 
+    /// The shared photo right-click menu — Copy to folder / Reveal / Export /
+    /// Delete, plus the missing-photo relink entries — used by both the
+    /// Library grid's [`thumb_cell`] and the Develop filmstrip's
+    /// [`filmstrip`] so the two menus cannot drift apart (#322). `id` is the
+    /// specific tile that was right-clicked; Copy/Export/Delete act on
+    /// [`context_menu_targets`]`(id)` (the whole selection when `id` is part
+    /// of it, otherwise just `id`), while Reveal and the relink entries
+    /// always act on `id` itself — `reveal_asset` only ever opens one file,
+    /// so a multi-target reveal wouldn't mean anything; this matches the
+    /// Library menu's existing asymmetry (#229).
+    fn thumb_context_menu(&mut self, ui: &mut egui::Ui, id: AssetId) {
+        let targets = self.context_menu_targets(id);
+        if ui.button("Copy to folder...").clicked() {
+            ui.close();
+            if let Some(dir) = platform::pick_folder() {
+                self.copy_assets_to_folder(&targets, &dir);
+            }
+        }
+        if ui.button("Reveal in file browser").clicked() {
+            ui.close();
+            self.reveal_asset(id);
+        }
+        if ui.button("Export...").clicked() {
+            ui.close();
+            self.open_export_dialog_for(targets.clone());
+        }
+        ui.separator();
+        if ui.button("Delete...").clicked() {
+            ui.close();
+            self.open_delete_prompt_for(targets);
+        }
+        if self.asset(id).is_some_and(effective_missing) {
+            ui.separator();
+            if ui.button("Find missing photo...").clicked() {
+                ui.close();
+                self.relink_missing_asset_from_file(id);
+            }
+            if ui.button("Find missing folder...").clicked() {
+                ui.close();
+                self.relink_missing_asset_from_folder(id);
+            }
+        }
+    }
+
     /// Render one grid thumbnail. Returns `true` when the tile was clicked;
     /// the caller applies the selection semantics (plain / Shift / Cmd+Ctrl)
     /// where the full visible order is available. `is_selected` drives the
@@ -4770,40 +4824,10 @@ impl RpeApp {
                 } else {
                     None
                 };
-                // Every thumbnail gets Copy / Reveal / Delete; a right-click on
-                // a *selected* tile acts on the whole selection, otherwise on
-                // just the clicked photo (Lightroom behavior), without changing
-                // the selection. Missing assets additionally offer the relink
-                // entries. (#229)
-                response.context_menu(|ui| {
-                    let targets = self.context_menu_targets(id);
-                    if ui.button("Copy to folder...").clicked() {
-                        ui.close();
-                        if let Some(dir) = platform::pick_folder() {
-                            self.copy_assets_to_folder(&targets, &dir);
-                        }
-                    }
-                    if ui.button("Reveal in file browser").clicked() {
-                        ui.close();
-                        self.reveal_asset(id);
-                    }
-                    ui.separator();
-                    if ui.button("Delete...").clicked() {
-                        ui.close();
-                        self.open_delete_prompt_for(targets);
-                    }
-                    if self.asset(id).is_some_and(effective_missing) {
-                        ui.separator();
-                        if ui.button("Find missing photo...").clicked() {
-                            ui.close();
-                            self.relink_missing_asset_from_file(id);
-                        }
-                        if ui.button("Find missing folder...").clicked() {
-                            ui.close();
-                            self.relink_missing_asset_from_folder(id);
-                        }
-                    }
-                });
+                // Every thumbnail gets Copy / Reveal / Export / Delete via the
+                // shared helper (#322), which the Develop filmstrip's
+                // `filmstrip` also calls so the two menus can't drift apart.
+                response.context_menu(|ui| self.thumb_context_menu(ui, id));
 
                 if let Some((flag, _, rating, is_edited, name, version_count)) = asset_info {
                     ui.label(truncate(&name, 26));
@@ -5376,9 +5400,11 @@ impl RpeApp {
 
     /// Bottom strip of thumbnails in library order (Lightroom's filmstrip):
     /// click a cell to switch photos, ←/→ step through them (see
-    /// [`Self::handle_keys`]). Reuses the Library grid's lazily-cached thumbs.
-    /// When the active photo changes — keys, a cell click, or the grid — the
-    /// strip scrolls it into view once.
+    /// [`Self::handle_keys`]), right-click for Copy / Reveal / Export /
+    /// Delete via the same [`Self::thumb_context_menu`] the Library grid
+    /// uses (#322). Reuses the Library grid's lazily-cached thumbs. When the
+    /// active photo changes — keys, a cell click, or the grid — the strip
+    /// scrolls it into view once.
     fn filmstrip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let active = self.session.active_id();
         // Snapshot to avoid borrowing self in the loop (same as the grid).
@@ -5439,6 +5465,12 @@ impl RpeApp {
                             if resp.clicked() {
                                 self.on_thumb_click(ui, *id, &order, false);
                             }
+                            // Same shared Copy / Reveal / Export / Delete menu
+                            // as the Library grid (#322) — right-clicking a
+                            // selected filmstrip photo acts on the whole
+                            // selection, an unselected one acts alone without
+                            // disturbing it, via `context_menu_targets`.
+                            resp.context_menu(|ui| self.thumb_context_menu(ui, *id));
                             // Rating stays visible at all times (#8 follow-up)
                             // rather than hover-only — it's the highest-value
                             // signal for culling from the filmstrip.
@@ -6626,12 +6658,22 @@ impl RpeApp {
     }
 
     fn open_export_dialog(&mut self) {
-        let assets = self.export_targets();
-        if assets.is_empty() {
+        self.open_export_dialog_for(self.export_targets());
+    }
+
+    /// Open the export dialog for an explicit set of ids (the right-click
+    /// menu's resolved target — #322) rather than reading the live selection
+    /// via [`export_targets`]. This keeps a context-menu Export on an
+    /// unselected photo from clobbering an existing multi-selection the way
+    /// selecting `ids` first would; [`export_settings_for`] still resolves
+    /// live-vs-saved settings correctly either way since it keys off
+    /// `active_id`, which this never touches.
+    fn open_export_dialog_for(&mut self, ids: Vec<AssetId>) {
+        if ids.is_empty() {
             return;
         }
         self.export_dialog = Some(ExportDialog {
-            assets,
+            assets: ids,
             quality: DEFAULT_JPEG_QUALITY,
         });
     }
@@ -13710,6 +13752,39 @@ mod smoke {
         );
     }
 
+    /// #322: the filmstrip's context-menu Export must seed the dialog with
+    /// the resolved right-click target — not necessarily the live selection —
+    /// and must not disturb an existing multi-selection the way selecting
+    /// `ids` first (then calling `open_export_dialog`) would.
+    #[test]
+    fn open_export_dialog_for_seeds_the_dialog_without_touching_selection() {
+        let (mut app, ids) = app_with_photos(3);
+        app.session.select(vec![ids[0], ids[1]]);
+
+        // Right-click an *unselected* photo: Export should act on it alone,
+        // and the existing two-photo selection must survive untouched.
+        let targets = app.context_menu_targets(ids[2]);
+        assert_eq!(targets, vec![ids[2]]);
+        app.open_export_dialog_for(targets);
+
+        assert_eq!(
+            app.export_dialog.clone().expect("dialog opens").assets,
+            vec![ids[2]]
+        );
+        assert_eq!(
+            app.session.selection(),
+            &[ids[0], ids[1]],
+            "context-menu Export must not clobber the live selection"
+        );
+
+        // `export_settings_for` still keys off `active_id`, which
+        // `open_export_dialog_for` never touches, so active-vs-saved
+        // semantics hold regardless of which path opened the dialog.
+        app.session.set_active(ids[2]);
+        app.working.exposure = 2.0;
+        assert_eq!(app.export_settings_for(ids[2]).unwrap().exposure, 2.0);
+    }
+
     #[test]
     fn unique_export_path_suffixes_collisions_and_existing_files() {
         use std::collections::HashSet;
@@ -13769,7 +13844,13 @@ mod smoke {
 
     #[test]
     fn context_menu_targets_the_selection_or_just_the_clicked_photo() {
+        // `app_with_photos` starts the app in Develop, so this already
+        // exercises `context_menu_targets` the way the filmstrip's right-click
+        // calls it (#322); `thumb_context_menu` is the one call site both the
+        // Library grid and the Develop filmstrip share, so a single test on
+        // the module-agnostic resolver here covers both menus.
         let (mut app, ids) = app_with_photos(3);
+        assert_eq!(app.session.module(), Module::Develop);
         // Right-clicking a tile that's part of the selection targets all of it.
         app.session.select(vec![ids[0], ids[1]]);
         assert_eq!(app.context_menu_targets(ids[0]), vec![ids[0], ids[1]]);
@@ -13780,20 +13861,72 @@ mod smoke {
     }
 
     #[test]
-    fn right_click_delete_opens_the_shared_prompt_only_in_library() {
+    fn right_click_delete_opens_the_shared_prompt_from_library_or_develop() {
+        // #322: the filmstrip's right-click Delete needs the same guard the
+        // Library grid's already relies on to work from Develop too, without
+        // widening the separate File-menu / Delete-key entry point.
         let (mut app, ids) = app_with_photos(2);
-        // In Develop the library-only guard suppresses it, so a stray menu
-        // can't spawn a destructive prompt mid-edit.
+        assert_eq!(app.session.module(), Module::Develop);
+        app.open_delete_prompt();
+        assert!(
+            app.delete_prompt.is_none(),
+            "selection-based File/key delete stays Library-only"
+        );
         app.open_delete_prompt_for(vec![ids[0], ids[1]]);
-        assert!(app.delete_prompt.is_none());
-        // In Library it opens the same confirmation the keybinding uses,
-        // targeting exactly the ids passed in.
+        assert_eq!(
+            app.delete_prompt.as_ref().map(|p| p.ids.clone()),
+            Some(vec![ids[0], ids[1]]),
+            "opens from Develop, targeting exactly the ids passed in"
+        );
+
+        // A second call while the prompt is already open is a no-op, so a
+        // stray menu invocation can't spawn a second destructive prompt.
+        app.open_delete_prompt_for(vec![ids[0]]);
+        assert_eq!(
+            app.delete_prompt.as_ref().map(|p| p.ids.clone()),
+            Some(vec![ids[0], ids[1]]),
+            "already-open guard leaves the first prompt untouched"
+        );
+
+        app.delete_prompt = None;
         app.session.enter_module(Module::Library);
         app.open_delete_prompt_for(vec![ids[0], ids[1]]);
         assert_eq!(
             app.delete_prompt.as_ref().map(|p| p.ids.clone()),
-            Some(vec![ids[0], ids[1]])
+            Some(vec![ids[0], ids[1]]),
+            "still opens from Library, the same confirmation the keybinding uses"
         );
+    }
+
+    /// #322: deleting the active photo from Develop must leave `active_id`
+    /// and the filmstrip's selection pointed at a surviving photo rather than
+    /// a dangling id — mirrors what Library-triggered delete already does
+    /// via the shared `fixup_selection_after_delete`.
+    #[test]
+    fn delete_from_develop_repoints_the_active_photo_to_a_survivor() {
+        let (mut app, ids) = app_with_photos(3);
+        assert_eq!(app.session.active_id(), Some(ids[0]));
+
+        app.session.select(vec![ids[0]]);
+        app.remove_from_catalog(&[ids[0]]);
+
+        let active = app.session.active_id().expect("a survivor becomes active");
+        assert!(active == ids[1] || active == ids[2]);
+        assert!(app.asset(active).is_some());
+        assert!(app.delete_prompt.is_none());
+    }
+
+    /// #322: deleting every photo from Develop must clear the active photo
+    /// rather than leave a dangling id — `develop_view` falls back to Library
+    /// when `active_id()` is `None`.
+    #[test]
+    fn delete_from_develop_clears_active_id_when_nothing_survives() {
+        let (mut app, ids) = app_with_photos(1);
+        app.session.select(vec![ids[0]]);
+        app.remove_from_catalog(&[ids[0]]);
+
+        assert_eq!(app.session.active_id(), None);
+        assert!(app.session.selection().is_empty());
     }
 
     #[test]
@@ -16488,6 +16621,87 @@ mod smoke {
             harness.state().asset(ids[2]).unwrap().cull.rating,
             0,
             "typing must not rate"
+        );
+    }
+
+    /// #322 acceptance: a filmstrip right-click exposes the same Copy /
+    /// Reveal / Export / Delete rows as the Library grid, end to end through
+    /// real pointer input (not just the underlying resolver functions).
+    #[test]
+    fn filmstrip_right_click_exposes_copy_export_and_delete() {
+        use egui_kittest::kittest::Queryable as _;
+        let (app, _ids) = app_with_photos(3);
+        let mut harness = filmstrip_harness(app);
+
+        let tile_center = harness.get_by_label("0.arw").rect().center();
+        secondary_click(&mut harness, tile_center);
+
+        assert!(harness.query_by_label("Copy to folder...").is_some());
+        assert!(harness.query_by_label("Reveal in file browser").is_some());
+        assert!(harness.query_by_label("Export...").is_some());
+        assert!(harness.query_by_label("Delete...").is_some());
+    }
+
+    /// #322: right-clicking a filmstrip photo that's *not* part of the
+    /// current selection acts only on that photo and leaves the existing
+    /// selection alone — same semantics `context_menu_targets` already gives
+    /// the Library grid.
+    #[test]
+    fn filmstrip_right_click_on_unselected_photo_targets_only_it() {
+        use egui_kittest::kittest::Queryable as _;
+        let (mut app, ids) = app_with_photos(3);
+        app.session.select(vec![ids[0], ids[1]]);
+        let mut harness = filmstrip_harness(app);
+
+        // Right-click the third photo, which isn't part of the selection.
+        let tile_center = harness.get_by_label("2.arw").rect().center();
+        secondary_click(&mut harness, tile_center);
+        harness.get_by_label("Delete...").click();
+        harness.run();
+
+        assert_eq!(
+            harness
+                .state()
+                .delete_prompt
+                .as_ref()
+                .map(|p| p.ids.clone()),
+            Some(vec![ids[2]]),
+            "acts on only the clicked photo"
+        );
+        assert_eq!(
+            harness.state().session.selection(),
+            &[ids[0], ids[1]],
+            "the existing selection must survive an unselected right-click"
+        );
+    }
+
+    /// #322: the complementary selected-group path, driven through the actual
+    /// filmstrip menu rather than only the target resolver.
+    #[test]
+    fn filmstrip_right_click_on_selected_photo_targets_the_selection() {
+        use egui_kittest::kittest::Queryable as _;
+        let (mut app, ids) = app_with_photos(3);
+        app.session.select(vec![ids[0], ids[1]]);
+        let mut harness = filmstrip_harness(app);
+
+        let tile_center = harness.get_by_label("0.arw").rect().center();
+        secondary_click(&mut harness, tile_center);
+        harness.get_by_label("Delete...").click();
+        harness.run();
+
+        assert_eq!(
+            harness
+                .state()
+                .delete_prompt
+                .as_ref()
+                .map(|prompt| prompt.ids.clone()),
+            Some(vec![ids[0], ids[1]]),
+            "a selected tile targets the whole selection"
+        );
+        assert_eq!(
+            harness.state().session.selection(),
+            &[ids[0], ids[1]],
+            "right-clicking must not disturb the selection"
         );
     }
 

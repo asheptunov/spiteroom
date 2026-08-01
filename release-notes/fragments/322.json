@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "322",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Right-click photos in the filmstrip to copy, reveal, export, or delete one photo or the current selection."
+}

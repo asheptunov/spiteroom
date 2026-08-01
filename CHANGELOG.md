@@ -8,7 +8,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
-- Develop: Preview a mask’s before state while masking, omitting only the active mask so global edits and other masks remain visible.
+- Develop: Right-click photos in the filmstrip to copy, reveal, export, or delete one photo or the current selection.
 
 ## 0.2.0 - 2026-07-28
 
