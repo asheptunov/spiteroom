@@ -1080,6 +1080,21 @@ fn before_compare_settings(working: &DevelopSettings) -> DevelopSettings {
     }
 }
 
+/// The Develop recipe shown by Mask mode's before preview: every global edit,
+/// crop/orientation, and unrelated mask stays intact; only the active mask's
+/// application is omitted. Returning `None` for a stale index keeps the normal
+/// edited preview visible rather than accidentally comparing a different mask.
+fn mask_before_compare_settings(
+    working: &DevelopSettings,
+    active_mask: usize,
+) -> Option<DevelopSettings> {
+    let mut before = working.clone();
+    (active_mask < before.masks.len()).then(|| {
+        before.masks.remove(active_mask);
+        before
+    })
+}
+
 /// On macOS the `trash` crate defaults to `DeleteMethod::Finder`, which drives
 /// Finder over AppleScript (`osascript`) — ~330 ms per file in practice, so a
 /// multi-file "Delete from Disk" freezes the UI for seconds and can even hit an
@@ -1157,6 +1172,9 @@ struct MaskEdit {
     painting: bool,
     /// Tint painted pixels red to visualize coverage (Lightroom's mask overlay).
     show_overlay: bool,
+    /// Sticky counterpart to the configurable hold-before action. This is
+    /// session-only view state: it never enters [`DevelopSettings`] or History.
+    preview_before: bool,
     /// Cached coverage-overlay texture, rebuilt only when the active mask value
     /// or the grid size changes — the `(strokes-hash, resolution)` cache key
     /// the issue calls for, realized as value-equality on the mask.
@@ -2581,6 +2599,7 @@ impl RpeApp {
             brush: BrushParams::default(),
             painting: false,
             show_overlay: true,
+            preview_before: false,
             overlay: None,
             handle_drag: None,
             body_drag: None,
@@ -2621,6 +2640,42 @@ impl RpeApp {
             self.exit_mask_mode();
         }
         self.before_after.toggled_before = showing_before;
+    }
+
+    /// Whether Mask mode is currently showing the recipe with its active mask
+    /// omitted. The same semantic hold-before key used by normal Develop
+    /// comparison becomes mask-specific while a mask session owns the canvas.
+    fn mask_before_preview_active(&self) -> bool {
+        self.mask_edit.as_ref().is_some_and(|edit| {
+            edit.active
+                .is_some_and(|index| index < self.working.masks.len())
+                && (edit.preview_before || self.before_after.holding_before)
+        })
+    }
+
+    /// Toggle Mask mode's sticky before preview. Unlike generic before/after,
+    /// this deliberately keeps the masking session alive and changes no recipe.
+    fn toggle_mask_before_preview(&mut self) {
+        let valid_active = self.mask_edit.as_ref().is_some_and(|edit| {
+            edit.active
+                .is_some_and(|index| index < self.working.masks.len())
+        });
+        if valid_active {
+            if let Some(edit) = self.mask_edit.as_mut() {
+                edit.preview_before = !edit.preview_before;
+            }
+        }
+    }
+
+    /// Resolve the view-only Mask-before recipe only while its hold/toggle is
+    /// active. Production preview selection and headless rendered-output tests
+    /// share this exact seam.
+    fn mask_before_settings(&self) -> Option<DevelopSettings> {
+        if !self.mask_before_preview_active() {
+            return None;
+        }
+        let active = self.mask_edit.as_ref()?.active?;
+        mask_before_compare_settings(&self.working, active)
     }
 
     /// Toggle the sticky clipping overlay (the toggle hotkey, `develop.clip-toggle`):
@@ -4946,14 +5001,23 @@ impl RpeApp {
                 },
             );
 
+            let mask_before_settings = self.mask_before_settings();
             let compare = if cropping {
                 BeforeAfter::default()
+            } else if self.mask_edit.is_some() {
+                BeforeAfter {
+                    holding_before: mask_before_settings.is_some(),
+                    ..BeforeAfter::default()
+                }
             } else {
                 self.before_after
             };
-            let before_settings = before_compare_settings(&self.working);
+            let before_settings =
+                mask_before_settings.unwrap_or_else(|| before_compare_settings(&self.working));
             if compare.needs_before() {
-                // The before view always shows the photo, never the mask.
+                // Comparison views always show the photo, never coverage tint.
+                // In Mask mode this recipe omits only the active mask; generic
+                // Develop comparison still renders the as-shot baseline.
                 self.before_preview.update(
                     ctx,
                     active_id,
@@ -5083,6 +5147,7 @@ impl RpeApp {
         } = frame;
         let cropping = self.crop_edit.is_some();
         let masking = self.mask_edit.is_some();
+        let mask_before = masking && compare.display() == DisplayImage::Before;
         // Crop and masking both take the pointer for their own overlay; the
         // ordinary pan/click/zoom gesture set is theirs to supersede.
         let tool_owns_pointer = cropping || masking;
@@ -5309,7 +5374,7 @@ impl RpeApp {
         }
         if cropping {
             self.crop_interact_and_paint(ui, ctx, img_rect, area);
-        } else if masking {
+        } else if masking && !mask_before {
             self.mask_interact_and_paint(ui, ctx, img_rect, area);
         }
 
@@ -8681,6 +8746,27 @@ impl RpeApp {
         }
         ui.small("Brush masks paint on drag; gradient masks drag their handles. Ctrl+wheel zooms.");
 
+        let has_active_mask = self
+            .mask_edit
+            .as_ref()
+            .and_then(|edit| edit.active)
+            .is_some_and(|index| index < self.working.masks.len());
+        let showing_mask_before = self.mask_before_preview_active();
+        let before_label = if showing_mask_before {
+            "Show mask after"
+        } else {
+            "Show mask before"
+        };
+        if ui
+            .add_enabled(has_active_mask, egui::Button::new(before_label))
+            .on_hover_text(
+                "Compare without the active mask; hold the configured Hold before shortcut for a momentary preview",
+            )
+            .clicked()
+        {
+            self.toggle_mask_before_preview();
+        }
+
         // Select Subject needs the active photo's file to render for the
         // model; captured here so the row closures below stay borrow-simple.
         let subject_input = self
@@ -10097,6 +10183,127 @@ mod smoke {
         assert_eq!(before.exposure, baseline.exposure);
         assert_eq!(before.contrast, baseline.contrast);
         assert_eq!(before.saturation, baseline.saturation);
+    }
+
+    #[test]
+    fn mask_before_compare_omits_only_the_active_mask() {
+        let first = Mask::from_geometry(MaskGeometry::Linear {
+            start: [0.2, 0.5],
+            end: [0.8, 0.5],
+        });
+        let second = Mask::from_geometry(MaskGeometry::Radial {
+            center: [0.5, 0.5],
+            radius: [0.3, 0.2],
+            feather: 0.5,
+            angle: 12.0,
+        });
+        let working = DevelopSettings {
+            crop: Some(Crop {
+                x: 0.1,
+                y: 0.2,
+                width: 0.7,
+                height: 0.6,
+                angle: 2.0,
+            }),
+            orientation: Some(Orientation::Rotate90),
+            exposure: 1.25,
+            contrast: 30.0,
+            masks: vec![first.clone(), second],
+            ..DevelopSettings::default()
+        };
+
+        let before = mask_before_compare_settings(&working, 1).unwrap();
+        assert_eq!(before.crop, working.crop);
+        assert_eq!(before.orientation, working.orientation);
+        assert_eq!(before.exposure, working.exposure);
+        assert_eq!(before.contrast, working.contrast);
+        assert_eq!(before.masks, vec![first]);
+        assert!(mask_before_compare_settings(&working, 2).is_none());
+    }
+
+    #[test]
+    fn mask_before_hold_switches_rendered_output_without_mutating_the_session() {
+        use rpe_core::{CpuRenderer, DecodedRaw, ImageMetadata, RenderParams, Renderer};
+
+        let (mut app, _) = app_in_develop();
+        let mut active = Mask::from_geometry(MaskGeometry::Raster {
+            width: 1,
+            height: 1,
+            data: vec![255],
+            source: None,
+        });
+        active.adjustments.exposure = 2.0;
+        app.working.exposure = 0.5;
+        app.working.masks.push(active);
+        app.enter_mask_mode();
+        let settings_json = app.working.to_json().unwrap();
+
+        let raw = DecodedRaw {
+            metadata: ImageMetadata {
+                make: "synth".into(),
+                model: "mask-before".into(),
+                lens: None,
+                iso: None,
+                shutter_speed: None,
+                aperture: None,
+                focal_length: None,
+                captured_at: None,
+                orientation: Orientation::Normal,
+                width: 16,
+                height: 16,
+                cfa_pattern: "RGGB".into(),
+                cpp: 1,
+                bits_per_sample: 16,
+                white_level: 4095,
+                black_levels: vec![0.0; 4],
+                wb_coeffs: [1.0; 4],
+                color_matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                active_area: None,
+                crop_area: None,
+                gps: None,
+                copyright: None,
+                artist: None,
+            },
+            width: 16,
+            height: 16,
+            samples: vec![1000; 16 * 16],
+            as_shot_estimate: Default::default(),
+        };
+        let render = |settings: &DevelopSettings| {
+            CpuRenderer::default()
+                .render(&raw, settings, &RenderParams::full())
+                .unwrap()
+                .image
+                .rgba
+        };
+        let after = render(&app.working);
+
+        // Drive the real configurable semantic binding: key down selects the
+        // active-mask-omitted recipe, key up returns to the exact edited output.
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.handle_keys(ui.ctx()),
+            app,
+        );
+        harness.key_down(egui::Key::Backslash);
+        harness.step();
+        let before_settings = harness
+            .state()
+            .mask_before_settings()
+            .expect("holding before in Mask mode resolves a comparison recipe");
+        let before = render(&before_settings);
+        assert_ne!(before, after, "omitting the active mask changes pixels");
+
+        harness.key_up(egui::Key::Backslash);
+        harness.step();
+        assert!(
+            harness.state().mask_before_settings().is_none(),
+            "release restores the edited recipe"
+        );
+        assert_eq!(render(&harness.state().working), after);
+        assert_eq!(harness.state().working.to_json().unwrap(), settings_json);
+        let edit = harness.state().mask_edit.as_ref().expect("still masking");
+        assert_eq!(edit.active, Some(0));
+        assert!(edit.show_overlay, "coverage-overlay preference survives");
     }
 
     // resolve_clip_visibility: only clip_sticky_high/low persist across
