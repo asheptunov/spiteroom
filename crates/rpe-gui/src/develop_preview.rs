@@ -28,9 +28,10 @@ use std::thread;
 use std::time::Instant;
 
 use egui::{Context, TextureHandle};
+use rpe_ai::fdncnn::{denoise_tiled, Fdncnn};
 use rpe_catalog::{AssetId, DevelopVersionId};
 use rpe_core::{
-    decode, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage,
+    decode, AiPlate, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage,
     RenderedMaskCoverage, RgbHistogram, WorkingImage,
 };
 
@@ -461,6 +462,9 @@ impl LivePreview {
 struct Caches {
     decoded: Option<(AssetId, DecodedRaw)>,
     heads: Vec<(AssetId, usize, WorkingImage)>,
+    ai_model: Option<Fdncnn>,
+    ai_model_path: Option<PathBuf>,
+    ai_plate: Option<(AssetId, usize, AiPlate)>,
 }
 
 impl Caches {
@@ -470,6 +474,7 @@ impl Caches {
             let decoded = decode(path).map_err(|e| e.to_string())?;
             self.decoded = Some((id, decoded));
             self.heads.clear();
+            self.ai_plate = None;
         }
         Ok(())
     }
@@ -477,6 +482,53 @@ impl Caches {
     fn decoded(&self) -> &DecodedRaw {
         &self.decoded.as_ref().expect("decoded ensured").1
     }
+}
+
+fn ensure_ai_plate(
+    caches: &mut Caches,
+    req: &Request,
+    ds: usize,
+    width: usize,
+    height: usize,
+    camera: &[[f32; 3]],
+) -> Result<Option<AiPlate>, String> {
+    if ds != 1 || !req.settings.ai_denoise.enabled {
+        return Ok(None);
+    }
+    let Some(path) = std::env::var_os("RPE_AI_FDNCNN_MODEL").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if let Some((id, cached_ds, plate)) = &caches.ai_plate {
+        if *id == req.id && *cached_ds == ds {
+            return Ok(Some(plate.clone()));
+        }
+    }
+    if caches.ai_model_path.as_deref() != Some(path.as_path()) {
+        caches.ai_model = Some(Fdncnn::load(&path).map_err(|e| e.to_string())?);
+        caches.ai_model_path = Some(path);
+    }
+    let model = caches
+        .ai_model
+        .as_mut()
+        .ok_or_else(|| "AI denoise model unavailable".to_string())?;
+    let plate_rgb = denoise_tiled(model, camera, width, height, 25.0, || {
+        req.cancel.load(Ordering::Relaxed)
+    })
+    .map_err(|e| e.to_string())?;
+    let quantized = plate_rgb
+        .into_iter()
+        .map(|p| {
+            [
+                (p[0].clamp(0.0, 1.0) * 65535.0).round() as u16,
+                (p[1].clamp(0.0, 1.0) * 65535.0).round() as u16,
+                (p[2].clamp(0.0, 1.0) * 65535.0).round() as u16,
+            ]
+        })
+        .collect();
+    let plate = AiPlate::new(width, height, quantized)
+        .ok_or_else(|| "invalid AI denoise plate".to_string())?;
+    caches.ai_plate = Some((req.id, ds, plate.clone()));
+    Ok(Some(plate))
 }
 
 /// Background render loop: decode (cached) → proxy pass → full pass, coalescing
@@ -607,13 +659,22 @@ fn render_pass(
         caches.heads.push((req.id, ds, head));
     }
 
-    let decoded = &caches.decoded.as_ref().expect("decoded ensured").1;
-    let head = &caches
+    let head_index = caches
         .heads
         .iter()
-        .find(|(i, d, _)| *i == req.id && *d == ds)
-        .expect("head just ensured")
-        .2;
+        .position(|(i, d, _)| *i == req.id && *d == ds)
+        .expect("head just ensured");
+    let (width, height, camera) = {
+        let head = &caches.heads[head_index].2;
+        (head.width, head.height, head.camera_rgb().to_vec())
+    };
+    let plate = match ensure_ai_plate(caches, req, ds, width, height, &camera) {
+        Ok(plate) => plate,
+        Err(error) => return Some(Err(error)),
+    };
+    let head = &mut caches.heads[head_index].2;
+    renderer.set_ai_plate(head, plate);
+    let decoded = &caches.decoded.as_ref().expect("decoded ensured").1;
     let image = if req.sharpen_mask {
         renderer.render_sharpen_mask(head, decoded, &req.settings, cancel)?
     } else {

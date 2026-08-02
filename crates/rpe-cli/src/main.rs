@@ -327,6 +327,12 @@ enum DevelopAction {
         /// Luminance noise reduction, 0-100 (default 0).
         #[arg(long)]
         luma_nr: Option<f32>,
+        /// Enable or disable AI denoise.
+        #[arg(long)]
+        ai_denoise: Option<bool>,
+        /// AI denoise amount, 0-100 (default 50 when enabled).
+        #[arg(long)]
+        ai_denoise_amount: Option<f32>,
         /// Custom white-balance temperature in Kelvin.
         #[arg(long)]
         wb_temp: Option<f32>,
@@ -947,6 +953,8 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             sharpen_masking,
             color_nr,
             luma_nr,
+            ai_denoise,
+            ai_denoise_amount,
             wb_temp,
             wb_tint,
             wb_asshot,
@@ -1023,6 +1031,12 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             }
             if let Some(v) = luma_nr {
                 d.luma_nr = v;
+            }
+            if let Some(v) = ai_denoise {
+                d.ai_denoise.enabled = v;
+            }
+            if let Some(v) = ai_denoise_amount {
+                d.ai_denoise.amount = v;
             }
             if wb_asshot {
                 d.white_balance = WhiteBalance::AsShot;
@@ -1256,6 +1270,12 @@ fn print_develop(d: &DevelopSettings) {
         println!(
             "  noise reduce  : Color {:.0}, Luminance {:.0}",
             d.color_nr, d.luma_nr
+        );
+    }
+    if d.ai_denoise.enabled {
+        println!(
+            "  AI denoise     : enabled, amount {:.0}",
+            d.ai_denoise.amount
         );
     }
     if let Some(c) = d.crop {

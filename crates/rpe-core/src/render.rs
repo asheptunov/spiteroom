@@ -410,6 +410,14 @@ pub struct WorkingImage {
     ai_plate: Option<AiPlate>,
 }
 
+impl WorkingImage {
+    /// Read-only access to the linear camera-RGB head for auxiliary passes
+    /// such as AI denoise plate generation.
+    pub fn camera_rgb(&self) -> &[[f32; 3]] {
+        &self.cam
+    }
+}
+
 /// A cached, edit-invariant full-resolution linear camera-RGB denoise plate.
 /// Values are quantized only to keep the cache compact and deterministic.
 #[derive(Debug, Clone, PartialEq)]
