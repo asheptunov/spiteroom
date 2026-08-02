@@ -24,7 +24,10 @@ final class FdncnnBridge {
             image[index] = NSNumber(value: input[index])
         }
         for index in 0..<(256 * 256) {
-            noise[index] = NSNumber(value: sigma)
+            // FDnCNN was trained with noise level normalized to [0, 1]
+            // (the export fixture uses 25/255), while the Rust API exposes
+            // Lightroom-style percentage units such as sigma=25.
+            noise[index] = NSNumber(value: sigma / 255.0)
         }
         let features = try MLDictionaryFeatureProvider(dictionary: [
             "image": MLFeatureValue(multiArray: image),
