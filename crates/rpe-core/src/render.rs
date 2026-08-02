@@ -405,6 +405,31 @@ pub struct WorkingImage {
     /// Full-roi quarter-resolution denoise planes for full-resolution heads.
     /// Amount-dependent filtering/application remains in the tail.
     denoise: Option<denoise::DenoisePlanes>,
+    /// Optional full-resolution AI denoise plate, injected by the caller
+    /// after the expensive head is cached.
+    ai_plate: Option<AiPlate>,
+}
+
+/// A cached, edit-invariant full-resolution linear camera-RGB denoise plate.
+/// Values are quantized only to keep the cache compact and deterministic.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiPlate {
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<[u16; 3]>,
+}
+
+impl AiPlate {
+    pub fn new(width: usize, height: usize, rgb: Vec<[u16; 3]>) -> Option<Self> {
+        (rgb.len() == width.saturating_mul(height)).then_some(Self { width, height, rgb })
+    }
+
+    #[inline]
+    fn sample(&self, x: usize, y: usize) -> [f32; 3] {
+        let x = x.min(self.width.saturating_sub(1));
+        let y = y.min(self.height.saturating_sub(1));
+        self.rgb[y * self.width + x].map(|value| value as f32 / 65535.0)
+    }
 }
 
 /// Controls render resolution. A `downsample` of 1 renders the full active area
@@ -505,6 +530,19 @@ impl CpuRenderer {
         build_working(raw, params, cancel, &self.calibration)
     }
 
+    /// Attach or replace the cached AI plate without rebuilding the RAW head.
+    /// The plate must match the working image dimensions.
+    pub fn set_ai_plate(&self, working: &mut WorkingImage, plate: Option<AiPlate>) -> bool {
+        if plate
+            .as_ref()
+            .is_some_and(|plate| (plate.width, plate.height) != (working.width, working.height))
+        {
+            return false;
+        }
+        working.ai_plate = plate;
+        true
+    }
+
     /// Develop a cached [`WorkingImage`] into the viewable sRGB image: white
     /// balance, exposure, color-space, base profile, tone, color, then geometry.
     /// This is the cheap, settings-dependent *tail* re-run on every edit. Only
@@ -560,7 +598,10 @@ impl CpuRenderer {
         mask: &Mask,
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedMaskCoverage> {
-        let denoise = match &working.denoise {
+        let denoise = match (!settings.ai_denoise.enabled)
+            .then_some(working.denoise.as_ref())
+            .flatten()
+        {
             Some(planes) => Some(denoise::DenoiseApply::prepare(
                 planes,
                 settings.color_nr,
@@ -573,7 +614,7 @@ impl CpuRenderer {
         let pipeline = DisplayPipeline::new(raw, settings, &self.calibration);
         let pre_local = mask
             .coverage_needs_pixels()
-            .then(|| pre_local_pixels(working, denoise.as_ref(), &pipeline));
+            .then(|| pre_local_pixels(working, settings, denoise.as_ref(), &pipeline));
         if is_cancelled(cancel) {
             return None;
         }
@@ -1395,7 +1436,10 @@ impl<'a> LocalPass<'a> {
             .then(|| SharpenPass::for_local(a.sharpness, calib, working))
             .flatten();
         let noise = if a.noise > 0.0 {
-            match &working.denoise {
+            match (!settings.ai_denoise.enabled)
+                .then_some(working.denoise.as_ref())
+                .flatten()
+            {
                 Some(planes) => Some(denoise::DenoiseApply::prepare(
                     planes, a.noise, a.noise, calib, cancel,
                 )?),
@@ -1933,6 +1977,7 @@ fn build_working(
         ),
         cam,
         denoise,
+        ai_plate: None,
     })
 }
 
@@ -2023,6 +2068,25 @@ fn denoised_camera_pixel(
         working.origin.1 as usize + y,
         cam,
     )
+}
+
+#[inline]
+fn ai_camera_pixel(
+    working: &WorkingImage,
+    settings: &DevelopSettings,
+    x: usize,
+    y: usize,
+) -> [f32; 3] {
+    let source = working.cam[y * working.width + x];
+    let Some(plate) = &working.ai_plate else {
+        return source;
+    };
+    if !settings.ai_denoise.enabled {
+        return source;
+    }
+    let target = plate.sample(x, y);
+    let amount = (settings.ai_denoise.amount / 100.0).clamp(0.0, 1.0);
+    std::array::from_fn(|channel| source[channel] + (target[channel] - source[channel]) * amount)
 }
 
 /// Settings-dependent global develop math shared by the photo render and
@@ -2129,6 +2193,7 @@ impl DisplayPipeline {
 
 fn pre_local_pixels(
     working: &WorkingImage,
+    settings: &DevelopSettings,
     denoise: Option<&denoise::DenoiseApply<'_>>,
     pipeline: &DisplayPipeline,
 ) -> Vec<[f32; 3]> {
@@ -2143,11 +2208,15 @@ fn pre_local_pixels(
                 ))
             })
             .collect(),
-        None => working
-            .cam
-            .iter()
-            .copied()
-            .map(|camera| pipeline.apply(camera))
+        None => (0..working.width * working.height)
+            .map(|i| {
+                pipeline.apply(ai_camera_pixel(
+                    working,
+                    settings,
+                    i % working.width,
+                    i / working.width,
+                ))
+            })
             .collect(),
     }
 }
@@ -2167,7 +2236,10 @@ fn develop_display(
 ) -> Option<RenderedImage> {
     let out_w = working.width;
     let out_h = working.height;
-    let denoise = match &working.denoise {
+    let denoise = match (!settings.ai_denoise.enabled)
+        .then_some(working.denoise.as_ref())
+        .flatten()
+    {
         Some(planes) => Some(denoise::DenoiseApply::prepare(
             planes,
             settings.color_nr,
@@ -2187,7 +2259,7 @@ fn develop_display(
     // themselves).
     let needs_pixels = settings.masks.iter().any(Mask::needs_pixels);
     let pre_local_disp: Option<Vec<[f32; 3]>> =
-        needs_pixels.then(|| pre_local_pixels(working, denoise.as_ref(), &pipeline));
+        needs_pixels.then(|| pre_local_pixels(working, settings, denoise.as_ref(), &pipeline));
 
     // Local-adjustment masks, rasterized to coverage over this render's
     // pixels. Rasterizing can be real work for full-res renders, so honor
@@ -2255,8 +2327,8 @@ fn develop_display(
                     }
                 }
                 None => {
-                    let source = &working.cam[oy * out_w..][..out_w];
-                    for (ox, &cam) in source.iter().enumerate() {
+                    for ox in 0..out_w {
+                        let cam = ai_camera_pixel(working, settings, ox, oy);
                         develop_pixel!(cam, ox, &mut row[ox * 4..ox * 4 + 4]);
                     }
                 }
@@ -2795,6 +2867,38 @@ mod tests {
         assert_eq!((out.image.width, out.image.height), (8, 8));
         assert_eq!(out.image.rgba.len(), 8 * 8 * 4);
         assert!(out.image.rgba.iter().skip(3).step_by(4).all(|&a| a == 255));
+    }
+
+    #[test]
+    fn ai_plate_amount_zero_and_full_are_distinct_and_deterministic() {
+        let raw = synth_raw(8, 8, 1000, [1.0; 4], None, |x, y| {
+            (200 + x as u16 * 17 + y as u16 * 11).min(999)
+        });
+        let renderer = CpuRenderer::default();
+        let mut working = renderer
+            .working_image(&raw, &RenderParams::full(), None)
+            .unwrap();
+        let plate = AiPlate::new(8, 8, vec![[65535, 0, 0]; 64]).unwrap();
+        assert!(renderer.set_ai_plate(&mut working, Some(plate)));
+        let mut zero = DevelopSettings::default();
+        zero.ai_denoise.enabled = true;
+        zero.ai_denoise.amount = 0.0;
+        let mut full = zero.clone();
+        full.ai_denoise.amount = 100.0;
+        let mut no_plate = DevelopSettings::default();
+        no_plate.ai_denoise.enabled = true;
+        no_plate.ai_denoise.amount = 0.0;
+        let base = renderer
+            .render_working(&working, &raw, &no_plate, None)
+            .unwrap();
+        let at_zero = renderer
+            .render_working(&working, &raw, &zero, None)
+            .unwrap();
+        let at_full = renderer
+            .render_working(&working, &raw, &full, None)
+            .unwrap();
+        assert_eq!(base, at_zero);
+        assert_ne!(at_zero, at_full);
     }
 
     #[test]
