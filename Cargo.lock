@@ -4011,6 +4011,7 @@ dependencies = [
  "clap",
  "image",
  "predicates",
+ "rpe-ai",
  "rpe-catalog",
  "rpe-core",
  "sha2",
