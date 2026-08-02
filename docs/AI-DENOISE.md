@@ -17,6 +17,21 @@ the residual is subtracted before the Amount blend. AI denoise is intentionally
 restricted to full-resolution renders; proxy/downsampled previews remain on
 the normal pipeline.
 
-The repository does not redistribute third-party weights. Before bundling a
-generated model, review the upstream weight and training-data terms and record
-the provenance in the release artifacts.
+## Redistributable model option
+
+Qualcomm publishes a 2.12 MB grayscale DnCNN checkpoint under MIT terms. It is
+appropriate for this feature's lightweight fallback: the bridge detects the
+one-channel Core ML model and runs it independently for R, G, and B.
+
+Download the ONNX asset from the [Qualcomm DnCNN model card](https://huggingface.co/qualcomm/DnCNN),
+then convert it without adding the weights to this repository:
+
+```sh
+python scripts/export_qualcomm_dncnn_coreml.py dncnn.onnx dncnn.mlpackage
+xcrun coremlcompiler compile dncnn.mlpackage .
+export RPE_AI_FDNCNN_MODEL=/path/to/dncnn.mlmodelc
+```
+
+The color FDnCNN exporter remains available for higher-quality, user-supplied
+models. Record model provenance and retain the MIT notice when bundling the
+Qualcomm checkpoint in a release.

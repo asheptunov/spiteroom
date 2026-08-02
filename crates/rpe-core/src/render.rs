@@ -2913,6 +2913,8 @@ mod tests {
         zero.ai_denoise.amount = 0.0;
         let mut full = zero.clone();
         full.ai_denoise.amount = 100.0;
+        let mut half = zero.clone();
+        half.ai_denoise.amount = 50.0;
         let mut no_plate = DevelopSettings::default();
         no_plate.ai_denoise.enabled = true;
         no_plate.ai_denoise.amount = 0.0;
@@ -2925,8 +2927,19 @@ mod tests {
         let at_full = renderer
             .render_working(&working, &raw, &full, None)
             .unwrap();
+        let at_half = renderer
+            .render_working(&working, &raw, &half, None)
+            .unwrap();
         assert_eq!(base, at_zero);
         assert_ne!(at_zero, at_full);
+        assert_ne!(at_half, at_zero);
+        assert_ne!(at_half, at_full);
+        assert_eq!(
+            at_half,
+            renderer
+                .render_working(&working, &raw, &half, None)
+                .unwrap()
+        );
     }
 
     #[test]
