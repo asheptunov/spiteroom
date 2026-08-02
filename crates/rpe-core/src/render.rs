@@ -51,7 +51,7 @@ use crate::calibration::{Calibration, MonotoneSpline, BASE_CURVE_XS};
 use crate::color;
 use crate::denoise;
 use crate::develop::{ColorGrade, DevelopSettings, GradeWheel, Mask, Profile, WhiteBalance};
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame, FrameSpace};
 use crate::raw::DecodedRaw;
 
@@ -652,6 +652,21 @@ impl Renderer for CpuRenderer {
         settings: &DevelopSettings,
         params: &RenderParams,
     ) -> Result<RenderOutput> {
+        self.render_with_ai_plate(raw, settings, params, None)
+    }
+}
+
+impl CpuRenderer {
+    /// One-shot render with an optional cached AI denoise plate. The plate is
+    /// deliberately supplied by the caller so the core crate remains model
+    /// and runtime independent (GUI/CLI own loading and caching).
+    pub fn render_with_ai_plate(
+        &self,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        params: &RenderParams,
+        plate: Option<AiPlate>,
+    ) -> Result<RenderOutput> {
         // The interactive path splits this into a cached head + per-edit tail;
         // here (one-shot / export) we just run both back to back, so the output
         // is byte-identical to rendering in a single fused pass. `None` is
@@ -692,8 +707,13 @@ impl Renderer for CpuRenderer {
             }
             _ => (*params, None),
         };
-        let working =
+        let mut working =
             build_working(raw, &params, None, &self.calibration).expect("uncancelled render");
+        if plate.is_some() && !self.set_ai_plate(&mut working, plate) {
+            return Err(CoreError::Decode(
+                "AI denoise plate dimensions do not match render".into(),
+            ));
+        }
         let image = develop_working(&working, raw, settings, &self.calibration, trim, None)
             .expect("uncancelled render");
         let histogram =
