@@ -22,6 +22,7 @@
 //!
 //! [`MaskGeometry::Raster`]: https://docs.rs/rpe-core
 
+pub mod fdncnn;
 pub mod fetch;
 mod semantic;
 mod subject;
