@@ -496,7 +496,7 @@ fn ensure_ai_plate(
         return Ok(None);
     }
     let Some(path) = std::env::var_os("RPE_AI_FDNCNN_MODEL").map(PathBuf::from) else {
-        return Ok(None);
+        return Err("AI denoise is enabled, but RPE_AI_FDNCNN_MODEL is not set".to_string());
     };
     if let Some((id, cached_ds, plate)) = &caches.ai_plate {
         if *id == req.id && *cached_ds == ds {
