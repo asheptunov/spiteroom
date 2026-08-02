@@ -6,7 +6,9 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Added
+
+- Develop: Added optional CoreML AI denoise with an Amount control and CLI parity.
 
 ## 0.2.0 - 2026-07-28
 
