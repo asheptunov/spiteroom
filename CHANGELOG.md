@@ -8,7 +8,13 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- Develop: Preview a mask’s before state while masking, omitting only the active mask so global edits and other masks remain visible.
+- Develop: Right-click photos in the filmstrip to copy, reveal, export, or delete one photo or the current selection.
 - Develop: Drag the filmstrip's top edge to resize it, showing larger or smaller photo thumbnails.
+
+### Changed
+
+- Performance: Browsing and scrolling a large photo library stays smooth as the catalog grows to tens of thousands of photos.
 
 ## 0.2.0 - 2026-07-28
 

@@ -21,6 +21,7 @@ mod keymap;
 mod logging;
 mod platform;
 mod settings;
+mod snapshot;
 mod subject_select;
 mod tasks;
 mod textures;
@@ -56,6 +57,7 @@ use export::{ExportJob, Exporter};
 use import::{ImportOutcome, Importer};
 use keymap::{Action, InputContext, Keymap, MouseGesture};
 use settings::{Settings, UpdateState};
+use snapshot::AssetSnapshot;
 use tasks::TaskStatus;
 use textures::ImageStore;
 use update_check::{UpdateCheckOutcome, UpdateChecker};
@@ -237,31 +239,6 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     Ok(())
-}
-
-/// Order two assets the same way [`Catalog::all_assets`] does
-/// (`ORDER BY captured_at IS NULL, captured_at, filename`): capture time
-/// ascending with nulls last, then filename. SQLite's default BINARY collation
-/// on these ASCII columns matches Rust's `str`/`Option<&str>` ordering, so an
-/// in-memory merge stays byte-for-byte consistent with a full reload.
-fn asset_order_less(a: &Asset, b: &Asset) -> bool {
-    (
-        a.captured_at.is_none(),
-        a.captured_at.as_deref(),
-        a.filename.as_str(),
-    ) < (
-        b.captured_at.is_none(),
-        b.captured_at.as_deref(),
-        b.filename.as_str(),
-    )
-}
-
-/// Insert one asset into an already-sorted snapshot at the position that keeps
-/// it ordered like [`Catalog::all_assets`]. Lets the live import fill merge just
-/// the new rows instead of an O(n) full catalog reload every frame (#159).
-fn insert_asset_sorted(assets: &mut Vec<Asset>, asset: Asset) {
-    let pos = assets.partition_point(|a| asset_order_less(a, &asset));
-    assets.insert(pos, asset);
 }
 
 /// One active Library sidebar selection. `None` (not part of this enum —
@@ -465,8 +442,9 @@ struct RpeApp {
     subject_error: Option<String>,
     /// Open export-configuration overlay (File → Export), if any.
     export_dialog: Option<ExportDialog>,
-    /// In-memory snapshot of the catalog, kept in sync with edits.
-    assets: Vec<Asset>,
+    /// In-memory snapshot of the catalog, kept in sync with edits. Ordered
+    /// like [`Catalog::all_assets`] and indexed by id (see [`AssetSnapshot`]).
+    assets: AssetSnapshot,
     /// Hidden assets (issue #231's non-destructive "Remove folder from
     /// catalog"), refreshed alongside `assets`. Feeds the sidebar's "Hidden"
     /// section so a folder can be restored.
@@ -1631,7 +1609,7 @@ impl RpeApp {
             subject: subject_select::SubjectSelector::default(),
             subject_error: None,
             export_dialog: None,
-            assets: Vec::new(),
+            assets: AssetSnapshot::default(),
             hidden_assets: Vec::new(),
             hide_folder_prompt: None,
             library_filter: None,
@@ -1736,7 +1714,8 @@ impl RpeApp {
     }
 
     fn reload_assets(&mut self) {
-        self.assets = self.session.catalog.all_assets().unwrap_or_default();
+        self.assets
+            .replace_all(self.session.catalog.all_assets().unwrap_or_default());
         self.hidden_assets = self.session.catalog.hidden_assets().unwrap_or_default();
         self.images.clear();
         self.imports = self.session.catalog.list_imports().unwrap_or_default();
@@ -1744,11 +1723,11 @@ impl RpeApp {
     }
 
     fn asset(&self, id: AssetId) -> Option<&Asset> {
-        self.assets.iter().find(|a| a.id == id)
+        self.assets.get(id)
     }
 
     fn asset_mut(&mut self, id: AssetId) -> Option<&mut Asset> {
-        self.assets.iter_mut().find(|a| a.id == id)
+        self.assets.get_mut(id)
     }
 
     fn filter_matches(&self, asset: &Asset) -> bool {
@@ -3868,7 +3847,7 @@ impl RpeApp {
         if !pump.newly_imported.is_empty() {
             for id in &pump.newly_imported {
                 if let Ok(Some(asset)) = self.session.catalog.get(*id) {
-                    insert_asset_sorted(&mut self.assets, asset);
+                    self.assets.insert_sorted(asset);
                 }
             }
             self.imports = self.session.catalog.list_imports().unwrap_or_default();
@@ -4608,7 +4587,7 @@ impl RpeApp {
     fn folders_section(&mut self, ui: &mut egui::Ui) {
         ui.heading("Folders");
         ui.add_space(4.0);
-        let folders = rpe_catalog::folder_tree(&self.assets);
+        let folders = rpe_catalog::folder_tree(self.assets.as_slice());
 
         // A folder shows a collapse triangle iff some node sits below it. Build
         // the set of ancestor paths up front rather than peeking the list order:
@@ -11077,10 +11056,10 @@ mod smoke {
         let canonical: Vec<AssetId> = cat.all_assets().unwrap().iter().map(|a| a.id).collect();
 
         // Simulate the live import fill: rows arrive in INSERTION order (not
-        // sorted), and pump_import merges each with insert_asset_sorted.
-        let mut merged: Vec<Asset> = Vec::new();
+        // sorted), and pump_import merges each with AssetSnapshot::insert_sorted.
+        let mut merged = AssetSnapshot::default();
         for id in &ids {
-            insert_asset_sorted(&mut merged, cat.get(*id).unwrap().unwrap());
+            merged.insert_sorted(cat.get(*id).unwrap().unwrap());
         }
         let merged_ids: Vec<AssetId> = merged.iter().map(|a| a.id).collect();
 
