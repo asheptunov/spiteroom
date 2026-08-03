@@ -8384,6 +8384,24 @@ impl RpeApp {
         // white = sharpened, black = suppressed.
         ui.separator();
         ui.label("Detail");
+        ui.horizontal(|ui| {
+            let response = ui.checkbox(&mut w.ai_denoise.enabled, "Denoise");
+            edited |= response.changed();
+            response.on_hover_text(
+                "Denoise — run the cached AI denoiser; manual Color/Luminance NR is disabled while on",
+            );
+            ui.small("?").on_hover_text(
+                "AI Denoise runs once per photo in the background and blends the cached result",
+            );
+        });
+        edited |= slider(
+            ui,
+            "AI Amount",
+            &mut w.ai_denoise.amount,
+            0.0..=100.0,
+            d.ai_denoise.amount,
+            fine,
+        );
         edited |= slider(
             ui,
             "Amount",
@@ -8423,15 +8441,17 @@ impl RpeApp {
         });
         self.sharpen_mask_view = mask_gesture && masking_resp.is_pointer_button_down_on();
 
-        edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
-        edited |= slider(
-            ui,
-            "Luminance",
-            &mut w.luma_nr,
-            0.0..=100.0,
-            d.luma_nr,
-            fine,
-        );
+        ui.add_enabled_ui(!w.ai_denoise.enabled, |ui| {
+            edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+            edited |= slider(
+                ui,
+                "Luminance",
+                &mut w.luma_nr,
+                0.0..=100.0,
+                d.luma_nr,
+                fine,
+            );
+        });
 
         if edited {
             self.stage_working(DevelopAction::Auto);
@@ -9745,6 +9765,7 @@ fn slider_description(label: &str) -> Option<&'static str> {
         "Radius" => "Radius — size of the sharpened edge detail",
         "Detail" => "Detail — how strongly sharpening affects fine texture vs. edges",
         "Masking" => "Masking — limits sharpening to edges, protecting flat areas",
+        "AI Amount" => "AI Amount — blends the cached machine-learning denoise plate into the photo",
         "Opacity" => "Opacity — overall strength multiplier for this mask's adjustments",
         "Color" => "Color — reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom.",
         "Luminance" => "Luminance — smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom.",

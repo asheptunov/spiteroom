@@ -143,6 +143,32 @@ impl Default for Sharpen {
     }
 }
 
+/// Lightroom-style machine-learning denoise controls. The model result is
+/// cached separately from these settings; changing `amount` only re-blends
+/// the cached plate into the render.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AiDenoise {
+    /// Whether the cached AI plate replaces the manual NR stage.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Blend amount, 0..=100. The default is Lightroom's 50.
+    #[serde(default = "default_ai_denoise_amount")]
+    pub amount: f32,
+}
+
+fn default_ai_denoise_amount() -> f32 {
+    50.0
+}
+
+impl Default for AiDenoise {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            amount: default_ai_denoise_amount(),
+        }
+    }
+}
+
 /// One Color Grading wheel: hue picks the tint direction, saturation its
 /// strength, and luminance lifts or drops the wheel's tonal band.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
@@ -871,6 +897,10 @@ pub struct DevelopSettings {
     #[serde(default)]
     pub sharpen: Sharpen,
 
+    /// AI denoise. Old catalogs load this as disabled with amount 50.
+    #[serde(default)]
+    pub ai_denoise: AiDenoise,
+
     /// Detail-panel Color noise reduction, 0..=100. Catalogs predating the
     /// control load at 25, matching the former automatic chroma NR exactly.
     #[serde(default = "default_color_nr")]
@@ -910,6 +940,7 @@ impl Default for DevelopSettings {
             dehaze: 0.0,
             color_grade: ColorGrade::default(),
             sharpen: Sharpen::default(),
+            ai_denoise: AiDenoise::default(),
             color_nr: default_color_nr(),
             luma_nr: 0.0,
             crop: None,
@@ -963,6 +994,7 @@ impl DevelopSettings {
             "sharpen_radius" => self.sharpen.radius = v,
             "sharpen_detail" => self.sharpen.detail = v,
             "sharpen_masking" => self.sharpen.masking = v,
+            "ai_denoise_amount" => self.ai_denoise.amount = v,
             "color_nr" => self.color_nr = v,
             "luma_nr" => self.luma_nr = v,
             "temperature" => self.white_balance = self.white_balance.with_temperature(v),
@@ -1001,6 +1033,20 @@ mod tests {
     #[test]
     fn default_is_identity() {
         assert!(DevelopSettings::default().is_identity());
+    }
+
+    #[test]
+    fn ai_denoise_defaults_and_slider_round_trip() {
+        let mut settings = DevelopSettings::default();
+        assert!(!settings.ai_denoise.enabled);
+        assert_eq!(settings.ai_denoise.amount, 50.0);
+        assert!(settings.set_slider("ai_denoise_amount", 72.0));
+        assert_eq!(settings.ai_denoise.amount, 72.0);
+        let old = serde_json::to_string(&DevelopSettings::default()).unwrap();
+        assert_eq!(
+            DevelopSettings::from_json(&old).unwrap().ai_denoise.amount,
+            50.0
+        );
     }
 
     #[test]

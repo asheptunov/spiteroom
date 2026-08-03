@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 rpe-core.workspace = true
+rpe-ai.workspace = true
 rpe-catalog.workspace = true
 clap.workspace = true
 anyhow.workspace = true

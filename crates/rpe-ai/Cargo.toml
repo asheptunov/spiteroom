@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "AI mask inference for RawPhotoEditor: ONNX subject segmentation via ort."
+build = "build.rs"
 
 [dependencies]
 # ONNX Runtime. Sync API (no async runtime anywhere in the workspace); the

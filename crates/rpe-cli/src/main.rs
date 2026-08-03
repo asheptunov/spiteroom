@@ -9,12 +9,15 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use rpe_ai::fdncnn::{denoise_tiled, Fdncnn};
 use rpe_catalog::{
     group, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, ImportFilter, QuerySpec,
     RelinkOptions, RelinkSearch, RelinkTarget, RollPolicy, SortKey, SortOrder,
 };
 use rpe_core::render::{Renderer, StageStatus};
-use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance};
+use rpe_core::{
+    AiPlate, CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance,
+};
 
 #[derive(Parser)]
 #[command(name = "rpe", version, about = "RawPhotoEditor engine CLI")]
@@ -327,6 +330,12 @@ enum DevelopAction {
         /// Luminance noise reduction, 0-100 (default 0).
         #[arg(long)]
         luma_nr: Option<f32>,
+        /// Enable or disable AI denoise.
+        #[arg(long)]
+        ai_denoise: Option<bool>,
+        /// AI denoise amount, 0-100 (default 50 when enabled).
+        #[arg(long)]
+        ai_denoise_amount: Option<f32>,
         /// Custom white-balance temperature in Kelvin.
         #[arg(long)]
         wb_temp: Option<f32>,
@@ -947,6 +956,8 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             sharpen_masking,
             color_nr,
             luma_nr,
+            ai_denoise,
+            ai_denoise_amount,
             wb_temp,
             wb_tint,
             wb_asshot,
@@ -1024,6 +1035,12 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             if let Some(v) = luma_nr {
                 d.luma_nr = v;
             }
+            if let Some(v) = ai_denoise {
+                d.ai_denoise.enabled = v;
+            }
+            if let Some(v) = ai_denoise_amount {
+                d.ai_denoise.amount = v;
+            }
             if wb_asshot {
                 d.white_balance = WhiteBalance::AsShot;
             } else {
@@ -1079,7 +1096,45 @@ fn cmd_render(
         Some(d) => RenderParams::for_max_dim(&decoded, d),
         None => RenderParams::full(),
     };
-    let out = renderer.render(&decoded, &a.develop, &params)?;
+    let out = if a.develop.ai_denoise.enabled {
+        if params.downsample != 1 {
+            return Err(anyhow!(
+                "AI denoise requires full-resolution rendering; omit --max-dim"
+            ));
+        }
+        let model_path = std::env::var_os("RPE_AI_FDNCNN_MODEL")
+            .map(PathBuf::from)
+            .ok_or_else(|| anyhow!("AI denoise is enabled, but RPE_AI_FDNCNN_MODEL is not set"))?;
+        let mut model = Fdncnn::load(&model_path)
+            .map_err(|e| anyhow!("loading AI denoise model {}: {e}", model_path.display()))?;
+        let working = renderer
+            .working_image(&decoded, &params, None)
+            .ok_or_else(|| anyhow!("building full-resolution AI denoise head was cancelled"))?;
+        let plate_rgb = denoise_tiled(
+            &mut model,
+            working.camera_rgb(),
+            working.width,
+            working.height,
+            25.0,
+            || false,
+        )
+        .map_err(|e| anyhow!("AI denoise inference failed: {e}"))?;
+        let quantized = plate_rgb
+            .into_iter()
+            .map(|p| {
+                [
+                    (p[0].clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (p[1].clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (p[2].clamp(0.0, 1.0) * 65535.0).round() as u16,
+                ]
+            })
+            .collect();
+        let plate = AiPlate::new(working.width, working.height, quantized)
+            .ok_or_else(|| anyhow!("AI denoise produced an invalid plate"))?;
+        renderer.render_with_ai_plate(&decoded, &a.develop, &params, Some(plate))?
+    } else {
+        renderer.render(&decoded, &a.develop, &params)?
+    };
 
     if let Some(path) = out_png {
         image::save_buffer(
@@ -1256,6 +1311,12 @@ fn print_develop(d: &DevelopSettings) {
         println!(
             "  noise reduce  : Color {:.0}, Luminance {:.0}",
             d.color_nr, d.luma_nr
+        );
+    }
+    if d.ai_denoise.enabled {
+        println!(
+            "  AI denoise     : enabled, amount {:.0}",
+            d.ai_denoise.amount
         );
     }
     if let Some(c) = d.crop {
