@@ -21,6 +21,7 @@ mod keymap;
 mod logging;
 mod platform;
 mod settings;
+mod snapshot;
 mod subject_select;
 mod tasks;
 mod textures;
@@ -56,6 +57,7 @@ use export::{ExportJob, Exporter};
 use import::{ImportOutcome, Importer};
 use keymap::{Action, InputContext, Keymap, MouseGesture};
 use settings::{Settings, UpdateState};
+use snapshot::AssetSnapshot;
 use tasks::TaskStatus;
 use textures::ImageStore;
 use update_check::{UpdateCheckOutcome, UpdateChecker};
@@ -237,31 +239,6 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     Ok(())
-}
-
-/// Order two assets the same way [`Catalog::all_assets`] does
-/// (`ORDER BY captured_at IS NULL, captured_at, filename`): capture time
-/// ascending with nulls last, then filename. SQLite's default BINARY collation
-/// on these ASCII columns matches Rust's `str`/`Option<&str>` ordering, so an
-/// in-memory merge stays byte-for-byte consistent with a full reload.
-fn asset_order_less(a: &Asset, b: &Asset) -> bool {
-    (
-        a.captured_at.is_none(),
-        a.captured_at.as_deref(),
-        a.filename.as_str(),
-    ) < (
-        b.captured_at.is_none(),
-        b.captured_at.as_deref(),
-        b.filename.as_str(),
-    )
-}
-
-/// Insert one asset into an already-sorted snapshot at the position that keeps
-/// it ordered like [`Catalog::all_assets`]. Lets the live import fill merge just
-/// the new rows instead of an O(n) full catalog reload every frame (#159).
-fn insert_asset_sorted(assets: &mut Vec<Asset>, asset: Asset) {
-    let pos = assets.partition_point(|a| asset_order_less(a, &asset));
-    assets.insert(pos, asset);
 }
 
 /// One active Library sidebar selection. `None` (not part of this enum —
@@ -465,8 +442,9 @@ struct RpeApp {
     subject_error: Option<String>,
     /// Open export-configuration overlay (File → Export), if any.
     export_dialog: Option<ExportDialog>,
-    /// In-memory snapshot of the catalog, kept in sync with edits.
-    assets: Vec<Asset>,
+    /// In-memory snapshot of the catalog, kept in sync with edits. Ordered
+    /// like [`Catalog::all_assets`] and indexed by id (see [`AssetSnapshot`]).
+    assets: AssetSnapshot,
     /// Hidden assets (issue #231's non-destructive "Remove folder from
     /// catalog"), refreshed alongside `assets`. Feeds the sidebar's "Hidden"
     /// section so a folder can be restored.
@@ -621,6 +599,13 @@ struct RpeApp {
     /// Develop: when true, hide the filmstrip and controls sidebar and show
     /// only the image (distraction-free). Toggled with `F`, exited with `Esc`.
     develop_fullscreen: bool,
+    /// Live height (px) of the Develop filmstrip panel, updated from the
+    /// panel's actual rect every frame it's shown (#323). Session-only: a
+    /// plain field, not on-disk settings — general layout persistence is
+    /// #27's to own. Skipping the panel in fullscreen leaves this untouched,
+    /// so leaving fullscreen restores the last chosen height rather than
+    /// resetting it.
+    filmstrip_height: f32,
     /// Residual point-based wheel motion toward the next photo, kept so high-
     /// resolution scroll devices scrub one image at a time without overshoot.
     preview_wheel_points: f32,
@@ -1080,6 +1065,21 @@ fn before_compare_settings(working: &DevelopSettings) -> DevelopSettings {
     }
 }
 
+/// The Develop recipe shown by Mask mode's before preview: every global edit,
+/// crop/orientation, and unrelated mask stays intact; only the active mask's
+/// application is omitted. Returning `None` for a stale index keeps the normal
+/// edited preview visible rather than accidentally comparing a different mask.
+fn mask_before_compare_settings(
+    working: &DevelopSettings,
+    active_mask: usize,
+) -> Option<DevelopSettings> {
+    let mut before = working.clone();
+    (active_mask < before.masks.len()).then(|| {
+        before.masks.remove(active_mask);
+        before
+    })
+}
+
 /// On macOS the `trash` crate defaults to `DeleteMethod::Finder`, which drives
 /// Finder over AppleScript (`osascript`) — ~330 ms per file in practice, so a
 /// multi-file "Delete from Disk" freezes the UI for seconds and can even hit an
@@ -1157,6 +1157,9 @@ struct MaskEdit {
     painting: bool,
     /// Tint painted pixels red to visualize coverage (Lightroom's mask overlay).
     show_overlay: bool,
+    /// Sticky counterpart to the configurable hold-before action. This is
+    /// session-only view state: it never enters [`DevelopSettings`] or History.
+    preview_before: bool,
     /// Cached coverage-overlay texture, rebuilt only when the active mask value
     /// or the grid size changes — the `(strokes-hash, resolution)` cache key
     /// the issue calls for, realized as value-equality on the mask.
@@ -1606,7 +1609,7 @@ impl RpeApp {
             subject: subject_select::SubjectSelector::default(),
             subject_error: None,
             export_dialog: None,
-            assets: Vec::new(),
+            assets: AssetSnapshot::default(),
             hidden_assets: Vec::new(),
             hide_folder_prompt: None,
             library_filter: None,
@@ -1659,6 +1662,7 @@ impl RpeApp {
             clip_overlay_cache: None,
             filmstrip_scrolled: None,
             develop_fullscreen: false,
+            filmstrip_height: FILMSTRIP_DEFAULT_HEIGHT,
             preview_wheel_points: 0.0,
             keymap: keymap_report.keymap,
             #[cfg(test)]
@@ -1710,7 +1714,8 @@ impl RpeApp {
     }
 
     fn reload_assets(&mut self) {
-        self.assets = self.session.catalog.all_assets().unwrap_or_default();
+        self.assets
+            .replace_all(self.session.catalog.all_assets().unwrap_or_default());
         self.hidden_assets = self.session.catalog.hidden_assets().unwrap_or_default();
         self.images.clear();
         self.imports = self.session.catalog.list_imports().unwrap_or_default();
@@ -1718,11 +1723,11 @@ impl RpeApp {
     }
 
     fn asset(&self, id: AssetId) -> Option<&Asset> {
-        self.assets.iter().find(|a| a.id == id)
+        self.assets.get(id)
     }
 
     fn asset_mut(&mut self, id: AssetId) -> Option<&mut Asset> {
-        self.assets.iter_mut().find(|a| a.id == id)
+        self.assets.get_mut(id)
     }
 
     fn filter_matches(&self, asset: &Asset) -> bool {
@@ -2581,6 +2586,7 @@ impl RpeApp {
             brush: BrushParams::default(),
             painting: false,
             show_overlay: true,
+            preview_before: false,
             overlay: None,
             handle_drag: None,
             body_drag: None,
@@ -2621,6 +2627,42 @@ impl RpeApp {
             self.exit_mask_mode();
         }
         self.before_after.toggled_before = showing_before;
+    }
+
+    /// Whether Mask mode is currently showing the recipe with its active mask
+    /// omitted. The same semantic hold-before key used by normal Develop
+    /// comparison becomes mask-specific while a mask session owns the canvas.
+    fn mask_before_preview_active(&self) -> bool {
+        self.mask_edit.as_ref().is_some_and(|edit| {
+            edit.active
+                .is_some_and(|index| index < self.working.masks.len())
+                && (edit.preview_before || self.before_after.holding_before)
+        })
+    }
+
+    /// Toggle Mask mode's sticky before preview. Unlike generic before/after,
+    /// this deliberately keeps the masking session alive and changes no recipe.
+    fn toggle_mask_before_preview(&mut self) {
+        let valid_active = self.mask_edit.as_ref().is_some_and(|edit| {
+            edit.active
+                .is_some_and(|index| index < self.working.masks.len())
+        });
+        if valid_active {
+            if let Some(edit) = self.mask_edit.as_mut() {
+                edit.preview_before = !edit.preview_before;
+            }
+        }
+    }
+
+    /// Resolve the view-only Mask-before recipe only while its hold/toggle is
+    /// active. Production preview selection and headless rendered-output tests
+    /// share this exact seam.
+    fn mask_before_settings(&self) -> Option<DevelopSettings> {
+        if !self.mask_before_preview_active() {
+            return None;
+        }
+        let active = self.mask_edit.as_ref()?.active?;
+        mask_before_compare_settings(&self.working, active)
     }
 
     /// Toggle the sticky clipping overlay (the toggle hotkey, `develop.clip-toggle`):
@@ -3328,8 +3370,12 @@ impl RpeApp {
 
     /// Open the delete confirmation for the current selection. Library-only and
     /// a no-op when the prompt is already open or nothing is selected, so a
-    /// stray Delete/Backspace mid-edit can't fire it.
+    /// stray Delete/Backspace mid-edit can't fire it. Develop's filmstrip
+    /// context menu uses [`Self::open_delete_prompt_for`] explicitly instead.
     fn open_delete_prompt(&mut self) {
+        if self.session.module() != Module::Library {
+            return;
+        }
         let ids = self.delete_targets();
         self.open_delete_prompt_for(ids);
     }
@@ -3337,6 +3383,9 @@ impl RpeApp {
     /// The ids a thumbnail's right-click menu acts on: the whole selection
     /// when the clicked photo is part of it, otherwise just the clicked photo —
     /// so a right-click never disturbs an existing multi-selection (#229).
+    /// Module-agnostic: it only reads the live selection, so the same
+    /// resolution rule applies to the Library grid and the Develop filmstrip
+    /// (#322).
     fn context_menu_targets(&self, id: AssetId) -> Vec<AssetId> {
         if self.session.is_selected(id) {
             self.session.selection().to_vec()
@@ -3347,11 +3396,14 @@ impl RpeApp {
 
     /// Open the delete confirmation for an explicit set of ids (the right-click
     /// menu's target — the whole selection, or just the clicked photo when it
-    /// isn't part of the selection; #229). Shares the library-only / already-
-    /// open / empty guards with [`open_delete_prompt`] so a right-click can't
-    /// spawn a second prompt or a destructive path of its own.
+    /// isn't part of the selection; #229). A right-click can't spawn a second
+    /// prompt or a destructive path of its own. Allowed from both Library and
+    /// Develop (#322) — [`fixup_selection_after_delete`] and [`develop_view`]'s
+    /// missing-active-photo fallback keep Develop's active photo and filmstrip
+    /// selection valid after the removal either way.
     fn open_delete_prompt_for(&mut self, ids: Vec<AssetId>) {
-        if self.delete_prompt.is_some() || self.session.module() != Module::Library {
+        let module_allows = matches!(self.session.module(), Module::Library | Module::Develop);
+        if self.delete_prompt.is_some() || !module_allows {
             return;
         }
         if !ids.is_empty() {
@@ -3795,7 +3847,7 @@ impl RpeApp {
         if !pump.newly_imported.is_empty() {
             for id in &pump.newly_imported {
                 if let Ok(Some(asset)) = self.session.catalog.get(*id) {
-                    insert_asset_sorted(&mut self.assets, asset);
+                    self.assets.insert_sorted(asset);
                 }
             }
             self.imports = self.session.catalog.list_imports().unwrap_or_default();
@@ -4535,7 +4587,7 @@ impl RpeApp {
     fn folders_section(&mut self, ui: &mut egui::Ui) {
         ui.heading("Folders");
         ui.add_space(4.0);
-        let folders = rpe_catalog::folder_tree(&self.assets);
+        let folders = rpe_catalog::folder_tree(self.assets.as_slice());
 
         // A folder shows a collapse triangle iff some node sits below it. Build
         // the set of ancestor paths up front rather than peeking the list order:
@@ -4638,6 +4690,50 @@ impl RpeApp {
             });
     }
 
+    /// The shared photo right-click menu — Copy to folder / Reveal / Export /
+    /// Delete, plus the missing-photo relink entries — used by both the
+    /// Library grid's [`thumb_cell`] and the Develop filmstrip's
+    /// [`filmstrip`] so the two menus cannot drift apart (#322). `id` is the
+    /// specific tile that was right-clicked; Copy/Export/Delete act on
+    /// [`context_menu_targets`]`(id)` (the whole selection when `id` is part
+    /// of it, otherwise just `id`), while Reveal and the relink entries
+    /// always act on `id` itself — `reveal_asset` only ever opens one file,
+    /// so a multi-target reveal wouldn't mean anything; this matches the
+    /// Library menu's existing asymmetry (#229).
+    fn thumb_context_menu(&mut self, ui: &mut egui::Ui, id: AssetId) {
+        let targets = self.context_menu_targets(id);
+        if ui.button("Copy to folder...").clicked() {
+            ui.close();
+            if let Some(dir) = platform::pick_folder() {
+                self.copy_assets_to_folder(&targets, &dir);
+            }
+        }
+        if ui.button("Reveal in file browser").clicked() {
+            ui.close();
+            self.reveal_asset(id);
+        }
+        if ui.button("Export...").clicked() {
+            ui.close();
+            self.open_export_dialog_for(targets.clone());
+        }
+        ui.separator();
+        if ui.button("Delete...").clicked() {
+            ui.close();
+            self.open_delete_prompt_for(targets);
+        }
+        if self.asset(id).is_some_and(effective_missing) {
+            ui.separator();
+            if ui.button("Find missing photo...").clicked() {
+                ui.close();
+                self.relink_missing_asset_from_file(id);
+            }
+            if ui.button("Find missing folder...").clicked() {
+                ui.close();
+                self.relink_missing_asset_from_folder(id);
+            }
+        }
+    }
+
     /// Render one grid thumbnail. Returns `true` when the tile was clicked;
     /// the caller applies the selection semantics (plain / Shift / Cmd+Ctrl)
     /// where the full visible order is available. `is_selected` drives the
@@ -4715,40 +4811,10 @@ impl RpeApp {
                 } else {
                     None
                 };
-                // Every thumbnail gets Copy / Reveal / Delete; a right-click on
-                // a *selected* tile acts on the whole selection, otherwise on
-                // just the clicked photo (Lightroom behavior), without changing
-                // the selection. Missing assets additionally offer the relink
-                // entries. (#229)
-                response.context_menu(|ui| {
-                    let targets = self.context_menu_targets(id);
-                    if ui.button("Copy to folder...").clicked() {
-                        ui.close();
-                        if let Some(dir) = platform::pick_folder() {
-                            self.copy_assets_to_folder(&targets, &dir);
-                        }
-                    }
-                    if ui.button("Reveal in file browser").clicked() {
-                        ui.close();
-                        self.reveal_asset(id);
-                    }
-                    ui.separator();
-                    if ui.button("Delete...").clicked() {
-                        ui.close();
-                        self.open_delete_prompt_for(targets);
-                    }
-                    if self.asset(id).is_some_and(effective_missing) {
-                        ui.separator();
-                        if ui.button("Find missing photo...").clicked() {
-                            ui.close();
-                            self.relink_missing_asset_from_file(id);
-                        }
-                        if ui.button("Find missing folder...").clicked() {
-                            ui.close();
-                            self.relink_missing_asset_from_folder(id);
-                        }
-                    }
-                });
+                // Every thumbnail gets Copy / Reveal / Export / Delete via the
+                // shared helper (#322), which the Develop filmstrip's
+                // `filmstrip` also calls so the two menus can't drift apart.
+                response.context_menu(|ui| self.thumb_context_menu(ui, id));
 
                 if let Some((flag, _, rating, is_edited, name, version_count)) = asset_info {
                     ui.label(truncate(&name, 26));
@@ -4803,12 +4869,32 @@ impl RpeApp {
         if !self.develop_fullscreen {
             // Laid out first so the strip spans the window's full width, running
             // under both the preview and the sidebar (Lightroom's filmstrip).
-            egui::Panel::bottom("filmstrip")
-                .resizable(false)
-                .exact_size(FILMSTRIP_HEIGHT)
+            // Resizable (#323): dragging the top edge changes the strip's
+            // height between FILMSTRIP_MIN_HEIGHT and FILMSTRIP_MAX_HEIGHT.
+            // `default_size` only seeds the very first render — egui then
+            // tracks the dragged size itself — but we also mirror the live
+            // rect back into `filmstrip_height` every frame so `filmstrip()`
+            // can derive cell sizing from it and the value survives photo
+            // switches and fullscreen toggles without relying on egui's
+            // internal panel memory.
+            let filmstrip_response = egui::Panel::bottom("filmstrip")
+                .resizable(true)
+                .default_size(self.filmstrip_height)
+                .size_range(FILMSTRIP_MIN_HEIGHT..=FILMSTRIP_MAX_HEIGHT)
                 .show_inside(ui, |ui| {
+                    // `Panel::show_inside` persists its content response rect
+                    // as the next panel size. The horizontal ScrollArea only
+                    // asks for its content's natural height, so without this
+                    // fill constraint every frame shrinks the panel back to
+                    // the minimum and discards a resize drag.
+                    ui.set_min_height(ui.max_rect().height());
                     self.filmstrip(ui, ctx);
                 });
+            self.filmstrip_height = filmstrip_response
+                .response
+                .rect
+                .height()
+                .clamp(FILMSTRIP_MIN_HEIGHT, FILMSTRIP_MAX_HEIGHT);
 
             egui::Panel::right("develop_panel")
                 .resizable(true)
@@ -4922,14 +5008,23 @@ impl RpeApp {
                 },
             );
 
+            let mask_before_settings = self.mask_before_settings();
             let compare = if cropping {
                 BeforeAfter::default()
+            } else if self.mask_edit.is_some() {
+                BeforeAfter {
+                    holding_before: mask_before_settings.is_some(),
+                    ..BeforeAfter::default()
+                }
             } else {
                 self.before_after
             };
-            let before_settings = before_compare_settings(&self.working);
+            let before_settings =
+                mask_before_settings.unwrap_or_else(|| before_compare_settings(&self.working));
             if compare.needs_before() {
-                // The before view always shows the photo, never the mask.
+                // Comparison views always show the photo, never coverage tint.
+                // In Mask mode this recipe omits only the active mask; generic
+                // Develop comparison still renders the as-shot baseline.
                 self.before_preview.update(
                     ctx,
                     active_id,
@@ -5059,6 +5154,7 @@ impl RpeApp {
         } = frame;
         let cropping = self.crop_edit.is_some();
         let masking = self.mask_edit.is_some();
+        let mask_before = masking && compare.display() == DisplayImage::Before;
         // Crop and masking both take the pointer for their own overlay; the
         // ordinary pan/click/zoom gesture set is theirs to supersede.
         let tool_owns_pointer = cropping || masking;
@@ -5285,7 +5381,7 @@ impl RpeApp {
         }
         if cropping {
             self.crop_interact_and_paint(ui, ctx, img_rect, area);
-        } else if masking {
+        } else if masking && !mask_before {
             self.mask_interact_and_paint(ui, ctx, img_rect, area);
         }
 
@@ -5309,11 +5405,22 @@ impl RpeApp {
         });
     }
 
+    /// Thumbnail cell height (px) derived from the live filmstrip panel
+    /// height (#323), leaving [`FILMSTRIP_METADATA_ROW_HEIGHT`] below it for
+    /// the rating/flag row. `filmstrip_height` is always clamped to
+    /// [`FILMSTRIP_MIN_HEIGHT`, `FILMSTRIP_MAX_HEIGHT`], so this stays
+    /// positive and legible across the whole resizable range.
+    fn filmstrip_thumb_height(&self) -> f32 {
+        (self.filmstrip_height - FILMSTRIP_METADATA_ROW_HEIGHT).max(1.0)
+    }
+
     /// Bottom strip of thumbnails in library order (Lightroom's filmstrip):
     /// click a cell to switch photos, ←/→ step through them (see
-    /// [`Self::handle_keys`]). Reuses the Library grid's lazily-cached thumbs.
-    /// When the active photo changes — keys, a cell click, or the grid — the
-    /// strip scrolls it into view once.
+    /// [`Self::handle_keys`]), right-click for Copy / Reveal / Export /
+    /// Delete via the same [`Self::thumb_context_menu`] the Library grid
+    /// uses (#322). Reuses the Library grid's lazily-cached thumbs. When the
+    /// active photo changes — keys, a cell click, or the grid — the strip
+    /// scrolls it into view once.
     fn filmstrip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let active = self.session.active_id();
         // Snapshot to avoid borrowing self in the loop (same as the grid).
@@ -5337,6 +5444,7 @@ impl RpeApp {
         // filmstrip itself always lays out flat by sort order — a range
         // selected in one view must mean the same photos in the other.
         let order = self.selection_order();
+        let thumb_height = self.filmstrip_thumb_height();
         ui.scope(|ui| {
             ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().show(ui, |ui| {
@@ -5344,7 +5452,7 @@ impl RpeApp {
                     for (id, path, name, rating, flag, label, version_count) in &items {
                         let is_active = active == Some(*id);
                         let is_selected = self.session.is_selected(*id);
-                        let cell = egui::vec2(FILMSTRIP_THUMB_HEIGHT * 1.4, FILMSTRIP_THUMB_HEIGHT);
+                        let cell = egui::vec2(thumb_height * 1.4, thumb_height);
                         ui.vertical(|ui| {
                             let tint = thumb_tint(*flag);
                             let resp = if let Some(tex) = self.images.thumb(ctx, *id, path) {
@@ -5374,6 +5482,12 @@ impl RpeApp {
                             if resp.clicked() {
                                 self.on_thumb_click(ui, *id, &order, false);
                             }
+                            // Same shared Copy / Reveal / Export / Delete menu
+                            // as the Library grid (#322) — right-clicking a
+                            // selected filmstrip photo acts on the whole
+                            // selection, an unselected one acts alone without
+                            // disturbing it, via `context_menu_targets`.
+                            resp.context_menu(|ui| self.thumb_context_menu(ui, *id));
                             // Rating stays visible at all times (#8 follow-up)
                             // rather than hover-only — it's the highest-value
                             // signal for culling from the filmstrip.
@@ -6561,12 +6675,22 @@ impl RpeApp {
     }
 
     fn open_export_dialog(&mut self) {
-        let assets = self.export_targets();
-        if assets.is_empty() {
+        self.open_export_dialog_for(self.export_targets());
+    }
+
+    /// Open the export dialog for an explicit set of ids (the right-click
+    /// menu's resolved target — #322) rather than reading the live selection
+    /// via [`export_targets`]. This keeps a context-menu Export on an
+    /// unselected photo from clobbering an existing multi-selection the way
+    /// selecting `ids` first would; [`export_settings_for`] still resolves
+    /// live-vs-saved settings correctly either way since it keys off
+    /// `active_id`, which this never touches.
+    fn open_export_dialog_for(&mut self, ids: Vec<AssetId>) {
+        if ids.is_empty() {
             return;
         }
         self.export_dialog = Some(ExportDialog {
-            assets,
+            assets: ids,
             quality: DEFAULT_JPEG_QUALITY,
         });
     }
@@ -8659,6 +8783,27 @@ impl RpeApp {
         }
         ui.small("Brush masks paint on drag; gradient masks drag their handles. Ctrl+wheel zooms.");
 
+        let has_active_mask = self
+            .mask_edit
+            .as_ref()
+            .and_then(|edit| edit.active)
+            .is_some_and(|index| index < self.working.masks.len());
+        let showing_mask_before = self.mask_before_preview_active();
+        let before_label = if showing_mask_before {
+            "Show mask after"
+        } else {
+            "Show mask before"
+        };
+        if ui
+            .add_enabled(has_active_mask, egui::Button::new(before_label))
+            .on_hover_text(
+                "Compare without the active mask; hold the configured Hold before shortcut for a momentary preview",
+            )
+            .clicked()
+        {
+            self.toggle_mask_before_preview();
+        }
+
         // Select Subject needs the active photo's file to render for the
         // model; captured here so the row closures below stay borrow-simple.
         let subject_input = self
@@ -9456,13 +9601,29 @@ const FINE_ADJUST_SCALE: f32 = 0.2;
 /// box and text label, so the rail itself can fill the rest of the pane.
 const SLIDER_LABEL_RESERVE: f32 = 140.0;
 
-/// Height (px) of the Develop filmstrip panel; cells are sized from it.
-const FILMSTRIP_HEIGHT: f32 = 106.0;
+/// Initial height (px) of the Develop filmstrip panel, used only to seed the
+/// very first render (#323 made the panel resizable — after that, the live
+/// height comes from `RpeApp::filmstrip_height`, which tracks the user's
+/// drag). Matches the pre-#323 fixed height so existing sessions don't jump.
+const FILMSTRIP_DEFAULT_HEIGHT: f32 = 106.0;
 
-/// Height (px) of a filmstrip cell's thumbnail, leaving room in
-/// [`FILMSTRIP_HEIGHT`] below it for the always-visible rating/flag row
-/// (#8 follow-up — the filmstrip previously showed no cull metadata).
-const FILMSTRIP_THUMB_HEIGHT: f32 = FILMSTRIP_HEIGHT - 40.0;
+/// Minimum height (px) the Develop filmstrip panel can be dragged to. A bit
+/// below the pre-#323 fixed height (106px): enough for a legible thumbnail
+/// plus the rating/flag row, without the thumbnail collapsing to unreadable.
+const FILMSTRIP_MIN_HEIGHT: f32 = 90.0;
+
+/// Maximum height (px) the Develop filmstrip panel can be dragged to. Large
+/// enough for a genuinely useful "browse at a glance" strip (Lightroom's own
+/// filmstrip caps out in a similar range) while still leaving the central
+/// preview and the develop controls sidebar usable on a typical display.
+const FILMSTRIP_MAX_HEIGHT: f32 = 320.0;
+
+/// Height (px) reserved below a filmstrip cell's thumbnail for the
+/// always-visible rating/flag row (#8 follow-up — the filmstrip previously
+/// showed no cull metadata). Fixed regardless of panel height so the row
+/// stays legible at every size in [`FILMSTRIP_MIN_HEIGHT`,
+/// `FILMSTRIP_MAX_HEIGHT`]; see [`RpeApp::filmstrip_thumb_height`].
+const FILMSTRIP_METADATA_ROW_HEIGHT: f32 = 40.0;
 
 /// Height (pt) of the zoom readout strip under the develop preview.
 const ZOOM_BAR_HEIGHT: f32 = 22.0;
@@ -10076,6 +10237,127 @@ mod smoke {
         assert_eq!(before.exposure, baseline.exposure);
         assert_eq!(before.contrast, baseline.contrast);
         assert_eq!(before.saturation, baseline.saturation);
+    }
+
+    #[test]
+    fn mask_before_compare_omits_only_the_active_mask() {
+        let first = Mask::from_geometry(MaskGeometry::Linear {
+            start: [0.2, 0.5],
+            end: [0.8, 0.5],
+        });
+        let second = Mask::from_geometry(MaskGeometry::Radial {
+            center: [0.5, 0.5],
+            radius: [0.3, 0.2],
+            feather: 0.5,
+            angle: 12.0,
+        });
+        let working = DevelopSettings {
+            crop: Some(Crop {
+                x: 0.1,
+                y: 0.2,
+                width: 0.7,
+                height: 0.6,
+                angle: 2.0,
+            }),
+            orientation: Some(Orientation::Rotate90),
+            exposure: 1.25,
+            contrast: 30.0,
+            masks: vec![first.clone(), second],
+            ..DevelopSettings::default()
+        };
+
+        let before = mask_before_compare_settings(&working, 1).unwrap();
+        assert_eq!(before.crop, working.crop);
+        assert_eq!(before.orientation, working.orientation);
+        assert_eq!(before.exposure, working.exposure);
+        assert_eq!(before.contrast, working.contrast);
+        assert_eq!(before.masks, vec![first]);
+        assert!(mask_before_compare_settings(&working, 2).is_none());
+    }
+
+    #[test]
+    fn mask_before_hold_switches_rendered_output_without_mutating_the_session() {
+        use rpe_core::{CpuRenderer, DecodedRaw, ImageMetadata, RenderParams, Renderer};
+
+        let (mut app, _) = app_in_develop();
+        let mut active = Mask::from_geometry(MaskGeometry::Raster {
+            width: 1,
+            height: 1,
+            data: vec![255],
+            source: None,
+        });
+        active.adjustments.exposure = 2.0;
+        app.working.exposure = 0.5;
+        app.working.masks.push(active);
+        app.enter_mask_mode();
+        let settings_json = app.working.to_json().unwrap();
+
+        let raw = DecodedRaw {
+            metadata: ImageMetadata {
+                make: "synth".into(),
+                model: "mask-before".into(),
+                lens: None,
+                iso: None,
+                shutter_speed: None,
+                aperture: None,
+                focal_length: None,
+                captured_at: None,
+                orientation: Orientation::Normal,
+                width: 16,
+                height: 16,
+                cfa_pattern: "RGGB".into(),
+                cpp: 1,
+                bits_per_sample: 16,
+                white_level: 4095,
+                black_levels: vec![0.0; 4],
+                wb_coeffs: [1.0; 4],
+                color_matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                active_area: None,
+                crop_area: None,
+                gps: None,
+                copyright: None,
+                artist: None,
+            },
+            width: 16,
+            height: 16,
+            samples: vec![1000; 16 * 16],
+            as_shot_estimate: Default::default(),
+        };
+        let render = |settings: &DevelopSettings| {
+            CpuRenderer::default()
+                .render(&raw, settings, &RenderParams::full())
+                .unwrap()
+                .image
+                .rgba
+        };
+        let after = render(&app.working);
+
+        // Drive the real configurable semantic binding: key down selects the
+        // active-mask-omitted recipe, key up returns to the exact edited output.
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| app.handle_keys(ui.ctx()),
+            app,
+        );
+        harness.key_down(egui::Key::Backslash);
+        harness.step();
+        let before_settings = harness
+            .state()
+            .mask_before_settings()
+            .expect("holding before in Mask mode resolves a comparison recipe");
+        let before = render(&before_settings);
+        assert_ne!(before, after, "omitting the active mask changes pixels");
+
+        harness.key_up(egui::Key::Backslash);
+        harness.step();
+        assert!(
+            harness.state().mask_before_settings().is_none(),
+            "release restores the edited recipe"
+        );
+        assert_eq!(render(&harness.state().working), after);
+        assert_eq!(harness.state().working.to_json().unwrap(), settings_json);
+        let edit = harness.state().mask_edit.as_ref().expect("still masking");
+        assert_eq!(edit.active, Some(0));
+        assert!(edit.show_overlay, "coverage-overlay preference survives");
     }
 
     // resolve_clip_visibility: only clip_sticky_high/low persist across
@@ -10795,10 +11077,10 @@ mod smoke {
         let canonical: Vec<AssetId> = cat.all_assets().unwrap().iter().map(|a| a.id).collect();
 
         // Simulate the live import fill: rows arrive in INSERTION order (not
-        // sorted), and pump_import merges each with insert_asset_sorted.
-        let mut merged: Vec<Asset> = Vec::new();
+        // sorted), and pump_import merges each with AssetSnapshot::insert_sorted.
+        let mut merged = AssetSnapshot::default();
         for id in &ids {
-            insert_asset_sorted(&mut merged, cat.get(*id).unwrap().unwrap());
+            merged.insert_sorted(cat.get(*id).unwrap().unwrap());
         }
         let merged_ids: Vec<AssetId> = merged.iter().map(|a| a.id).collect();
 
@@ -13524,6 +13806,39 @@ mod smoke {
         );
     }
 
+    /// #322: the filmstrip's context-menu Export must seed the dialog with
+    /// the resolved right-click target — not necessarily the live selection —
+    /// and must not disturb an existing multi-selection the way selecting
+    /// `ids` first (then calling `open_export_dialog`) would.
+    #[test]
+    fn open_export_dialog_for_seeds_the_dialog_without_touching_selection() {
+        let (mut app, ids) = app_with_photos(3);
+        app.session.select(vec![ids[0], ids[1]]);
+
+        // Right-click an *unselected* photo: Export should act on it alone,
+        // and the existing two-photo selection must survive untouched.
+        let targets = app.context_menu_targets(ids[2]);
+        assert_eq!(targets, vec![ids[2]]);
+        app.open_export_dialog_for(targets);
+
+        assert_eq!(
+            app.export_dialog.clone().expect("dialog opens").assets,
+            vec![ids[2]]
+        );
+        assert_eq!(
+            app.session.selection(),
+            &[ids[0], ids[1]],
+            "context-menu Export must not clobber the live selection"
+        );
+
+        // `export_settings_for` still keys off `active_id`, which
+        // `open_export_dialog_for` never touches, so active-vs-saved
+        // semantics hold regardless of which path opened the dialog.
+        app.session.set_active(ids[2]);
+        app.working.exposure = 2.0;
+        assert_eq!(app.export_settings_for(ids[2]).unwrap().exposure, 2.0);
+    }
+
     #[test]
     fn unique_export_path_suffixes_collisions_and_existing_files() {
         use std::collections::HashSet;
@@ -13583,7 +13898,13 @@ mod smoke {
 
     #[test]
     fn context_menu_targets_the_selection_or_just_the_clicked_photo() {
+        // `app_with_photos` starts the app in Develop, so this already
+        // exercises `context_menu_targets` the way the filmstrip's right-click
+        // calls it (#322); `thumb_context_menu` is the one call site both the
+        // Library grid and the Develop filmstrip share, so a single test on
+        // the module-agnostic resolver here covers both menus.
         let (mut app, ids) = app_with_photos(3);
+        assert_eq!(app.session.module(), Module::Develop);
         // Right-clicking a tile that's part of the selection targets all of it.
         app.session.select(vec![ids[0], ids[1]]);
         assert_eq!(app.context_menu_targets(ids[0]), vec![ids[0], ids[1]]);
@@ -13594,20 +13915,72 @@ mod smoke {
     }
 
     #[test]
-    fn right_click_delete_opens_the_shared_prompt_only_in_library() {
+    fn right_click_delete_opens_the_shared_prompt_from_library_or_develop() {
+        // #322: the filmstrip's right-click Delete needs the same guard the
+        // Library grid's already relies on to work from Develop too, without
+        // widening the separate File-menu / Delete-key entry point.
         let (mut app, ids) = app_with_photos(2);
-        // In Develop the library-only guard suppresses it, so a stray menu
-        // can't spawn a destructive prompt mid-edit.
+        assert_eq!(app.session.module(), Module::Develop);
+        app.open_delete_prompt();
+        assert!(
+            app.delete_prompt.is_none(),
+            "selection-based File/key delete stays Library-only"
+        );
         app.open_delete_prompt_for(vec![ids[0], ids[1]]);
-        assert!(app.delete_prompt.is_none());
-        // In Library it opens the same confirmation the keybinding uses,
-        // targeting exactly the ids passed in.
+        assert_eq!(
+            app.delete_prompt.as_ref().map(|p| p.ids.clone()),
+            Some(vec![ids[0], ids[1]]),
+            "opens from Develop, targeting exactly the ids passed in"
+        );
+
+        // A second call while the prompt is already open is a no-op, so a
+        // stray menu invocation can't spawn a second destructive prompt.
+        app.open_delete_prompt_for(vec![ids[0]]);
+        assert_eq!(
+            app.delete_prompt.as_ref().map(|p| p.ids.clone()),
+            Some(vec![ids[0], ids[1]]),
+            "already-open guard leaves the first prompt untouched"
+        );
+
+        app.delete_prompt = None;
         app.session.enter_module(Module::Library);
         app.open_delete_prompt_for(vec![ids[0], ids[1]]);
         assert_eq!(
             app.delete_prompt.as_ref().map(|p| p.ids.clone()),
-            Some(vec![ids[0], ids[1]])
+            Some(vec![ids[0], ids[1]]),
+            "still opens from Library, the same confirmation the keybinding uses"
         );
+    }
+
+    /// #322: deleting the active photo from Develop must leave `active_id`
+    /// and the filmstrip's selection pointed at a surviving photo rather than
+    /// a dangling id — mirrors what Library-triggered delete already does
+    /// via the shared `fixup_selection_after_delete`.
+    #[test]
+    fn delete_from_develop_repoints_the_active_photo_to_a_survivor() {
+        let (mut app, ids) = app_with_photos(3);
+        assert_eq!(app.session.active_id(), Some(ids[0]));
+
+        app.session.select(vec![ids[0]]);
+        app.remove_from_catalog(&[ids[0]]);
+
+        let active = app.session.active_id().expect("a survivor becomes active");
+        assert!(active == ids[1] || active == ids[2]);
+        assert!(app.asset(active).is_some());
+        assert!(app.delete_prompt.is_none());
+    }
+
+    /// #322: deleting every photo from Develop must clear the active photo
+    /// rather than leave a dangling id — `develop_view` falls back to Library
+    /// when `active_id()` is `None`.
+    #[test]
+    fn delete_from_develop_clears_active_id_when_nothing_survives() {
+        let (mut app, ids) = app_with_photos(1);
+        app.session.select(vec![ids[0]]);
+        app.remove_from_catalog(&[ids[0]]);
+
+        assert_eq!(app.session.active_id(), None);
+        assert!(app.session.selection().is_empty());
     }
 
     #[test]
@@ -16264,6 +16637,139 @@ mod smoke {
     }
 
     #[test]
+    fn filmstrip_panel_drag_resizes_within_bounds_and_survives_view_changes() {
+        // Drive the real resizable `egui::Panel::bottom("filmstrip")` from
+        // `develop_view`, including pointer input on its top separator. This
+        // is the outermost headlessly drivable #323 surface: it proves the
+        // user gesture, live thumbnail sizing, bounds, photo switches, and
+        // fullscreen round-trip together.
+        use egui::{Event, PointerButton};
+        use egui_kittest::kittest::Queryable;
+
+        let (mut app, ids) = app_with_photos(2);
+        app.session.set_active(ids[0]);
+        // Set the viewport on the builder so the panel's persistent egui state
+        // is initialized at the real test size, rather than at Harness's small
+        // default and then carried over after `set_size`.
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1400.0, 900.0))
+            .build_ui_state(
+                |ui, app: &mut RpeApp| {
+                    let ctx = ui.ctx().clone();
+                    app.develop_view(ui, &ctx);
+                },
+                app,
+            );
+        harness.run();
+
+        let initial = harness.state().filmstrip_height;
+        assert_eq!(
+            initial, FILMSTRIP_DEFAULT_HEIGHT,
+            "the first frame must preserve the pre-#323 default height"
+        );
+        // The fallback thumbnail is an accessibility Button labelled with the
+        // filename. Its top is one standard egui panel margin below the
+        // separator hit target.
+        let photo_rect = harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "0.arw")
+            .rect();
+        let separator = egui::pos2(700.0, photo_rect.top() - 8.0);
+        harness.event(Event::PointerMoved(separator));
+        harness.step();
+        harness.event(Event::PointerButton {
+            pos: separator,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        harness.event(Event::PointerMoved(separator - egui::vec2(0.0, 80.0)));
+        harness.step();
+        harness.event(Event::PointerButton {
+            pos: separator - egui::vec2(0.0, 80.0),
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+
+        let resized = harness.state().filmstrip_height;
+        assert!(
+            resized > initial + 50.0,
+            "dragging the top edge upward must make the filmstrip taller: {initial} -> {resized}; photo={photo_rect:?}, separator={separator:?}"
+        );
+        assert!(
+            (FILMSTRIP_MIN_HEIGHT..=FILMSTRIP_MAX_HEIGHT).contains(&resized),
+            "the dragged height must remain bounded, got {resized}"
+        );
+        assert_eq!(
+            harness.state().filmstrip_thumb_height(),
+            resized - FILMSTRIP_METADATA_ROW_HEIGHT,
+            "thumbnail cell height must derive from the live panel height"
+        );
+
+        // Switching photos does not rebuild the layout state.
+        harness.state_mut().session.set_active(ids[1]);
+        harness.run();
+        assert_eq!(
+            harness.state().filmstrip_height,
+            resized,
+            "photo switches must preserve the chosen height"
+        );
+
+        // Fullscreen temporarily omits the panel but must not reset it.
+        harness.state_mut().develop_fullscreen = true;
+        harness.run();
+        assert_eq!(
+            harness.state().filmstrip_height,
+            resized,
+            "fullscreen must retain the session-only height while the strip is hidden"
+        );
+        harness.state_mut().develop_fullscreen = false;
+        harness.run();
+        assert_eq!(
+            harness.state().filmstrip_height,
+            resized,
+            "leaving fullscreen must restore the chosen height"
+        );
+    }
+
+    #[test]
+    fn filmstrip_panel_clamps_out_of_range_session_heights() {
+        // Fresh panel state for each probe proves the `size_range` wiring
+        // itself. The interaction test above proves a real separator drag;
+        // these extremes pin the bounds without relying on egui accepting
+        // several synthetic drags in one pointer session.
+        for input in [
+            FILMSTRIP_MIN_HEIGHT - 1_000.0,
+            FILMSTRIP_MAX_HEIGHT + 1_000.0,
+        ] {
+            let (mut app, ids) = app_with_photos(1);
+            app.session.set_active(ids[0]);
+            app.filmstrip_height = input;
+            let harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1400.0, 900.0))
+                .build_ui_state(
+                    |ui, app: &mut RpeApp| {
+                        let ctx = ui.ctx().clone();
+                        app.develop_view(ui, &ctx);
+                    },
+                    app,
+                );
+            let clamped = harness.state().filmstrip_height;
+            assert!(
+                (FILMSTRIP_MIN_HEIGHT..=FILMSTRIP_MAX_HEIGHT).contains(&clamped),
+                "the panel must clamp an out-of-range session height, got {clamped}"
+            );
+            if input < FILMSTRIP_MIN_HEIGHT {
+                assert!(clamped <= FILMSTRIP_DEFAULT_HEIGHT);
+            } else {
+                assert!(clamped >= FILMSTRIP_DEFAULT_HEIGHT);
+            }
+        }
+    }
+
+    #[test]
     fn filmstrip_click_and_arrows_switch_photos_but_not_while_typing() {
         use egui_kittest::kittest::Queryable;
         let (app, ids) = app_with_photos(3);
@@ -16302,6 +16808,87 @@ mod smoke {
             harness.state().asset(ids[2]).unwrap().cull.rating,
             0,
             "typing must not rate"
+        );
+    }
+
+    /// #322 acceptance: a filmstrip right-click exposes the same Copy /
+    /// Reveal / Export / Delete rows as the Library grid, end to end through
+    /// real pointer input (not just the underlying resolver functions).
+    #[test]
+    fn filmstrip_right_click_exposes_copy_export_and_delete() {
+        use egui_kittest::kittest::Queryable as _;
+        let (app, _ids) = app_with_photos(3);
+        let mut harness = filmstrip_harness(app);
+
+        let tile_center = harness.get_by_label("0.arw").rect().center();
+        secondary_click(&mut harness, tile_center);
+
+        assert!(harness.query_by_label("Copy to folder...").is_some());
+        assert!(harness.query_by_label("Reveal in file browser").is_some());
+        assert!(harness.query_by_label("Export...").is_some());
+        assert!(harness.query_by_label("Delete...").is_some());
+    }
+
+    /// #322: right-clicking a filmstrip photo that's *not* part of the
+    /// current selection acts only on that photo and leaves the existing
+    /// selection alone — same semantics `context_menu_targets` already gives
+    /// the Library grid.
+    #[test]
+    fn filmstrip_right_click_on_unselected_photo_targets_only_it() {
+        use egui_kittest::kittest::Queryable as _;
+        let (mut app, ids) = app_with_photos(3);
+        app.session.select(vec![ids[0], ids[1]]);
+        let mut harness = filmstrip_harness(app);
+
+        // Right-click the third photo, which isn't part of the selection.
+        let tile_center = harness.get_by_label("2.arw").rect().center();
+        secondary_click(&mut harness, tile_center);
+        harness.get_by_label("Delete...").click();
+        harness.run();
+
+        assert_eq!(
+            harness
+                .state()
+                .delete_prompt
+                .as_ref()
+                .map(|p| p.ids.clone()),
+            Some(vec![ids[2]]),
+            "acts on only the clicked photo"
+        );
+        assert_eq!(
+            harness.state().session.selection(),
+            &[ids[0], ids[1]],
+            "the existing selection must survive an unselected right-click"
+        );
+    }
+
+    /// #322: the complementary selected-group path, driven through the actual
+    /// filmstrip menu rather than only the target resolver.
+    #[test]
+    fn filmstrip_right_click_on_selected_photo_targets_the_selection() {
+        use egui_kittest::kittest::Queryable as _;
+        let (mut app, ids) = app_with_photos(3);
+        app.session.select(vec![ids[0], ids[1]]);
+        let mut harness = filmstrip_harness(app);
+
+        let tile_center = harness.get_by_label("0.arw").rect().center();
+        secondary_click(&mut harness, tile_center);
+        harness.get_by_label("Delete...").click();
+        harness.run();
+
+        assert_eq!(
+            harness
+                .state()
+                .delete_prompt
+                .as_ref()
+                .map(|prompt| prompt.ids.clone()),
+            Some(vec![ids[0], ids[1]]),
+            "a selected tile targets the whole selection"
+        );
+        assert_eq!(
+            harness.state().session.selection(),
+            &[ids[0], ids[1]],
+            "right-clicking must not disturb the selection"
         );
     }
 

@@ -95,7 +95,7 @@ impl Action {
             Action::ZoomOut => "Zoom out".into(),
             Action::ToggleZoom => "Toggle zoom".into(),
             Action::ToggleBeforeAfter => "Toggle before/after".into(),
-            Action::HoldBefore => "Hold before".into(),
+            Action::HoldBefore => "Hold before / active mask".into(),
             Action::ClipHold => "Hold clipping preview".into(),
             Action::ClipToggle => "Toggle clipping overlay".into(),
             Action::Rate(stars) => format!("Rate {stars}"),
