@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "346",
+  "section": "Changed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Browsing and scrolling a large photo library stays smooth as the catalog grows to tens of thousands of photos."
+}
