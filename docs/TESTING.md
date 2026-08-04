@@ -153,7 +153,7 @@ the way to catch macOS-only failures (e.g. a `clippy` lint in a
 
 - `trycmd` CLI transcript suite (the readable regression surface) — #17.
 - `egui_kittest` **visual snapshot** tests — #16 (the *interaction* half
-  shipped: see the kittest harnesses in `crates/rpe-gui/src/main.rs` and
+  shipped: see the kittest harnesses in `crates/rpe-gui/src/main_smoke.rs` and
   `tasks.rs`).
 - Gating perf-regression alerts on top of the `bench` CI job's criterion
   baselines (#19 shipped the job; it is deliberately non-gating so far).
