@@ -1,0 +1,93 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SpiteRoom Intake contract",
+    "version": "1.0.0",
+    "description": "Language-neutral MVP submission routes. Telemetry is schema-reserved and is not routed."
+  },
+  "paths": {
+    "/v1/submissions/general": {
+      "post": {
+        "operationId": "submitGeneralReportV1",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/GeneralSubmission"},
+              "examples": {"minimal": {"$ref": "#/components/examples/GeneralSubmission"}}
+            }
+          }
+        },
+        "responses": {
+          "202": {"$ref": "#/components/responses/Accepted"},
+          "400": {"$ref": "#/components/responses/PermanentError"},
+          "409": {"$ref": "#/components/responses/PermanentError"},
+          "413": {"$ref": "#/components/responses/PermanentError"},
+          "429": {"$ref": "#/components/responses/RetryableError"},
+          "503": {"$ref": "#/components/responses/RetryableError"}
+        }
+      }
+    },
+    "/v1/submissions/restricted": {
+      "post": {
+        "operationId": "submitRestrictedReportV1",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/RestrictedSubmission"},
+              "examples": {"minimal": {"$ref": "#/components/examples/RestrictedSubmission"}}
+            }
+          }
+        },
+        "responses": {
+          "202": {"$ref": "#/components/responses/Accepted"},
+          "400": {"$ref": "#/components/responses/PermanentError"},
+          "409": {"$ref": "#/components/responses/PermanentError"},
+          "413": {"$ref": "#/components/responses/PermanentError"},
+          "429": {"$ref": "#/components/responses/RetryableError"},
+          "503": {"$ref": "#/components/responses/RetryableError"}
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "GeneralSubmission": {
+        "allOf": [
+          {"$ref": "submission.schema.json"},
+          {"properties": {"route_class": {"const": "general"}, "kind": {"enum": ["feature_request", "bug_report", "compatibility_report", "performance_report", "data_loss_report", "support_request", "diagnostic_report", "panic_report", "native_crash_report"]}}}
+        ]
+      },
+      "RestrictedSubmission": {
+        "allOf": [
+          {"$ref": "submission.schema.json"},
+          {"properties": {"route_class": {"const": "restricted"}, "kind": {"const": "security_report"}}}
+        ]
+      },
+      "Receipt": {"$ref": "receipt.schema.json"},
+      "Error": {"$ref": "error.schema.json"}
+    },
+    "responses": {
+      "Accepted": {
+        "description": "Durably accepted, including duplicate acceptance.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Receipt"}, "examples": {"receipt": {"$ref": "#/components/examples/Receipt"}}}}
+      },
+      "PermanentError": {
+        "description": "Permanent rejection; retrying unchanged input will not succeed.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "examples": {"error": {"$ref": "#/components/examples/PermanentError"}}}}
+      },
+      "RetryableError": {
+        "description": "Temporary failure; the client may retry the exact request.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "examples": {"error": {"$ref": "#/components/examples/RetryableError"}}}}
+      }
+    },
+    "examples": {
+      "GeneralSubmission": {"value": {"schema_version": "1", "submission_id": "123e4567-e89b-42d3-a456-426614174000", "kind": "feature_request", "route_class": "general", "submitted_at": "2025-01-02T03:04:05Z", "app": {"version": "1.0.0", "build_sha": "0123456789abcdef0123456789abcdef01234567"}, "platform": "windows", "architecture": "x86_64", "consent": {"disclosure_version": "1", "actioned_at": "2025-01-02T03:04:00Z", "report_content": true, "diagnostic_attachment": false}, "payload": {"title": "Synthetic feature", "description": "Synthetic description."}, "attachments": []}},
+      "RestrictedSubmission": {"value": {"schema_version": "1", "submission_id": "223e4567-e89b-42d3-a456-426614174000", "kind": "security_report", "route_class": "restricted", "submitted_at": "2025-01-02T03:04:05Z", "app": {"version": "1.0.0", "build_sha": "0123456789abcdef0123456789abcdef01234567"}, "platform": "macos", "architecture": "aarch64", "consent": {"disclosure_version": "1", "actioned_at": "2025-01-02T03:04:00Z", "report_content": true, "diagnostic_attachment": false}, "payload": {"summary": "Synthetic private report.", "impact": "Synthetic impact only.", "disclosure_preference": "private"}, "attachments": []}},
+      "Receipt": {"value": {"schema_version": "1", "receipt_id": "018f1f6e-7b3c-7a10-8c2d-123456789abc", "submission_id": "123e4567-e89b-42d3-a456-426614174000", "received_at": "2025-01-02T03:04:06Z", "canonical_request_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "accepted"}},
+      "PermanentError": {"value": {"schema_version": "1", "error_id": "018f1f6e-7b3c-7a10-8c2d-123456789abd", "submission_id": "123e4567-e89b-42d3-a456-426614174000", "code": "validation_failed", "message": "The submission did not match contract v1.", "retryable": false}},
+      "RetryableError": {"value": {"schema_version": "1", "error_id": "018f1f6e-7b3c-7a10-8c2d-123456789abe", "submission_id": "123e4567-e89b-42d3-a456-426614174000", "code": "temporarily_unavailable", "message": "Intake is temporarily unavailable.", "retryable": true}}
+    }
+  }
+}

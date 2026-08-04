@@ -1,0 +1,30 @@
+{
+  "schema_version": "1",
+  "supported_kinds": ["feature_request", "bug_report", "compatibility_report", "performance_report", "data_loss_report", "support_request", "security_report", "diagnostic_report", "panic_report", "native_crash_report", "telemetry_batch"],
+  "enabled_kinds": ["feature_request", "bug_report", "compatibility_report", "performance_report", "data_loss_report", "support_request", "security_report", "diagnostic_report", "panic_report", "native_crash_report"],
+  "reserved_kinds": ["telemetry_batch"],
+  "route_classes": {
+    "general": ["feature_request", "bug_report", "compatibility_report", "performance_report", "data_loss_report", "support_request", "diagnostic_report", "panic_report", "native_crash_report"],
+    "restricted": ["security_report"]
+  },
+  "limits": {"short_text_bytes": 256, "long_text_bytes": 16384, "list_items": 20, "attachment_count": 8, "attachment_bytes": 10485760, "attachment_total_bytes": 20971520, "request_bytes": 1048576, "telemetry_events": 100},
+  "canonical_file_sha256": {
+    "contracts/v1/common.schema.json": "037417bc2ac1644d14f040bfa3fcb1b415e293807caa4189c59afdcdfc8e273c",
+    "contracts/v1/error.schema.json": "142225ff0c471c2804c17b4a673b4aa084d199722b6427160ca81abe46dd2bc5",
+    "contracts/v1/limits.json": "e0785dc38b1f8274ac4739521d51db87540e4c350a08cd1bcadcdf945c531668",
+    "contracts/v1/openapi.json": "251368bf905770befc60ee723c98cf8542b84da1be9e522430c35224cddcd0c4",
+    "contracts/v1/payloads/bug_report.schema.json": "abe0cfbd3f6e1eaca98ad511e6dea3d5c237d8c07e65e79e729b16f10db995df",
+    "contracts/v1/payloads/compatibility_report.schema.json": "950d77e178144f4e61e20cdd8a38ba7c2b67aa69acc7d17631cb71e165da91c1",
+    "contracts/v1/payloads/data_loss_report.schema.json": "665bd0021d2eeb6490d813e5e6ed7cae04dca9a4e929778e77da7415cd13331f",
+    "contracts/v1/payloads/diagnostic_report.schema.json": "ab26d1303ec23d9245bd9d72549bbcc9e21fa445608c045c7ba1fc29ecbee87b",
+    "contracts/v1/payloads/feature_request.schema.json": "07cdf3968a3b39a5449f756ebb43078eee6903bda8b52c4fd3ee7fa868d348dc",
+    "contracts/v1/payloads/native_crash_report.schema.json": "de66d9eb8121d60689fec690f130640f78f85031e1c82e7c0f04a65bfc7a6011",
+    "contracts/v1/payloads/panic_report.schema.json": "121f59ff7b86b218bc607b3d8eb3720cfcf3632e7044f7c0468d133268cf3bfa",
+    "contracts/v1/payloads/performance_report.schema.json": "ced4d179490e6e3a595df2cf93e1f72844bd4651870763f2f262587d0631f743",
+    "contracts/v1/payloads/security_report.schema.json": "76d6bb34bf522ecd43a55f16b6f3bdc6d77e0e2db12afab0d5775a803380649d",
+    "contracts/v1/payloads/support_request.schema.json": "1b90593685583135ad6fa2d18df3f25fa831cc15164b8a46ef86e3d152be6dfb",
+    "contracts/v1/payloads/telemetry_batch.schema.json": "b6afb67fcb202f2f5f1fbe328ea806726ea14a753b1b1fef5d28adfd77f5bc57",
+    "contracts/v1/receipt.schema.json": "23f2b1d50ab6237cb8a01b02e7f1113600cfa53eec80437c2479c27ce5dea1c8",
+    "contracts/v1/submission.schema.json": "e67bcc58411bdd3b31c51f7b94db758e6e439e871f3ae1456e3ffaebaa172806"
+  }
+}

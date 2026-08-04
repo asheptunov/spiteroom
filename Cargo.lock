@@ -4077,6 +4077,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpe-intake"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.18",
+ "ureq",
+ "uuid",
+]
+
+[[package]]
 name = "rpe-update"
 version = "0.2.0"
 dependencies = [
