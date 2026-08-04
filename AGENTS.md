@@ -100,6 +100,27 @@ asks for local-only work.
   checkbox/button tooltips) — prefer a shared lookup keyed by label/id plus a
   completeness test over hand-adding `.on_hover_text` at every call site.
 
+## GUI parity with Lightroom
+
+The render path has a mechanical parity gate
+(`crates/rpe-core/tests/parity_baseline.json`). GUI *interaction* has none — it
+is reviewed by hand against Lightroom's fine-grained behavior, not just the
+headline feature. Match the small stuff, or flag the divergence in the PR up
+front rather than letting QA find it.
+
+- **Undo granularity inside modal edit modes.** Undo/redo must work live while a
+  mode is open (crop, for instance), with each settled gesture pushed onto the
+  develop undo stack — not one entry on apply. Esc-to-revert is itself undoable.
+- **Per-zone cursors.** A generic cursor is wrong wherever Lightroom has a
+  distinctive one: a crosshair implies a drag-to-define tool, so rotate zones
+  need Lightroom's arc-with-arrows glyph (implied center = image center).
+- **egui has no custom OS cursors.** Lightroom-style cursors are done by hiding
+  the pointer (`CursorIcon::None`) and painting a glyph at the pointer position.
+
+Both cursor and undo rules came from QA corrections on the straighten UI
+(PR #66); the epic (#45) targets Lightroom parity explicitly, so "close enough"
+on ergonomics is a defect, not a polish item.
+
 ## Release notes
 
 Every PR must include exactly one release-impact declaration in its body:
@@ -108,7 +129,12 @@ Every PR must include exactly one release-impact declaration in its body:
 - `release-impact: none - <reason>` for work users cannot observe.
 
 A noted change adds `release-notes/fragments/<issue-or-pr>.json`; do not edit
-the `CHANGELOG.md` `Unreleased` prose directly. Generate it with:
+the `CHANGELOG.md` `Unreleased` prose directly. **When several PRs land under
+one issue, key each fragment by its own PR number, not the shared issue
+number** — same-issue lanes otherwise collide on a single filename, and a
+rebase silently keeps just one of them. Issue #8's label/tag filter note
+(PR #265) was lost exactly that way and shipped with no CHANGELOG entry; it had
+to be restored later by PR #297. Generate the prose with:
 
 ```bash
 python scripts/release_notes.py render-unreleased
@@ -239,6 +265,18 @@ The gate script (`scripts/pr_gate.py`) rejects the PR unless:
 
 The gate re-runs on every push, so fixing the description after the fact works —
 just `gh pr edit <N> --body "..."`.
+
+To invoke `pr_gate.py` directly, note that it reads `PR_BODY` and
+`CHANGED_FILES` from the **environment only** — it has no flags. The
+`--pr-body-file` flag belongs to the `ci-local.sh` / `gate.sh` wrappers, which
+translate it into those env vars for you. Driving the Python by hand means
+setting them yourself:
+
+```bash
+export PR_BODY="$(cat pr-body.md)"
+export CHANGED_FILES="$(git diff --name-only origin/main...HEAD)"
+python scripts/pr_gate.py
+```
 
 ### CI (build + tests)
 
