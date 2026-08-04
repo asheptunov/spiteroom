@@ -166,9 +166,9 @@ impl Fdncnn {
         if rgb.len() != 3 * 256 * 256 {
             return Err(FdncnnError::BadInput);
         }
-        let mut output = vec![0.0; rgb.len()];
         #[cfg(target_os = "macos")]
         {
+            let mut output = vec![0.0; rgb.len()];
             let code = unsafe {
                 native::rpe_fdncnn_infer(self.handle.0, rgb.as_ptr(), sigma, output.as_mut_ptr())
             };
@@ -209,5 +209,20 @@ mod tests {
             .flat_map(|(a, b)| a.iter().zip(b.iter()).map(|(x, y)| (x - y).abs()))
             .fold(0.0f32, f32::max);
         assert!(max_error < 1e-3, "max tile error: {max_error}");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn infer_checks_input_length_before_reporting_unsupported() {
+        let denoiser = Fdncnn {};
+
+        assert!(matches!(
+            denoiser.infer(&vec![0.0; 3 * 256 * 256], 25.0),
+            Err(FdncnnError::Unsupported)
+        ));
+        assert!(matches!(
+            denoiser.infer(&[], 25.0),
+            Err(FdncnnError::BadInput)
+        ));
     }
 }
