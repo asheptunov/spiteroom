@@ -70,6 +70,10 @@ Options:
           Color noise reduction, 0-100 (default 25)
       --luma-nr <LUMA_NR>
           Luminance noise reduction, 0-100 (default 0)
+      --ai-denoise <AI_DENOISE>
+          Enable or disable AI denoise [possible values: true, false]
+      --ai-denoise-amount <AI_DENOISE_AMOUNT>
+          AI denoise amount, 0-100 (default 50 when enabled)
       --wb-temp <WB_TEMP>
           Custom white-balance temperature in Kelvin
       --wb-tint <WB_TINT>
