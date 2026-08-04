@@ -148,33 +148,6 @@ where
         .collect())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct ZeroResidual;
-    impl DenoiseBackend for ZeroResidual {
-        fn infer(&mut self, input: &[f32], _sigma: f32) -> Result<Vec<f32>, FdncnnError> {
-            Ok(vec![0.0; input.len()])
-        }
-    }
-
-    #[test]
-    fn identity_backend_has_no_tile_seams() {
-        let input: Vec<_> = (0..(513 * 389))
-            .map(|i| [i as f32 / 1000.0, 0.2, 0.8])
-            .collect();
-        let mut backend = ZeroResidual;
-        let output = denoise_tiled(&mut backend, &input, 513, 389, 25.0, || false).unwrap();
-        let max_error = output
-            .iter()
-            .zip(input.iter())
-            .flat_map(|(a, b)| a.iter().zip(b.iter()).map(|(x, y)| (x - y).abs()))
-            .fold(0.0f32, f32::max);
-        assert!(max_error < 1e-3, "max tile error: {max_error}");
-    }
-}
-
 impl Fdncnn {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, FdncnnError> {
         #[cfg(target_os = "macos")]
@@ -209,5 +182,32 @@ impl Fdncnn {
             let _ = sigma;
             Err(FdncnnError::Unsupported)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct ZeroResidual;
+    impl DenoiseBackend for ZeroResidual {
+        fn infer(&mut self, input: &[f32], _sigma: f32) -> Result<Vec<f32>, FdncnnError> {
+            Ok(vec![0.0; input.len()])
+        }
+    }
+
+    #[test]
+    fn identity_backend_has_no_tile_seams() {
+        let input: Vec<_> = (0..(513 * 389))
+            .map(|i| [i as f32 / 1000.0, 0.2, 0.8])
+            .collect();
+        let mut backend = ZeroResidual;
+        let output = denoise_tiled(&mut backend, &input, 513, 389, 25.0, || false).unwrap();
+        let max_error = output
+            .iter()
+            .zip(input.iter())
+            .flat_map(|(a, b)| a.iter().zip(b.iter()).map(|(x, y)| (x - y).abs()))
+            .fold(0.0f32, f32::max);
+        assert!(max_error < 1e-3, "max tile error: {max_error}");
     }
 }
