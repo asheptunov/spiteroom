@@ -1,0 +1,19 @@
+[package]
+name = "rpe-diagnostics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Deterministic, privacy-allowlisted diagnostic bundles for RawPhotoEditor."
+
+[dependencies]
+crc32fast = "1"
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = "3"
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,55 @@
+{
+  "bundle_schema_version": 1,
+  "app_version": "0.2.0",
+  "build_sha": "0123456789abcdef",
+  "platform": "windows",
+  "architecture": "x86_64",
+  "included_sections": [
+    "app.json",
+    "catalog.json",
+    "panic.txt",
+    "recent-app-log.txt",
+    "renderer.json",
+    "settings.json",
+    "system.json"
+  ],
+  "omitted_sections": [],
+  "entries": [
+    {
+      "name": "app.json",
+      "uncompressed_bytes": 60,
+      "sha256": "2958a16f05e07eadef0d90ab1ad39785c3a27a82a8fd4e3556dbe7c16c7075ad"
+    },
+    {
+      "name": "catalog.json",
+      "uncompressed_bytes": 26,
+      "sha256": "d2f40af15ad79e3ee7d7107d5ccd793dd42ad7d5a688f59a30a7ef8f8c1252ea"
+    },
+    {
+      "name": "panic.txt",
+      "uncompressed_bytes": 20,
+      "sha256": "e40ebbd390c64f3e9c7e3e30535889193c514b7e4651ff647ecbe283e17877e5"
+    },
+    {
+      "name": "recent-app-log.txt",
+      "uncompressed_bytes": 17,
+      "sha256": "faaf74cb5df5cc61834e3bbd1b458763ff553d4985a238259533b975eb91addf"
+    },
+    {
+      "name": "renderer.json",
+      "uncompressed_bytes": 51,
+      "sha256": "b7d45dbb44f555a2f4d59fd3f905fa2693736ae69772fb48ca0113c8438394ad"
+    },
+    {
+      "name": "settings.json",
+      "uncompressed_bytes": 94,
+      "sha256": "e994953932bda1d99a6155fa47074f379ee678c4860093752ad1c9f6d3dc64a1"
+    },
+    {
+      "name": "system.json",
+      "uncompressed_bytes": 56,
+      "sha256": "b8bc525775fe8367001bcc37bf679a2b3dd7594fc87c4683d69e996549854212"
+    }
+  ],
+  "total_uncompressed_bytes": 324
+}
