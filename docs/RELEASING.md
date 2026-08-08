@@ -2,9 +2,9 @@
 
 This project ships user-facing builds from SemVer tags named `vX.Y.Z`. Build
 artifacts are packaged as a GitHub Release (two installers for `rpe-gui`: a
-Windows MSI, built with WiX Toolset 7 via `wix build`, and a macOS DMG — a
-universal `RawPhotoEditor.app` you drag to `/Applications`, assembled by
-`scripts/make_macos_bundle.sh`).
+Windows MSI, built with WiX Toolset 7 via `wix build`, and a macOS DMG — an
+Apple Silicon (arm64) `RawPhotoEditor.app` you drag to `/Applications`,
+assembled by `scripts/make_macos_bundle.sh`).
 
 The **update feed and client downloads** are a separate, public mirror:
 <https://gitlab.com/asheptunov/spiteroom-releases> (GitLab project ID
@@ -148,9 +148,16 @@ helper spawned from the old install would race its own uninstall; the Start Menu
 ## Local DMG testing
 
 Local DMG builds run on macOS and use only the base toolchain (`lipo`,
-`codesign`, `hdiutil` ship with Xcode command-line tools). A single-arch local
-build is fine for testing the bundle; the release workflow produces the
-universal binary.
+`codesign`, `hdiutil` ship with Xcode command-line tools).
+
+**macOS releases are Apple Silicon (arm64) only.** `ort` (ONNX Runtime) dropped
+its `x86_64-apple-darwin` binaries as of 2.0.0-rc.12, so the Intel target no
+longer links and no universal binary can be produced. `.github/workflows/release.yml`
+still contains the stale x86_64 + `lipo` steps and `scripts/make_macos_bundle.sh`
+still hardcodes a `-universal.dmg` name; releases are currently built by hand,
+arm64-only, with the DMG renamed to `-arm64.dmg`. Aligning both with reality is
+tracked in #399. See the "Known divergences" section of
+`.claude/skills/release-rpe/SKILL.md` for the procedure that shipped v0.2.0.
 
 ```bash
 version="0.1.0"
@@ -297,7 +304,8 @@ Use the release workflow's manual dispatch before the first real tag release:
    Installed apps, then uninstall it and confirm the app is removed.
 5. macOS: download the DMG, mount it, drag `RawPhotoEditor.app` to
    `Applications`, launch it (right-click → Open on first launch), and confirm
-   it runs on both Apple Silicon and Intel; uninstall by moving it to the Trash.
+   it runs on Apple Silicon; uninstall by moving it to the Trash. (Intel macOS
+   is no longer supported — see "Local DMG testing" above.)
 
 ## Tag release checklist
 
@@ -346,11 +354,16 @@ and Actions is billing-blocked anyway — see #216) — do it manually with
    irrelevant:
 
    ```powershell
-   glab release create vX.Y.Z --ref main -F changelog-notes.md `
+   glab release create vX.Y.Z --repo asheptunov/spiteroom-releases --ref main `
+     -F changelog-notes.md `
      <dir>\RawPhotoEditor-X.Y.Z-x64.msi `
-     <dir>\RawPhotoEditor-X.Y.Z-universal.dmg `
+     <dir>\RawPhotoEditor-X.Y.Z-arm64.dmg `
      <dir>\SHA256SUMS
    ```
+
+   With `--repo`, this runs from any directory — a local clone of the mirror is
+   not required, so step 3's checkout is optional. Use the DMG's actual
+   filename; releases are arm64-only (see "Local DMG testing").
 
    Use the same release notes as the GitHub Release (e.g. `gh release view
    vX.Y.Z --repo asheptunov/raw-photo-editor --json body -q .body` as

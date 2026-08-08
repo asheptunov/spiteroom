@@ -148,6 +148,19 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+      # KNOWN BROKEN: the x86_64 leg below cannot build. `ort` (ONNX Runtime)
+      # dropped Intel macOS binaries as of 2.0.0-rc.12, so
+      # `--target x86_64-apple-darwin` fails to link, and with it the `lipo`
+      # universal step. This job has not run since hosted Actions was disabled
+      # (docs/ci-status.md), so the breakage is latent, not observed red.
+      #
+      # v0.2.0 shipped an **arm64-only** DMG, built by hand per
+      # `.claude/skills/release-rpe/SKILL.md` ("Known divergences"). Before
+      # re-enabling this workflow, drop the x86_64 build + `lipo` and have
+      # `scripts/make_macos_bundle.sh` name the DMG for its actual arch (it
+      # still hardcodes `-universal.dmg`). Tracked in #399. Do not "fix" this
+      # by reinstating Intel support without first confirming that ort ships
+      # an x86_64 macOS runtime again.
       - name: Build universal GUI binary
         run: |
           cargo build -p rpe-gui --release --target aarch64-apple-darwin

@@ -11,6 +11,15 @@
 #   <out-dir>/RawPhotoEditor.app          (staged, signed)
 #   <out-dir>/RawPhotoEditor-X.Y.Z-universal.dmg
 #
+# NOTE: the "-universal" suffix is hardcoded and is now a misnomer. `ort` (ONNX
+# Runtime) dropped Intel macOS, so releases build arm64-only and the operator
+# renames the output to "-arm64.dmg" afterwards (see the "Known divergences"
+# section of .claude/skills/release-rpe/SKILL.md). The suffix is cosmetic to
+# update clients — rpe_update's select_asset matches on file extension only —
+# but SHA256SUMS must be generated from the final filename. If you fix this to
+# derive the suffix from `lipo -archs`, update that skill and release.yml too.
+# Tracked in #399.
+#
 # Not CI-specific: does not read $GITHUB_* and can be run on a maintainer Mac
 # against a single-arch local build.
 set -euo pipefail
