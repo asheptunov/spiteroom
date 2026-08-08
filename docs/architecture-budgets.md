@@ -16,6 +16,13 @@ back, so it grew for two years. This document defines the budgets that push
 back, the enforcer that measures them, and the increments that pay off the
 existing debt.
 
+**Context cost is how the problem became visible, not why it matters.** Token
+volume is easy to measure, so it is what surfaced first — but it is the least of
+the four costs the next section documents, and a plan that optimizes for it
+would pick the wrong increments in the wrong order. The budgets exist to force
+decomposition; the *reason* to decompose is that `RpeApp`'s 81 flat fields
+encode invariants the compiler cannot see, and that has already shipped bugs.
+
 ## The root cause is a build-system fact, not discipline
 
 `crates/rpe-gui/Cargo.toml` declares `[[bin]]` and no `[lib]`:
@@ -42,6 +49,121 @@ That single fact produces the rest:
 
 Fixing the file without fixing the build fact just means it grows back. Adding a
 `[lib]` target is therefore Increment 1, not an afterthought.
+
+## What the 81 fields already cost
+
+Four costs, in descending order of how much they hurt. Every claim below is
+sourced; none of it is projected harm.
+
+### 1. Two shipped bugs, both still only prevented by discipline
+
+**#245 — masking stayed live behind a before/after comparison.** Entering any
+comparison shell left `mask_edit` alive, so the coverage overlay and gradient
+handles drew over the *before* image and "a primary drag still edited masks the
+user couldn't see." `mask_edit` and `before_after` are separate fields with
+nothing relating them, and the issue names three independent leak paths.
+
+**`4958a84` — undo/redo inside crop mode wrote a stale rect back.** `working.crop`
+and `crop_edit.crop` are two copies of one fact; undo mutated the first while an
+open overlay held the second. The fix created `sync_crop_edit`, whose own doc
+comment states the failure mode (`main.rs:2513`).
+
+Both were fixed by **adding a manual reset call**, not by making the bad state
+unrepresentable. That distinction is the whole argument: `git log -S` shows the
+`sync_crop_edit`/`sync_mask_edit` pair being re-added by every later feature that
+opened a new mutation path — history restore (`2c7bc36`), snapshots (`4349f6f`),
+versions (`3a90024`), and again in unmerged presets work (`83259e6`). A fix that
+must be reapplied per feature is a recurring tax, not a fix.
+
+### 2. Invariants written as prose instead of types
+
+Eleven field doc-comments instruct a human to remember something a type could
+enforce — *"kept in sync with edits"* (`main.rs:445`), *"refreshed alongside
+`assets`"* (`:449`), *"must not carry unsubmitted text over"* (`:468`), *"reset
+whenever the active Develop version changes"* (`:513`), *"kept synchronized with
+the canvas-owning crop and mask sessions"* (`:545`). Restoring them costs **36
+hand-placed reset calls across 19 methods**; `reload_assets` alone is called from
+9 methods, and `sync_working` clears 9 fields by hand on every photo switch.
+
+`set_develop_tool_mode` ends in a `debug_assert!` (`main.rs:2545`) enumerating
+the **4 legal combinations out of 16** for `(develop_tool_mode, crop_edit,
+mask_edit)` — a runtime check doing a sum type's job. It is already bypassed:
+`enter_crop_mode` (`main.rs:6326`) sets `mask_edit = None` directly, around both
+the setter and the assertion.
+
+The tax compounds. Commit `24213b7` added one field (`tag_suggestion_index`) and
+had to extend an existing reset block to keep it honest. Open issue **#347**
+proposes a cached Library view model with a *twelfth* manual invariant, listing
+its invalidation set exhaustively in prose — and its own header records that
+review caught that set being wrong in a way that would have made the app
+*slower*. A human enumerating an invalidation set over `RpeApp` got it wrong
+before a line was written.
+
+### 3. The borrow checker charges rent, per frame
+
+Rust cannot prove two field sets are disjoint across a `&mut self` call, so the
+code clones to escape the borrow. Thirteen comments in `main.rs` document doing
+exactly this; `main.rs:956` says it outright — "rather than fighting the borrow
+checker."
+
+- `stage_working` (`main.rs:3131`) clones `DevelopSettings` on **every develop
+  edit**. That type ends in `masks: Vec<Mask>` → `Vec<MaskComponent>` →
+  `Brush { strokes: Vec<BrushStroke> }`, so it deep-copies every brush stroke the
+  user has ever painted. Three more sites do the same (`:2278`, `:2456`, `:2493`).
+- `main.rs:5083` clones a ~7 MB RGBA preview buffer every frame the clipping
+  overlay is visible.
+- `main.rs:4205` and `:5427` allocate a `PathBuf` (and a `String`) per visible
+  asset per frame — discarding `visible_assets_ordered`'s deliberate no-clone
+  design (`main.rs:1760`) with an explicit `drop(visible)`.
+- `history_versions_controls` (`:8626`) and `snapshot_versions_controls` (`:8683`)
+  clone whole `Vec`s of `DevelopSettings`-bearing entries per frame, though their
+  loops read only `id`/`label`/`created_at`. Their sibling
+  `version_picker_controls` (`:8504`) was hand-optimized to avoid precisely this
+  and documents why. **The mitigation does not generalize** — it has to be
+  rediscovered per method, and twice it wasn't.
+
+Notably *not* supported: the claim that these methods are tangled. The widest
+`&mut self` method touches 19 of 81 fields; the three longest touch 14, 7, and 7.
+Field sets are small and coherent. The problem is that the compiler cannot see
+they are disjoint, not that the code reaches everywhere.
+
+### 4. Testability, including two places where shipped code ≠ tested code
+
+`cfg(not(test))` appears **exactly twice in the entire crate**, both in `main.rs`
+(`:7508` update feed, `:7670` keymap save). The released binary runs different
+code than the test binary, because the update endpoint and the keymap save path
+cannot be injected into an 81-field struct without rewriting its constructor.
+Those forks are propped up by two `#[cfg(test)]` *fields* (`keymap_path`,
+`update_feed_base_url`) and two `#[cfg(test)]` methods (`visible_items`,
+`visible_sections`) — eight `#[cfg(test)]` sites in production code, serving
+three call sites. For contrast, the seven `#[cfg(test)]` items in the crate's
+already-decomposed modules are all additive fixtures; **none forks behavior**.
+
+The setup cost is measurable against the crate's own decomposed modules:
+
+| Test target | Tests | Median code lines | Median lines before first assert |
+|---|---|---|---|
+| `settings.rs` | 18 | 3.0 | 2.0 |
+| `crop_tests.rs` | 30 | 7.5 | 2.0 |
+| `keymap_tests.rs` | 28 | 12.0 | 2.5 |
+| `main_smoke.rs` (`RpeApp`) | 236 | **19.5** | **8.0** |
+
+Same crate, same framework, same authors: a test against a decomposed module is
+**2.6–6.5× shorter**. Across `main_smoke.rs`, **82.5% of test lines are setup**
+(4,208 of 5,098), and 204 of 236 tests build a full `RpeApp` — with an in-memory
+SQLite catalog — to assert things like "adding a blank tag is a no-op". Fourteen
+tests spin up catalog + app + session purely to reach
+`rpe_catalog::group_ids_ordered`, which is already pure and in another crate.
+
+And **15,147 lines of `rpe-gui` production code sit under no line-coverage gate
+at all** (`scripts/ci/jobs/test.sh:26` excludes the crate; 10,166 of those lines
+are `main.rs`). That cannot change while the crate is a `[[bin]]`, and it cannot
+become a `[lib]` while `RpeApp` and its 189 methods are private items in
+`main.rs`.
+
+There is one clean negative result worth recording: **no test is skipped,
+ignored, or commented out** anywhere in the crate. The damage is not missing
+tests. It is the price of the tests that exist.
 
 ## Principles
 
@@ -240,21 +362,34 @@ Increment 0 sibling files that only need the public API can move there.
 Enforcer + `arch-budget.toml` land here, with the remaining debt seeded and
 issue-linked.
 
-**Increments 2–10 — decompose `RpeApp`'s 81 fields into owned sub-states.** The
-field list already clusters cleanly, and each cluster has a matching method
-group in the 189:
+**Increments 2–10 — make each documented invariant unrepresentable.**
 
-| # | Sub-state | Fields | Notes |
-|---|---|---|---|
-| 2 | `UpdateFlow` | 8 | cleanest seam; `update_check.rs`/`update_install.rs` already exist |
-| 3 | `ExportFlow` | 2 | small, proves the pattern on a second seam |
-| 4 | `SettingsFlow` | 5 | `settings.rs`/`keymap.rs` already exist |
-| 5 | `ImportFlow` | 7 | `import.rs` already exists |
-| 6 | `ToolState` | 5 | crop/mask/subject; `crop.rs`/`subject_select.rs` exist |
-| 7 | `LibraryBrowse` | 15 | filter/sort/group/tag |
-| 8 | `DevelopEdit` | 15 | working settings, history, snapshots, versions |
-| 9 | `PreviewState` | ~20 | **largest merge hazard — schedule solo** |
-| 10 | `Overlays` | 5 | status, integrity, tags, delete prompt |
+Ordering is by **which unenforced invariant is costing the most**, not by field
+count and not by which seam is easiest. An earlier draft of this plan ordered by
+size and led with `UpdateFlow` because it was the cleanest cut; that optimizes
+for the metric that is easiest to measure rather than the harm that is actually
+being done. The two clusters that have already shipped bugs now come first, and
+the largest cluster comes last.
+
+Every increment names the *specific artifact it deletes*. Line count is a
+side effect. If an increment lands and its artifact is still there, it did not
+succeed, however many lines moved.
+
+| # | Sub-state | Fields | Deletes | Why here |
+|---|---|---|---|---|
+| 2 | `TagInput` | 4 | the 3-line reset block, `24213b7`'s tax | Cheapest real invariant — proves the pattern in one session. `tag_input` becomes unreadable except for the asset that owns it, and the autocomplete filter becomes a pure fn that needs no kittest harness. |
+| 3 | `CanvasMode` | 4 | `debug_assert!` at `main.rs:2545`, the bypass at `:6326` | Collapses `develop_tool_mode` + `crop_edit` + `mask_edit` + `before_after` into one enum. **Makes #245 unrepresentable** — you cannot be masking and comparing at once if they are variants. 4 legal states of 16 becomes 4 of 4. |
+| 4 | `SettingsFlow` + `UpdateFlow` | 13 | **both `cfg(not(test))` forks**, all 4 `#[cfg(test)]` fields/methods | After this the shipped binary and the tested binary run the same code. Sequenced early because every later increment's tests inherit the confidence. `settings.rs`/`keymap.rs`/`update_check.rs` already exist. |
+| 5 | `ImportFlow` | 7 | the `take()`/put-back dance at `:6419`–`:6660` | Also unifies three different coping strategies for one problem (`import_overlay` takes, `export_dialog` and `settings_overlay` each clone per frame). |
+| 6 | `ExportFlow` + `Overlays` | 7 | 2 per-frame overlay clones | Mop-up of the small independent flows; low risk, keeps momentum between the two large increments. |
+| 7 | `LibraryBrowse` | 15 | `:4205` + `:5427` per-frame `PathBuf`/`String` churn | **Must land before #347.** #347 wants a cached view model with a manual `invalidate_view()`; if the cache lives inside the type that owns its inputs it is invalidated by construction, and the twelfth hand-maintained invariant never exists. Doing these in the other order adds the debt this epic is paying off. |
+| 8–9 | `DevelopVersionState` | 15 | `sync_working`'s 9-field clear, the duplicated block in `finish_version_change`, the `sync_crop_edit`/`sync_mask_edit` call pairs | The `4958a84` cluster. Two increments because it is the most-edited state in the app. **Run solo** — it conflicts with any concurrent develop-mode lane. |
+| 10 | `PreviewState` | ~20 | the ~7 MB/frame clone at `:5083`, the `Vec<DevelopSettings>` clones at `:8626`/`:8683` | Largest and last: by here the surrounding state is already owned elsewhere, so the borrow conflicts that force these clones have mostly dissolved on their own. |
+
+Field counts are the intended grouping, not a measured partition — the exact
+membership of the two largest clusters gets settled when their increment is
+planned, and a few fields (`session`, `images`) stay on the root type because
+everything genuinely needs them. Treat the counts as ±2.
 
 **Increments 11–13 — the other over-budget files:** `rpe-core/src/render.rs`
 (5,142), `rpe-catalog/src/store.rs` (2,222), `rpe-core/src/{mask,develop}.rs`
@@ -262,13 +397,19 @@ group in the 189:
 
 ### Risk
 
-The realistic failure mode is **stalling at increment 3**, not gaming the
-budgets — a half-decomposed `RpeApp` is worse than either end state. Mitigation:
-file increments 1–13 as numbered issues *before* the enforcer merges, so the
-`[debt]` entries point at real tracked work rather than at nothing.
+The realistic failure mode is **stalling midway**, not gaming the budgets — a
+half-decomposed `RpeApp` is worse than either end state.
 
-Increment 9 is the one to be careful with. It touches the most-edited state in
-the app and will conflict with any concurrent develop-mode lane; run it alone.
+Two mitigations. File increments 1–13 as numbered issues *before* the enforcer
+merges, so the `[debt]` entries point at tracked work rather than at nothing. And
+note that the ordering above is itself a hedge: increments 2–5 are the cheap ones
+*and* the ones that delete a shipped-bug class or a `cfg(not(test))` fork, so a
+run that stalls after increment 5 has still retired both live bug classes and
+both behavior forks. A stall is then an unfinished refactor rather than a
+regression.
+
+Increments 8–10 are the ones to be careful with. They touch the most-edited
+state in the app; run each alone, in its own lane.
 
 ## Judgement calls
 
