@@ -49,7 +49,11 @@ import release_metadata
 import release_notes
 
 SRC_RE = re.compile(r"^(crates/[^/]+)/src/.+\.rs$")
-TESTFILE_RE = re.compile(r"(^|/)(tests?/|.+_test\.rs$|.+\.trycmd$)")
+# `_tests.rs` / `_smoke.rs` cover the `#[path]` test siblings that live next to
+# the module they test (see docs/architecture-budgets.md P4). Those sit under
+# `src/`, so without them a PR that only edits GUI tests reads as "changed source,
+# no tests" and demands a spurious `no-e2e:`.
+TESTFILE_RE = re.compile(r"(^|/)(tests?/|.+_tests?\.rs$|.+_smoke\.rs$|.+\.trycmd$)")
 VERIFY_HEADER_RE = re.compile(
     r"^#{1,6}\s*how to (verify|reproduce).*$", re.IGNORECASE | re.MULTILINE
 )

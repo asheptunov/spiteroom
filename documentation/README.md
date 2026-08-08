@@ -10,6 +10,7 @@ flow, algorithms) — not every function. For task tracking see
 | --- | --- |
 | [architecture.md](architecture.md) | Crate layout, the engine/view split, how a photo flows from disk to screen. |
 | [render-pipeline.md](render-pipeline.md) | How a RAW mosaic becomes a viewable sRGB image: stages, data structures, algorithms. |
+| [../docs/architecture-budgets.md](../docs/architecture-budgets.md) | Size/coupling budgets that keep files and types small, and the plan to pay off existing debt. |
 | [../docs/CATALOG-COMPAT.md](../docs/CATALOG-COMPAT.md) | Catalog schema versioning, backups, integrity checks, and recovery. |
 | [../docs/RELEASE_NOTES.md](../docs/RELEASE_NOTES.md) | Release-note audience, style, structure, platform language, and semantic review. |
 | [../docs/RELEASING.md](../docs/RELEASING.md) | How app versions, changelog entries, and release artifacts are produced. |
