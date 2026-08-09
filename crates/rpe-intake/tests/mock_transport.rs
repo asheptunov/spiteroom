@@ -206,9 +206,37 @@ fn rate_limit_and_server_failures_are_retryable_even_without_json() {
 }
 
 #[test]
-fn non_loopback_plain_http_endpoint_is_rejected() {
-    assert!(matches!(
-        UreqTransport::new("http://example.com", Duration::from_secs(1)),
-        Err(TransportError::InsecureEndpoint)
-    ));
+fn endpoint_validation_parses_authority_and_scheme_structurally() {
+    for rejected in [
+        "http://example.com",
+        "http://localhost:80@evil.example",
+        "http://evil@localhost:80",
+        "http://localhost.evil:80",
+        "http://127.0.0.1.example:80",
+        "ftp://localhost:21",
+        "https://",
+        "https://example.com?route=evil",
+        "https://example.com#fragment",
+    ] {
+        assert!(
+            matches!(
+                UreqTransport::new(rejected, Duration::from_secs(1)),
+                Err(TransportError::InsecureEndpoint)
+            ),
+            "expected endpoint to be rejected: {rejected}"
+        );
+    }
+
+    for accepted in [
+        "http://127.0.0.1:8080",
+        "http://127.255.255.254:8080",
+        "http://[::1]:8080",
+        "http://LOCALHOST:8080/",
+        "https://intake.spiteroom.app",
+    ] {
+        assert!(
+            UreqTransport::new(accepted, Duration::from_secs(1)).is_ok(),
+            "expected endpoint to be accepted: {accepted}"
+        );
+    }
 }

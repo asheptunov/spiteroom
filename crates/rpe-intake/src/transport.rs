@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use thiserror::Error;
+use url::{Host, Url};
 
 use crate::contract::{ApiError, Receipt, RouteClass};
 
@@ -76,9 +77,8 @@ impl UreqTransport {
 
     pub fn new(endpoint: impl Into<String>, timeout: Duration) -> Result<Self, TransportError> {
         let endpoint = endpoint.into().trim_end_matches('/').to_string();
-        if !is_allowed_endpoint(&endpoint) {
-            return Err(TransportError::InsecureEndpoint);
-        }
+        let parsed = Url::parse(&endpoint).map_err(|_| TransportError::InsecureEndpoint)?;
+        validate_endpoint(&parsed)?;
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
             .http_status_as_error(false)
@@ -131,9 +131,28 @@ fn map_ureq_error(error: ureq::Error) -> TransportError {
     }
 }
 
-fn is_allowed_endpoint(endpoint: &str) -> bool {
-    endpoint.starts_with("https://")
-        || endpoint.starts_with("http://127.0.0.1:")
-        || endpoint.starts_with("http://localhost:")
-        || endpoint.starts_with("http://[::1]:")
+fn validate_endpoint(endpoint: &Url) -> Result<(), TransportError> {
+    if !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return Err(TransportError::InsecureEndpoint);
+    }
+
+    let host = endpoint.host().ok_or(TransportError::InsecureEndpoint)?;
+    let allowed = match endpoint.scheme() {
+        "https" => true,
+        "http" => match host {
+            Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+            Host::Ipv4(address) => address.is_loopback(),
+            Host::Ipv6(address) => address.is_loopback(),
+        },
+        _ => false,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(TransportError::InsecureEndpoint)
+    }
 }
