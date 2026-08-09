@@ -1,0 +1,26 @@
+# Tracked cargo aliases — shorthands for launching the two binaries by hand.
+#
+#   cargo gui                  # debug rpe-gui, default per-user catalog
+#   cargo gui path/to.rpedb    # open a specific catalog (GUI's positional arg 1)
+#   cargo gui-release          # optimized build, for real-speed decode/render
+#   cargo rpe --catalog X list # the CLI (its [[bin]] is `rpe`, not `rpe-cli`)
+#
+# This file is committed; the sibling `.cargo/config.toml` is gitignored because
+# it carries machine-specific settings (the sccache `rustc-wrapper`, which fails
+# the build outright on a machine without sccache — see CONTRIBUTING.md "Build
+# cache"). Keeping the aliases here lets them survive a fresh clone without
+# dragging that machine-local state along.
+#
+# Cargo only auto-loads `config.toml`, so a checkout picks these up via the
+# `include = ["aliases.toml"]` line in `.cargo/config.toml`. A clone with no
+# config.toml of its own gets no aliases until it creates one; see CONTRIBUTING.
+#
+# `[alias]` is a separate table from `[build]`, and cargo merges tables across
+# its config walk-up even though the *nearest* `[build]` wins outright. So a
+# lane worktree's own `.cargo/config.toml` (which shadows `[build]` wholesale —
+# see AGENTS.md "Parallel work lanes") still inherits these aliases, as long as
+# the lane defines no `[alias]` of its own. Verified from a live lane.
+[alias]
+gui = "run -p rpe-gui --"
+gui-release = "run -p rpe-gui --release --"
+rpe = "run -p rpe-cli --bin rpe --"

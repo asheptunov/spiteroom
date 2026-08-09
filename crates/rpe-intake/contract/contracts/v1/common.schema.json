@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intake.spiteroom.app/contracts/v1/common.schema.json",
+  "$defs": {
+    "shortText": {"type": "string", "minLength": 1, "maxLength": 256, "x-maxUtf8Bytes": 256, "x-limit": "short_text_bytes"},
+    "longText": {"type": "string", "minLength": 1, "maxLength": 16384, "x-maxUtf8Bytes": 16384, "x-limit": "long_text_bytes"},
+    "utcTimestamp": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$"},
+    "uuidV4": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "uuidV7": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "attachment": {
+      "type": "object", "additionalProperties": false,
+      "required": ["attachment_id", "media_type", "byte_length", "sha256", "role"],
+      "properties": {
+        "attachment_id": {"type": "string", "pattern": "^att_[A-Za-z0-9_-]{16,64}$"},
+        "media_type": {"type": "string", "enum": ["application/json", "application/x-minidump", "application/x-spiteroom-diagnostics+zip", "application/zip", "text/plain"]},
+        "byte_length": {"type": "integer", "minimum": 0, "maximum": 10485760, "x-limit": "attachment_bytes"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "role": {"type": "string", "enum": ["diagnostics", "native_crash_dump", "panic_backtrace", "supporting_text"]}
+      }
+    },
+    "consent": {
+      "type": "object", "additionalProperties": false,
+      "required": ["disclosure_version", "actioned_at", "report_content", "diagnostic_attachment"],
+      "properties": {
+        "disclosure_version": {"$ref": "#/$defs/shortText"},
+        "actioned_at": {"$ref": "#/$defs/utcTimestamp"},
+        "report_content": {"type": "boolean"},
+        "diagnostic_attachment": {"type": "boolean"}
+      }
+    }
+  }
+}

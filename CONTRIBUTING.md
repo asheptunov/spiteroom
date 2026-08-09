@@ -151,6 +151,33 @@ cargo run -p rpe-cli -- --catalog /tmp/t.rpedb import ./samples
 cargo run -p rpe-gui -- /tmp/t.rpedb
 ```
 
+### Shorthands (`cargo gui`, `cargo rpe`)
+
+The two app commands above have tracked aliases, so day-to-day launching is
+short:
+
+```bash
+cargo gui                       # debug rpe-gui, default per-user catalog
+cargo gui /tmp/t.rpedb          # open a specific catalog
+cargo gui-release               # optimized build (real-speed decode/render)
+cargo rpe --catalog /tmp/t.rpedb import ./samples
+```
+
+They live in the committed `.cargo/aliases.toml`, but cargo only auto-loads
+`config.toml` — so they activate via an `include` line from the repo-root
+`.cargo/config.toml`, which is **gitignored** (see **Build cache** below). A
+fresh clone therefore has the alias file but no aliases until it creates that
+config:
+
+```toml
+# .cargo/config.toml — machine-local, not committed
+include = ["aliases.toml"]
+```
+
+Add the `[build]` sccache wrapper to the same file if you use it. Worktree lanes
+inherit the aliases automatically: `[alias]` merges across cargo's config
+walk-up, unlike `[build]`, which the nearest file shadows outright.
+
 To reproduce the full CI suite on your machine — for when Actions minutes are
 exhausted, or to catch platform-specific failures the Linux runner can't (e.g. a
 `clippy` lint in a `#[cfg(target_os = "macos")]` branch) — run
