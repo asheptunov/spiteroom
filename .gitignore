@@ -3,9 +3,15 @@
 **/target
 Cargo.lock.bak
 
-# Local, machine-specific cargo config (e.g. WSL target-dir redirect). Keeping
-# this out of the repo so checkouts on macOS/Windows build with defaults.
+# Local, machine-specific cargo config (e.g. the sccache rustc-wrapper, WSL
+# target-dir redirect). Keeping this out of the repo so checkouts on
+# macOS/Windows build with defaults. `.cargo/aliases.toml` is the exception:
+# it holds only the `cargo gui` / `cargo rpe` shorthands, no machine state, and
+# is pulled in by an `include` from the local config.toml.
 /.cargo/
+!/.cargo/
+/.cargo/*
+!/.cargo/aliases.toml
 
 # Build artifacts (target dir is redirected to native fs, but ignore anyway)
 *.rlib
