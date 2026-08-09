@@ -1,0 +1,1 @@
+{"schema_version":"1","error_id":"018f1f6e-7b3c-7a10-8c2d-123456789abd","submission_id":"123e4567-e89b-42d3-a456-426614174000","code":"idempotency_conflict","message":"The submission ID was already used for different content.","retryable":false}

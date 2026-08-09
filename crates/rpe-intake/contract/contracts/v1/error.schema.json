@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intake.spiteroom.app/contracts/v1/error.schema.json",
+  "title": "Submission error v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "error_id", "submission_id", "code", "message", "retryable"],
+  "properties": {
+    "schema_version": {"type": "string", "const": "1"},
+    "error_id": {"$ref": "common.schema.json#/$defs/uuidV7"},
+    "submission_id": {"type": ["string", "null"], "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "code": {"type": "string", "enum": ["validation_failed", "unsupported_schema_version", "unknown_kind", "route_mismatch", "invalid_submission_id", "invalid_submitted_at", "submitted_at_too_far_future", "invalid_utf8", "request_too_large", "attachment_total_too_large", "idempotency_conflict", "telemetry_not_enabled", "rate_limited", "temporarily_unavailable", "internal_error"]},
+    "message": {"$ref": "common.schema.json#/$defs/shortText"},
+    "retryable": {"type": "boolean"}
+  },
+  "oneOf": [
+    {"properties": {"code": {"enum": ["validation_failed", "unsupported_schema_version", "unknown_kind", "route_mismatch", "invalid_submission_id", "invalid_submitted_at", "submitted_at_too_far_future", "invalid_utf8", "request_too_large", "attachment_total_too_large", "idempotency_conflict", "telemetry_not_enabled"]}, "retryable": {"const": false}}},
+    {"properties": {"code": {"enum": ["rate_limited", "temporarily_unavailable", "internal_error"]}, "retryable": {"const": true}}}
+  ]
+}

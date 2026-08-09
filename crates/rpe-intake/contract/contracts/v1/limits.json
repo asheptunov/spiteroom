@@ -1,0 +1,1 @@
+{"$schema":"https://json-schema.org/draft/2020-12/schema","schema_version":"1","limits":{"short_text_bytes":256,"long_text_bytes":16384,"list_items":20,"attachment_count":8,"attachment_bytes":10485760,"attachment_total_bytes":20971520,"request_bytes":1048576,"telemetry_events":100}}

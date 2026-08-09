@@ -1,0 +1,1 @@
+{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://intake.spiteroom.app/contracts/v1/payloads/diagnostic_report.schema.json","type":"object","additionalProperties":false,"required":["summary","diagnostic_attached"],"properties":{"summary":{"$ref":"../common.schema.json#/$defs/longText"},"diagnostic_attached":{"type":"boolean"}}}
