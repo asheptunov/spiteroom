@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update", "crates/rpe-ai"]
+members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update", "crates/rpe-ai", "crates/rpe-diagnostics"]
 
 [workspace.package]
 version = "0.2.0"
@@ -24,6 +24,7 @@ future_incompatible = { level = "deny", priority = -1 }
 # Internal crates
 rpe-core = { path = "crates/rpe-core" }
 rpe-catalog = { path = "crates/rpe-catalog" }
+rpe-diagnostics = { path = "crates/rpe-diagnostics" }
 rpe-update = { path = "crates/rpe-update" }
 rpe-ai = { path = "crates/rpe-ai" }
 

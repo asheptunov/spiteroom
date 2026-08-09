@@ -4040,6 +4040,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpe-diagnostics"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "rpe-gui"
 version = "0.2.0"
 dependencies = [
