@@ -15,6 +15,7 @@ mod app_paths;
 mod color_wheel;
 mod crop;
 mod develop_preview;
+mod diagnostics;
 mod export;
 mod import;
 mod keymap;
@@ -442,6 +443,12 @@ struct RpeApp {
     subject_error: Option<String>,
     /// Open export-configuration overlay (File → Export), if any.
     export_dialog: Option<ExportDialog>,
+    /// Privacy preview for an explicitly user-initiated local diagnostic export.
+    diagnostics_dialog: Option<diagnostics::DiagnosticsDialog>,
+    /// Test-only replacement for the native diagnostics save picker.
+    #[cfg(test)]
+    diagnostics_save_path: Option<PathBuf>,
+
     /// In-memory snapshot of the catalog, kept in sync with edits. Ordered
     /// like [`Catalog::all_assets`] and indexed by id (see [`AssetSnapshot`]).
     assets: AssetSnapshot,
@@ -1607,6 +1614,10 @@ impl RpeApp {
             before_after: BeforeAfter::default(),
             exporter: Exporter::default(),
             subject: subject_select::SubjectSelector::default(),
+            diagnostics_dialog: None,
+            #[cfg(test)]
+            diagnostics_save_path: None,
+
             subject_error: None,
             export_dialog: None,
             assets: AssetSnapshot::default(),
@@ -3969,6 +3980,7 @@ impl RpeApp {
         self.export_overlay(&ctx);
         self.settings_overlay_ui(&ctx);
         self.integrity_overlay_ui(&ctx);
+        self.diagnostics_overlay_ui(&ctx);
         self.manage_tags_overlay_ui(&ctx);
         self.delete_overlay_ui(&ctx);
         self.hide_folder_overlay_ui(&ctx);
@@ -4063,6 +4075,15 @@ impl RpeApp {
                     }
                     if ui.button("Check Catalog Integrity…").clicked() {
                         self.open_integrity_overlay();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .button("Export Diagnostic Bundle…")
+                        .on_hover_text("Review and save privacy-redacted support diagnostics")
+                        .clicked()
+                    {
+                        self.open_diagnostics_overlay();
                         ui.close();
                     }
                     if ui.button("Manage Tags…").clicked() {
@@ -6840,6 +6861,139 @@ impl RpeApp {
         self.status = format!("exporting {} image(s)…", jobs.len());
         self.exporter.start(ctx, jobs, format);
         true
+    }
+
+    fn open_diagnostics_overlay(&mut self) {
+        self.open_diagnostics_with_input(diagnostics::collect(&self.settings));
+    }
+
+    fn open_diagnostics_with_input(&mut self, input: rpe_diagnostics::BundleInput) {
+        match diagnostics::DiagnosticsDialog::new(input) {
+            Ok(dialog) => self.diagnostics_dialog = Some(dialog),
+            Err(error) => self.status = format!("diagnostic preview failed: {error}"),
+        }
+    }
+
+    fn diagnostics_destination(&mut self) -> Option<PathBuf> {
+        #[cfg(test)]
+        if self.diagnostics_save_path.is_some() {
+            return self.diagnostics_save_path.take();
+        }
+        platform::pick_diagnostics_bundle(diagnostics::DEFAULT_BUNDLE_NAME)
+    }
+
+    fn diagnostics_overlay_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.diagnostics_dialog.take() else {
+            return;
+        };
+        let mut keep_open = true;
+        let mut save = false;
+        let mut cancel = false;
+
+        egui::Window::new("Diagnostic Bundle Preview")
+            .collapsible(false)
+            .resizable(true)
+            .default_width(680.0)
+            .max_height(680.0)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut keep_open)
+            .show(ctx, |ui| {
+                ui.label(
+                    "Review the privacy-redacted information below. Nothing is uploaded; Save locally writes only the checked sections.",
+                );
+                ui.label(format!(
+                    "Bundle schema v{} · {} selected",
+                    dialog.preview.schema_version,
+                    dialog.included.len()
+                ));
+                ui.separator();
+
+                egui::ScrollArea::vertical()
+                    .id_salt("diagnostics_preview_sections")
+                    .max_height(470.0)
+                    .show(ui, |ui| {
+                        for section in &dialog.preview.sections {
+                            let available = section.contents.is_some();
+                            let mut included = dialog.included.contains(&section.name);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(
+                                        available,
+                                        egui::Checkbox::new(&mut included, section.archive_name),
+                                    )
+                                    .changed()
+                                {
+                                    if included {
+                                        dialog.included.insert(section.name);
+                                    } else {
+                                        dialog.included.remove(&section.name);
+                                    }
+                                }
+                                match section.uncompressed_bytes {
+                                    Some(bytes) => {
+                                        ui.weak(format!("{} bytes", bytes));
+                                    }
+                                    None => {
+                                        ui.weak(
+                                            section
+                                                .omitted_reason
+                                                .as_deref()
+                                                .unwrap_or("not available"),
+                                        );
+                                    }
+                                }
+                            });
+                            if let Some(contents) = &section.contents {
+                                egui::CollapsingHeader::new(format!(
+                                    "Preview {}",
+                                    section.archive_name
+                                ))
+                                .id_salt(("diagnostics_section", section.name))
+                                .show(ui, |ui| {
+                                    let mut visible = contents.clone();
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut visible)
+                                            .font(egui::TextStyle::Monospace)
+                                            .desired_width(f32::INFINITY)
+                                            .desired_rows(7)
+                                            .interactive(false),
+                                    );
+                                });
+                            }
+                            ui.separator();
+                        }
+                    });
+
+                if let Some(error) = &dialog.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Save locally…").clicked() {
+                        save = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if save {
+            if let Some(path) = self.diagnostics_destination() {
+                let path = diagnostics::bundle_path(path);
+                match dialog.build_selected().and_then(|bytes| {
+                    rpe_diagnostics::write_bundle(&path, &bytes).map_err(|error| error.to_string())
+                }) {
+                    Ok(()) => {
+                        self.status = format!("saved diagnostic bundle to {}", path.display());
+                        return;
+                    }
+                    Err(error) => dialog.error = Some(format!("Could not save bundle: {error}")),
+                }
+            }
+        }
+        if keep_open && !cancel {
+            self.diagnostics_dialog = Some(dialog);
+        }
     }
 
     fn open_settings_overlay(&mut self) {
@@ -10167,3 +10321,7 @@ fn truncate(s: &str, n: usize) -> String {
 #[cfg(test)]
 #[path = "main_smoke.rs"]
 mod smoke;
+
+#[cfg(test)]
+#[path = "diagnostics_ui_tests.rs"]
+mod diagnostics_ui_tests;

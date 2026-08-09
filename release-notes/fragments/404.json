@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "404",
+  "section": "Added",
+  "area": "Export",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Review privacy-redacted diagnostic details, exclude individual sections, and save the exact selected bundle locally for support."
+}
