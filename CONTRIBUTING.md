@@ -202,7 +202,7 @@ reach worktree lanes:** each lane writes its own `.cargo/config.toml` (for a
 per-lane `target-dir`), and cargo uses the *nearest* config in its walk-up
 without merging `[build]` tables across files — so a lane's config shadows the
 root's wrapper entirely. Lanes must restate `rustc-wrapper = "sccache"` in their
-own config; the lane template in `AGENTS.md` (**Parallel work lanes → Create a
+own config; the lane template in `docs/parallel-lanes.md` (**Create a
 lane**) already does this. Without it, every new lane cold-builds all
 dependencies and `--show-stats` won't move for lane builds.
 

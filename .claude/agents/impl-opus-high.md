@@ -27,6 +27,6 @@ Do not set `isolation: worktree` for this agent. The harness's own worktree
 support branches from the default branch and does not carry the gitignored
 per-lane `.cargo/config.toml`, so a harness-created worktree builds into an
 unmanaged target dir with no shared sccache. Instead, follow the repo's own
-documented lane procedure in `AGENTS.md` under "Parallel work lanes" —
+documented lane procedure in `docs/parallel-lanes.md` —
 including its disk admission check before creating the lane — to create your
 own worktree and cargo config.

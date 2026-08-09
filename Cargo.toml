@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
 members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update", "crates/rpe-ai"]
+# `tools/arch-budget` is a lint tool, not part of the product. Excluding it
+# keeps `syn` out of the shipped dependency tree and keeps `cargo build/test
+# --workspace` from compiling it on every run. `scripts/ci/jobs/arch.sh` lints,
+# tests, and runs it separately, so it is not unchecked — just not a member.
+exclude = ["tools/arch-budget"]
 
 [workspace.package]
 version = "0.2.0"

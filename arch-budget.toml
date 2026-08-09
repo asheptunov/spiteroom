@@ -1,0 +1,279 @@
+# Architecture budgets — see docs/architecture-budgets.md for the reasoning.
+#
+# Checked by `tools/arch-budget/`, run by `scripts/ci/jobs/arch.sh`, which
+# `scripts/ci-local.sh` includes in both `--fast` and the full job list.
+#
+# The numbers below are set so that ~80% of files and ~98% of types pass today.
+# A budget that fails everything is one nobody can act on; one that fails
+# nothing changes no behavior.
+
+[budgets]
+# P1 — a type has a bounded surface. Summed across every `impl` block for the
+# type, workspace-wide, so splitting `impl RpeApp` in two changes nothing.
+methods_per_type = 20
+impl_lines_per_type = 400
+
+# P2 — a type has bounded state. The method threshold exempts plain data
+# records (config structs, DTOs, serde payloads), which legitimately have many
+# fields and no behavior. Many fields *and* many methods is a god object.
+fields_per_type = 15
+fields_exempt_at_or_below_methods = 5
+
+# P5 — a file is readable in one sitting. Two numbers, because one number lets
+# a file hide behind its test module or get "fixed" by deleting tests.
+production_lines_per_file = 400
+total_lines_per_file = 600
+
+# P5's carve-out. Without it P4 and P5 contradict each other: P4 orders every
+# inline test module over 200 lines out to a sibling, and a flat 600 would then
+# condemn the sibling P4 just mandated. Only a file some `#[cfg(test)]
+# #[path = "..."] mod ...;` actually points at gets this budget.
+test_sibling_lines = 1000
+
+# P4 — tests live outside the file they test. 200 leaves room for the
+# genuinely local unit test while making "just add it to the bottom of the
+# file" stop being free.
+inline_test_module_lines = 200
+
+# P3 — every crate exposes a library; main.rs is argument parsing and a call
+# into it, nothing else.
+main_rs_lines = 50
+
+# P6 — dependencies stay few. Direct deps only, workspace or external.
+crate_fan_out = 8
+
+# P6 — dependencies point one way. An internal dependency must sit at a
+# strictly lower rank than the crate declaring it, which forbids cycles and
+# upward edges without enumerating pairs. Every workspace crate needs an entry;
+# an unranked crate is reported rather than silently skipped.
+[layering.ranks]
+rpe-core = 0
+rpe-ai = 0
+rpe-update = 0
+rpe-catalog = 1
+rpe-cli = 2
+rpe-gui = 2
+
+# ---------------------------------------------------------------------------
+# The debt.
+#
+# Append-forbidden: CI compares this list against `git show <merge-base>:
+# arch-budget.toml` and fails if an `id` was added, so a new violation cannot
+# be waived in the commit that introduces it. Removing an entry is always
+# allowed — that is the whole point. An entry whose violation is gone fails the
+# build too, so the list can only ever describe the present; clear it with
+# `cargo run --manifest-path tools/arch-budget/Cargo.toml -- --fix`.
+#
+# `issue` is required (P9): every entry points at the increment that will
+# delete it. `note` is the magnitude and is documentation only.
+# ---------------------------------------------------------------------------
+
+[[debt]]
+id = "crate-fan-out:rpe-catalog"
+issue = 400
+note = "9 direct deps / 8"
+
+[[debt]]
+id = "crate-fan-out:rpe-core"
+issue = 400
+note = "10 direct deps / 8"
+
+[[debt]]
+id = "crate-fan-out:rpe-gui"
+issue = 400
+note = "14 direct deps / 8"
+
+[[debt]]
+id = "crate-missing-lib:rpe-cli"
+issue = 400
+note = "has a [[bin]] target and no [lib]"
+
+[[debt]]
+id = "crate-missing-lib:rpe-gui"
+issue = 386
+note = "has a [[bin]] target and no [lib]"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-catalog/src/import.rs"
+issue = 400
+note = "757 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-catalog/src/model.rs"
+issue = 400
+note = "475 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-catalog/src/query.rs"
+issue = 400
+note = "655 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-catalog/src/store.rs"
+issue = 397
+note = "2222 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-cli/src/main.rs"
+issue = 400
+note = "1365 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-core/src/denoise.rs"
+issue = 400
+note = "418 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-core/src/develop.rs"
+issue = 398
+note = "1031 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-core/src/mask.rs"
+issue = 398
+note = "675 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-core/src/render.rs"
+issue = 396
+note = "2643 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-core/src/xmp.rs"
+issue = 400
+note = "523 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-gui/src/crop.rs"
+issue = 400
+note = "769 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-gui/src/develop_preview.rs"
+issue = 400
+note = "704 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-gui/src/keymap.rs"
+issue = 400
+note = "1097 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-gui/src/main.rs"
+issue = 386
+note = "10169 production lines / 400"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-catalog/src/import.rs"
+issue = 400
+note = "837 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-catalog/src/model.rs"
+issue = 400
+note = "655 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-catalog/src/query.rs"
+issue = 400
+note = "655 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-catalog/src/store.rs"
+issue = 397
+note = "2222 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-cli/src/main.rs"
+issue = 400
+note = "1401 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-core/src/develop.rs"
+issue = 398
+note = "1031 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-core/src/mask.rs"
+issue = 398
+note = "675 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-core/src/render.rs"
+issue = 396
+note = "2643 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-gui/src/crop.rs"
+issue = 400
+note = "769 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-gui/src/develop_preview.rs"
+issue = 400
+note = "704 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-gui/src/keymap.rs"
+issue = 400
+note = "1097 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-gui/src/main.rs"
+issue = 386
+note = "10169 lines / 600"
+
+[[debt]]
+id = "main-lines:crates/rpe-cli/src/main.rs"
+issue = 400
+note = "1401 lines / 50"
+
+[[debt]]
+id = "main-lines:crates/rpe-gui/src/main.rs"
+issue = 386
+note = "10169 lines / 50"
+
+[[debt]]
+id = "test-sibling-lines:crates/rpe-core/src/mask_tests.rs"
+issue = 398
+note = "1388 lines / 1000"
+
+[[debt]]
+id = "test-sibling-lines:crates/rpe-core/src/render_tests.rs"
+issue = 396
+note = "2496 lines / 1000"
+
+[[debt]]
+id = "test-sibling-lines:crates/rpe-gui/src/main_smoke.rs"
+issue = 386
+note = "7724 lines / 1000"
+
+[[debt]]
+id = "type-fields:rpe-core::DevelopSettings"
+issue = 398
+note = "20 fields / 15 (crates/rpe-core/src/develop.rs)"
+
+[[debt]]
+id = "type-fields:rpe-gui::RpeApp"
+issue = 373
+note = "81 fields / 15 (crates/rpe-gui/src/main.rs)"
+
+[[debt]]
+id = "type-impl-lines:rpe-catalog::Catalog"
+issue = 397
+note = "1744 impl lines / 400 (crates/rpe-catalog/src/store.rs)"
+
+[[debt]]
+id = "type-impl-lines:rpe-gui::RpeApp"
+issue = 373
+note = "7809 impl lines / 400 (crates/rpe-gui/src/main.rs)"
+
+[[debt]]
+id = "type-methods:rpe-catalog::Catalog"
+issue = 397
+note = "71 methods / 20 (crates/rpe-catalog/src/store.rs)"
+
+[[debt]]
+id = "type-methods:rpe-gui::RpeApp"
+issue = 373
+note = "189 methods / 20 (crates/rpe-gui/src/main.rs)"

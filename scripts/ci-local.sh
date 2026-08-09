@@ -7,7 +7,7 @@
 #                       [--pr-body-file PATH] [--pr-title TITLE] [JOB ...]
 #
 #   (no args)   run every job (full CI parity)
-#   --fast      run local-only checkpoint jobs: lint quick-test transcripts deny gate
+#   --fast      run local-only checkpoint jobs: lint arch quick-test transcripts deny gate
 #   --list      print the job names and exit
 #   --base REF  compare branch/ref for changed files and diff coverage [default: main]
 #   JOB ...     run only the named jobs, in the given order
@@ -25,8 +25,8 @@ cd "$repo_root"
 source "$repo_root/scripts/ci/lib.sh"
 orig_args=("$@")
 
-ALL_JOBS=(lint quick-test test parity bench transcripts deny gate)
-FAST_JOBS=(lint quick-test transcripts deny gate)
+ALL_JOBS=(lint arch quick-test test parity bench transcripts deny gate)
+FAST_JOBS=(lint arch quick-test transcripts deny gate)
 base_ref="$(default_base_ref)"
 pr_body_file=""
 pr_title=""
@@ -48,7 +48,7 @@ while [[ $# -gt 0 ]]; do
 	--pr-body-file) [[ $# -ge 2 && -n "$2" ]] || { echo "--pr-body-file requires a path" >&2; exit 2; }; pr_body_file="$2"; shift 2 ;;
 	--pr-title) [[ $# -ge 2 && -n "$2" ]] || { echo "--pr-title requires a title" >&2; exit 2; }; pr_title="$2"; shift 2 ;;
 	-h | --help) usage; exit 0 ;;
-	lint | quick-test | test | parity | bench | transcripts | deny | gate) jobs+=("$1"); shift ;;
+	lint | arch | quick-test | test | parity | bench | transcripts | deny | gate) jobs+=("$1"); shift ;;
 	*) echo "unknown argument: $1" >&2; echo "run '$0 --list' for job names, '$0 --help' for usage" >&2; exit 2 ;;
 	esac
 done
@@ -73,7 +73,7 @@ run_job() {
 	local -a args=()
 	script="scripts/ci/jobs/$job.sh"
 	case "$job" in
-	test) args+=(--base "$base_ref") ;;
+	arch | test) args+=(--base "$base_ref") ;;
 	gate)
 		args+=(--base "$base_ref")
 		[[ -z "$pr_body_file" ]] || args+=(--pr-body-file "$pr_body_file")

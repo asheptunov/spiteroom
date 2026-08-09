@@ -38,17 +38,17 @@ and it doesn't, while every other crate in the workspace has one. The only place
 a GUI test can live is an inline `#[cfg(test)]` module, which is why `main.rs`
 carried 7,753 lines of tests inside itself. Increment 0 moved them to a
 `#[path]` sibling, which is the same compilation target — the constraint is
-unchanged until Increment 1 adds the `[lib]`.
+unchanged until Increment 1b adds the `[lib]`.
 
 That single fact produces the rest:
 
 - Tests must be inline, so the file is half tests.
 - Helpers the tests need must be in the same file, so extraction is discouraged.
-- `RpeApp` accumulates: 189 methods, 81 fields, 8,573 lines of `impl`.
+- `RpeApp` accumulates: 189 methods, 81 fields, 7,809 lines of `impl`.
 - No target exists that a size check could even attach to.
 
 Fixing the file without fixing the build fact just means it grows back. Adding a
-`[lib]` target is therefore Increment 1, not an afterthought.
+`[lib]` target is therefore Increment 1b, not an afterthought.
 
 ## What the 81 fields already cost
 
@@ -233,7 +233,8 @@ proves — while making "just add it to the bottom of the file" stop being free.
 **≤ 400 production lines** and **≤ 600 total lines** per `.rs` file.
 
 Two numbers, because one number lets a file hide behind its test module or get
-"fixed" by deleting tests. 80% of the workspace's 101 files already pass both.
+"fixed" by deleting tests. 79% of the workspace's 80 `crates/*/src` files
+already pass both.
 
 **Test siblings carry their own budget: ≤ 1,000 lines.** Without this carve-out
 P4 and P5 contradict each other — P4 orders every inline test module over 200
@@ -245,7 +246,7 @@ code does.
 
 This is a real budget, not an exemption: Increment 0 lands three files over it —
 `main_smoke.rs` (7,724), `render_tests.rs` (2,496), `mask_tests.rs` (1,388) —
-and they are seeded into `[debt]` in Increment 1 along with everything else.
+and they are seeded into `[[debt]]` in Increment 1a along with everything else.
 
 ### P6 — Dependencies point one way and stay few *(enforced)*
 
@@ -268,40 +269,66 @@ that takes data and returns data, not in a method that takes `&mut egui::Ui`.
 
 ### P9 — Debt is named, dated, and linked *(review)*
 
-A budget violation that ships must appear in `arch-budget.toml`'s `[debt]` list
-with an issue number. An unexplained entry is a review failure.
+A budget violation that ships must appear in `arch-budget.toml`'s `[[debt]]`
+list with an issue number. An unexplained entry is a review failure.
 
 ## Thresholds
 
-Worst offender is stated **after Increment 0**, so the numbers match what the
-enforcer will actually print on its first run.
+Every number in the right-hand column is what the enforcer actually printed on
+its first run, after Increment 0. The counts in the row are the number of
+`[[debt]]` entries that budget produced.
 
-| Budget | Limit | Worst after Increment 0 |
-|---|---|---|
-| Methods per type | 20 | `RpeApp` — 189 |
-| `impl` lines per type | 400 | `RpeApp` — 8,573 |
-| Fields per type (>5 methods) | 15 | `RpeApp` — 81 |
-| Production lines per file | 400 | `main.rs` — 10,169 |
-| Total lines per file | 600 | `main.rs` — 10,169 |
-| Test sibling lines | 1,000 | `main_smoke.rs` — 7,724 |
-| Inline test module lines | 200 | none — Increment 0 cleared these |
-| `main.rs` lines | 50 | `rpe-gui` — 10,169 |
-| Crate fan-out | 8 | within budget |
+| Budget | Limit | Entries | Worst offender |
+|---|---|---|---|
+| Methods per type | 20 | 2 | `rpe-gui::RpeApp` — 189 |
+| `impl` lines per type | 400 | 2 | `rpe-gui::RpeApp` — 7,809 |
+| Fields per type (>5 methods) | 15 | 2 | `rpe-gui::RpeApp` — 81 |
+| Production lines per file | 400 | 14 | `rpe-gui/src/main.rs` — 10,169 |
+| Total lines per file | 600 | 12 | `rpe-gui/src/main.rs` — 10,169 |
+| Test sibling lines | 1,000 | 3 | `main_smoke.rs` — 7,724 |
+| Inline test module lines | 200 | 0 | none — Increment 0 cleared these |
+| `main.rs` lines | 50 | 2 | `rpe-gui` — 10,169 |
+| Crate fan-out | 8 | 3 | `rpe-gui` — 14 direct deps |
+| Crate missing `[lib]` | — | 2 | `rpe-gui`, `rpe-cli` |
+| Crate layering | — | 0 | clean |
 
-These are chosen so that ~80% of files and ~98% of types pass **today**. A
-budget that fails everything is a budget nobody can act on; one that fails
-nothing changes no behavior. Failing the worst fifth is the useful setting.
+**42 entries in total.** That fails 17 of 80 files and 4 of 249 types — ~79% of
+files and ~98% of types pass today. A budget that fails everything is a budget
+nobody can act on; one that fails nothing changes no behavior. Failing the worst
+fifth is the useful setting.
+
+Three of those findings this document did not predict, and they are worth
+naming because the plan above was written without them:
+
+- **`rpe-cli` is a second missing-`[lib]` crate**, with a 1,401-line `main.rs`.
+  Everything the "root cause is a build-system fact" section says about
+  `rpe-gui` is true of it too, at a seventh the scale.
+- **`rpe-catalog::Catalog` is a second god object** — 71 methods, 1,744 `impl`
+  lines. Smaller than `RpeApp` and it is not the one that shipped bugs, but it
+  is the same shape.
+- **`rpe-core::DevelopSettings` carries 20 fields.** That is the type
+  `stage_working` deep-clones on every develop edit (cost #3 above), so its
+  width and that clone are the same problem seen twice.
+
+These are tracked in #400 (long tail), #397 (`store.rs`), and #398
+(`develop.rs`) rather than folded into the `RpeApp` increments.
 
 ## The enforcer
 
-**Not built yet — this section is the design, and Increment 1 implements it.**
-Nothing described below exists on disk today; `tools/arch-budget/`,
-`arch-budget.toml`, and `scripts/ci/jobs/arch.sh` are all Increment 1
-deliverables. Until then the budgets above are review-cited, not machine-checked.
+`tools/arch-budget/` is a small Rust binary that parses the workspace with `syn`
+and checks P1–P6 against `arch-budget.toml`. `scripts/ci/jobs/arch.sh` runs it,
+and `scripts/ci-local.sh` includes `arch` in both `--fast` and the full job list.
 
-The plan: `tools/arch-budget/` — a small Rust binary that parses the workspace
-with `syn` and checks P1–P6. Run it with `scripts/ci/jobs/arch.sh`, which
-`scripts/ci-local.sh` will include in both `--fast` and the full job list.
+```bash
+scripts/ci-local.sh arch --base origin/main   # what CI runs
+cargo run --manifest-path tools/arch-budget/Cargo.toml   # just the check
+cargo run --manifest-path tools/arch-budget/Cargo.toml -- --fix --issue 373
+```
+
+`--fix` rewrites the `[[debt]]` list to exactly the violations that exist now,
+preserving each surviving entry's issue number. It is how you clear a stale
+entry after a refactor; it cannot be used to waive a new one, because the
+append-forbidden check below reads the merge base, not the working tree.
 
 Three decisions worth recording:
 
@@ -316,26 +343,83 @@ Three decisions worth recording:
 - **Not `cargo xtask`.** `.cargo/` is gitignored in this repo for the per-lane
   `target-dir` mechanism, so an xtask alias would not be tracked.
 
+### What the checker actually counts
+
+Four judgement calls, recorded because they decide whether a number is
+trustworthy:
+
+- **Trait impls count toward a type's method and `impl`-line totals.** A god
+  object must not be able to hide inside `impl eframe::App for RpeApp`.
+- **A type's "fields" for P2 are its struct fields; for an enum it is the
+  widest variant's payload.** P2 is about how much loose state one *value*
+  carries, not how many shapes it can take.
+- **A file is a test sibling only if some `#[cfg(test)] #[path = "…"] mod …;`
+  actually points at it.** Naming a production file `foo_tests.rs` does not buy
+  it the 1,000-line budget.
+- **A type name defined twice in one crate is skipped, not guessed.** The
+  checker is syntactic — no name resolution — so an ambiguous key would produce
+  a number nobody can act on. Skipping is reported, not silent.
+
+`#[cfg(test)]` code is excluded from type and production-line counts;
+`#[cfg(not(test))]` is not, since that is the production-only fork P4 exists to
+surface.
+
 ### The ratchet
 
 The user directive was: *ratchet, but the refactor immediately follows.*
 
 The ratchet separates **identity** from **magnitude**:
 
-- **Identity** — which items are over budget — lives in `arch-budget.toml`'s
-  `[debt].items` list. This list is **append-forbidden**: CI compares it against
-  the merge base and fails if an entry was added. A new violation cannot be
-  waived by editing the file, only by fixing the code.
-- **Magnitude** — how far over — is recorded inline as a comment next to each
-  entry and is allowed to shrink freely. It is documentation, not a gate;
-  nothing has to be regenerated when a violation gets smaller.
+- **Identity** — which items are over budget — is the set of `id` strings in
+  `arch-budget.toml`'s `[[debt]]` entries. An `id` never embeds a count, a line
+  number, or a platform path separator, so it is stable across machines and
+  across a violation getting better or worse.
+- **Magnitude** — how far over — is each entry's `note`. It is documentation,
+  not a gate; nothing has to be regenerated when a violation shrinks.
 
-Removing an entry is always allowed. That is the whole point.
+```toml
+[[debt]]
+id = "type-fields:rpe-gui::RpeApp"
+issue = 373
+note = "81 fields / 15 (crates/rpe-gui/src/main.rs)"
+```
+
+`issue` is required (P9). An entry pointing at nothing is a review failure, so
+the checker rejects `issue = 0` rather than letting it default.
+
+Three failures, deliberately distinct:
+
+| Failure | Means | Fix |
+|---|---|---|
+| **new** | a violation the code just introduced, not in the file | fix the code |
+| **appended** | a violation that *is* in the file but was not there at the merge base | remove it; fix the code |
+| **stale** | an entry whose violation no longer exists | delete the entry (`--fix`) |
+
+**"appended" is the check that gives the ratchet teeth.** Without it, "new"
+alone is trivially defeated: introduce the violation and waive it in the same
+commit. So the debt list is compared against `git show <merge-base>:
+arch-budget.toml`, not against the working tree. Removing an entry is always
+allowed. That is the whole point.
+
+**"stale" fails the build too**, which is the one surprising choice here. A PR
+that happens to fix an unrelated violation goes red until it deletes the entry —
+a one-line change, or `--fix`. The alternative is a debt list that only ever
+describes the past.
+
+**Moving code does not dodge the ratchet, and that is deliberate.** An `id`
+embeds a path, so relocating 10,000 lines from `main.rs` into a new `app.rs`
+clears `file-total-lines:…/main.rs` as *stale* and raises
+`file-total-lines:…/app.rs` as *new* — which cannot be waived. The increments
+that move large amounts of code (1b especially) therefore have to land the
+split, not the move: every file they create must come in under 600 lines.
+Sequencing helps — #387–#395 shrink `RpeApp` before #386 relocates what is left
+— but there is no arrangement in which a bulk `git mv` passes. There is no
+override flag, on purpose; the escape hatch is to make the code smaller.
 
 ## Increments
 
 Thirteen increments, roughly 22–24 sessions. Each is one lane, one PR, and
-deletes at least one `[debt]` entry.
+deletes at least one `[[debt]]` entry.
 
 **Increment 0 — out-of-line every inline test module over 200 lines.**
 Workspace-wide: ~16,300 lines relocated across 15 files via `#[path]` siblings,
@@ -356,11 +440,24 @@ but narrow: it is a −43% cut to the single worst context cost in the repo, and
 shortens the enforcer's first debt list. It is not the decomposition. That is
 Increments 1–13, and none of the 81 fields have moved yet.
 
-**Increment 1 — give `rpe-gui` a `[lib]`, reduce `main.rs` to a launcher.**
+**Increment 1a — the enforcer.** `tools/arch-budget/`, `arch-budget.toml`
+seeded with the debt that exists after Increment 0, and the `arch` job wired
+into `scripts/ci-local.sh`. Split out of Increment 1 and landed first, on
+purpose: until it exists, this document describes budgets that nothing checks,
+and every PR that lands in the meantime can add debt for free. It touches no
+production Rust.
+
+**Increment 1b — give `rpe-gui` a `[lib]`, reduce `main.rs` to a launcher.**
 Removes the root cause. `crates/rpe-gui/tests/` becomes possible, and the
-Increment 0 sibling files that only need the public API can move there.
-Enforcer + `arch-budget.toml` land here, with the remaining debt seeded and
-issue-linked.
+Increment 0 sibling files that only need the public API can move there. This is
+the first increment that deletes `[[debt]]` entries rather than recording them —
+five of them (#386).
+
+**It cannot be done as a bulk move**, for the reason the ratchet section gives:
+relocating `main.rs` wholesale into `lib.rs` just moves the violation to a new
+path, where it counts as *new* and cannot be waived. Either run it after
+#387–#395 have shrunk `RpeApp`, or land it as a real split into files that are
+each under 600 lines.
 
 **Increments 2–10 — make each documented invariant unrepresentable.**
 
@@ -391,9 +488,16 @@ membership of the two largest clusters gets settled when their increment is
 planned, and a few fields (`session`, `images`) stay on the root type because
 everything genuinely needs them. Treat the counts as ±2.
 
-**Increments 11–13 — the other over-budget files:** `rpe-core/src/render.rs`
-(5,142), `rpe-catalog/src/store.rs` (2,222), `rpe-core/src/{mask,develop}.rs`
-(2,066 / 2,010).
+**Increments 11–13 — the other over-budget files**, at their post-Increment-0
+sizes: `rpe-core/src/render.rs` (2,643 + a 2,496-line sibling, #396),
+`rpe-catalog/src/store.rs` (2,222, and `Catalog`'s 71 methods / 1,744 `impl`
+lines, #397), `rpe-core/src/{mask,develop}.rs` (675 + a 1,388-line sibling /
+1,031, plus `DevelopSettings`'s 20 fields, #398).
+
+**The long tail (#400)** is everything the enforcer found that no increment
+above claims: nine more over-budget files, `rpe-cli`'s missing `[lib]`, and the
+three crate fan-out failures. It is a bucket, not a sprint — 21 of the 42
+`[[debt]]` entries point at it, and each can be cleared on its own.
 
 ### Risk
 
@@ -401,7 +505,8 @@ The realistic failure mode is **stalling midway**, not gaming the budgets — a
 half-decomposed `RpeApp` is worse than either end state.
 
 Two mitigations. File increments 1–13 as numbered issues *before* the enforcer
-merges, so the `[debt]` entries point at tracked work rather than at nothing. And
+merges, so the `[[debt]]` entries point at tracked work rather than at nothing —
+done: #385–#400, and every one of the 42 entries names one of them. And
 note that the ordering above is itself a hedge: increments 2–5 are the cheap ones
 *and* the ones that delete a shipped-bug class or a `cfg(not(test))` fork, so a
 run that stalls after increment 5 has still retired both live bug classes and
@@ -415,7 +520,7 @@ state in the app; run each alone, in its own lane.
 
 Two, recorded because they were decided rather than derived:
 
-- **`rpe-gui` stays exempt from the ≥80% diff-coverage gate.** Increment 1 makes
+- **`rpe-gui` stays exempt from the ≥80% diff-coverage gate.** Increment 1b makes
   the crate's code coverable for the first time, which would otherwise turn a
   refactor into a test-writing project. Revisit after increment 10, when there
   is something coherent to cover.

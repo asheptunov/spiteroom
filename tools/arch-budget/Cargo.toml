@@ -1,0 +1,40 @@
+[package]
+name = "arch-budget"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Checks the architecture budgets in docs/architecture-budgets.md and ratchets the recorded debt."
+
+# Deliberately NOT part of the product workspace: `syn` must never enter the
+# shipped dependency tree, and `cargo build/test --workspace` should not compile
+# a lint tool on every run.
+#
+# The empty `[workspace]` below is what makes this its own workspace root, and
+# it is load-bearing rather than redundant with the root manifest's `exclude`.
+# Lanes live at `.claude/worktrees/<lane>/` *inside* the main checkout, so
+# `exclude` in a lane's root only tells cargo "not this workspace" — it then
+# keeps walking up and finds the main checkout's manifest, and the build fails
+# with "current package believes it's in a workspace when it's not". An explicit
+# `[workspace]` stops the walk unconditionally.
+[workspace]
+
+# A lint tool nobody attaches a debugger to, on the `--fast` path. Dropping
+# debug info and optimizing the dependency tree measured: cold build 23s -> 15s,
+# target dir 297MB -> 103MB (which lanes pay per-lane, against
+# RPE_DISK_LANE_BUDGET_GB), and the check itself 800ms -> 275ms.
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[dependencies]
+anyhow = "1"
+# `span-locations` is what makes `.span().start().line` work on a file parsed
+# from a string. Without it every span reports line 0 and the line budgets
+# silently pass.
+proc-macro2 = { version = "1", features = ["span-locations"] }
+serde = { version = "1", features = ["derive"] }
+syn = { version = "2", features = ["full", "parsing", "printing"] }
+toml = "0.8"
+walkdir = "2"
