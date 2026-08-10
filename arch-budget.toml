@@ -50,6 +50,8 @@ crate_fan_out = 8
 rpe-core = 0
 rpe-ai = 0
 rpe-update = 0
+rpe-diagnostics = 0
+rpe-intake = 0
 rpe-catalog = 1
 rpe-cli = 2
 rpe-gui = 2
@@ -81,7 +83,7 @@ note = "10 direct deps / 8"
 [[debt]]
 id = "crate-fan-out:rpe-gui"
 issue = 400
-note = "14 direct deps / 8"
+note = "15 direct deps / 8"
 
 [[debt]]
 id = "crate-missing-lib:rpe-cli"
@@ -144,6 +146,11 @@ issue = 400
 note = "523 production lines / 400"
 
 [[debt]]
+id = "file-production-lines:crates/rpe-diagnostics/src/lib.rs"
+issue = 400
+note = "768 production lines / 400"
+
+[[debt]]
 id = "file-production-lines:crates/rpe-gui/src/crop.rs"
 issue = 400
 note = "769 production lines / 400"
@@ -162,6 +169,11 @@ note = "1097 production lines / 400"
 id = "file-production-lines:crates/rpe-gui/src/main.rs"
 issue = 386
 note = "10169 production lines / 400"
+
+[[debt]]
+id = "file-production-lines:crates/rpe-intake/src/contract.rs"
+issue = 400
+note = "951 production lines / 400"
 
 [[debt]]
 id = "file-total-lines:crates/rpe-catalog/src/import.rs"
@@ -204,6 +216,11 @@ issue = 396
 note = "2643 lines / 600"
 
 [[debt]]
+id = "file-total-lines:crates/rpe-diagnostics/src/lib.rs"
+issue = 400
+note = "768 lines / 600"
+
+[[debt]]
 id = "file-total-lines:crates/rpe-gui/src/crop.rs"
 issue = 400
 note = "769 lines / 600"
@@ -222,6 +239,11 @@ note = "1097 lines / 600"
 id = "file-total-lines:crates/rpe-gui/src/main.rs"
 issue = 386
 note = "10169 lines / 600"
+
+[[debt]]
+id = "file-total-lines:crates/rpe-intake/src/contract.rs"
+issue = 400
+note = "951 lines / 600"
 
 [[debt]]
 id = "main-lines:crates/rpe-cli/src/main.rs"

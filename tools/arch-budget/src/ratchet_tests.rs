@@ -93,17 +93,19 @@ fn raising_a_budget_is_the_other_way_to_erase_debt_and_is_rejected() {
     )
     .unwrap();
     let report = compare(&[v("a")], &now, Some(&before));
-    assert_eq!(report.loosened, vec!["main_rs_lines: 50 -> 20000".to_string()]);
+    assert_eq!(
+        report.loosened,
+        vec!["main_rs_lines: 50 -> 20000".to_string()]
+    );
     assert!(!report.is_clean());
 }
 
 #[test]
 fn tightening_a_budget_is_always_allowed() {
     let before = base(&[("a", 373)]);
-    let now = Config::parse(
-        &manifest(&[("a", 373)]).replace("main_rs_lines = 50", "main_rs_lines = 40"),
-    )
-    .unwrap();
+    let now =
+        Config::parse(&manifest(&[("a", 373)]).replace("main_rs_lines = 50", "main_rs_lines = 40"))
+            .unwrap();
     let report = compare(&[v("a")], &now, Some(&before));
     assert!(report.loosened.is_empty());
     assert!(report.is_clean());

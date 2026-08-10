@@ -46,6 +46,16 @@ fn run() -> Result<bool> {
     let cfg = Config::load(&args.manifest)?;
     let violations = checks::run(&workspace, &cfg);
 
+    // A checker that scanned nothing passes everything, and would do it
+    // silently. Say what was actually measured.
+    println!(
+        "arch-budget: scanned {} crates, {} files, {} types under {}",
+        workspace.crates.len(),
+        workspace.files.len(),
+        workspace.types.len(),
+        args.root.display()
+    );
+
     if args.fix {
         // Every entry needs `issue = <N>` (P9), and `0` is how "none" is
         // spelled — so silently defaulting to it would have `--fix` author a

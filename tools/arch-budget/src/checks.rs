@@ -22,6 +22,15 @@ impl Violation {
     }
 }
 
+/// Whether a type breaches any of P1/P2. Shared with the ambiguity check so
+/// the two can never disagree about what "over budget" means.
+fn over_any_type_budget(ty: &crate::scan::TypeInfo, cfg: &Config) -> bool {
+    let b = &cfg.budgets;
+    ty.methods > b.methods_per_type
+        || ty.impl_lines > b.impl_lines_per_type
+        || (ty.methods > b.fields_exempt_at_or_below_methods && ty.fields > b.fields_per_type)
+}
+
 pub fn run(ws: &Workspace, cfg: &Config) -> Vec<Violation> {
     let b = &cfg.budgets;
     let mut out = Vec::new();
@@ -33,16 +42,21 @@ pub fn run(ws: &Workspace, cfg: &Config) -> Vec<Violation> {
         // nothing of ours to bound, so skipping is right and silent.
         //
         // `definitions > 1` means one crate-qualified name covers several
-        // types and any count would be a guess. Skipping that *silently* would
-        // be an escape hatch — adding a second, `#[cfg]`-erased definition of a
-        // god object would delete its budget entries — so the ambiguity is
-        // itself a violation, and one that cannot be waived in the same commit.
+        // types and no count can be attributed to either. Two small private
+        // structs that happen to share a name in different modules
+        // (rpe-update's `RawRelease`) are legitimate, so that alone is not
+        // reported. But skipping *unconditionally* would be an escape hatch:
+        // adding a decoy definition next to a god object would delete its
+        // budget entries. So ambiguity is tolerated only while the merged
+        // counts are within budget — the moment hiding would gain something,
+        // the ambiguity itself becomes the violation.
         if ty.definitions != 1 {
-            if ty.definitions > 1 {
+            if ty.definitions > 1 && over_any_type_budget(ty, cfg) {
                 out.push(Violation::new(
                     format!("type-ambiguous:{}::{}", ty.krate, ty.name),
                     format!(
-                        "{} definitions under one name; budgets cannot be attributed ({})",
+                        "{} definitions under one name, together over budget; \
+                         budgets cannot be attributed ({})",
                         ty.definitions, ty.def_file
                     ),
                 ));

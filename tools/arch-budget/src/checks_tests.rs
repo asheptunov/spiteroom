@@ -40,7 +40,6 @@ fn ws(files: Vec<RustFile>, types: Vec<TypeInfo>, crates: Vec<CrateInfo>) -> Wor
 fn rs(path: &str, total: usize, inline_test: usize, sibling: bool) -> RustFile {
     RustFile {
         path: path.to_string(),
-        krate: "core".to_string(),
         total_lines: total,
         inline_test_lines: inline_test,
         largest_inline_test: inline_test,
@@ -212,4 +211,20 @@ fn external_dependencies_count_toward_fan_out_but_not_layering() {
         )],
     ));
     assert_eq!(got, BTreeSet::from(["crate-fan-out:core".to_string()]));
+}
+
+#[test]
+fn two_small_types_sharing_a_name_are_not_a_violation() {
+    // rpe-update really does define a private `RawRelease` in both github.rs
+    // and gitlab.rs. Nothing is hidden by that, so nothing is reported.
+    let t = TypeInfo {
+        krate: "update".into(),
+        name: "RawRelease".into(),
+        def_file: "crates/update/src/github.rs".into(),
+        definitions: 2,
+        fields: 4,
+        methods: 0,
+        impl_lines: 10,
+    };
+    assert!(ids(&ws(vec![], vec![t], vec![])).is_empty());
 }

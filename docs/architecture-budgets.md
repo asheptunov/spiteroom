@@ -233,7 +233,7 @@ proves — while making "just add it to the bottom of the file" stop being free.
 **≤ 400 production lines** and **≤ 600 total lines** per `.rs` file.
 
 Two numbers, because one number lets a file hide behind its test module or get
-"fixed" by deleting tests. 79% of the workspace's 80 `crates/*/src` files
+"fixed" by deleting tests. 78% of the workspace's 86 `crates/*/src` files
 already pass both.
 
 **Test siblings carry their own budget: ≤ 1,000 lines.** Without this carve-out
@@ -283,17 +283,17 @@ its first run, after Increment 0. The counts in the row are the number of
 | Methods per type | 20 | 2 | `rpe-gui::RpeApp` — 189 |
 | `impl` lines per type | 400 | 2 | `rpe-gui::RpeApp` — 7,809 |
 | Fields per type (>5 methods) | 15 | 2 | `rpe-gui::RpeApp` — 81 |
-| Production lines per file | 400 | 14 | `rpe-gui/src/main.rs` — 10,169 |
-| Total lines per file | 600 | 12 | `rpe-gui/src/main.rs` — 10,169 |
+| Production lines per file | 400 | 16 | `rpe-gui/src/main.rs` — 10,169 |
+| Total lines per file | 600 | 14 | `rpe-gui/src/main.rs` — 10,169 |
 | Test sibling lines | 1,000 | 3 | `main_smoke.rs` — 7,724 |
 | Inline test module lines | 200 | 0 | none — Increment 0 cleared these |
 | `main.rs` lines | 50 | 2 | `rpe-gui` — 10,169 |
-| Crate fan-out | 8 | 3 | `rpe-gui` — 14 direct deps |
+| Crate fan-out | 8 | 3 | `rpe-gui` — 15 direct deps |
 | Crate missing `[lib]` | — | 2 | `rpe-gui`, `rpe-cli` |
 | Crate layering | — | 0 | clean |
 
-**42 entries in total.** That fails 17 of 80 files and 4 of 249 types — ~79% of
-files and ~98% of types pass today. A budget that fails everything is a budget
+**46 entries in total.** That fails 19 of 86 files and 3 of 301 types — ~78% of
+files and ~99% of types pass today. A budget that fails everything is a budget
 nobody can act on; one that fails nothing changes no behavior. Failing the worst
 fifth is the useful setting.
 
@@ -496,7 +496,7 @@ lines, #397), `rpe-core/src/{mask,develop}.rs` (675 + a 1,388-line sibling /
 
 **The long tail (#400)** is everything the enforcer found that no increment
 above claims: nine more over-budget files, `rpe-cli`'s missing `[lib]`, and the
-three crate fan-out failures. It is a bucket, not a sprint — 21 of the 42
+three crate fan-out failures. It is a bucket, not a sprint — 25 of the 46
 `[[debt]]` entries point at it, and each can be cleared on its own.
 
 ### Risk
@@ -506,7 +506,7 @@ half-decomposed `RpeApp` is worse than either end state.
 
 Two mitigations. File increments 1–13 as numbered issues *before* the enforcer
 merges, so the `[[debt]]` entries point at tracked work rather than at nothing —
-done: #385–#400, and every one of the 42 entries names one of them. And
+done: #385–#400, and every one of the 46 entries names one of them. And
 note that the ordering above is itself a hedge: increments 2–5 are the cheap ones
 *and* the ones that delete a shipped-bug class or a `cfg(not(test))` fork, so a
 run that stalls after increment 5 has still retired both live bug classes and

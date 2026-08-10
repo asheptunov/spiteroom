@@ -82,7 +82,8 @@ fn fix_does_not_duplicate_when_debt_is_the_very_first_line() {
 
 #[test]
 fn fix_regenerates_the_whole_debt_list_from_the_first_entry_down() {
-    let body = format!("{HEAD}\n[[debt]]\nid = \"a\"\nissue = 373\n\n[[debt]]\nid = \"b\"\nissue = 373\n");
+    let body =
+        format!("{HEAD}\n[[debt]]\nid = \"a\"\nissue = 373\n\n[[debt]]\nid = \"b\"\nissue = 373\n");
     let path = temp_manifest(&body);
     let cfg = Config::load(&path).unwrap();
 

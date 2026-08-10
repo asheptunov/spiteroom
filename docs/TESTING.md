@@ -106,7 +106,7 @@ scripts/ci-local.sh --list
 
 Copy `.github/pull_request_template.md` to `.git/pr-body.md`, fill it in, and pass that same file to `--pr-body-file` before a PR exists. With a body file but no title, the gate uses the last commit subject; without a body file and without an open PR, the gate is BLOCKED.
 
-Iterate with `--fast` (or a single named job), then run the full set before pushing. The fast preset is local-only: `lint`, `quick-test`, `transcripts`, `deny`, and `gate`. `quick-test` runs ordinary `cargo test --workspace` without fixture fetching, `RPE_REQUIRE_SAMPLES`, or coverage. The fixture jobs (`test`, `parity`, `bench`) fetch the private RAW fixtures via an authenticated `gh`.
+Iterate with `--fast` (or a single named job), then run the full set before pushing. The fast preset is local-only: `lint`, `arch`, `quick-test`, `transcripts`, `deny`, and `gate`. `arch` enforces `arch-budget.toml` (see `docs/architecture-budgets.md`). `quick-test` runs ordinary `cargo test --workspace` without fixture fetching, `RPE_REQUIRE_SAMPLES`, or coverage. The fixture jobs (`test`, `parity`, `bench`) fetch the private RAW fixtures via an authenticated `gh`.
 
 Run `scripts/ci/bootstrap-tools.sh` once to install Rust components plus the exact auxiliary versions in `scripts/ci/tool-versions.env`. Missing or wrong selected prerequisites are reported as BLOCKED with exit 3. Full mode never silently skips required coverage: `test` requires `cargo-llvm-cov` and `diff-cover`, writes reports to `${RPE_CI_ARTIFACT_DIR:-$repo_root}`, and enforces the 80% diff coverage gate against `--base` (default `main`).
 

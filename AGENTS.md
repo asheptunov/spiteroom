@@ -115,16 +115,16 @@ scripts/ci-local.sh arch --base origin/main               # what CI runs
 cargo run --manifest-path tools/arch-budget/Cargo.toml    # just the check
 ```
 
-**Known violations live in `arch-budget.toml`, and that list may only shrink.**
-CI compares it against the merge base and fails if an `id` was added, so a new
-violation cannot be waived in the commit that introduces it — fix the code. An
-entry whose violation is gone also fails; delete it, or run the tool with
-`--fix`, which rewrites the list to what exists now and keeps each surviving
-entry's issue number. Every entry needs a real `issue`; `issue = 0` is rejected.
+**`arch-budget.toml` records known violations, and may only shrink.** CI
+compares it against the merge base: an added `id` fails, so a violation cannot
+be waived in the commit that introduces it — fix the code. A gone violation
+fails too; delete the entry or run `--fix --issue <N>`, which regenerates the
+list and keeps surviving issue numbers. `issue = 0` is rejected. **Raising a
+budget fails the same way** — a looser threshold would make its entries look
+fixed. Tightening is always allowed.
 
 **Moving code does not clear a budget.** An `id` embeds a path, so relocating an
-oversized file's contents raises a *new* violation at the new path, which cannot
-be waived. Split it.
+oversized file's contents raises a *new*, unwaivable violation. Split it.
 
 Inline tests past 200 lines move to a `#[cfg(test)] #[path = "<stem>_<mod>.rs"]
 mod <mod>;` sibling — same target, same privacy, so no test changes meaning — or
@@ -240,19 +240,21 @@ The gate script (`scripts/pr_gate.py`) rejects the PR unless:
    no-e2e: <reason, e.g. 'pure refactor, covered by existing smoke tests'>
    ```
 3. **Ignored suites stay wired** — every `#[ignore]`-gated suite under
-   `crates/*/tests/` must be invoked by name in some `.github/workflows/*.yml`.
-   A new harness lands with its CI wiring in the same PR.
+   `crates/*/tests/` must be invoked by name in a `scripts/ci/jobs/*.sh` that
+   a workflow itself invokes. A new harness lands with its wiring in the same PR.
 4. **Release impact is explicit** — every PR declares `release-impact: note`
    or `release-impact: none - <reason>`. A note adds a structured fragment,
    generated `Unreleased` prose, and a current independent semantic review.
 5. **Platform impact is explicit** — every PR declares `platform-impact`;
    Windows- or macOS-only scopes require a reason, and cross-platform native
    behavior requires verification on both supported platforms.
-6. **Release notes pass both gates** — objective lint, generated output,
-   fragment reviews, and the current version's whole-release review must agree.
-7. **`CLAUDE.md` stays a stub** — it must import this file (`@AGENTS.md`) and
+6. **`CLAUDE.md` stays a stub** — it must import this file (`@AGENTS.md`) and
    carry no `##` guidance of its own. Add shared rules *here*, not there, so
    Claude and other agents never drift.
+7. **The workspace version is releasable** — `[workspace.package] version` has
+   a matching non-empty `## X.Y.Z` section in `CHANGELOG.md`.
+8. **Release notes pass both gates** — objective lint, generated output,
+   fragment reviews, and the current version's whole-release review must agree.
 
 The gate re-runs on every push, so fixing the description afterwards works —
 `gh pr edit <N> --body "..."`. `pr_gate.py` itself has no flags; it reads
