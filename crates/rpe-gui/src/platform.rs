@@ -137,6 +137,28 @@ pub fn pick_save_file(default_name: &str) -> Option<PathBuf> {
     ])
 }
 
+/// Choose a local destination for a privacy-reviewed diagnostic ZIP.
+#[cfg(not(target_os = "linux"))]
+pub fn pick_diagnostics_bundle(default_name: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Save diagnostic bundle")
+        .set_file_name(default_name)
+        .add_filter("SpiteRoom diagnostic bundle", &["zip"])
+        .save_file()
+}
+
+#[cfg(target_os = "linux")]
+pub fn pick_diagnostics_bundle(default_name: &str) -> Option<PathBuf> {
+    zenity_path(&[
+        "--file-selection",
+        "--save",
+        "--confirm-overwrite",
+        "--title=Save diagnostic bundle",
+        &format!("--filename={default_name}"),
+        "--file-filter=SpiteRoom diagnostic bundle | *.zip",
+    ])
+}
+
 /// Opens `url` in the platform's default browser (issue #180's "open release
 /// page" button). Uses the `open` crate, which shells out to each platform's
 /// native opener (`cmd /C start`, `open`, `xdg-open`) — no extra runtime deps.

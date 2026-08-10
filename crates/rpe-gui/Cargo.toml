@@ -14,6 +14,7 @@ path = "src/main.rs"
 rpe-core.workspace = true
 rpe-catalog.workspace = true
 rpe-update.workspace = true
+rpe-diagnostics.workspace = true
 # AI subject masks (#176): inference + model fetch on a worker thread.
 rpe-ai.workspace = true
 ureq.workspace = true

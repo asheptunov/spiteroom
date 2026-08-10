@@ -4067,6 +4067,7 @@ dependencies = [
  "rpe-ai",
  "rpe-catalog",
  "rpe-core",
+ "rpe-diagnostics",
  "rpe-update",
  "serde",
  "serde_json",
