@@ -3,6 +3,10 @@ name = "arch-budget"
 version = "0.1.0"
 edition = "2021"
 publish = false
+# Its own workspace, so it cannot inherit the root's `license.workspace = true`.
+# Stated explicitly rather than left off: `cargo deny check licenses` runs
+# against this tree too, and an absent field is an `unlicensed` error.
+license = "MIT OR Apache-2.0"
 description = "Checks the architecture budgets in docs/architecture-budgets.md and ratchets the recorded debt."
 
 # Deliberately NOT part of the product workspace: `syn` must never enter the
