@@ -138,7 +138,7 @@ note = "675 production lines / 400"
 [[debt]]
 id = "file-production-lines:crates/rpe-core/src/render.rs"
 issue = 396
-note = "2643 production lines / 400"
+note = "2655 production lines / 400"
 
 [[debt]]
 id = "file-production-lines:crates/rpe-core/src/xmp.rs"
@@ -168,7 +168,7 @@ note = "1097 production lines / 400"
 [[debt]]
 id = "file-production-lines:crates/rpe-gui/src/main.rs"
 issue = 386
-note = "9812 production lines / 400"
+note = "9714 production lines / 400"
 
 [[debt]]
 id = "file-production-lines:crates/rpe-intake/src/contract.rs"
@@ -213,7 +213,7 @@ note = "675 lines / 600"
 [[debt]]
 id = "file-total-lines:crates/rpe-core/src/render.rs"
 issue = 396
-note = "2643 lines / 600"
+note = "2655 lines / 600"
 
 [[debt]]
 id = "file-total-lines:crates/rpe-diagnostics/src/lib.rs"
@@ -238,7 +238,7 @@ note = "1097 lines / 600"
 [[debt]]
 id = "file-total-lines:crates/rpe-gui/src/main.rs"
 issue = 386
-note = "9812 lines / 600"
+note = "9714 lines / 600"
 
 [[debt]]
 id = "file-total-lines:crates/rpe-intake/src/contract.rs"
@@ -253,7 +253,7 @@ note = "1401 lines / 50"
 [[debt]]
 id = "main-lines:crates/rpe-gui/src/main.rs"
 issue = 386
-note = "9812 lines / 50"
+note = "9714 lines / 50"
 
 [[debt]]
 id = "test-sibling-lines:crates/rpe-core/src/mask_tests.rs"
@@ -268,7 +268,7 @@ note = "2496 lines / 1000"
 [[debt]]
 id = "test-sibling-lines:crates/rpe-gui/src/main_smoke.rs"
 issue = 386
-note = "8054 lines / 1000"
+note = "8107 lines / 1000"
 
 [[debt]]
 id = "type-fields:rpe-core::DevelopSettings"
@@ -278,7 +278,7 @@ note = "20 fields / 15 (crates/rpe-core/src/develop.rs)"
 [[debt]]
 id = "type-fields:rpe-gui::RpeApp"
 issue = 373
-note = "40 fields / 15 (crates/rpe-gui/src/main.rs)"
+note = "22 fields / 15 (crates/rpe-gui/src/main.rs)"
 
 [[debt]]
 id = "type-impl-lines:rpe-catalog::Catalog"
@@ -288,7 +288,7 @@ note = "1744 impl lines / 400 (crates/rpe-catalog/src/store.rs)"
 [[debt]]
 id = "type-impl-lines:rpe-gui::RpeApp"
 issue = 373
-note = "7692 impl lines / 400 (crates/rpe-gui/src/main.rs)"
+note = "7663 impl lines / 400 (crates/rpe-gui/src/main.rs)"
 
 [[debt]]
 id = "type-methods:rpe-catalog::Catalog"
@@ -298,4 +298,4 @@ note = "71 methods / 20 (crates/rpe-catalog/src/store.rs)"
 [[debt]]
 id = "type-methods:rpe-gui::RpeApp"
 issue = 373
-note = "188 methods / 20 (crates/rpe-gui/src/main.rs)"
+note = "187 methods / 20 (crates/rpe-gui/src/main.rs)"
