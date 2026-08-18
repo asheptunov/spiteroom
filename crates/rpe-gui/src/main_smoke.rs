@@ -120,10 +120,10 @@ fn mask_before_hold_switches_rendered_output_without_mutating_the_session() {
         source: None,
     });
     active.adjustments.exposure = 2.0;
-    app.working.exposure = 0.5;
-    app.working.masks.push(active);
+    app.develop.working_mut().exposure = 0.5;
+    app.develop.working_mut().masks.push(active);
     app.enter_mask_mode();
-    let settings_json = app.working.to_json().unwrap();
+    let settings_json = app.develop.working().to_json().unwrap();
 
     let raw = DecodedRaw {
         metadata: ImageMetadata {
@@ -163,7 +163,7 @@ fn mask_before_hold_switches_rendered_output_without_mutating_the_session() {
             .image
             .rgba
     };
-    let after = render(&app.working);
+    let after = render(app.develop.working());
 
     // Drive the real configurable semantic binding: key down selects the
     // active-mask-omitted recipe, key up returns to the exact edited output.
@@ -184,8 +184,11 @@ fn mask_before_hold_switches_rendered_output_without_mutating_the_session() {
         harness.state().mask_before_settings().is_none(),
         "release restores the edited recipe"
     );
-    assert_eq!(render(&harness.state().working), after);
-    assert_eq!(harness.state().working.to_json().unwrap(), settings_json);
+    assert_eq!(render(harness.state().develop.working()), after);
+    assert_eq!(
+        harness.state().develop.working().to_json().unwrap(),
+        settings_json
+    );
     let edit = harness.state().mask_edit().expect("still masking");
     assert_eq!(edit.active, Some(0));
     assert!(edit.show_overlay, "coverage-overlay preference survives");
@@ -594,7 +597,7 @@ fn middle_drag_pans_the_zoomed_preview_while_masking() {
     // Masking stayed active and the middle-drag painted no stroke.
     assert!(harness.state().mask_edit().is_some(), "still masking");
     assert!(
-        harness.state().working.masks.is_empty(),
+        harness.state().develop.working().masks.is_empty(),
         "middle-drag painted no stroke"
     );
 }
@@ -935,7 +938,7 @@ fn select_develop_edit_and_cull_persist() {
     assert_eq!(app.session.module(), Module::Develop);
 
     // Edit a slider value and save (what a slider drag does).
-    app.working.exposure = 0.75;
+    app.develop.working_mut().exposure = 0.75;
     app.stage_working(DevelopAction::Auto);
     app.commit_edit();
     assert_eq!(
@@ -994,14 +997,20 @@ fn detail_edits_persist_with_sharpening_and_nr_defaults() {
     app.sync_working();
 
     // A fresh photo carries Lightroom's raw Detail defaults, not zeros.
-    assert_eq!(app.working.sharpen, rpe_core::Sharpen::default());
-    assert_eq!(app.working.sharpen.amount, 40.0);
-    assert_eq!((app.working.color_nr, app.working.luma_nr), (25.0, 0.0));
+    assert_eq!(app.develop.working().sharpen, rpe_core::Sharpen::default());
+    assert_eq!(app.develop.working().sharpen.amount, 40.0);
+    assert_eq!(
+        (
+            app.develop.working().color_nr,
+            app.develop.working().luma_nr
+        ),
+        (25.0, 0.0)
+    );
 
     // A Detail slider edit persists like any other develop adjustment.
-    app.working.sharpen.masking = 55.0;
-    app.working.color_nr = 60.0;
-    app.working.luma_nr = 35.0;
+    app.develop.working_mut().sharpen.masking = 55.0;
+    app.develop.working_mut().color_nr = 60.0;
+    app.develop.working_mut().luma_nr = 35.0;
     app.stage_working(DevelopAction::Auto);
     app.commit_edit();
     let saved = app.session.catalog.get(id).unwrap().unwrap().develop;
@@ -1013,7 +1022,7 @@ fn detail_harness(
     mut app: RpeApp,
     id: rpe_catalog::AssetId,
 ) -> egui_kittest::Harness<'static, RpeApp> {
-    app.history.settled = app.working.clone();
+    app.develop.history.settled = app.develop.working().clone();
     let mut harness = egui_kittest::Harness::new_ui_state(
         move |ui, app: &mut RpeApp| {
             ui.spacing_mut().slider_width = 260.0;
@@ -1115,7 +1124,7 @@ fn slider_description_is_complete() {
     let (mut app, id) = app_in_develop();
     app.set_develop_tool_mode(DevelopToolMode::Mask);
     app.add_brush_mask();
-    app.working.masks[0].components[0].range = Some(RangeMask::default());
+    app.develop.working_mut().masks[0].components[0].range = Some(RangeMask::default());
     let harness = detail_harness(app, id);
     labels.extend(slider_labels(&harness));
 
@@ -1207,11 +1216,11 @@ fn mask_operation_menus_create_the_selected_component_kind_and_op() {
     harness.get_by_label("Rectangle").click();
     harness.run();
     assert!(matches!(
-        harness.state().working.masks[0].components[1].geometry,
+        harness.state().develop.working().masks[0].components[1].geometry,
         MaskGeometry::Rect { .. }
     ));
     assert_eq!(
-        harness.state().working.masks[0].components[1].op,
+        harness.state().develop.working().masks[0].components[1].op,
         CombineOp::Add
     );
 
@@ -1232,7 +1241,10 @@ fn mask_operation_menus_create_the_selected_component_kind_and_op() {
         .expect("subtract menu brush option")
         .click();
     harness.run();
-    let subtract = harness.state().working.masks[0].components.last().unwrap();
+    let subtract = harness.state().develop.working().masks[0]
+        .components
+        .last()
+        .unwrap();
     assert!(matches!(subtract.geometry, MaskGeometry::Brush { .. }));
     assert_eq!(subtract.op, CombineOp::Subtract);
 
@@ -1242,7 +1254,10 @@ fn mask_operation_menus_create_the_selected_component_kind_and_op() {
     harness.run();
     harness.get_by_label("Rectangle").click();
     harness.run();
-    let intersect = harness.state().working.masks[0].components.last().unwrap();
+    let intersect = harness.state().develop.working().masks[0]
+        .components
+        .last()
+        .unwrap();
     assert!(matches!(intersect.geometry, MaskGeometry::Rect { .. }));
     assert_eq!(intersect.op, CombineOp::Intersect);
 }
@@ -1288,12 +1303,12 @@ fn renaming_a_snapshot_to_its_own_key_reports_no_change() {
     harness
         .state_mut()
         .create_develop_snapshot(SnapshotSource::Current);
-    let snapshot_id = harness.state().develop_snapshots[0].id;
+    let snapshot_id = harness.state().develop.develop_snapshots[0].id;
 
     harness.state_mut().snapshot_rename_input = " checkpoint ".to_string();
     harness.state_mut().rename_develop_snapshot(snapshot_id);
     assert_eq!(
-        harness.state().develop_snapshots[0].name,
+        harness.state().develop.develop_snapshots[0].name,
         "Checkpoint",
         "case/whitespace-only rename is a no-op"
     );
@@ -1301,7 +1316,7 @@ fn renaming_a_snapshot_to_its_own_key_reports_no_change() {
 
     harness.state_mut().snapshot_rename_input = "Renamed".to_string();
     harness.state_mut().rename_develop_snapshot(snapshot_id);
-    assert_eq!(harness.state().develop_snapshots[0].name, "Renamed");
+    assert_eq!(harness.state().develop.develop_snapshots[0].name, "Renamed");
     assert_eq!(harness.state().status, "Develop snapshot renamed.");
 }
 
@@ -1313,15 +1328,16 @@ fn renaming_a_snapshot_to_its_own_key_reports_no_change() {
 #[test]
 fn create_version_copies_full_state_and_leaves_source_untouched() {
     let (mut app, _id) = app_in_develop();
-    app.working.exposure = 1.3;
-    app.working.crop = Some(Crop {
+    app.develop.working_mut().exposure = 1.3;
+    app.develop.working_mut().crop = Some(Crop {
         x: 0.1,
         y: 0.05,
         width: 0.8,
         height: 0.7,
         angle: 2.0,
     });
-    app.working
+    app.develop
+        .working_mut()
         .masks
         .push(Mask::from_geometry(default_linear_geometry()));
     app.stage_working(DevelopAction::Auto);
@@ -1332,21 +1348,23 @@ fn create_version_copies_full_state_and_leaves_source_untouched() {
     // not a mutation `create_version`/`select_version` introduce. Compare
     // against the same round-tripped shape so this test tracks "is the
     // copy a faithful one" rather than "did anchor stay literally unset."
-    let source_settings = DevelopSettings::from_json(&app.working.to_json().unwrap()).unwrap();
-    let source_version_id = app.working_version.unwrap();
+    let source_settings =
+        DevelopSettings::from_json(&app.develop.working().to_json().unwrap()).unwrap();
+    let source_version_id = app.develop.working_version.unwrap();
 
     app.create_version();
 
     assert_ne!(
-        app.working_version,
+        app.develop.working_version,
         Some(source_version_id),
         "create_version switches to the new alternative"
     );
     assert_eq!(
-        app.working, source_settings,
+        app.develop.working(),
+        &source_settings,
         "the new version's working state is a full copy of the source's"
     );
-    assert_eq!(app.develop_versions.len(), 2);
+    assert_eq!(app.develop.develop_versions.len(), 2);
     assert!(
         app.status.starts_with("Created Develop version"),
         "status: {}",
@@ -1357,7 +1375,8 @@ fn create_version_copies_full_state_and_leaves_source_untouched() {
     // unchanged by the create.
     app.select_version(source_version_id);
     assert_eq!(
-        app.working, source_settings,
+        app.develop.working(),
+        &source_settings,
         "the source version's state must be untouched by creating an alternative from it"
     );
 }
@@ -1372,13 +1391,14 @@ fn create_version_includes_uncommitted_settled_edit() {
     let (mut app, _id) = app_in_develop();
     // Settled (pointer released) but never explicitly committed by the
     // test - `create_version` must commit it via `resolve_for_version_change`.
-    app.working.exposure = 2.0;
+    app.develop.working_mut().exposure = 2.0;
     app.stage_working(DevelopAction::Auto);
 
     app.create_version();
 
     assert_eq!(
-        app.working.exposure, 2.0,
+        app.develop.working().exposure,
+        2.0,
         "the uncommitted edit survives into the new version"
     );
 }
@@ -1389,38 +1409,39 @@ fn create_version_includes_uncommitted_settled_edit() {
 #[test]
 fn switching_versions_leaks_no_state_from_the_previous_version() {
     let (mut app, id) = app_in_develop();
-    app.working.exposure = 1.0;
+    app.develop.working_mut().exposure = 1.0;
     app.stage_working(DevelopAction::Auto);
     app.commit_edit();
-    let primary_id = app.working_version.unwrap();
-    let primary_settings = app.working.clone();
+    let primary_id = app.develop.working_version.unwrap();
+    let primary_settings = app.develop.working().clone();
 
     app.create_version();
-    let alt_id = app.working_version.unwrap();
+    let alt_id = app.develop.working_version.unwrap();
     assert_ne!(alt_id, primary_id);
 
     // Make the alternative's own distinct edit and commit it.
-    app.working.exposure = -1.5;
-    app.working.contrast = 20.0;
+    app.develop.working_mut().exposure = -1.5;
+    app.develop.working_mut().contrast = 20.0;
     app.stage_working(DevelopAction::Auto);
     app.commit_edit();
-    let alt_settings = app.working.clone();
+    let alt_settings = app.develop.working().clone();
     assert_ne!(alt_settings, primary_settings);
 
     // Undo/redo on the alternative must be its own, non-empty stack now.
-    assert!(!app.history.undo.is_empty());
+    assert!(!app.develop.history.undo.is_empty());
 
     app.select_version(primary_id);
     assert_eq!(
-        app.working, primary_settings,
+        app.develop.working(),
+        &primary_settings,
         "switching back to Primary restores exactly its own state"
     );
     assert!(
-        app.history.undo.is_empty(),
+        app.develop.history.undo.is_empty(),
         "undo/redo must not carry the alternative's history across a version switch"
     );
     assert_eq!(
-        app.working_version,
+        app.develop.working_version,
         Some(primary_id),
         "working_version follows the switch"
     );
@@ -1430,13 +1451,13 @@ fn switching_versions_leaks_no_state_from_the_previous_version() {
     // switched-to version with no session-local edits yet.
     app.undo();
     assert_eq!(
-        app.working, primary_settings,
+        app.develop.working(), &primary_settings,
         "undo immediately after a version switch is a no-op, not a reach into the other version's history"
     );
 
     app.select_version(alt_id);
-    assert_eq!(app.working, alt_settings);
-    assert_eq!(app.working_id, Some(id));
+    assert_eq!(app.develop.working(), &alt_settings);
+    assert_eq!(app.develop.working_id, Some(id));
 }
 
 /// A version action (create/select/delete) must refresh the in-memory
@@ -1451,7 +1472,7 @@ fn version_actions_refresh_the_asset_cache_for_their_own_photo() {
     assert_eq!(app.asset(id).unwrap().versions.version_count, 1);
 
     app.create_version();
-    app.working.exposure = 0.9;
+    app.develop.working_mut().exposure = 0.9;
     app.stage_working(DevelopAction::Auto);
     app.commit_edit();
     assert_eq!(
@@ -1491,12 +1512,13 @@ fn version_actions_refresh_the_asset_cache_for_their_own_photo() {
 fn rename_version_surfaces_collision_suffix_in_status() {
     let (mut app, _id) = app_in_develop();
     app.create_version(); // "Version 2" (or similar) alongside Primary
-    let alt_id = app.working_version.unwrap();
+    let alt_id = app.develop.working_version.unwrap();
 
     app.version_rename_input = "Primary".to_string();
     app.rename_version(alt_id);
 
     let renamed = app
+        .develop
         .develop_versions
         .iter()
         .find(|v| v.id == alt_id)
@@ -1517,14 +1539,14 @@ fn rename_version_surfaces_collision_suffix_in_status() {
 #[test]
 fn rename_version_applies_cleanly_when_no_collision() {
     let (mut app, _id) = app_in_develop();
-    let primary_id = app.working_version.unwrap();
+    let primary_id = app.develop.working_version.unwrap();
 
     app.version_rename_input = "My Primary Edit".to_string();
     app.rename_version(primary_id);
 
-    assert_eq!(app.develop_versions[0].name, "My Primary Edit");
+    assert_eq!(app.develop.develop_versions[0].name, "My Primary Edit");
     assert!(
-        app.develop_versions[0].is_primary,
+        app.develop.develop_versions[0].is_primary,
         "role is unaffected by rename"
     );
     assert_eq!(app.status, "Develop version renamed.");
@@ -1539,7 +1561,7 @@ fn rename_version_applies_cleanly_when_no_collision() {
 #[test]
 fn rename_version_to_its_own_key_reports_no_change_not_a_collision() {
     let (mut app, _id) = app_in_develop();
-    let primary_id = app.working_version.unwrap();
+    let primary_id = app.develop.working_version.unwrap();
 
     // "Primary" already is this version's name - a case-only request
     // must be a no-op, not a report of colliding with itself.
@@ -1547,7 +1569,7 @@ fn rename_version_to_its_own_key_reports_no_change_not_a_collision() {
     app.rename_version(primary_id);
 
     assert_eq!(
-        app.develop_versions[0].name, "Primary",
+        app.develop.develop_versions[0].name, "Primary",
         "case/whitespace-only rename is a no-op"
     );
     assert_eq!(app.status, "Develop version name unchanged.");
@@ -1560,39 +1582,39 @@ fn rename_version_to_its_own_key_reports_no_change_not_a_collision() {
 #[test]
 fn delete_version_resyncs_when_active_else_only_refreshes_list() {
     let (mut app, _id) = app_in_develop();
-    let primary_id = app.working_version.unwrap();
+    let primary_id = app.develop.working_version.unwrap();
 
     app.create_version();
-    let alt_id = app.working_version.unwrap();
-    app.working.exposure = 0.5;
+    let alt_id = app.develop.working_version.unwrap();
+    app.develop.working_mut().exposure = 0.5;
     app.stage_working(DevelopAction::Auto);
     app.commit_edit();
-    assert_eq!(app.develop_versions.len(), 2);
+    assert_eq!(app.develop.develop_versions.len(), 2);
 
     // Delete the active (alt) version: must re-sync back to Primary.
     app.delete_version(alt_id);
     assert_eq!(
-        app.working_version,
+        app.develop.working_version,
         Some(primary_id),
         "deleting the active version returns to Primary"
     );
-    assert_eq!(app.develop_versions.len(), 1);
-    assert!(app.develop_versions[0].is_primary);
+    assert_eq!(app.develop.develop_versions.len(), 1);
+    assert!(app.develop.develop_versions[0].is_primary);
 
     // Create a fresh alternative, then delete it while a *different*
     // version (Primary) is active - selection must stay put.
     app.create_version();
-    let alt2_id = app.working_version.unwrap();
+    let alt2_id = app.develop.working_version.unwrap();
     app.select_version(primary_id);
-    assert_eq!(app.working_version, Some(primary_id));
+    assert_eq!(app.develop.working_version, Some(primary_id));
     app.delete_version(alt2_id);
     assert_eq!(
-        app.working_version,
+        app.develop.working_version,
         Some(primary_id),
         "deleting a non-active version doesn't disturb the current selection"
     );
     assert_eq!(
-        app.develop_versions.len(),
+        app.develop.develop_versions.len(),
         1,
         "the version list refreshes even without a re-sync"
     );
@@ -1604,13 +1626,17 @@ fn delete_version_resyncs_when_active_else_only_refreshes_list() {
 #[test]
 fn delete_version_rejects_primary_without_a_raw_error() {
     let (mut app, _id) = app_in_develop();
-    let primary_id = app.working_version.unwrap();
+    let primary_id = app.develop.working_version.unwrap();
 
     app.delete_version(primary_id);
 
-    assert_eq!(app.develop_versions.len(), 1, "Primary is still present");
     assert_eq!(
-        app.working_version,
+        app.develop.develop_versions.len(),
+        1,
+        "Primary is still present"
+    );
+    assert_eq!(
+        app.develop.working_version,
         Some(primary_id),
         "the active version is unchanged"
     );
@@ -1637,25 +1663,25 @@ fn photo_switch_and_file_backed_reopen_restore_selected_version_per_photo() {
         app.session.enter_module(Module::Develop);
         app.sync_working();
         app.create_version();
-        first_alt_id = app.working_version.unwrap();
+        first_alt_id = app.develop.working_version.unwrap();
 
         // Photo 1: stays on Primary.
         app.session.set_active(second_id);
         app.sync_working();
-        let second_primary_id = app.working_version.unwrap();
+        let second_primary_id = app.develop.working_version.unwrap();
 
         // Switching back to photo 0 restores its alternative, not Primary.
         app.session.set_active(first_id);
         app.sync_working();
         assert_eq!(
-            app.working_version,
+            app.develop.working_version,
             Some(first_alt_id),
             "photo switch restores this photo's own selected version"
         );
 
         app.session.set_active(second_id);
         app.sync_working();
-        assert_eq!(app.working_version, Some(second_primary_id));
+        assert_eq!(app.develop.working_version, Some(second_primary_id));
     }
 
     // Reopen the same catalog file entirely fresh and confirm the
@@ -1668,11 +1694,12 @@ fn photo_switch_and_file_backed_reopen_restore_selected_version_per_photo() {
         app.session.enter_module(Module::Develop);
         app.sync_working();
         assert_eq!(
-            app.working_version,
+            app.develop.working_version,
             Some(first_alt_id),
             "the selected alternative survives a file-backed reopen"
         );
         assert!(!app
+            .develop
             .develop_versions
             .iter()
             .any(|v| v.id == first_alt_id && v.is_primary));
@@ -1683,8 +1710,8 @@ fn photo_switch_and_file_backed_reopen_restore_selected_version_per_photo() {
 fn detail_nr_controls_have_tooltips_and_double_click_defaults() {
     use egui_kittest::kittest::Queryable;
     let (mut app, id) = app_in_develop();
-    app.working.color_nr = 80.0;
-    app.working.luma_nr = 70.0;
+    app.develop.working_mut().color_nr = 80.0;
+    app.develop.working_mut().luma_nr = 70.0;
     app.stage_working(DevelopAction::Auto);
     let mut harness = detail_harness(app, id);
 
@@ -1716,9 +1743,9 @@ fn detail_nr_controls_have_tooltips_and_double_click_defaults() {
         .is_some());
 
     primary_clicks(&mut harness, color.center(), 2);
-    assert_eq!(harness.state().working.color_nr, 25.0);
+    assert_eq!(harness.state().develop.working().color_nr, 25.0);
     primary_clicks(&mut harness, luma.center(), 2);
-    assert_eq!(harness.state().working.luma_nr, 0.0);
+    assert_eq!(harness.state().develop.working().luma_nr, 0.0);
 }
 
 #[test]
@@ -1726,7 +1753,7 @@ fn settled_color_nr_drag_is_exactly_one_undo_step() {
     use egui_kittest::kittest::Queryable;
     let (app, id) = app_in_develop();
     let mut harness = detail_harness(app, id);
-    let initial_rows = harness.state().develop_history.len();
+    let initial_rows = harness.state().develop.develop_history.len();
     let rail = harness
         .get_by_role_and_label(egui::accesskit::Role::Slider, "Color")
         .rect();
@@ -1741,12 +1768,12 @@ fn settled_color_nr_drag_is_exactly_one_undo_step() {
         modifiers: egui::Modifiers::default(),
     });
     harness.step();
-    assert_eq!(harness.state().develop_history.len(), initial_rows);
+    assert_eq!(harness.state().develop.develop_history.len(), initial_rows);
     for i in 1..=8 {
         let t = i as f32 / 8.0;
         harness.event(egui::Event::PointerMoved(start.lerp(end, t)));
         harness.step();
-        assert_eq!(harness.state().develop_history.len(), initial_rows);
+        assert_eq!(harness.state().develop.develop_history.len(), initial_rows);
     }
     harness.event(egui::Event::PointerButton {
         pos: end,
@@ -1756,15 +1783,18 @@ fn settled_color_nr_drag_is_exactly_one_undo_step() {
     });
     harness.step();
 
-    assert_ne!(harness.state().working.color_nr, 25.0);
-    assert_eq!(harness.state().history.undo.len(), 1);
-    assert_eq!(harness.state().develop_history.len(), initial_rows + 1);
+    assert_ne!(harness.state().develop.working().color_nr, 25.0);
+    assert_eq!(harness.state().develop.history.undo.len(), 1);
     assert_eq!(
-        harness.state().develop_history[0].action_key,
+        harness.state().develop.develop_history.len(),
+        initial_rows + 1
+    );
+    assert_eq!(
+        harness.state().develop.develop_history[0].action_key,
         "color_noise_reduction"
     );
     harness.state_mut().undo();
-    assert_eq!(harness.state().working.color_nr, 25.0);
+    assert_eq!(harness.state().develop.working().color_nr, 25.0);
 }
 
 #[test]
@@ -1772,7 +1802,7 @@ fn settled_grade_hue_drag_is_exactly_one_undo_step() {
     use egui_kittest::kittest::Queryable;
     let (app, id) = app_in_develop();
     let mut harness = detail_harness(app, id);
-    let initial_rows = harness.state().develop_history.len();
+    let initial_rows = harness.state().develop.develop_history.len();
     let rail = harness
         .get_by_role_and_label(egui::accesskit::Role::Slider, "Grade Hue")
         .rect();
@@ -1791,7 +1821,7 @@ fn settled_grade_hue_drag_is_exactly_one_undo_step() {
         let t = i as f32 / 8.0;
         harness.event(egui::Event::PointerMoved(start.lerp(end, t)));
         harness.step();
-        assert_eq!(harness.state().develop_history.len(), initial_rows);
+        assert_eq!(harness.state().develop.develop_history.len(), initial_rows);
     }
     harness.event(egui::Event::PointerButton {
         pos: end,
@@ -1801,15 +1831,21 @@ fn settled_grade_hue_drag_is_exactly_one_undo_step() {
     });
     harness.step();
 
-    assert!(harness.state().working.color_grade.shadows.hue > 0.0);
-    assert_eq!(harness.state().history.undo.len(), 1);
-    assert_eq!(harness.state().develop_history.len(), initial_rows + 1);
+    assert!(harness.state().develop.working().color_grade.shadows.hue > 0.0);
+    assert_eq!(harness.state().develop.history.undo.len(), 1);
     assert_eq!(
-        harness.state().develop_history[0].action_key,
+        harness.state().develop.develop_history.len(),
+        initial_rows + 1
+    );
+    assert_eq!(
+        harness.state().develop.develop_history[0].action_key,
         "grade_shadows_hue"
     );
     harness.state_mut().undo();
-    assert_eq!(harness.state().working.color_grade.shadows.hue, 0.0);
+    assert_eq!(
+        harness.state().develop.working().color_grade.shadows.hue,
+        0.0
+    );
 }
 
 fn app_in_develop() -> (RpeApp, rpe_catalog::AssetId) {
@@ -1847,7 +1883,7 @@ fn crop_to_mask_confirms_crop_and_mask_to_edit_clears_session() {
     app.set_develop_tool_mode(DevelopToolMode::Crop);
     app.crop_edit_mut().unwrap().crop.width = 0.5;
     app.set_develop_tool_mode(DevelopToolMode::Mask);
-    assert_eq!(app.working.crop.unwrap().width, 0.5);
+    assert_eq!(app.develop.working().crop.unwrap().width, 0.5);
     assert!(app.mask_edit().is_some());
     app.set_develop_tool_mode(DevelopToolMode::Edit);
     assert!(app.mask_edit().is_none());
@@ -1868,23 +1904,23 @@ fn crop_mode_edits_are_undoable_live() {
     };
     app.write_through_crop();
     app.commit_edit();
-    assert_eq!(app.working.crop.unwrap().width, 0.5);
+    assert_eq!(app.develop.working().crop.unwrap().width, 0.5);
 
     // A straighten gesture on top: a second step.
     let c = app.crop_edit().unwrap().crop;
     app.crop_edit_mut().unwrap().crop = crop::fit_angle(c, 5.0, 1.5);
     app.write_through_crop();
     app.commit_edit();
-    assert_eq!(app.working.crop.unwrap().angle, 5.0);
+    assert_eq!(app.develop.working().crop.unwrap().angle, 5.0);
 
     // Undo inside crop mode peels the straighten off, and the overlay
     // rect follows the undone state.
     app.undo();
-    assert_eq!(app.working.crop.unwrap().angle, 0.0);
+    assert_eq!(app.develop.working().crop.unwrap().angle, 0.0);
     assert_eq!(app.crop_edit().unwrap().crop.angle, 0.0);
     // …and again back to no crop at all (full-frame overlay).
     app.undo();
-    assert_eq!(app.working.crop, None);
+    assert_eq!(app.develop.working().crop, None);
     assert!(app.crop_edit().unwrap().crop.is_full_frame());
 
     // Redo replays and the overlay follows forward too.
@@ -1893,7 +1929,7 @@ fn crop_mode_edits_are_undoable_live() {
 
     // Esc reverts to the crop from entry (none), as a real edit.
     app.cancel_crop();
-    assert_eq!(app.working.crop, None);
+    assert_eq!(app.develop.working().crop, None);
 }
 
 #[test]
@@ -1902,17 +1938,20 @@ fn rotate_composes_and_normalizes_to_none_after_a_full_turn() {
 
     app.apply_orientation_delta(Orientation::Rotate90);
     app.apply_orientation_delta(Orientation::Rotate90);
-    assert_eq!(app.working.orientation, Some(Orientation::Rotate180));
+    assert_eq!(
+        app.develop.working().orientation,
+        Some(Orientation::Rotate180)
+    );
 
     app.apply_orientation_delta(Orientation::Rotate90);
     app.apply_orientation_delta(Orientation::Rotate90);
-    assert_eq!(app.working.orientation, None);
+    assert_eq!(app.develop.working().orientation, None);
 }
 
 #[test]
 fn rotate_is_one_undo_step_atomic_with_crop() {
     let (mut app, _id) = app_in_develop();
-    app.working.crop = Some(Crop {
+    app.develop.working_mut().crop = Some(Crop {
         x: 0.0,
         y: 0.0,
         width: 0.5,
@@ -1921,18 +1960,21 @@ fn rotate_is_one_undo_step_atomic_with_crop() {
     });
     app.stage_working(DevelopAction::Auto);
     app.commit_edit();
-    let steps_before = app.history.undo.len();
+    let steps_before = app.develop.history.undo.len();
 
     app.apply_orientation_delta(Orientation::Rotate90);
     app.commit_edit();
     assert_eq!(
-        app.history.undo.len(),
+        app.develop.history.undo.len(),
         steps_before + 1,
         "one press = one undo step"
     );
-    assert_eq!(app.working.orientation, Some(Orientation::Rotate90));
     assert_eq!(
-        app.working.crop,
+        app.develop.working().orientation,
+        Some(Orientation::Rotate90)
+    );
+    assert_eq!(
+        app.develop.working().crop,
         Some(Crop {
             x: 0.0,
             y: 0.0,
@@ -1943,18 +1985,21 @@ fn rotate_is_one_undo_step_atomic_with_crop() {
     );
 
     app.undo();
-    assert_eq!(app.working.orientation, None);
-    assert_eq!(app.working.crop.unwrap().width, 0.5);
+    assert_eq!(app.develop.working().orientation, None);
+    assert_eq!(app.develop.working().crop.unwrap().width, 0.5);
 
     app.redo();
-    assert_eq!(app.working.orientation, Some(Orientation::Rotate90));
-    assert_eq!(app.working.crop.unwrap().width, 1.0);
+    assert_eq!(
+        app.develop.working().orientation,
+        Some(Orientation::Rotate90)
+    );
+    assert_eq!(app.develop.working().crop.unwrap().width, 1.0);
 }
 
 #[test]
 fn rotate_remaps_the_crop_left_half_to_top_half() {
     let (mut app, _id) = app_in_develop();
-    app.working.crop = Some(Crop {
+    app.develop.working_mut().crop = Some(Crop {
         x: 0.0,
         y: 0.0,
         width: 0.5,
@@ -1966,7 +2011,7 @@ fn rotate_remaps_the_crop_left_half_to_top_half() {
     app.apply_orientation_delta(Orientation::Rotate90);
 
     assert_eq!(
-        app.working.crop,
+        app.develop.working().crop,
         Some(Crop {
             x: 0.0,
             y: 0.0,
@@ -1991,7 +2036,7 @@ fn rotate_during_crop_mode_remaps_live_without_write_through_clobber() {
         height: 0.5,
         angle: 0.0,
     };
-    app.working.crop = Some(pre_mode_crop);
+    app.develop.working_mut().crop = Some(pre_mode_crop);
     app.stage_working(DevelopAction::Auto);
     app.enter_crop_mode();
     assert_eq!(app.crop_edit().unwrap().entered, Some(pre_mode_crop));
@@ -2026,18 +2071,18 @@ fn rotate_during_crop_mode_remaps_live_without_write_through_clobber() {
 
     // The end-of-frame write-through must be a no-op: working.crop and
     // edit.crop were remapped identically, so nothing clobbers.
-    let before = app.working.crop;
+    let before = app.develop.working().crop;
     app.write_through_crop();
-    assert_eq!(app.working.crop, before);
+    assert_eq!(app.develop.working().crop, before);
     assert_eq!(
-        app.working.crop,
+        app.develop.working().crop,
         settings_crop(app.crop_edit().unwrap().crop)
     );
 
     // Cancel restores the remapped entry rect, not the stale pre-rotate one.
     app.cancel_crop();
     assert_eq!(
-        app.working.crop,
+        app.develop.working().crop,
         Some(Crop {
             x: 0.25,
             y: 0.125,
@@ -2051,7 +2096,7 @@ fn rotate_during_crop_mode_remaps_live_without_write_through_clobber() {
 #[test]
 fn mirror_flips_the_straighten_angle_sign() {
     let (mut app, _id) = app_in_develop();
-    app.working.crop = Some(Crop {
+    app.develop.working_mut().crop = Some(Crop {
         x: 0.1,
         y: 0.1,
         width: 0.5,
@@ -2062,7 +2107,7 @@ fn mirror_flips_the_straighten_angle_sign() {
 
     app.apply_orientation_delta(Orientation::MirrorHorizontal);
 
-    assert_eq!(app.working.crop.unwrap().angle, -5.0);
+    assert_eq!(app.develop.working().crop.unwrap().angle, -5.0);
 }
 
 #[test]
@@ -2092,22 +2137,22 @@ fn undo_redo_roundtrips_adjustments() {
     let (mut app, id) = app_in_develop();
 
     // Two settled edits (each a finished "drag").
-    app.working.exposure = 1.0;
+    app.develop.working_mut().exposure = 1.0;
     app.commit_edit();
-    app.working.contrast = 50.0;
+    app.develop.working_mut().contrast = 50.0;
     app.commit_edit();
 
     // Undo peels them back in order.
     app.undo();
-    assert_eq!(app.working.contrast, 0.0);
-    assert_eq!(app.working.exposure, 1.0);
+    assert_eq!(app.develop.working().contrast, 0.0);
+    assert_eq!(app.develop.working().exposure, 1.0);
     app.undo();
-    assert_eq!(app.working.exposure, 0.0);
+    assert_eq!(app.develop.working().exposure, 0.0);
 
     // Redo re-applies, and the result persists to the catalog.
     app.redo();
     app.redo();
-    assert_eq!(app.working.contrast, 50.0);
+    assert_eq!(app.develop.working().contrast, 50.0);
     assert_eq!(
         app.session
             .catalog
@@ -2121,9 +2166,9 @@ fn undo_redo_roundtrips_adjustments() {
 
     // A fresh edit after an undo discards the redo stack.
     app.undo();
-    app.working.whites = 20.0;
+    app.develop.working_mut().whites = 20.0;
     app.commit_edit();
-    assert!(app.history.redo.is_empty());
+    assert!(app.develop.history.redo.is_empty());
 }
 
 #[test]
@@ -2131,23 +2176,27 @@ fn drag_coalesces_into_one_undo_step() {
     let (mut app, _id) = app_in_develop();
 
     // Several mid-drag changes with no settle between them...
-    app.working.exposure = 0.2;
-    app.working.exposure = 0.5;
-    app.working.exposure = 0.9;
+    app.develop.working_mut().exposure = 0.2;
+    app.develop.working_mut().exposure = 0.5;
+    app.develop.working_mut().exposure = 0.9;
     // ...then the drag is released.
     app.commit_edit();
 
-    assert_eq!(app.history.undo.len(), 1, "one drag = one undo step");
+    assert_eq!(
+        app.develop.history.undo.len(),
+        1,
+        "one drag = one undo step"
+    );
     app.undo();
-    assert_eq!(app.working.exposure, 0.0);
+    assert_eq!(app.develop.working().exposure, 0.0);
 }
 
 #[test]
 fn explicit_develop_actions_each_append_one_truthful_event() {
     let (mut app, _) = app_in_develop();
-    let baseline = app.develop_history.len();
+    let baseline = app.develop.develop_history.len();
 
-    app.working.crop = Some(Crop {
+    app.develop.working_mut().crop = Some(Crop {
         x: 0.1,
         y: 0.1,
         width: 0.8,
@@ -2157,18 +2206,21 @@ fn explicit_develop_actions_each_append_one_truthful_event() {
     app.stage_working(DevelopAction::Crop);
     app.commit_edit();
     app.apply_orientation_delta(Orientation::Rotate90);
-    app.working
+    app.develop
+        .working_mut()
         .masks
         .push(Mask::from_geometry(default_linear_geometry()));
     app.stage_working(DevelopAction::Mask);
     app.commit_edit();
-    app.working = DevelopSettings::default();
+    app.develop
+        .replace_working(DevelopSettings::default(), &mut app.canvas);
     app.stage_working(DevelopAction::Reset);
     app.commit_edit();
     app.undo();
     app.redo();
 
     let keys: Vec<_> = app
+        .develop
         .develop_history
         .iter()
         .take(6)
@@ -2178,8 +2230,8 @@ fn explicit_develop_actions_each_append_one_truthful_event() {
         keys,
         ["redo", "undo", "reset", "mask", "rotate_right", "crop"]
     );
-    assert_eq!(app.develop_history.len(), baseline + 6);
-    assert_eq!(app.working, DevelopSettings::default());
+    assert_eq!(app.develop.develop_history.len(), baseline + 6);
+    assert_eq!(app.develop.working(), &DevelopSettings::default());
     // This test never switches Develop versions, so Primary is still the
     // active version — asserting through `active_develop_version` (what
     // the real app now reads via `sync_working`/`persist_working`, #276)
@@ -2188,10 +2240,10 @@ fn explicit_develop_actions_each_append_one_truthful_event() {
     assert_eq!(
         app.session
             .catalog
-            .active_develop_version(app.working_id.unwrap())
+            .active_develop_version(app.develop.working_id.unwrap())
             .unwrap()
             .develop,
-        app.working
+        *app.develop.working()
     );
 }
 
@@ -2208,18 +2260,18 @@ fn history_survives_photo_switch_and_file_backed_reopen() {
         app.session.set_active(first_id);
         app.session.enter_module(Module::Develop);
         app.sync_working();
-        app.working.exposure = 1.25;
+        app.develop.working_mut().exposure = 1.25;
         app.stage_working(DevelopAction::Auto);
         app.commit_edit();
-        assert_eq!(app.develop_history.len(), 2);
+        assert_eq!(app.develop.develop_history.len(), 2);
 
         app.session.set_active(second_id);
         app.sync_working();
-        assert_eq!(app.working.exposure, 0.0);
+        assert_eq!(app.develop.working().exposure, 0.0);
         app.session.set_active(first_id);
         app.sync_working();
-        assert_eq!(app.working.exposure, 1.25);
-        assert_eq!(app.develop_history.len(), 2);
+        assert_eq!(app.develop.working().exposure, 1.25);
+        assert_eq!(app.develop.develop_history.len(), 2);
     }
 
     let catalog = Catalog::open(&db).unwrap();
@@ -2227,10 +2279,13 @@ fn history_survives_photo_switch_and_file_backed_reopen() {
     reopened.session.set_active(first_id);
     reopened.session.enter_module(Module::Develop);
     reopened.sync_working();
-    assert_eq!(reopened.working.exposure, 1.25);
-    assert_eq!(reopened.develop_history.len(), 2);
-    assert_eq!(reopened.develop_history[0].label, "Exposure +1.25");
-    assert!(reopened.history.undo.is_empty(), "redo is session-only");
+    assert_eq!(reopened.develop.working().exposure, 1.25);
+    assert_eq!(reopened.develop.develop_history.len(), 2);
+    assert_eq!(reopened.develop.develop_history[0].label, "Exposure +1.25");
+    assert!(
+        reopened.develop.history.undo.is_empty(),
+        "redo is session-only"
+    );
 }
 
 #[test]
@@ -2243,48 +2298,64 @@ fn restoring_older_history_appends_and_restores_the_complete_state() {
         height: 0.5,
         angle: 4.0,
     };
-    app.working.crop = Some(crop);
-    app.working.orientation = Some(Orientation::Rotate90);
-    app.working
+    app.develop.working_mut().crop = Some(crop);
+    app.develop.working_mut().orientation = Some(Orientation::Rotate90);
+    app.develop
+        .working_mut()
         .masks
         .push(Mask::from_geometry(default_radial_geometry()));
     app.stage_working(DevelopAction::Mask);
     app.commit_edit();
-    let source_id = app.develop_history[0].id;
+    let source_id = app.develop.develop_history[0].id;
 
-    app.working = DevelopSettings::default();
+    app.develop
+        .replace_working(DevelopSettings::default(), &mut app.canvas);
     app.stage_working(DevelopAction::Reset);
     app.commit_edit();
-    let later_id = app.develop_history[0].id;
-    let before = app.develop_history.len();
+    let later_id = app.develop.develop_history[0].id;
+    let before = app.develop.develop_history.len();
 
     app.restore_history_entry(source_id);
-    assert_eq!(app.develop_history.len(), before + 1);
-    assert_eq!(app.develop_history[0].action_key, "restore_history");
-    assert_eq!(app.develop_history[0].source_history_id, Some(source_id));
-    assert!(app.develop_history.iter().any(|entry| entry.id == later_id));
-    assert_eq!(app.working.crop, Some(crop));
-    assert_eq!(app.working.orientation, Some(Orientation::Rotate90));
-    assert_eq!(app.working.masks.len(), 1);
-    assert_eq!(app.history.settled, app.working);
+    assert_eq!(app.develop.develop_history.len(), before + 1);
+    assert_eq!(app.develop.develop_history[0].action_key, "restore_history");
+    assert_eq!(
+        app.develop.develop_history[0].source_history_id,
+        Some(source_id)
+    );
+    assert!(app
+        .develop
+        .develop_history
+        .iter()
+        .any(|entry| entry.id == later_id));
+    assert_eq!(app.develop.working().crop, Some(crop));
+    assert_eq!(
+        app.develop.working().orientation,
+        Some(Orientation::Rotate90)
+    );
+    assert_eq!(app.develop.working().masks.len(), 1);
+    assert_eq!(&app.develop.history.settled, app.develop.working());
 }
 
 #[test]
 fn catalog_error_is_visible_and_does_not_advance_settled_or_cache() {
     let (mut app, id) = app_in_develop();
-    let settled = app.history.settled.clone();
-    let history_len = app.develop_history.len();
-    app.working.exposure = 2.0;
+    let settled = app.develop.history.settled.clone();
+    let history_len = app.develop.develop_history.len();
+    app.develop.working_mut().exposure = 2.0;
     app.stage_working(DevelopAction::Auto);
     assert_eq!(app.asset(id).unwrap().develop.exposure, 2.0);
 
     app.session.catalog.remove_asset(id).unwrap();
     app.commit_edit();
 
-    assert_eq!(app.working.exposure, 2.0, "working remains retryable");
-    assert_eq!(app.history.settled, settled);
-    assert!(app.history.undo.is_empty());
-    assert_eq!(app.develop_history.len(), history_len);
+    assert_eq!(
+        app.develop.working().exposure,
+        2.0,
+        "working remains retryable"
+    );
+    assert_eq!(app.develop.history.settled, settled);
+    assert!(app.develop.history.undo.is_empty());
+    assert_eq!(app.develop.develop_history.len(), history_len);
     assert_eq!(app.asset(id).unwrap().develop, settled);
     assert!(app.status.contains("Couldn't save Develop edit"));
     assert!(app.status.contains("retry"));
@@ -2433,19 +2504,19 @@ fn new_components_are_anchored_to_the_current_crop() {
         height: 0.6,
         angle: 3.0,
     };
-    app.working.crop = Some(crop);
+    app.develop.working_mut().crop = Some(crop);
 
     app.add_geometry_mask(default_linear_geometry());
     assert_eq!(
-        app.working.masks[0].components[0].anchor,
+        app.develop.working_mut().masks[0].components[0].anchor,
         Some(crop),
         "add_geometry_mask must anchor to the current crop"
     );
 
     app.add_component(default_radial_geometry(), CombineOp::Add);
-    let ci = app.working.masks[0].components.len() - 1;
+    let ci = app.develop.working_mut().masks[0].components.len() - 1;
     assert_eq!(
-        app.working.masks[0].components[ci].anchor,
+        app.develop.working_mut().masks[0].components[ci].anchor,
         Some(crop),
         "add_component must anchor to the current crop"
     );
@@ -2460,7 +2531,7 @@ fn handle_drag_lands_on_content_for_a_component_anchored_under_an_older_crop() {
     let (mut app, _ids) = app_with_photos(1);
     app.enter_mask_mode();
     app.add_geometry_mask(default_linear_geometry());
-    let anchor = app.working.masks[0].components[0]
+    let anchor = app.develop.working_mut().masks[0].components[0]
         .anchor
         .expect("just-authored component is anchored");
     assert_eq!(anchor, Crop::default(), "authored at the full-frame crop");
@@ -2473,14 +2544,16 @@ fn handle_drag_lands_on_content_for_a_component_anchored_under_an_older_crop() {
         height: 0.5,
         angle: 0.0,
     };
-    app.working.crop = Some(view);
+    app.develop.working_mut().crop = Some(view);
 
     let full = egui::vec2(400.0, 300.0);
     let display_uv = [0.5, 0.5]; // the point the user actually clicked
     let anchor_uv = app.to_anchor_uv(display_uv, full);
     app.drag_mask_handle(MaskHandle::LinearStart, anchor_uv);
 
-    let MaskGeometry::Linear { start, .. } = app.working.masks[0].components[0].geometry else {
+    let MaskGeometry::Linear { start, .. } =
+        app.develop.working_mut().masks[0].components[0].geometry
+    else {
         panic!("expected Linear geometry");
     };
     assert_eq!(start, anchor_uv, "drag writes the anchor-space coordinate");
@@ -2506,7 +2579,10 @@ fn overlay_cache_invalidates_when_the_crop_changes() {
     app.add_geometry_mask(default_radial_geometry());
     let id = app.session.active_id().expect("active test asset");
     let path = app.asset(id).expect("test asset").path.clone();
-    let version = app.working_version.expect("sync_working loaded a version");
+    let version = app
+        .develop
+        .working_version
+        .expect("sync_working loaded a version");
     app.preview.seed_mask_coverage_for_test(
         id,
         version,
@@ -2545,7 +2621,7 @@ fn overlay_cache_invalidates_when_the_crop_changes() {
         height: 0.5,
         angle: 0.0,
     };
-    harness.state_mut().working.crop = Some(new_crop);
+    harness.state_mut().develop.working_mut().crop = Some(new_crop);
     harness.step();
 
     let view_b = harness
@@ -2637,7 +2713,7 @@ fn painting_after_zoom_and_pan_maps_to_the_panned_frame() {
 
 /// The first component's strokes, or a panic if it isn't a brush.
 fn brush_strokes(app: &RpeApp, idx: usize) -> &[BrushStroke] {
-    match &app.working.masks[idx].components[0].geometry {
+    match &app.develop.working().masks[idx].components[0].geometry {
         MaskGeometry::Brush { strokes } => strokes,
         _ => panic!("expected a brush component"),
     }
@@ -2649,7 +2725,7 @@ fn a_brush_stroke_creates_the_mask_and_lands_as_one_undo_step() {
     app.enter_mask_mode();
     assert!(app.mask_edit().is_some());
     assert!(
-        app.working.masks.is_empty(),
+        app.develop.working().masks.is_empty(),
         "no mask until the first stroke"
     );
 
@@ -2661,7 +2737,7 @@ fn a_brush_stroke_creates_the_mask_and_lands_as_one_undo_step() {
 
     // One mask, one stroke, three samples mapped to normalized coords.
     assert_eq!(
-        app.working.masks.len(),
+        app.develop.working().masks.len(),
         1,
         "the first stroke created a mask"
     );
@@ -2676,21 +2752,28 @@ fn a_brush_stroke_creates_the_mask_and_lands_as_one_undo_step() {
 
     // Releasing the pointer commits the whole stroke as a single undo step.
     app.commit_edit();
-    assert_eq!(app.history.undo.len(), 1, "the stroke is one undo step");
+    assert_eq!(
+        app.develop.history.undo.len(),
+        1,
+        "the stroke is one undo step"
+    );
 
     // Undo removes the stroke (and the mask created with it); the session
     // re-points to "no active mask".
     app.undo();
-    assert!(app.working.masks.is_empty(), "undo removed the stroke+mask");
+    assert!(
+        app.develop.working().masks.is_empty(),
+        "undo removed the stroke+mask"
+    );
     assert_eq!(app.mask_edit().unwrap().active, None);
 
     // A local-adjustment edit on a mask is its own undo step.
     app.redo();
-    assert_eq!(app.working.masks.len(), 1);
-    app.working.masks[0].adjustments.exposure = 1.0;
+    assert_eq!(app.develop.working().masks.len(), 1);
+    app.develop.working_mut().masks[0].adjustments.exposure = 1.0;
     app.commit_edit();
     assert_eq!(
-        app.history.undo.len(),
+        app.develop.history.undo.len(),
         2,
         "the slider edit is a second step"
     );
@@ -2736,13 +2819,13 @@ fn mask_color_slider_edit_is_one_undo_step() {
     app.brush_begin(r, egui::pos2(50.0, 50.0));
     app.brush_extend(r, egui::pos2(55.0, 50.0));
     app.commit_edit();
-    let before = app.history.undo.len();
+    let before = app.develop.history.undo.len();
 
-    app.working.masks[0].adjustments.dehaze = 40.0;
-    app.working.masks[0].adjustments.temp = -25.0;
+    app.develop.working_mut().masks[0].adjustments.dehaze = 40.0;
+    app.develop.working_mut().masks[0].adjustments.temp = -25.0;
     app.commit_edit();
     assert_eq!(
-        app.history.undo.len(),
+        app.develop.history.undo.len(),
         before + 1,
         "one settle of the color/effects sliders is one undo step"
     );
@@ -2800,15 +2883,15 @@ fn one_click_starts_a_linear_mask_without_a_brush_detour() {
     // masking AND creates the gradient in a single action — no Brush click.
     let (mut app, _ids) = app_with_photos(1);
     assert!(app.mask_edit().is_none(), "cold panel: not masking");
-    assert!(app.working.masks.is_empty());
+    assert!(app.develop.working().masks.is_empty());
 
     app.start_geometry_mask(default_linear_geometry());
 
     assert!(app.mask_edit().is_some(), "entered masking");
-    assert_eq!(app.working.masks.len(), 1, "one mask created");
+    assert_eq!(app.develop.working().masks.len(), 1, "one mask created");
     assert!(
         matches!(
-            app.working.masks[0].components[0].geometry,
+            app.develop.working_mut().masks[0].components[0].geometry,
             MaskGeometry::Linear { .. }
         ),
         "it is a linear gradient"
@@ -2825,9 +2908,9 @@ fn one_click_starts_a_radial_mask_without_a_brush_detour() {
     let (mut app, _ids) = app_with_photos(1);
     app.start_geometry_mask(default_radial_geometry());
     assert!(app.mask_edit().is_some());
-    assert_eq!(app.working.masks.len(), 1);
+    assert_eq!(app.develop.working().masks.len(), 1);
     assert!(matches!(
-        app.working.masks[0].components[0].geometry,
+        app.develop.working_mut().masks[0].components[0].geometry,
         MaskGeometry::Radial { .. }
     ));
     assert_eq!(app.mask_edit().unwrap().active, Some(0));
@@ -2841,7 +2924,7 @@ fn brush_entry_still_starts_an_empty_paintable_session() {
     app.enter_mask_mode();
     assert!(app.mask_edit().is_some(), "entered masking");
     assert!(
-        app.working.masks.is_empty(),
+        app.develop.working().masks.is_empty(),
         "no mask until the first brush stroke"
     );
 }
@@ -2855,7 +2938,10 @@ fn one_click_gradient_entry_is_a_noop_while_cropping() {
     assert!(app.crop_edit().is_some());
     app.start_geometry_mask(default_linear_geometry());
     assert!(app.mask_edit().is_none(), "still cropping, not masking");
-    assert!(app.working.masks.is_empty(), "no mask created mid-crop");
+    assert!(
+        app.develop.working().masks.is_empty(),
+        "no mask created mid-crop"
+    );
 }
 
 /// A tiny baked raster standing in for a real inference result.
@@ -2891,9 +2977,13 @@ fn select_subject_result_lands_as_a_new_mask_and_one_undo_step() {
         .unwrap();
     app.pump_subject_select();
 
-    assert_eq!(app.working.masks.len(), 1, "the raster landed as a mask");
+    assert_eq!(
+        app.develop.working().masks.len(),
+        1,
+        "the raster landed as a mask"
+    );
     assert!(matches!(
-        app.working.masks[0].components[0].geometry,
+        app.develop.working_mut().masks[0].components[0].geometry,
         MaskGeometry::Raster { .. }
     ));
     assert_eq!(
@@ -2902,10 +2992,10 @@ fn select_subject_result_lands_as_a_new_mask_and_one_undo_step() {
         "the new mask is selected"
     );
     app.commit_edit();
-    assert_eq!(app.history.undo.len(), 1, "one undo step");
+    assert_eq!(app.develop.history.undo.len(), 1, "one undo step");
     app.undo();
     assert!(
-        app.working.masks.is_empty(),
+        app.develop.working().masks.is_empty(),
         "undo removes the subject mask"
     );
 }
@@ -2928,15 +3018,19 @@ fn select_subject_attaches_to_the_target_mask_even_when_not_active() {
     app.pump_subject_select();
 
     assert_eq!(
-        app.working.masks[0].components.len(),
+        app.develop.working_mut().masks[0].components.len(),
         2,
         "the raster joined mask 0"
     );
     assert!(matches!(
-        app.working.masks[0].components[1].geometry,
+        app.develop.working_mut().masks[0].components[1].geometry,
         MaskGeometry::Raster { .. }
     ));
-    assert_eq!(app.working.masks[1].components.len(), 1, "mask 1 untouched");
+    assert_eq!(
+        app.develop.working_mut().masks[1].components.len(),
+        1,
+        "mask 1 untouched"
+    );
     assert_eq!(
         app.mask_edit().unwrap().active,
         Some(1),
@@ -2963,7 +3057,7 @@ fn select_subject_for_a_left_photo_is_discarded() {
     app.pump_subject_select();
 
     assert!(
-        app.working.masks.is_empty(),
+        app.develop.working().masks.is_empty(),
         "a stale result must not attach to the wrong photo"
     );
     assert!(app.status.contains("discarded"), "the drop is surfaced");
@@ -2987,12 +3081,12 @@ fn select_subject_falls_back_to_a_new_mask_when_the_target_mask_is_gone() {
     app.pump_subject_select();
 
     assert_eq!(
-        app.working.masks.len(),
+        app.develop.working().masks.len(),
         1,
         "the result lands as a fresh mask instead of being dropped"
     );
     assert!(matches!(
-        app.working.masks[0].components[0].geometry,
+        app.develop.working_mut().masks[0].components[0].geometry,
         MaskGeometry::Raster { .. }
     ));
 }
@@ -3009,7 +3103,7 @@ fn select_subject_failure_surfaces_in_the_panel() {
         .unwrap();
     app.pump_subject_select();
     assert_eq!(app.subject_error.as_deref(), Some("download failed"));
-    assert!(app.working.masks.is_empty());
+    assert!(app.develop.working().masks.is_empty());
 }
 
 #[test]
@@ -3150,7 +3244,11 @@ fn a_pointer_drag_over_the_preview_paints_the_active_mask() {
     harness.step();
 
     let app = harness.state();
-    assert_eq!(app.working.masks.len(), 1, "the drag created a mask");
+    assert_eq!(
+        app.develop.working().masks.len(),
+        1,
+        "the drag created a mask"
+    );
     let strokes = brush_strokes(app, 0);
     assert_eq!(strokes.len(), 1, "one stroke for the drag");
     assert!(
@@ -3173,7 +3271,7 @@ fn gradient_handle_drags_move_the_geometry() {
     // Linear: dragging an endpoint moves only it (the new mask is active).
     app.add_geometry_mask(default_linear_geometry());
     app.drag_mask_handle(MaskHandle::LinearEnd, [0.8, 0.9]);
-    match &app.working.masks[0].components[0].geometry {
+    match &app.develop.working().masks[0].components[0].geometry {
         MaskGeometry::Linear { start, end } => {
             assert_eq!(*start, [0.5, 0.35], "start untouched");
             assert_eq!(*end, [0.8, 0.9], "end followed the handle");
@@ -3185,7 +3283,7 @@ fn gradient_handle_drags_move_the_geometry() {
     app.add_geometry_mask(default_radial_geometry());
     app.drag_mask_handle(MaskHandle::RadialCenter, [0.3, 0.4]);
     app.drag_mask_handle(MaskHandle::RadialEdgeX, [0.55, 0.4]);
-    match &app.working.masks[1].components[0].geometry {
+    match &app.develop.working_mut().masks[1].components[0].geometry {
         MaskGeometry::Radial { center, radius, .. } => {
             assert_eq!(*center, [0.3, 0.4]);
             assert!((radius[0] - 0.25).abs() < 1e-6, "rx = |0.55-0.30|");
@@ -3197,10 +3295,10 @@ fn gradient_handle_drags_move_the_geometry() {
     // Combine: add a subtract component to mask 1 and confirm it lands with
     // the op preset (issue #267).
     app.add_component(empty_brush_geometry(), CombineOp::Subtract);
-    assert_eq!(app.working.masks[1].components.len(), 2);
+    assert_eq!(app.develop.working_mut().masks[1].components.len(), 2);
     assert_eq!(app.mask_edit().unwrap().active_component, 1);
     assert_eq!(
-        app.working.masks[1].components[1].op,
+        app.develop.working_mut().masks[1].components[1].op,
         CombineOp::Subtract,
         "the tool row's op preset lands on the component"
     );
@@ -3215,7 +3313,7 @@ fn linear_move_handle_translates_both_endpoints() {
     app.enter_mask_mode();
     app.add_geometry_mask(default_linear_geometry()); // start [0.5,0.35], end [0.5,0.65]
 
-    let handles = mask_handles(&app.working.masks[0].components[0].geometry);
+    let handles = mask_handles(&app.develop.working_mut().masks[0].components[0].geometry);
     let mid = handles
         .iter()
         .find(|(h, _)| *h == MaskHandle::LinearMove)
@@ -3226,7 +3324,7 @@ fn linear_move_handle_translates_both_endpoints() {
     // Drag the move handle by (0.2, -0.1): both endpoints follow by the
     // same delta.
     app.drag_mask_handle(MaskHandle::LinearMove, [mid[0] + 0.2, mid[1] - 0.1]);
-    match &app.working.masks[0].components[0].geometry {
+    match &app.develop.working().masks[0].components[0].geometry {
         MaskGeometry::Linear { start, end } => {
             assert!((start[0] - 0.7).abs() < 1e-6 && (start[1] - 0.25).abs() < 1e-6);
             assert!((end[0] - 0.7).abs() < 1e-6 && (end[1] - 0.55).abs() < 1e-6);
@@ -3249,7 +3347,7 @@ fn radial_feather_handle_sets_feather_from_drop_position() {
     app.add_geometry_mask(default_radial_geometry()); // center [0.5,0.5], r [0.3,0.3], feather 0.5
 
     app.drag_mask_handle(MaskHandle::RadialFeather, [0.5, 0.5]);
-    let feather = |app: &RpeApp| match &app.working.masks[0].components[0].geometry {
+    let feather = |app: &RpeApp| match &app.develop.working().masks[0].components[0].geometry {
         MaskGeometry::Radial { feather, .. } => *feather,
         _ => panic!("expected a radial component"),
     };
@@ -3308,7 +3406,7 @@ fn dragging_inside_a_radial_body_moves_the_whole_mask() {
     harness.step();
 
     let app = harness.state();
-    match &app.working.masks[0].components[0].geometry {
+    match &app.develop.working().masks[0].components[0].geometry {
         MaskGeometry::Radial { center, .. } => {
             assert!(
                 (center[0] - 0.6).abs() < 0.02 && (center[1] - 0.55).abs() < 0.02,
@@ -3332,7 +3430,7 @@ fn rotating_the_radial_handle_tilts_the_ellipse_and_moves_its_handles() {
     // Drag the rotation handle straight right of center: that points the
     // handle (which starts straight up) 90° clockwise in normalized space.
     app.drag_mask_handle(MaskHandle::RadialRotate, [0.8, 0.5]);
-    let angle = match &app.working.masks[0].components[0].geometry {
+    let angle = match &app.develop.working().masks[0].components[0].geometry {
         MaskGeometry::Radial { angle, .. } => *angle,
         _ => panic!("expected a radial component"),
     };
@@ -3343,7 +3441,7 @@ fn rotating_the_radial_handle_tilts_the_ellipse_and_moves_its_handles() {
 
     // The edge/rotate handles track the tilt: RadialEdgeX (unrotated at
     // [cx+rx, cy]) rotates to [cx, cy+rx] once the ellipse turns 90°.
-    let handles = mask_handles(&app.working.masks[0].components[0].geometry);
+    let handles = mask_handles(&app.develop.working_mut().masks[0].components[0].geometry);
     let edge_x = handles
         .iter()
         .find(|(h, _)| *h == MaskHandle::RadialEdgeX)
@@ -3357,7 +3455,7 @@ fn rotating_the_radial_handle_tilts_the_ellipse_and_moves_its_handles() {
     // Resizing still works at a tilt: dragging the (now vertical) X edge
     // handle sets rx from the projection onto the rotated x-axis.
     app.drag_mask_handle(MaskHandle::RadialEdgeX, [0.5, 0.9]);
-    match &app.working.masks[0].components[0].geometry {
+    match &app.develop.working().masks[0].components[0].geometry {
         MaskGeometry::Radial { radius, .. } => {
             assert!(
                 (radius[0] - 0.4).abs() < 1e-3,
@@ -3375,19 +3473,19 @@ fn components_add_select_and_delete() {
     app.add_geometry_mask(default_linear_geometry()); // mask 0, component 0
     app.add_component(default_radial_geometry(), CombineOp::Add); // component 1 (active)
     app.add_component(empty_brush_geometry(), CombineOp::Add); // component 2 (active)
-    assert_eq!(app.working.masks[0].components.len(), 3);
+    assert_eq!(app.develop.working_mut().masks[0].components.len(), 3);
     assert_eq!(app.mask_edit().unwrap().active_component, 2);
     assert_eq!(app.active_mask_component(), Some((0, 2)));
 
     // Deleting the active component falls back to the previous one.
     app.delete_active_component();
-    assert_eq!(app.working.masks[0].components.len(), 2);
+    assert_eq!(app.develop.working_mut().masks[0].components.len(), 2);
     assert_eq!(app.mask_edit().unwrap().active_component, 1);
 
     // A mask always keeps at least one component.
     app.delete_active_component();
     app.delete_active_component();
-    assert_eq!(app.working.masks[0].components.len(), 1);
+    assert_eq!(app.develop.working_mut().masks[0].components.len(), 1);
 }
 
 #[test]
@@ -3399,7 +3497,7 @@ fn intersect_rectangle_lands_as_an_intersect_component_and_its_corners_drag() {
     app.add_geometry_mask(default_linear_geometry()); // base component
     app.add_component(default_rect_geometry(), CombineOp::Intersect);
 
-    let comp = &app.working.masks[0].components[1];
+    let comp = &app.develop.working_mut().masks[0].components[1];
     assert_eq!(
         comp.op,
         CombineOp::Intersect,
@@ -3414,7 +3512,7 @@ fn intersect_rectangle_lands_as_an_intersect_component_and_its_corners_drag() {
     // active after the add).
     app.drag_mask_handle(MaskHandle::RectMin, [0.1, 0.15]);
     app.drag_mask_handle(MaskHandle::RectMax, [0.9, 0.85]);
-    match &app.working.masks[0].components[1].geometry {
+    match &app.develop.working_mut().masks[0].components[1].geometry {
         MaskGeometry::Rect { min, max, .. } => {
             assert_eq!(*min, [0.1, 0.15], "min corner followed its handle");
             assert_eq!(*max, [0.9, 0.85], "max corner followed its handle");
@@ -3422,7 +3520,7 @@ fn intersect_rectangle_lands_as_an_intersect_component_and_its_corners_drag() {
         _ => panic!("expected a rect component"),
     }
     // Two corner handles, at the two corners.
-    let handles = mask_handles(&app.working.masks[0].components[1].geometry);
+    let handles = mask_handles(&app.develop.working_mut().masks[0].components[1].geometry);
     assert_eq!(handles.len(), 2, "rect exposes exactly two corner handles");
 }
 
@@ -3459,7 +3557,7 @@ fn a_pointer_drag_on_a_gradient_handle_moves_it() {
     harness.step();
 
     let app = harness.state();
-    match &app.working.masks[0].components[0].geometry {
+    match &app.develop.working().masks[0].components[0].geometry {
         MaskGeometry::Linear { start, end } => {
             assert_eq!(*start, [0.5, 0.35], "start untouched");
             assert!(
@@ -3531,7 +3629,7 @@ fn export_settings_use_working_for_active_and_saved_for_the_rest() {
     let (mut app, ids) = app_with_photos(2);
     app.session.set_active(ids[0]);
     // Live, unsaved edit on the active photo.
-    app.working.exposure = 1.5;
+    app.develop.working_mut().exposure = 1.5;
     // A different saved recipe on the other photo.
     let other = DevelopSettings {
         contrast: 40.0,
@@ -3660,7 +3758,7 @@ fn open_export_dialog_for_seeds_the_dialog_without_touching_selection() {
     // `open_export_dialog_for` never touches, so active-vs-saved
     // semantics hold regardless of which path opened the dialog.
     app.session.set_active(ids[2]);
-    app.working.exposure = 2.0;
+    app.develop.working_mut().exposure = 2.0;
     assert_eq!(app.export_settings_for(ids[2]).unwrap().exposure, 2.0);
 }
 
@@ -5960,7 +6058,7 @@ fn navigation_swaps_the_edit_buffer_and_resets_history() {
     let (mut app, ids) = app_with_photos(2);
 
     // Edit photo 0 (a settled slider drag) and enter crop mode.
-    app.working.exposure = 1.25;
+    app.develop.working_mut().exposure = 1.25;
     app.stage_working(DevelopAction::Auto);
     app.commit_edit();
     app.enter_crop_mode();
@@ -5968,15 +6066,15 @@ fn navigation_swaps_the_edit_buffer_and_resets_history() {
     // Step to photo 1: fresh buffer, fresh history, crop mode dropped.
     app.navigate(1);
     app.sync_working();
-    assert_eq!(app.working_id, Some(ids[1]));
-    assert_eq!(app.working.exposure, 0.0);
-    assert!(app.history.undo.is_empty());
+    assert_eq!(app.develop.working_id, Some(ids[1]));
+    assert_eq!(app.develop.working().exposure, 0.0);
+    assert!(app.develop.history.undo.is_empty());
     assert!(app.crop_edit().is_none());
 
     // ...and back: photo 0's persisted edit comes back with it.
     app.navigate(-1);
     app.sync_working();
-    assert_eq!(app.working.exposure, 1.25);
+    assert_eq!(app.develop.working().exposure, 1.25);
 }
 
 fn library_harness(mut app: RpeApp) -> egui_kittest::Harness<'static, RpeApp> {
@@ -7791,4 +7889,166 @@ fn visible_items(app: &RpeApp) -> Vec<(AssetId, PathBuf)> {
 /// reuse a `visible_assets_ordered()` it already computed this frame.
 fn visible_sections(app: &RpeApp) -> Vec<(String, Vec<AssetId>)> {
     app.group_sections(&app.visible_assets_ordered())
+}
+
+// --- #393: the `4958a84` sync invariant -------------------------------------
+//
+// `working.crop` and the open crop overlay's `crop` are two copies of one
+// fact. Commit `4958a84` shipped because undo inside crop mode mutated the
+// first while the overlay still held the second, then wrote the stale rect
+// back. `DevelopVersionState::replace_working` now performs the resync as part
+// of the same operation, so the sync cannot be forgotten by a new caller.
+// These tests pin the invariant directly, without an `egui_kittest` harness.
+
+/// Undo with a crop overlay open must leave the overlay showing the *undone*
+/// crop, not the pre-undo one. This is the exact `4958a84` regression.
+#[test]
+fn undo_inside_crop_mode_does_not_leave_the_overlay_stale() {
+    let (mut app, _ids) = app_with_photos(1);
+
+    let first = Crop {
+        x: 0.125,
+        y: 0.25,
+        width: 0.25,
+        height: 0.5,
+        angle: 0.0,
+    };
+    app.develop.working_mut().crop = Some(first);
+    app.stage_working(DevelopAction::Crop);
+    app.commit_edit();
+
+    let second = Crop {
+        x: 0.5,
+        y: 0.5,
+        width: 0.25,
+        height: 0.25,
+        angle: 0.0,
+    };
+    app.develop.working_mut().crop = Some(second);
+    app.stage_working(DevelopAction::Crop);
+    app.commit_edit();
+
+    app.enter_crop_mode();
+    assert_eq!(app.crop_edit().unwrap().crop, second);
+
+    app.undo();
+
+    assert_eq!(
+        app.develop.working().crop,
+        Some(first),
+        "undo must roll the edit buffer back to the first crop"
+    );
+    assert_eq!(
+        app.crop_edit().unwrap().crop,
+        first,
+        "the open crop overlay must follow `working`, not hold the stale rect \
+         it would otherwise write back on confirm (4958a84)"
+    );
+
+    // Confirming now must persist the undone rect. Before the fix, the stale
+    // overlay copy wrote `second` straight back over the undo.
+    app.confirm_crop();
+    assert_eq!(app.develop.working().crop, Some(first));
+}
+
+/// Redo has the same shape as undo and shipped the same way.
+#[test]
+fn redo_inside_crop_mode_does_not_leave_the_overlay_stale() {
+    let (mut app, _ids) = app_with_photos(1);
+
+    let target = Crop {
+        x: 0.25,
+        y: 0.25,
+        width: 0.5,
+        height: 0.5,
+        angle: 0.0,
+    };
+    app.develop.working_mut().crop = Some(target);
+    app.stage_working(DevelopAction::Crop);
+    app.commit_edit();
+
+    app.enter_crop_mode();
+    app.undo();
+    assert_eq!(app.develop.working().crop, None);
+    assert!(app.crop_edit().unwrap().crop.is_full_frame());
+
+    app.redo();
+    assert_eq!(app.develop.working().crop, Some(target));
+    assert_eq!(
+        app.crop_edit().unwrap().crop,
+        target,
+        "redo must resync the open overlay too"
+    );
+}
+
+/// `replace_working` is the structural guarantee: every wholesale replacement
+/// resyncs an open overlay, because the resync needs the `&mut CanvasMode` the
+/// caller must hand over to spell the call at all.
+#[test]
+fn replace_working_resyncs_an_open_crop_overlay() {
+    let (mut app, _ids) = app_with_photos(1);
+    app.enter_crop_mode();
+
+    let next = DevelopSettings {
+        crop: Some(Crop {
+            x: 0.1,
+            y: 0.2,
+            width: 0.3,
+            height: 0.4,
+            angle: 0.0,
+        }),
+        ..DevelopSettings::default()
+    };
+    app.develop.replace_working(next.clone(), &mut app.canvas);
+
+    assert_eq!(app.crop_edit().unwrap().crop, next.crop.unwrap());
+    assert!(
+        app.crop_edit().unwrap().active.is_none(),
+        "an in-progress drag is dropped — its base state no longer exists"
+    );
+}
+
+/// The mask half of the same invariant: replacing `working` with fewer masks
+/// must clamp the open session's active index rather than leave it dangling.
+#[test]
+fn replace_working_clamps_an_open_mask_session() {
+    let (mut app, _ids) = app_with_photos(1);
+    app.enter_mask_mode();
+    app.add_brush_mask();
+    app.add_brush_mask();
+    assert_eq!(app.mask_edit().unwrap().active, Some(1));
+
+    // Drop back to a single mask: the session's index 1 is now out of range.
+    let mut fewer = app.develop.working().clone();
+    fewer.masks.truncate(1);
+    app.develop.replace_working(fewer, &mut app.canvas);
+
+    assert_eq!(
+        app.mask_edit().unwrap().active,
+        Some(0),
+        "the active mask index must be clamped into range"
+    );
+    assert!(!app.mask_edit().unwrap().painting);
+    assert!(app.mask_edit().unwrap().overlay.is_none());
+}
+
+/// `clear_for_photo_switch` replaces `sync_working`'s nine-field hand clear.
+/// A field that joins the cluster is cleared here once, not at every caller.
+#[test]
+fn clear_for_photo_switch_clears_the_whole_version_cluster() {
+    let (mut app, ids) = app_with_photos(2);
+
+    app.develop.selected_history = Some(1);
+    app.develop.pending_restore = Some(2);
+    app.develop.snapshot_rename_id = Some(3);
+    app.develop.version_rename_id = Some(4);
+
+    app.session.set_active(ids[1]);
+    app.sync_working();
+
+    assert_eq!(app.develop.working_id, Some(ids[1]));
+    assert!(app.develop.selected_history.is_none());
+    assert!(app.develop.pending_restore.is_none());
+    assert!(app.develop.snapshot_rename_id.is_none());
+    assert!(app.develop.version_rename_id.is_none());
 }

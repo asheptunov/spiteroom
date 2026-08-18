@@ -15,6 +15,7 @@ mod app_paths;
 mod color_wheel;
 mod crop;
 mod develop_preview;
+mod develop_state;
 mod diagnostics;
 mod export;
 mod import;
@@ -45,11 +46,10 @@ use egui::load::SizedTexture;
 
 use crate::tag_input::TagInput;
 use rpe_catalog::{
-    Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, DevelopAction,
-    DevelopHistoryEntry, DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersion,
-    DevelopVersionId, Flag, GroupBy, ImportFilter, ImportInfo, Module, OpenReport, RelinkOptions,
-    RelinkReport, RelinkSearch, RelinkTarget, Session, Severity, SnapshotSource, SortKey,
-    SortOrder,
+    Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, DevelopAction, DevelopHistoryId,
+    DevelopSnapshotId, DevelopVersion, DevelopVersionId, Flag, GroupBy, ImportFilter, ImportInfo,
+    Module, OpenReport, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget, Session, Severity,
+    SnapshotSource, SortKey, SortOrder,
 };
 use rpe_core::{
     geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, ColorGrade, CombineOp, Crop,
@@ -60,6 +60,7 @@ use rpe_core::{
 
 use color_wheel::color_wheel;
 use develop_preview::{LivePreview, PreviewOptions};
+use develop_state::DevelopVersionState;
 use export::ExportJob;
 use import::ImportOutcome;
 use import_flow::{ImportFlow, ImportOverlay};
@@ -414,34 +415,16 @@ struct RpeApp {
     /// render never queries the catalog directly.
     imports: Vec<ImportInfo>,
     untracked_count: u64,
-    /// Develop adjustments for the active asset (the edit buffer).
-    working: DevelopSettings,
-    working_id: Option<AssetId>,
-    /// Undo/redo of `working` for the active asset. Reset whenever the active
-    /// Develop version changes (photo switch or an explicit version
-    /// switch/create/delete, #276) — an undo/redo stack never crosses either
-    /// boundary.
-    history: EditHistory,
-    /// The Develop version currently edited (Primary unless the user switched
-    /// to an alternative, #276) and its durable newest-first History.
-    working_version: Option<DevelopVersionId>,
-    develop_history: Vec<DevelopHistoryEntry>,
-    /// Named immutable Develop milestones for the active version.
-    develop_snapshots: Vec<DevelopSnapshot>,
-    /// Every Develop version of the active asset (Primary first, then
-    /// alternatives by ordinal), backing the Versions-mode picker (#276).
-    /// Refreshed alongside `working_version` by [`Self::load_version_state`].
-    develop_versions: Vec<DevelopVersion>,
+    /// The Develop edit buffer, the version it belongs to, and the
+    /// version-scoped selection state that must be cleared whenever either
+    /// changes (#393). Owns `working` behind a private field so a wholesale
+    /// replacement cannot leave an open crop/mask overlay holding a stale copy
+    /// — the `4958a84` failure mode. See [`DevelopVersionState`].
+    develop: DevelopVersionState,
     versions_view: VersionsView,
     snapshot_name_input: String,
-    snapshot_rename_id: Option<DevelopSnapshotId>,
     snapshot_rename_input: String,
-    /// Version currently being renamed in the picker, if any.
-    version_rename_id: Option<DevelopVersionId>,
     version_rename_input: String,
-    selected_history: Option<DevelopHistoryId>,
-    /// Entry whose restore failed and remains available for an immediate retry.
-    pending_restore: Option<DevelopHistoryId>,
     /// Who owns the Develop canvas: the selected sidebar workspace *and* the
     /// crop or mask session that workspace entails, as one value. The
     /// workspace can no longer disagree with the live session, because the
@@ -1401,21 +1384,11 @@ impl RpeApp {
             tag_input: TagInput::default(),
             imports: Vec::new(),
             untracked_count: 0,
-            working: DevelopSettings::default(),
-            working_id: None,
-            history: EditHistory::default(),
-            working_version: None,
-            develop_history: Vec::new(),
-            develop_snapshots: Vec::new(),
-            develop_versions: Vec::new(),
+            develop: DevelopVersionState::default(),
             versions_view: VersionsView::History,
             snapshot_name_input: String::new(),
-            snapshot_rename_id: None,
             snapshot_rename_input: String::new(),
-            version_rename_id: None,
             version_rename_input: String::new(),
-            selected_history: None,
-            pending_restore: None,
             canvas: CanvasMode::Edit,
             zoom: PreviewZoom::default(),
             import_flow: ImportFlow::new(),
@@ -1620,22 +1593,14 @@ impl RpeApp {
     /// switch the same way it survives a file-backed catalog reopen.
     fn sync_working(&mut self) {
         let active = self.session.active_id();
-        if active != self.working_id {
+        if active != self.develop.working_id {
             // Resolve any canvas-owning session against the old photo first.
             self.set_develop_tool_mode(DevelopToolMode::Edit);
-            self.working = active
+            let develop = active
                 .and_then(|id| self.asset(id))
                 .map(|a| a.develop.clone())
                 .unwrap_or_default();
-            self.working_id = active;
-            self.working_version = None;
-            self.develop_history.clear();
-            self.develop_snapshots.clear();
-            self.develop_versions.clear();
-            self.selected_history = None;
-            self.snapshot_rename_id = None;
-            self.pending_restore = None;
-            self.version_rename_id = None;
+            self.develop.clear_for_photo_switch(active, develop);
 
             if let Some(id) = active {
                 match self.session.catalog.active_develop_version(id) {
@@ -1651,7 +1616,7 @@ impl RpeApp {
             // The zoom mode and level carry over (Lightroom-style: stepping
             // through photos at 1:1 stays at 1:1) but the pan doesn't.
             self.zoom.recenter();
-            self.reset_edit_history();
+            self.develop.reset_edit_history();
         }
     }
 
@@ -1662,49 +1627,35 @@ impl RpeApp {
     /// ([`Self::sync_working`]) and an explicit version switch/create/delete
     /// within the same photo ([`Self::select_version`],
     /// [`Self::create_version`], [`Self::delete_version`]). Does not touch
-    /// `self.history` (undo/redo) or the crop/mask session — callers that
+    /// `self.develop.history` (undo/redo) or the crop/mask session — callers that
     /// change the active version reset those themselves, since a photo switch
     /// and a same-photo version switch differ in what else must reset (zoom
     /// recenters on a photo switch but not a version switch, for instance).
     fn load_version_state(&mut self, asset_id: AssetId, version: DevelopVersion) {
-        self.working = version.develop;
-        self.working_version = Some(version.id);
+        self.develop
+            .replace_working(version.develop, &mut self.canvas);
+        self.develop.working_version = Some(version.id);
         match self.session.catalog.develop_history(version.id) {
-            Ok(history) => self.develop_history = history,
+            Ok(history) => self.develop.develop_history = history,
             Err(error) => {
                 self.status =
                     format!("Couldn't load Develop History: {error}. Switch photos to retry.");
             }
         }
         match self.session.catalog.develop_snapshots(version.id) {
-            Ok(snapshots) => self.develop_snapshots = snapshots,
+            Ok(snapshots) => self.develop.develop_snapshots = snapshots,
             Err(error) => {
                 self.status =
                     format!("Couldn't load Develop Snapshots: {error}. Switch photos to retry.");
             }
         }
         match self.session.catalog.develop_versions(asset_id) {
-            Ok(versions) => self.develop_versions = versions,
+            Ok(versions) => self.develop.develop_versions = versions,
             Err(error) => {
                 self.status =
                     format!("Couldn't load Develop versions: {error}. Switch photos to retry.");
             }
         }
-    }
-
-    /// Reset session undo/redo to the current `working`/`working_id`/
-    /// `working_version` — session undo/redo never crosses a photo switch or
-    /// a Develop version switch (#276): an undo issued right after switching
-    /// must never undo the previous photo's or version's last change.
-    fn reset_edit_history(&mut self) {
-        self.history = EditHistory {
-            asset: self.working_id,
-            version: self.working_version,
-            settled: self.working.clone(),
-            undo: Vec::new(),
-            redo: Vec::new(),
-            pending_action: DevelopAction::Auto,
-        };
     }
 
     /// Resolve any canvas-owning Crop/Mask session and commit any settled but
@@ -1741,14 +1692,9 @@ impl RpeApp {
     /// this asset don't read stale data if the user switches away before
     /// anything else would have refreshed it).
     fn finish_version_change(&mut self, asset_id: AssetId, version: DevelopVersion) {
-        self.selected_history = None;
-        self.snapshot_rename_id = None;
-        self.pending_restore = None;
-        self.version_rename_id = None;
+        self.develop.clear_version_selection();
         self.load_version_state(asset_id, version);
-        self.reset_edit_history();
-        self.sync_crop_edit();
-        self.sync_mask_edit();
+        self.develop.reset_edit_history();
         self.reload_assets();
     }
 
@@ -1757,10 +1703,10 @@ impl RpeApp {
     /// `working`/`working_version`/History/Snapshots/undo-redo the same way a
     /// photo switch does.
     fn select_version(&mut self, version_id: DevelopVersionId) {
-        let Some(asset_id) = self.working_id else {
+        let Some(asset_id) = self.develop.working_id else {
             return;
         };
-        if self.working_version == Some(version_id) {
+        if self.develop.working_version == Some(version_id) {
             return; // already active — a picker click on the current row is a no-op
         }
         self.resolve_for_version_change();
@@ -1789,7 +1735,7 @@ impl RpeApp {
     /// and commits any settled-but-unpersisted edit first, so the copy always
     /// includes the user's latest tweak rather than a stale persisted state.
     fn create_version(&mut self) {
-        let Some(asset_id) = self.working_id else {
+        let Some(asset_id) = self.develop.working_id else {
             return;
         };
         self.resolve_for_version_change();
@@ -1808,7 +1754,7 @@ impl RpeApp {
     /// Begin renaming `version_id` in the picker, seeding the rename buffer
     /// with its current name.
     fn begin_rename_version(&mut self, version_id: DevelopVersionId, current_name: &str) {
-        self.version_rename_id = Some(version_id);
+        self.develop.version_rename_id = Some(version_id);
         self.version_rename_input = current_name.to_string();
     }
 
@@ -1824,11 +1770,12 @@ impl RpeApp {
     /// own no-op path returns the version's unchanged existing name, as if it
     /// had collided with a *different* version).
     fn rename_version(&mut self, version_id: DevelopVersionId) {
-        let Some(asset_id) = self.working_id else {
+        let Some(asset_id) = self.develop.working_id else {
             return;
         };
         let requested = self.version_rename_input.trim().to_string();
         let previous_name = self
+            .develop
             .develop_versions
             .iter()
             .find(|v| v.id == version_id)
@@ -1841,13 +1788,14 @@ impl RpeApp {
             Ok(version) => {
                 let changed = previous_name.as_deref() != Some(version.name.as_str());
                 if let Some(existing) = self
+                    .develop
                     .develop_versions
                     .iter_mut()
                     .find(|v| v.id == version_id)
                 {
                     existing.name = version.name.clone();
                 }
-                self.version_rename_id = None;
+                self.develop.version_rename_id = None;
                 self.version_rename_input.clear();
                 self.reload_assets();
                 self.status = if !changed {
@@ -1873,10 +1821,11 @@ impl RpeApp {
     /// (the catalog already reselected it); otherwise only the version list
     /// needs a refresh since the current selection is untouched.
     fn delete_version(&mut self, version_id: DevelopVersionId) {
-        let Some(asset_id) = self.working_id else {
+        let Some(asset_id) = self.develop.working_id else {
             return;
         };
         if self
+            .develop
             .develop_versions
             .iter()
             .any(|v| v.id == version_id && v.is_primary)
@@ -1884,7 +1833,7 @@ impl RpeApp {
             self.status = "The Primary Develop version can't be deleted.".to_string();
             return;
         }
-        let was_active = self.working_version == Some(version_id);
+        let was_active = self.develop.working_version == Some(version_id);
         if was_active {
             self.resolve_for_version_change();
         }
@@ -1906,7 +1855,7 @@ impl RpeApp {
                     }
                 } else {
                     match self.session.catalog.develop_versions(asset_id) {
-                        Ok(versions) => self.develop_versions = versions,
+                        Ok(versions) => self.develop.develop_versions = versions,
                         Err(error) => {
                             self.status = format!(
                                 "Deleted Develop version, but couldn't refresh the version list: {error}."
@@ -1928,7 +1877,9 @@ impl RpeApp {
     /// On failure the live working state stays available for retry, while the
     /// asset cache is restored to the last successfully settled state.
     fn persist_working(&mut self, action: DevelopAction) -> bool {
-        let (Some(asset_id), Some(version_id)) = (self.working_id, self.working_version) else {
+        let (Some(asset_id), Some(version_id)) =
+            (self.develop.working_id, self.develop.working_version)
+        else {
             self.status =
                 "Couldn't save Develop History: no active Develop version. Switch photos to retry."
                     .to_string();
@@ -1938,13 +1889,13 @@ impl RpeApp {
         match self
             .session
             .catalog
-            .commit_develop(version_id, &self.working, action)
+            .commit_develop(version_id, self.develop.working(), action)
         {
             Ok(created) => {
                 if let Some(entry) = created {
-                    self.develop_history.insert(0, entry);
+                    self.develop.develop_history.insert(0, entry);
                 }
-                let working = self.working.clone();
+                let working = self.develop.working().clone();
                 if let Some(asset) = self.asset_mut(asset_id) {
                     asset.develop = working;
                 }
@@ -1952,7 +1903,7 @@ impl RpeApp {
                 true
             }
             Err(error) => {
-                let settled = self.history.settled.clone();
+                let settled = self.develop.history.settled.clone();
                 if let Some(asset) = self.asset_mut(asset_id) {
                     asset.develop = settled;
                 }
@@ -1967,19 +1918,19 @@ impl RpeApp {
     /// Record one settled edit. Mid-drag staging never writes the catalog, so a
     /// continuous gesture coalesces into exactly this one transaction.
     fn commit_edit(&mut self) {
-        if self.history.asset != self.working_id
-            || self.history.version != self.working_version
-            || self.working == self.history.settled
+        if self.develop.history.asset != self.develop.working_id
+            || self.develop.history.version != self.develop.working_version
+            || self.develop.working() == &self.develop.history.settled
         {
             return;
         }
-        let action = self.history.pending_action;
-        let previous = self.history.settled.clone();
+        let action = self.develop.history.pending_action;
+        let previous = self.develop.history.settled.clone();
         if self.persist_working(action) {
-            self.history.undo.push(previous);
-            self.history.redo.clear();
-            self.history.settled = self.working.clone();
-            self.history.pending_action = DevelopAction::Auto;
+            self.develop.history.undo.push(previous);
+            self.develop.history.redo.clear();
+            self.develop.history.settled = self.develop.working().clone();
+            self.develop.history.pending_action = DevelopAction::Auto;
         }
     }
 
@@ -1991,41 +1942,38 @@ impl RpeApp {
     }
 
     fn undo(&mut self) {
-        let Some(previous) = self.history.undo.last().cloned() else {
+        let Some(previous) = self.develop.history.undo.last().cloned() else {
             return;
         };
-        let current = self.working.clone();
-        self.working = previous.clone();
-        self.history.pending_action = DevelopAction::Undo;
+        let current = self.develop.working().clone();
+        self.develop
+            .replace_working(previous.clone(), &mut self.canvas);
+        self.develop.history.pending_action = DevelopAction::Undo;
         if self.persist_working(DevelopAction::Undo) {
-            self.history.undo.pop();
-            self.history.redo.push(current);
-            self.history.settled = previous;
-            self.history.pending_action = DevelopAction::Auto;
-            self.sync_crop_edit();
-            self.sync_mask_edit();
+            self.develop.history.undo.pop();
+            self.develop.history.redo.push(current);
+            self.develop.history.settled = previous;
+            self.develop.history.pending_action = DevelopAction::Auto;
         }
     }
 
     fn redo(&mut self) {
-        let Some(next) = self.history.redo.last().cloned() else {
+        let Some(next) = self.develop.history.redo.last().cloned() else {
             return;
         };
-        let current = self.working.clone();
-        self.working = next.clone();
-        self.history.pending_action = DevelopAction::Redo;
+        let current = self.develop.working().clone();
+        self.develop.replace_working(next.clone(), &mut self.canvas);
+        self.develop.history.pending_action = DevelopAction::Redo;
         if self.persist_working(DevelopAction::Redo) {
-            self.history.redo.pop();
-            self.history.undo.push(current);
-            self.history.settled = next;
-            self.history.pending_action = DevelopAction::Auto;
-            self.sync_crop_edit();
-            self.sync_mask_edit();
+            self.develop.history.redo.pop();
+            self.develop.history.undo.push(current);
+            self.develop.history.settled = next;
+            self.develop.history.pending_action = DevelopAction::Auto;
         }
     }
 
     fn create_develop_snapshot(&mut self, source: SnapshotSource) {
-        let Some(version_id) = self.working_version else {
+        let Some(version_id) = self.develop.working_version else {
             self.status = "Couldn't create snapshot: no active Develop version.".to_string();
             return;
         };
@@ -2035,7 +1983,7 @@ impl RpeApp {
             .create_snapshot(version_id, source, &self.snapshot_name_input)
         {
             Ok(snapshot) => {
-                self.develop_snapshots.insert(0, snapshot);
+                self.develop.develop_snapshots.insert(0, snapshot);
                 self.snapshot_name_input.clear();
                 self.status = "Develop snapshot created.".to_string();
             }
@@ -2046,10 +1994,11 @@ impl RpeApp {
     }
 
     fn rename_develop_snapshot(&mut self, snapshot_id: DevelopSnapshotId) {
-        let Some(version_id) = self.working_version else {
+        let Some(version_id) = self.develop.working_version else {
             return;
         };
         let previous_name = self
+            .develop
             .develop_snapshots
             .iter()
             .find(|candidate| candidate.id == snapshot_id)
@@ -2062,13 +2011,14 @@ impl RpeApp {
             Ok(snapshot) => {
                 let changed = previous_name.as_deref() != Some(snapshot.name.as_str());
                 if let Some(existing) = self
+                    .develop
                     .develop_snapshots
                     .iter_mut()
                     .find(|candidate| candidate.id == snapshot_id)
                 {
                     *existing = snapshot;
                 }
-                self.snapshot_rename_id = None;
+                self.develop.snapshot_rename_id = None;
                 self.snapshot_rename_input.clear();
                 self.status = if changed {
                     "Develop snapshot renamed.".to_string()
@@ -2083,7 +2033,7 @@ impl RpeApp {
     }
 
     fn delete_develop_snapshot(&mut self, snapshot_id: DevelopSnapshotId) {
-        let Some(version_id) = self.working_version else {
+        let Some(version_id) = self.develop.working_version else {
             return;
         };
         match self
@@ -2092,7 +2042,8 @@ impl RpeApp {
             .delete_snapshot(version_id, snapshot_id)
         {
             Ok(()) => {
-                self.develop_snapshots
+                self.develop
+                    .develop_snapshots
                     .retain(|snapshot| snapshot.id != snapshot_id);
                 self.status = "Develop snapshot deleted.".to_string();
             }
@@ -2103,7 +2054,7 @@ impl RpeApp {
     }
 
     fn restore_snapshot_entry(&mut self, snapshot_id: DevelopSnapshotId) {
-        let Some(version_id) = self.working_version else {
+        let Some(version_id) = self.develop.working_version else {
             self.status = "Couldn't restore snapshot: no active Develop version.".to_string();
             return;
         };
@@ -2113,23 +2064,22 @@ impl RpeApp {
             .restore_snapshot(version_id, snapshot_id)
         {
             Ok(entry) => {
-                let previous = self.history.settled.clone();
-                self.working = entry.develop.clone();
-                if self.working != previous {
-                    self.history.undo.push(previous);
-                    self.history.redo.clear();
+                let previous = self.develop.history.settled.clone();
+                self.develop
+                    .replace_working(entry.develop.clone(), &mut self.canvas);
+                if self.develop.working() != &previous {
+                    self.develop.history.undo.push(previous);
+                    self.develop.history.redo.clear();
                 }
-                self.history.settled = self.working.clone();
-                self.history.pending_action = DevelopAction::Auto;
-                if let Some(asset_id) = self.working_id {
-                    let working = self.working.clone();
+                self.develop.history.settled = self.develop.working().clone();
+                self.develop.history.pending_action = DevelopAction::Auto;
+                if let Some(asset_id) = self.develop.working_id {
+                    let working = self.develop.working().clone();
                     if let Some(asset) = self.asset_mut(asset_id) {
                         asset.develop = working;
                     }
                 }
-                self.develop_history.insert(0, entry);
-                self.sync_crop_edit();
-                self.sync_mask_edit();
+                self.develop.develop_history.insert(0, entry);
                 self.status = "Develop snapshot restored.".to_string();
             }
             Err(error) => {
@@ -2142,35 +2092,34 @@ impl RpeApp {
 
     /// Restore a complete historical snapshot and append a new restoration row.
     fn restore_history_entry(&mut self, history_id: DevelopHistoryId) {
-        let Some(version_id) = self.working_version else {
+        let Some(version_id) = self.develop.working_version else {
             self.status =
                 "Couldn't restore Develop History: no active Develop version.".to_string();
             return;
         };
         match self.session.catalog.restore_history(version_id, history_id) {
             Ok(entry) => {
-                let previous = self.history.settled.clone();
-                self.working = entry.develop.clone();
-                if self.working != previous {
-                    self.history.undo.push(previous);
-                    self.history.redo.clear();
+                let previous = self.develop.history.settled.clone();
+                self.develop
+                    .replace_working(entry.develop.clone(), &mut self.canvas);
+                if self.develop.working() != &previous {
+                    self.develop.history.undo.push(previous);
+                    self.develop.history.redo.clear();
                 }
-                self.history.settled = self.working.clone();
-                self.history.pending_action = DevelopAction::Auto;
-                self.pending_restore = None;
-                if let Some(asset_id) = self.working_id {
-                    let working = self.working.clone();
+                self.develop.history.settled = self.develop.working().clone();
+                self.develop.history.pending_action = DevelopAction::Auto;
+                self.develop.pending_restore = None;
+                if let Some(asset_id) = self.develop.working_id {
+                    let working = self.develop.working().clone();
                     if let Some(asset) = self.asset_mut(asset_id) {
                         asset.develop = working;
                     }
                 }
-                self.develop_history.insert(0, entry);
-                self.sync_crop_edit();
-                self.sync_mask_edit();
+                self.develop.develop_history.insert(0, entry);
                 self.status = "Develop History state restored.".to_string();
             }
             Err(error) => {
-                self.pending_restore = Some(history_id);
+                self.develop.pending_restore = Some(history_id);
                 self.status = format!(
                     "Couldn't restore Develop History: {error}. Select the entry again to retry."
                 );
@@ -2234,18 +2183,6 @@ impl RpeApp {
         }
     }
 
-    /// Mirror `working.crop` back into an open crop-mode session: undo/redo
-    /// (or a develop reset) can change the crop out from under the overlay,
-    /// which must follow rather than write the stale rect back. Any
-    /// in-progress drag is dropped — its base state no longer exists.
-    fn sync_crop_edit(&mut self) {
-        let crop = self.working.crop.unwrap_or_default();
-        if let Some(edit) = self.canvas.crop_mut() {
-            edit.crop = crop;
-            edit.active = None;
-        }
-    }
-
     /// The single state transition for Develop tool selection. Moving away
     /// from Crop confirms its live write-through edit; moving away from Mask
     /// clears the session and its preview overlay.
@@ -2303,7 +2240,7 @@ impl RpeApp {
         self.before_after.set_shell(ComparisonShell::Single);
         self.before_after.toggled_before = false;
         self.canvas = CanvasMode::Mask(MaskEdit {
-            active: self.working.masks.len().checked_sub(1),
+            active: self.develop.working().masks.len().checked_sub(1),
             brush: BrushParams::default(),
             painting: false,
             show_overlay: true,
@@ -2355,7 +2292,7 @@ impl RpeApp {
     fn mask_before_preview_active(&self) -> bool {
         self.mask_edit().is_some_and(|edit| {
             edit.active
-                .is_some_and(|index| index < self.working.masks.len())
+                .is_some_and(|index| index < self.develop.working().masks.len())
                 && (edit.preview_before || self.before_after.holding_before)
         })
     }
@@ -2365,7 +2302,7 @@ impl RpeApp {
     fn toggle_mask_before_preview(&mut self) {
         let valid_active = self.mask_edit().is_some_and(|edit| {
             edit.active
-                .is_some_and(|index| index < self.working.masks.len())
+                .is_some_and(|index| index < self.develop.working().masks.len())
         });
         if valid_active {
             if let Some(edit) = self.mask_edit_mut() {
@@ -2382,7 +2319,7 @@ impl RpeApp {
             return None;
         }
         let active = self.mask_edit()?.active?;
-        mask_before_compare_settings(&self.working, active)
+        mask_before_compare_settings(self.develop.working(), active)
     }
 
     /// Toggle the sticky clipping overlay (the toggle hotkey, `develop.clip-toggle`):
@@ -2395,24 +2332,6 @@ impl RpeApp {
         self.clip_sticky_low = on;
     }
 
-    /// Keep the active-mask index valid after an undo/redo/reset changed
-    /// `working.masks` out from under the session; drop any in-progress stroke
-    /// and the stale overlay cache.
-    fn sync_mask_edit(&mut self) {
-        let n = self.working.masks.len();
-        if let Some(edit) = self.mask_edit_mut() {
-            edit.painting = false;
-            edit.handle_drag = None;
-            edit.overlay = None;
-            edit.active = if n == 0 {
-                None
-            } else {
-                Some(edit.active.map_or(n - 1, |i| i.min(n - 1)))
-            };
-            edit.active_component = 0;
-        }
-    }
-
     /// Append a fresh empty mask and select it. Undoable like any edit.
     fn add_brush_mask(&mut self) {
         self.add_geometry_mask(empty_brush_geometry());
@@ -2421,7 +2340,7 @@ impl RpeApp {
     /// Append a single-component mask carrying `geometry`, anchored to the
     /// current crop (#270), select it, and persist.
     fn add_geometry_mask(&mut self, geometry: MaskGeometry) {
-        let anchor = self.working.crop.unwrap_or_default();
+        let anchor = self.develop.working().crop.unwrap_or_default();
         self.push_anchored_geometry_mask(geometry, anchor);
     }
 
@@ -2447,8 +2366,8 @@ impl RpeApp {
     }
 
     fn push_mask(&mut self, mask: Mask) {
-        self.working.masks.push(mask);
-        let idx = self.working.masks.len() - 1;
+        self.develop.working_mut().masks.push(mask);
+        let idx = self.develop.working().masks.len() - 1;
         if let Some(edit) = self.mask_edit_mut() {
             edit.active = Some(idx);
             edit.active_component = 0;
@@ -2461,7 +2380,7 @@ impl RpeApp {
     fn active_mask_component(&self) -> Option<(usize, usize)> {
         let edit = self.mask_edit()?;
         let mi = edit.active?;
-        let mask = self.working.masks.get(mi)?;
+        let mask = self.develop.working().masks.get(mi)?;
         if mask.components.is_empty() {
             return None;
         }
@@ -2473,9 +2392,9 @@ impl RpeApp {
     /// "`None` means the current crop" fallback [`rpe_core::mask`] applies.
     fn active_anchor(&self) -> Crop {
         self.active_mask_component()
-            .and_then(|(mi, ci)| self.working.masks[mi].components.get(ci))
+            .and_then(|(mi, ci)| self.develop.working().masks[mi].components.get(ci))
             .and_then(|c| c.anchor)
-            .unwrap_or_else(|| self.working.crop.unwrap_or_default())
+            .unwrap_or_else(|| self.develop.working().crop.unwrap_or_default())
     }
 
     /// Display uv → the active component's anchor uv (#270). `full` is the
@@ -2484,7 +2403,7 @@ impl RpeApp {
     /// overwhelmingly common case (a component just authored, or one never
     /// anchored under an older crop).
     fn to_anchor_uv(&self, uv: [f32; 2], full: egui::Vec2) -> [f32; 2] {
-        let view = self.working.crop.unwrap_or_default();
+        let view = self.develop.working().crop.unwrap_or_default();
         let anchor = self.active_anchor();
         let (ow, oh) = oriented_from_view(full, view);
         view.remap_uv(&anchor, uv, ow, oh)
@@ -2494,7 +2413,7 @@ impl RpeApp {
     /// inverse of [`Self::to_anchor_uv`], used to draw a component's own
     /// stored (anchor-space) geometry at its correct on-screen position.
     fn to_display_uv(&self, uv: [f32; 2], full: egui::Vec2) -> [f32; 2] {
-        let view = self.working.crop.unwrap_or_default();
+        let view = self.develop.working().crop.unwrap_or_default();
         let anchor = self.active_anchor();
         let (ow, oh) = oriented_from_view(full, view);
         anchor.remap_uv(&view, uv, ow, oh)
@@ -2506,7 +2425,7 @@ impl RpeApp {
     /// (#270) — so a stroke painted onto a component anchored under an older
     /// crop keeps the radius the user actually set.
     fn remap_size_to_anchor(&self, size: f32, full: egui::Vec2) -> f32 {
-        let view = self.working.crop.unwrap_or_default();
+        let view = self.develop.working().crop.unwrap_or_default();
         let anchor = self.active_anchor();
         let (ow, oh) = oriented_from_view(full, view);
         view.remap_size(&anchor, size, ow, oh)
@@ -2516,11 +2435,11 @@ impl RpeApp {
     /// anchored to the current crop (#270), and select it — Lightroom's "add
     /// to / subtract from" a mask.
     fn add_component(&mut self, geometry: MaskGeometry, op: CombineOp) {
-        let anchor = self.working.crop.unwrap_or_default();
+        let anchor = self.develop.working().crop.unwrap_or_default();
         let Some(mi) = self.mask_edit().and_then(|e| e.active) else {
             return;
         };
-        let Some(mask) = self.working.masks.get_mut(mi) else {
+        let Some(mask) = self.develop.working_mut().masks.get_mut(mi) else {
             return;
         };
         mask.components
@@ -2616,7 +2535,7 @@ impl RpeApp {
     /// button. The op rides `SubjectTarget` so it survives the off-thread job and
     /// is applied when the baked raster lands (see `pump_subject_select`). The
     /// current crop is captured now as the raster's anchor (#270) — the same
-    /// clone-point as the settings the worker renders with (`self.working`),
+    /// clone-point as the settings the worker renders with (`self.develop.working()`),
     /// since the raster's grid spans the frame it was segmented from, which
     /// may no longer be the current crop by the time inference finishes.
     fn start_subject_component(
@@ -2629,11 +2548,11 @@ impl RpeApp {
         ai: subject_select::AiTarget,
     ) {
         self.subject_error = None;
-        let anchor = self.working.crop.unwrap_or_default();
+        let anchor = self.develop.working().crop.unwrap_or_default();
         self.subject.start(
             ctx,
             path,
-            self.working.clone(),
+            self.develop.working().clone(),
             subject_select::SubjectTarget {
                 asset,
                 kind: subject_select::SubjectTargetKind::AddToMask(mask_idx),
@@ -2664,14 +2583,14 @@ impl RpeApp {
                 }
                 match target.kind {
                     subject_select::SubjectTargetKind::AddToMask(mi)
-                        if mi < self.working.masks.len() =>
+                        if mi < self.develop.working().masks.len() =>
                     {
                         // Directly by index — the mask may no longer be the
                         // active one, but it's still the one the user asked on.
-                        self.working.masks[mi]
+                        self.develop.working_mut().masks[mi]
                             .components
                             .push(MaskComponent::anchored(geometry, target.op, target.anchor));
-                        let ci = self.working.masks[mi].components.len() - 1;
+                        let ci = self.develop.working().masks[mi].components.len() - 1;
                         if let Some(edit) = self.mask_edit_mut() {
                             if edit.active == Some(mi) {
                                 edit.active_component = ci;
@@ -2700,10 +2619,10 @@ impl RpeApp {
         let Some((mi, ci)) = self.active_mask_component() else {
             return;
         };
-        if self.working.masks[mi].components.len() <= 1 {
+        if self.develop.working().masks[mi].components.len() <= 1 {
             return;
         }
-        self.working.masks[mi].components.remove(ci);
+        self.develop.working_mut().masks[mi].components.remove(ci);
         if let Some(edit) = self.mask_edit_mut() {
             edit.active_component = ci.saturating_sub(1);
             edit.overlay = None;
@@ -2716,12 +2635,12 @@ impl RpeApp {
         let Some(idx) = self.mask_edit().and_then(|e| e.active) else {
             return;
         };
-        if idx >= self.working.masks.len() {
+        if idx >= self.develop.working().masks.len() {
             return;
         }
-        self.working.masks.remove(idx);
+        self.develop.working_mut().masks.remove(idx);
         self.stage_working(DevelopAction::Mask);
-        self.sync_mask_edit();
+        self.develop.resync_masks(&mut self.canvas);
     }
 
     /// Begin a brush stroke at `screen`, creating the active mask first if the
@@ -2735,13 +2654,13 @@ impl RpeApp {
         // created mask is anchored to the current crop (#270) — as is every
         // authoring site — so painting into it is the identity mapping below.
         let mi = match self.mask_edit().and_then(|e| e.active) {
-            Some(i) if i < self.working.masks.len() => i,
+            Some(i) if i < self.develop.working().masks.len() => i,
             _ => {
-                let anchor = self.working.crop.unwrap_or_default();
+                let anchor = self.develop.working().crop.unwrap_or_default();
                 let mut mask = Mask::from_geometry(empty_brush_geometry());
                 mask.components[0].anchor = Some(anchor);
-                self.working.masks.push(mask);
-                let i = self.working.masks.len() - 1;
+                self.develop.working_mut().masks.push(mask);
+                let i = self.develop.working().masks.len() - 1;
                 if let Some(edit) = self.mask_edit_mut() {
                     edit.active = Some(i);
                     edit.active_component = 0;
@@ -2753,7 +2672,12 @@ impl RpeApp {
             .mask_edit()
             .as_ref()
             .map_or(0, |e| e.active_component)
-            .min(self.working.masks[mi].components.len().saturating_sub(1));
+            .min(
+                self.develop.working().masks[mi]
+                    .components
+                    .len()
+                    .saturating_sub(1),
+            );
         // Map the click through the target component's anchor (#270): a
         // no-op for the common just-created/never-re-cropped case, but keeps
         // the stroke on the pixels under the cursor when painting more onto a
@@ -2764,7 +2688,7 @@ impl RpeApp {
         let size = self.remap_size_to_anchor(params.size, full);
         // Only brush components take strokes; on a gradient component the tool is
         // a no-op (the preview drives handles there instead).
-        if let Some(MaskGeometry::Brush { strokes }) = self.working.masks[mi]
+        if let Some(MaskGeometry::Brush { strokes }) = self.develop.working_mut().masks[mi]
             .components
             .get_mut(ci)
             .map(|c| &mut c.geometry)
@@ -2801,7 +2725,7 @@ impl RpeApp {
         let uv = self.to_anchor_uv(img_uv(img_rect, screen), img_rect.size());
         let mut appended = false;
         // Only brush components take strokes (see `brush_begin`).
-        if let Some(MaskGeometry::Brush { strokes }) = self.working.masks[mi]
+        if let Some(MaskGeometry::Brush { strokes }) = self.develop.working_mut().masks[mi]
             .components
             .get_mut(ci)
             .map(|c| &mut c.geometry)
@@ -2835,8 +2759,8 @@ impl RpeApp {
             return;
         };
         let target = settings_crop(edit.crop);
-        if self.working.crop != target {
-            self.working.crop = target;
+        if self.develop.working().crop != target {
+            self.develop.working_mut().crop = target;
             self.stage_working(DevelopAction::Crop);
         }
     }
@@ -2845,10 +2769,10 @@ impl RpeApp {
     /// classification is retained until the next successful settle.
     fn stage_working(&mut self, action: DevelopAction) {
         if action != DevelopAction::Auto {
-            self.history.pending_action = action;
+            self.develop.history.pending_action = action;
         }
-        if let Some(id) = self.working_id {
-            let working = self.working.clone();
+        if let Some(id) = self.develop.working_id {
+            let working = self.develop.working().clone();
             if let Some(asset) = self.asset_mut(id) {
                 asset.develop = working;
             }
@@ -2859,10 +2783,14 @@ impl RpeApp {
     /// remapping the crop (and any open crop-mode session) with it so both
     /// keep selecting the same image content. One call = one undo step.
     fn apply_orientation_delta(&mut self, delta: Orientation) {
-        let current = self.working.orientation.unwrap_or_default();
+        let current = self.develop.working().orientation.unwrap_or_default();
         let next = current.then(delta);
-        self.working.orientation = (next != Orientation::Normal).then_some(next);
-        self.working.crop = self.working.crop.map(|c| remap_crop(c, delta));
+        self.develop.working_mut().orientation = (next != Orientation::Normal).then_some(next);
+        self.develop.working_mut().crop = self
+            .develop
+            .working_mut()
+            .crop
+            .map(|c| remap_crop(c, delta));
 
         if let Some(edit) = self.crop_edit_mut() {
             edit.crop = remap_crop(edit.crop, delta);
@@ -4652,7 +4580,7 @@ impl RpeApp {
             // this runs; fall back to a version that can't match any cache
             // entry if it's somehow unset yet (first frame after a load
             // error), rather than aliasing version 0 with a real version.
-            let version = self.working_version.unwrap_or(-1);
+            let version = self.develop.working_version.unwrap_or(-1);
             let cropping = self.crop_edit().is_some();
             let full_frame;
             let downsample = self
@@ -4662,11 +4590,11 @@ impl RpeApp {
             let settings = if cropping {
                 full_frame = DevelopSettings {
                     crop: None,
-                    ..self.working.clone()
+                    ..self.develop.working().clone()
                 };
                 &full_frame
             } else {
-                &self.working
+                self.develop.working()
             };
             // While the Masking slider is alt-dragged, show the edge-mask
             // overlay in place of the photo (never during crop mode, which
@@ -4696,8 +4624,8 @@ impl RpeApp {
             // The one gate for #245: a comparison shell reaches the renderer
             // only from Edit/Versions. See [`Self::comparison`].
             let compare = self.comparison();
-            let before_settings =
-                mask_before_settings.unwrap_or_else(|| before_compare_settings(&self.working));
+            let before_settings = mask_before_settings
+                .unwrap_or_else(|| before_compare_settings(self.develop.working()));
             if compare.needs_before() {
                 // Comparison views always show the photo, never coverage tint.
                 // In Mask mode this recipe omits only the active mask; generic
@@ -5485,7 +5413,7 @@ impl RpeApp {
         // paint, gradients drag handles.
         let gradient = self
             .active_mask_component()
-            .and_then(|(mi, ci)| self.working.masks[mi].components.get(ci))
+            .and_then(|(mi, ci)| self.develop.working().masks[mi].components.get(ci))
             .is_some_and(|c| !matches!(c.geometry, MaskGeometry::Brush { .. }));
 
         if gradient {
@@ -5590,7 +5518,8 @@ impl RpeApp {
                 let held = self.mask_edit().and_then(|e| e.handle_drag);
                 let handle = held.or_else(|| {
                     const GRAB: f32 = 12.0;
-                    let handles = mask_handles(&self.working.masks[mi].components[ci].geometry);
+                    let handles =
+                        mask_handles(&self.develop.working().masks[mi].components[ci].geometry);
                     handles
                         .into_iter()
                         .map(|(h, uv)| {
@@ -5616,12 +5545,14 @@ impl RpeApp {
                     let uv = self.to_anchor_uv(img_uv(img_rect, pos), full);
                     let held_body = self.mask_edit().and_then(|e| e.body_drag);
                     let body = held_body.or_else(|| {
-                        radial_body_origin(&self.working.masks[mi].components[ci].geometry, uv).map(
-                            |origin| BodyDrag {
-                                anchor_uv: uv,
-                                origin,
-                            },
+                        radial_body_origin(
+                            &self.develop.working().masks[mi].components[ci].geometry,
+                            uv,
                         )
+                        .map(|origin| BodyDrag {
+                            anchor_uv: uv,
+                            origin,
+                        })
                     });
                     if let Some(bd) = body {
                         if let Some(e) = self.mask_edit_mut() {
@@ -5648,7 +5579,7 @@ impl RpeApp {
         };
         let c = |x: f32| x.clamp(-0.5, 1.5);
         {
-            let geometry = &mut self.working.masks[mi].components[ci].geometry;
+            let geometry = &mut self.develop.working_mut().masks[mi].components[ci].geometry;
             match (geometry, handle) {
                 (MaskGeometry::Linear { start, .. }, MaskHandle::LinearStart) => {
                     *start = [c(uv[0]), c(uv[1])];
@@ -5741,7 +5672,7 @@ impl RpeApp {
         };
         let c = |x: f32| x.clamp(-0.5, 1.5);
         if let MaskGeometry::Radial { center, .. } =
-            &mut self.working.masks[mi].components[ci].geometry
+            &mut self.develop.working_mut().masks[mi].components[ci].geometry
         {
             let delta = [uv[0] - drag.anchor_uv[0], uv[1] - drag.anchor_uv[1]];
             *center = [c(drag.origin[0] + delta[0]), c(drag.origin[1] + delta[1])];
@@ -5763,7 +5694,7 @@ impl RpeApp {
         let Some((mi, ci)) = self.active_mask_component() else {
             return;
         };
-        let geometry = &self.working.masks[mi].components[ci].geometry;
+        let geometry = &self.develop.working().masks[mi].components[ci].geometry;
         let painter = ui.painter_at(area);
         let full = img_rect.size();
         // The geometry's own coordinates are anchor-space (#270); map through
@@ -5873,7 +5804,7 @@ impl RpeApp {
         let Some(idx) = self.mask_edit().and_then(|e| e.active) else {
             return;
         };
-        if !show || idx >= self.working.masks.len() {
+        if !show || idx >= self.develop.working().masks.len() {
             return;
         }
         let Some(id) = self.session.active_id() else {
@@ -5885,7 +5816,7 @@ impl RpeApp {
         // Keyed on `working_version` too (see the `develop_view` render call
         // for the full rationale) so a mask coverage overlay from a different
         // Develop version of this same photo never bleeds through (#276).
-        let version = self.working_version.unwrap_or(-1);
+        let version = self.develop.working_version.unwrap_or(-1);
         let generation = self.preview.shown_generation();
         let Some(coverage) = self.preview.mask_coverage_for(id, version, &path, idx) else {
             // A newer photo/settings generation is still rendering. Do not
@@ -5893,7 +5824,7 @@ impl RpeApp {
             return;
         };
         let (w, h) = (coverage.width, coverage.height);
-        let view = self.working.crop.unwrap_or_default();
+        let view = self.develop.working().crop.unwrap_or_default();
 
         let stale = self
             .mask_edit()
@@ -6021,8 +5952,8 @@ impl RpeApp {
             return;
         }
         self.canvas = CanvasMode::Crop(CropEdit {
-            crop: self.working.crop.unwrap_or_default(),
-            entered: self.working.crop,
+            crop: self.develop.working().crop.unwrap_or_default(),
+            entered: self.develop.working().crop,
             active: None,
             ratio: crop::AspectRatio::Original,
             locked: false,
@@ -6038,7 +5969,7 @@ impl RpeApp {
         let Some(edit) = self.take_crop_edit() else {
             return;
         };
-        self.working.crop = settings_crop(edit.crop);
+        self.develop.working_mut().crop = settings_crop(edit.crop);
         self.stage_working(DevelopAction::Crop);
         self.commit_edit();
     }
@@ -6048,7 +5979,7 @@ impl RpeApp {
     /// revert is a real edit — itself undoable, like Lightroom.
     fn cancel_crop(&mut self) {
         if let Some(edit) = self.take_crop_edit() {
-            self.working.crop = edit.entered;
+            self.develop.working_mut().crop = edit.entered;
             self.stage_working(DevelopAction::Crop);
             self.commit_edit();
         }
@@ -6497,7 +6428,7 @@ impl RpeApp {
     /// own recipe).
     fn export_settings_for(&self, id: AssetId) -> Option<DevelopSettings> {
         if self.session.active_id() == Some(id) {
-            Some(self.working.clone())
+            Some(self.develop.working().clone())
         } else {
             self.asset(id).map(|a| a.develop.clone())
         }
@@ -8008,7 +7939,7 @@ impl RpeApp {
         });
         // Keyed on the active Develop version too, so the histogram never
         // shows a stale read from the previously-active version (#276).
-        let version = self.working_version.unwrap_or(-1);
+        let version = self.develop.working_version.unwrap_or(-1);
         let hist = self
             .asset(id)
             .and_then(|a| self.preview.histogram(id, version, &a.path));
@@ -8062,8 +7993,8 @@ impl RpeApp {
             Profile::Monochrome => "Monochrome (B&W)",
             Profile::Linear => "Linear (none)",
         };
-        let before = self.working.profile;
-        let working = &mut self.working;
+        let before = self.develop.working().profile;
+        let working = self.develop.working_mut();
         ui.horizontal(|ui| {
             ui.label("Profile");
             egui::ComboBox::from_id_salt("develop_profile")
@@ -8074,7 +8005,7 @@ impl RpeApp {
                     }
                 });
         });
-        if self.working.profile != before {
+        if self.develop.working().profile != before {
             self.stage_working(DevelopAction::Auto);
         }
 
@@ -8099,7 +8030,7 @@ impl RpeApp {
             .unwrap_or((5500.0, 0.0));
 
         let mut changed = false;
-        let (mut is_custom, mut temp, mut tint) = match self.working.white_balance {
+        let (mut is_custom, mut temp, mut tint) = match self.develop.working().white_balance {
             WhiteBalance::AsShot => (false, label_temp, label_tint),
             WhiteBalance::Custom { temperature, tint } => (true, temperature, tint),
         };
@@ -8134,7 +8065,7 @@ impl RpeApp {
         }
         changed |= temp_changed || tint_changed;
         if changed {
-            self.working.white_balance = if is_custom {
+            self.develop.working_mut().white_balance = if is_custom {
                 WhiteBalance::Custom {
                     temperature: temp,
                     tint,
@@ -8148,7 +8079,7 @@ impl RpeApp {
         // --- Tone / color sliders ---
         // Defaults drive double-click-to-reset; every adjustment defaults to 0.
         let d = DevelopSettings::default();
-        let w = &mut self.working;
+        let w = self.develop.working_mut();
         let mut edited = false;
         let (exposure_changed, exposure_resp) = slider_with_response(
             ui,
@@ -8317,11 +8248,10 @@ impl RpeApp {
 
         ui.separator();
         if ui.button("Reset develop").clicked() {
-            self.working = DevelopSettings::default();
+            self.develop
+                .replace_working(DevelopSettings::default(), &mut self.canvas);
             self.stage_working(DevelopAction::Reset);
             self.commit_edit();
-            self.sync_crop_edit();
-            self.sync_mask_edit();
         }
     }
 
@@ -8369,10 +8299,11 @@ impl RpeApp {
         // scan over the list beforehand.
         let mut active_name = None;
         let rows: Vec<(DevelopVersionId, String, bool)> = self
+            .develop
             .develop_versions
             .iter()
             .map(|v| {
-                if Some(v.id) == self.working_version {
+                if Some(v.id) == self.develop.working_version {
                     active_name = Some(v.name.clone());
                 }
                 (v.id, v.name.clone(), v.is_primary)
@@ -8388,10 +8319,10 @@ impl RpeApp {
         for (version_id, name, is_primary) in &rows {
             let version_id = *version_id;
             let is_primary = *is_primary;
-            let is_active = self.working_version == Some(version_id);
+            let is_active = self.develop.working_version == Some(version_id);
             let role = if is_primary { "Primary" } else { "Alternative" };
             ui.horizontal(|ui| {
-                if self.version_rename_id == Some(version_id) {
+                if self.develop.version_rename_id == Some(version_id) {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.version_rename_input)
                             .id(egui::Id::new(("version-rename", version_id))),
@@ -8455,7 +8386,7 @@ impl RpeApp {
             self.rename_version(version_id);
         }
         if cancel_rename.is_some() {
-            self.version_rename_id = None;
+            self.develop.version_rename_id = None;
             self.version_rename_input.clear();
         }
         if let Some(version_id) = delete {
@@ -8477,11 +8408,11 @@ impl RpeApp {
 
     fn history_versions_controls(&mut self, ui: &mut egui::Ui) {
         self.snapshot_create_controls(ui, SnapshotSource::Current);
-        let create_selected =
-            self.selected_history.is_some() && ui.button("Create from selected History").clicked();
+        let create_selected = self.develop.selected_history.is_some()
+            && ui.button("Create from selected History").clicked();
 
         let mut restore = None;
-        let history = self.develop_history.clone();
+        let history = self.develop.develop_history.clone();
         for (index, entry) in history.iter().enumerate() {
             let timestamp = chrono::DateTime::parse_from_rfc3339(&entry.created_at)
                 .map(|value| {
@@ -8499,11 +8430,11 @@ impl RpeApp {
             };
             ui.horizontal(|ui| {
                 if ui
-                    .selectable_label(self.selected_history == Some(entry.id), &label)
+                    .selectable_label(self.develop.selected_history == Some(entry.id), &label)
                     .on_hover_text("Select this History state")
                     .clicked()
                 {
-                    self.selected_history = Some(entry.id);
+                    self.develop.selected_history = Some(entry.id);
                 }
                 if ui
                     .button(format!("Restore  ({label})"))
@@ -8518,13 +8449,13 @@ impl RpeApp {
         if history.is_empty() {
             ui.small("No History is available for this Develop version.");
         }
-        if let Some(history_id) = self.pending_restore {
+        if let Some(history_id) = self.develop.pending_restore {
             if ui.button("Retry restore").clicked() {
                 restore = Some(history_id);
             }
         }
         if create_selected {
-            if let Some(history_id) = self.selected_history {
+            if let Some(history_id) = self.develop.selected_history {
                 self.create_develop_snapshot(SnapshotSource::History(history_id));
             }
         }
@@ -8538,7 +8469,7 @@ impl RpeApp {
         let mut restore = None;
         let mut delete = None;
         let mut begin_rename = None;
-        let snapshots = self.develop_snapshots.clone();
+        let snapshots = self.develop.develop_snapshots.clone();
         for snapshot in &snapshots {
             let timestamp = chrono::DateTime::parse_from_rfc3339(&snapshot.created_at)
                 .map(|value| {
@@ -8549,7 +8480,7 @@ impl RpeApp {
                 })
                 .unwrap_or_else(|_| snapshot.created_at.clone());
             ui.horizontal(|ui| {
-                if self.snapshot_rename_id == Some(snapshot.id) {
+                if self.develop.snapshot_rename_id == Some(snapshot.id) {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.snapshot_rename_input)
                             .id(egui::Id::new(("snapshot-rename", snapshot.id))),
@@ -8558,7 +8489,7 @@ impl RpeApp {
                         self.rename_develop_snapshot(snapshot.id);
                     }
                     if ui.button("Cancel").clicked() {
-                        self.snapshot_rename_id = None;
+                        self.develop.snapshot_rename_id = None;
                         self.snapshot_rename_input.clear();
                     }
                 } else {
@@ -8581,7 +8512,7 @@ impl RpeApp {
             ui.small("No Snapshots are available for this Develop version.");
         }
         if let Some((snapshot_id, name)) = begin_rename {
-            self.snapshot_rename_id = Some(snapshot_id);
+            self.develop.snapshot_rename_id = Some(snapshot_id);
             self.snapshot_rename_input = name;
         }
         if let Some(snapshot_id) = restore {
@@ -8645,7 +8576,7 @@ impl RpeApp {
             .mask_edit()
             .as_ref()
             .and_then(|edit| edit.active)
-            .is_some_and(|index| index < self.working.masks.len());
+            .is_some_and(|index| index < self.develop.working().masks.len());
         let showing_mask_before = self.mask_before_preview_active();
         let before_label = if showing_mask_before {
             "Show mask after"
@@ -8671,7 +8602,7 @@ impl RpeApp {
         let subject_busy = self.subject.is_busy();
 
         // --- mask list (layer rows; overlap order matters) ---
-        let count = self.working.masks.len();
+        let count = self.develop.working().masks.len();
         let active = self.mask_edit().and_then(|e| e.active);
         let mut mask_action: Option<MaskAction> = None;
         if count > 1 {
@@ -8679,7 +8610,7 @@ impl RpeApp {
         }
         for i in 0..count {
             ui.horizontal(|ui| {
-                let kind = mask_kind_label(&self.working.masks[i]);
+                let kind = mask_kind_label(&self.develop.working().masks[i]);
                 if ui
                     .selectable_label(active == Some(i), format!("{} · {kind}", i + 1))
                     .clicked()
@@ -8742,14 +8673,14 @@ impl RpeApp {
                             self.subject.start(
                                 ui.ctx(),
                                 path.clone(),
-                                self.working.clone(),
+                                self.develop.working().clone(),
                                 subject_select::SubjectTarget {
                                     asset: *id,
                                     kind: subject_select::SubjectTargetKind::NewMask,
                                     // A new mask's single component is the base; op is ignored.
                                     op: CombineOp::Add,
                                     ai,
-                                    anchor: self.working.crop.unwrap_or_default(),
+                                    anchor: self.develop.working().crop.unwrap_or_default(),
                                 },
                             );
                             ui.close();
@@ -8796,7 +8727,7 @@ impl RpeApp {
                 if ui.button("Delete mask").clicked() {
                     mask_action = Some(MaskAction::Delete);
                 }
-                let m = &mut self.working.masks[idx];
+                let m = &mut self.develop.working_mut().masks[idx];
                 changed |= ui
                     .checkbox(&mut m.invert, "Invert")
                     .on_hover_text("Adjust everywhere the mask does not cover")
@@ -8806,7 +8737,7 @@ impl RpeApp {
             changed |= slider(
                 ui,
                 "Opacity",
-                &mut self.working.masks[idx].opacity,
+                &mut self.develop.working_mut().masks[idx].opacity,
                 0.0..=1.0,
                 1.0,
                 fine,
@@ -8815,7 +8746,7 @@ impl RpeApp {
             // --- component list (Lightroom's combine model) ---
             ui.separator();
             ui.label(egui::RichText::new("Components").strong());
-            let ncomp = self.working.masks[idx].components.len();
+            let ncomp = self.develop.working().masks[idx].components.len();
             let ci = self
                 .mask_edit()
                 .as_ref()
@@ -8823,7 +8754,7 @@ impl RpeApp {
                 .min(ncomp.saturating_sub(1));
             ui.horizontal_wrapped(|ui| {
                 for c in 0..ncomp {
-                    let comp = &self.working.masks[idx].components[c];
+                    let comp = &self.develop.working().masks[idx].components[c];
                     let label = if c == 0 {
                         geometry_label(&comp.geometry).to_string()
                     } else {
@@ -8855,7 +8786,7 @@ impl RpeApp {
             // --- active component: combine op, invert, geometry controls ---
             if ci < ncomp {
                 if ci > 0 {
-                    let mut op = self.working.masks[idx].components[ci].op;
+                    let mut op = self.develop.working().masks[idx].components[ci].op;
                     egui::ComboBox::from_label("Combine")
                         .selected_text(combine_op_label(op))
                         .show_ui(ui, |ui| {
@@ -8863,20 +8794,20 @@ impl RpeApp {
                                 ui.selectable_value(&mut op, o, combine_op_label(o));
                             }
                         });
-                    if op != self.working.masks[idx].components[ci].op {
-                        self.working.masks[idx].components[ci].op = op;
+                    if op != self.develop.working().masks[idx].components[ci].op {
+                        self.develop.working_mut().masks[idx].components[ci].op = op;
                         changed = true;
                     }
                 }
                 changed |= ui
                     .checkbox(
-                        &mut self.working.masks[idx].components[ci].invert,
+                        &mut self.develop.working_mut().masks[idx].components[ci].invert,
                         "Invert this component",
                     )
                     .changed();
 
                 let is_brush = matches!(
-                    self.working.masks[idx].components[ci].geometry,
+                    self.develop.working_mut().masks[idx].components[ci].geometry,
                     MaskGeometry::Brush { .. }
                 );
                 if is_brush {
@@ -8911,7 +8842,7 @@ impl RpeApp {
                         );
                 } else {
                     ui.small("Drag the handles on the photo to position it.");
-                    match &mut self.working.masks[idx].components[ci].geometry {
+                    match &mut self.develop.working_mut().masks[idx].components[ci].geometry {
                         MaskGeometry::Radial { feather, .. } => {
                             changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.5, fine);
                         }
@@ -8924,7 +8855,9 @@ impl RpeApp {
 
                 // --- range refinement (luminance/color) ---
                 ui.separator();
-                let mut has_range = self.working.masks[idx].components[ci].range.is_some();
+                let mut has_range = self.develop.working().masks[idx].components[ci]
+                    .range
+                    .is_some();
                 if ui
                     .checkbox(&mut has_range, "Range")
                     .on_hover_text(
@@ -8932,11 +8865,12 @@ impl RpeApp {
                     )
                     .changed()
                 {
-                    self.working.masks[idx].components[ci].range =
+                    self.develop.working_mut().masks[idx].components[ci].range =
                         has_range.then(RangeMask::default);
                     changed = true;
                 }
-                if let Some(range) = &mut self.working.masks[idx].components[ci].range {
+                if let Some(range) = &mut self.develop.working_mut().masks[idx].components[ci].range
+                {
                     let mut channel = range.channel;
                     egui::ComboBox::from_label("Channel")
                         .selected_text(range_channel_label(channel))
@@ -8971,7 +8905,7 @@ impl RpeApp {
             ui.separator();
             ui.label("Adjustments");
             let d = LocalAdjustments::default();
-            let a = &mut self.working.masks[idx].adjustments;
+            let a = &mut self.develop.working_mut().masks[idx].adjustments;
             changed |= slider(
                 ui,
                 "Exposure",
@@ -9098,12 +9032,12 @@ impl RpeApp {
     /// active-mask selection follows the moved mask so the editor stays on it,
     /// and the change rides the normal settle → undo path (`commit_edit`).
     fn move_mask(&mut self, from: usize, to: usize) {
-        let n = self.working.masks.len();
+        let n = self.develop.working().masks.len();
         if from >= n || to >= n || from == to {
             return;
         }
-        let mask = self.working.masks.remove(from);
-        self.working.masks.insert(to, mask);
+        let mask = self.develop.working_mut().masks.remove(from);
+        self.develop.working_mut().masks.insert(to, mask);
         // Keep `active` pointing at the mask the user moved (Lightroom keeps the
         // grabbed layer selected), and drop any stale overlay/handle drag.
         if let Some(edit) = self.mask_edit_mut() {
