@@ -185,7 +185,7 @@ fn mask_before_hold_switches_rendered_output_without_mutating_the_session() {
     );
     assert_eq!(render(&harness.state().working), after);
     assert_eq!(harness.state().working.to_json().unwrap(), settings_json);
-    let edit = harness.state().mask_edit.as_ref().expect("still masking");
+    let edit = harness.state().mask_edit().expect("still masking");
     assert_eq!(edit.active, Some(0));
     assert!(edit.show_overlay, "coverage-overlay preference survives");
 }
@@ -526,7 +526,7 @@ fn middle_drag_pans_the_zoomed_preview_while_masking() {
     app.session.enter_module(Module::Develop);
     app.sync_working();
     app.enter_mask_mode();
-    assert!(app.mask_edit.is_some());
+    assert!(app.mask_edit().is_some());
 
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
@@ -591,7 +591,7 @@ fn middle_drag_pans_the_zoomed_preview_while_masking() {
     assert!(after.x < before.x && after.y < before.y, "pan direction");
 
     // Masking stayed active and the middle-drag painted no stroke.
-    assert!(harness.state().mask_edit.is_some(), "still masking");
+    assert!(harness.state().mask_edit().is_some(), "still masking");
     assert!(
         harness.state().working.masks.is_empty(),
         "middle-drag painted no stroke"
@@ -1061,7 +1061,7 @@ fn develop_tool_modes_show_only_the_selected_workspace() {
     harness.run();
     assert!(harness.query_by_label("Exposure").is_none());
     assert!(harness.query_by_label("Apply").is_some());
-    assert_eq!(harness.state().develop_tool_mode, DevelopToolMode::Crop);
+    assert_eq!(harness.state().tool_mode(), DevelopToolMode::Crop);
 
     harness
         .state_mut()
@@ -1069,7 +1069,7 @@ fn develop_tool_modes_show_only_the_selected_workspace() {
     harness.run();
     assert!(harness.query_by_label("Exposure").is_none());
     assert!(harness.query_by_label("Show coverage overlay").is_some());
-    assert_eq!(harness.state().develop_tool_mode, DevelopToolMode::Mask);
+    assert_eq!(harness.state().tool_mode(), DevelopToolMode::Mask);
 
     harness
         .state_mut()
@@ -1083,9 +1083,9 @@ fn develop_tool_modes_show_only_the_selected_workspace() {
     // presence via a count instead of the single-match query.
     assert!(harness.get_all_by_label("Primary").count() >= 2);
     assert!(harness.query_by_label("History").is_some());
-    assert!(harness.state().crop_edit.is_none());
-    assert!(harness.state().mask_edit.is_none());
-    assert_eq!(harness.state().develop_tool_mode, DevelopToolMode::Versions);
+    assert!(harness.state().crop_edit().is_none());
+    assert!(harness.state().mask_edit().is_none());
+    assert_eq!(harness.state().tool_mode(), DevelopToolMode::Versions);
 }
 
 /// Every slider actually rendered by the develop and masking panels must
@@ -1831,12 +1831,12 @@ fn develop_tool_transition_keeps_exactly_one_canvas_session() {
         DevelopToolMode::Edit,
     ] {
         app.set_develop_tool_mode(target);
-        assert!(matches!(
-            (target, app.crop_edit.is_some(), app.mask_edit.is_some()),
-            (DevelopToolMode::Edit, false, false)
-                | (DevelopToolMode::Crop, true, false)
-                | (DevelopToolMode::Mask, false, true)
-        ));
+        // The payload now lives inside the variant, so "exactly one session"
+        // is a type-level fact rather than something to assert. What is still
+        // worth checking is that the transition lands on the mode asked for.
+        assert_eq!(app.tool_mode(), target);
+        assert_eq!(app.crop_edit().is_some(), target == DevelopToolMode::Crop);
+        assert_eq!(app.mask_edit().is_some(), target == DevelopToolMode::Mask);
     }
 }
 
@@ -1844,12 +1844,12 @@ fn develop_tool_transition_keeps_exactly_one_canvas_session() {
 fn crop_to_mask_confirms_crop_and_mask_to_edit_clears_session() {
     let (mut app, _) = app_in_develop();
     app.set_develop_tool_mode(DevelopToolMode::Crop);
-    app.crop_edit.as_mut().unwrap().crop.width = 0.5;
+    app.crop_edit_mut().unwrap().crop.width = 0.5;
     app.set_develop_tool_mode(DevelopToolMode::Mask);
     assert_eq!(app.working.crop.unwrap().width, 0.5);
-    assert!(app.mask_edit.is_some());
+    assert!(app.mask_edit().is_some());
     app.set_develop_tool_mode(DevelopToolMode::Edit);
-    assert!(app.mask_edit.is_none());
+    assert!(app.mask_edit().is_none());
 }
 
 #[test]
@@ -1858,7 +1858,7 @@ fn crop_mode_edits_are_undoable_live() {
     app.enter_crop_mode();
 
     // A settled crop gesture writes through and lands one undo step.
-    app.crop_edit.as_mut().unwrap().crop = Crop {
+    app.crop_edit_mut().unwrap().crop = Crop {
         x: 0.1,
         y: 0.1,
         width: 0.5,
@@ -1870,8 +1870,8 @@ fn crop_mode_edits_are_undoable_live() {
     assert_eq!(app.working.crop.unwrap().width, 0.5);
 
     // A straighten gesture on top: a second step.
-    let c = app.crop_edit.as_ref().unwrap().crop;
-    app.crop_edit.as_mut().unwrap().crop = crop::fit_angle(c, 5.0, 1.5);
+    let c = app.crop_edit().unwrap().crop;
+    app.crop_edit_mut().unwrap().crop = crop::fit_angle(c, 5.0, 1.5);
     app.write_through_crop();
     app.commit_edit();
     assert_eq!(app.working.crop.unwrap().angle, 5.0);
@@ -1880,15 +1880,15 @@ fn crop_mode_edits_are_undoable_live() {
     // rect follows the undone state.
     app.undo();
     assert_eq!(app.working.crop.unwrap().angle, 0.0);
-    assert_eq!(app.crop_edit.as_ref().unwrap().crop.angle, 0.0);
+    assert_eq!(app.crop_edit().unwrap().crop.angle, 0.0);
     // …and again back to no crop at all (full-frame overlay).
     app.undo();
     assert_eq!(app.working.crop, None);
-    assert!(app.crop_edit.as_ref().unwrap().crop.is_full_frame());
+    assert!(app.crop_edit().unwrap().crop.is_full_frame());
 
     // Redo replays and the overlay follows forward too.
     app.redo();
-    assert_eq!(app.crop_edit.as_ref().unwrap().crop.width, 0.5);
+    assert_eq!(app.crop_edit().unwrap().crop.width, 0.5);
 
     // Esc reverts to the crop from entry (none), as a real edit.
     app.cancel_crop();
@@ -1993,23 +1993,23 @@ fn rotate_during_crop_mode_remaps_live_without_write_through_clobber() {
     app.working.crop = Some(pre_mode_crop);
     app.stage_working(DevelopAction::Auto);
     app.enter_crop_mode();
-    assert_eq!(app.crop_edit.as_ref().unwrap().entered, Some(pre_mode_crop));
+    assert_eq!(app.crop_edit().unwrap().entered, Some(pre_mode_crop));
 
-    app.crop_edit.as_mut().unwrap().crop = Crop {
+    app.crop_edit_mut().unwrap().crop = Crop {
         x: 0.0,
         y: 0.0,
         width: 0.5,
         height: 1.0,
         angle: 0.0,
     };
-    app.crop_edit.as_mut().unwrap().ratio = crop::AspectRatio::Ratio(4, 3);
-    app.crop_edit.as_mut().unwrap().locked = true;
+    app.crop_edit_mut().unwrap().ratio = crop::AspectRatio::Ratio(4, 3);
+    app.crop_edit_mut().unwrap().locked = true;
     app.write_through_crop();
     app.commit_edit();
 
     app.apply_orientation_delta(Orientation::Rotate90);
 
-    let edit = app.crop_edit.as_ref().unwrap();
+    let edit = app.crop_edit().unwrap();
     assert_eq!(
         edit.crop,
         Crop {
@@ -2030,7 +2030,7 @@ fn rotate_during_crop_mode_remaps_live_without_write_through_clobber() {
     assert_eq!(app.working.crop, before);
     assert_eq!(
         app.working.crop,
-        settings_crop(app.crop_edit.as_ref().unwrap().crop)
+        settings_crop(app.crop_edit().unwrap().crop)
     );
 
     // Cancel restores the remapped entry rect, not the stale pre-rotate one.
@@ -2530,8 +2530,7 @@ fn overlay_cache_invalidates_when_the_crop_changes() {
 
     let view_a = harness
         .state()
-        .mask_edit
-        .as_ref()
+        .mask_edit()
         .and_then(|e| e.overlay.as_ref())
         .map(|o| o.view)
         .expect("overlay must build on the first frame");
@@ -2550,8 +2549,7 @@ fn overlay_cache_invalidates_when_the_crop_changes() {
 
     let view_b = harness
         .state()
-        .mask_edit
-        .as_ref()
+        .mask_edit()
         .and_then(|e| e.overlay.as_ref())
         .map(|o| o.view)
         .expect("overlay must still exist");
@@ -2648,7 +2646,7 @@ fn brush_strokes(app: &RpeApp, idx: usize) -> &[BrushStroke] {
 fn a_brush_stroke_creates_the_mask_and_lands_as_one_undo_step() {
     let (mut app, _ids) = app_with_photos(1);
     app.enter_mask_mode();
-    assert!(app.mask_edit.is_some());
+    assert!(app.mask_edit().is_some());
     assert!(
         app.working.masks.is_empty(),
         "no mask until the first stroke"
@@ -2666,7 +2664,7 @@ fn a_brush_stroke_creates_the_mask_and_lands_as_one_undo_step() {
         1,
         "the first stroke created a mask"
     );
-    assert_eq!(app.mask_edit.as_ref().unwrap().active, Some(0));
+    assert_eq!(app.mask_edit().unwrap().active, Some(0));
     let strokes = brush_strokes(&app, 0);
     assert_eq!(strokes.len(), 1, "one stroke");
     assert_eq!(strokes[0].points.len(), 3, "three samples");
@@ -2683,7 +2681,7 @@ fn a_brush_stroke_creates_the_mask_and_lands_as_one_undo_step() {
     // re-points to "no active mask".
     app.undo();
     assert!(app.working.masks.is_empty(), "undo removed the stroke+mask");
-    assert_eq!(app.mask_edit.as_ref().unwrap().active, None);
+    assert_eq!(app.mask_edit().unwrap().active, None);
 
     // A local-adjustment edit on a mask is its own undo step.
     app.redo();
@@ -2774,7 +2772,7 @@ fn auto_mask_checkbox_applies_to_subsequent_strokes_only() {
     harness.get_by_label("Auto Mask").click();
     harness.run();
     assert!(
-        harness.state().mask_edit.as_ref().unwrap().brush.auto_mask,
+        harness.state().mask_edit().unwrap().brush.auto_mask,
         "the checkbox click must flip the session-remembered brush param"
     );
 
@@ -2800,12 +2798,12 @@ fn one_click_starts_a_linear_mask_without_a_brush_detour() {
     // From a cold develop panel (no mask session), the Linear entry enters
     // masking AND creates the gradient in a single action — no Brush click.
     let (mut app, _ids) = app_with_photos(1);
-    assert!(app.mask_edit.is_none(), "cold panel: not masking");
+    assert!(app.mask_edit().is_none(), "cold panel: not masking");
     assert!(app.working.masks.is_empty());
 
     app.start_geometry_mask(default_linear_geometry());
 
-    assert!(app.mask_edit.is_some(), "entered masking");
+    assert!(app.mask_edit().is_some(), "entered masking");
     assert_eq!(app.working.masks.len(), 1, "one mask created");
     assert!(
         matches!(
@@ -2815,7 +2813,7 @@ fn one_click_starts_a_linear_mask_without_a_brush_detour() {
         "it is a linear gradient"
     );
     assert_eq!(
-        app.mask_edit.as_ref().unwrap().active,
+        app.mask_edit().unwrap().active,
         Some(0),
         "the new mask is selected, handles ready to drag"
     );
@@ -2825,13 +2823,13 @@ fn one_click_starts_a_linear_mask_without_a_brush_detour() {
 fn one_click_starts_a_radial_mask_without_a_brush_detour() {
     let (mut app, _ids) = app_with_photos(1);
     app.start_geometry_mask(default_radial_geometry());
-    assert!(app.mask_edit.is_some());
+    assert!(app.mask_edit().is_some());
     assert_eq!(app.working.masks.len(), 1);
     assert!(matches!(
         app.working.masks[0].components[0].geometry,
         MaskGeometry::Radial { .. }
     ));
-    assert_eq!(app.mask_edit.as_ref().unwrap().active, Some(0));
+    assert_eq!(app.mask_edit().unwrap().active, Some(0));
 }
 
 #[test]
@@ -2840,7 +2838,7 @@ fn brush_entry_still_starts_an_empty_paintable_session() {
     // until the first stroke.
     let (mut app, _ids) = app_with_photos(1);
     app.enter_mask_mode();
-    assert!(app.mask_edit.is_some(), "entered masking");
+    assert!(app.mask_edit().is_some(), "entered masking");
     assert!(
         app.working.masks.is_empty(),
         "no mask until the first brush stroke"
@@ -2853,9 +2851,9 @@ fn one_click_gradient_entry_is_a_noop_while_cropping() {
     // gradient entry must not open masking or create a mask mid-crop.
     let (mut app, _ids) = app_with_photos(1);
     app.enter_crop_mode();
-    assert!(app.crop_edit.is_some());
+    assert!(app.crop_edit().is_some());
     app.start_geometry_mask(default_linear_geometry());
-    assert!(app.mask_edit.is_none(), "still cropping, not masking");
+    assert!(app.mask_edit().is_none(), "still cropping, not masking");
     assert!(app.working.masks.is_empty(), "no mask created mid-crop");
 }
 
@@ -2898,7 +2896,7 @@ fn select_subject_result_lands_as_a_new_mask_and_one_undo_step() {
         MaskGeometry::Raster { .. }
     ));
     assert_eq!(
-        app.mask_edit.as_ref().unwrap().active,
+        app.mask_edit().unwrap().active,
         Some(0),
         "the new mask is selected"
     );
@@ -2917,7 +2915,7 @@ fn select_subject_attaches_to_the_target_mask_even_when_not_active() {
     app.enter_mask_mode();
     app.add_brush_mask(); // mask 0 — the subject target
     app.add_brush_mask(); // mask 1 — becomes active
-    assert_eq!(app.mask_edit.as_ref().unwrap().active, Some(1));
+    assert_eq!(app.mask_edit().unwrap().active, Some(1));
 
     let (selector, tx) = subject_select::hand_driven(subject_target(
         ids[0],
@@ -2939,7 +2937,7 @@ fn select_subject_attaches_to_the_target_mask_even_when_not_active() {
     ));
     assert_eq!(app.working.masks[1].components.len(), 1, "mask 1 untouched");
     assert_eq!(
-        app.mask_edit.as_ref().unwrap().active,
+        app.mask_edit().unwrap().active,
         Some(1),
         "selection stays where the user is"
     );
@@ -3015,14 +3013,15 @@ fn select_subject_failure_surfaces_in_the_panel() {
 
 #[test]
 fn entering_crop_cancels_masking() {
-    // Locks the existing exclusivity (enter_crop_mode clears mask_edit) so a
-    // refactor can't silently regress it.
+    // Locks the exclusivity of crop and masking. This is now structural —
+    // `CanvasMode::Crop` has nowhere to keep a `MaskEdit` — but the test stays
+    // as a behavioral guard on the entry path.
     let (mut app, _ids) = app_with_photos(1);
     app.enter_mask_mode();
-    assert!(app.mask_edit.is_some());
+    assert!(app.mask_edit().is_some());
     app.enter_crop_mode();
-    assert!(app.mask_edit.is_none(), "entering crop leaves masking");
-    assert!(app.crop_edit.is_some());
+    assert!(app.mask_edit().is_none(), "entering crop leaves masking");
+    assert!(app.crop_edit().is_some());
 }
 
 #[test]
@@ -3033,30 +3032,30 @@ fn switching_to_before_after_cancels_masking() {
 
     // Single-shell "show before" toggle.
     app.enter_mask_mode();
-    assert!(app.mask_edit.is_some());
+    assert!(app.mask_edit().is_some());
     app.toggle_before();
-    assert!(app.mask_edit.is_none(), "showing before exits masking");
+    assert!(app.mask_edit().is_none(), "showing before exits masking");
     assert!(app.before_after.toggled_before);
     // Toggling back to after does not re-enter masking.
     app.toggle_before();
     assert!(
-        app.mask_edit.is_none(),
+        app.mask_edit().is_none(),
         "toggling after stays out of masking"
     );
 
     // Wipe shell.
     app.enter_mask_mode();
-    assert!(app.mask_edit.is_some());
+    assert!(app.mask_edit().is_some());
     app.set_comparison_shell(ComparisonShell::Wipe);
-    assert!(app.mask_edit.is_none(), "wipe exits masking");
+    assert!(app.mask_edit().is_none(), "wipe exits masking");
     assert_eq!(app.before_after.shell, ComparisonShell::Wipe);
 
     // Split shell.
     app.set_comparison_shell(ComparisonShell::Single);
     app.enter_mask_mode();
-    assert!(app.mask_edit.is_some());
+    assert!(app.mask_edit().is_some());
     app.set_comparison_shell(ComparisonShell::Split);
-    assert!(app.mask_edit.is_none(), "split exits masking");
+    assert!(app.mask_edit().is_none(), "split exits masking");
 }
 
 #[test]
@@ -3068,7 +3067,7 @@ fn entering_masking_resets_the_comparison_to_after() {
 
     app.before_after.set_shell(ComparisonShell::Wipe);
     app.enter_mask_mode();
-    assert!(app.mask_edit.is_some());
+    assert!(app.mask_edit().is_some());
     assert_eq!(
         app.before_after.shell,
         ComparisonShell::Single,
@@ -3162,7 +3161,7 @@ fn a_pointer_drag_over_the_preview_paints_the_active_mask() {
     assert!((strokes[0].points[0].pos[0] - 0.2).abs() < 1e-4);
     assert!((strokes[0].points[0].pos[1] - 0.5).abs() < 1e-4);
     // The pointer is up again, so painting stopped.
-    assert!(!app.mask_edit.as_ref().unwrap().painting);
+    assert!(!app.mask_edit().unwrap().painting);
 }
 
 #[test]
@@ -3198,7 +3197,7 @@ fn gradient_handle_drags_move_the_geometry() {
     // the op preset (issue #267).
     app.add_component(empty_brush_geometry(), CombineOp::Subtract);
     assert_eq!(app.working.masks[1].components.len(), 2);
-    assert_eq!(app.mask_edit.as_ref().unwrap().active_component, 1);
+    assert_eq!(app.mask_edit().unwrap().active_component, 1);
     assert_eq!(
         app.working.masks[1].components[1].op,
         CombineOp::Subtract,
@@ -3318,7 +3317,7 @@ fn dragging_inside_a_radial_body_moves_the_whole_mask() {
         _ => panic!("expected a radial mask"),
     }
     assert!(
-        app.mask_edit.as_ref().unwrap().body_drag.is_none(),
+        app.mask_edit().unwrap().body_drag.is_none(),
         "body drag released"
     );
 }
@@ -3376,13 +3375,13 @@ fn components_add_select_and_delete() {
     app.add_component(default_radial_geometry(), CombineOp::Add); // component 1 (active)
     app.add_component(empty_brush_geometry(), CombineOp::Add); // component 2 (active)
     assert_eq!(app.working.masks[0].components.len(), 3);
-    assert_eq!(app.mask_edit.as_ref().unwrap().active_component, 2);
+    assert_eq!(app.mask_edit().unwrap().active_component, 2);
     assert_eq!(app.active_mask_component(), Some((0, 2)));
 
     // Deleting the active component falls back to the previous one.
     app.delete_active_component();
     assert_eq!(app.working.masks[0].components.len(), 2);
-    assert_eq!(app.mask_edit.as_ref().unwrap().active_component, 1);
+    assert_eq!(app.mask_edit().unwrap().active_component, 1);
 
     // A mask always keeps at least one component.
     app.delete_active_component();
@@ -3470,7 +3469,7 @@ fn a_pointer_drag_on_a_gradient_handle_moves_it() {
         _ => panic!("expected a linear mask"),
     }
     assert!(
-        app.mask_edit.as_ref().unwrap().handle_drag.is_none(),
+        app.mask_edit().unwrap().handle_drag.is_none(),
         "handle released"
     );
 }
@@ -5962,7 +5961,7 @@ fn navigation_swaps_the_edit_buffer_and_resets_history() {
     assert_eq!(app.working_id, Some(ids[1]));
     assert_eq!(app.working.exposure, 0.0);
     assert!(app.history.undo.is_empty());
-    assert!(app.crop_edit.is_none());
+    assert!(app.crop_edit().is_none());
 
     // ...and back: photo 0's persisted edit comes back with it.
     app.navigate(-1);

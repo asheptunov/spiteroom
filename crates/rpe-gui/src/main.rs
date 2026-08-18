@@ -400,12 +400,82 @@ enum ThumbClick {
 
 /// The active workspace in the Develop sidebar. This is session-only UI state;
 /// Versions exposes the active Primary version's durable History.
+///
+/// This is the *tag* of [`CanvasMode`], kept as its own `Copy` type so the
+/// sidebar's selectable labels and the keymap can name a mode without
+/// constructing its payload. [`CanvasMode::tool`] projects one from the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DevelopToolMode {
     Edit,
     Crop,
     Mask,
     Versions,
+}
+
+/// Who owns the Develop canvas, and the state that ownership entails.
+///
+/// This is one field where there used to be three (`develop_tool_mode` +
+/// `crop_edit` + `mask_edit`). Those encoded 16 combinations of which only 4
+/// were legal, and the invariant was defended by a runtime `debug_assert!`
+/// enumerating the legal four — a check a sum type makes at compile time. The
+/// payload now lives *inside* the variant that owns it, so a crop session
+/// cannot outlive Crop mode and a mask session cannot outlive Mask mode: there
+/// is nowhere to put one.
+///
+/// Crop and Mask carry their session; Edit and Versions have no canvas
+/// payload. See [`RpeApp::set_develop_tool_mode`] for the single transition.
+enum CanvasMode {
+    Edit,
+    /// Active crop-mode session (Develop only), entered with `R`. While present
+    /// the preview renders full-frame and a draggable crop rect is overlaid.
+    Crop(CropEdit),
+    /// Active masking-mode session (Develop only), toggled with `M`. While
+    /// present a primary drag on the photo paints the active local-adjustment
+    /// mask instead of panning.
+    Mask(MaskEdit),
+    Versions,
+}
+
+impl CanvasMode {
+    /// Which Develop sidebar workspace this mode selects. Replaces the old
+    /// separate `develop_tool_mode` field, which had to be kept synchronized
+    /// with the payload fields by hand.
+    fn tool(&self) -> DevelopToolMode {
+        match self {
+            Self::Edit => DevelopToolMode::Edit,
+            Self::Crop(_) => DevelopToolMode::Crop,
+            Self::Mask(_) => DevelopToolMode::Mask,
+            Self::Versions => DevelopToolMode::Versions,
+        }
+    }
+
+    fn crop(&self) -> Option<&CropEdit> {
+        match self {
+            Self::Crop(edit) => Some(edit),
+            _ => None,
+        }
+    }
+
+    fn crop_mut(&mut self) -> Option<&mut CropEdit> {
+        match self {
+            Self::Crop(edit) => Some(edit),
+            _ => None,
+        }
+    }
+
+    fn mask(&self) -> Option<&MaskEdit> {
+        match self {
+            Self::Mask(edit) => Some(edit),
+            _ => None,
+        }
+    }
+
+    fn mask_mut(&mut self) -> Option<&mut MaskEdit> {
+        match self {
+            Self::Mask(edit) => Some(edit),
+            _ => None,
+        }
+    }
 }
 
 /// Selected Color Grading wheel. This is view state, shared by the global and
@@ -433,6 +503,19 @@ struct RpeApp {
     /// Separate render lane for comparison views that need the unedited source.
     before_preview: LivePreview,
     /// View-only before/after comparison shell state.
+    ///
+    /// This stays a separate field rather than folding into [`CanvasMode`]
+    /// because its four members are not canvas-mode-owned state: `wipe` is a
+    /// persistent slider preference that must survive a trip through Crop or
+    /// Mask, and `holding_before` is a transient per-frame input poll that
+    /// Mask mode deliberately *reuses* for its own before-preview (see
+    /// [`RpeApp::mask_before_preview_active`]). What #245 required be
+    /// unrepresentable is the comparison *shell* coexisting with a canvas
+    /// tool, and that is enforced structurally by [`Self::comparison`], the
+    /// only reader: it returns a live shell exclusively in
+    /// [`CanvasMode::Edit`]/[`CanvasMode::Versions`], so a stale `shell` or
+    /// `toggled_before` left behind here cannot reach the renderer while a
+    /// crop or mask session owns the canvas.
     before_after: BeforeAfter,
     /// Full-resolution export of the active image (encodes on a background thread).
     exporter: Exporter,
@@ -542,16 +625,11 @@ struct RpeApp {
     selected_history: Option<DevelopHistoryId>,
     /// Entry whose restore failed and remains available for an immediate retry.
     pending_restore: Option<DevelopHistoryId>,
-    /// Active crop-mode session (Develop only), entered with `R`. While present
-    /// the preview renders full-frame and a draggable crop rect is overlaid.
-    crop_edit: Option<CropEdit>,
-    /// Active masking-mode session (Develop only), toggled with `M`. While
-    /// present a primary drag on the photo paints the active local-adjustment
-    /// mask instead of panning.
-    mask_edit: Option<MaskEdit>,
-    /// The selected Develop sidebar workspace. Kept synchronized with the
-    /// canvas-owning crop and mask sessions by `set_develop_tool_mode`.
-    develop_tool_mode: DevelopToolMode,
+    /// Who owns the Develop canvas: the selected sidebar workspace *and* the
+    /// crop or mask session that workspace entails, as one value. The
+    /// workspace can no longer disagree with the live session, because the
+    /// session is stored inside the workspace. See [`CanvasMode`].
+    canvas: CanvasMode,
     /// Develop preview zoom/pan — pure view state, never part of the edit.
     zoom: PreviewZoom,
     /// Open import dialog (File → Import…), if any.
@@ -1619,9 +1697,7 @@ impl RpeApp {
             version_rename_input: String::new(),
             selected_history: None,
             pending_restore: None,
-            crop_edit: None,
-            develop_tool_mode: DevelopToolMode::Edit,
-            mask_edit: None,
+            canvas: CanvasMode::Edit,
             zoom: PreviewZoom::default(),
             import_overlay: None,
             importer: Importer::default(),
@@ -2448,13 +2524,71 @@ impl RpeApp {
             }
         }
     }
+    /// The selected Develop sidebar workspace, projected from the canvas.
+    fn tool_mode(&self) -> DevelopToolMode {
+        self.canvas.tool()
+    }
+
+    fn crop_edit(&self) -> Option<&CropEdit> {
+        self.canvas.crop()
+    }
+
+    fn crop_edit_mut(&mut self) -> Option<&mut CropEdit> {
+        self.canvas.crop_mut()
+    }
+
+    fn mask_edit(&self) -> Option<&MaskEdit> {
+        self.canvas.mask()
+    }
+
+    fn mask_edit_mut(&mut self) -> Option<&mut MaskEdit> {
+        self.canvas.mask_mut()
+    }
+
+    /// Take the crop session out of the canvas, returning to Edit. The
+    /// replacement for `crop_edit.take()`: a payload cannot be removed without
+    /// also leaving the mode that owns it, which is the point.
+    fn take_crop_edit(&mut self) -> Option<CropEdit> {
+        match std::mem::replace(&mut self.canvas, CanvasMode::Edit) {
+            CanvasMode::Crop(edit) => Some(edit),
+            other => {
+                self.canvas = other;
+                None
+            }
+        }
+    }
+
+    /// The before/after comparison state the canvas is actually allowed to
+    /// show this frame — the single gate that makes #245 unrepresentable.
+    ///
+    /// A comparison shell only exists in the two modes with no canvas tool.
+    /// While cropping, the canvas shows the live full-frame rect and never a
+    /// comparison. While masking, the *only* before signal is Mask mode's own
+    /// per-mask preview (`preview_before` or the held key), which omits just
+    /// the active mask rather than the whole recipe; the generic `shell` and
+    /// `toggled_before` are not consulted at all. So a comparison left set
+    /// before a tool took the canvas cannot reach the renderer, cannot draw
+    /// coverage tint or gradient handles over the before image, and cannot
+    /// make a drag edit a mask the user is not looking at.
+    fn comparison(&self) -> BeforeAfter {
+        match self.canvas {
+            CanvasMode::Crop(_) => BeforeAfter::default(),
+            CanvasMode::Mask(_) => BeforeAfter {
+                holding_before: self.mask_before_preview_active(),
+                ..BeforeAfter::default()
+            },
+            CanvasMode::Edit | CanvasMode::Versions => self.before_after,
+        }
+    }
+
     /// Mirror `working.crop` back into an open crop-mode session: undo/redo
     /// (or a develop reset) can change the crop out from under the overlay,
     /// which must follow rather than write the stale rect back. Any
     /// in-progress drag is dropped — its base state no longer exists.
     fn sync_crop_edit(&mut self) {
-        if let Some(edit) = self.crop_edit.as_mut() {
-            edit.crop = self.working.crop.unwrap_or_default();
+        let crop = self.working.crop.unwrap_or_default();
+        if let Some(edit) = self.canvas.crop_mut() {
+            edit.crop = crop;
             edit.active = None;
         }
     }
@@ -2462,11 +2596,17 @@ impl RpeApp {
     /// The single state transition for Develop tool selection. Moving away
     /// from Crop confirms its live write-through edit; moving away from Mask
     /// clears the session and its preview overlay.
+    ///
+    /// Each arm ends with `self.canvas` holding exactly the target variant.
+    /// The `debug_assert!` that used to enumerate the four legal
+    /// (mode, crop?, mask?) triples out of sixteen is gone: with the payload
+    /// inside the variant there are only four states to begin with.
     fn set_develop_tool_mode(&mut self, target: DevelopToolMode) {
         match target {
             DevelopToolMode::Edit => {
                 self.confirm_crop();
                 self.exit_mask_mode();
+                self.canvas = CanvasMode::Edit;
             }
             DevelopToolMode::Crop => {
                 self.exit_mask_mode();
@@ -2479,25 +2619,14 @@ impl RpeApp {
             DevelopToolMode::Versions => {
                 self.confirm_crop();
                 self.exit_mask_mode();
+                self.canvas = CanvasMode::Versions;
             }
         }
-        self.develop_tool_mode = target;
-        debug_assert!(matches!(
-            (
-                self.develop_tool_mode,
-                self.crop_edit.is_some(),
-                self.mask_edit.is_some()
-            ),
-            (DevelopToolMode::Edit, false, false)
-                | (DevelopToolMode::Crop, true, false)
-                | (DevelopToolMode::Mask, false, true)
-                | (DevelopToolMode::Versions, false, false)
-        ));
     }
 
     /// `M`: enter masking mode, or leave it if already active.
     fn toggle_mask_mode(&mut self) {
-        let target = if self.develop_tool_mode == DevelopToolMode::Mask {
+        let target = if self.tool_mode() == DevelopToolMode::Mask {
             DevelopToolMode::Edit
         } else {
             DevelopToolMode::Mask
@@ -2510,7 +2639,7 @@ impl RpeApp {
     /// "+ Add" creates one. A no-op while cropping — the two tools are
     /// mutually exclusive and crop owns the pointer.
     fn enter_mask_mode(&mut self) {
-        if self.crop_edit.is_some() || self.mask_edit.is_some() {
+        if !matches!(self.canvas, CanvasMode::Edit | CanvasMode::Versions) {
             return;
         }
         // Masking and the before/after comparison are mutually exclusive: the
@@ -2520,8 +2649,7 @@ impl RpeApp {
         // masking below).
         self.before_after.set_shell(ComparisonShell::Single);
         self.before_after.toggled_before = false;
-        self.develop_tool_mode = DevelopToolMode::Mask;
-        self.mask_edit = Some(MaskEdit {
+        self.canvas = CanvasMode::Mask(MaskEdit {
             active: self.working.masks.len().checked_sub(1),
             brush: BrushParams::default(),
             painting: false,
@@ -2535,9 +2663,8 @@ impl RpeApp {
     }
 
     fn exit_mask_mode(&mut self) {
-        self.mask_edit = None;
-        if self.develop_tool_mode == DevelopToolMode::Mask {
-            self.develop_tool_mode = DevelopToolMode::Edit;
+        if matches!(self.canvas, CanvasMode::Mask(_)) {
+            self.canvas = CanvasMode::Edit;
         }
     }
 
@@ -2573,7 +2700,7 @@ impl RpeApp {
     /// omitted. The same semantic hold-before key used by normal Develop
     /// comparison becomes mask-specific while a mask session owns the canvas.
     fn mask_before_preview_active(&self) -> bool {
-        self.mask_edit.as_ref().is_some_and(|edit| {
+        self.mask_edit().is_some_and(|edit| {
             edit.active
                 .is_some_and(|index| index < self.working.masks.len())
                 && (edit.preview_before || self.before_after.holding_before)
@@ -2583,12 +2710,12 @@ impl RpeApp {
     /// Toggle Mask mode's sticky before preview. Unlike generic before/after,
     /// this deliberately keeps the masking session alive and changes no recipe.
     fn toggle_mask_before_preview(&mut self) {
-        let valid_active = self.mask_edit.as_ref().is_some_and(|edit| {
+        let valid_active = self.mask_edit().is_some_and(|edit| {
             edit.active
                 .is_some_and(|index| index < self.working.masks.len())
         });
         if valid_active {
-            if let Some(edit) = self.mask_edit.as_mut() {
+            if let Some(edit) = self.mask_edit_mut() {
                 edit.preview_before = !edit.preview_before;
             }
         }
@@ -2601,7 +2728,7 @@ impl RpeApp {
         if !self.mask_before_preview_active() {
             return None;
         }
-        let active = self.mask_edit.as_ref()?.active?;
+        let active = self.mask_edit()?.active?;
         mask_before_compare_settings(&self.working, active)
     }
 
@@ -2620,7 +2747,7 @@ impl RpeApp {
     /// and the stale overlay cache.
     fn sync_mask_edit(&mut self) {
         let n = self.working.masks.len();
-        if let Some(edit) = self.mask_edit.as_mut() {
+        if let Some(edit) = self.mask_edit_mut() {
             edit.painting = false;
             edit.handle_drag = None;
             edit.overlay = None;
@@ -2661,7 +2788,7 @@ impl RpeApp {
     /// while cropping (`enter_mask_mode` won't open, so no mask is created).
     fn start_geometry_mask(&mut self, geometry: MaskGeometry) {
         self.enter_mask_mode();
-        if self.mask_edit.is_some() {
+        if self.mask_edit().is_some() {
             self.add_geometry_mask(geometry);
         }
     }
@@ -2669,7 +2796,7 @@ impl RpeApp {
     fn push_mask(&mut self, mask: Mask) {
         self.working.masks.push(mask);
         let idx = self.working.masks.len() - 1;
-        if let Some(edit) = self.mask_edit.as_mut() {
+        if let Some(edit) = self.mask_edit_mut() {
             edit.active = Some(idx);
             edit.active_component = 0;
             edit.overlay = None;
@@ -2679,7 +2806,7 @@ impl RpeApp {
 
     /// The active mask + component indices, each clamped to what exists.
     fn active_mask_component(&self) -> Option<(usize, usize)> {
-        let edit = self.mask_edit.as_ref()?;
+        let edit = self.mask_edit()?;
         let mi = edit.active?;
         let mask = self.working.masks.get(mi)?;
         if mask.components.is_empty() {
@@ -2737,7 +2864,7 @@ impl RpeApp {
     /// to / subtract from" a mask.
     fn add_component(&mut self, geometry: MaskGeometry, op: CombineOp) {
         let anchor = self.working.crop.unwrap_or_default();
-        let Some(mi) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+        let Some(mi) = self.mask_edit().and_then(|e| e.active) else {
             return;
         };
         let Some(mask) = self.working.masks.get_mut(mi) else {
@@ -2746,7 +2873,7 @@ impl RpeApp {
         mask.components
             .push(MaskComponent::anchored(geometry, op, anchor));
         let ci = mask.components.len() - 1;
-        if let Some(edit) = self.mask_edit.as_mut() {
+        if let Some(edit) = self.mask_edit_mut() {
             edit.active_component = ci;
             edit.overlay = None;
         }
@@ -2892,7 +3019,7 @@ impl RpeApp {
                             .components
                             .push(MaskComponent::anchored(geometry, target.op, target.anchor));
                         let ci = self.working.masks[mi].components.len() - 1;
-                        if let Some(edit) = self.mask_edit.as_mut() {
+                        if let Some(edit) = self.mask_edit_mut() {
                             if edit.active == Some(mi) {
                                 edit.active_component = ci;
                             }
@@ -2924,7 +3051,7 @@ impl RpeApp {
             return;
         }
         self.working.masks[mi].components.remove(ci);
-        if let Some(edit) = self.mask_edit.as_mut() {
+        if let Some(edit) = self.mask_edit_mut() {
             edit.active_component = ci.saturating_sub(1);
             edit.overlay = None;
         }
@@ -2933,7 +3060,7 @@ impl RpeApp {
 
     /// Remove the active mask and re-point the selection. Undoable.
     fn delete_active_mask(&mut self) {
-        let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+        let Some(idx) = self.mask_edit().and_then(|e| e.active) else {
             return;
         };
         if idx >= self.working.masks.len() {
@@ -2948,13 +3075,13 @@ impl RpeApp {
     /// session doesn't have one. The whole press→drag→release is one undo step
     /// because `record_history` only commits once the pointer is up.
     fn brush_begin(&mut self, img_rect: egui::Rect, screen: egui::Pos2) {
-        let Some(params) = self.mask_edit.as_ref().map(|e| e.brush) else {
+        let Some(params) = self.mask_edit().map(|e| e.brush) else {
             return;
         };
         // Resolve (or lazily create) the mask to paint into. A freshly
         // created mask is anchored to the current crop (#270) — as is every
         // authoring site — so painting into it is the identity mapping below.
-        let mi = match self.mask_edit.as_ref().and_then(|e| e.active) {
+        let mi = match self.mask_edit().and_then(|e| e.active) {
             Some(i) if i < self.working.masks.len() => i,
             _ => {
                 let anchor = self.working.crop.unwrap_or_default();
@@ -2962,7 +3089,7 @@ impl RpeApp {
                 mask.components[0].anchor = Some(anchor);
                 self.working.masks.push(mask);
                 let i = self.working.masks.len() - 1;
-                if let Some(edit) = self.mask_edit.as_mut() {
+                if let Some(edit) = self.mask_edit_mut() {
                     edit.active = Some(i);
                     edit.active_component = 0;
                 }
@@ -2970,7 +3097,7 @@ impl RpeApp {
             }
         };
         let ci = self
-            .mask_edit
+            .mask_edit()
             .as_ref()
             .map_or(0, |e| e.active_component)
             .min(self.working.masks[mi].components.len().saturating_sub(1));
@@ -3002,7 +3129,7 @@ impl RpeApp {
                 auto_mask: params.auto_mask,
             });
         }
-        if let Some(edit) = self.mask_edit.as_mut() {
+        if let Some(edit) = self.mask_edit_mut() {
             edit.painting = true;
         }
         self.stage_working(DevelopAction::Mask);
@@ -3051,7 +3178,7 @@ impl RpeApp {
     /// undo/redo works live inside crop mode, Lightroom-style. Called once
     /// per develop frame, after the overlay has processed input.
     fn write_through_crop(&mut self) {
-        let Some(edit) = &self.crop_edit else {
+        let Some(edit) = &self.crop_edit() else {
             return;
         };
         let target = settings_crop(edit.crop);
@@ -3084,7 +3211,7 @@ impl RpeApp {
         self.working.orientation = (next != Orientation::Normal).then_some(next);
         self.working.crop = self.working.crop.map(|c| remap_crop(c, delta));
 
-        if let Some(edit) = self.crop_edit.as_mut() {
+        if let Some(edit) = self.crop_edit_mut() {
             edit.crop = remap_crop(edit.crop, delta);
             edit.entered = edit.entered.map(|c| remap_crop(c, delta));
             edit.active = None;
@@ -4923,7 +5050,7 @@ impl RpeApp {
             // entry if it's somehow unset yet (first frame after a load
             // error), rather than aliasing version 0 with a real version.
             let version = self.working_version.unwrap_or(-1);
-            let cropping = self.crop_edit.is_some();
+            let cropping = self.crop_edit().is_some();
             let full_frame;
             let downsample = self
                 .preview
@@ -4944,8 +5071,7 @@ impl RpeApp {
             let mask_view = self.sharpen_mask_view && !cropping;
             let mask_overlay = (!cropping && !mask_view)
                 .then(|| {
-                    self.mask_edit
-                        .as_ref()
+                    self.mask_edit()
                         .filter(|edit| edit.show_overlay)
                         .and_then(|edit| edit.active)
                 })
@@ -4964,16 +5090,9 @@ impl RpeApp {
             );
 
             let mask_before_settings = self.mask_before_settings();
-            let compare = if cropping {
-                BeforeAfter::default()
-            } else if self.mask_edit.is_some() {
-                BeforeAfter {
-                    holding_before: mask_before_settings.is_some(),
-                    ..BeforeAfter::default()
-                }
-            } else {
-                self.before_after
-            };
+            // The one gate for #245: a comparison shell reaches the renderer
+            // only from Edit/Versions. See [`Self::comparison`].
+            let compare = self.comparison();
             let before_settings =
                 mask_before_settings.unwrap_or_else(|| before_compare_settings(&self.working));
             if compare.needs_before() {
@@ -5107,8 +5226,8 @@ impl RpeApp {
             clip_source,
             clip_generation,
         } = frame;
-        let cropping = self.crop_edit.is_some();
-        let masking = self.mask_edit.is_some();
+        let cropping = self.crop_edit().is_some();
+        let masking = self.mask_edit().is_some();
         let mask_before = masking && compare.display() == DisplayImage::Before;
         // Crop and masking both take the pointer for their own overlay; the
         // ordinary pan/click/zoom gesture set is theirs to supersede.
@@ -5201,7 +5320,7 @@ impl RpeApp {
         // rotated on screen about the crop center — the same pivot and
         // clockwise-positive convention as the engine — so the axis-aligned
         // crop rect frames exactly what the final render will contain.
-        if let Some(c) = self.crop_edit.as_ref().map(|e| e.crop) {
+        if let Some(c) = self.crop_edit().map(|e| e.crop) {
             if c.angle != 0.0 {
                 image = image.rotate(
                     c.angle.to_radians(),
@@ -5537,7 +5656,13 @@ impl RpeApp {
         img_rect: egui::Rect,
         bounds: egui::Rect,
     ) {
-        let Some(edit) = self.crop_edit.as_mut() else {
+        // Borrow the `canvas` field directly rather than through
+        // `crop_edit_mut`, which borrows all of `self`: this body holds the
+        // crop session live while also reading `self.settings_flow.keymap` and
+        // calling `self.zoom.pan`. Field-level borrows keep those disjoint,
+        // exactly as they were when the payload was its own field — no clone
+        // of `CropEdit` is needed to escape the borrow.
+        let Some(edit) = self.canvas.crop_mut() else {
             return;
         };
         // Refresh the cached preview aspect so the sidebar ratio controls (which
@@ -5737,7 +5862,7 @@ impl RpeApp {
         img_rect: egui::Rect,
         area: egui::Rect,
     ) {
-        if self.mask_edit.is_none() {
+        if self.mask_edit().is_none() {
             return;
         }
         let id = ui.id().with("mask_paint");
@@ -5778,14 +5903,14 @@ impl RpeApp {
             resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
         if primary_down {
             if let Some(pos) = resp.interact_pointer_pos() {
-                let painting = self.mask_edit.as_ref().is_some_and(|e| e.painting);
+                let painting = self.mask_edit().is_some_and(|e| e.painting);
                 if painting {
                     self.brush_extend(img_rect, pos);
                 } else {
                     self.brush_begin(img_rect, pos);
                 }
             }
-        } else if let Some(edit) = self.mask_edit.as_mut() {
+        } else if let Some(edit) = self.mask_edit_mut() {
             edit.painting = false;
         }
     }
@@ -5801,7 +5926,7 @@ impl RpeApp {
     ) {
         if let Some(pos) = resp.hover_pos().or_else(|| resp.interact_pointer_pos()) {
             if area.contains(pos) {
-                if let Some(edit) = self.mask_edit.as_ref() {
+                if let Some(edit) = self.mask_edit() {
                     let long_edge = img_rect.width().max(img_rect.height());
                     let r = (edit.brush.size * long_edge).max(1.0);
                     let color = if edit.brush.erase {
@@ -5849,7 +5974,7 @@ impl RpeApp {
                 // one within reach on this press. `mask_handles` returns
                 // anchor-space uv (#270), so hit-testing against the screen
                 // position goes through `to_display_uv` first.
-                let held = self.mask_edit.as_ref().and_then(|e| e.handle_drag);
+                let held = self.mask_edit().and_then(|e| e.handle_drag);
                 let handle = held.or_else(|| {
                     const GRAB: f32 = 12.0;
                     let handles = mask_handles(&self.working.masks[mi].components[ci].geometry);
@@ -5863,7 +5988,7 @@ impl RpeApp {
                         .map(|(h, _)| h)
                 });
                 if let Some(h) = handle {
-                    if let Some(e) = self.mask_edit.as_mut() {
+                    if let Some(e) = self.mask_edit_mut() {
                         e.handle_drag = Some(h);
                         e.body_drag = None;
                     }
@@ -5876,7 +6001,7 @@ impl RpeApp {
                     // (#270) so both the hit-test and the drag delta operate
                     // in the same space as the stored geometry.
                     let uv = self.to_anchor_uv(img_uv(img_rect, pos), full);
-                    let held_body = self.mask_edit.as_ref().and_then(|e| e.body_drag);
+                    let held_body = self.mask_edit().and_then(|e| e.body_drag);
                     let body = held_body.or_else(|| {
                         radial_body_origin(&self.working.masks[mi].components[ci].geometry, uv).map(
                             |origin| BodyDrag {
@@ -5886,14 +6011,14 @@ impl RpeApp {
                         )
                     });
                     if let Some(bd) = body {
-                        if let Some(e) = self.mask_edit.as_mut() {
+                        if let Some(e) = self.mask_edit_mut() {
                             e.body_drag = Some(bd);
                         }
                         self.drag_mask_body(bd, uv);
                     }
                 }
             }
-        } else if let Some(edit) = self.mask_edit.as_mut() {
+        } else if let Some(edit) = self.mask_edit_mut() {
             edit.handle_drag = None;
             edit.body_drag = None;
         }
@@ -6014,7 +6139,7 @@ impl RpeApp {
     /// Invalidate the active mask's overlay cache and stage the edit for the
     /// live render/undo — the common tail of every gradient geometry drag.
     fn finish_mask_geometry_edit(&mut self) {
-        if let Some(edit) = self.mask_edit.as_mut() {
+        if let Some(edit) = self.mask_edit_mut() {
             edit.overlay = None;
         }
         self.stage_working(DevelopAction::Mask);
@@ -6131,8 +6256,8 @@ impl RpeApp {
     /// coverage over `img_rect`. Coverage already includes mask opacity and all
     /// pixel gates; this layer only applies the red visualization tint.
     fn draw_coverage_overlay(&mut self, ui: &egui::Ui, ctx: &egui::Context, img_rect: egui::Rect) {
-        let show = self.mask_edit.as_ref().is_some_and(|e| e.show_overlay);
-        let Some(idx) = self.mask_edit.as_ref().and_then(|e| e.active) else {
+        let show = self.mask_edit().is_some_and(|e| e.show_overlay);
+        let Some(idx) = self.mask_edit().and_then(|e| e.active) else {
             return;
         };
         if !show || idx >= self.working.masks.len() {
@@ -6158,7 +6283,7 @@ impl RpeApp {
         let view = self.working.crop.unwrap_or_default();
 
         let stale = self
-            .mask_edit
+            .mask_edit()
             .as_ref()
             .and_then(|e| e.overlay.as_ref())
             .is_none_or(|overlay| {
@@ -6177,12 +6302,12 @@ impl RpeApp {
                 view,
                 tex,
             };
-            if let Some(edit) = self.mask_edit.as_mut() {
+            if let Some(edit) = self.mask_edit_mut() {
                 edit.overlay = Some(cache);
             }
         }
 
-        if let Some(o) = self.mask_edit.as_ref().and_then(|e| e.overlay.as_ref()) {
+        if let Some(o) = self.mask_edit().and_then(|e| e.overlay.as_ref()) {
             egui::Image::new(SizedTexture::new(o.tex.id(), img_rect.size())).paint_at(ui, img_rect);
         }
     }
@@ -6273,14 +6398,16 @@ impl RpeApp {
         }
     }
 
+    /// Enter crop mode. Crop and masking are mutually exclusive tools, and
+    /// that is now structural: assigning `CanvasMode::Crop` replaces whatever
+    /// the canvas held, so there is no surviving mask session to clear. The
+    /// `self.mask_edit = None;` that used to sit here — going around both
+    /// `set_develop_tool_mode` and its assertion — is gone with the field.
     fn enter_crop_mode(&mut self) {
-        if self.crop_edit.is_some() {
+        if matches!(self.canvas, CanvasMode::Crop(_)) {
             return;
         }
-        // Crop and masking are mutually exclusive tools; entering crop leaves
-        // masking.
-        self.mask_edit = None;
-        self.crop_edit = Some(CropEdit {
+        self.canvas = CanvasMode::Crop(CropEdit {
             crop: self.working.crop.unwrap_or_default(),
             entered: self.working.crop,
             active: None,
@@ -6295,7 +6422,7 @@ impl RpeApp {
     /// handled at the *start*, so this final write is a safeguard for any
     /// same-frame mutation the write-through hasn't seen yet.
     fn confirm_crop(&mut self) {
-        let Some(edit) = self.crop_edit.take() else {
+        let Some(edit) = self.take_crop_edit() else {
             return;
         };
         self.working.crop = settings_crop(edit.crop);
@@ -6307,7 +6434,7 @@ impl RpeApp {
     /// entered. Crop-mode edits write through to `working` live, so the
     /// revert is a real edit — itself undoable, like Lightroom.
     fn cancel_crop(&mut self) {
-        if let Some(edit) = self.crop_edit.take() {
+        if let Some(edit) = self.take_crop_edit() {
             self.working.crop = edit.entered;
             self.stage_working(DevelopAction::Crop);
             self.commit_edit();
@@ -6317,7 +6444,7 @@ impl RpeApp {
     /// Reset the in-progress crop back to the full frame (crop mode only). The
     /// change only lands in `working` on Apply, like any other crop-mode edit.
     fn reset_crop_edit(&mut self) {
-        if let Some(edit) = self.crop_edit.as_mut() {
+        if let Some(edit) = self.crop_edit_mut() {
             edit.crop = Crop::default();
         }
     }
@@ -6325,7 +6452,7 @@ impl RpeApp {
     /// Lock the crop to `ratio` and snap the current rect to it. Selecting a
     /// preset always engages the lock (Lightroom behavior).
     fn set_crop_ratio(&mut self, ratio: crop::AspectRatio) {
-        if let Some(edit) = self.crop_edit.as_mut() {
+        if let Some(edit) = self.crop_edit_mut() {
             edit.ratio = ratio;
             edit.locked = true;
             edit.snap_to_ratio();
@@ -6334,7 +6461,7 @@ impl RpeApp {
 
     /// Drop the ratio lock (the picker's "Free" entry), leaving the rect as-is.
     fn unlock_crop(&mut self) {
-        if let Some(edit) = self.crop_edit.as_mut() {
+        if let Some(edit) = self.crop_edit_mut() {
             edit.locked = false;
         }
     }
@@ -6342,7 +6469,7 @@ impl RpeApp {
     /// Toggle the ratio padlock. Engaging it snaps the rect to the active ratio;
     /// releasing it leaves the rect as-is for free-form resizing.
     fn toggle_crop_lock(&mut self) {
-        if let Some(edit) = self.crop_edit.as_mut() {
+        if let Some(edit) = self.crop_edit_mut() {
             edit.locked = !edit.locked;
             if edit.locked {
                 edit.snap_to_ratio();
@@ -6356,7 +6483,7 @@ impl RpeApp {
     /// round-trips instead of ratcheting the crop smaller. A no-op for square
     /// ratios, which flip to themselves.
     fn flip_crop_ratio(&mut self) {
-        if let Some(edit) = self.crop_edit.as_mut() {
+        if let Some(edit) = self.crop_edit_mut() {
             if !edit.ratio.is_flippable() {
                 return;
             }
@@ -8040,7 +8167,7 @@ impl RpeApp {
                 (DevelopToolMode::Versions, "Versions"),
             ] {
                 if ui
-                    .selectable_label(self.develop_tool_mode == mode, label)
+                    .selectable_label(self.tool_mode() == mode, label)
                     .clicked()
                 {
                     self.set_develop_tool_mode(mode);
@@ -8049,13 +8176,13 @@ impl RpeApp {
         });
         ui.small("Edits live-render immediately and save when each action settles.");
 
-        if self.develop_tool_mode == DevelopToolMode::Versions {
+        if self.tool_mode() == DevelopToolMode::Versions {
             self.versions_controls(ui);
             return;
         }
 
         ui.separator();
-        let comparison_enabled = self.develop_tool_mode == DevelopToolMode::Edit;
+        let comparison_enabled = self.tool_mode() == DevelopToolMode::Edit;
         ui.add_enabled_ui(comparison_enabled, |ui| {
             ui.label(egui::RichText::new("Compare").strong());
             ui.horizontal(|ui| {
@@ -8100,10 +8227,10 @@ impl RpeApp {
         });
 
         // --- Crop workspace ---
-        if self.develop_tool_mode == DevelopToolMode::Crop {
+        if self.tool_mode() == DevelopToolMode::Crop {
             ui.horizontal(|ui| {
                 ui.label("Crop");
-                if self.crop_edit.is_some() {
+                if self.crop_edit().is_some() {
                     if ui
                         .button("Apply")
                         .on_hover_text("Apply the crop and exit crop mode")
@@ -8161,7 +8288,7 @@ impl RpeApp {
             // Aspect-ratio row (crop mode only): padlock + preset picker + flip. The
             // widgets only record an action so the nested combo box doesn't borrow
             // `self`; it's applied once the row closes.
-            if let Some((ratio, locked)) = self.crop_edit.as_ref().map(|e| (e.ratio, e.locked)) {
+            if let Some((ratio, locked)) = self.crop_edit().map(|e| (e.ratio, e.locked)) {
                 let mut action = None;
                 ui.horizontal(|ui| {
                     ui.label("Aspect");
@@ -8214,8 +8341,8 @@ impl RpeApp {
             }
         }
 
-        if self.develop_tool_mode != DevelopToolMode::Edit {
-            if self.develop_tool_mode == DevelopToolMode::Mask {
+        if self.tool_mode() != DevelopToolMode::Edit {
+            if self.tool_mode() == DevelopToolMode::Mask {
                 self.masking_controls(ui);
             }
             return;
@@ -8820,7 +8947,7 @@ impl RpeApp {
         ui.separator();
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Masking").strong());
-            if self.mask_edit.is_some() {
+            if self.mask_edit().is_some() {
                 if ui
                     .button("Done")
                     .on_hover_text("Leave masking (M)")
@@ -8833,7 +8960,7 @@ impl RpeApp {
                 // paintable session (mask created on the first stroke); Linear
                 // and Radial enter masking *and* drop that gradient in place, so
                 // creating a gradient no longer requires a Brush detour first.
-                let crop_free = self.crop_edit.is_none();
+                let crop_free = self.crop_edit().is_none();
                 if ui
                     .add_enabled(crop_free, egui::Button::new("Brush"))
                     .on_hover_text("Start a painted brush mask (M)")
@@ -8857,13 +8984,13 @@ impl RpeApp {
                 }
             }
         });
-        if self.mask_edit.is_none() {
+        if self.mask_edit().is_none() {
             return;
         }
         ui.small("Brush masks paint on drag; gradient masks drag their handles. Ctrl+wheel zooms.");
 
         let has_active_mask = self
-            .mask_edit
+            .mask_edit()
             .as_ref()
             .and_then(|edit| edit.active)
             .is_some_and(|index| index < self.working.masks.len());
@@ -8893,7 +9020,7 @@ impl RpeApp {
 
         // --- mask list (layer rows; overlap order matters) ---
         let count = self.working.masks.len();
-        let active = self.mask_edit.as_ref().and_then(|e| e.active);
+        let active = self.mask_edit().and_then(|e| e.active);
         let mut mask_action: Option<MaskAction> = None;
         if count > 1 {
             ui.small("Masks apply top-to-bottom; a lower row paints over the ones above it where they overlap.");
@@ -8992,12 +9119,12 @@ impl RpeApp {
         }
 
         // Overlay toggle.
-        let mut show_overlay = self.mask_edit.as_ref().is_some_and(|e| e.show_overlay);
+        let mut show_overlay = self.mask_edit().is_some_and(|e| e.show_overlay);
         if ui
             .checkbox(&mut show_overlay, "Show coverage overlay")
             .changed()
         {
-            if let Some(edit) = self.mask_edit.as_mut() {
+            if let Some(edit) = self.mask_edit_mut() {
                 edit.show_overlay = show_overlay;
             }
         }
@@ -9038,7 +9165,7 @@ impl RpeApp {
             ui.label(egui::RichText::new("Components").strong());
             let ncomp = self.working.masks[idx].components.len();
             let ci = self
-                .mask_edit
+                .mask_edit()
                 .as_ref()
                 .map_or(0, |e| e.active_component)
                 .min(ncomp.saturating_sub(1));
@@ -9104,7 +9231,7 @@ impl RpeApp {
                     ui.label("Brush");
                     let bd = BrushParams::default();
                     // `brush` (mask_edit) and the masks Vec are disjoint fields.
-                    let brush = &mut self.mask_edit.as_mut().expect("masking").brush;
+                    let brush = &mut self.mask_edit_mut().expect("masking").brush;
                     slider(ui, "Size", &mut brush.size, 0.005..=0.5, bd.size, fine);
                     slider(
                         ui,
@@ -9283,7 +9410,7 @@ impl RpeApp {
 
             match comp_action {
                 Some(ComponentAction::Select(c)) => {
-                    if let Some(edit) = self.mask_edit.as_mut() {
+                    if let Some(edit) = self.mask_edit_mut() {
                         edit.active_component = c;
                         edit.handle_drag = None;
                         edit.overlay = None;
@@ -9299,7 +9426,7 @@ impl RpeApp {
 
         match mask_action {
             Some(MaskAction::Select(i)) => {
-                if let Some(edit) = self.mask_edit.as_mut() {
+                if let Some(edit) = self.mask_edit_mut() {
                     edit.active = Some(i);
                     edit.active_component = 0;
                     edit.handle_drag = None;
@@ -9327,7 +9454,7 @@ impl RpeApp {
         self.working.masks.insert(to, mask);
         // Keep `active` pointing at the mask the user moved (Lightroom keeps the
         // grabbed layer selected), and drop any stale overlay/handle drag.
-        if let Some(edit) = self.mask_edit.as_mut() {
+        if let Some(edit) = self.mask_edit_mut() {
             if edit.active == Some(from) {
                 edit.active = Some(to);
             }
@@ -9403,7 +9530,7 @@ impl RpeApp {
             return;
         };
 
-        let context = if self.crop_edit.is_some() {
+        let context = if self.crop_edit().is_some() {
             InputContext::Crop
         } else {
             InputContext::Develop
@@ -9426,7 +9553,7 @@ impl RpeApp {
                 }
                 Action::CropFlipRatio => self.flip_crop_ratio(),
                 Action::EnterCropMode => {
-                    let target = if self.develop_tool_mode == DevelopToolMode::Crop {
+                    let target = if self.tool_mode() == DevelopToolMode::Crop {
                         DevelopToolMode::Edit
                     } else {
                         DevelopToolMode::Crop
