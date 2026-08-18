@@ -200,7 +200,7 @@ fn mask_before_hold_switches_rendered_output_without_mutating_the_session() {
 #[test]
 fn resolve_clip_visibility_all_off_shows_nothing() {
     assert_eq!(
-        resolve_clip_visibility(false, false, false, false, false),
+        crate::clip_overlay::resolve_clip_visibility(false, false, false, false, false),
         (false, false)
     );
 }
@@ -209,17 +209,17 @@ fn resolve_clip_visibility_all_off_shows_nothing() {
 fn resolve_clip_visibility_alt_drag_only() {
     // Whites alt-drag: high only.
     assert_eq!(
-        resolve_clip_visibility(true, false, false, false, false),
+        crate::clip_overlay::resolve_clip_visibility(true, false, false, false, false),
         (true, false)
     );
     // Blacks alt-drag: low only.
     assert_eq!(
-        resolve_clip_visibility(false, true, false, false, false),
+        crate::clip_overlay::resolve_clip_visibility(false, true, false, false, false),
         (false, true)
     );
     // Exposure alt-drag: both.
     assert_eq!(
-        resolve_clip_visibility(true, true, false, false, false),
+        crate::clip_overlay::resolve_clip_visibility(true, true, false, false, false),
         (true, true)
     );
 }
@@ -227,7 +227,7 @@ fn resolve_clip_visibility_alt_drag_only() {
 #[test]
 fn resolve_clip_visibility_hold_only_shows_both() {
     assert_eq!(
-        resolve_clip_visibility(false, false, true, false, false),
+        crate::clip_overlay::resolve_clip_visibility(false, false, true, false, false),
         (true, true)
     );
 }
@@ -236,13 +236,13 @@ fn resolve_clip_visibility_hold_only_shows_both() {
 fn resolve_clip_visibility_sticky_high_via_triangle_then_hold_also_pressed() {
     // Sticky high alone: only high shows.
     assert_eq!(
-        resolve_clip_visibility(false, false, false, true, false),
+        crate::clip_overlay::resolve_clip_visibility(false, false, false, true, false),
         (true, false)
     );
     // Hold pressed on top of that: both paths to show_high are true, low
     // now shows too (from hold), high still shows (sticky OR hold).
     assert_eq!(
-        resolve_clip_visibility(false, false, true, true, false),
+        crate::clip_overlay::resolve_clip_visibility(false, false, true, true, false),
         (true, true)
     );
 }
@@ -252,7 +252,7 @@ fn resolve_clip_visibility_ignores_transient_state_for_stickiness() {
     // Sticky bits alone (no transient triggers) still show - this is what
     // makes the toggle hotkey and triangle clicks "sticky" across frames.
     assert_eq!(
-        resolve_clip_visibility(false, false, false, true, true),
+        crate::clip_overlay::resolve_clip_visibility(false, false, false, true, true),
         (true, true)
     );
 }
@@ -265,16 +265,19 @@ fn toggle_clip_sticky_after_only_one_triangle_was_on_turns_both_off() {
     // sets BOTH to false - it does not simply flip each bit independently.
     let cat = Catalog::open_in_memory().unwrap();
     let mut app = RpeApp::new(cat);
-    app.clip_sticky_high = true;
-    app.clip_sticky_low = false;
+    app.preview_state.clip_mut().toggle_sticky_high();
+    let clip = app.preview_state.clip();
+    assert!(clip.sticky_high() && !clip.sticky_low(), "triangle set-up");
     app.toggle_clip_sticky();
-    assert!(!app.clip_sticky_high, "toggle must turn sticky_high off");
-    assert!(!app.clip_sticky_low, "toggle must leave sticky_low off");
+    let clip = app.preview_state.clip();
+    assert!(!clip.sticky_high(), "toggle must turn sticky_high off");
+    assert!(!clip.sticky_low(), "toggle must leave sticky_low off");
 
     // Pressing again with both off turns both on.
     app.toggle_clip_sticky();
-    assert!(app.clip_sticky_high);
-    assert!(app.clip_sticky_low);
+    let clip = app.preview_state.clip();
+    assert!(clip.sticky_high());
+    assert!(clip.sticky_low());
 }
 
 #[test]
@@ -290,12 +293,11 @@ fn sticky_clip_overlay_still_resolves_in_develop_fullscreen() {
     app.session.set_active(ids[0]);
     app.session.enter_module(Module::Develop);
     app.sync_working();
-    app.develop_fullscreen = true;
+    app.preview_state.filmstrip_mut().set_fullscreen(true);
     // Sticky-on before `develop_view` ever ran with this state — if
     // visibility were only resolved inside the (skipped) Basic panel,
     // `clip_overlay_visible` would still read its stale default (false).
-    app.clip_sticky_high = true;
-    app.clip_sticky_low = true;
+    app.preview_state.clip_mut().toggle_sticky_both();
 
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
@@ -308,11 +310,11 @@ fn sticky_clip_overlay_still_resolves_in_develop_fullscreen() {
     harness.run();
 
     assert!(
-        harness.state().develop_fullscreen,
+        harness.state().preview_state.filmstrip().fullscreen(),
         "fullscreen must still be active for this to be a meaningful check"
     );
     assert_eq!(
-        harness.state().clip_overlay_visible,
+        harness.state().preview_state.clip().visible(),
         (true, true),
         "sticky overlay must resolve to visible even while the Basic panel is hidden"
     );
@@ -540,7 +542,7 @@ fn middle_drag_pans_the_zoomed_preview_while_masking() {
                 egui::ColorImage::filled([64, 64], egui::Color32::GRAY),
                 egui::TextureOptions::default(),
             );
-            let compare = app.before_after;
+            let compare = app.preview_state.before_after();
             app.preview_image(
                 ui,
                 &ctx,
@@ -562,10 +564,14 @@ fn middle_drag_pans_the_zoomed_preview_while_masking() {
     harness.run();
 
     // Zoom in so panning has an effect (pan is a no-op while fit).
-    harness.state_mut().zoom.zoom_by(3.0, None);
+    harness
+        .state_mut()
+        .preview_state
+        .zoom_mut()
+        .zoom_by(3.0, None);
     harness.run();
-    assert!(!harness.state().zoom.is_fit(), "zoomed in");
-    let before = harness.state().zoom.center();
+    assert!(!harness.state().preview_state.zoom().is_fit(), "zoomed in");
+    let before = harness.state().preview_state.zoom().center();
 
     // Establish the pointer over the preview and let it settle so the drag
     // frame has a well-defined previous position (so `pointer.delta()` is the
@@ -588,7 +594,7 @@ fn middle_drag_pans_the_zoomed_preview_while_masking() {
     }
     harness.run();
 
-    let after = harness.state().zoom.center();
+    let after = harness.state().preview_state.zoom().center();
     assert_ne!(after, before, "middle-drag panned the view");
     // Dragging right/down pins the image's center further left/up (the image
     // follows the cursor), so `center` decreases on both axes.
@@ -607,7 +613,7 @@ fn f_toggles_develop_fullscreen_and_esc_exits() {
     let (mut app, ids) = app_with_photos(1);
     app.session.set_active(ids[0]);
     app.session.enter_module(Module::Develop);
-    assert!(!app.develop_fullscreen);
+    assert!(!app.preview_state.filmstrip().fullscreen());
 
     // Drive the real key-handling path so the keymap binding, dispatch, and
     // state flip are all exercised end to end.
@@ -622,21 +628,27 @@ fn f_toggles_develop_fullscreen_and_esc_exits() {
     // F enters fullscreen; pressing it again exits.
     harness.key_press(egui::Key::F);
     harness.step();
-    assert!(harness.state().develop_fullscreen, "F enters fullscreen");
+    assert!(
+        harness.state().preview_state.filmstrip().fullscreen(),
+        "F enters fullscreen"
+    );
     harness.key_press(egui::Key::F);
     harness.step();
     assert!(
-        !harness.state().develop_fullscreen,
+        !harness.state().preview_state.filmstrip().fullscreen(),
         "F again exits fullscreen"
     );
 
     // Esc dismisses fullscreen too.
     harness.key_press(egui::Key::F);
     harness.step();
-    assert!(harness.state().develop_fullscreen);
+    assert!(harness.state().preview_state.filmstrip().fullscreen());
     harness.key_press(egui::Key::Escape);
     harness.step();
-    assert!(!harness.state().develop_fullscreen, "Esc exits fullscreen");
+    assert!(
+        !harness.state().preview_state.filmstrip().fullscreen(),
+        "Esc exits fullscreen"
+    );
 }
 
 #[test]
@@ -2583,7 +2595,7 @@ fn overlay_cache_invalidates_when_the_crop_changes() {
         .develop
         .working_version
         .expect("sync_working loaded a version");
-    app.preview.seed_mask_coverage_for_test(
+    app.preview_state.preview_mut().seed_mask_coverage_for_test(
         id,
         version,
         &path,
@@ -2681,19 +2693,23 @@ fn painting_after_zoom_and_pan_maps_to_the_panned_frame() {
 
     // Fit first (caches the frame so zoom_by/pan have geometry to work with),
     // then zoom to 200%.
-    app.zoom.image_rect(viewport, full, ppp);
-    app.zoom.zoom_by(2.0, None);
-    let zoomed_rect = app.zoom.image_rect(viewport, full, ppp);
-    assert!(!app.zoom.is_fit(), "zoomed in");
-    let before_center = app.zoom.center();
+    app.preview_state.zoom_mut().image_rect(viewport, full, ppp);
+    app.preview_state.zoom_mut().zoom_by(2.0, None);
+    let zoomed_rect = app.preview_state.zoom_mut().image_rect(viewport, full, ppp);
+    assert!(!app.preview_state.zoom().is_fit(), "zoomed in");
+    let before_center = app.preview_state.zoom().center();
     let uv_before = img_uv(zoomed_rect, screen);
 
     // Pan right/down by (40, 30) points — the same call the middle-drag makes.
-    app.zoom.pan(egui::vec2(40.0, 30.0));
-    let panned_rect = app.zoom.image_rect(viewport, full, ppp);
+    app.preview_state.zoom_mut().pan(egui::vec2(40.0, 30.0));
+    let panned_rect = app.preview_state.zoom_mut().image_rect(viewport, full, ppp);
 
     // The pan shifted the pinned center and moved the image rect on screen.
-    assert_ne!(app.zoom.center(), before_center, "pan moved the view");
+    assert_ne!(
+        app.preview_state.zoom().center(),
+        before_center,
+        "pan moved the view"
+    );
     assert!(
         (panned_rect.left() - zoomed_rect.left() - 40.0).abs() < 0.5
             && (panned_rect.top() - zoomed_rect.top() - 30.0).abs() < 0.5,
@@ -3130,7 +3146,7 @@ fn switching_to_before_after_cancels_masking() {
     assert!(app.mask_edit().is_some());
     app.toggle_before();
     assert!(app.mask_edit().is_none(), "showing before exits masking");
-    assert!(app.before_after.toggled_before);
+    assert!(app.preview_state.before_after().toggled_before);
     // Toggling back to after does not re-enter masking.
     app.toggle_before();
     assert!(
@@ -3143,7 +3159,10 @@ fn switching_to_before_after_cancels_masking() {
     assert!(app.mask_edit().is_some());
     app.set_comparison_shell(ComparisonShell::Wipe);
     assert!(app.mask_edit().is_none(), "wipe exits masking");
-    assert_eq!(app.before_after.shell, ComparisonShell::Wipe);
+    assert_eq!(
+        app.preview_state.before_after().shell,
+        ComparisonShell::Wipe
+    );
 
     // Split shell.
     app.set_comparison_shell(ComparisonShell::Single);
@@ -3160,20 +3179,22 @@ fn entering_masking_resets_the_comparison_to_after() {
     // before/compare image.
     let (mut app, _ids) = app_with_photos(1);
 
-    app.before_after.set_shell(ComparisonShell::Wipe);
+    app.preview_state
+        .before_after_mut()
+        .set_shell(ComparisonShell::Wipe);
     app.enter_mask_mode();
     assert!(app.mask_edit().is_some());
     assert_eq!(
-        app.before_after.shell,
+        app.preview_state.before_after().shell,
         ComparisonShell::Single,
         "masking resets to Single shell"
     );
 
     app.exit_mask_mode();
-    app.before_after.toggled_before = true;
+    app.preview_state.before_after_mut().toggled_before = true;
     app.enter_mask_mode();
     assert!(
-        !app.before_after.toggled_before,
+        !app.preview_state.before_after().toggled_before,
         "masking resets to the after-view"
     );
 }
@@ -3183,10 +3204,18 @@ fn toggle_before_is_a_noop_outside_the_single_shell() {
     // Wipe/Split have no "show before" toggle; the keymap action must not
     // flip a hidden toggled_before while a compare shell is active.
     let (mut app, _ids) = app_with_photos(1);
-    app.before_after.set_shell(ComparisonShell::Wipe);
+    app.preview_state
+        .before_after_mut()
+        .set_shell(ComparisonShell::Wipe);
     app.toggle_before();
-    assert!(!app.before_after.toggled_before, "no toggle outside Single");
-    assert_eq!(app.before_after.shell, ComparisonShell::Wipe);
+    assert!(
+        !app.preview_state.before_after().toggled_before,
+        "no toggle outside Single"
+    );
+    assert_eq!(
+        app.preview_state.before_after().shell,
+        ComparisonShell::Wipe
+    );
 }
 
 #[test]
@@ -5041,7 +5070,7 @@ fn focus_tag_field_key_press_is_a_noop_in_develop_fullscreen() {
     // not arm a focus request that would otherwise fire later - possibly
     // on a different photo - after the user exits fullscreen or navigates.
     let (mut app, _ids) = app_with_photos(1);
-    app.develop_fullscreen = true;
+    app.preview_state.filmstrip_mut().set_fullscreen(true);
 
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
@@ -6287,7 +6316,7 @@ fn develop_offers_immediate_recovery_for_an_absent_unflagged_original() {
     assert!(harness.query_by_label("Find missing photo...").is_some());
     assert!(harness.query_by_label("Find missing folder...").is_some());
     assert!(
-        !harness.state().preview.is_rendering(),
+        !harness.state().preview_state.preview().is_rendering(),
         "known-absent originals should not start background rendering"
     );
 }
@@ -6594,7 +6623,7 @@ fn filmstrip_panel_drag_resizes_within_bounds_and_survives_view_changes() {
         );
     harness.run();
 
-    let initial = harness.state().filmstrip_height;
+    let initial = harness.state().preview_state.filmstrip().height();
     assert_eq!(
         initial, FILMSTRIP_DEFAULT_HEIGHT,
         "the first frame must preserve the pre-#323 default height"
@@ -6625,7 +6654,7 @@ fn filmstrip_panel_drag_resizes_within_bounds_and_survives_view_changes() {
     });
     harness.step();
 
-    let resized = harness.state().filmstrip_height;
+    let resized = harness.state().preview_state.filmstrip().height();
     assert!(
         resized > initial + 50.0,
         "dragging the top edge upward must make the filmstrip taller: {initial} -> {resized}; photo={photo_rect:?}, separator={separator:?}"
@@ -6644,23 +6673,31 @@ fn filmstrip_panel_drag_resizes_within_bounds_and_survives_view_changes() {
     harness.state_mut().session.set_active(ids[1]);
     harness.run();
     assert_eq!(
-        harness.state().filmstrip_height,
+        harness.state().preview_state.filmstrip().height(),
         resized,
         "photo switches must preserve the chosen height"
     );
 
     // Fullscreen temporarily omits the panel but must not reset it.
-    harness.state_mut().develop_fullscreen = true;
+    harness
+        .state_mut()
+        .preview_state
+        .filmstrip_mut()
+        .set_fullscreen(true);
     harness.run();
     assert_eq!(
-        harness.state().filmstrip_height,
+        harness.state().preview_state.filmstrip().height(),
         resized,
         "fullscreen must retain the session-only height while the strip is hidden"
     );
-    harness.state_mut().develop_fullscreen = false;
+    harness
+        .state_mut()
+        .preview_state
+        .filmstrip_mut()
+        .set_fullscreen(false);
     harness.run();
     assert_eq!(
-        harness.state().filmstrip_height,
+        harness.state().preview_state.filmstrip().height(),
         resized,
         "leaving fullscreen must restore the chosen height"
     );
@@ -6678,7 +6715,7 @@ fn filmstrip_panel_clamps_out_of_range_session_heights() {
     ] {
         let (mut app, ids) = app_with_photos(1);
         app.session.set_active(ids[0]);
-        app.filmstrip_height = input;
+        app.preview_state.filmstrip_mut().set_height(input);
         let harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1400.0, 900.0))
             .build_ui_state(
@@ -6688,7 +6725,7 @@ fn filmstrip_panel_clamps_out_of_range_session_heights() {
                 },
                 app,
             );
-        let clamped = harness.state().filmstrip_height;
+        let clamped = harness.state().preview_state.filmstrip().height();
         assert!(
             (FILMSTRIP_MIN_HEIGHT..=FILMSTRIP_MAX_HEIGHT).contains(&clamped),
             "the panel must clamp an out-of-range session height, got {clamped}"

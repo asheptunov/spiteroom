@@ -12,12 +12,14 @@
 //! to the camera's embedded JPEG until the first render lands.
 
 mod app_paths;
+mod clip_overlay;
 mod color_wheel;
 mod crop;
 mod develop_preview;
 mod develop_state;
 mod diagnostics;
 mod export;
+mod filmstrip_view;
 mod import;
 mod import_flow;
 mod keymap;
@@ -26,6 +28,7 @@ mod library_filter;
 mod logging;
 mod overlays;
 mod platform;
+mod preview_state;
 mod settings;
 mod snapshot;
 mod subject_select;
@@ -54,12 +57,12 @@ use rpe_catalog::{
 use rpe_core::{
     geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, ColorGrade, CombineOp, Crop,
     DevelopSettings, ExportFormat, LocalAdjustments, Mask, MaskComponent, MaskGeometry,
-    Orientation, Profile, RangeChannel, RangeMask, RenderedImage, RenderedMaskCoverage,
-    RgbHistogram, StrokePoint, WhiteBalance, DEFAULT_JPEG_QUALITY,
+    Orientation, Profile, RangeChannel, RangeMask, RenderedMaskCoverage, RgbHistogram, StrokePoint,
+    WhiteBalance, DEFAULT_JPEG_QUALITY,
 };
 
 use color_wheel::color_wheel;
-use develop_preview::{LivePreview, PreviewOptions};
+use develop_preview::PreviewOptions;
 use develop_state::DevelopVersionState;
 use export::ExportJob;
 use import::ImportOutcome;
@@ -68,13 +71,13 @@ use keymap::{Action, InputContext, Keymap, MouseGesture};
 use library_browse::{dedup_section_order, LibraryBrowse};
 use library_filter::{group_by_label, sort_key_label, CullFilter, LibraryFilter, RatingFilter};
 use overlays::{DeletePrompt, ExportDialog, ExportFlow, HideFolderPrompt, Overlays};
+use preview_state::PreviewState;
 use settings::{Settings, SettingsFlow};
 use snapshot::AssetSnapshot;
 use tasks::TaskStatus;
 use textures::ImageStore;
 use update_check::{UpdateCheckOutcome, UpdateFlow};
 use update_install::InstallOutcome;
-use zoom::PreviewZoom;
 
 fn main() -> eframe::Result<()> {
     if std::env::args().any(|a| a == "--print-keybindings") {
@@ -361,25 +364,12 @@ enum VersionsView {
 struct RpeApp {
     session: Session,
     images: ImageStore,
-    /// Live-rendered develop preview (renders on a background thread).
-    preview: LivePreview,
-    /// Separate render lane for comparison views that need the unedited source.
-    before_preview: LivePreview,
-    /// View-only before/after comparison shell state.
-    ///
-    /// This stays a separate field rather than folding into [`CanvasMode`]
-    /// because its four members are not canvas-mode-owned state: `wipe` is a
-    /// persistent slider preference that must survive a trip through Crop or
-    /// Mask, and `holding_before` is a transient per-frame input poll that
-    /// Mask mode deliberately *reuses* for its own before-preview (see
-    /// [`RpeApp::mask_before_preview_active`]). What #245 required be
-    /// unrepresentable is the comparison *shell* coexisting with a canvas
-    /// tool, and that is enforced structurally by [`Self::comparison`], the
-    /// only reader: it returns a live shell exclusively in
-    /// [`CanvasMode::Edit`]/[`CanvasMode::Versions`], so a stale `shell` or
-    /// `toggled_before` left behind here cannot reach the renderer while a
-    /// crop or mask session owns the canvas.
-    before_after: BeforeAfter,
+    /// The Develop preview: both render lanes, zoom/pan, the before/after
+    /// comparison shell, the clipping-overlay triggers and cache, and the
+    /// small per-panel view toggles (#395). Owning the renderers and the
+    /// overlay cache together is what let the per-frame multi-megabyte RGBA
+    /// clone go away — see [`PreviewState::clip_split`].
+    preview_state: PreviewState,
     /// The File → Export flow: the open configuration dialog and the
     /// background encoder it hands jobs to.
     export_flow: ExportFlow,
@@ -430,60 +420,10 @@ struct RpeApp {
     /// workspace can no longer disagree with the live session, because the
     /// session is stored inside the workspace. See [`CanvasMode`].
     canvas: CanvasMode,
-    /// Develop preview zoom/pan — pure view state, never part of the edit.
-    zoom: PreviewZoom,
     /// The File → Import… flow: the open dialog, the background importer, and
     /// the options remembered between imports.
     import_flow: ImportFlow,
     status: String,
-    /// Which channels the develop histogram draws.
-    hist_view: HistogramView,
-    /// Color Grading wheel selected in the global or mask panel.
-    grade_band: GradeBand,
-    /// Show the sharpening edge-mask overlay instead of the photo this frame
-    /// (the Masking slider is being dragged with the mask-preview modifier
-    /// held). Recomputed by the develop panel every frame.
-    sharpen_mask_view: bool,
-    /// Sticky highlight clipping overlay (toggle hotkey / histogram top-right
-    /// triangle). Persists across frames until toggled off; unlike the
-    /// alt-drag/hold previews it isn't recomputed every frame.
-    clip_sticky_high: bool,
-    /// Sticky shadow clipping overlay (toggle hotkey / histogram bottom-left
-    /// triangle). See `clip_sticky_high`.
-    clip_sticky_low: bool,
-    /// This frame's Whites/Exposure alt-drag state, set by `develop_controls`'s
-    /// Basic tone panel. Only meaningful while that panel actually ran (i.e.
-    /// not in Develop fullscreen, where alt-dragging a hidden slider is
-    /// impossible) - `develop_view` resets it to `false` on frames the panel
-    /// is skipped, so a drag that was in progress when fullscreen was entered
-    /// can't wedge the overlay on.
-    clip_alt_high: bool,
-    /// This frame's Blacks/Exposure alt-drag state. See `clip_alt_high`.
-    clip_alt_low: bool,
-    /// This frame's resolved (show_high, show_low) clipping overlay
-    /// visibility: `resolve_clip_visibility`'s output, computed once in the
-    /// Basic tone panel (which sees the slider drags and the hold hotkey) and
-    /// read by the preview painter. Transient, recomputed every frame.
-    clip_overlay_visible: (bool, bool),
-    /// Rasterized clipping overlay texture, kept until stale (see
-    /// `ClipOverlayCache`).
-    clip_overlay_cache: Option<ClipOverlayCache>,
-    /// The asset the filmstrip last auto-scrolled into view, so a change of
-    /// active photo scrolls once instead of pinning the strip every frame.
-    filmstrip_scrolled: Option<AssetId>,
-    /// Develop: when true, hide the filmstrip and controls sidebar and show
-    /// only the image (distraction-free). Toggled with `F`, exited with `Esc`.
-    develop_fullscreen: bool,
-    /// Live height (px) of the Develop filmstrip panel, updated from the
-    /// panel's actual rect every frame it's shown (#323). Session-only: a
-    /// plain field, not on-disk settings — general layout persistence is
-    /// #27's to own. Skipping the panel in fullscreen leaves this untouched,
-    /// so leaving fullscreen restores the last chosen height rather than
-    /// resetting it.
-    filmstrip_height: f32,
-    /// Residual point-based wheel motion toward the next photo, kept so high-
-    /// resolution scroll devices scrub one image at a time without overshoot.
-    preview_wheel_points: f32,
     /// Keybindings + general settings, with the destinations they persist to
     /// (#389). Holding the keymap destination here removed a compile-time
     /// test fork: `save_keymap` is now one code path for shipped and test builds.
@@ -716,14 +656,18 @@ struct PreviewFrame<'a> {
     after_tex: &'a egui::TextureHandle,
     before_tex: Option<egui::TextureHandle>,
     compare: BeforeAfter,
-    /// The exact RGBA buffer `after_tex` was uploaded from (dims + bytes), if
-    /// a real render has landed yet — `None` while still showing the fallback
-    /// embedded-JPEG texture, in which case there's nothing to classify and
-    /// the clip overlay is skipped for this frame. Owned (not borrowed): the
-    /// preview painter needs `&mut self` while `LivePreview::rgba_for` borrows
-    /// `self.preview` immutably, so the clone happens once here rather than
-    /// fighting the borrow checker for a same-frame read-only alias.
-    clip_source: Option<(usize, usize, Vec<u8>)>,
+    /// Which shown render the clipping overlay should classify: the identity
+    /// (`asset`, `version`, `path`) that [`LivePreview::rgba_for`] resolves to
+    /// a buffer, not the buffer itself. `None` when no overlay is visible this
+    /// frame, so the painter does no clipping work at all.
+    ///
+    /// This used to carry the RGBA bytes **owned**: the painter needs
+    /// `&mut self` while `rgba_for` borrows the preview immutably, so ~7 MB
+    /// was cloned every frame the overlay was up purely to break that alias.
+    /// It is an identity now because [`PreviewState::clip_split`] can hand the
+    /// painter the borrowed buffer and `&mut` of the overlay cache as one
+    /// disjoint pair, which is what the clone was standing in for.
+    clip_source: Option<(AssetId, DevelopVersionId, &'a Path)>,
     /// `LivePreview::shown_generation`, matching `clip_source` — the clip
     /// overlay cache's invalidation key (rebuild when this changes).
     clip_generation: u64,
@@ -1292,24 +1236,6 @@ const OVERLAY_ALPHA: f32 = 0.5;
 /// Clip-overlay flash rate when `Settings.clip_overlay_flash` is enabled.
 const CLIP_FLASH_RATE_HZ: f32 = 1.5;
 
-/// Resolve this frame's clipping-overlay visibility per end from the current
-/// triggers. `alt_high`/`alt_low`/`hold` are transient (recomputed every frame,
-/// from the live Whites/Blacks/Exposure alt-drag state and the hold hotkey);
-/// `sticky_high`/`sticky_low` are the only state that persists across frames
-/// (the toggle hotkey and histogram triangle clicks). Extracted as a pure
-/// function so the resolution logic is unit-testable without egui/App
-/// scaffolding.
-fn resolve_clip_visibility(
-    alt_high: bool,
-    alt_low: bool,
-    hold: bool,
-    sticky_high: bool,
-    sticky_low: bool,
-) -> (bool, bool) {
-    let show_high = alt_high || hold || sticky_high;
-    let show_low = alt_low || hold || sticky_low;
-    (show_high, show_low)
-}
 /// Minimum normalized move between successive stroke samples, so a still
 /// pointer held down doesn't bloat the stroke with duplicate points.
 const MIN_STROKE_STEP: f32 = 0.002;
@@ -1368,9 +1294,7 @@ impl RpeApp {
         let mut app = RpeApp {
             session: Session::new(catalog),
             images: ImageStore::default(),
-            preview: LivePreview::default(),
-            before_preview: LivePreview::default(),
-            before_after: BeforeAfter::default(),
+            preview_state: PreviewState::new(FILMSTRIP_DEFAULT_HEIGHT),
             export_flow: ExportFlow::default(),
             subject: subject_select::SubjectSelector::default(),
             diagnostics_dialog: None,
@@ -1390,22 +1314,8 @@ impl RpeApp {
             snapshot_rename_input: String::new(),
             version_rename_input: String::new(),
             canvas: CanvasMode::Edit,
-            zoom: PreviewZoom::default(),
             import_flow: ImportFlow::new(),
             status: String::new(),
-            hist_view: HistogramView::default(),
-            grade_band: GradeBand::default(),
-            sharpen_mask_view: false,
-            clip_sticky_high: false,
-            clip_sticky_low: false,
-            clip_alt_high: false,
-            clip_alt_low: false,
-            clip_overlay_visible: (false, false),
-            clip_overlay_cache: None,
-            filmstrip_scrolled: None,
-            develop_fullscreen: false,
-            filmstrip_height: FILMSTRIP_DEFAULT_HEIGHT,
-            preview_wheel_points: 0.0,
             settings_flow: SettingsFlow::new(keymap_report.keymap, settings_path),
             update_flow: UpdateFlow::default(),
             overlays: Overlays::default(),
@@ -1535,7 +1445,7 @@ impl RpeApp {
         {
             self.session.set_active(visible[0]);
         }
-        self.filmstrip_scrolled = None;
+        self.preview_state.filmstrip_mut().set_scrolled(None);
     }
 
     fn relink_missing_folder(&mut self, old_folder: PathBuf) {
@@ -1615,7 +1525,7 @@ impl RpeApp {
 
             // The zoom mode and level carry over (Lightroom-style: stepping
             // through photos at 1:1 stays at 1:1) but the pan doesn't.
-            self.zoom.recenter();
+            self.preview_state.zoom_mut().recenter();
             self.develop.reset_edit_history();
         }
     }
@@ -2179,7 +2089,7 @@ impl RpeApp {
                 holding_before: self.mask_before_preview_active(),
                 ..BeforeAfter::default()
             },
-            CanvasMode::Edit | CanvasMode::Versions => self.before_after,
+            CanvasMode::Edit | CanvasMode::Versions => self.preview_state.before_after(),
         }
     }
 
@@ -2237,8 +2147,10 @@ impl RpeApp {
         // is only meaningful over the edited image. Reset to the plain
         // after-view on entry (symmetric with the compare controls cancelling
         // masking below).
-        self.before_after.set_shell(ComparisonShell::Single);
-        self.before_after.toggled_before = false;
+        self.preview_state
+            .before_after_mut()
+            .set_shell(ComparisonShell::Single);
+        self.preview_state.before_after_mut().toggled_before = false;
         self.canvas = CanvasMode::Mask(MaskEdit {
             active: self.develop.working().masks.len().checked_sub(1),
             brush: BrushParams::default(),
@@ -2268,7 +2180,7 @@ impl RpeApp {
         if shell != ComparisonShell::Single {
             self.exit_mask_mode();
         }
-        self.before_after.set_shell(shell);
+        self.preview_state.before_after_mut().set_shell(shell);
     }
 
     /// Toggle the Single-shell "show before" preview. Turning it on shows the
@@ -2276,14 +2188,14 @@ impl RpeApp {
     /// re-enter masking. No-op outside the Single shell (Wipe/Split have no
     /// before toggle).
     fn toggle_before(&mut self) {
-        if self.before_after.shell != ComparisonShell::Single {
+        if self.preview_state.before_after().shell != ComparisonShell::Single {
             return;
         }
-        let showing_before = !self.before_after.toggled_before;
+        let showing_before = !self.preview_state.before_after().toggled_before;
         if showing_before {
             self.exit_mask_mode();
         }
-        self.before_after.toggled_before = showing_before;
+        self.preview_state.before_after_mut().toggled_before = showing_before;
     }
 
     /// Whether Mask mode is currently showing the recipe with its active mask
@@ -2293,7 +2205,7 @@ impl RpeApp {
         self.mask_edit().is_some_and(|edit| {
             edit.active
                 .is_some_and(|index| index < self.develop.working().masks.len())
-                && (edit.preview_before || self.before_after.holding_before)
+                && (edit.preview_before || self.preview_state.before_after().holding_before)
         })
     }
 
@@ -2327,9 +2239,7 @@ impl RpeApp {
     /// both are off turns both on; pressing again turns both off. Independent of
     /// the histogram triangles, which flip exactly one end each.
     fn toggle_clip_sticky(&mut self) {
-        let on = !(self.clip_sticky_high || self.clip_sticky_low);
-        self.clip_sticky_high = on;
-        self.clip_sticky_low = on;
+        self.preview_state.clip_mut().toggle_sticky_both();
     }
 
     /// Append a fresh empty mask and select it. Undoable like any edit.
@@ -2882,7 +2792,7 @@ impl RpeApp {
         }
         match self.session.module() {
             Module::Library => true,
-            Module::Develop => !self.develop_fullscreen,
+            Module::Develop => !self.preview_state.filmstrip().fullscreen(),
         }
     }
 
@@ -4471,14 +4381,14 @@ impl RpeApp {
 
     fn develop_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(active_id) = self.session.active_id() else {
-            self.develop_fullscreen = false;
+            self.preview_state.filmstrip_mut().set_fullscreen(false);
             self.session.enter_module(Module::Library);
             return;
         };
 
         // Fullscreen shows only the image: skip the filmstrip and the controls
         // sidebar so the CentralPanel below fills the window.
-        if !self.develop_fullscreen {
+        if !self.preview_state.filmstrip().fullscreen() {
             // Laid out first so the strip spans the window's full width, running
             // under both the preview and the sidebar (Lightroom's filmstrip).
             // Resizable (#323): dragging the top edge changes the strip's
@@ -4491,7 +4401,7 @@ impl RpeApp {
             // internal panel memory.
             let filmstrip_response = egui::Panel::bottom("filmstrip")
                 .resizable(true)
-                .default_size(self.filmstrip_height)
+                .default_size(self.preview_state.filmstrip().height())
                 .size_range(FILMSTRIP_MIN_HEIGHT..=FILMSTRIP_MAX_HEIGHT)
                 .show_inside(ui, |ui| {
                     // `Panel::show_inside` persists its content response rect
@@ -4502,11 +4412,13 @@ impl RpeApp {
                     ui.set_min_height(ui.max_rect().height());
                     self.filmstrip(ui, ctx);
                 });
-            self.filmstrip_height = filmstrip_response
-                .response
-                .rect
-                .height()
-                .clamp(FILMSTRIP_MIN_HEIGHT, FILMSTRIP_MAX_HEIGHT);
+            self.preview_state.filmstrip_mut().set_height(
+                filmstrip_response
+                    .response
+                    .rect
+                    .height()
+                    .clamp(FILMSTRIP_MIN_HEIGHT, FILMSTRIP_MAX_HEIGHT),
+            );
 
             egui::Panel::right("develop_panel")
                 .resizable(true)
@@ -4522,8 +4434,7 @@ impl RpeApp {
             // run in fullscreen, so a drag that was live when fullscreen was
             // entered can't be tracked anymore - treat it as released rather
             // than leaving stale `true` values from the last real frame.
-            self.clip_alt_high = false;
-            self.clip_alt_low = false;
+            self.preview_state.clip_mut().clear_alt();
         }
 
         // Resolved unconditionally (fullscreen or not) so the hold hotkey and
@@ -4534,13 +4445,7 @@ impl RpeApp {
                 .keymap
                 .action_active(InputContext::Develop, i, Action::ClipHold)
         });
-        self.clip_overlay_visible = resolve_clip_visibility(
-            self.clip_alt_high,
-            self.clip_alt_low,
-            clip_hold,
-            self.clip_sticky_high,
-            self.clip_sticky_low,
-        );
+        self.preview_state.clip_mut().resolve(clip_hold);
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             let Some((path, original_missing)) = self
@@ -4584,9 +4489,10 @@ impl RpeApp {
             let cropping = self.crop_edit().is_some();
             let full_frame;
             let downsample = self
-                .preview
+                .preview_state
+                .preview()
                 .full_size_for(active_id, version, &path)
-                .and(self.zoom.render_downsample());
+                .and(self.preview_state.zoom().render_downsample());
             let settings = if cropping {
                 full_frame = DevelopSettings {
                     crop: None,
@@ -4599,7 +4505,7 @@ impl RpeApp {
             // While the Masking slider is alt-dragged, show the edge-mask
             // overlay in place of the photo (never during crop mode, which
             // needs the real frame under its rect).
-            let mask_view = self.sharpen_mask_view && !cropping;
+            let mask_view = self.preview_state.sharpen_mask_view() && !cropping;
             let mask_overlay = (!cropping && !mask_view)
                 .then(|| {
                     self.mask_edit()
@@ -4607,7 +4513,7 @@ impl RpeApp {
                         .and_then(|edit| edit.active)
                 })
                 .flatten();
-            self.preview.update(
+            self.preview_state.preview_mut().update(
                 ctx,
                 active_id,
                 version,
@@ -4630,7 +4536,7 @@ impl RpeApp {
                 // Comparison views always show the photo, never coverage tint.
                 // In Mask mode this recipe omits only the active mask; generic
                 // Develop comparison still renders the as-shot baseline.
-                self.before_preview.update(
+                self.preview_state.before_preview_mut().update(
                     ctx,
                     active_id,
                     version,
@@ -4643,27 +4549,30 @@ impl RpeApp {
                 );
             }
 
-            let rendering = self.preview.is_rendering()
-                || (compare.needs_before() && self.before_preview.is_rendering());
+            let rendering = self.preview_state.preview().is_rendering()
+                || (compare.needs_before() && self.preview_state.before_preview().is_rendering());
             let err = self
-                .preview
+                .preview_state
+                .preview()
                 .error()
                 .or_else(|| {
                     compare
                         .needs_before()
-                        .then(|| self.before_preview.error())
+                        .then(|| self.preview_state.before_preview().error())
                         .flatten()
                 })
                 .map(str::to_string);
             // Show the live render; until it lands, fall back to the embedded JPEG.
             let fallback = self.images.preview(ctx, active_id, &path);
             let after_tex = self
-                .preview
+                .preview_state
+                .preview()
                 .texture_for(active_id, version, &path)
                 .cloned()
                 .or_else(|| fallback.clone());
             let before_tex = compare.needs_before().then(|| {
-                self.before_preview
+                self.preview_state
+                    .before_preview()
                     .texture_for(active_id, version, &path)
                     .cloned()
                     .or_else(|| fallback.clone())
@@ -4671,22 +4580,23 @@ impl RpeApp {
 
             if let Some(after_tex) = after_tex {
                 let full = self
-                    .preview
+                    .preview_state
+                    .preview()
                     .full_size_for(active_id, version, &path)
                     .or_else(|| self.asset(active_id).map(asset_preview_full_size))
                     .unwrap_or_else(|| after_tex.size_vec2());
-                // Only present once a real render has landed (the fallback
-                // embedded-JPEG texture has no matching RGBA buffer to
-                // classify) AND at least one overlay is actually visible this
-                // frame - `clip_overlay_visible` was already resolved in
-                // `develop_controls` earlier this same frame. Skips an
-                // otherwise-unconditional multi-megabyte clone of the preview
-                // buffer on every frame the overlay isn't shown.
-                let clip_source = (self.clip_overlay_visible.0 || self.clip_overlay_visible.1)
-                    .then(|| self.preview.rgba_for(active_id, version, &path))
-                    .flatten()
-                    .map(|(w, h, rgba)| (w, h, rgba.to_vec()));
-                let clip_generation = self.preview.shown_generation();
+                // Only present when at least one overlay is actually visible
+                // this frame - the resolution already happened in
+                // `develop_controls` earlier this same frame. Whether a real
+                // render has landed (the fallback embedded-JPEG texture has no
+                // matching RGBA buffer to classify) is settled inside the
+                // painter, by `clip_split` returning `None` for the buffer.
+                let clip_source = self.preview_state.clip().any_visible().then_some((
+                    active_id,
+                    version,
+                    path.as_path(),
+                ));
+                let clip_generation = self.preview_state.preview().shown_generation();
                 self.preview_image(
                     ui,
                     ctx,
@@ -4736,7 +4646,9 @@ impl RpeApp {
         }
         let factor = ui.input(|i| i.zoom_delta());
         if factor != 1.0 {
-            self.zoom.zoom_by(factor, resp.hover_pos());
+            self.preview_state
+                .zoom_mut()
+                .zoom_by(factor, resp.hover_pos());
         }
     }
 
@@ -4788,10 +4700,12 @@ impl RpeApp {
             match compare.shell {
                 ComparisonShell::Single => {
                     if dragging {
-                        self.zoom.pan(resp.drag_delta());
+                        self.preview_state.zoom_mut().pan(resp.drag_delta());
                     }
                     if resp.clicked() {
-                        self.zoom.toggle(resp.interact_pointer_pos());
+                        self.preview_state
+                            .zoom_mut()
+                            .toggle(resp.interact_pointer_pos());
                     }
                     self.zoom_on_scroll(ui, &resp);
                     if resp.hovered() {
@@ -4799,7 +4713,7 @@ impl RpeApp {
                             self.navigate(delta);
                         }
                     }
-                    let cursor = if self.zoom.is_fit() {
+                    let cursor = if self.preview_state.zoom().is_fit() {
                         egui::CursorIcon::ZoomIn
                     } else if dragging {
                         egui::CursorIcon::Grabbing
@@ -4834,15 +4748,15 @@ impl RpeApp {
             )
         });
         if middle_pan != egui::Vec2::ZERO {
-            self.zoom.pan(middle_pan);
+            self.preview_state.zoom_mut().pan(middle_pan);
         }
 
         let (img_rect, percent, fitted) = {
-            let rect = self.zoom.image_rect(area, full, ppp);
+            let rect = self.preview_state.zoom_mut().image_rect(area, full, ppp);
             (
                 rect,
-                self.zoom.percent().unwrap_or(100.0),
-                self.zoom.is_fit(),
+                self.preview_state.zoom().percent().unwrap_or(100.0),
+                self.preview_state.zoom().is_fit(),
             )
         };
 
@@ -4954,33 +4868,30 @@ impl RpeApp {
         // clipping isn't the point of that mode); like the mask coverage
         // overlay, clipped to the preview area.
         if !cropping {
-            if let (Some(overlay_rect), Some((w, h, rgba))) = (after_overlay_rect, clip_source) {
-                let (show_high, show_low) = self.clip_overlay_visible;
-                if show_high || show_low {
+            if let (Some(overlay_rect), Some((id, version, path))) =
+                (after_overlay_rect, clip_source)
+            {
+                // The flash setting is read out first, from a field disjoint
+                // from `preview_state`: `clip_split` holds the preview buffer
+                // and the overlay cache borrowed for the rest of this block,
+                // so `self` is not available whole in there.
+                let flashing = self.settings_flow.settings.clip_overlay_flash;
+                let (source, clip) = self.preview_state.clip_split(id, version, path);
+                if let (Some((w, h, rgba)), true) = (source, clip.any_visible()) {
                     ui.scope(|ui| {
-                        let mut clip = area.intersect(ui.clip_rect());
+                        let mut clip_rect = area.intersect(ui.clip_rect());
                         if let Some(extra) = after_overlay_clip {
-                            clip = clip.intersect(extra);
+                            clip_rect = clip_rect.intersect(extra);
                         }
-                        ui.set_clip_rect(clip);
-                        self.draw_clip_overlay(
-                            ui,
-                            ctx,
-                            overlay_rect,
-                            w,
-                            h,
-                            rgba,
-                            clip_generation,
-                            show_high,
-                            show_low,
-                        );
+                        ui.set_clip_rect(clip_rect);
+                        clip.draw(ui, ctx, overlay_rect, w, h, rgba, clip_generation, flashing);
                     });
                 }
             }
         }
         if !cropping && compare.shell == ComparisonShell::Wipe && resp.dragged() {
             if let Some(pos) = resp.interact_pointer_pos() {
-                self.before_after.wipe =
+                self.preview_state.before_after_mut().wipe =
                     ((pos.x - img_rect.left()) / img_rect.width()).clamp(0.0, 1.0);
             }
         }
@@ -5016,7 +4927,7 @@ impl RpeApp {
     /// [`FILMSTRIP_MIN_HEIGHT`, `FILMSTRIP_MAX_HEIGHT`], so this stays
     /// positive and legible across the whole resizable range.
     fn filmstrip_thumb_height(&self) -> f32 {
-        (self.filmstrip_height - FILMSTRIP_METADATA_ROW_HEIGHT).max(1.0)
+        (self.preview_state.filmstrip().height() - FILMSTRIP_METADATA_ROW_HEIGHT).max(1.0)
     }
 
     /// Bottom strip of thumbnails in library order (Lightroom's filmstrip):
@@ -5088,9 +4999,9 @@ impl RpeApp {
                             }
                             .on_hover_text(name);
                             paint_thumb_border(ui, resp.rect, thumb_border(*label));
-                            if is_active && self.filmstrip_scrolled != Some(*id) {
+                            if is_active && self.preview_state.filmstrip().scrolled() != Some(*id) {
                                 resp.scroll_to_me(Some(egui::Align::Center));
-                                self.filmstrip_scrolled = Some(*id);
+                                self.preview_state.filmstrip_mut().set_scrolled(Some(*id));
                             }
                             // Already in Develop: a filmstrip click only ever
                             // needs to move the selection.
@@ -5139,7 +5050,7 @@ impl RpeApp {
 
     fn preview_wheel_navigation_delta(&mut self, input: &egui::InputState) -> Option<isize> {
         if input.modifiers.any() {
-            self.preview_wheel_points = 0.0;
+            self.preview_state.filmstrip_mut().reset_wheel_points();
             return None;
         }
 
@@ -5164,18 +5075,19 @@ impl RpeApp {
                 }
                 egui::MouseWheelUnit::Point => {
                     saw_point_event = true;
-                    self.preview_wheel_points -= delta.y;
+                    *self.preview_state.filmstrip_mut().wheel_points_mut() -= delta.y;
                 }
             }
         }
 
         if steps != 0 {
-            self.preview_wheel_points = 0.0;
+            self.preview_state.filmstrip_mut().reset_wheel_points();
             return Some(steps);
         }
 
         if saw_point_event {
-            let steps = consume_point_wheel_steps(&mut self.preview_wheel_points);
+            let steps =
+                consume_point_wheel_steps(self.preview_state.filmstrip_mut().wheel_points_mut());
             if steps != 0 {
                 return Some(steps);
             }
@@ -5200,7 +5112,7 @@ impl RpeApp {
         // Borrow the `canvas` field directly rather than through
         // `crop_edit_mut`, which borrows all of `self`: this body holds the
         // crop session live while also reading `self.settings_flow.keymap` and
-        // calling `self.zoom.pan`. Field-level borrows keep those disjoint,
+        // calling `self.preview_state.zoom().pan`. Field-level borrows keep those disjoint,
         // exactly as they were when the payload was its own field — no clone
         // of `CropEdit` is needed to escape the borrow.
         let Some(edit) = self.canvas.crop_mut() else {
@@ -5312,7 +5224,7 @@ impl RpeApp {
             }
         }
         if let Some(delta) = pan_delta {
-            self.zoom.pan(delta);
+            self.preview_state.zoom_mut().pan(delta);
         }
         if resp.drag_stopped() {
             if let Some(CropDrag::Ruler { start, current }) = edit.active {
@@ -5817,8 +5729,12 @@ impl RpeApp {
         // for the full rationale) so a mask coverage overlay from a different
         // Develop version of this same photo never bleeds through (#276).
         let version = self.develop.working_version.unwrap_or(-1);
-        let generation = self.preview.shown_generation();
-        let Some(coverage) = self.preview.mask_coverage_for(id, version, &path, idx) else {
+        let generation = self.preview_state.preview().shown_generation();
+        let Some(coverage) = self
+            .preview_state
+            .preview()
+            .mask_coverage_for(id, version, &path, idx)
+        else {
             // A newer photo/settings generation is still rendering. Do not
             // flash the old geometric or pixel-aware coverage over it.
             return;
@@ -5853,92 +5769,6 @@ impl RpeApp {
 
         if let Some(o) = self.mask_edit().and_then(|e| e.overlay.as_ref()) {
             egui::Image::new(SizedTexture::new(o.tex.id(), img_rect.size())).paint_at(ui, img_rect);
-        }
-    }
-
-    /// Build (or reuse) and paint the highlight/shadow clipping overlay over
-    /// `img_rect`, classified at the source RGBA's own resolution (not a
-    /// coarse grid like the mask coverage overlay — clip boundaries are
-    /// per-pixel exact, and the source is already preview-downsampled).
-    /// Cached by `(shown_generation, modes, flash_step)`, so a static overlay
-    /// (flash off) rebuilds only when the underlying render or the visible
-    /// ends change, not every frame.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_clip_overlay(
-        &mut self,
-        ui: &egui::Ui,
-        ctx: &egui::Context,
-        img_rect: egui::Rect,
-        w: usize,
-        h: usize,
-        rgba: Vec<u8>,
-        generation: u64,
-        show_high: bool,
-        show_low: bool,
-    ) {
-        let modes = ClipModes {
-            highlight: show_high,
-            shadow: show_low,
-        };
-
-        // Flash: discretize wall-clock time into steps so the texture rebuilds
-        // once per step rather than continuously, while still animating.
-        let flashing = self.settings_flow.settings.clip_overlay_flash;
-        let flash_step = flashing.then(|| {
-            // Stay in f64 through the multiply (egui's `i.time` already is)
-            // so the step count doesn't lose precision in long-running
-            // sessions — an f32 accumulator would start rounding wall-clock
-            // seconds after a few hours, making the flash phase jittery.
-            let t = ctx.input(|i| i.time);
-            (t * CLIP_FLASH_RATE_HZ as f64 * 32.0) as u32 // 32 steps/cycle: smooth, not continuous
-        });
-        if flashing {
-            // Keep animating while an overlay is visible; otherwise the preview
-            // stays purely event-driven, per the accessibility setting's intent.
-            ctx.request_repaint();
-        }
-
-        let stale = self.clip_overlay_cache.as_ref().is_none_or(|c| {
-            c.generation != generation || c.modes != modes || c.flash_step != flash_step
-        });
-        if stale {
-            // `rgba` is already an owned buffer (cloned once at the call site
-            // to sidestep a same-frame borrow of `self.preview`) — moved in
-            // directly rather than cloned again just to build this value.
-            let source = RenderedImage {
-                width: w,
-                height: h,
-                rgba,
-            };
-            let overlay = source.clipping_overlay(modes);
-            let flash_mul = match flash_step {
-                Some(step) => {
-                    let phase = (step as f32 / 32.0) * std::f32::consts::TAU;
-                    0.5 + 0.5 * phase.sin()
-                }
-                None => 1.0,
-            };
-            let pixels: Vec<egui::Color32> = overlay
-                .rgba
-                .chunks_exact(4)
-                .map(|px| {
-                    let a = (px[3] as f32 * flash_mul).round().clamp(0.0, 255.0) as u8;
-                    egui::Color32::from_rgba_unmultiplied(px[0], px[1], px[2], a)
-                })
-                .collect();
-            let image = egui::ColorImage::new([w, h], pixels);
-            let tex = ctx.load_texture("clip_overlay", image, egui::TextureOptions::LINEAR);
-            self.clip_overlay_cache = Some(ClipOverlayCache {
-                generation,
-                modes,
-                flash_step,
-                tex,
-            });
-        }
-
-        if let Some(cache) = &self.clip_overlay_cache {
-            egui::Image::new(SizedTexture::new(cache.tex.id(), img_rect.size()))
-                .paint_at(ui, img_rect);
         }
     }
 
@@ -7770,26 +7600,35 @@ impl RpeApp {
             ui.label(egui::RichText::new("Compare").strong());
             ui.horizontal(|ui| {
                 if ui
-                    .selectable_label(self.before_after.shell == ComparisonShell::Single, "Single")
+                    .selectable_label(
+                        self.preview_state.before_after().shell == ComparisonShell::Single,
+                        "Single",
+                    )
                     .clicked()
                 {
                     self.set_comparison_shell(ComparisonShell::Single);
                 }
                 if ui
-                    .selectable_label(self.before_after.shell == ComparisonShell::Wipe, "Wipe")
+                    .selectable_label(
+                        self.preview_state.before_after().shell == ComparisonShell::Wipe,
+                        "Wipe",
+                    )
                     .clicked()
                 {
                     self.set_comparison_shell(ComparisonShell::Wipe);
                 }
                 if ui
-                    .selectable_label(self.before_after.shell == ComparisonShell::Split, "Split")
+                    .selectable_label(
+                        self.preview_state.before_after().shell == ComparisonShell::Split,
+                        "Split",
+                    )
                     .clicked()
                 {
                     self.set_comparison_shell(ComparisonShell::Split);
                 }
             });
-            if self.before_after.shell == ComparisonShell::Single {
-                let label = if self.before_after.toggled_before {
+            if self.preview_state.before_after().shell == ComparisonShell::Single {
+                let label = if self.preview_state.before_after().toggled_before {
                     "Show after"
                 } else {
                     "Show before"
@@ -7801,11 +7640,14 @@ impl RpeApp {
                 {
                     self.toggle_before();
                 }
-            } else if self.before_after.toggled_before {
-                self.before_after.toggled_before = false;
+            } else if self.preview_state.before_after().toggled_before {
+                self.preview_state.before_after_mut().toggled_before = false;
             }
-            if self.before_after.shell == ComparisonShell::Wipe {
-                ui.add(egui::Slider::new(&mut self.before_after.wipe, 0.0..=1.0).show_value(false));
+            if self.preview_state.before_after().shell == ComparisonShell::Wipe {
+                ui.add(
+                    egui::Slider::new(&mut self.preview_state.before_after_mut().wipe, 0.0..=1.0)
+                        .show_value(false),
+                );
             }
         });
 
@@ -7934,15 +7776,23 @@ impl RpeApp {
         // --- Histogram (of the live render, so it reflects every edit) ---
         ui.horizontal(|ui| {
             ui.label("Histogram");
-            ui.selectable_value(&mut self.hist_view, HistogramView::Luma, "Luma");
-            ui.selectable_value(&mut self.hist_view, HistogramView::Rgb, "RGB");
+            ui.selectable_value(
+                self.preview_state.hist_view_mut(),
+                HistogramView::Luma,
+                "Luma",
+            );
+            ui.selectable_value(
+                self.preview_state.hist_view_mut(),
+                HistogramView::Rgb,
+                "RGB",
+            );
         });
         // Keyed on the active Develop version too, so the histogram never
         // shows a stale read from the previously-active version (#276).
         let version = self.develop.working_version.unwrap_or(-1);
         let hist = self
             .asset(id)
-            .and_then(|a| self.preview.histogram(id, version, &a.path));
+            .and_then(|a| self.preview_state.preview().histogram(id, version, &a.path));
         if let Some(hist) = hist {
             // The histogram's own edge bins already tell us per-channel clip
             // membership (bin 0 = clipped-low, bin `bins-1` = clipped-high) —
@@ -7961,10 +7811,10 @@ impl RpeApp {
                     | (clips(&hist.g) as u8) << 1
                     | (clips(&hist.b) as u8),
             };
-            if let Some(end) = draw_histogram(ui, hist, self.hist_view, summary) {
+            if let Some(end) = draw_histogram(ui, hist, self.preview_state.hist_view(), summary) {
                 match end {
-                    ClipEnd::High => self.clip_sticky_high = !self.clip_sticky_high,
-                    ClipEnd::Low => self.clip_sticky_low = !self.clip_sticky_low,
+                    ClipEnd::High => self.preview_state.clip_mut().toggle_sticky_high(),
+                    ClipEnd::Low => self.preview_state.clip_mut().toggle_sticky_low(),
                 }
             }
         } else {
@@ -8124,11 +7974,11 @@ impl RpeApp {
         // Alt-drag Whites/Blacks/Exposure previews the clipping overlay
         // (Lightroom-style): Whites -> highlight only, Blacks -> shadow only,
         // Exposure -> both (it can push either end). Transient, recomputed
-        // every frame this panel runs - stored in `clip_alt_high`/`clip_alt_low`
+        // every frame this panel runs - stored in `ClipOverlayState`'s alt inputs
         // (not resolved into final visibility here) because this panel is
         // skipped entirely in Develop fullscreen mode (no sidebar), while the
         // hold hotkey and sticky toggle must still work there; the final
-        // `resolve_clip_visibility` call happens unconditionally in
+        // `ClipOverlayState::resolve` call happens unconditionally in
         // `develop_view` instead, reading these as inputs.
         let clip_gesture = ui.input(|i| {
             self.settings_flow
@@ -8136,10 +7986,10 @@ impl RpeApp {
                 .gesture_active(MouseGesture::ClippingPreview, i.modifiers)
         });
         let exposure_dragging = clip_gesture && exposure_resp.is_pointer_button_down_on();
-        self.clip_alt_high =
-            (clip_gesture && whites_resp.is_pointer_button_down_on()) || exposure_dragging;
-        self.clip_alt_low =
-            (clip_gesture && blacks_resp.is_pointer_button_down_on()) || exposure_dragging;
+        self.preview_state.clip_mut().set_alt(
+            (clip_gesture && whites_resp.is_pointer_button_down_on()) || exposure_dragging,
+            (clip_gesture && blacks_resp.is_pointer_button_down_on()) || exposure_dragging,
+        );
         ui.separator();
         // Vibrance/Saturation span −100..+100 — −100 fully desaturates (the
         // standard Lightroom/Capture One convention), not a 0 floor.
@@ -8163,7 +8013,12 @@ impl RpeApp {
 
         ui.separator();
         ui.label("Color Grading");
-        edited |= color_grading_controls(ui, &mut w.color_grade, &mut self.grade_band, fine);
+        edited |= color_grading_controls(
+            ui,
+            &mut w.color_grade,
+            self.preview_state.grade_band_mut(),
+            fine,
+        );
 
         // --- Detail (sharpening) ---
         // Lightroom's Detail panel, with its raw-file defaults pre-applied
@@ -8228,7 +8083,8 @@ impl RpeApp {
                 .keymap
                 .gesture_active(MouseGesture::SharpenMaskPreview, i.modifiers)
         });
-        self.sharpen_mask_view = mask_gesture && masking_resp.is_pointer_button_down_on();
+        self.preview_state
+            .set_sharpen_mask_view(mask_gesture && masking_resp.is_pointer_button_down_on());
 
         ui.add_enabled_ui(!w.ai_denoise.enabled, |ui| {
             edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
@@ -8412,41 +8268,57 @@ impl RpeApp {
             && ui.button("Create from selected History").clicked();
 
         let mut restore = None;
-        let history = self.develop.develop_history.clone();
-        for (index, entry) in history.iter().enumerate() {
-            let timestamp = chrono::DateTime::parse_from_rfc3339(&entry.created_at)
-                .map(|value| {
-                    value
-                        .with_timezone(&chrono::Local)
-                        .format("%Y-%m-%d %H:%M:%S")
-                        .to_string()
-                })
-                .unwrap_or_else(|_| entry.created_at.clone());
-            let current = index == 0;
-            let label = if current {
-                format!("{}  ·  {timestamp}  ·  Current", entry.label)
-            } else {
-                format!("{}  ·  {timestamp}", entry.label)
-            };
+        // Only the per-row bits the loop actually needs are collected - not
+        // the full `Vec<DevelopHistoryEntry>` (each carrying a complete
+        // `DevelopSettings` payload), which the `.clone()` that used to sit
+        // here copied every frame the History panel was open for no reason:
+        // nothing in the loop body reads an entry's settings. Same technique
+        // as `version_picker_controls`, whose comment explains it; it had to
+        // be rediscovered here because the mitigation does not generalize.
+        let rows: Vec<(DevelopHistoryId, String)> = self
+            .develop
+            .develop_history
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let timestamp = chrono::DateTime::parse_from_rfc3339(&entry.created_at)
+                    .map(|value| {
+                        value
+                            .with_timezone(&chrono::Local)
+                            .format("%Y-%m-%d %H:%M:%S")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|_| entry.created_at.clone());
+                let current = index == 0;
+                let label = if current {
+                    format!("{}  ·  {timestamp}  ·  Current", entry.label)
+                } else {
+                    format!("{}  ·  {timestamp}", entry.label)
+                };
+                (entry.id, label)
+            })
+            .collect();
+        for (entry_id, label) in &rows {
+            let entry_id = *entry_id;
             ui.horizontal(|ui| {
                 if ui
-                    .selectable_label(self.develop.selected_history == Some(entry.id), &label)
+                    .selectable_label(self.develop.selected_history == Some(entry_id), label)
                     .on_hover_text("Select this History state")
                     .clicked()
                 {
-                    self.develop.selected_history = Some(entry.id);
+                    self.develop.selected_history = Some(entry_id);
                 }
                 if ui
                     .button(format!("Restore  ({label})"))
                     .on_hover_text("Restore this complete Develop state")
                     .clicked()
                 {
-                    restore = Some(entry.id);
+                    restore = Some(entry_id);
                 }
             });
         }
 
-        if history.is_empty() {
+        if rows.is_empty() {
             ui.small("No History is available for this Develop version.");
         }
         if let Some(history_id) = self.develop.pending_restore {
@@ -8469,46 +8341,60 @@ impl RpeApp {
         let mut restore = None;
         let mut delete = None;
         let mut begin_rename = None;
-        let snapshots = self.develop.develop_snapshots.clone();
-        for snapshot in &snapshots {
-            let timestamp = chrono::DateTime::parse_from_rfc3339(&snapshot.created_at)
-                .map(|value| {
-                    value
-                        .with_timezone(&chrono::Local)
-                        .format("%Y-%m-%d %H:%M:%S")
-                        .to_string()
-                })
-                .unwrap_or_else(|_| snapshot.created_at.clone());
+        // Per-row bits only, not the full `Vec<DevelopSnapshot>` (each
+        // carrying a complete `DevelopSettings` payload) that the `.clone()`
+        // here used to copy every frame the Snapshots panel was open: the loop
+        // body reads only `id`/`name`/`created_at`. Same technique as
+        // `version_picker_controls`, whose comment explains it; it had to be
+        // rediscovered here because the mitigation does not generalize.
+        let rows: Vec<(DevelopSnapshotId, String, String)> = self
+            .develop
+            .develop_snapshots
+            .iter()
+            .map(|snapshot| {
+                let timestamp = chrono::DateTime::parse_from_rfc3339(&snapshot.created_at)
+                    .map(|value| {
+                        value
+                            .with_timezone(&chrono::Local)
+                            .format("%Y-%m-%d %H:%M:%S")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|_| snapshot.created_at.clone());
+                (snapshot.id, snapshot.name.clone(), timestamp)
+            })
+            .collect();
+        for (snapshot_id, name, timestamp) in &rows {
+            let snapshot_id = *snapshot_id;
             ui.horizontal(|ui| {
-                if self.develop.snapshot_rename_id == Some(snapshot.id) {
+                if self.develop.snapshot_rename_id == Some(snapshot_id) {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.snapshot_rename_input)
-                            .id(egui::Id::new(("snapshot-rename", snapshot.id))),
+                            .id(egui::Id::new(("snapshot-rename", snapshot_id))),
                     );
                     if ui.button("Save").clicked() {
-                        self.rename_develop_snapshot(snapshot.id);
+                        self.rename_develop_snapshot(snapshot_id);
                     }
                     if ui.button("Cancel").clicked() {
                         self.develop.snapshot_rename_id = None;
                         self.snapshot_rename_input.clear();
                     }
                 } else {
-                    ui.label(&snapshot.name);
+                    ui.label(name);
                     ui.small(timestamp);
-                    if ui.button(format!("Rename  ({})", snapshot.name)).clicked() {
-                        begin_rename = Some((snapshot.id, snapshot.name.clone()));
+                    if ui.button(format!("Rename  ({name})")).clicked() {
+                        begin_rename = Some((snapshot_id, name.clone()));
                     }
                 }
-                if ui.button(format!("Restore  ({})", snapshot.name)).clicked() {
-                    restore = Some(snapshot.id);
+                if ui.button(format!("Restore  ({name})")).clicked() {
+                    restore = Some(snapshot_id);
                 }
-                if ui.button(format!("Delete  ({})", snapshot.name)).clicked() {
-                    delete = Some(snapshot.id);
+                if ui.button(format!("Delete  ({name})")).clicked() {
+                    delete = Some(snapshot_id);
                 }
             });
         }
 
-        if snapshots.is_empty() {
+        if rows.is_empty() {
             ui.small("No Snapshots are available for this Develop version.");
         }
         if let Some((snapshot_id, name)) = begin_rename {
@@ -8972,7 +8858,12 @@ impl RpeApp {
 
             ui.separator();
             ui.label("Color Grading");
-            changed |= color_grading_controls(ui, &mut a.color_grade, &mut self.grade_band, fine);
+            changed |= color_grading_controls(
+                ui,
+                &mut a.color_grade,
+                self.preview_state.grade_band_mut(),
+                fine,
+            );
 
             ui.separator();
             ui.label("Effects");
@@ -9069,7 +8960,7 @@ impl RpeApp {
         // A focused text box owns the keyboard: shortcuts must not fire while
         // the user is typing.
         if ctx.text_edit_focused() {
-            self.before_after.holding_before = false;
+            self.preview_state.before_after_mut().holding_before = false;
             return;
         }
 
@@ -9121,7 +9012,7 @@ impl RpeApp {
         } else {
             InputContext::Develop
         };
-        self.before_after.holding_before = ctx.input(|i| {
+        self.preview_state.before_after_mut().holding_before = ctx.input(|i| {
             self.settings_flow
                 .keymap
                 .action_active(context, i, Action::HoldBefore)
@@ -9149,9 +9040,12 @@ impl RpeApp {
                 Action::ToggleMaskMode => self.toggle_mask_mode(),
                 Action::NavigatePrevious => self.navigate(-1),
                 Action::NavigateNext => self.navigate(1),
-                Action::ZoomIn => self.zoom.zoom_by(zoom::KEY_STEP, None),
-                Action::ZoomOut => self.zoom.zoom_by(1.0 / zoom::KEY_STEP, None),
-                Action::ToggleZoom => self.zoom.toggle(pointer),
+                Action::ZoomIn => self.preview_state.zoom_mut().zoom_by(zoom::KEY_STEP, None),
+                Action::ZoomOut => self
+                    .preview_state
+                    .zoom_mut()
+                    .zoom_by(1.0 / zoom::KEY_STEP, None),
+                Action::ToggleZoom => self.preview_state.zoom_mut().toggle(pointer),
                 Action::ToggleBeforeAfter => self.toggle_before(),
                 Action::HoldBefore => {}
                 Action::ClipToggle => self.toggle_clip_sticky(),
@@ -9159,7 +9053,7 @@ impl RpeApp {
                 Action::Rate(stars) => self.rate_selection(stars),
                 Action::Flag(flag) => self.flag_selection(flag),
                 Action::ToggleFullscreen => {
-                    self.develop_fullscreen = !self.develop_fullscreen;
+                    self.preview_state.filmstrip_mut().toggle_fullscreen();
                 }
                 Action::RotateLeft => self.apply_orientation_delta(Orientation::Rotate270),
                 Action::RotateRight => self.apply_orientation_delta(Orientation::Rotate90),
@@ -9180,8 +9074,10 @@ impl RpeApp {
         // Esc dismisses fullscreen (a modal-style exit, so it's handled here
         // rather than as a rebindable binding — Esc is crop-cancel in Crop
         // context). Only consumes the key while actually fullscreen.
-        if self.develop_fullscreen && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.develop_fullscreen = false;
+        if self.preview_state.filmstrip().fullscreen()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.preview_state.filmstrip_mut().set_fullscreen(false);
         }
     }
 
@@ -9230,7 +9126,7 @@ impl RpeApp {
         ));
         rows.push((
             "render".into(),
-            match self.preview.last_render_ms() {
+            match self.preview_state.preview().last_render_ms() {
                 Some(ms) => format!("{ms:.1} ms"),
                 None => "n/a".into(),
             },

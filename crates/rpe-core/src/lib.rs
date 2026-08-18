@@ -44,7 +44,7 @@ pub use raw::{
     DecodedRaw, DNG_SOFTWARE,
 };
 pub use render::{
-    AiPlate, ClipModes, ClipSummary, CpuRenderer, Histogram, RenderOutput, RenderParams,
-    RenderStage, RenderedImage, RenderedMaskCoverage, Renderer, RgbHistogram, WorkingImage,
-    CLIP_OVERLAY_ALPHA, HIGH_CLIP_COLORS, LOW_CLIP_COLORS,
+    clipping_overlay_rgba, AiPlate, ClipModes, ClipSummary, CpuRenderer, Histogram, RenderOutput,
+    RenderParams, RenderStage, RenderedImage, RenderedMaskCoverage, Renderer, RgbHistogram,
+    WorkingImage, CLIP_OVERLAY_ALPHA, HIGH_CLIP_COLORS, LOW_CLIP_COLORS,
 };

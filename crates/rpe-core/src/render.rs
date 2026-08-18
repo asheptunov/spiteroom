@@ -231,31 +231,43 @@ impl RenderedImage {
     /// displayed standalone. See [`HIGH_CLIP_COLORS`] / [`LOW_CLIP_COLORS`] for
     /// the bitmask -> tint mapping and [`CLIP_OVERLAY_ALPHA`] for the opacity.
     pub fn clipping_overlay(&self, modes: ClipModes) -> RenderedImage {
-        let mut rgba = vec![0u8; self.rgba.len()];
-        for (src, dst) in self.rgba.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
-            let high = channel_mask(src, 255);
-            let low = channel_mask(src, 0);
-            let color = if modes.highlight && high != 0 {
-                Some(HIGH_CLIP_COLORS[(high - 1) as usize])
-            } else if modes.shadow && low != 0 {
-                Some(LOW_CLIP_COLORS[(low - 1) as usize])
-            } else {
-                None
-            };
-            if let Some([r, g, b]) = color {
-                dst[0] = r;
-                dst[1] = g;
-                dst[2] = b;
-                dst[3] = (255.0 * CLIP_OVERLAY_ALPHA).round() as u8;
-            }
-            // else: leave fully transparent (all zeros).
-        }
         RenderedImage {
             width: self.width,
             height: self.height,
-            rgba,
+            rgba: clipping_overlay_rgba(&self.rgba, modes),
         }
     }
+}
+
+/// [`RenderedImage::clipping_overlay`]'s pixel loop, over a borrowed RGBA
+/// buffer rather than an owned [`RenderedImage`].
+///
+/// Split out so a caller that only *borrows* the source pixels — the GUI's
+/// per-frame clipping overlay, which reads the live preview buffer while
+/// mutating its own texture cache — can classify them without first copying
+/// the buffer into a `RenderedImage` it does not otherwise need. That copy was
+/// ~7 MB per frame.
+pub fn clipping_overlay_rgba(src_rgba: &[u8], modes: ClipModes) -> Vec<u8> {
+    let mut rgba = vec![0u8; src_rgba.len()];
+    for (src, dst) in src_rgba.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
+        let high = channel_mask(src, 255);
+        let low = channel_mask(src, 0);
+        let color = if modes.highlight && high != 0 {
+            Some(HIGH_CLIP_COLORS[(high - 1) as usize])
+        } else if modes.shadow && low != 0 {
+            Some(LOW_CLIP_COLORS[(low - 1) as usize])
+        } else {
+            None
+        };
+        if let Some([r, g, b]) = color {
+            dst[0] = r;
+            dst[1] = g;
+            dst[2] = b;
+            dst[3] = (255.0 * CLIP_OVERLAY_ALPHA).round() as u8;
+        }
+        // else: leave fully transparent (all zeros).
+    }
+    rgba
 }
 
 /// Bitmask of which channels of `px` (RGBA bytes) equal `extreme` (0 or 255).
