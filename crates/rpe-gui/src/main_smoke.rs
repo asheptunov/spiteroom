@@ -4373,7 +4373,7 @@ fn tag_editor_add_field_and_button_add_a_tag() {
         vec!["sunset".to_string()]
     );
     assert_eq!(
-        harness.state().tag_input,
+        harness.state().tag_input.peek(),
         "",
         "the add field clears after adding"
     );
@@ -4439,7 +4439,7 @@ fn tag_editor_arrow_down_highlights_a_suggestion_and_enter_picks_it() {
 
     harness.key_press(egui::Key::ArrowDown);
     harness.run();
-    assert_eq!(harness.state().tag_suggestion_index, Some(0));
+    assert_eq!(harness.state().tag_input.suggestion_index(), Some(0));
 
     harness.key_press(egui::Key::Enter);
     harness.run();
@@ -4449,8 +4449,8 @@ fn tag_editor_arrow_down_highlights_a_suggestion_and_enter_picks_it() {
         vec!["beach".to_string()],
         "Enter should add the arrow-highlighted suggestion, not the raw typed text"
     );
-    assert_eq!(harness.state().tag_input, "");
-    assert_eq!(harness.state().tag_suggestion_index, None);
+    assert_eq!(harness.state().tag_input.peek(), "");
+    assert_eq!(harness.state().tag_input.suggestion_index(), None);
 }
 
 #[test]
@@ -4480,13 +4480,13 @@ fn tag_editor_clears_unsubmitted_text_when_the_photo_changes() {
         .get_by_role(egui::accesskit::Role::TextInput)
         .type_text("sunset");
     harness.run();
-    assert_eq!(harness.state().tag_input, "sunset");
+    assert_eq!(harness.state().tag_input.peek(), "sunset");
 
     harness.state_mut().session.set_active(ids[1]);
     harness.run();
 
     assert_eq!(
-        harness.state().tag_input,
+        harness.state().tag_input.peek(),
         "",
         "switching photos must clear unsubmitted tag text"
     );
@@ -4858,7 +4858,7 @@ fn manage_tags_overlay_escape_cancels_rename_without_closing_window() {
 fn focus_tag_field_key_press_focuses_the_add_field() {
     // End-to-end: pressing the default T binding must flow through
     // handle_keys (App-context dispatch) into tag_editor's
-    // want_focus_tag_field consumption, actually moving keyboard focus.
+    // focus-request consumption, actually moving keyboard focus.
     use egui_kittest::kittest::Queryable;
     let (app, ids) = app_with_photos(1);
 
@@ -4890,14 +4890,14 @@ fn focus_tag_field_key_press_focuses_the_add_field() {
         "the default T binding must focus the tag add field"
     );
     assert!(
-        !harness.state().want_focus_tag_field,
+        !harness.state().tag_input.focus_requested(),
         "the one-shot flag must be consumed after focusing"
     );
 }
 
 #[test]
 fn focus_tag_field_key_press_is_a_noop_when_no_tag_editor_will_render() {
-    // If want_focus_tag_field were set unconditionally whenever T fires,
+    // If the focus request were armed unconditionally whenever T fires,
     // it would sit stale until some later frame's tag_editor finally
     // consumes it - stealing focus with no corresponding keypress, on
     // whatever photo happens to be active by then. Guard: Library with no
@@ -4923,7 +4923,7 @@ fn focus_tag_field_key_press_is_a_noop_when_no_tag_editor_will_render() {
     harness.run();
 
     assert!(
-        !harness.state().want_focus_tag_field,
+        !harness.state().tag_input.focus_requested(),
         "no tag editor will render this frame, so the flag must not be set"
     );
 }
@@ -4952,7 +4952,7 @@ fn focus_tag_field_key_press_is_a_noop_in_develop_fullscreen() {
     harness.run();
 
     assert!(
-        !harness.state().want_focus_tag_field,
+        !harness.state().tag_input.focus_requested(),
         "the develop panel (and its tag_editor) is hidden in fullscreen, \
          so the flag must not be set"
     );

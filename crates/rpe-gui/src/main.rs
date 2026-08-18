@@ -24,6 +24,7 @@ mod platform;
 mod settings;
 mod snapshot;
 mod subject_select;
+mod tag_input;
 mod tasks;
 mod textures;
 mod update_check;
@@ -38,6 +39,7 @@ use std::{
 use eframe::egui;
 use egui::load::SizedTexture;
 
+use crate::tag_input::TagInput;
 use rpe_catalog::{
     Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, DevelopAction,
     DevelopHistoryEntry, DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersion,
@@ -550,30 +552,10 @@ struct RpeApp {
     /// Comparator the filter bar's star clicks read through (≥/=/≤). Kept
     /// outside [`CullFilter`] so the choice survives clearing the filter.
     rating_op: RatingOp,
-    /// Typed-but-not-yet-added text in the tag editor's add field. Shared by
-    /// the Develop and Library placements since only one is ever visible at
-    /// a time (Library vs. Develop module).
-    tag_input: String,
-    /// Which photo `tag_input` was typed for. Navigating to a different photo
-    /// (in either placement) must not carry unsubmitted text over to it, so
-    /// [`Self::tag_editor`] clears the buffer whenever its `id` no longer
-    /// matches this.
-    tag_input_owner: Option<AssetId>,
-    /// Index into the tag editor's current autocomplete suggestion list
-    /// highlighted by Up/Down. `TextEdit` claims arrow keys itself (cursor
-    /// movement) before egui's own focus-navigation would ever see them, so
-    /// reaching the suggestion list by arrow key needs this rather than
-    /// real keyboard focus; Tab/Shift+Tab still reach it via egui's normal
-    /// focus order. `None` when nothing is arrow-highlighted, so Enter
-    /// submits the typed text as-is.
-    tag_suggestion_index: Option<usize>,
-    /// Set when [`keymap::Action::FocusTagField`] fires (#300); consumed by
-    /// [`Self::tag_editor`] on the next render to focus its add-tag field.
-    /// A flag rather than calling `request_focus` directly from the keymap
-    /// dispatch because the field's `egui::Id`/widget only exists inside
-    /// `tag_editor`'s per-frame render, which may or may not run before the
-    /// next frame depending on which module/panel is showing.
-    want_focus_tag_field: bool,
+    /// The tag editor's unsubmitted text plus its autocomplete and
+    /// focus-request state (#387). Owns the buffer/owner/highlight/flag
+    /// cluster so the pieces cannot drift apart; see [`TagInput`].
+    tag_input: TagInput,
     /// Library sort key/direction (#8), applied to the filtered set. Default
     /// reproduces `Catalog::all_assets`' capture-time-ascending order so an
     /// unset sort is a no-op on the default view.
@@ -1671,10 +1653,7 @@ impl RpeApp {
             library_filter: None,
             cull_filter: CullFilter::default(),
             rating_op: RatingOp::default(),
-            tag_input: String::new(),
-            tag_input_owner: None,
-            tag_suggestion_index: None,
-            want_focus_tag_field: false,
+            tag_input: TagInput::default(),
             sort_key: SortKey::CaptureTime,
             sort_order: SortOrder::Asc,
             group_by: None,
@@ -3288,7 +3267,7 @@ impl RpeApp {
     /// Develop's `develop_panel` (see `develop_view`), both require an active
     /// photo present in [`Self::assets`], and Develop additionally skips the
     /// whole panel in `develop_fullscreen`. [`Action::FocusTagField`]'s
-    /// dispatch checks this before setting [`Self::want_focus_tag_field`], so
+    /// dispatch checks this before arming [`TagInput::request_focus`], so
     /// the one-shot flag can't go unconsumed this frame and then fire later
     /// on an unrelated future photo/frame (e.g. pressing the shortcut with
     /// nothing selected in Library, or while Develop is fullscreen).
@@ -7931,15 +7910,6 @@ impl RpeApp {
             self.session.active_id(),
             "tag_editor's chips must reflect the same photo cull_targets() mutates"
         );
-        // Unsubmitted text belongs to whichever photo it was typed for -
-        // switching photos (Develop nav, a different Library selection) must
-        // not carry it over and silently tag the wrong photo.
-        if self.tag_input_owner != Some(id) {
-            self.tag_input.clear();
-            self.tag_input_owner = Some(id);
-            self.tag_suggestion_index = None;
-        }
-
         ui.label(egui::RichText::new("Tags").strong());
 
         let tags = self
@@ -7970,25 +7940,14 @@ impl RpeApp {
         // Computed up front so both the text field (arrow-key highlight,
         // Enter) and the suggestion row below share one list and one
         // highlighted index.
-        let needle = self.tag_input.trim().to_ascii_lowercase();
-        let suggestions: Vec<String> = if needle.is_empty() {
-            Vec::new()
-        } else {
-            self.distinct_tags()
-                .into_iter()
-                .filter(|t| {
-                    t.to_ascii_lowercase().contains(&needle)
-                        && !tags.iter().any(|owned| owned.eq_ignore_ascii_case(t))
-                })
-                .take(8)
-                .collect()
-        };
-        if self
-            .tag_suggestion_index
-            .is_some_and(|i| i >= suggestions.len())
-        {
-            self.tag_suggestion_index = None;
-        }
+        // Unsubmitted text belongs to whichever photo it was typed for -
+        // switching photos (Develop nav, a different Library selection) must
+        // not carry it over and silently tag the wrong photo, which
+        // `buffer_for` enforces by resetting on an owner mismatch.
+        let needle = self.tag_input.buffer_for(id).clone();
+        let known = self.distinct_tags();
+        let suggestions = tag_input::suggestions(&needle, &known, &tags);
+        self.tag_input.clamp_suggestion_index(suggestions.len());
 
         ui.horizontal(|ui| {
             // A fixed literal is safe only because Library and Develop are
@@ -7998,16 +7957,16 @@ impl RpeApp {
             // scoped or the two TextEdits will collide on one Id.
             let field_id = egui::Id::new("tag_add_field");
             let resp = ui.add(
-                egui::TextEdit::singleline(&mut self.tag_input)
+                egui::TextEdit::singleline(self.tag_input.buffer_for(id))
                     .id(field_id)
                     .hint_text("Add tag…")
                     .desired_width(160.0),
             );
-            if std::mem::take(&mut self.want_focus_tag_field) {
+            if self.tag_input.take_focus_request() {
                 resp.request_focus();
             }
             if resp.changed() {
-                self.tag_suggestion_index = None;
+                self.tag_input.clear_suggestion_index();
             }
             // `TextEdit` claims Up/Down itself (single-line cursor move, a
             // no-op here) before egui's own focus-navigation ever sees them,
@@ -8017,32 +7976,24 @@ impl RpeApp {
             // buttons via egui's normal focus order.
             if resp.has_focus() && !suggestions.is_empty() {
                 if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
-                    self.tag_suggestion_index = Some(match self.tag_suggestion_index {
-                        Some(i) if i + 1 < suggestions.len() => i + 1,
-                        _ => 0,
-                    });
+                    self.tag_input.highlight_next(suggestions.len());
                 } else if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
-                    self.tag_suggestion_index = Some(match self.tag_suggestion_index {
-                        Some(0) | None => suggestions.len() - 1,
-                        Some(i) => i - 1,
-                    });
+                    self.tag_input.highlight_prev(suggestions.len());
                 }
             }
             let submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let add_clicked = ui.button("Add").clicked();
             if submitted {
-                if let Some(i) = self.tag_suggestion_index {
+                if let Some(i) = self.tag_input.suggestion_index() {
                     let s = suggestions[i].clone();
                     self.tag_input.clear();
-                    self.tag_suggestion_index = None;
                     self.add_tag_to_targets(&s);
                 } else {
-                    let raw = std::mem::take(&mut self.tag_input);
+                    let raw = self.tag_input.take();
                     self.add_tag_to_targets(&raw);
                 }
             } else if add_clicked {
-                let raw = std::mem::take(&mut self.tag_input);
-                self.tag_suggestion_index = None;
+                let raw = self.tag_input.take();
                 self.add_tag_to_targets(&raw);
             }
         });
@@ -8053,7 +8004,7 @@ impl RpeApp {
             let mut picked = None;
             ui.horizontal_wrapped(|ui| {
                 for (i, s) in suggestions.iter().enumerate() {
-                    let highlighted = self.tag_suggestion_index == Some(i);
+                    let highlighted = self.tag_input.suggestion_index() == Some(i);
                     if ui.selectable_label(highlighted, s).clicked() {
                         picked = Some(s.clone());
                     }
@@ -8061,7 +8012,6 @@ impl RpeApp {
             });
             if let Some(s) = picked {
                 self.tag_input.clear();
-                self.tag_suggestion_index = None;
                 self.add_tag_to_targets(&s);
             }
         }
@@ -9505,7 +9455,7 @@ impl RpeApp {
                 self.open_delete_prompt();
             }
             if action == Action::FocusTagField && self.tag_editor_will_render() {
-                self.want_focus_tag_field = true;
+                self.tag_input.request_focus();
             }
         }
 
