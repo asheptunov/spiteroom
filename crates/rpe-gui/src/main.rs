@@ -411,10 +411,15 @@ struct RpeApp {
     /// replacement cannot leave an open crop/mask overlay holding a stale copy
     /// — the `4958a84` failure mode. See [`DevelopVersionState`].
     develop: DevelopVersionState,
+    /// Which of the Versions panel's two lists (History / Snapshots) is
+    /// showing. Shell state, not develop state: it is a view toggle that
+    /// survives photo and version switches and is read only by the panel's
+    /// own render, so it carries no invariant with the develop data.
     versions_view: VersionsView,
+    /// Typed-but-not-yet-created snapshot name. Unlike the two rename
+    /// buffers it has no target to pair with — a snapshot does not exist
+    /// until Create is pressed — so there is no id/buffer split to close.
     snapshot_name_input: String,
-    snapshot_rename_input: String,
-    version_rename_input: String,
     /// Who owns the Develop canvas: the selected sidebar workspace *and* the
     /// crop or mask session that workspace entails, as one value. The
     /// workspace can no longer disagree with the live session, because the
@@ -1311,8 +1316,6 @@ impl RpeApp {
             develop: DevelopVersionState::default(),
             versions_view: VersionsView::History,
             snapshot_name_input: String::new(),
-            snapshot_rename_input: String::new(),
-            version_rename_input: String::new(),
             canvas: CanvasMode::Edit,
             import_flow: ImportFlow::new(),
             status: String::new(),
@@ -1664,8 +1667,7 @@ impl RpeApp {
     /// Begin renaming `version_id` in the picker, seeding the rename buffer
     /// with its current name.
     fn begin_rename_version(&mut self, version_id: DevelopVersionId, current_name: &str) {
-        self.develop.version_rename_id = Some(version_id);
-        self.version_rename_input = current_name.to_string();
+        self.develop.version_rename.begin(version_id, current_name);
     }
 
     /// Rename a Develop version (Primary included — only its `is_primary`
@@ -1683,7 +1685,12 @@ impl RpeApp {
         let Some(asset_id) = self.develop.working_id else {
             return;
         };
-        let requested = self.version_rename_input.trim().to_string();
+        let requested = self
+            .develop
+            .version_rename
+            .buffer_for(version_id)
+            .trim()
+            .to_string();
         let previous_name = self
             .develop
             .develop_versions
@@ -1705,8 +1712,7 @@ impl RpeApp {
                 {
                     existing.name = version.name.clone();
                 }
-                self.develop.version_rename_id = None;
-                self.version_rename_input.clear();
+                self.develop.version_rename.cancel();
                 self.reload_assets();
                 self.status = if !changed {
                     "Develop version name unchanged.".to_string()
@@ -1916,7 +1922,7 @@ impl RpeApp {
         match self.session.catalog.rename_snapshot(
             version_id,
             snapshot_id,
-            &self.snapshot_rename_input,
+            self.develop.snapshot_rename.buffer_for(snapshot_id),
         ) {
             Ok(snapshot) => {
                 let changed = previous_name.as_deref() != Some(snapshot.name.as_str());
@@ -1928,8 +1934,7 @@ impl RpeApp {
                 {
                     *existing = snapshot;
                 }
-                self.develop.snapshot_rename_id = None;
-                self.snapshot_rename_input.clear();
+                self.develop.snapshot_rename.cancel();
                 self.status = if changed {
                     "Develop snapshot renamed.".to_string()
                 } else {
@@ -8178,10 +8183,12 @@ impl RpeApp {
             let is_active = self.develop.working_version == Some(version_id);
             let role = if is_primary { "Primary" } else { "Alternative" };
             ui.horizontal(|ui| {
-                if self.develop.version_rename_id == Some(version_id) {
+                if self.develop.version_rename.is_renaming(version_id) {
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.version_rename_input)
-                            .id(egui::Id::new(("version-rename", version_id))),
+                        egui::TextEdit::singleline(
+                            self.develop.version_rename.buffer_for(version_id),
+                        )
+                        .id(egui::Id::new(("version-rename", version_id))),
                     );
                     if ui.button("Save").clicked() {
                         save_rename = Some(version_id);
@@ -8242,8 +8249,7 @@ impl RpeApp {
             self.rename_version(version_id);
         }
         if cancel_rename.is_some() {
-            self.develop.version_rename_id = None;
-            self.version_rename_input.clear();
+            self.develop.version_rename.cancel();
         }
         if let Some(version_id) = delete {
             self.delete_version(version_id);
@@ -8366,17 +8372,18 @@ impl RpeApp {
         for (snapshot_id, name, timestamp) in &rows {
             let snapshot_id = *snapshot_id;
             ui.horizontal(|ui| {
-                if self.develop.snapshot_rename_id == Some(snapshot_id) {
+                if self.develop.snapshot_rename.is_renaming(snapshot_id) {
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.snapshot_rename_input)
-                            .id(egui::Id::new(("snapshot-rename", snapshot_id))),
+                        egui::TextEdit::singleline(
+                            self.develop.snapshot_rename.buffer_for(snapshot_id),
+                        )
+                        .id(egui::Id::new(("snapshot-rename", snapshot_id))),
                     );
                     if ui.button("Save").clicked() {
                         self.rename_develop_snapshot(snapshot_id);
                     }
                     if ui.button("Cancel").clicked() {
-                        self.develop.snapshot_rename_id = None;
-                        self.snapshot_rename_input.clear();
+                        self.develop.snapshot_rename.cancel();
                     }
                 } else {
                     ui.label(name);
@@ -8398,8 +8405,7 @@ impl RpeApp {
             ui.small("No Snapshots are available for this Develop version.");
         }
         if let Some((snapshot_id, name)) = begin_rename {
-            self.develop.snapshot_rename_id = Some(snapshot_id);
-            self.snapshot_rename_input = name;
+            self.develop.snapshot_rename.begin(snapshot_id, &name);
         }
         if let Some(snapshot_id) = restore {
             self.restore_snapshot_entry(snapshot_id);

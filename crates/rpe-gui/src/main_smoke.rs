@@ -1317,7 +1317,11 @@ fn renaming_a_snapshot_to_its_own_key_reports_no_change() {
         .create_develop_snapshot(SnapshotSource::Current);
     let snapshot_id = harness.state().develop.develop_snapshots[0].id;
 
-    harness.state_mut().snapshot_rename_input = " checkpoint ".to_string();
+    harness
+        .state_mut()
+        .develop
+        .snapshot_rename
+        .begin(snapshot_id, " checkpoint ");
     harness.state_mut().rename_develop_snapshot(snapshot_id);
     assert_eq!(
         harness.state().develop.develop_snapshots[0].name,
@@ -1326,7 +1330,11 @@ fn renaming_a_snapshot_to_its_own_key_reports_no_change() {
     );
     assert_eq!(harness.state().status, "Develop snapshot name unchanged.");
 
-    harness.state_mut().snapshot_rename_input = "Renamed".to_string();
+    harness
+        .state_mut()
+        .develop
+        .snapshot_rename
+        .begin(snapshot_id, "Renamed");
     harness.state_mut().rename_develop_snapshot(snapshot_id);
     assert_eq!(harness.state().develop.develop_snapshots[0].name, "Renamed");
     assert_eq!(harness.state().status, "Develop snapshot renamed.");
@@ -1526,7 +1534,7 @@ fn rename_version_surfaces_collision_suffix_in_status() {
     app.create_version(); // "Version 2" (or similar) alongside Primary
     let alt_id = app.develop.working_version.unwrap();
 
-    app.version_rename_input = "Primary".to_string();
+    app.develop.version_rename.begin(alt_id, "Primary");
     app.rename_version(alt_id);
 
     let renamed = app
@@ -1553,7 +1561,9 @@ fn rename_version_applies_cleanly_when_no_collision() {
     let (mut app, _id) = app_in_develop();
     let primary_id = app.develop.working_version.unwrap();
 
-    app.version_rename_input = "My Primary Edit".to_string();
+    app.develop
+        .version_rename
+        .begin(primary_id, "My Primary Edit");
     app.rename_version(primary_id);
 
     assert_eq!(app.develop.develop_versions[0].name, "My Primary Edit");
@@ -1577,7 +1587,7 @@ fn rename_version_to_its_own_key_reports_no_change_not_a_collision() {
 
     // "Primary" already is this version's name - a case-only request
     // must be a no-op, not a report of colliding with itself.
-    app.version_rename_input = " primary ".to_string();
+    app.develop.version_rename.begin(primary_id, " primary ");
     app.rename_version(primary_id);
 
     assert_eq!(
@@ -8077,8 +8087,8 @@ fn clear_for_photo_switch_clears_the_whole_version_cluster() {
 
     app.develop.selected_history = Some(1);
     app.develop.pending_restore = Some(2);
-    app.develop.snapshot_rename_id = Some(3);
-    app.develop.version_rename_id = Some(4);
+    app.develop.snapshot_rename.begin(3, "snapshot draft");
+    app.develop.version_rename.begin(4, "version draft");
 
     app.session.set_active(ids[1]);
     app.sync_working();
@@ -8086,6 +8096,12 @@ fn clear_for_photo_switch_clears_the_whole_version_cluster() {
     assert_eq!(app.develop.working_id, Some(ids[1]));
     assert!(app.develop.selected_history.is_none());
     assert!(app.develop.pending_restore.is_none());
-    assert!(app.develop.snapshot_rename_id.is_none());
-    assert!(app.develop.version_rename_id.is_none());
+    assert!(app.develop.snapshot_rename.target().is_none());
+    assert!(app.develop.version_rename.target().is_none());
+    assert_eq!(
+        app.develop.snapshot_rename.peek(),
+        "",
+        "the typed text goes with its target"
+    );
+    assert_eq!(app.develop.version_rename.peek(), "");
 }
