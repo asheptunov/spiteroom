@@ -18,8 +18,12 @@ mod develop_preview;
 mod diagnostics;
 mod export;
 mod import;
+mod import_flow;
 mod keymap;
+mod library_browse;
+mod library_filter;
 mod logging;
+mod overlays;
 mod platform;
 mod settings;
 mod snapshot;
@@ -43,9 +47,9 @@ use crate::tag_input::TagInput;
 use rpe_catalog::{
     Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, DevelopAction,
     DevelopHistoryEntry, DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersion,
-    DevelopVersionId, Flag, FolderFilter, GroupBy, ImportFilter, ImportInfo, IntegrityReport,
-    Module, OpenReport, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget, Session, Severity,
-    SnapshotSource, SortKey, SortOrder,
+    DevelopVersionId, Flag, GroupBy, ImportFilter, ImportInfo, Module, OpenReport, RelinkOptions,
+    RelinkReport, RelinkSearch, RelinkTarget, Session, Severity, SnapshotSource, SortKey,
+    SortOrder,
 };
 use rpe_core::{
     geometry::remap_crop, BrushStroke, ClipModes, ClipSummary, ColorGrade, CombineOp, Crop,
@@ -56,9 +60,13 @@ use rpe_core::{
 
 use color_wheel::color_wheel;
 use develop_preview::{LivePreview, PreviewOptions};
-use export::{ExportJob, Exporter};
-use import::{ImportOutcome, Importer};
+use export::ExportJob;
+use import::ImportOutcome;
+use import_flow::{ImportFlow, ImportOverlay};
 use keymap::{Action, InputContext, Keymap, MouseGesture};
+use library_browse::{dedup_section_order, LibraryBrowse};
+use library_filter::{group_by_label, sort_key_label, CullFilter, LibraryFilter, RatingFilter};
+use overlays::{DeletePrompt, ExportDialog, ExportFlow, HideFolderPrompt, Overlays};
 use settings::{Settings, SettingsFlow};
 use snapshot::AssetSnapshot;
 use tasks::TaskStatus;
@@ -244,154 +252,6 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// One active Library sidebar selection. `None` (not part of this enum —
-/// see [`RpeApp::library_filter`]) means "All Photos". The sidebar has one
-/// section per variant; selecting a row in either section replaces whatever
-/// was active, so folder and import selections are mutually exclusive by
-/// construction.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum LibraryFilter {
-    Folder(FolderFilter),
-    Import(ImportFilter),
-}
-
-impl LibraryFilter {
-    fn matches(&self, asset: &Asset) -> bool {
-        match self {
-            LibraryFilter::Folder(f) => f.matches(asset),
-            LibraryFilter::Import(f) => f.matches(asset),
-        }
-    }
-}
-
-/// Display label for a [`SortKey`] in the Library sort control (#8). The
-/// engine's `SortKey::parse` is for CLI text, not UI display, so the GUI owns
-/// its own labels here.
-fn sort_key_label(key: SortKey) -> &'static str {
-    match key {
-        SortKey::CaptureTime => "Capture time",
-        SortKey::ImportTime => "Import time",
-        SortKey::Rating => "Rating",
-        SortKey::Filename => "Filename",
-        SortKey::Iso => "ISO",
-        SortKey::FocalLength => "Focal length",
-    }
-}
-
-/// Display label for a [`GroupBy`] (or no grouping) in the Library group
-/// control (#8). Mirrors [`sort_key_label`] — the engine owns keying, the GUI
-/// owns display strings.
-fn group_by_label(group_by: Option<GroupBy>) -> &'static str {
-    match group_by {
-        None => "None",
-        Some(GroupBy::Date) => "Date",
-        Some(GroupBy::Rating) => "Rating",
-        Some(GroupBy::Label) => "Color",
-        Some(GroupBy::Flag) => "Flag",
-        Some(GroupBy::Make) => "Make",
-        Some(GroupBy::Model) => "Model",
-        Some(GroupBy::Lens) => "Lens",
-        Some(GroupBy::Tag) => "Tag",
-        Some(GroupBy::Folder) => "Folder",
-        Some(GroupBy::Import) => "Import",
-    }
-}
-
-/// Rating half of the Library filter bar: a star count read through a
-/// comparator — Lightroom's ≥ / = / ≤ filter modes — plus an explicit
-/// "unrated only" for finding photos that still need culling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RatingFilter {
-    AtLeast(u8),
-    Exactly(u8),
-    AtMost(u8),
-    Unrated,
-}
-
-/// How a star click in the filter bar reads. Mirrors Lightroom's comparator
-/// toggle, including its default of ≥ ("rated N or more").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum RatingOp {
-    #[default]
-    AtLeast,
-    Exactly,
-    AtMost,
-}
-
-impl RatingOp {
-    fn apply(self, stars: u8) -> RatingFilter {
-        match self {
-            RatingOp::AtLeast => RatingFilter::AtLeast(stars),
-            RatingOp::Exactly => RatingFilter::Exactly(stars),
-            RatingOp::AtMost => RatingFilter::AtMost(stars),
-        }
-    }
-
-    /// Toggle order matches Lightroom's comparator menu: ≥ → = → ≤.
-    fn cycle(self) -> Self {
-        match self {
-            RatingOp::AtLeast => RatingOp::Exactly,
-            RatingOp::Exactly => RatingOp::AtMost,
-            RatingOp::AtMost => RatingOp::AtLeast,
-        }
-    }
-
-    fn symbol(self) -> &'static str {
-        match self {
-            RatingOp::AtLeast => "≥",
-            RatingOp::Exactly => "=",
-            RatingOp::AtMost => "≤",
-        }
-    }
-
-    fn describe(self) -> &'static str {
-        match self {
-            RatingOp::AtLeast => "at least",
-            RatingOp::Exactly => "exactly",
-            RatingOp::AtMost => "at most",
-        }
-    }
-}
-
-/// Star/flag/label/tag criteria from the filter bar above the Library grid.
-/// Orthogonal to the sidebar's folder/import selection ([`LibraryFilter`]): a
-/// photo must match both, so "3+ stars in this folder" composes naturally.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct CullFilter {
-    rating: Option<RatingFilter>,
-    flag: Option<Flag>,
-    /// Exact match, mirroring `rpe_catalog::Filter` (#8). `Some(ColorLabel::None)`
-    /// is a legitimate choice: "show only unlabeled photos".
-    label: Option<ColorLabel>,
-    /// Case-insensitive match against one of an asset's tags, mirroring
-    /// `rpe_catalog::Filter::matches`'s `eq_ignore_ascii_case`.
-    tag: Option<String>,
-}
-
-impl CullFilter {
-    fn is_active(&self) -> bool {
-        self.rating.is_some() || self.flag.is_some() || self.label.is_some() || self.tag.is_some()
-    }
-
-    fn matches(&self, asset: &Asset) -> bool {
-        let rating_ok = match self.rating {
-            None => true,
-            Some(RatingFilter::AtLeast(n)) => asset.cull.rating >= n,
-            Some(RatingFilter::Exactly(n)) => asset.cull.rating == n,
-            Some(RatingFilter::AtMost(n)) => asset.cull.rating <= n,
-            Some(RatingFilter::Unrated) => asset.cull.rating == 0,
-        };
-        let tag_ok = self
-            .tag
-            .as_deref()
-            .is_none_or(|tag| asset.cull.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)));
-        rating_ok
-            && tag_ok
-            && self.flag.is_none_or(|f| asset.cull.flag == f)
-            && self.label.is_none_or(|l| asset.cull.label == l)
-    }
-}
-
 /// How a Library grid thumbnail was activated (#191): a single click only
 /// selects; a double-click also opens the photo in Develop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -519,21 +379,19 @@ struct RpeApp {
     /// `toggled_before` left behind here cannot reach the renderer while a
     /// crop or mask session owns the canvas.
     before_after: BeforeAfter,
-    /// Full-resolution export of the active image (encodes on a background thread).
-    exporter: Exporter,
+    /// The File → Export flow: the open configuration dialog and the
+    /// background encoder it hands jobs to.
+    export_flow: ExportFlow,
     /// In-flight AI Select Subject job (model fetch + inference off-thread).
     subject: subject_select::SubjectSelector,
     /// The last Select Subject failure, shown in the masking panel until the
     /// next attempt starts.
     subject_error: Option<String>,
-    /// Open export-configuration overlay (File → Export), if any.
-    export_dialog: Option<ExportDialog>,
     /// Privacy preview for an explicitly user-initiated local diagnostic export.
     diagnostics_dialog: Option<diagnostics::DiagnosticsDialog>,
     /// Test-only replacement for the native diagnostics save picker.
     #[cfg(test)]
     diagnostics_save_path: Option<PathBuf>,
-
     /// In-memory snapshot of the catalog, kept in sync with edits. Ordered
     /// like [`Catalog::all_assets`] and indexed by id (see [`AssetSnapshot`]).
     assets: AssetSnapshot,
@@ -541,39 +399,16 @@ struct RpeApp {
     /// catalog"), refreshed alongside `assets`. Feeds the sidebar's "Hidden"
     /// section so a folder can be restored.
     hidden_assets: Vec<Asset>,
-    /// A pending "Remove folder from catalog" confirmation.
-    hide_folder_prompt: Option<HideFolderPrompt>,
-    /// Folder or import currently selected in the Library sidebar; `None`
-    /// means all photos.
-    library_filter: Option<LibraryFilter>,
-    /// Star/flag criteria from the Library filter bar, ANDed with
-    /// `library_filter` (#165). Default = no filtering.
-    cull_filter: CullFilter,
-    /// Comparator the filter bar's star clicks read through (≥/=/≤). Kept
-    /// outside [`CullFilter`] so the choice survives clearing the filter.
-    rating_op: RatingOp,
+    /// Filter / sort / group / collapse state for the Library grid and the
+    /// Develop filmstrip, extracted in #392. Owns every input to the
+    /// visible-asset computation behind private fields, so a future cached
+    /// view model (#347) is invalidated by construction rather than by a
+    /// hand-maintained list of call sites. See [`LibraryBrowse`].
+    browse: LibraryBrowse,
     /// The tag editor's unsubmitted text plus its autocomplete and
     /// focus-request state (#387). Owns the buffer/owner/highlight/flag
     /// cluster so the pieces cannot drift apart; see [`TagInput`].
     tag_input: TagInput,
-    /// Library sort key/direction (#8), applied to the filtered set. Default
-    /// reproduces `Catalog::all_assets`' capture-time-ascending order so an
-    /// unset sort is a no-op on the default view.
-    sort_key: SortKey,
-    sort_order: SortOrder,
-    /// Library group-by dimension (#8), applied to the filtered+sorted set.
-    /// `None` renders the flat grid unchanged.
-    group_by: Option<GroupBy>,
-    /// Inter-group order (#8 follow-up): reverses the section order from
-    /// `rpe_catalog::group_ids_ordered` without touching within-section photo
-    /// order (that's `sort_order`, above). Ignored when `group_by` is `None`.
-    group_order: SortOrder,
-    /// Sections collapsed by a header click, keyed by the section's display
-    /// key string so membership survives re-grouping/filtering frame to frame
-    /// without an index that shifts (#8 follow-up). Collapsed = present.
-    /// View-only: the flat selection order still includes a collapsed
-    /// section's ids in position.
-    collapsed_groups: std::collections::HashSet<String>,
     /// Cached `list_imports()`/`count_untracked()` for the sidebar's Imports
     /// section, refreshed in [`Self::reload_assets`] so the per-frame sidebar
     /// render never queries the catalog directly.
@@ -614,19 +449,9 @@ struct RpeApp {
     canvas: CanvasMode,
     /// Develop preview zoom/pan — pure view state, never part of the edit.
     zoom: PreviewZoom,
-    /// Open import dialog (File → Import…), if any.
-    import_overlay: Option<ImportOverlay>,
-    /// Background import of the dialog's checked files (probes on a worker
-    /// thread; frames fold into the catalog between frames).
-    importer: Importer,
-    /// Roll-file (burst CR3) handling, remembered across imports and seeded
-    /// into each new import dialog.
-    roll_policy: rpe_catalog::RollPolicy,
-    /// File handling (Add vs Copy + destination), remembered the same way.
-    file_handling: rpe_catalog::FileHandling,
-    /// Extract burst/roll frames to standalone DNGs on import, remembered the
-    /// same way.
-    extract_frames: bool,
+    /// The File → Import… flow: the open dialog, the background importer, and
+    /// the options remembered between imports.
+    import_flow: ImportFlow,
     status: String,
     /// Which channels the develop histogram draws.
     hist_view: HistogramView,
@@ -680,64 +505,17 @@ struct RpeApp {
     /// (#389). Holding the keymap destination here removed a compile-time
     /// test fork: `save_keymap` is now one code path for shipped and test builds.
     settings_flow: SettingsFlow,
-    /// Open Settings overlay (File > Settings), if any. Stays on the app
-    /// rather than in `SettingsFlow`: it is transient UI state built from the
-    /// flow's values, not something persisted.
-    settings_overlay: Option<SettingsOverlay>,
     /// Update check + install workers, their persisted state, and the feed
     /// endpoint they query (#389). Holding the endpoint here removed the
     /// crate's other compile-time test fork.
     update_flow: UpdateFlow,
-    /// Open "Check Catalog Integrity…" results overlay, if any.
-    integrity_overlay: Option<IntegrityReport>,
-    /// Open "Manage tags…" overlay (#300), if any.
-    manage_tags_overlay: Option<ManageTagsOverlay>,
-    /// Pending delete confirmation (Remove from Catalog / Delete from Disk),
-    /// holding the photos snapshotted when the prompt opened.
-    delete_prompt: Option<DeletePrompt>,
+    /// Every modal overlay that is not its own flow: Settings, integrity
+    /// results, Manage tags, and the two destructive confirmations. Each is
+    /// `Some` exactly while open. See [`Overlays`].
+    overlays: Overlays,
     /// Show the developer debug overlay (top-left). Session-only: resets to
     /// `false` on every launch, toggled from Settings > Developer or a keybind.
     debug_overlay: bool,
-}
-
-/// Configuration for a pending export, shown as a modal overlay (File →
-/// Export). Holds the options the user tunes before committing. Today that's
-/// just JPEG quality, but it's structured so new options (format, resize,
-/// output sharpening…) slot in here without touching the rest of the UI.
-#[derive(Clone)]
-struct ExportDialog {
-    /// The assets to export, snapshotted when the overlay opens (the whole
-    /// multi-selection, or the active photo alone) so a later selection change
-    /// can't retarget the export mid-dialog.
-    assets: Vec<AssetId>,
-    /// JPEG quality, 1–100.
-    quality: u8,
-}
-
-impl ExportDialog {
-    /// The concrete engine format described by the current options.
-    fn format(&self) -> ExportFormat {
-        ExportFormat::Jpeg {
-            quality: self.quality,
-        }
-    }
-}
-
-/// A pending delete confirmation. `ids` is snapshotted when the prompt opens
-/// so a later selection change can't retarget the delete mid-dialog.
-struct DeletePrompt {
-    ids: Vec<AssetId>,
-}
-
-/// A pending "Remove folder from catalog" confirmation (issue #231).
-/// `filter`/`ids` are snapshotted when the prompt opens, same rationale as
-/// [`DeletePrompt`].
-struct HideFolderPrompt {
-    filter: rpe_catalog::FolderFilter,
-    /// Display label for the dialog (the folder's sidebar label, or the
-    /// "(unknown folder)" bucket's).
-    label: String,
-    ids: Vec<AssetId>,
 }
 
 /// The button the user picked in the delete confirmation.
@@ -754,7 +532,7 @@ enum DeleteChoice {
 /// count and offers rename/delete. `rows` is refreshed from
 /// [`rpe_catalog::Catalog::list_tags`] after every mutation so counts and the
 /// tag list never go stale while the window stays open across multiple edits.
-struct ManageTagsOverlay {
+pub struct ManageTagsOverlay {
     rows: Vec<(String, usize)>,
     /// Tag currently being renamed inline (its original name, so a Cancel or
     /// a collision can restore the row), and the in-progress edit text.
@@ -776,7 +554,7 @@ impl ManageTagsOverlay {
 }
 
 #[derive(Clone)]
-struct SettingsOverlay {
+pub struct SettingsOverlay {
     tab: SettingsTab,
     rows: Vec<KeybindingEdit>,
     /// Editable copy of `Settings::auto_check_updates`, applied on Apply/Done
@@ -903,35 +681,6 @@ impl SettingsOverlay {
             .collect();
         Keymap::from_entries(&entries)
     }
-}
-
-/// State of the Import… dialog (Lightroom-style): a scanned source folder
-/// shown as a checkable thumbnail grid, plus the options applied on import.
-struct ImportOverlay {
-    /// Source folder as picked/typed; scanned on pick, Enter, or Scan.
-    dir: String,
-    /// Include subfolders in the scan.
-    recursive: bool,
-    /// Roll-burst handling for this import.
-    rolls: rpe_catalog::RollPolicy,
-    /// Copy files into a destination instead of referencing them in place.
-    copy: bool,
-    /// Copy destination folder as picked/typed.
-    copy_dest: String,
-    /// Lay copies out in dated subfolders (`YYYY/YYYY-MM-DD/`).
-    dated: bool,
-    /// Extract each unpacked burst/roll frame into its own standalone DNG so
-    /// per-frame delete is safe (costs ~N× storage). Only applies with the
-    /// Unpack roll policy.
-    extract_frames: bool,
-    /// The scan: each supported file with its checked state. Files already in
-    /// the catalog scan in unchecked and can't be checked.
-    rows: Vec<(rpe_catalog::ScanCandidate, bool)>,
-    /// Whether `rows` reflects a completed scan of `dir` (drives the empty
-    /// state: "choose a folder" vs "nothing found").
-    scanned: bool,
-    /// Scan failure to surface, if any.
-    error: Option<String>,
 }
 
 /// Develop histogram display mode.
@@ -1639,26 +1388,17 @@ impl RpeApp {
             preview: LivePreview::default(),
             before_preview: LivePreview::default(),
             before_after: BeforeAfter::default(),
-            exporter: Exporter::default(),
+            export_flow: ExportFlow::default(),
             subject: subject_select::SubjectSelector::default(),
             diagnostics_dialog: None,
             #[cfg(test)]
             diagnostics_save_path: None,
 
             subject_error: None,
-            export_dialog: None,
             assets: AssetSnapshot::default(),
             hidden_assets: Vec::new(),
-            hide_folder_prompt: None,
-            library_filter: None,
-            cull_filter: CullFilter::default(),
-            rating_op: RatingOp::default(),
+            browse: LibraryBrowse::default(),
             tag_input: TagInput::default(),
-            sort_key: SortKey::CaptureTime,
-            sort_order: SortOrder::Asc,
-            group_by: None,
-            group_order: SortOrder::Asc,
-            collapsed_groups: std::collections::HashSet::new(),
             imports: Vec::new(),
             untracked_count: 0,
             working: DevelopSettings::default(),
@@ -1678,11 +1418,7 @@ impl RpeApp {
             pending_restore: None,
             canvas: CanvasMode::Edit,
             zoom: PreviewZoom::default(),
-            import_overlay: None,
-            importer: Importer::default(),
-            roll_policy: rpe_catalog::RollPolicy::default(),
-            file_handling: rpe_catalog::FileHandling::default(),
-            extract_frames: true,
+            import_flow: ImportFlow::new(),
             status: String::new(),
             hist_view: HistogramView::default(),
             grade_band: GradeBand::default(),
@@ -1698,11 +1434,8 @@ impl RpeApp {
             filmstrip_height: FILMSTRIP_DEFAULT_HEIGHT,
             preview_wheel_points: 0.0,
             settings_flow: SettingsFlow::new(keymap_report.keymap, settings_path),
-            settings_overlay: None,
             update_flow: UpdateFlow::default(),
-            integrity_overlay: None,
-            manage_tags_overlay: None,
-            delete_prompt: None,
+            overlays: Overlays::default(),
             debug_overlay: false,
         };
         app.reload_assets();
@@ -1748,13 +1481,9 @@ impl RpeApp {
         self.assets.get_mut(id)
     }
 
-    fn filter_matches(&self, asset: &Asset) -> bool {
-        self.library_filter
-            .as_ref()
-            .is_none_or(|f| f.matches(asset))
-            && self.cull_filter.matches(asset)
-    }
-
+    /// Delegates to [`LibraryBrowse`], which owns the filter state. These
+    /// wrappers exist because the browsing methods need `self.assets` and
+    /// nearly every call site already has `&self`.
     /// Distinct tags across the loaded catalog, sorted and deduped
     /// case-insensitively, for the filter bar's tag dropdown — offering only
     /// tags that actually exist avoids typos that would match nothing.
@@ -1772,106 +1501,51 @@ impl RpeApp {
         tags
     }
 
-    /// The filtered, sorted asset list backing the grid, filmstrip, and
-    /// select-all order. This is the *only* call site for `rpe_catalog::sort`
-    /// (#8) — grid/filmstrip/selection all read through it so they can't drift
-    /// out of sync with each other. Borrows rather than clones the matching
-    /// assets; `rpe_catalog::sort` sorts `[&Asset]` just as well as `[Asset]`.
     fn visible_assets_ordered(&self) -> Vec<&Asset> {
-        let mut visible: Vec<&Asset> = self
-            .assets
-            .iter()
-            .filter(|a| self.filter_matches(a))
-            .collect();
-        rpe_catalog::sort(&mut visible, self.sort_key, self.sort_order);
-        visible
+        self.browse.visible_assets_ordered(&self.assets)
     }
 
     fn visible_asset_ids(&self) -> Vec<AssetId> {
-        self.visible_assets_ordered()
-            .into_iter()
-            .map(|a| a.id)
-            .collect()
+        self.browse.visible_asset_ids(&self.assets)
     }
 
-    /// The one flat id order shift-click range-select and Select All resolve
-    /// positions against, shared by the grid, the Develop filmstrip, and
-    /// `Action::SelectAll` (#8) so they can't disagree on what a "range"
-    /// means. With no grouping this is just `visible_asset_ids`. With
-    /// grouping active it's every section's ids concatenated in display
-    /// order, deduped to each id's first occurrence — under `GroupBy::Tag` a
-    /// multi-tagged asset appears in more than one section, and
-    /// `Session::select_range`/`select_all` need one canonical position per
-    /// id.
     fn selection_order(&self) -> Vec<AssetId> {
-        if self.group_by.is_none() {
-            return self.visible_asset_ids();
-        }
-        let visible = self.visible_assets_ordered();
-        Self::dedup_section_order(&self.group_sections(&visible))
+        self.browse.selection_order(&self.assets)
     }
 
-    /// Concatenate `sections`' ids in display order, deduped to each id's
-    /// first occurrence (see [`Self::selection_order`]). A free function over
-    /// already-computed sections so callers that build sections for other
-    /// reasons (namely `library_view`, which also needs them for rendering)
-    /// don't pay to recompute them.
-    fn dedup_section_order(sections: &[(String, Vec<AssetId>)]) -> Vec<AssetId> {
-        let mut order: Vec<AssetId> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for (_, ids) in sections {
-            for id in ids {
-                if seen.insert(*id) {
-                    order.push(*id);
-                }
-            }
-        }
-        order
-    }
-
+    /// Each of these applies the browse-state change and then re-anchors the
+    /// selection — the one thing [`LibraryBrowse`] can't do itself, since the
+    /// selection lives in `session`.
     fn set_library_filter(&mut self, filter: Option<LibraryFilter>) {
-        self.library_filter = filter;
+        self.browse.set_library_filter(filter);
         self.after_filter_change();
     }
 
     fn set_cull_filter(&mut self, filter: CullFilter) {
-        self.cull_filter = filter;
+        self.browse.set_cull_filter(filter);
         self.after_filter_change();
     }
 
     fn set_sort(&mut self, key: SortKey, order: SortOrder) {
-        self.sort_key = key;
-        self.sort_order = order;
+        self.browse.set_sort(key, order);
         self.after_filter_change();
     }
 
     fn set_group_by(&mut self, group_by: Option<GroupBy>) {
-        self.group_by = group_by;
-        // Collapse state is keyed by the bare display-key string, which isn't
-        // namespaced by dimension — e.g. a `Tag` named "red" would collide
-        // with `Label`'s "red" section. Clearing on every dimension switch is
-        // simpler than namespacing the key and avoids a section silently
-        // rendering pre-collapsed under a dimension the user never touched.
-        self.collapsed_groups.clear();
+        self.browse.set_group_by(group_by);
         self.after_filter_change();
     }
 
-    /// Flips inter-group order only — see `group_order`'s field doc. Doesn't
-    /// call `after_filter_change`: unlike `set_group_by`/`set_sort`, which
-    /// change *what*/how many photos are visible or their within-section
-    /// order, flipping section order can't invalidate the active selection.
+    /// Flips inter-group order only. Doesn't call `after_filter_change`:
+    /// unlike `set_group_by`/`set_sort`, which change *what*/how many photos
+    /// are visible or their within-section order, flipping section order
+    /// can't invalidate the active selection.
     fn set_group_order(&mut self, order: SortOrder) {
-        self.group_order = order;
+        self.browse.set_group_order(order);
     }
 
-    /// Groups an already-computed visible list into display sections. Callers
-    /// (namely `library_view`) also need that list for other per-frame work and
-    /// shouldn't pay for `visible_assets_ordered`'s filter + sort twice.
     fn group_sections(&self, visible: &[&Asset]) -> Vec<(String, Vec<AssetId>)> {
-        match self.group_by {
-            None => vec![(String::new(), visible.iter().map(|a| a.id).collect())],
-            Some(by) => rpe_catalog::group_ids_ordered(visible, by, self.group_order),
-        }
+        self.browse.group_sections(visible)
     }
 
     /// Re-anchor the selection after any filter change: keep it if it's still
@@ -1933,7 +1607,7 @@ impl RpeApp {
         let still_missing = report.still_missing.len();
         let candidates = report.candidates_hashed;
         self.reload_assets();
-        let filter = self.library_filter.clone();
+        let filter = self.browse.library_filter().cloned();
         self.set_library_filter(filter);
         self.status = format!(
             "relinked {relinked}, {still_missing} still missing ({candidates} candidate(s) checked)"
@@ -3449,11 +3123,11 @@ impl RpeApp {
     /// selection valid after the removal either way.
     fn open_delete_prompt_for(&mut self, ids: Vec<AssetId>) {
         let module_allows = matches!(self.session.module(), Module::Library | Module::Develop);
-        if self.delete_prompt.is_some() || !module_allows {
+        if self.overlays.delete_prompt.is_some() || !module_allows {
             return;
         }
         if !ids.is_empty() {
-            self.delete_prompt = Some(DeletePrompt { ids });
+            self.overlays.delete_prompt = Some(DeletePrompt { ids });
         }
     }
 
@@ -3556,7 +3230,7 @@ impl RpeApp {
 
     /// Resync in-memory state after a delete and report the outcome.
     fn finish_delete(&mut self, removed: usize, trashed: usize, skipped: usize) {
-        self.delete_prompt = None;
+        self.overlays.delete_prompt = None;
         if removed > 0 {
             self.reload_assets();
             self.fixup_selection_after_delete();
@@ -3599,7 +3273,7 @@ impl RpeApp {
 
     /// Confirmation modal for deleting the selected photos.
     fn delete_overlay_ui(&mut self, ctx: &egui::Context) {
-        let n = match &self.delete_prompt {
+        let n = match &self.overlays.delete_prompt {
             Some(p) => p.ids.len(),
             None => return,
         };
@@ -3646,7 +3320,12 @@ impl RpeApp {
         }
 
         if let Some(choice) = choice {
-            let ids = self.delete_prompt.take().map(|p| p.ids).unwrap_or_default();
+            let ids = self
+                .overlays
+                .delete_prompt
+                .take()
+                .map(|p| p.ids)
+                .unwrap_or_default();
             match choice {
                 DeleteChoice::CatalogOnly => self.remove_from_catalog(&ids),
                 DeleteChoice::Disk => self.delete_from_disk(&ids),
@@ -3660,7 +3339,7 @@ impl RpeApp {
     /// folder is currently empty or a prompt is already open, mirroring
     /// [`Self::open_delete_prompt_for`]'s guards.
     fn open_hide_folder_prompt(&mut self, filter: rpe_catalog::FolderFilter, label: String) {
-        if self.hide_folder_prompt.is_some() {
+        if self.overlays.hide_folder_prompt.is_some() {
             return;
         }
         let ids: Vec<AssetId> = self
@@ -3670,7 +3349,7 @@ impl RpeApp {
             .map(|a| a.id)
             .collect();
         if !ids.is_empty() {
-            self.hide_folder_prompt = Some(HideFolderPrompt { filter, label, ids });
+            self.overlays.hide_folder_prompt = Some(HideFolderPrompt { filter, label, ids });
         }
     }
 
@@ -3688,8 +3367,8 @@ impl RpeApp {
                 return;
             }
         };
-        if self.library_filter.as_ref() == Some(&LibraryFilter::Folder(prompt.filter)) {
-            self.library_filter = None;
+        if self.browse.library_filter() == Some(&LibraryFilter::Folder(prompt.filter)) {
+            self.browse.set_library_filter(None);
         }
         self.reload_assets();
         self.fixup_selection_after_delete();
@@ -3723,11 +3402,12 @@ impl RpeApp {
 
     /// Confirmation modal for removing a folder from the catalog (#231).
     fn hide_folder_overlay_ui(&mut self, ctx: &egui::Context) {
-        let label = match &self.hide_folder_prompt {
+        let label = match &self.overlays.hide_folder_prompt {
             Some(p) => p.label.clone(),
             None => return,
         };
         let n = self
+            .overlays
             .hide_folder_prompt
             .as_ref()
             .expect("checked above")
@@ -3771,11 +3451,11 @@ impl RpeApp {
             cancelled = true;
         }
         if confirmed {
-            if let Some(prompt) = self.hide_folder_prompt.take() {
+            if let Some(prompt) = self.overlays.hide_folder_prompt.take() {
                 self.hide_folder(prompt);
             }
         } else if cancelled {
-            self.hide_folder_prompt = None;
+            self.overlays.hide_folder_prompt = None;
         }
     }
 
@@ -3784,56 +3464,7 @@ impl RpeApp {
     /// is a no-op if the dialog is already open, so it never clobbers
     /// in-progress selections.
     fn open_import_overlay(&mut self) {
-        if self.import_overlay.is_some() {
-            return;
-        }
-        let (copy, copy_dest, dated) = match &self.file_handling {
-            rpe_catalog::FileHandling::Add => (false, String::new(), true),
-            rpe_catalog::FileHandling::Copy { dest, dated } => {
-                (true, dest.display().to_string(), *dated)
-            }
-        };
-        let ov = ImportOverlay {
-            dir: String::new(),
-            recursive: true,
-            rolls: self.roll_policy,
-            copy,
-            copy_dest,
-            dated,
-            extract_frames: self.extract_frames,
-            rows: Vec::new(),
-            scanned: false,
-            error: None,
-        };
-        self.import_overlay = Some(ov);
-    }
-
-    /// (Re)scan the dialog's source folder into its rows. Discovery only — no
-    /// hashing or decoding — so it's cheap even on a big card dump.
-    fn scan_overlay(&mut self, ov: &mut ImportOverlay) {
-        ov.error = None;
-        let dir = PathBuf::from(ov.dir.trim());
-        if dir.as_os_str().is_empty() {
-            ov.rows.clear();
-            ov.scanned = false;
-            return;
-        }
-        ov.scanned = true;
-        match rpe_catalog::scan_dir(&self.session.catalog, &dir, ov.recursive) {
-            Ok(scan) => {
-                ov.rows = scan
-                    .into_iter()
-                    .map(|c| {
-                        let checked = !c.already_imported;
-                        (c, checked)
-                    })
-                    .collect();
-            }
-            Err(e) => {
-                ov.rows.clear();
-                ov.error = Some(e.to_string());
-            }
-        }
+        self.import_flow.open();
     }
 
     /// Kick off a background import of the dialog's checked files and remember
@@ -3847,21 +3478,7 @@ impl RpeApp {
             .filter(|(_, checked)| *checked)
             .map(|(c, _)| c.path.clone())
             .collect();
-        self.roll_policy = ov.rolls;
-        self.extract_frames = ov.extract_frames;
-        self.file_handling = if ov.copy {
-            rpe_catalog::FileHandling::Copy {
-                dest: PathBuf::from(ov.copy_dest.trim()),
-                dated: ov.dated,
-            }
-        } else {
-            rpe_catalog::FileHandling::Add
-        };
-        let options = rpe_catalog::ImportOptions {
-            rolls: ov.rolls,
-            handling: self.file_handling.clone(),
-            extract_frames: ov.extract_frames,
-        };
+        let options = self.import_flow.remember(ov);
         let scanned_dir = PathBuf::from(ov.dir.trim());
         let kickoff = rpe_catalog::split_new_paths(&self.session.catalog, picked).and_then(
             |(to_probe, already_catalogued)| {
@@ -3873,8 +3490,13 @@ impl RpeApp {
         match kickoff {
             Ok((to_probe, already_catalogued, plan, import_id)) => {
                 self.status = format!("importing {} file(s)…", to_probe.len());
-                self.importer
-                    .start(ctx, to_probe, plan, already_catalogued, Some(import_id));
+                self.import_flow.importer.start(
+                    ctx,
+                    to_probe,
+                    plan,
+                    already_catalogued,
+                    Some(import_id),
+                );
             }
             Err(e) => self.status = format!("import failed: {e}"),
         }
@@ -3883,7 +3505,7 @@ impl RpeApp {
     /// Fold finished probes into the catalog and surface the outcome when the
     /// background import ends. Runs every frame (a no-op while idle).
     fn pump_import(&mut self) {
-        let pump = self.importer.pump(&self.session.catalog);
+        let pump = self.import_flow.importer.pump(&self.session.catalog);
         // Merge just the newly-inserted rows into the snapshot so the library
         // fills in live without reloading the whole catalog every frame:
         // `all_assets()` is O(n) (~48 ms at 5k assets) and would stall editing
@@ -4021,14 +3643,14 @@ impl RpeApp {
         self.hide_folder_overlay_ui(&ctx);
         self.debug_overlay_ui(&ctx);
         self.pump_import();
-        if let Some(outcome) = self.exporter.poll() {
+        if let Some(outcome) = self.export_flow.exporter.poll() {
             self.status = outcome.summary();
         }
         self.pump_update_check();
         self.pump_update_install(&ctx);
         self.pump_subject_select();
-        if self.exporter.is_busy()
-            || self.importer.is_busy()
+        if self.export_flow.exporter.is_busy()
+            || self.import_flow.importer.is_busy()
             || self.update_flow.checker.is_busy()
             || self.update_flow.installer.is_busy()
             || self.subject.is_busy()
@@ -4150,7 +3772,7 @@ impl RpeApp {
                     // strip (#60); the plain status line sits beside it.
                     let mut active = Vec::new();
                     let mut import_task = None;
-                    if let Some((done, total)) = self.importer.progress() {
+                    if let Some((done, total)) = self.import_flow.importer.progress() {
                         import_task = Some(active.len());
                         active.push(TaskStatus {
                             label: "Importing".into(),
@@ -4158,23 +3780,23 @@ impl RpeApp {
                             cancelable: true,
                         });
                     }
-                    if self.exporter.is_busy() {
+                    if self.export_flow.exporter.is_busy() {
                         // Determinate, phase-labelled progress (#60): e.g.
                         // "Exporting — Rendering" with the bar at that phase's
                         // weight. Falls back to a bare "Exporting" spinner until
                         // the first phase is reported.
-                        let label = match self.exporter.phase_label() {
+                        let label = match self.export_flow.exporter.phase_label() {
                             Some(phase) => format!("Exporting — {phase}"),
                             None => "Exporting".into(),
                         };
                         active.push(TaskStatus {
                             label,
-                            progress: self.exporter.progress(),
+                            progress: self.export_flow.exporter.progress(),
                             cancelable: false,
                         });
                     }
                     if tasks::tasks_ui(ui, &active) == import_task && import_task.is_some() {
-                        self.importer.cancel();
+                        self.import_flow.importer.cancel();
                     }
                     ui.label(&self.status);
                 });
@@ -4245,7 +3867,7 @@ impl RpeApp {
             // is wasted work on a large library (#8).
             let visible = self.visible_assets_ordered();
             if visible.is_empty() {
-                let msg = if self.cull_filter.is_active() {
+                let msg = if self.browse.cull_filter().is_active() {
                     "No photos match the filter."
                 } else {
                     "No photos in the selected folder."
@@ -4255,11 +3877,15 @@ impl RpeApp {
                 });
                 return;
             }
-            let paths: std::collections::HashMap<AssetId, PathBuf> =
-                visible.iter().map(|a| (a.id, a.path.clone())).collect();
             let sections = self.group_sections(&visible);
+            // `sections` holds only ids, so the borrow of `self.assets`
+            // behind `visible` ends here — deliberately, so the render loop
+            // below can take `&mut self`. Each cell re-reads its path from
+            // the snapshot in O(1) instead of the id→PathBuf map this used to
+            // build per frame, which cloned a `PathBuf` per visible asset and
+            // undid `visible_assets_ordered`'s no-clone design (#392).
             drop(visible);
-            let order = Self::dedup_section_order(&sections);
+            let order = dedup_section_order(&sections);
             // Decoding an embedded JPEG (and especially rendering a fallback
             // preview from RAW) is synchronous. Limit fresh thumbnail work so
             // changing a filter keeps the UI responsive while the matching
@@ -4268,8 +3894,8 @@ impl RpeApp {
 
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (key, ids) in &sections {
-                    let collapsed = self.group_by.is_some() && self.collapsed_groups.contains(key);
-                    if self.group_by.is_some() {
+                    let collapsed = self.browse.is_collapsed(key);
+                    if self.browse.grouping().0.is_some() {
                         let caret = if collapsed { "▶" } else { "▼" };
                         if ui
                             .add(
@@ -4286,11 +3912,7 @@ impl RpeApp {
                             })
                             .clicked()
                         {
-                            if collapsed {
-                                self.collapsed_groups.remove(key);
-                            } else {
-                                self.collapsed_groups.insert(key.clone());
-                            }
+                            self.browse.toggle_collapsed(key);
                         }
                         ui.add_space(4.0);
                     }
@@ -4302,12 +3924,9 @@ impl RpeApp {
                     if !collapsed {
                         ui.horizontal_wrapped(|ui| {
                             for id in ids {
-                                let Some(path) = paths.get(id) else {
-                                    continue;
-                                };
                                 let selected = self.session.is_selected(*id);
                                 if let Some(click) =
-                                    self.thumb_cell(ui, ctx, *id, path, selected, &mut thumb_budget)
+                                    self.thumb_cell(ui, ctx, *id, selected, &mut thumb_budget)
                                 {
                                     self.on_thumb_click(
                                         ui,
@@ -4319,7 +3938,7 @@ impl RpeApp {
                             }
                         });
                     }
-                    if self.group_by.is_some() {
+                    if self.browse.grouping().0.is_some() {
                         ui.add_space(12.0);
                     }
                 }
@@ -4339,13 +3958,9 @@ impl RpeApp {
     /// toggles — clicking the active one clears it — and the whole bar
     /// composes with the sidebar selection.
     fn filter_bar(&mut self, ui: &mut egui::Ui) {
-        let shown = self
-            .assets
-            .iter()
-            .filter(|a| self.filter_matches(a))
-            .count();
-        let mut next = self.cull_filter.clone();
-        let mut op = self.rating_op;
+        let shown = self.browse.visible_count(&self.assets);
+        let mut next = self.browse.cull_filter().clone();
+        let mut op = self.browse.rating_op();
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Filter").weak());
             ui.add_space(4.0);
@@ -4447,7 +4062,7 @@ impl RpeApp {
                         }
                     });
             }
-            if self.cull_filter.is_active() {
+            if self.browse.cull_filter().is_active() {
                 ui.separator();
                 if ui.button("Clear").clicked() {
                     next = CullFilter::default();
@@ -4455,8 +4070,8 @@ impl RpeApp {
                 ui.label(egui::RichText::new(format!("{shown} of {}", self.assets.len())).weak());
             }
         });
-        self.rating_op = op;
-        if next != self.cull_filter {
+        self.browse.set_rating_op(op);
+        if next != *self.browse.cull_filter() {
             self.set_cull_filter(next);
         }
     }
@@ -4466,8 +4081,8 @@ impl RpeApp {
     /// [`Self::visible_assets_ordered`] materializer, so the grid, filmstrip,
     /// and select-all order always agree.
     fn sort_bar(&mut self, ui: &mut egui::Ui) {
-        let mut key = self.sort_key;
-        let mut order = self.sort_order;
+        let mut key = self.browse.sort().0;
+        let mut order = self.browse.sort().1;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Sort").weak());
             ui.add_space(4.0);
@@ -4486,7 +4101,7 @@ impl RpeApp {
                 order = order.toggled();
             }
         });
-        if key != self.sort_key || order != self.sort_order {
+        if key != self.browse.sort().0 || order != self.browse.sort().1 {
             self.set_sort(key, order);
         }
     }
@@ -4499,8 +4114,8 @@ impl RpeApp {
     /// hidden when `group_by` is `None`, where there are no sections to
     /// reorder.
     fn group_bar(&mut self, ui: &mut egui::Ui) {
-        let mut group_by = self.group_by;
-        let mut group_order = self.group_order;
+        let mut group_by = self.browse.grouping().0;
+        let mut group_order = self.browse.grouping().1;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Group by").weak());
             ui.add_space(4.0);
@@ -4522,10 +4137,10 @@ impl RpeApp {
                 }
             }
         });
-        if group_by != self.group_by {
+        if group_by != self.browse.grouping().0 {
             self.set_group_by(group_by);
         }
-        if group_order != self.group_order {
+        if group_order != self.browse.grouping().1 {
             self.set_group_order(group_order);
         }
     }
@@ -4533,7 +4148,7 @@ impl RpeApp {
     fn library_sidebar(&mut self, ui: &mut egui::Ui) {
         let all_label = format!("All Photos ({})", self.assets.len());
         if ui
-            .selectable_label(self.library_filter.is_none(), all_label)
+            .selectable_label(self.browse.library_filter().is_none(), all_label)
             .clicked()
         {
             self.set_library_filter(None);
@@ -4589,7 +4204,7 @@ impl RpeApp {
     fn imports_section(&mut self, ui: &mut egui::Ui) {
         ui.heading("Imports");
         ui.add_space(4.0);
-        // Rows read `self.imports`/`self.library_filter` by reference and only
+        // Rows read `self.imports`/`self.browse`'s filter by reference and only
         // record a click; `set_library_filter` (which mutates `self`) runs
         // after the scroll area closure ends, so no per-frame clone is needed
         // just to sidestep the borrow.
@@ -4600,7 +4215,7 @@ impl RpeApp {
             .show(ui, |ui| {
                 for info in &self.imports {
                     let target = LibraryFilter::Import(ImportFilter::Known(info.id));
-                    let selected = self.library_filter.as_ref() == Some(&target);
+                    let selected = self.browse.library_filter() == Some(&target);
                     let label = import_row_label(info);
                     let hover = info.source.as_deref().unwrap_or("no source recorded");
                     if ui
@@ -4613,7 +4228,7 @@ impl RpeApp {
                 }
                 if self.untracked_count > 0 {
                     let target = LibraryFilter::Import(ImportFilter::Untracked);
-                    let selected = self.library_filter.as_ref() == Some(&target);
+                    let selected = self.browse.library_filter() == Some(&target);
                     let label = format!("(untracked) ({})", self.untracked_count);
                     if ui
                         .selectable_label(selected, label)
@@ -4708,7 +4323,7 @@ impl RpeApp {
                         }
 
                         let target = LibraryFilter::Folder(folder.filter());
-                        let selected = self.library_filter.as_ref() == Some(&target);
+                        let selected = self.browse.library_filter() == Some(&target);
                         let recovery_available = folder_recovery_available(folder);
                         let mut label = format!("{} ({})", folder.label, folder.total_assets);
                         if recovery_available {
@@ -4807,7 +4422,6 @@ impl RpeApp {
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         id: AssetId,
-        path: &std::path::Path,
         is_selected: bool,
         thumb_budget: &mut usize,
     ) -> Option<ThumbClick> {
@@ -4837,16 +4451,26 @@ impl RpeApp {
                 // viewport. This makes scrolling and filter changes lazy in
                 // both dimensions rather than merely rate-limited.
                 let cell_visible = ui.is_rect_visible(ui.max_rect());
-                let cached = self.images.thumb_cached(id, path);
-                let (tex, pending) = if cached {
-                    (self.images.thumb(ctx, id, path), false)
-                } else if !cell_visible {
-                    (None, true)
-                } else if *thumb_budget > 0 {
-                    *thumb_budget -= 1;
-                    (self.images.thumb(ctx, id, path), false)
-                } else {
-                    (None, true)
+                // Borrow `assets` and `images` as separate fields rather than
+                // taking a `&Path` argument the caller had to clone out of the
+                // snapshot per cell per frame (#392). Disjoint field borrows
+                // are fine inside one function body; it was only crossing a
+                // `&mut self` call boundary that forced the old clone.
+                let RpeApp { assets, images, .. } = self;
+                let (tex, pending) = match assets.get(id).map(|a| a.path.as_path()) {
+                    None => (None, true),
+                    Some(path) => {
+                        if images.thumb_cached(id, path) {
+                            (images.thumb(ctx, id, path), false)
+                        } else if !cell_visible {
+                            (None, true)
+                        } else if *thumb_budget > 0 {
+                            *thumb_budget -= 1;
+                            (images.thumb(ctx, id, path), false)
+                        } else {
+                            (None, true)
+                        }
+                    }
                 };
                 let response = if let Some(tex) = tex {
                     let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
@@ -5476,22 +5100,10 @@ impl RpeApp {
     /// scrolls it into view once.
     fn filmstrip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let active = self.session.active_id();
-        // Snapshot to avoid borrowing self in the loop (same as the grid).
-        let items: Vec<(AssetId, PathBuf, String, u8, Flag, ColorLabel, usize)> = self
-            .visible_assets_ordered()
-            .into_iter()
-            .map(|a| {
-                (
-                    a.id,
-                    a.path.clone(),
-                    a.display_name(),
-                    a.cull.rating,
-                    a.cull.flag,
-                    a.cull.label,
-                    a.versions.version_count,
-                )
-            })
-            .collect();
+        // Ids only. This used to snapshot a `PathBuf` + display-name `String`
+        // per visible asset per frame purely to escape the loop's `&mut self`;
+        // each cell now re-reads the snapshot in O(1) instead (#392).
+        let items = self.visible_asset_ids();
         // Shift-click range math must agree with the grid, so it reads the
         // same grouped/deduped order as `library_view` (#8) even though the
         // filmstrip itself always lays out flat by sort order — a range
@@ -5502,13 +5114,35 @@ impl RpeApp {
             ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (id, path, name, rating, flag, label, version_count) in &items {
+                    for id in &items {
+                        let Some((name, rating, flag, label, version_count)) =
+                            self.assets.get(*id).map(|a| {
+                                (
+                                    a.display_name(),
+                                    a.cull.rating,
+                                    a.cull.flag,
+                                    a.cull.label,
+                                    a.versions.version_count,
+                                )
+                            })
+                        else {
+                            continue;
+                        };
+                        let (name, rating, flag, label, version_count) =
+                            (&name, &rating, &flag, &label, &version_count);
                         let is_active = active == Some(*id);
                         let is_selected = self.session.is_selected(*id);
                         let cell = egui::vec2(thumb_height * 1.4, thumb_height);
                         ui.vertical(|ui| {
                             let tint = thumb_tint(*flag);
-                            let resp = if let Some(tex) = self.images.thumb(ctx, *id, path) {
+                            // Disjoint field borrows (see `thumb_cell`) so the
+                            // path never has to be cloned out of the snapshot.
+                            let RpeApp { assets, images, .. } = self;
+                            let tex = match assets.get(*id) {
+                                Some(a) => images.thumb(ctx, *id, &a.path),
+                                None => None,
+                            };
+                            let resp = if let Some(tex) = tex {
                                 let size = fit_size(tex.size_vec2(), cell);
                                 let mut img = egui::Image::new(SizedTexture::new(tex.id(), size))
                                     .maintain_aspect_ratio(true);
@@ -6478,7 +6112,15 @@ impl RpeApp {
     /// column (subfolders, roll handling, selection summary, Import/Cancel),
     /// and a checkable thumbnail grid of the scanned files.
     fn import_overlay_ui(&mut self, ctx: &egui::Context) {
-        let Some(mut ov) = self.import_overlay.take() else {
+        // Split the borrow rather than taking the overlay out of its field:
+        // the window body needs `&mut` the overlay *and* `&mut self.images`
+        // (for thumbnails), which are disjoint fields, so naming them
+        // separately satisfies the borrow checker without moving the overlay
+        // anywhere. The overlay is therefore never detached from `self`, and
+        // no early return can lose it.
+        let images = &mut self.images;
+        let import_busy = self.import_flow.importer.is_busy();
+        let Some(ov) = self.import_flow.overlay.as_mut() else {
             return;
         };
         let mut keep_open = true;
@@ -6486,7 +6128,6 @@ impl RpeApp {
         let mut cancel = false;
         let mut rescan = false;
         let mut pick = false;
-        let import_busy = self.importer.is_busy();
         egui::Window::new("Import")
             .collapsible(false)
             .resizable(true)
@@ -6697,7 +6338,7 @@ impl RpeApp {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             for (cand, checked) in &mut ov.rows {
-                                import_cell(ui, ctx, &mut self.images, cand, checked, &mut budget);
+                                import_cell(ui, ctx, images, cand, checked, &mut budget);
                             }
                         });
                     });
@@ -6714,13 +6355,18 @@ impl RpeApp {
                 rescan = true;
             }
         }
+        // The overlay borrow ends here; everything below needs all of `self`.
         if rescan {
-            self.scan_overlay(&mut ov);
+            self.import_flow.rescan(&self.session.catalog);
         }
         if do_import {
-            self.import_checked(ctx, &ov);
-        } else if keep_open && !cancel {
-            self.import_overlay = Some(ov);
+            // Take only on the paths that close the dialog, so the overlay is
+            // consumed exactly when it stops being open.
+            if let Some(ov) = self.import_flow.overlay.take() {
+                self.import_checked(ctx, &ov);
+            }
+        } else if !keep_open || cancel {
+            self.import_flow.overlay = None;
         }
     }
 
@@ -6751,7 +6397,7 @@ impl RpeApp {
         if ids.is_empty() {
             return;
         }
-        self.export_dialog = Some(ExportDialog {
+        self.export_flow.dialog = Some(ExportDialog {
             assets: ids,
             quality: DEFAULT_JPEG_QUALITY,
         });
@@ -6760,14 +6406,20 @@ impl RpeApp {
     /// Draw the export-configuration overlay (File → Export): a modal window of
     /// tunable options plus Export/Cancel. New export options are added here.
     fn export_overlay(&mut self, ctx: &egui::Context) {
-        let Some(mut dialog) = self.export_dialog.clone() else {
+        let busy = self.export_flow.exporter.is_busy();
+        // What the "Images" row shows: the single filename, or "N images".
+        // Resolved *before* the dialog is borrowed, because it reads
+        // `self.assets` — computing it first is what lets the dialog be
+        // borrowed in place below instead of cloned every frame.
+        // `assets` (in `export_flow`) and the asset snapshot are disjoint
+        // fields, so both are borrowed at once without cloning either.
+        let snapshot = &self.assets;
+        let Some(dialog) = self.export_flow.dialog.as_mut() else {
             return;
         };
-        let busy = self.exporter.is_busy();
-        // What the "Images" row shows: the single filename, or "N images".
         let subject = match dialog.assets.as_slice() {
-            [only] => self
-                .asset(*only)
+            [only] => snapshot
+                .get(*only)
                 .map(|a| truncate(&a.filename, 32))
                 .unwrap_or_default(),
             many => format!("{} images", many.len()),
@@ -6818,19 +6470,24 @@ impl RpeApp {
                 });
             });
 
+        // The dialog borrow ends here; `start_export` needs all of `self`.
+        // `assets` is cloned only on the frame the user actually clicks
+        // Export, not every frame the dialog is open.
+        let format = dialog.format();
+        let assets = if do_export {
+            dialog.assets.clone()
+        } else {
+            Vec::new()
+        };
         if do_export {
             // Hand the jobs to the exporter; keep the overlay open if the user
             // backs out of the destination picker so their options survive.
             let ctx = ctx.clone();
-            if self.start_export(&ctx, &dialog.assets, dialog.format()) {
-                self.export_dialog = None;
-            } else {
-                self.export_dialog = Some(dialog);
+            if self.start_export(&ctx, &assets, format) {
+                self.export_flow.dialog = None;
             }
-        } else if keep_open && !cancel {
-            self.export_dialog = Some(dialog);
-        } else {
-            self.export_dialog = None;
+        } else if !keep_open || cancel {
+            self.export_flow.dialog = None;
         }
     }
 
@@ -6900,12 +6557,12 @@ impl RpeApp {
             return false;
         }
         self.status = format!("exporting {} image(s)…", jobs.len());
-        self.exporter.start(ctx, jobs, format);
+        self.export_flow.exporter.start(ctx, jobs, format);
         true
     }
 
     fn open_diagnostics_overlay(&mut self) {
-        self.open_diagnostics_with_input(diagnostics::collect(&self.settings));
+        self.open_diagnostics_with_input(diagnostics::collect(&self.settings_flow.settings));
     }
 
     fn open_diagnostics_with_input(&mut self, input: rpe_diagnostics::BundleInput) {
@@ -7038,7 +6695,7 @@ impl RpeApp {
     }
 
     fn open_settings_overlay(&mut self) {
-        self.settings_overlay = Some(SettingsOverlay::from_state(
+        self.overlays.settings = Some(SettingsOverlay::from_state(
             &self.settings_flow.keymap,
             &self.settings_flow.settings,
         ));
@@ -7091,7 +6748,21 @@ impl RpeApp {
     }
 
     fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
-        let Some(mut overlay) = self.settings_overlay.clone() else {
+        // Same borrow split as the import and export overlays: the window body
+        // needs `&mut` the overlay plus the update-flow fields and
+        // `debug_overlay`, all distinct fields of `self`. Destructuring names
+        // them disjointly, so the overlay renders in place rather than being
+        // cloned every frame.
+        let UpdateFlow {
+            checker,
+            installer,
+            state: update_state,
+            last_check,
+            last_notes_summary,
+            ..
+        } = &mut self.update_flow;
+        let debug_overlay = self.debug_overlay;
+        let Some(overlay) = self.overlays.settings.as_mut() else {
             return;
         };
 
@@ -7256,23 +6927,23 @@ impl RpeApp {
                         ui.horizontal(|ui| {
                             if ui
                                 .add_enabled(
-                                    !self.update_flow.checker.is_busy(),
+                                    !checker.is_busy(),
                                     egui::Button::new("Check now"),
                                 )
                                 .clicked()
                             {
                                 check_for_updates = true;
                             }
-                            if self.update_flow.checker.is_busy() {
+                            if checker.is_busy() {
                                 ui.spinner();
                                 ui.label("Checking…");
                             }
                         });
-                        match self.update_flow.state.last_check.as_deref() {
+                        match update_state.last_check.as_deref() {
                             Some(when) => ui.label(format!("Last checked: {when}")),
                             None => ui.label("Last checked: never"),
                         };
-                        if let Some(outcome) = &self.update_flow.last_check {
+                        if let Some(outcome) = &*last_check {
                             ui.add_space(4.0);
                             match outcome {
                                 UpdateCheckOutcome::UpToDate => {
@@ -7283,7 +6954,7 @@ impl RpeApp {
                                         egui::Color32::LIGHT_GREEN,
                                         format!("Update available: v{version}"),
                                     );
-                                    if let Some(summary) = &self.update_flow.last_notes_summary {
+                                    if let Some(summary) = &*last_notes_summary {
                                         ui.label(summary);
                                     }
                                     ui.horizontal(|ui| {
@@ -7295,7 +6966,7 @@ impl RpeApp {
                                         // with a reason.
                                         let can_install =
                                             update_install::install_supported()
-                                                && !self.update_flow.installer.is_busy();
+                                                && !installer.is_busy();
                                         let install_btn = ui.add_enabled(
                                             can_install,
                                             egui::Button::new("Install update"),
@@ -7319,7 +6990,7 @@ impl RpeApp {
                                             }
                                         }
                                     });
-                                    self.update_flow.installer.render_status(ui);
+                                    installer.render_status(ui);
                                 }
                                 UpdateCheckOutcome::Failed(e) => {
                                     ui.colored_label(
@@ -7331,7 +7002,7 @@ impl RpeApp {
                         }
                     }
                     SettingsTab::Developer => {
-                        let mut show_debug = self.debug_overlay;
+                        let mut show_debug = debug_overlay;
                         if ui.checkbox(&mut show_debug, "Show debug overlay").changed() {
                             toggle_debug = Some(show_debug);
                         }
@@ -7375,25 +7046,38 @@ impl RpeApp {
             self.start_update_install(ctx, release);
         }
 
+        // Everything below runs after the window closure, so the overlay is
+        // re-borrowed from its field between the `&mut self` calls above.
         let mut close_overlay = false;
         if reset {
-            overlay.confirm = Some(SettingsConfirm::ResetDefaults);
+            if let Some(overlay) = &mut self.overlays.settings {
+                overlay.confirm = Some(SettingsConfirm::ResetDefaults);
+            }
         } else if apply || done {
-            if self.apply_settings_overlay(&mut overlay) {
-                overlay.mark_saved();
+            if self.apply_settings_overlay() {
+                if let Some(overlay) = &mut self.overlays.settings {
+                    overlay.mark_saved();
+                }
                 if done {
                     close_overlay = true;
                 }
             }
         } else if cancel || !keep_open {
-            if overlay.is_dirty() {
-                overlay.confirm = Some(SettingsConfirm::DiscardChanges);
-            } else {
-                close_overlay = true;
+            if let Some(overlay) = &mut self.overlays.settings {
+                if overlay.is_dirty() {
+                    overlay.confirm = Some(SettingsConfirm::DiscardChanges);
+                } else {
+                    close_overlay = true;
+                }
             }
         }
 
-        if let Some(confirm) = overlay.confirm {
+        let confirm = self.overlays.settings.as_ref().and_then(|o| o.confirm);
+        if let Some(confirm) = confirm {
+            let overlay = match &mut self.overlays.settings {
+                Some(o) => o,
+                None => return,
+            };
             let (title, message, action) = match confirm {
                 SettingsConfirm::ResetDefaults => (
                     "Reset keybindings?",
@@ -7433,9 +7117,7 @@ impl RpeApp {
         }
 
         if close_overlay {
-            self.settings_overlay = None;
-        } else {
-            self.settings_overlay = Some(overlay);
+            self.overlays.settings = None;
         }
     }
 
@@ -7449,11 +7131,11 @@ impl RpeApp {
                 return;
             }
         };
-        self.integrity_overlay = Some(report);
+        self.overlays.integrity = Some(report);
     }
 
     fn integrity_overlay_ui(&mut self, ctx: &egui::Context) {
-        let Some(report) = &self.integrity_overlay else {
+        let Some(report) = &self.overlays.integrity else {
             return;
         };
 
@@ -7487,13 +7169,13 @@ impl RpeApp {
             });
 
         if !keep_open {
-            self.integrity_overlay = None;
+            self.overlays.integrity = None;
         }
     }
 
     /// Opens "Manage tags…" (#300), seeded with the catalog's current tags.
     fn open_manage_tags_overlay(&mut self) {
-        self.manage_tags_overlay = Some(ManageTagsOverlay::from_catalog(&self.session.catalog));
+        self.overlays.manage_tags = Some(ManageTagsOverlay::from_catalog(&self.session.catalog));
     }
 
     /// "Manage tags" window (#300): every catalog tag with its asset count,
@@ -7501,7 +7183,7 @@ impl RpeApp {
     /// confirm-before-destroy pattern since deleting a tag here is
     /// catalog-wide, not scoped to a selection.
     fn manage_tags_overlay_ui(&mut self, ctx: &egui::Context) {
-        if self.manage_tags_overlay.is_none() {
+        if self.overlays.manage_tags.is_none() {
             return;
         }
 
@@ -7516,7 +7198,7 @@ impl RpeApp {
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .open(&mut keep_open)
             .show(ctx, |ui| {
-                let overlay = self.manage_tags_overlay.as_mut().unwrap();
+                let overlay = self.overlays.manage_tags.as_mut().unwrap();
                 if let Some(err) = &overlay.error {
                     ui.colored_label(egui::Color32::LIGHT_RED, err);
                     ui.add_space(4.0);
@@ -7563,7 +7245,7 @@ impl RpeApp {
             });
 
         if rename_cancel {
-            if let Some(overlay) = &mut self.manage_tags_overlay {
+            if let Some(overlay) = &mut self.overlays.manage_tags {
                 overlay.renaming = None;
                 overlay.error = None;
             }
@@ -7571,21 +7253,21 @@ impl RpeApp {
         if let Some((old, new)) = rename_commit {
             match self.rename_tag_globally(&old, &new) {
                 Ok(()) => {
-                    if let Some(overlay) = &mut self.manage_tags_overlay {
+                    if let Some(overlay) = &mut self.overlays.manage_tags {
                         overlay.rows = self.session.catalog.list_tags().unwrap_or_default();
                         overlay.renaming = None;
                         overlay.error = None;
                     }
                 }
                 Err(e) => {
-                    if let Some(overlay) = &mut self.manage_tags_overlay {
+                    if let Some(overlay) = &mut self.overlays.manage_tags {
                         overlay.error = Some(e);
                     }
                 }
             }
         }
         if let Some(name) = delete_request {
-            if let Some(overlay) = &mut self.manage_tags_overlay {
+            if let Some(overlay) = &mut self.overlays.manage_tags {
                 overlay.confirm_delete = Some(name);
             }
         }
@@ -7593,7 +7275,8 @@ impl RpeApp {
         let escape_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if escape_pressed
             && self
-                .manage_tags_overlay
+                .overlays
+                .manage_tags
                 .as_ref()
                 .is_some_and(|o| o.renaming.is_some())
         {
@@ -7602,7 +7285,7 @@ impl RpeApp {
             // way to lose the window entirely when the user only meant to
             // back out of the inline edit (the row's own Cancel button
             // implies that's the expected Esc scope).
-            if let Some(overlay) = &mut self.manage_tags_overlay {
+            if let Some(overlay) = &mut self.overlays.manage_tags {
                 overlay.renaming = None;
                 overlay.error = None;
             }
@@ -7612,7 +7295,7 @@ impl RpeApp {
         // Esc or the window's close button dismisses (a pending delete
         // confirmation is its own nested modal, handled below).
         if !keep_open || escape_pressed {
-            self.manage_tags_overlay = None;
+            self.overlays.manage_tags = None;
             return;
         }
 
@@ -7624,7 +7307,8 @@ impl RpeApp {
     /// through an explicit second step, matching [`Self::delete_overlay_ui`].
     fn manage_tags_delete_confirm_ui(&mut self, ctx: &egui::Context) {
         let Some(name) = self
-            .manage_tags_overlay
+            .overlays
+            .manage_tags
             .as_ref()
             .and_then(|o| o.confirm_delete.clone())
         else {
@@ -7660,15 +7344,15 @@ impl RpeApp {
         if let Some(confirmed) = choice {
             if confirmed {
                 if let Err(e) = self.delete_tag_globally(&name) {
-                    if let Some(overlay) = &mut self.manage_tags_overlay {
+                    if let Some(overlay) = &mut self.overlays.manage_tags {
                         overlay.error = Some(e);
                     }
-                } else if let Some(overlay) = &mut self.manage_tags_overlay {
+                } else if let Some(overlay) = &mut self.overlays.manage_tags {
                     overlay.rows = self.session.catalog.list_tags().unwrap_or_default();
                     overlay.error = None;
                 }
             }
-            if let Some(overlay) = &mut self.manage_tags_overlay {
+            if let Some(overlay) = &mut self.overlays.manage_tags {
                 overlay.confirm_delete = None;
             }
         }
@@ -7840,15 +7524,29 @@ impl RpeApp {
     /// Applies and saves every dirty part of the Settings overlay (keybinding
     /// edits, general settings). Mirrors keybindings' own save-error surfacing:
     /// a failure sets `overlay.error`, shown in red under the active tab.
-    fn apply_settings_overlay(&mut self, overlay: &mut SettingsOverlay) -> bool {
-        overlay.error = None;
-        overlay.message = None;
-
-        let keymap = match overlay.to_keymap() {
-            Ok(keymap) => keymap,
-            Err(e) => {
-                overlay.error = Some(e);
-                return false;
+    /// Save the open Settings overlay's edits. Reads the overlay out of
+    /// `self.overlays` rather than taking it by reference so it can re-borrow
+    /// around the `&mut self` saves it interleaves; the overlay stays in its
+    /// field throughout, so a failing save cannot lose it.
+    fn apply_settings_overlay(&mut self) -> bool {
+        macro_rules! overlay {
+            () => {
+                match &mut self.overlays.settings {
+                    Some(o) => o,
+                    None => return false,
+                }
+            };
+        }
+        let keymap = {
+            let overlay = overlay!();
+            overlay.error = None;
+            overlay.message = None;
+            match overlay.to_keymap() {
+                Ok(keymap) => keymap,
+                Err(e) => {
+                    overlay.error = Some(e);
+                    return false;
+                }
             }
         };
 
@@ -7862,17 +7560,21 @@ impl RpeApp {
                 messages.push(format!("Saved keybindings to {}", path.display()));
             }
             Err(e) => {
-                overlay.error = Some(e);
+                overlay!().error = Some(e);
                 return false;
             }
         }
 
-        if overlay.auto_check_updates != self.settings_flow.settings.auto_check_updates
-            || overlay.clip_overlay_flash != self.settings_flow.settings.clip_overlay_flash
+        let (auto_check_updates, clip_overlay_flash) = {
+            let overlay = overlay!();
+            (overlay.auto_check_updates, overlay.clip_overlay_flash)
+        };
+        if auto_check_updates != self.settings_flow.settings.auto_check_updates
+            || clip_overlay_flash != self.settings_flow.settings.clip_overlay_flash
         {
             let mut settings = self.settings_flow.settings.clone();
-            settings.auto_check_updates = overlay.auto_check_updates;
-            settings.clip_overlay_flash = overlay.clip_overlay_flash;
+            settings.auto_check_updates = auto_check_updates;
+            settings.clip_overlay_flash = clip_overlay_flash;
             let previous = std::mem::replace(&mut self.settings_flow.settings, settings);
             match self.persist_settings() {
                 Ok(path) => {
@@ -7880,7 +7582,7 @@ impl RpeApp {
                 }
                 Err(e) => {
                     self.settings_flow.settings = previous;
-                    overlay.error = Some(e);
+                    overlay!().error = Some(e);
                     return false;
                 }
             }
@@ -7888,7 +7590,7 @@ impl RpeApp {
 
         let message = messages.join("; ");
         self.status = message.clone();
-        overlay.message = Some(message);
+        overlay!().message = Some(message);
         true
     }
     /// Writes the app's settings to its construction-time destination.

@@ -3,7 +3,8 @@
 //! persist through the catalog, plus `egui_kittest` interaction tests that
 //! drive real pointer input through the actual widgets.
 use super::*;
-use rpe_catalog::{Catalog, GroupBy, Module, NewAsset};
+use crate::library_filter::RatingOp;
+use rpe_catalog::{Catalog, FolderFilter, GroupBy, Module, NewAsset};
 use rpe_core::{DevelopSettings, ImageMetadata, Orientation};
 
 #[test]
@@ -3511,16 +3512,16 @@ fn export_targets_the_whole_selection_or_the_active_photo() {
     // Multi-selection: export acts on every selected photo, snapshotted.
     app.session.select(vec![ids[1], ids[2]]);
     app.open_export_dialog();
-    let dialog = app.export_dialog.clone().expect("dialog opens");
+    let dialog = app.export_flow.dialog.as_ref().expect("dialog opens");
     assert_eq!(dialog.assets, vec![ids[1], ids[2]]);
 
     // No selection: falls back to the active photo alone.
-    app.export_dialog = None;
+    app.export_flow.dialog = None;
     app.session.clear_selection();
     app.session.set_active(ids[3]);
     app.open_export_dialog();
     assert_eq!(
-        app.export_dialog.expect("dialog opens").assets,
+        app.export_flow.dialog.expect("dialog opens").assets,
         vec![ids[3]]
     );
 }
@@ -3642,7 +3643,11 @@ fn open_export_dialog_for_seeds_the_dialog_without_touching_selection() {
     app.open_export_dialog_for(targets);
 
     assert_eq!(
-        app.export_dialog.clone().expect("dialog opens").assets,
+        app.export_flow
+            .dialog
+            .as_ref()
+            .expect("dialog opens")
+            .assets,
         vec![ids[2]]
     );
     assert_eq!(
@@ -3743,12 +3748,12 @@ fn right_click_delete_opens_the_shared_prompt_from_library_or_develop() {
     assert_eq!(app.session.module(), Module::Develop);
     app.open_delete_prompt();
     assert!(
-        app.delete_prompt.is_none(),
+        app.overlays.delete_prompt.is_none(),
         "selection-based File/key delete stays Library-only"
     );
     app.open_delete_prompt_for(vec![ids[0], ids[1]]);
     assert_eq!(
-        app.delete_prompt.as_ref().map(|p| p.ids.clone()),
+        app.overlays.delete_prompt.as_ref().map(|p| p.ids.clone()),
         Some(vec![ids[0], ids[1]]),
         "opens from Develop, targeting exactly the ids passed in"
     );
@@ -3757,16 +3762,16 @@ fn right_click_delete_opens_the_shared_prompt_from_library_or_develop() {
     // stray menu invocation can't spawn a second destructive prompt.
     app.open_delete_prompt_for(vec![ids[0]]);
     assert_eq!(
-        app.delete_prompt.as_ref().map(|p| p.ids.clone()),
+        app.overlays.delete_prompt.as_ref().map(|p| p.ids.clone()),
         Some(vec![ids[0], ids[1]]),
         "already-open guard leaves the first prompt untouched"
     );
 
-    app.delete_prompt = None;
+    app.overlays.delete_prompt = None;
     app.session.enter_module(Module::Library);
     app.open_delete_prompt_for(vec![ids[0], ids[1]]);
     assert_eq!(
-        app.delete_prompt.as_ref().map(|p| p.ids.clone()),
+        app.overlays.delete_prompt.as_ref().map(|p| p.ids.clone()),
         Some(vec![ids[0], ids[1]]),
         "still opens from Library, the same confirmation the keybinding uses"
     );
@@ -3787,7 +3792,7 @@ fn delete_from_develop_repoints_the_active_photo_to_a_survivor() {
     let active = app.session.active_id().expect("a survivor becomes active");
     assert!(active == ids[1] || active == ids[2]);
     assert!(app.asset(active).is_some());
-    assert!(app.delete_prompt.is_none());
+    assert!(app.overlays.delete_prompt.is_none());
 }
 
 /// #322: deleting every photo from Develop must clear the active photo
@@ -4719,7 +4724,8 @@ fn manage_tags_overlay_rename_merges_and_refreshes_list() {
     // state, so this exercises the real Save-click commit path.
     harness
         .state_mut()
-        .manage_tags_overlay
+        .overlays
+        .manage_tags
         .as_mut()
         .unwrap()
         .renaming
@@ -4824,7 +4830,8 @@ fn manage_tags_overlay_escape_cancels_rename_without_closing_window() {
     harness.run();
     assert!(harness
         .state()
-        .manage_tags_overlay
+        .overlays
+        .manage_tags
         .as_ref()
         .unwrap()
         .renaming
@@ -4834,13 +4841,14 @@ fn manage_tags_overlay_escape_cancels_rename_without_closing_window() {
     harness.run();
 
     assert!(
-        harness.state().manage_tags_overlay.is_some(),
+        harness.state().overlays.manage_tags.is_some(),
         "Esc must not close the whole window while a rename is in progress"
     );
     assert!(
         harness
             .state()
-            .manage_tags_overlay
+            .overlays
+            .manage_tags
             .as_ref()
             .unwrap()
             .renaming
@@ -4851,7 +4859,7 @@ fn manage_tags_overlay_escape_cancels_rename_without_closing_window() {
     // A second Esc, with no rename in progress, does close the window.
     harness.key_press(egui::Key::Escape);
     harness.run();
-    assert!(harness.state().manage_tags_overlay.is_none());
+    assert!(harness.state().overlays.manage_tags.is_none());
 }
 
 #[test]
@@ -5014,10 +5022,10 @@ fn clear_resets_label_and_tag() {
         tag: Some("portrait".to_string()),
         ..Default::default()
     });
-    assert!(app.cull_filter.is_active());
+    assert!(app.browse.cull_filter().is_active());
 
     app.set_cull_filter(CullFilter::default());
-    assert_eq!(app.cull_filter, CullFilter::default());
+    assert_eq!(*app.browse.cull_filter(), CullFilter::default());
 }
 
 #[test]
@@ -5061,7 +5069,7 @@ fn filter_bar_stars_flags_and_clear_drive_the_cull_filter() {
     harness.get_all_by_label("★").nth(2).unwrap().click();
     harness.run();
     assert_eq!(
-        harness.state().cull_filter.rating,
+        harness.state().browse.cull_filter().rating,
         Some(RatingFilter::AtLeast(3))
     );
     assert_eq!(harness.state().visible_asset_ids(), vec![ids[1]]);
@@ -5070,14 +5078,14 @@ fn filter_bar_stars_flags_and_clear_drive_the_cull_filter() {
     harness.get_by_label("≥").click();
     harness.run();
     assert_eq!(
-        harness.state().cull_filter.rating,
+        harness.state().browse.cull_filter().rating,
         Some(RatingFilter::Exactly(3))
     );
     assert_eq!(harness.state().visible_asset_ids(), vec![ids[1]]);
     harness.get_by_label("=").click();
     harness.run();
     assert_eq!(
-        harness.state().cull_filter.rating,
+        harness.state().browse.cull_filter().rating,
         Some(RatingFilter::AtMost(3))
     );
     assert_eq!(harness.state().visible_asset_ids().len(), 3);
@@ -5086,17 +5094,17 @@ fn filter_bar_stars_flags_and_clear_drive_the_cull_filter() {
     // comparator choice itself sticks around for the next click.
     harness.get_all_by_label("★").nth(2).unwrap().click();
     harness.run();
-    assert_eq!(harness.state().cull_filter, CullFilter::default());
-    assert_eq!(harness.state().rating_op, RatingOp::AtMost);
+    assert_eq!(*harness.state().browse.cull_filter(), CullFilter::default());
+    assert_eq!(harness.state().browse.rating_op(), RatingOp::AtMost);
 
     // "Picked" narrows to the flagged photo; "Clear" resets the bar.
     harness.get_by_label("Picked").click();
     harness.run();
-    assert_eq!(harness.state().cull_filter.flag, Some(Flag::Pick));
+    assert_eq!(harness.state().browse.cull_filter().flag, Some(Flag::Pick));
     assert_eq!(harness.state().visible_asset_ids(), vec![ids[2]]);
     harness.get_by_label("Clear").click();
     harness.run();
-    assert!(!harness.state().cull_filter.is_active());
+    assert!(!harness.state().browse.cull_filter().is_active());
     assert_eq!(harness.state().visible_asset_ids().len(), 3);
 }
 
@@ -5116,13 +5124,16 @@ fn filter_bar_label_chip_and_tag_combo_drive_the_cull_filter() {
     // Clicking the "Red" label chip narrows to the labeled photo.
     harness.get_by_label("Red").click();
     harness.run();
-    assert_eq!(harness.state().cull_filter.label, Some(ColorLabel::Red));
+    assert_eq!(
+        harness.state().browse.cull_filter().label,
+        Some(ColorLabel::Red)
+    );
     assert_eq!(harness.state().visible_asset_ids(), vec![ids[0]]);
 
     // Clicking the active chip again clears it (toggle semantics).
     harness.get_by_label("Red").click();
     harness.run();
-    assert_eq!(harness.state().cull_filter.label, None);
+    assert_eq!(harness.state().browse.cull_filter().label, None);
     assert_eq!(harness.state().visible_asset_ids().len(), 3);
 
     // The tag combo offers only tags that exist in the catalog; picking
@@ -5131,7 +5142,10 @@ fn filter_bar_label_chip_and_tag_combo_drive_the_cull_filter() {
     harness.run();
     harness.get_by_label("portrait").click();
     harness.run();
-    assert_eq!(harness.state().cull_filter.tag.as_deref(), Some("portrait"));
+    assert_eq!(
+        harness.state().browse.cull_filter().tag.as_deref(),
+        Some("portrait")
+    );
     assert_eq!(harness.state().visible_asset_ids(), vec![ids[1]]);
 }
 
@@ -5158,8 +5172,8 @@ fn sort_default_is_capture_time_ascending() {
     let canonical: Vec<AssetId> = cat.all_assets().unwrap().iter().map(|a| a.id).collect();
 
     let app = RpeApp::new(cat);
-    assert_eq!(app.sort_key, SortKey::CaptureTime);
-    assert_eq!(app.sort_order, SortOrder::Asc);
+    assert_eq!(app.browse.sort().0, SortKey::CaptureTime);
+    assert_eq!(app.browse.sort().1, SortOrder::Asc);
     assert_eq!(app.visible_asset_ids(), canonical);
 }
 
@@ -5376,7 +5390,7 @@ fn selection_order_agrees_with_grid_sections_when_grouped() {
     app.set_group_by(Some(GroupBy::Rating));
 
     let sections = visible_sections(&app);
-    let expected_order = RpeApp::dedup_section_order(&sections);
+    let expected_order = dedup_section_order(&sections);
     // Sanity: grouping really did reorder relative to the flat sort.
     assert_ne!(expected_order, app.visible_asset_ids());
     assert_eq!(
@@ -5441,8 +5455,8 @@ fn sort_tie_break_is_stable_filename() {
 fn sort_bar_combo_and_direction_toggle_update_state() {
     use egui_kittest::kittest::{By, Queryable};
     let (app, _ids) = app_with_photos(3);
-    assert_eq!(app.sort_key, SortKey::CaptureTime);
-    assert_eq!(app.sort_order, SortOrder::Asc);
+    assert_eq!(app.browse.sort().0, SortKey::CaptureTime);
+    assert_eq!(app.browse.sort().1, SortOrder::Asc);
 
     let mut harness =
         egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.sort_bar(ui), app);
@@ -5452,7 +5466,7 @@ fn sort_bar_combo_and_direction_toggle_update_state() {
     // Direction toggle flips Asc -> Desc.
     harness.get_by_label("⏫").click();
     harness.run();
-    assert_eq!(harness.state().sort_order, SortOrder::Desc);
+    assert_eq!(harness.state().browse.sort().1, SortOrder::Desc);
 
     // Opening the combo (identified by its currently selected value, since
     // it has no separate accessible label) and picking a key updates
@@ -5469,7 +5483,7 @@ fn sort_bar_combo_and_direction_toggle_update_state() {
         .get_by_role_and_label(egui::accesskit::Role::Button, "Rating")
         .click();
     harness.run();
-    assert_eq!(harness.state().sort_key, SortKey::Rating);
+    assert_eq!(harness.state().browse.sort().0, SortKey::Rating);
 }
 
 #[test]
@@ -5477,7 +5491,7 @@ fn group_none_renders_flat_order() {
     // `group_by == None` must produce exactly one section whose id order
     // equals `visible_asset_ids()` — the pre-grouping flat grid (#8).
     let (app, ids) = app_with_photos(3);
-    assert_eq!(app.group_by, None);
+    assert_eq!(app.browse.grouping().0, None);
     let sections = visible_sections(&app);
     assert_eq!(sections.len(), 1);
     assert_eq!(sections[0].1, app.visible_asset_ids());
@@ -5668,7 +5682,7 @@ fn group_partitions_filtered_set_only() {
 fn group_bar_combo_updates_state() {
     use egui_kittest::kittest::{By, Queryable};
     let (app, _ids) = app_with_photos(3);
-    assert_eq!(app.group_by, None);
+    assert_eq!(app.browse.grouping().0, None);
 
     let mut harness =
         egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.group_bar(ui), app);
@@ -5687,7 +5701,7 @@ fn group_bar_combo_updates_state() {
         .get_by_role_and_label(egui::accesskit::Role::Button, "Date")
         .click();
     harness.run();
-    assert_eq!(harness.state().group_by, Some(GroupBy::Date));
+    assert_eq!(harness.state().browse.grouping().0, Some(GroupBy::Date));
 
     harness
         .get(
@@ -5701,7 +5715,7 @@ fn group_bar_combo_updates_state() {
         .get_by_role_and_label(egui::accesskit::Role::Button, "None")
         .click();
     harness.run();
-    assert_eq!(harness.state().group_by, None);
+    assert_eq!(harness.state().browse.grouping().0, None);
 }
 
 #[test]
@@ -5718,7 +5732,7 @@ fn collapsed_group_hides_thumbnails_but_keeps_selection_order() {
     app.set_group_by(Some(GroupBy::Rating));
 
     let before = app.selection_order();
-    app.collapsed_groups.insert("5 star".to_string());
+    app.browse.toggle_collapsed("5 star");
     let after = app.selection_order();
 
     assert_eq!(
@@ -5736,7 +5750,7 @@ fn collapsed_group_hides_thumbnails_but_keeps_selection_order() {
     let sections = visible_sections(&app);
     let rendered: Vec<AssetId> = sections
         .iter()
-        .filter(|(key, _)| !app.collapsed_groups.contains(key))
+        .filter(|(key, _)| !app.browse.is_collapsed(key))
         .flat_map(|(_, ids)| ids.clone())
         .collect();
     assert!(!rendered.contains(&ids[0]));
@@ -5754,12 +5768,12 @@ fn switching_group_by_clears_collapsed_state() {
     let (mut app, ids) = app_with_photos(2);
     app.set_flag(ids[0], Flag::Reject);
     app.set_group_by(Some(GroupBy::Flag));
-    app.collapsed_groups.insert("reject".to_string());
-    assert!(!app.collapsed_groups.is_empty());
+    app.browse.toggle_collapsed("reject");
+    assert!(app.browse.is_collapsed("reject"));
 
     app.set_group_by(Some(GroupBy::Tag));
     assert!(
-        app.collapsed_groups.is_empty(),
+        !app.browse.is_collapsed("reject"),
         "collapse state must not survive a group-by dimension switch"
     );
 }
@@ -5771,11 +5785,11 @@ fn toggle_collapse_via_header() {
     app.set_rating(ids[0], 3);
     app.set_rating(ids[1], 3);
     app.set_group_by(Some(GroupBy::Rating));
-    assert!(app.collapsed_groups.is_empty());
+    assert!(!app.browse.is_collapsed("3 star"));
 
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
-            let caret = if app.collapsed_groups.contains("3 star") {
+            let caret = if app.browse.is_collapsed("3 star") {
                 "▶"
             } else {
                 "▼"
@@ -5784,11 +5798,7 @@ fn toggle_collapse_via_header() {
                 .add(egui::Label::new(format!("{caret} 3 star (2)")).sense(egui::Sense::click()))
                 .clicked()
             {
-                if app.collapsed_groups.contains("3 star") {
-                    app.collapsed_groups.remove("3 star");
-                } else {
-                    app.collapsed_groups.insert("3 star".to_string());
-                }
+                app.browse.toggle_collapsed("3 star");
             }
         },
         app,
@@ -5798,11 +5808,11 @@ fn toggle_collapse_via_header() {
 
     harness.get(By::new().label("▼ 3 star (2)")).click();
     harness.run();
-    assert!(harness.state().collapsed_groups.contains("3 star"));
+    assert!(harness.state().browse.is_collapsed("3 star"));
 
     harness.get(By::new().label("▶ 3 star (2)")).click();
     harness.run();
-    assert!(!harness.state().collapsed_groups.contains("3 star"));
+    assert!(!harness.state().browse.is_collapsed("3 star"));
 }
 
 #[test]
@@ -5813,7 +5823,7 @@ fn group_order_flip_reverses_sections() {
     app.set_label(ids[2], ColorLabel::Green);
     app.set_group_by(Some(GroupBy::Label));
 
-    assert_eq!(app.group_order, SortOrder::Asc);
+    assert_eq!(app.browse.grouping().1, SortOrder::Asc);
     let asc_keys: Vec<String> = visible_sections(&app).into_iter().map(|(k, _)| k).collect();
 
     app.set_group_order(SortOrder::Desc);
@@ -5871,7 +5881,7 @@ fn group_flip_toggle_updates_state() {
     use egui_kittest::kittest::Queryable;
     let (mut app, _ids) = app_with_photos(2);
     app.set_group_by(Some(GroupBy::Date));
-    assert_eq!(app.group_order, SortOrder::Asc);
+    assert_eq!(app.browse.grouping().1, SortOrder::Asc);
 
     let mut harness =
         egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.group_bar(ui), app);
@@ -5880,11 +5890,11 @@ fn group_flip_toggle_updates_state() {
 
     harness.get_by_label("⏫").click();
     harness.run();
-    assert_eq!(harness.state().group_order, SortOrder::Desc);
+    assert_eq!(harness.state().browse.grouping().1, SortOrder::Desc);
 
     harness.get_by_label("⏬").click();
     harness.run();
-    assert_eq!(harness.state().group_order, SortOrder::Asc);
+    assert_eq!(harness.state().browse.grouping().1, SortOrder::Asc);
 }
 
 #[test]
@@ -6346,7 +6356,7 @@ fn folder_tree_triangle_collapses_descendants_and_persists() {
         "collapsing records the folder's own path"
     );
     assert!(
-        harness.state().library_filter.is_none(),
+        harness.state().browse.library_filter().is_none(),
         "triangle must not filter"
     );
     assert!(
@@ -6387,8 +6397,8 @@ fn folder_label_click_filters_without_collapsing() {
     harness.get_by_label("photos (2) !").click();
     harness.run();
     assert_eq!(
-        harness.state().library_filter,
-        Some(LibraryFilter::Folder(rpe_catalog::FolderFilter::Known(
+        harness.state().browse.library_filter(),
+        Some(&LibraryFilter::Folder(rpe_catalog::FolderFilter::Known(
             PathBuf::from("/photos")
         )))
     );
@@ -6673,6 +6683,7 @@ fn filmstrip_right_click_on_unselected_photo_targets_only_it() {
     assert_eq!(
         harness
             .state()
+            .overlays
             .delete_prompt
             .as_ref()
             .map(|p| p.ids.clone()),
@@ -6703,6 +6714,7 @@ fn filmstrip_right_click_on_selected_photo_targets_the_selection() {
     assert_eq!(
         harness
             .state()
+            .overlays
             .delete_prompt
             .as_ref()
             .map(|prompt| prompt.ids.clone()),
@@ -6799,13 +6811,13 @@ fn import_chord_opens_overlay_except_while_typing() {
     harness.key_press_modifiers(import_chord, egui::Key::I);
     harness.run();
     assert!(
-        harness.state().import_overlay.is_some(),
+        harness.state().import_flow.overlay.is_some(),
         "Ctrl/Cmd+Shift+I should open the import overlay"
     );
 
     // Close it, then focus the text box: the same chord must not reopen
     // it while typing (the typing guard covers App-context actions too).
-    harness.state_mut().import_overlay = None;
+    harness.state_mut().import_flow.overlay = None;
     harness
         .get_by_role(egui::accesskit::Role::TextInput)
         .focus();
@@ -6813,7 +6825,7 @@ fn import_chord_opens_overlay_except_while_typing() {
     harness.key_press_modifiers(import_chord, egui::Key::I);
     harness.run();
     assert!(
-        harness.state().import_overlay.is_none(),
+        harness.state().import_flow.overlay.is_none(),
         "typing must suppress the import chord"
     );
 }
@@ -6842,7 +6854,7 @@ fn scanned_overlay(app: &mut RpeApp, dir: &std::path::Path) -> ImportOverlay {
         scanned: false,
         error: None,
     };
-    app.scan_overlay(&mut ov);
+    crate::import_flow::scan_into(&app.session.catalog, &mut ov);
     ov
 }
 
@@ -6878,7 +6890,7 @@ fn import_dialog_scans_and_imports_only_the_checked_subset() {
 fn pump_import_until_done(app: &mut RpeApp) {
     for _ in 0..1000 {
         app.pump_import();
-        if !app.importer.is_busy() {
+        if !app.import_flow.importer.is_busy() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
@@ -6917,7 +6929,11 @@ fn open_import_opens_a_blank_overlay_without_a_native_picker() {
     let cat = Catalog::open_in_memory().unwrap();
     let mut app = RpeApp::new(cat);
     app.open_import_overlay();
-    let ov = app.import_overlay.as_ref().expect("overlay should open");
+    let ov = app
+        .import_flow
+        .overlay
+        .as_ref()
+        .expect("overlay should open");
     assert_eq!(ov.dir, "");
     assert!(!ov.scanned);
     assert!(ov.rows.is_empty());
@@ -6928,7 +6944,11 @@ fn open_import_defaults_to_unpacking_and_extracting_burst_frames() {
     let cat = Catalog::open_in_memory().unwrap();
     let mut app = RpeApp::new(cat);
     app.open_import_overlay();
-    let ov = app.import_overlay.as_ref().expect("overlay should open");
+    let ov = app
+        .import_flow
+        .overlay
+        .as_ref()
+        .expect("overlay should open");
     assert_eq!(ov.rolls, rpe_catalog::RollPolicy::Unpack);
     assert!(
         ov.extract_frames,
@@ -6940,7 +6960,7 @@ fn open_import_defaults_to_unpacking_and_extracting_burst_frames() {
 fn open_import_is_idempotent_while_overlay_is_open() {
     let cat = Catalog::open_in_memory().unwrap();
     let mut app = RpeApp::new(cat);
-    app.import_overlay = Some(ImportOverlay {
+    app.import_flow.overlay = Some(ImportOverlay {
         dir: "sentinel".into(),
         recursive: true,
         rolls: rpe_catalog::RollPolicy::Unpack,
@@ -6956,7 +6976,7 @@ fn open_import_is_idempotent_while_overlay_is_open() {
     // Reopening (e.g. the keyboard chord fired again) must not reset the
     // in-progress scan/selection.
     app.open_import_overlay();
-    let ov = app.import_overlay.as_ref().unwrap();
+    let ov = app.import_flow.overlay.as_ref().unwrap();
     assert_eq!(ov.dir, "sentinel", "existing overlay state must survive");
     assert!(ov.scanned);
 }
@@ -6968,7 +6988,7 @@ fn import_dialog_ui_unchecks_and_imports_through_real_widgets() {
     let cat = Catalog::open_in_memory().unwrap();
     let mut app = RpeApp::new(cat);
     let ov = scanned_overlay(&mut app, src.path());
-    app.import_overlay = Some(ov);
+    app.import_flow.overlay = Some(ov);
 
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
@@ -6991,14 +7011,14 @@ fn import_dialog_ui_unchecks_and_imports_through_real_widgets() {
     // panics past max_steps while repaints stream in) until it lands.
     for _ in 0..1000 {
         harness.step();
-        if !harness.state().importer.is_busy() {
+        if !harness.state().import_flow.importer.is_busy() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
 
     assert!(
-        harness.state().import_overlay.is_none(),
+        harness.state().import_flow.overlay.is_none(),
         "dialog closes on import"
     );
     assert!(
@@ -7015,10 +7035,10 @@ fn import_button_is_disabled_while_an_import_runs() {
     let cat = Catalog::open_in_memory().unwrap();
     let mut app = RpeApp::new(cat);
     let ov = scanned_overlay(&mut app, src.path());
-    app.import_overlay = Some(ov);
+    app.import_flow.overlay = Some(ov);
     // A hand-driven in-flight import (the sender stays open → busy).
     let (importer, _tx, _cancel) = import::hand_driven(5);
-    app.importer = importer;
+    app.import_flow.importer = importer;
 
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
@@ -7037,7 +7057,7 @@ fn import_button_is_disabled_while_an_import_runs() {
         .click();
     harness.step();
     assert!(
-        harness.state().import_overlay.is_some(),
+        harness.state().import_flow.overlay.is_some(),
         "dialog stays open; the click was ignored"
     );
 }
@@ -7079,7 +7099,10 @@ fn copy_mode_imports_copies_through_the_background_pipeline() {
         path.display()
     );
     assert!(
-        matches!(app.file_handling, rpe_catalog::FileHandling::Copy { .. }),
+        matches!(
+            app.import_flow.file_handling,
+            rpe_catalog::FileHandling::Copy { .. }
+        ),
         "the choice is remembered for the next dialog"
     );
 }
@@ -7095,7 +7118,7 @@ fn copy_mode_ui_requires_a_destination() {
     let mut ov = scanned_overlay(&mut app, src.path());
     ov.copy = true;
     ov.copy_dest = String::new();
-    app.import_overlay = Some(ov);
+    app.import_flow.overlay = Some(ov);
 
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
@@ -7114,7 +7137,7 @@ fn copy_mode_ui_requires_a_destination() {
         .click();
     harness.run();
     assert!(
-        harness.state().import_overlay.is_some(),
+        harness.state().import_flow.overlay.is_some(),
         "dialog stays open without a copy destination"
     );
 
@@ -7122,7 +7145,8 @@ fn copy_mode_ui_requires_a_destination() {
     let dest = tempfile::tempdir().unwrap();
     harness
         .state_mut()
-        .import_overlay
+        .import_flow
+        .overlay
         .as_mut()
         .unwrap()
         .copy_dest = dest.path().display().to_string();
@@ -7134,13 +7158,13 @@ fn copy_mode_ui_requires_a_destination() {
     // the dialog — step until the worker finishes.
     for _ in 0..1000 {
         harness.step();
-        if !harness.state().importer.is_busy() {
+        if !harness.state().import_flow.importer.is_busy() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert!(
-        harness.state().import_overlay.is_none(),
+        harness.state().import_flow.overlay.is_none(),
         "dialog closes once a destination is set"
     );
     assert!(
@@ -7157,7 +7181,7 @@ fn import_dialog_ui_uncheck_all_disables_import() {
     let cat = Catalog::open_in_memory().unwrap();
     let mut app = RpeApp::new(cat);
     let ov = scanned_overlay(&mut app, src.path());
-    app.import_overlay = Some(ov);
+    app.import_flow.overlay = Some(ov);
 
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
@@ -7178,12 +7202,13 @@ fn import_dialog_ui_uncheck_all_disables_import() {
         .click();
     harness.run();
     assert!(
-        harness.state().import_overlay.is_some(),
+        harness.state().import_flow.overlay.is_some(),
         "dialog stays open; nothing was importable"
     );
     let checked = harness
         .state()
-        .import_overlay
+        .import_flow
+        .overlay
         .as_ref()
         .unwrap()
         .rows
@@ -7197,7 +7222,8 @@ fn import_dialog_ui_uncheck_all_disables_import() {
     harness.run();
     let checked = harness
         .state()
-        .import_overlay
+        .import_flow
+        .overlay
         .as_ref()
         .unwrap()
         .rows
@@ -7250,7 +7276,8 @@ fn updates_tab_toggle_applies_and_persists_on_done() {
     assert_eq!(
         harness
             .state()
-            .settings_overlay
+            .overlays
+            .settings
             .as_ref()
             .unwrap()
             .auto_check_updates,
@@ -7271,7 +7298,7 @@ fn updates_tab_toggle_applies_and_persists_on_done() {
         "Done applies and saves the toggle"
     );
     assert!(
-        harness.state().settings_overlay.is_none(),
+        harness.state().overlays.settings.is_none(),
         "Done closes the overlay"
     );
     assert_eq!(
@@ -7310,7 +7337,7 @@ fn updates_tab_cancel_discards_the_toggle() {
         starting,
         "cancelling never saves"
     );
-    assert!(harness.state().settings_overlay.is_none());
+    assert!(harness.state().overlays.settings.is_none());
 }
 
 // ---- manual update check (#180) ---------------------------------------
