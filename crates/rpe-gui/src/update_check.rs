@@ -126,6 +126,79 @@ impl UpdateChecker {
     }
 }
 
+/// The update-check/install cluster lifted out of `RpeApp` (#389): the two
+/// background workers, the local on-disk state they persist, the last
+/// outcome the UI renders, and the feed endpoint they query.
+///
+/// Owning the endpoint here is what removed the crate's only two
+/// `cfg(not(test))` forks: the shipped binary and the test binary now run the
+/// same [`Self::feed`] code path, differing only in the value of
+/// `feed_base_url`.
+pub struct UpdateFlow {
+    /// Background manual update check (File > Check for Updates, or the
+    /// Updates settings tab's "Check now" button).
+    pub checker: UpdateChecker,
+    /// Background one-click update install (Updates tab's "Install update"
+    /// button): downloads + verifies the platform installer, then the app
+    /// hands off to it and exits (#183).
+    pub installer: crate::update_install::UpdateInstaller,
+    /// Local update-check state (last check time, dismissed version),
+    /// persisted to `update_state.json`.
+    pub state: crate::settings::UpdateState,
+    /// Outcome of the last finished update check, shown in the Updates tab
+    /// and (for `Available`) as a toast-style notice near the top bar.
+    pub last_check: Option<UpdateCheckOutcome>,
+    /// `notes_summary` of `last_check`'s release notes, computed once
+    /// in `pump_update_check` rather than every frame the Updates tab renders
+    /// an `Available` outcome (the notes text itself never changes between
+    /// frames).
+    pub last_notes_summary: Option<String>,
+    /// Whether the in-flight (or last-finished) check was the silent,
+    /// throttled startup auto-check (#181) rather than a manual one — gates
+    /// whether `pump_update_check` surfaces a `Failed` outcome to the status
+    /// bar/Updates tab (auto-check failures must stay silent) and whether the
+    /// top-bar toast should show at all (a manual check's result belongs in
+    /// the Updates tab and status bar, not a toast).
+    pub check_silent: bool,
+    /// Set once the startup auto-check has been attempted, so it never fires
+    /// more than once per launch regardless of how many frames render before
+    /// a catalog reload or other early-frame work finishes.
+    pub auto_check_started: bool,
+    /// Release-feed endpoint override. `None` — the production default —
+    /// resolves the endpoint the way [`rpe_update::GitLabReleaseFeed::from_env`]
+    /// does; tests set it to a local stub server so no test mutates process
+    /// env (see `AGENTS.md`, "Test isolation").
+    pub feed_base_url: Option<String>,
+}
+
+impl Default for UpdateFlow {
+    fn default() -> Self {
+        Self {
+            checker: UpdateChecker::default(),
+            installer: crate::update_install::UpdateInstaller::default(),
+            state: crate::settings::UpdateState::load(),
+            last_check: None,
+            last_notes_summary: None,
+            check_silent: false,
+            auto_check_started: false,
+            feed_base_url: None,
+        }
+    }
+}
+
+impl UpdateFlow {
+    /// The release feed to query, built from [`Self::feed_base_url`]. One code
+    /// path for both the shipped binary and the tests.
+    pub fn feed(&self) -> rpe_update::GitLabReleaseFeed {
+        self.feed_base_url.as_deref().map_or_else(
+            rpe_update::GitLabReleaseFeed::from_env,
+            |base_url| {
+                rpe_update::GitLabReleaseFeed::new(base_url, rpe_update::gitlab::DEFAULT_PROJECT_ID)
+            },
+        )
+    }
+}
+
 /// An [`UpdateChecker`] with a hand-driven worker end, so tests control
 /// exactly when the outcome arrives without spawning a thread or making a
 /// network call.

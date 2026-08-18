@@ -4311,7 +4311,7 @@ fn assigned_tag_appears_in_group_and_filter_without_reload() {
 
     // Group-by-tag sees the new tag immediately (no `reload_assets` call).
     app.set_group_by(Some(GroupBy::Tag));
-    let sections = app.visible_sections();
+    let sections = visible_sections(&app);
     assert!(
         sections
             .iter()
@@ -5319,7 +5319,7 @@ fn sort_grid_filmstrip_and_select_all_order_agree() {
     app.set_sort(SortKey::Rating, SortOrder::Desc);
 
     let grid_order = app.visible_asset_ids();
-    let items_order: Vec<AssetId> = app.visible_items().into_iter().map(|(id, _)| id).collect();
+    let items_order: Vec<AssetId> = visible_items(&app).into_iter().map(|(id, _)| id).collect();
 
     let mut harness = filmstrip_harness(app);
     harness.run();
@@ -5376,7 +5376,7 @@ fn selection_order_agrees_with_grid_sections_when_grouped() {
     app.set_sort(SortKey::Filename, SortOrder::Asc);
     app.set_group_by(Some(GroupBy::Rating));
 
-    let sections = app.visible_sections();
+    let sections = visible_sections(&app);
     let expected_order = RpeApp::dedup_section_order(&sections);
     // Sanity: grouping really did reorder relative to the flat sort.
     assert_ne!(expected_order, app.visible_asset_ids());
@@ -5479,7 +5479,7 @@ fn group_none_renders_flat_order() {
     // equals `visible_asset_ids()` — the pre-grouping flat grid (#8).
     let (app, ids) = app_with_photos(3);
     assert_eq!(app.group_by, None);
-    let sections = app.visible_sections();
+    let sections = visible_sections(&app);
     assert_eq!(sections.len(), 1);
     assert_eq!(sections[0].1, app.visible_asset_ids());
     assert_eq!(sections[0].1, ids);
@@ -5493,7 +5493,7 @@ fn group_by_rating_sections_in_key_order() {
     app.set_rating(ids[2], 2);
 
     app.set_group_by(Some(GroupBy::Rating));
-    let sections = app.visible_sections();
+    let sections = visible_sections(&app);
 
     // Keys are "N star" strings in BTreeMap (lexical) order, matching
     // `rpe_catalog::group` (#8) — single digits sort correctly lexically.
@@ -5539,7 +5539,7 @@ fn group_within_section_respects_active_sort() {
     app.set_sort(SortKey::Filename, SortOrder::Desc);
     app.set_group_by(Some(GroupBy::Rating));
 
-    let sections = app.visible_sections();
+    let sections = visible_sections(&app);
     assert_eq!(sections.len(), 1);
     assert_eq!(sections[0].1, vec![zebra_id, alpha_id]);
 }
@@ -5566,7 +5566,7 @@ fn group_keys_match_engine() {
 
     for by in GroupBy::ALL {
         app.set_group_by(Some(by));
-        let sections = app.visible_sections();
+        let sections = visible_sections(&app);
         for (id, asset) in [
             (a_id, app.asset(a_id).unwrap().clone()),
             (b_id, app.asset(b_id).unwrap().clone()),
@@ -5596,7 +5596,7 @@ fn group_by_tag_multitag_asset_in_multiple_sections() {
     app.reload_assets();
     app.set_group_by(Some(GroupBy::Tag));
 
-    let sections = app.visible_sections();
+    let sections = visible_sections(&app);
     let membership = sections.iter().filter(|(_, ids)| ids.contains(&id)).count();
     assert_eq!(membership, 2, "multi-tag asset must join both tag sections");
 }
@@ -5623,7 +5623,7 @@ fn group_tag_selection_order_dedupes_first_occurrence() {
     app.reload_assets();
     app.set_group_by(Some(GroupBy::Tag));
 
-    let sections = app.visible_sections();
+    let sections = visible_sections(&app);
     // Reproduce library_view's flat-order construction.
     let mut order: Vec<AssetId> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -5655,7 +5655,7 @@ fn group_partitions_filtered_set_only() {
     });
     app.set_group_by(Some(GroupBy::Rating));
 
-    let sections = app.visible_sections();
+    let sections = visible_sections(&app);
     assert_eq!(sections.len(), 1);
     assert_eq!(sections[0].0, "5 star");
     let all_ids: Vec<AssetId> = sections.iter().flat_map(|(_, ids)| ids.clone()).collect();
@@ -5734,7 +5734,7 @@ fn collapsed_group_hides_thumbnails_but_keeps_selection_order() {
     // thumbnails, so the collapsed "5 star" section's ids are absent from
     // what actually gets rendered even though they remain in
     // `selection_order()`.
-    let sections = app.visible_sections();
+    let sections = visible_sections(&app);
     let rendered: Vec<AssetId> = sections
         .iter()
         .filter(|(key, _)| !app.collapsed_groups.contains(key))
@@ -5815,10 +5815,10 @@ fn group_order_flip_reverses_sections() {
     app.set_group_by(Some(GroupBy::Label));
 
     assert_eq!(app.group_order, SortOrder::Asc);
-    let asc_keys: Vec<String> = app.visible_sections().into_iter().map(|(k, _)| k).collect();
+    let asc_keys: Vec<String> = visible_sections(&app).into_iter().map(|(k, _)| k).collect();
 
     app.set_group_order(SortOrder::Desc);
-    let desc_keys: Vec<String> = app.visible_sections().into_iter().map(|(k, _)| k).collect();
+    let desc_keys: Vec<String> = visible_sections(&app).into_iter().map(|(k, _)| k).collect();
 
     let mut reversed = desc_keys.clone();
     reversed.reverse();
@@ -5850,14 +5850,12 @@ fn group_order_flip_does_not_change_within_section_order() {
     app.set_sort(SortKey::Filename, SortOrder::Desc);
     app.set_group_by(Some(GroupBy::Rating));
 
-    let asc_section = app
-        .visible_sections()
+    let asc_section = visible_sections(&app)
         .into_iter()
         .find(|(k, _)| k == "3 star")
         .unwrap();
     app.set_group_order(SortOrder::Desc);
-    let desc_section = app
-        .visible_sections()
+    let desc_section = visible_sections(&app)
         .into_iter()
         .find(|(k, _)| k == "3 star")
         .unwrap();
@@ -6324,7 +6322,12 @@ fn folder_tree_triangle_collapses_descendants_and_persists() {
         settings_path.clone(),
     );
     let mut harness = library_harness(app);
-    assert!(harness.state().settings.collapsed_folders.is_empty());
+    assert!(harness
+        .state()
+        .settings_flow
+        .settings
+        .collapsed_folders
+        .is_empty());
 
     // Both the parent and its descendant render initially.
     assert!(harness.query_by_label("photos (2) !").is_some());
@@ -6337,6 +6340,7 @@ fn folder_tree_triangle_collapses_descendants_and_persists() {
     assert!(
         harness
             .state()
+            .settings_flow
             .settings
             .collapsed_folders
             .contains(&PathBuf::from("/photos")),
@@ -6362,7 +6366,12 @@ fn folder_tree_triangle_collapses_descendants_and_persists() {
     // Expanding restores the descendant.
     harness.get_by_label("▸").click();
     harness.run();
-    assert!(harness.state().settings.collapsed_folders.is_empty());
+    assert!(harness
+        .state()
+        .settings_flow
+        .settings
+        .collapsed_folders
+        .is_empty());
     assert!(harness.query_by_label("2024 (2) !").is_some());
 }
 
@@ -6385,7 +6394,12 @@ fn folder_label_click_filters_without_collapsing() {
         )))
     );
     assert!(
-        harness.state().settings.collapsed_folders.is_empty(),
+        harness
+            .state()
+            .settings_flow
+            .settings
+            .collapsed_folders
+            .is_empty(),
         "selecting a folder must not collapse it"
     );
     assert!(harness.query_by_label("2024 (2) !").is_some());
@@ -6410,6 +6424,7 @@ fn collapsing_hides_non_adjacent_descendants() {
 
     harness
         .state_mut()
+        .settings_flow
         .settings
         .collapsed_folders
         .insert(PathBuf::from("/trip"));
@@ -7217,10 +7232,10 @@ fn updates_tab_toggle_applies_and_persists_on_done() {
     let settings_path = config.path().join("settings.json");
     let keymap_path = config.path().join("keybindings.txt");
     let (mut app, _ids) = app_with_photos(1);
-    app.settings = Settings::default();
-    app.settings_path = Some(settings_path.clone());
-    app.keymap_path = Some(keymap_path.clone());
-    let starting = app.settings.auto_check_updates;
+    app.settings_flow.settings = Settings::default();
+    app.settings_flow.settings_path = Some(settings_path.clone());
+    app.settings_flow.keymap_path = Some(keymap_path.clone());
+    let starting = app.settings_flow.settings.auto_check_updates;
     let mut harness = settings_overlay_harness(app);
 
     harness.get_by_label("Updates").click();
@@ -7244,12 +7259,15 @@ fn updates_tab_toggle_applies_and_persists_on_done() {
         "checkbox click flips the editable copy"
     );
     // Not yet saved: the app's own settings are untouched until Apply/Done.
-    assert_eq!(harness.state().settings.auto_check_updates, starting);
+    assert_eq!(
+        harness.state().settings_flow.settings.auto_check_updates,
+        starting
+    );
 
     harness.get_by_label("Done").click();
     harness.run();
     assert_eq!(
-        harness.state().settings.auto_check_updates,
+        harness.state().settings_flow.settings.auto_check_updates,
         !starting,
         "Done applies and saves the toggle"
     );
@@ -7272,7 +7290,7 @@ fn updates_tab_toggle_applies_and_persists_on_done() {
 fn updates_tab_cancel_discards_the_toggle() {
     use egui_kittest::kittest::Queryable;
     let (app, _ids) = app_with_photos(1);
-    let starting = app.settings.auto_check_updates;
+    let starting = app.settings_flow.settings.auto_check_updates;
     let mut harness = settings_overlay_harness(app);
 
     harness.get_by_label("Updates").click();
@@ -7289,7 +7307,7 @@ fn updates_tab_cancel_discards_the_toggle() {
     harness.run();
 
     assert_eq!(
-        harness.state().settings.auto_check_updates,
+        harness.state().settings_flow.settings.auto_check_updates,
         starting,
         "cancelling never saves"
     );
@@ -7324,7 +7342,7 @@ fn run_until_check_finishes(harness: &mut egui_kittest::Harness<'static, RpeApp>
     harness.run_steps(1); // processes the click, which calls start_update_check
     for _ in 0..200 {
         harness.state_mut().pump_update_check();
-        if !harness.state().update_checker.is_busy() {
+        if !harness.state().update_flow.checker.is_busy() {
             harness.run_steps(1);
             return;
         }
@@ -7348,7 +7366,7 @@ fn check_now_reports_up_to_date() {
     let base_url = serve_once(Box::leak(body.into_boxed_str()));
 
     let (mut app, _ids) = app_with_photos(1);
-    app.update_feed_base_url = Some(base_url);
+    app.update_flow.feed_base_url = Some(base_url);
     let mut harness = settings_overlay_harness(app);
     harness.get_by_label("Updates").click();
     harness.run();
@@ -7357,10 +7375,10 @@ fn check_now_reports_up_to_date() {
     run_until_check_finishes(&mut harness);
 
     assert!(matches!(
-        harness.state().last_update_check,
+        harness.state().update_flow.last_check,
         Some(UpdateCheckOutcome::UpToDate)
     ));
-    assert!(harness.state().update_state.last_check.is_some());
+    assert!(harness.state().update_flow.state.last_check.is_some());
     harness.run();
     assert!(harness
         .query_by_label("RawPhotoEditor is up to date.")
@@ -7379,7 +7397,7 @@ fn updates_tab_renders_an_available_outcome_with_a_release_link() {
     harness.run();
 
     let (checker, tx) = update_check::hand_driven();
-    harness.state_mut().update_checker = checker;
+    harness.state_mut().update_flow.checker = checker;
     let release = rpe_update::Release {
         tag_name: "v999.0.0".into(),
         html_url: "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v999.0.0".into(),
@@ -7398,7 +7416,7 @@ fn updates_tab_renders_an_available_outcome_with_a_release_link() {
     harness.state_mut().pump_update_check();
     harness.run();
 
-    match &harness.state().last_update_check {
+    match &harness.state().update_flow.last_check {
         Some(UpdateCheckOutcome::Available { version, release }) => {
             assert_eq!(version.to_string(), "999.0.0");
             assert!(release.html_url.ends_with("v999.0.0"));
@@ -7425,13 +7443,13 @@ fn updates_tab_renders_a_failed_outcome_explicitly() {
     harness.run();
 
     let (checker, tx) = update_check::hand_driven();
-    harness.state_mut().update_checker = checker;
+    harness.state_mut().update_flow.checker = checker;
     tx.send(UpdateCheckOutcome::Failed("no network".into()))
         .unwrap();
     harness.state_mut().pump_update_check();
     harness.run();
 
-    match &harness.state().last_update_check {
+    match &harness.state().update_flow.last_check {
         Some(UpdateCheckOutcome::Failed(_)) => {}
         _ => panic!("expected Failed"),
     }
@@ -7454,50 +7472,50 @@ fn updates_tab_renders_a_failed_outcome_explicitly() {
 #[test]
 fn auto_check_does_not_start_when_the_setting_is_off() {
     let (mut app, _ids) = app_with_photos(1);
-    app.settings.auto_check_updates = false;
+    app.settings_flow.settings.auto_check_updates = false;
     let ctx = egui::Context::default();
 
     app.maybe_start_auto_check(&ctx);
 
-    assert!(!app.update_checker.is_busy());
-    assert!(app.auto_check_started);
+    assert!(!app.update_flow.checker.is_busy());
+    assert!(app.update_flow.auto_check_started);
 }
 
 #[test]
 fn auto_check_does_not_start_when_throttled_by_a_recent_check() {
     let (mut app, _ids) = app_with_photos(1);
-    app.settings.auto_check_updates = true;
-    app.update_state.last_check = Some(chrono::Utc::now().to_rfc3339());
+    app.settings_flow.settings.auto_check_updates = true;
+    app.update_flow.state.last_check = Some(chrono::Utc::now().to_rfc3339());
     let ctx = egui::Context::default();
 
     app.maybe_start_auto_check(&ctx);
 
-    assert!(!app.update_checker.is_busy());
+    assert!(!app.update_flow.checker.is_busy());
 }
 
 #[test]
 fn auto_check_starts_once_when_due_and_never_again_this_launch() {
     let (mut app, _ids) = app_with_photos(1);
-    app.settings.auto_check_updates = true;
-    app.update_state.last_check = None;
+    app.settings_flow.settings.auto_check_updates = true;
+    app.update_flow.state.last_check = None;
     let ctx = egui::Context::default();
 
     app.maybe_start_auto_check(&ctx);
-    assert!(app.update_checker.is_busy(), "a due check starts");
-    assert!(app.update_check_silent, "the startup check is silent");
+    assert!(app.update_flow.checker.is_busy(), "a due check starts");
+    assert!(app.update_flow.check_silent, "the startup check is silent");
 
     // Finish the in-flight check so a second call isn't just a no-op
     // because `update_checker.is_busy()` — the real guard under test is
     // `auto_check_started`, not "checker happens to still be running".
     let (checker, tx) = update_check::hand_driven();
-    app.update_checker = checker;
+    app.update_flow.checker = checker;
     tx.send(UpdateCheckOutcome::UpToDate).unwrap();
     app.pump_update_check();
-    assert!(!app.update_checker.is_busy());
+    assert!(!app.update_flow.checker.is_busy());
 
     app.maybe_start_auto_check(&ctx);
     assert!(
-        !app.update_checker.is_busy(),
+        !app.update_flow.checker.is_busy(),
         "auto-check never fires twice in one launch"
     );
 }
@@ -7510,31 +7528,34 @@ fn a_manual_check_racing_an_in_flight_silent_check_still_surfaces_its_failure() 
     // the auto-check's silence — a user-requested check's failure would
     // vanish with no feedback that anything happened.
     let (mut app, _ids) = app_with_photos(1);
-    app.settings.auto_check_updates = true;
-    app.update_state.last_check = None;
+    app.settings_flow.settings.auto_check_updates = true;
+    app.update_flow.state.last_check = None;
     let ctx = egui::Context::default();
 
     app.maybe_start_auto_check(&ctx);
-    assert!(app.update_checker.is_busy());
-    assert!(app.update_check_silent);
+    assert!(app.update_flow.checker.is_busy());
+    assert!(app.update_flow.check_silent);
 
     // The user clicks "Check now" while the silent auto-check is still
     // in flight; the click is a no-op on the busy checker, but it must
     // still flip the in-flight check over to non-silent.
     app.start_update_check(&ctx, false);
     assert!(
-        !app.update_check_silent,
+        !app.update_flow.check_silent,
         "a manual click racing a silent check must un-silence it"
     );
 
     let (checker, tx) = update_check::hand_driven();
-    app.update_checker = checker;
+    app.update_flow.checker = checker;
     tx.send(UpdateCheckOutcome::Failed("no network".into()))
         .unwrap();
     app.pump_update_check();
 
     assert!(
-        matches!(app.last_update_check, Some(UpdateCheckOutcome::Failed(_))),
+        matches!(
+            app.update_flow.last_check,
+            Some(UpdateCheckOutcome::Failed(_))
+        ),
         "the race must not swallow the failure the user asked for"
     );
     assert!(app.status.contains("Update check failed"));
@@ -7547,17 +7568,17 @@ fn a_silent_auto_check_failure_stays_out_of_the_status_bar() {
     // `update_state` loads real, machine-local state (other tests in this
     // suite may have already stamped a `last_check`), so assert the
     // failure leaves it exactly as loaded rather than assuming `None`.
-    let starting_last_check = app.update_state.last_check.clone();
+    let starting_last_check = app.update_flow.state.last_check.clone();
     let (checker, tx) = update_check::hand_driven();
-    app.update_checker = checker;
-    app.update_check_silent = true;
+    app.update_flow.checker = checker;
+    app.update_flow.check_silent = true;
     tx.send(UpdateCheckOutcome::Failed("no network".into()))
         .unwrap();
 
     app.pump_update_check();
 
     assert!(
-        app.last_update_check.is_none(),
+        app.update_flow.last_check.is_none(),
         "a silent failure never becomes the shown outcome"
     );
     assert_eq!(
@@ -7565,7 +7586,7 @@ fn a_silent_auto_check_failure_stays_out_of_the_status_bar() {
         "a silent failure leaves the status bar untouched"
     );
     assert_eq!(
-        app.update_state.last_check, starting_last_check,
+        app.update_flow.state.last_check, starting_last_check,
         "a failed check never stamps a last-check time, silent or not"
     );
 }
@@ -7574,15 +7595,15 @@ fn a_silent_auto_check_failure_stays_out_of_the_status_bar() {
 fn a_manual_check_failure_still_surfaces_to_the_status_bar() {
     let (mut app, _ids) = app_with_photos(1);
     let (checker, tx) = update_check::hand_driven();
-    app.update_checker = checker;
-    app.update_check_silent = false;
+    app.update_flow.checker = checker;
+    app.update_flow.check_silent = false;
     tx.send(UpdateCheckOutcome::Failed("no network".into()))
         .unwrap();
 
     app.pump_update_check();
 
     assert!(matches!(
-        app.last_update_check,
+        app.update_flow.last_check,
         Some(UpdateCheckOutcome::Failed(_))
     ));
     assert!(app.status.contains("Update check failed"));
@@ -7595,8 +7616,8 @@ fn a_silent_auto_check_that_finds_an_update_still_surfaces_it() {
     // (rendered from that field, not from `update_check_silent`) can show.
     let (mut app, _ids) = app_with_photos(1);
     let (checker, tx) = update_check::hand_driven();
-    app.update_checker = checker;
-    app.update_check_silent = true;
+    app.update_flow.checker = checker;
+    app.update_flow.check_silent = true;
     tx.send(UpdateCheckOutcome::Available {
         version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
         release: rpe_update::Release {
@@ -7611,10 +7632,10 @@ fn a_silent_auto_check_that_finds_an_update_still_surfaces_it() {
     app.pump_update_check();
 
     assert!(matches!(
-        app.last_update_check,
+        app.update_flow.last_check,
         Some(UpdateCheckOutcome::Available { .. })
     ));
-    assert!(app.update_state.last_check.is_some());
+    assert!(app.update_flow.state.last_check.is_some());
 }
 
 #[test]
@@ -7624,10 +7645,13 @@ fn dismiss_update_persists_the_skipped_version_and_suppresses_the_toast() {
 
     app.dismiss_update(&version);
 
-    assert_eq!(app.update_state.skipped_version.as_deref(), Some("999.0.0"));
+    assert_eq!(
+        app.update_flow.state.skipped_version.as_deref(),
+        Some("999.0.0")
+    );
     assert!(settings::is_dismissed(
         &version,
-        app.update_state.skipped_version.as_deref()
+        app.update_flow.state.skipped_version.as_deref()
     ));
 }
 
@@ -7638,8 +7662,8 @@ fn update_toast_ui_renders_for_an_undismissed_available_outcome() {
     // `update_state` loads real, machine-local state that other tests in
     // this suite may run concurrently with, so pin it to a known value
     // rather than trust whatever happens to be on disk right now.
-    app.update_state.skipped_version = None;
-    app.last_update_check = Some(UpdateCheckOutcome::Available {
+    app.update_flow.state.skipped_version = None;
+    app.update_flow.last_check = Some(UpdateCheckOutcome::Available {
         version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
         release: rpe_update::Release {
             tag_name: "v999.0.0".into(),
@@ -7667,7 +7691,7 @@ fn update_toast_ui_stays_hidden_once_that_version_is_dismissed() {
     use egui_kittest::kittest::Queryable as _;
     let (mut app, _ids) = app_with_photos(1);
     let version = rpe_update::Version::parse_tag("v999.0.0").unwrap();
-    app.last_update_check = Some(UpdateCheckOutcome::Available {
+    app.update_flow.last_check = Some(UpdateCheckOutcome::Available {
         version,
         release: rpe_update::Release {
             tag_name: "v999.0.0".into(),
@@ -7680,7 +7704,7 @@ fn update_toast_ui_stays_hidden_once_that_version_is_dismissed() {
     // `dismiss_update` (which also writes the shared real
     // `update_state.json`, racing other tests' reads/writes of that file)
     // — only the render behavior is under test here.
-    app.update_state.skipped_version = Some(version.to_string());
+    app.update_flow.state.skipped_version = Some(version.to_string());
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
             let ctx = ui.ctx().clone();
@@ -7699,8 +7723,8 @@ fn update_toast_ui_stays_hidden_once_that_version_is_dismissed() {
 fn update_toast_ui_notifies_again_for_a_newer_version_than_the_dismissed_one() {
     use egui_kittest::kittest::Queryable as _;
     let (mut app, _ids) = app_with_photos(1);
-    app.update_state.skipped_version = Some("999.0.0".to_string());
-    app.last_update_check = Some(UpdateCheckOutcome::Available {
+    app.update_flow.state.skipped_version = Some("999.0.0".to_string());
+    app.update_flow.last_check = Some(UpdateCheckOutcome::Available {
         version: rpe_update::Version::parse_tag("v999.1.0").unwrap(),
         release: rpe_update::Release {
             tag_name: "v999.1.0".into(),
@@ -7721,4 +7745,24 @@ fn update_toast_ui_notifies_again_for_a_newer_version_than_the_dismissed_one() {
     assert!(harness
         .query_by_label("Update available: v999.1.0")
         .is_some());
+}
+
+/// Only a drift guard now (#8): `library_view` renders sections via
+/// `group_sections` and a locally built id-to-path map, but the test suite
+/// still asserts this agrees with `visible_asset_ids` and
+/// `visible_assets_ordered` so the three can't quietly diverge. Lives here
+/// rather than as a `#[cfg(test)]` method on `RpeApp` (#389) so production
+/// code carries no test-only surface.
+fn visible_items(app: &RpeApp) -> Vec<(AssetId, PathBuf)> {
+    app.visible_assets_ordered()
+        .into_iter()
+        .map(|a| (a.id, a.path.clone()))
+        .collect()
+}
+
+/// Test convenience for `RpeApp::group_sections` over a freshly computed
+/// visible list. Production code calls `group_sections` directly so it can
+/// reuse a `visible_assets_ordered()` it already computed this frame.
+fn visible_sections(app: &RpeApp) -> Vec<(String, Vec<AssetId>)> {
+    app.group_sections(&app.visible_assets_ordered())
 }

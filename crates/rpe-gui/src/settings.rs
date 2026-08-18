@@ -187,6 +187,62 @@ pub fn is_dismissed(version: &rpe_update::Version, skipped_version: Option<&str>
     *version <= skipped_version
 }
 
+/// The settings/keybindings persistence cluster lifted out of `RpeApp`
+/// (#389): the loaded values plus the destinations they are written back to.
+///
+/// Owning `keymap_path` here is what removed one of the crate's two
+/// `cfg(not(test))` forks: [`Self::save_keymap`] is a single code path taken
+/// by both the shipped binary and the tests, differing only in whether
+/// `keymap_path` is set.
+pub struct SettingsFlow {
+    /// Keyboard bindings loaded from the user profile, with defaults as fallback.
+    pub keymap: crate::keymap::Keymap,
+    /// Keymap destination. `None` — the production default — uses the keymap's
+    /// own config-dir path; tests point it at a temp dir so no test writes to
+    /// the user's real profile.
+    pub keymap_path: Option<PathBuf>,
+    /// General settings (auto-check-for-updates, update channel) loaded from
+    /// the user profile, with defaults as fallback.
+    pub settings: Settings,
+    /// Settings destination selected once at startup. Keeping it with the app
+    /// prevents later saves from observing a changed process environment.
+    pub settings_path: Option<PathBuf>,
+}
+
+impl SettingsFlow {
+    /// Builds the flow from the startup-resolved `settings_path`, loading
+    /// settings from it when present.
+    pub fn new(keymap: crate::keymap::Keymap, settings_path: Option<PathBuf>) -> Self {
+        Self {
+            keymap,
+            keymap_path: None,
+            settings: settings_path
+                .as_deref()
+                .map(Settings::load_from)
+                .unwrap_or_default(),
+            settings_path,
+        }
+    }
+
+    /// Writes `keymap` to [`Self::keymap_path`], falling back to the keymap's
+    /// own default destination. Returns the path written on success.
+    pub fn save_keymap(&self, keymap: &crate::keymap::Keymap) -> Result<PathBuf, String> {
+        self.keymap_path.as_deref().map_or_else(
+            || keymap.save(),
+            |path| keymap.save_to_path(path).map(|()| path.to_path_buf()),
+        )
+    }
+
+    /// Writes the app's settings to its construction-time destination.
+    pub fn persist(&self) -> Result<PathBuf, String> {
+        let path = self
+            .settings_path
+            .as_deref()
+            .ok_or_else(|| "No config directory is available".to_string())?;
+        self.settings.save_to(path)
+    }
+}
+
 fn load_from_path<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()

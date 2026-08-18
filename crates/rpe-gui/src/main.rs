@@ -57,12 +57,12 @@ use develop_preview::{LivePreview, PreviewOptions};
 use export::{ExportJob, Exporter};
 use import::{ImportOutcome, Importer};
 use keymap::{Action, InputContext, Keymap, MouseGesture};
-use settings::{Settings, UpdateState};
+use settings::{Settings, SettingsFlow};
 use snapshot::AssetSnapshot;
 use tasks::TaskStatus;
 use textures::ImageStore;
-use update_check::{UpdateCheckOutcome, UpdateChecker};
-use update_install::{InstallOutcome, UpdateInstaller};
+use update_check::{UpdateCheckOutcome, UpdateFlow};
+use update_install::InstallOutcome;
 use zoom::PreviewZoom;
 
 fn main() -> eframe::Result<()> {
@@ -616,51 +616,18 @@ struct RpeApp {
     /// Residual point-based wheel motion toward the next photo, kept so high-
     /// resolution scroll devices scrub one image at a time without overshoot.
     preview_wheel_points: f32,
-    /// Keyboard bindings loaded from the user profile, with defaults as fallback.
-    keymap: Keymap,
-    /// Test-only destination for an injected keymap file.
-    #[cfg(test)]
-    keymap_path: Option<PathBuf>,
-    /// General settings (auto-check-for-updates, update channel) loaded from
-    /// the user profile, with defaults as fallback.
-    settings: Settings,
-    /// Settings destination selected once at startup. Keeping it with the app
-    /// prevents later saves from observing a changed process environment.
-    settings_path: Option<PathBuf>,
-    /// Open Settings overlay (File > Settings), if any.
+    /// Keybindings + general settings, with the destinations they persist to
+    /// (#389). Holding the keymap destination here removed a compile-time
+    /// test fork: `save_keymap` is now one code path for shipped and test builds.
+    settings_flow: SettingsFlow,
+    /// Open Settings overlay (File > Settings), if any. Stays on the app
+    /// rather than in `SettingsFlow`: it is transient UI state built from the
+    /// flow's values, not something persisted.
     settings_overlay: Option<SettingsOverlay>,
-    /// Background manual update check (File > Check for Updates, or the
-    /// Updates settings tab's "Check now" button).
-    update_checker: UpdateChecker,
-    /// Background one-click update install (Updates tab's "Install update"
-    /// button): downloads + verifies the platform installer, then the app
-    /// hands off to it and exits (#183).
-    update_installer: UpdateInstaller,
-    /// Local update-check state (last check time, dismissed version),
-    /// persisted to `update_state.json`.
-    update_state: UpdateState,
-    /// Outcome of the last finished update check, shown in the Updates tab
-    /// and (for `Available`) as a toast-style notice near the top bar.
-    last_update_check: Option<UpdateCheckOutcome>,
-    /// `notes_summary` of `last_update_check`'s release notes, computed once
-    /// in `pump_update_check` rather than every frame the Updates tab renders
-    /// an `Available` outcome (the notes text itself never changes between
-    /// frames).
-    last_update_notes_summary: Option<String>,
-    /// Whether the in-flight (or last-finished) check was the silent,
-    /// throttled startup auto-check (#181) rather than a manual one — gates
-    /// whether `pump_update_check` surfaces a `Failed` outcome to the status
-    /// bar/Updates tab (auto-check failures must stay silent) and whether the
-    /// top-bar toast should show at all (a manual check's result belongs in
-    /// the Updates tab and status bar, not a toast).
-    update_check_silent: bool,
-    /// Test-only feed endpoint for the real update-check click-through test.
-    #[cfg(test)]
-    update_feed_base_url: Option<String>,
-    /// Set once the startup auto-check has been attempted, so it never fires
-    /// more than once per launch regardless of how many frames render before
-    /// a catalog reload or other early-frame work finishes.
-    auto_check_started: bool,
+    /// Update check + install workers, their persisted state, and the feed
+    /// endpoint they query (#389). Holding the endpoint here removed the
+    /// crate's other compile-time test fork.
+    update_flow: UpdateFlow,
     /// Open "Check Catalog Integrity…" results overlay, if any.
     integrity_overlay: Option<IntegrityReport>,
     /// Open "Manage tags…" overlay (#300), if any.
@@ -1675,24 +1642,9 @@ impl RpeApp {
             develop_fullscreen: false,
             filmstrip_height: FILMSTRIP_DEFAULT_HEIGHT,
             preview_wheel_points: 0.0,
-            keymap: keymap_report.keymap,
-            #[cfg(test)]
-            keymap_path: None,
-            settings: settings_path
-                .as_deref()
-                .map(Settings::load_from)
-                .unwrap_or_default(),
-            settings_path,
+            settings_flow: SettingsFlow::new(keymap_report.keymap, settings_path),
             settings_overlay: None,
-            update_checker: UpdateChecker::default(),
-            update_installer: UpdateInstaller::default(),
-            update_state: UpdateState::load(),
-            #[cfg(test)]
-            update_feed_base_url: None,
-            last_update_check: None,
-            last_update_notes_summary: None,
-            update_check_silent: false,
-            auto_check_started: false,
+            update_flow: UpdateFlow::default(),
             integrity_overlay: None,
             manage_tags_overlay: None,
             delete_prompt: None,
@@ -1822,19 +1774,6 @@ impl RpeApp {
         order
     }
 
-    /// Only a drift guard now (#8): `library_view` renders sections via
-    /// `group_sections` and a locally built id-to-path map instead of this
-    /// wrapper, but the test suite still asserts it agrees with
-    /// `visible_asset_ids` and `visible_assets_ordered` so the three can't
-    /// quietly diverge.
-    #[cfg(test)]
-    fn visible_items(&self) -> Vec<(AssetId, PathBuf)> {
-        self.visible_assets_ordered()
-            .into_iter()
-            .map(|a| (a.id, a.path.clone()))
-            .collect()
-    }
-
     fn set_library_filter(&mut self, filter: Option<LibraryFilter>) {
         self.library_filter = filter;
         self.after_filter_change();
@@ -1870,19 +1809,9 @@ impl RpeApp {
         self.group_order = order;
     }
 
-    /// Test convenience for [`Self::group_sections`] over a freshly computed
-    /// visible list. Production code calls `group_sections` directly so it can
-    /// reuse a `visible_assets_ordered()` it already computed this frame (see
-    /// `library_view`) instead of paying for filter+sort twice.
-    #[cfg(test)]
-    fn visible_sections(&self) -> Vec<(String, Vec<AssetId>)> {
-        self.group_sections(&self.visible_assets_ordered())
-    }
-
-    /// [`Self::visible_sections`], but over an already-computed visible list —
-    /// for callers (namely `library_view`) that also need that list for other
-    /// per-frame work and shouldn't pay for `visible_assets_ordered`'s filter
-    /// + sort twice.
+    /// Groups an already-computed visible list into display sections. Callers
+    /// (namely `library_view`) also need that list for other per-frame work and
+    /// shouldn't pay for `visible_assets_ordered`'s filter + sort twice.
     fn group_sections(&self, visible: &[&Asset]) -> Vec<(String, Vec<AssetId>)> {
         match self.group_by {
             None => vec![(String::new(), visible.iter().map(|a| a.id).collect())],
@@ -3994,8 +3923,8 @@ impl RpeApp {
         self.pump_subject_select();
         if self.exporter.is_busy()
             || self.importer.is_busy()
-            || self.update_checker.is_busy()
-            || self.update_installer.is_busy()
+            || self.update_flow.checker.is_busy()
+            || self.update_flow.installer.is_busy()
             || self.subject.is_busy()
         {
             ctx.request_repaint();
@@ -4052,7 +3981,7 @@ impl RpeApp {
                     }
                     if ui
                         .add_enabled(
-                            !self.update_checker.is_busy(),
+                            !self.update_flow.checker.is_busy(),
                             egui::Button::new("Check for Updates"),
                         )
                         .on_hover_text("Check for a newer release")
@@ -4599,8 +4528,8 @@ impl RpeApp {
     /// flushed again on a clean exit); we don't interrupt the user with an
     /// error dialog the way a keybinding save failure does.
     fn toggle_folder_collapsed(&mut self, path: PathBuf) {
-        if !self.settings.collapsed_folders.remove(&path) {
-            self.settings.collapsed_folders.insert(path);
+        if !self.settings_flow.settings.collapsed_folders.remove(&path) {
+            self.settings_flow.settings.collapsed_folders.insert(path);
         }
         let _ = self.persist_settings();
     }
@@ -4636,7 +4565,7 @@ impl RpeApp {
                         if path
                             .ancestors()
                             .skip(1)
-                            .any(|a| self.settings.collapsed_folders.contains(a))
+                            .any(|a| self.settings_flow.settings.collapsed_folders.contains(a))
                         {
                             continue;
                         }
@@ -4651,7 +4580,11 @@ impl RpeApp {
                             folder.path.as_ref().is_some_and(|p| parents.contains(p));
                         if has_children {
                             let path = folder.path.clone().expect("parent has a path");
-                            let collapsed = self.settings.collapsed_folders.contains(&path);
+                            let collapsed = self
+                                .settings_flow
+                                .settings
+                                .collapsed_folders
+                                .contains(&path);
                             let glyph = if collapsed { "▸" } else { "▾" };
                             let hint = if collapsed { "Expand" } else { "Collapse" };
                             let toggled = ui
@@ -4939,7 +4872,8 @@ impl RpeApp {
         // sticky toggle/triangle state keep working even with the Basic panel
         // hidden - only the alt-drag inputs go away in fullscreen (above).
         let clip_hold = ctx.input(|i| {
-            self.keymap
+            self.settings_flow
+                .keymap
                 .action_active(InputContext::Develop, i, Action::ClipHold)
         });
         self.clip_overlay_visible = resolve_clip_visibility(
@@ -5619,7 +5553,8 @@ impl RpeApp {
         // The configured ruler gesture draws a line along something that should
         // be level (or plumb) instead of grabbing the rect.
         let ruler_armed = ctx.input(|i| {
-            self.keymap
+            self.settings_flow
+                .keymap
                 .gesture_active(MouseGesture::RulerStraighten, i.modifiers)
         });
         if resp.drag_started() {
@@ -6279,7 +6214,7 @@ impl RpeApp {
 
         // Flash: discretize wall-clock time into steps so the texture rebuilds
         // once per step rather than continuously, while still animating.
-        let flashing = self.settings.clip_overlay_flash;
+        let flashing = self.settings_flow.settings.clip_overlay_flash;
         let flash_step = flashing.then(|| {
             // Stay in f64 through the multiply (egui's `i.time` already is)
             // so the step count doesn't lose precision in long-running
@@ -6997,7 +6932,10 @@ impl RpeApp {
     }
 
     fn open_settings_overlay(&mut self) {
-        self.settings_overlay = Some(SettingsOverlay::from_state(&self.keymap, &self.settings));
+        self.settings_overlay = Some(SettingsOverlay::from_state(
+            &self.settings_flow.keymap,
+            &self.settings_flow.settings,
+        ));
     }
 
     /// Passive, non-modal "update available" notice (#181's acceptance
@@ -7007,11 +6945,11 @@ impl RpeApp {
     /// so a manual "Check now" that finds an update also gets the same
     /// link-out affordance instead of only living in the Updates tab.
     fn update_toast_ui(&mut self, ctx: &egui::Context) {
-        let Some(UpdateCheckOutcome::Available { version, release }) = &self.last_update_check
+        let Some(UpdateCheckOutcome::Available { version, release }) = &self.update_flow.last_check
         else {
             return;
         };
-        if settings::is_dismissed(version, self.update_state.skipped_version.as_deref()) {
+        if settings::is_dismissed(version, self.update_flow.state.skipped_version.as_deref()) {
             return;
         }
         let version = *version;
@@ -7060,7 +6998,7 @@ impl RpeApp {
         let mut check_for_updates = false;
         // The release to install, set by the Updates tab's "Install update"
         // button. Acted on after the Settings window closure so it isn't
-        // borrowing `self.last_update_check` immutably at the same time.
+        // borrowing `self.update_flow.last_check` immutably at the same time.
         let mut install_update: Option<rpe_update::Release> = None;
         let binding_width = (overlay.max_binding_chars() as f32 * 8.0).max(150.0);
 
@@ -7212,23 +7150,23 @@ impl RpeApp {
                         ui.horizontal(|ui| {
                             if ui
                                 .add_enabled(
-                                    !self.update_checker.is_busy(),
+                                    !self.update_flow.checker.is_busy(),
                                     egui::Button::new("Check now"),
                                 )
                                 .clicked()
                             {
                                 check_for_updates = true;
                             }
-                            if self.update_checker.is_busy() {
+                            if self.update_flow.checker.is_busy() {
                                 ui.spinner();
                                 ui.label("Checking…");
                             }
                         });
-                        match self.update_state.last_check.as_deref() {
+                        match self.update_flow.state.last_check.as_deref() {
                             Some(when) => ui.label(format!("Last checked: {when}")),
                             None => ui.label("Last checked: never"),
                         };
-                        if let Some(outcome) = &self.last_update_check {
+                        if let Some(outcome) = &self.update_flow.last_check {
                             ui.add_space(4.0);
                             match outcome {
                                 UpdateCheckOutcome::UpToDate => {
@@ -7239,7 +7177,7 @@ impl RpeApp {
                                         egui::Color32::LIGHT_GREEN,
                                         format!("Update available: v{version}"),
                                     );
-                                    if let Some(summary) = &self.last_update_notes_summary {
+                                    if let Some(summary) = &self.update_flow.last_notes_summary {
                                         ui.label(summary);
                                     }
                                     ui.horizontal(|ui| {
@@ -7251,7 +7189,7 @@ impl RpeApp {
                                         // with a reason.
                                         let can_install =
                                             update_install::install_supported()
-                                                && !self.update_installer.is_busy();
+                                                && !self.update_flow.installer.is_busy();
                                         let install_btn = ui.add_enabled(
                                             can_install,
                                             egui::Button::new("Install update"),
@@ -7275,7 +7213,7 @@ impl RpeApp {
                                             }
                                         }
                                     });
-                                    self.update_installer.render_status(ui);
+                                    self.update_flow.installer.render_status(ui);
                                 }
                                 UpdateCheckOutcome::Failed(e) => {
                                     ui.colored_label(
@@ -7631,37 +7569,29 @@ impl RpeApp {
     }
 
     /// Spawns a background check against the GitLab releases mirror feed for
-    /// `self.settings.channel` (File > Check for Updates, the Updates tab's
+    /// `self.settings_flow.settings.channel` (File > Check for Updates, the Updates tab's
     /// "Check now" button, or the throttled startup auto-check). A no-op
     /// while one is already running. `silent` marks a startup auto-check
     /// (#181): `pump_update_check` keeps a `Failed` outcome out of the status
     /// bar and Updates tab for these, since only manual checks should ever
     /// surface an error to the user.
     fn start_update_check(&mut self, ctx: &egui::Context, silent: bool) {
-        if self.update_checker.is_busy() {
+        if self.update_flow.checker.is_busy() {
             // A manual click racing an in-flight silent auto-check must still
             // surface that check's outcome (including a failure) once it
             // lands — never silently drop the click's intent.
             if !silent {
-                self.update_check_silent = false;
+                self.update_flow.check_silent = false;
             }
             return;
         }
-        self.update_check_silent = silent;
+        self.update_flow.check_silent = silent;
         if !silent {
             self.status = "Checking for updates…".into();
         }
-        #[cfg(test)]
-        let feed = self
-            .update_feed_base_url
-            .as_deref()
-            .map(|base_url| {
-                rpe_update::GitLabReleaseFeed::new(base_url, rpe_update::gitlab::DEFAULT_PROJECT_ID)
-            })
-            .unwrap_or_else(rpe_update::GitLabReleaseFeed::from_env);
-        #[cfg(not(test))]
-        let feed = rpe_update::GitLabReleaseFeed::from_env();
-        self.update_checker
+        let feed = self.update_flow.feed();
+        self.update_flow
+            .checker
             .start(ctx, feed, rpe_update::Channel::Stable);
     }
 
@@ -7669,13 +7599,13 @@ impl RpeApp {
     /// silent startup auto-check (#181) if `auto_check_updates` is on and the
     /// last successful check was more than 24h ago (or never happened).
     fn maybe_start_auto_check(&mut self, ctx: &egui::Context) {
-        if self.auto_check_started {
+        if self.update_flow.auto_check_started {
             return;
         }
-        self.auto_check_started = true;
+        self.update_flow.auto_check_started = true;
         if settings::should_auto_check(
-            self.settings.auto_check_updates,
-            self.update_state.last_check.as_deref(),
+            self.settings_flow.settings.auto_check_updates,
+            self.update_flow.state.last_check.as_deref(),
             chrono::Utc::now(),
         ) {
             self.start_update_check(ctx, true);
@@ -7688,10 +7618,10 @@ impl RpeApp {
     /// errors, and a failed check shouldn't clobber the last successful
     /// timestamp used for throttling.
     fn pump_update_check(&mut self) {
-        let Some(outcome) = self.update_checker.poll() else {
+        let Some(outcome) = self.update_flow.checker.poll() else {
             return;
         };
-        let silent = self.update_check_silent;
+        let silent = self.update_flow.check_silent;
         if silent && matches!(outcome, UpdateCheckOutcome::Failed(_)) {
             return;
         }
@@ -7707,16 +7637,16 @@ impl RpeApp {
         // previous successful timestamp in place rather than overwriting it
         // with a check that told us nothing.
         if !matches!(outcome, UpdateCheckOutcome::Failed(_)) {
-            self.update_state.last_check = Some(chrono::Utc::now().to_rfc3339());
-            let _ = self.update_state.save();
+            self.update_flow.state.last_check = Some(chrono::Utc::now().to_rfc3339());
+            let _ = self.update_flow.state.save();
         }
-        self.last_update_notes_summary = match &outcome {
+        self.update_flow.last_notes_summary = match &outcome {
             UpdateCheckOutcome::Available { release, .. } if !release.body.is_empty() => {
                 Some(notes_summary(&release.body))
             }
             _ => None,
         };
-        self.last_update_check = Some(outcome);
+        self.update_flow.last_check = Some(outcome);
     }
 
     /// Spawns the one-click install download for `release` (the Updates tab's
@@ -7726,7 +7656,7 @@ impl RpeApp {
     ///
     /// [`pump_update_install`]: RpeApp::pump_update_install
     fn start_update_install(&mut self, ctx: &egui::Context, release: rpe_update::Release) {
-        if self.update_installer.is_busy() {
+        if self.update_flow.installer.is_busy() {
             return;
         }
         // Same repo/owner and feed base-URL override the check uses, so the
@@ -7739,14 +7669,16 @@ impl RpeApp {
             return;
         }
         self.status = "Downloading update…".into();
-        self.update_installer.start(ctx, feed, release, dest_dir);
+        self.update_flow
+            .installer
+            .start(ctx, feed, release, dest_dir);
     }
 
     /// Absorbs a finished install download: on success, flushes state and hands
     /// off to the OS installer, then requests the app to exit; on failure,
     /// reports the error and leaves the current install untouched.
     fn pump_update_install(&mut self, ctx: &egui::Context) {
-        let Some(outcome) = self.update_installer.poll() else {
+        let Some(outcome) = self.update_flow.installer.poll() else {
             return;
         };
         let path = match outcome {
@@ -7774,7 +7706,7 @@ impl RpeApp {
         // to the app's own files. Edits already commit to the catalog
         // synchronously as they're made, so there's nothing else to flush.
         let _ = self.persist_settings();
-        let _ = self.update_state.save();
+        let _ = self.update_flow.state.save();
 
         if let Err(e) = command.spawn_detached() {
             // The installer never started, so the current install is intact —
@@ -7795,8 +7727,8 @@ impl RpeApp {
     /// toast stops nagging about it (#181) — a later check that finds a newer
     /// version still notifies, per `settings::is_dismissed`.
     fn dismiss_update(&mut self, version: &rpe_update::Version) {
-        self.update_state.skipped_version = Some(version.to_string());
-        let _ = self.update_state.save();
+        self.update_flow.state.skipped_version = Some(version.to_string());
+        let _ = self.update_flow.state.save();
     }
 
     /// Applies and saves every dirty part of the Settings overlay (keybinding
@@ -7816,17 +7748,11 @@ impl RpeApp {
 
         let mut messages = Vec::new();
 
-        #[cfg(test)]
-        let save_keymap = self.keymap_path.as_deref().map_or_else(
-            || keymap.save(),
-            |path| keymap.save_to_path(path).map(|()| path.to_path_buf()),
-        );
-        #[cfg(not(test))]
-        let save_keymap = keymap.save();
+        let save_keymap = self.settings_flow.save_keymap(&keymap);
 
         match save_keymap {
             Ok(path) => {
-                self.keymap = keymap;
+                self.settings_flow.keymap = keymap;
                 messages.push(format!("Saved keybindings to {}", path.display()));
             }
             Err(e) => {
@@ -7835,19 +7761,19 @@ impl RpeApp {
             }
         }
 
-        if overlay.auto_check_updates != self.settings.auto_check_updates
-            || overlay.clip_overlay_flash != self.settings.clip_overlay_flash
+        if overlay.auto_check_updates != self.settings_flow.settings.auto_check_updates
+            || overlay.clip_overlay_flash != self.settings_flow.settings.clip_overlay_flash
         {
-            let mut settings = self.settings.clone();
+            let mut settings = self.settings_flow.settings.clone();
             settings.auto_check_updates = overlay.auto_check_updates;
             settings.clip_overlay_flash = overlay.clip_overlay_flash;
-            let previous = std::mem::replace(&mut self.settings, settings);
+            let previous = std::mem::replace(&mut self.settings_flow.settings, settings);
             match self.persist_settings() {
                 Ok(path) => {
                     messages.push(format!("Saved settings to {}", path.display()));
                 }
                 Err(e) => {
-                    self.settings = previous;
+                    self.settings_flow.settings = previous;
                     overlay.error = Some(e);
                     return false;
                 }
@@ -7861,11 +7787,7 @@ impl RpeApp {
     }
     /// Writes the app's settings to its construction-time destination.
     fn persist_settings(&self) -> Result<PathBuf, String> {
-        let path = self
-            .settings_path
-            .as_deref()
-            .ok_or_else(|| "No config directory is available".to_string())?;
-        self.settings.save_to(path)
+        self.settings_flow.persist()
     }
 
     /// Renders `id`'s tags as removable chips plus an add field with
@@ -8346,7 +8268,8 @@ impl RpeApp {
         // Holding Shift slows every slider for fine adjustment; double-clicking
         // a slider resets it to its default.
         let fine = ui.input(|i| {
-            self.keymap
+            self.settings_flow
+                .keymap
                 .gesture_active(MouseGesture::FineAdjust, i.modifiers)
         });
 
@@ -8498,7 +8421,8 @@ impl RpeApp {
         // `resolve_clip_visibility` call happens unconditionally in
         // `develop_view` instead, reading these as inputs.
         let clip_gesture = ui.input(|i| {
-            self.keymap
+            self.settings_flow
+                .keymap
                 .gesture_active(MouseGesture::ClippingPreview, i.modifiers)
         });
         let exposure_dragging = clip_gesture && exposure_resp.is_pointer_button_down_on();
@@ -8590,7 +8514,8 @@ impl RpeApp {
         );
         edited |= masking_changed;
         let mask_gesture = ui.input(|i| {
-            self.keymap
+            self.settings_flow
+                .keymap
                 .gesture_active(MouseGesture::SharpenMaskPreview, i.modifiers)
         });
         self.sharpen_mask_view = mask_gesture && masking_resp.is_pointer_button_down_on();
@@ -9081,7 +9006,8 @@ impl RpeApp {
         if let Some(idx) = active.filter(|&i| i < count) {
             ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE).max(80.0);
             let fine = ui.input(|i| {
-                self.keymap
+                self.settings_flow
+                    .keymap
                     .gesture_active(MouseGesture::FineAdjust, i.modifiers)
             });
             let mut changed = false;
@@ -9434,7 +9360,7 @@ impl RpeApp {
             return;
         }
 
-        for action in ctx.input(|i| self.keymap.actions(InputContext::App, i)) {
+        for action in ctx.input(|i| self.settings_flow.keymap.actions(InputContext::App, i)) {
             if action == Action::ToggleDebugOverlay {
                 self.debug_overlay = !self.debug_overlay;
             }
@@ -9482,9 +9408,12 @@ impl RpeApp {
         } else {
             InputContext::Develop
         };
-        self.before_after.holding_before =
-            ctx.input(|i| self.keymap.action_active(context, i, Action::HoldBefore));
-        let actions = ctx.input(|i| self.keymap.actions(context, i));
+        self.before_after.holding_before = ctx.input(|i| {
+            self.settings_flow
+                .keymap
+                .action_active(context, i, Action::HoldBefore)
+        });
+        let actions = ctx.input(|i| self.settings_flow.keymap.actions(context, i));
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         for action in actions {
             match action {
