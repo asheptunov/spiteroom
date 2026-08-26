@@ -1,0 +1,93 @@
+//! `impl RpeApp` methods for the import overlay lifecycle (open, confirm, pump).
+//!
+//! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
+//! privacy, split out only to keep any one file and `impl` block under the
+//! architecture budgets.
+
+use super::*;
+
+impl RpeApp {
+    /// Open the import dialog. Opens blank — the dialog's own "📂 Choose
+    /// folder…" button or manual path entry is how a source gets picked — and
+    /// is a no-op if the dialog is already open, so it never clobbers
+    /// in-progress selections.
+    pub(crate) fn open_import_overlay(&mut self) {
+        self.import_flow.open();
+    }
+
+    /// Kick off a background import of the dialog's checked files and remember
+    /// its options for next time. The cheap path pre-flight runs here (the
+    /// catalog stays on the UI thread); the expensive probing starts on a
+    /// worker and [`Self::pump_import`] folds results in as they land.
+    pub(crate) fn import_checked(&mut self, ctx: &egui::Context, ov: &ImportOverlay) {
+        let picked: Vec<PathBuf> = ov
+            .rows
+            .iter()
+            .filter(|(_, checked)| *checked)
+            .map(|(c, _)| c.path.clone())
+            .collect();
+        let options = self.import_flow.remember(ov);
+        let scanned_dir = PathBuf::from(ov.dir.trim());
+        let kickoff = rpe_catalog::split_new_paths(&self.session.catalog, picked).and_then(
+            |(to_probe, already_catalogued)| {
+                let plan = rpe_catalog::ProbePlan::new(&self.session.catalog, options)?;
+                let import_id = self.session.catalog.begin_import(Some(&scanned_dir))?;
+                Ok((to_probe, already_catalogued, plan, import_id))
+            },
+        );
+        match kickoff {
+            Ok((to_probe, already_catalogued, plan, import_id)) => {
+                self.status = format!("importing {} file(s)…", to_probe.len());
+                self.import_flow.importer.start(
+                    ctx,
+                    to_probe,
+                    plan,
+                    already_catalogued,
+                    Some(import_id),
+                );
+            }
+            Err(e) => self.status = format!("import failed: {e}"),
+        }
+    }
+
+    /// Fold finished probes into the catalog and surface the outcome when the
+    /// background import ends. Runs every frame (a no-op while idle).
+    pub(crate) fn pump_import(&mut self) {
+        let pump = self.import_flow.importer.pump(&self.session.catalog);
+        // Merge just the newly-inserted rows into the snapshot so the library
+        // fills in live without reloading the whole catalog every frame:
+        // `all_assets()` is O(n) (~48 ms at 5k assets) and would stall editing
+        // during a large import (#159). Nothing is removed, so the image cache
+        // stays warm (no `images.clear()`). A canonical `reload_assets()` runs
+        // once the import settles, below, to reconcile counts and ordering.
+        if !pump.newly_imported.is_empty() {
+            for id in &pump.newly_imported {
+                if let Ok(Some(asset)) = self.session.catalog.get(*id) {
+                    self.assets.insert_sorted(asset);
+                }
+            }
+            self.imports = self.session.catalog.list_imports().unwrap_or_default();
+            self.untracked_count = self.session.catalog.count_untracked().unwrap_or(0);
+        }
+        match pump.finished {
+            Some(ImportOutcome::Done { report, cancelled }) => {
+                // In-place burst originals fully superseded by per-frame DNGs
+                // are moved to the Trash (recoverable), once every frame is
+                // verified. Skip any now unreachable (e.g. unplugged volume)
+                // rather than failing the import.
+                for container in &report.replaced_containers {
+                    if container.exists() {
+                        let _ = move_to_trash(container);
+                    }
+                }
+                // Canonical reconcile now that the import has settled: reloads
+                // from the catalog (fixes any incremental-merge drift, drops
+                // stale textures) and refreshes counts one final time.
+                self.reload_assets();
+                self.status = import_status(&report, cancelled);
+            }
+            Some(ImportOutcome::Failed(e)) => self.status = format!("import failed: {e}"),
+            None => {}
+        }
+    }
+}

@@ -1,0 +1,290 @@
+//! `impl RpeApp` methods for mask construction: adding masks, components, anchors and geometry.
+//!
+//! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
+//! privacy, split out only to keep any one file and `impl` block under the
+//! architecture budgets.
+
+use super::*;
+
+impl RpeApp {
+    /// Append a fresh empty mask and select it. Undoable like any edit.
+    pub(crate) fn add_brush_mask(&mut self) {
+        self.add_geometry_mask(empty_brush_geometry());
+    }
+
+    /// Append a single-component mask carrying `geometry`, anchored to the
+    /// current crop (#270), select it, and persist.
+    pub(crate) fn add_geometry_mask(&mut self, geometry: MaskGeometry) {
+        let anchor = self.develop.working().crop.unwrap_or_default();
+        self.push_anchored_geometry_mask(geometry, anchor);
+    }
+
+    /// As [`Self::add_geometry_mask`], but anchored to an explicit crop
+    /// rather than the current one (#270) — used to land an async Select
+    /// Subject result under the crop captured at spawn time, which may no
+    /// longer be the current crop by the time inference finishes.
+    fn push_anchored_geometry_mask(&mut self, geometry: MaskGeometry, anchor: Crop) {
+        let mut mask = Mask::from_geometry(geometry);
+        mask.components[0].anchor = Some(anchor);
+        self.push_mask(mask);
+    }
+
+    /// One-click gradient entry: enter masking (if not cropping) and immediately
+    /// create a mask of `geometry`, so a Linear/Radial mask can be started from a
+    /// cold develop panel without first clicking Brush to open the tool. A no-op
+    /// while cropping (`enter_mask_mode` won't open, so no mask is created).
+    pub(crate) fn start_geometry_mask(&mut self, geometry: MaskGeometry) {
+        self.enter_mask_mode();
+        if self.mask_edit().is_some() {
+            self.add_geometry_mask(geometry);
+        }
+    }
+
+    fn push_mask(&mut self, mask: Mask) {
+        self.develop.working_mut().masks.push(mask);
+        let idx = self.develop.working().masks.len() - 1;
+        if let Some(edit) = self.mask_edit_mut() {
+            edit.active = Some(idx);
+            edit.active_component = 0;
+            edit.overlay = None;
+        }
+        self.stage_working(DevelopAction::Mask);
+    }
+
+    /// The active mask + component indices, each clamped to what exists.
+    pub(crate) fn active_mask_component(&self) -> Option<(usize, usize)> {
+        let edit = self.mask_edit()?;
+        let mi = edit.active?;
+        let mask = self.develop.working().masks.get(mi)?;
+        if mask.components.is_empty() {
+            return None;
+        }
+        Some((mi, edit.active_component.min(mask.components.len() - 1)))
+    }
+
+    /// The active mask component's anchor crop, or the current crop when
+    /// there is no active component or it isn't anchored (#270) — the same
+    /// "`None` means the current crop" fallback [`rpe_core::mask`] applies.
+    fn active_anchor(&self) -> Crop {
+        self.active_mask_component()
+            .and_then(|(mi, ci)| self.develop.working().masks[mi].components.get(ci))
+            .and_then(|c| c.anchor)
+            .unwrap_or_else(|| self.develop.working().crop.unwrap_or_default())
+    }
+
+    /// Display uv → the active component's anchor uv (#270). `full` is the
+    /// displayed frame's size (see [`oriented_from_view`]); identity when the
+    /// active component's anchor equals the current crop, which is the
+    /// overwhelmingly common case (a component just authored, or one never
+    /// anchored under an older crop).
+    pub(crate) fn to_anchor_uv(&self, uv: [f32; 2], full: egui::Vec2) -> [f32; 2] {
+        let view = self.develop.working().crop.unwrap_or_default();
+        let anchor = self.active_anchor();
+        let (ow, oh) = oriented_from_view(full, view);
+        view.remap_uv(&anchor, uv, ow, oh)
+    }
+
+    /// The active component's anchor uv → display uv (#270) — the exact
+    /// inverse of [`Self::to_anchor_uv`], used to draw a component's own
+    /// stored (anchor-space) geometry at its correct on-screen position.
+    pub(crate) fn to_display_uv(&self, uv: [f32; 2], full: egui::Vec2) -> [f32; 2] {
+        let view = self.develop.working().crop.unwrap_or_default();
+        let anchor = self.active_anchor();
+        let (ow, oh) = oriented_from_view(full, view);
+        anchor.remap_uv(&view, uv, ow, oh)
+    }
+
+    /// Convert a brush size (fraction of the *current view's* long edge, what
+    /// the size slider means to the user) into the fraction of the active
+    /// component's anchor frame that spans the same on-screen pixel extent
+    /// (#270) — so a stroke painted onto a component anchored under an older
+    /// crop keeps the radius the user actually set.
+    pub(crate) fn remap_size_to_anchor(&self, size: f32, full: egui::Vec2) -> f32 {
+        let view = self.develop.working().crop.unwrap_or_default();
+        let anchor = self.active_anchor();
+        let (ow, oh) = oriented_from_view(full, view);
+        view.remap_size(&anchor, size, ow, oh)
+    }
+
+    /// Add a combine component (`Add` by default) to the active mask,
+    /// anchored to the current crop (#270), and select it — Lightroom's "add
+    /// to / subtract from" a mask.
+    pub(crate) fn add_component(&mut self, geometry: MaskGeometry, op: CombineOp) {
+        let anchor = self.develop.working().crop.unwrap_or_default();
+        let Some(mi) = self.mask_edit().and_then(|e| e.active) else {
+            return;
+        };
+        let Some(mask) = self.develop.working_mut().masks.get_mut(mi) else {
+            return;
+        };
+        mask.components
+            .push(MaskComponent::anchored(geometry, op, anchor));
+        let ci = mask.components.len() - 1;
+        if let Some(edit) = self.mask_edit_mut() {
+            edit.active_component = ci;
+            edit.overlay = None;
+        }
+        self.stage_working(DevelopAction::Mask);
+    }
+
+    /// Render one compact Lightroom-style component-operation menu. Synchronous
+    /// geometry choices return through `ComponentAction` so the caller can
+    /// apply them after the panel has finished borrowing its widgets; AI
+    /// choices start the existing worker after the popup closes.
+    pub(crate) fn component_operation_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        mask_idx: usize,
+        op: CombineOp,
+        subject_input: Option<(rpe_catalog::AssetId, std::path::PathBuf)>,
+        subject_busy: bool,
+    ) -> Option<ComponentAction> {
+        let (label, hint) = match op {
+            CombineOp::Add => ("Add", "Add another mask component to the active mask"),
+            CombineOp::Subtract => (
+                "Subtract",
+                "Remove another mask component from the active mask",
+            ),
+            CombineOp::Intersect => (
+                "Intersect with",
+                "Keep only the overlap between the active mask and another component",
+            ),
+        };
+        let mut action = None;
+        let mut ai_choice = None;
+        let menu = ui.menu_button(label, |ui| {
+            ui.set_min_width(150.0);
+            ui.label("Choose a mask component");
+            ui.separator();
+            for (name, geometry, option_hint) in [
+                (
+                    "Brush",
+                    empty_brush_geometry(),
+                    "Paint this component on the photo",
+                ),
+                (
+                    "Linear",
+                    default_linear_geometry(),
+                    "Use a linear gradient component",
+                ),
+                (
+                    "Radial",
+                    default_radial_geometry(),
+                    "Use a radial gradient component",
+                ),
+                (
+                    "Rectangle",
+                    default_rect_geometry(),
+                    "Constrain the component to an axis-aligned rectangle",
+                ),
+            ] {
+                if ui.button(name).on_hover_text(option_hint).clicked() {
+                    action = Some(ComponentAction::Add(geometry, op));
+                    ui.close();
+                }
+            }
+            if let Some((asset, path)) = &subject_input {
+                ui.separator();
+                // Every AI Select entry (#236), not just Subject/Background.
+                for ai in subject_select::AiTarget::ALL {
+                    if ui
+                        .add_enabled(!subject_busy, egui::Button::new(ai.label()))
+                        .on_hover_text(ai.tooltip())
+                        .clicked()
+                    {
+                        ai_choice = Some((*asset, path.clone(), ai));
+                        ui.close();
+                    }
+                }
+            }
+        });
+        menu.response.on_hover_text(hint);
+        if let Some((asset, path, ai)) = ai_choice {
+            self.start_subject_component(ui.ctx(), asset, path, mask_idx, op, ai);
+        }
+        action
+    }
+
+    /// Launch an AI selection as a combine component on mask `mask_idx` with the
+    /// given op — the async equivalent of an `Add`/`Subtract`/`Intersect` tool
+    /// button. The op rides `SubjectTarget` so it survives the off-thread job and
+    /// is applied when the baked raster lands (see `pump_subject_select`). The
+    /// current crop is captured now as the raster's anchor (#270) — the same
+    /// clone-point as the settings the worker renders with (`self.develop.working()`),
+    /// since the raster's grid spans the frame it was segmented from, which
+    /// may no longer be the current crop by the time inference finishes.
+    fn start_subject_component(
+        &mut self,
+        ctx: &egui::Context,
+        asset: rpe_catalog::AssetId,
+        path: std::path::PathBuf,
+        mask_idx: usize,
+        op: CombineOp,
+        ai: subject_select::AiTarget,
+    ) {
+        self.subject_error = None;
+        let anchor = self.develop.working().crop.unwrap_or_default();
+        self.subject.start(
+            ctx,
+            path,
+            self.develop.working().clone(),
+            subject_select::SubjectTarget {
+                asset,
+                kind: subject_select::SubjectTargetKind::AddToMask(mask_idx),
+                op,
+                ai,
+                anchor,
+            },
+        );
+    }
+
+    /// Absorb a finished Select Subject job: attach the baked raster to the
+    /// target captured at click time, re-validated against the present — the
+    /// photo may have changed and the target mask may be gone by the time
+    /// inference lands.
+    pub(crate) fn pump_subject_select(&mut self) {
+        let Some(outcome) = self.subject.poll() else {
+            return;
+        };
+        match outcome {
+            Ok((geometry, target)) => {
+                self.subject_error = None;
+                if self.session.active_id() != Some(target.asset) {
+                    // The user moved on; a subject raster is only meaningful
+                    // for the photo it was segmented from.
+                    self.status =
+                        "Select Subject finished after the photo changed; discarded.".to_string();
+                    return;
+                }
+                match target.kind {
+                    subject_select::SubjectTargetKind::AddToMask(mi)
+                        if mi < self.develop.working().masks.len() =>
+                    {
+                        // Directly by index — the mask may no longer be the
+                        // active one, but it's still the one the user asked on.
+                        self.develop.working_mut().masks[mi]
+                            .components
+                            .push(MaskComponent::anchored(geometry, target.op, target.anchor));
+                        let ci = self.develop.working().masks[mi].components.len() - 1;
+                        if let Some(edit) = self.mask_edit_mut() {
+                            if edit.active == Some(mi) {
+                                edit.active_component = ci;
+                            }
+                            edit.overlay = None;
+                        }
+                        self.stage_working(DevelopAction::Mask);
+                    }
+                    // Target mask deleted mid-flight: land the result as a
+                    // fresh mask rather than dropping ~a minute of work. Still
+                    // anchored to the crop captured at spawn (#270), not
+                    // whatever the current crop is now.
+                    subject_select::SubjectTargetKind::AddToMask(_)
+                    | subject_select::SubjectTargetKind::NewMask => {
+                        self.push_anchored_geometry_mask(geometry, target.anchor)
+                    }
+                }
+            }
+            Err(e) => self.subject_error = Some(e),
+        }
+    }
+}
