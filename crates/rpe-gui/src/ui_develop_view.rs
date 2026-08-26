@@ -1,0 +1,282 @@
+//! `impl RpeApp` methods for the develop view shell and scroll-zoom.
+//!
+//! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
+//! privacy, split out only to keep any one file and `impl` block under the
+//! architecture budgets.
+
+use super::*;
+
+impl RpeApp {
+    pub(crate) fn develop_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(active_id) = self.session.active_id() else {
+            self.preview_state.filmstrip_mut().set_fullscreen(false);
+            self.session.enter_module(Module::Library);
+            return;
+        };
+
+        // Fullscreen shows only the image: skip the filmstrip and the controls
+        // sidebar so the CentralPanel below fills the window.
+        if !self.preview_state.filmstrip().fullscreen() {
+            // Laid out first so the strip spans the window's full width, running
+            // under both the preview and the sidebar (Lightroom's filmstrip).
+            // Resizable (#323): dragging the top edge changes the strip's
+            // height between FILMSTRIP_MIN_HEIGHT and FILMSTRIP_MAX_HEIGHT.
+            // `default_size` only seeds the very first render — egui then
+            // tracks the dragged size itself — but we also mirror the live
+            // rect back into `filmstrip_height` every frame so `filmstrip()`
+            // can derive cell sizing from it and the value survives photo
+            // switches and fullscreen toggles without relying on egui's
+            // internal panel memory.
+            let filmstrip_response = egui::Panel::bottom("filmstrip")
+                .resizable(true)
+                .default_size(self.preview_state.filmstrip().height())
+                .size_range(FILMSTRIP_MIN_HEIGHT..=FILMSTRIP_MAX_HEIGHT)
+                .show_inside(ui, |ui| {
+                    // `Panel::show_inside` persists its content response rect
+                    // as the next panel size. The horizontal ScrollArea only
+                    // asks for its content's natural height, so without this
+                    // fill constraint every frame shrinks the panel back to
+                    // the minimum and discards a resize drag.
+                    ui.set_min_height(ui.max_rect().height());
+                    self.filmstrip(ui, ctx);
+                });
+            self.preview_state.filmstrip_mut().set_height(
+                filmstrip_response
+                    .response
+                    .rect
+                    .height()
+                    .clamp(FILMSTRIP_MIN_HEIGHT, FILMSTRIP_MAX_HEIGHT),
+            );
+
+            egui::Panel::right("develop_panel")
+                .resizable(true)
+                .default_size(360.0)
+                .size_range(300.0..=560.0)
+                .show_inside(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        self.develop_controls(ui, active_id);
+                    });
+                });
+        } else {
+            // The Basic tone panel (source of alt-drag clip previews) doesn't
+            // run in fullscreen, so a drag that was live when fullscreen was
+            // entered can't be tracked anymore - treat it as released rather
+            // than leaving stale `true` values from the last real frame.
+            self.preview_state.clip_mut().clear_alt();
+        }
+
+        // Resolved unconditionally (fullscreen or not) so the hold hotkey and
+        // sticky toggle/triangle state keep working even with the Basic panel
+        // hidden - only the alt-drag inputs go away in fullscreen (above).
+        let clip_hold = ctx.input(|i| {
+            self.settings_flow
+                .keymap
+                .action_active(InputContext::Develop, i, Action::ClipHold)
+        });
+        self.preview_state.clip_mut().resolve(clip_hold);
+
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            let Some((path, original_missing)) = self
+                .asset(active_id)
+                .map(|a| (a.path.clone(), effective_missing(a)))
+            else {
+                return;
+            };
+            if original_missing {
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.heading("Original file not found");
+                        ui.label(path.display().to_string());
+                        ui.add_space(8.0);
+                        if ui.button("Find missing photo...").clicked() {
+                            self.relink_missing_asset_from_file(active_id);
+                        }
+                        if ui.button("Find missing folder...").clicked() {
+                            self.relink_missing_asset_from_folder(active_id);
+                        }
+                    });
+                });
+                return;
+            }
+            // While cropping, render the full frame (crop disabled) so the rect
+            // can be dragged back out to the original bounds; commit re-applies
+            // it. The downsample still follows the live zoom — only once a real
+            // render has reported full resolution: sizing off the embedded-JPEG
+            // stand-in would kick off a needlessly fine render on every photo
+            // switch.
+            //
+            // Every preview cache lookup below is also keyed on `version` —
+            // the active Develop version, not just the asset — so switching
+            // versions of the same photo never shows the previous version's
+            // stale render/histogram/before-texture (#276). `sync_working`
+            // guarantees `working_version` matches `active_id` by the time
+            // this runs; fall back to a version that can't match any cache
+            // entry if it's somehow unset yet (first frame after a load
+            // error), rather than aliasing version 0 with a real version.
+            let version = self.develop.working_version.unwrap_or(-1);
+            let cropping = self.crop_edit().is_some();
+            let full_frame;
+            let downsample = self
+                .preview_state
+                .preview()
+                .full_size_for(active_id, version, &path)
+                .and(self.preview_state.zoom().render_downsample());
+            let settings = if cropping {
+                full_frame = DevelopSettings {
+                    crop: None,
+                    ..self.develop.working().clone()
+                };
+                &full_frame
+            } else {
+                self.develop.working()
+            };
+            // While the Masking slider is alt-dragged, show the edge-mask
+            // overlay in place of the photo (never during crop mode, which
+            // needs the real frame under its rect).
+            let mask_view = self.preview_state.sharpen_mask_view() && !cropping;
+            let mask_overlay = (!cropping && !mask_view)
+                .then(|| {
+                    self.mask_edit()
+                        .filter(|edit| edit.show_overlay)
+                        .and_then(|edit| edit.active)
+                })
+                .flatten();
+            self.preview_state.preview_mut().update(
+                ctx,
+                active_id,
+                version,
+                &path,
+                settings,
+                PreviewOptions {
+                    downsample,
+                    sharpen_mask: mask_view,
+                    mask_overlay,
+                },
+            );
+
+            let mask_before_settings = self.mask_before_settings();
+            // The one gate for #245: a comparison shell reaches the renderer
+            // only from Edit/Versions. See [`Self::comparison`].
+            let compare = self.comparison();
+            let before_settings = mask_before_settings
+                .unwrap_or_else(|| before_compare_settings(self.develop.working()));
+            if compare.needs_before() {
+                // Comparison views always show the photo, never coverage tint.
+                // In Mask mode this recipe omits only the active mask; generic
+                // Develop comparison still renders the as-shot baseline.
+                self.preview_state.before_preview_mut().update(
+                    ctx,
+                    active_id,
+                    version,
+                    &path,
+                    &before_settings,
+                    PreviewOptions {
+                        downsample,
+                        ..Default::default()
+                    },
+                );
+            }
+
+            let rendering = self.preview_state.preview().is_rendering()
+                || (compare.needs_before() && self.preview_state.before_preview().is_rendering());
+            let err = self
+                .preview_state
+                .preview()
+                .error()
+                .or_else(|| {
+                    compare
+                        .needs_before()
+                        .then(|| self.preview_state.before_preview().error())
+                        .flatten()
+                })
+                .map(str::to_string);
+            // Show the live render; until it lands, fall back to the embedded JPEG.
+            let fallback = self.images.preview(ctx, active_id, &path);
+            let after_tex = self
+                .preview_state
+                .preview()
+                .texture_for(active_id, version, &path)
+                .cloned()
+                .or_else(|| fallback.clone());
+            let before_tex = compare.needs_before().then(|| {
+                self.preview_state
+                    .before_preview()
+                    .texture_for(active_id, version, &path)
+                    .cloned()
+                    .or_else(|| fallback.clone())
+            });
+
+            if let Some(after_tex) = after_tex {
+                let full = self
+                    .preview_state
+                    .preview()
+                    .full_size_for(active_id, version, &path)
+                    .or_else(|| self.asset(active_id).map(asset_preview_full_size))
+                    .unwrap_or_else(|| after_tex.size_vec2());
+                // Only present when at least one overlay is actually visible
+                // this frame - the resolution already happened in
+                // `develop_controls` earlier this same frame. Whether a real
+                // render has landed (the fallback embedded-JPEG texture has no
+                // matching RGBA buffer to classify) is settled inside the
+                // painter, by `clip_split` returning `None` for the buffer.
+                let clip_source = self.preview_state.clip().any_visible().then_some((
+                    active_id,
+                    version,
+                    path.as_path(),
+                ));
+                let clip_generation = self.preview_state.preview().shown_generation();
+                self.preview_image(
+                    ui,
+                    ctx,
+                    PreviewFrame {
+                        full,
+                        after_tex: &after_tex,
+                        before_tex: before_tex.flatten(),
+                        compare,
+                        clip_source,
+                        clip_generation,
+                    },
+                );
+            } else if let Some(e) = &err {
+                ui.centered_and_justified(|ui| {
+                    ui.colored_label(egui::Color32::LIGHT_RED, format!("render failed: {e}"))
+                });
+            } else {
+                ui.centered_and_justified(|ui| ui.label("(rendering...)"));
+            }
+
+            if rendering {
+                egui::Area::new(egui::Id::new("render_status"))
+                    .anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 12.0))
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("rendering…");
+                            });
+                        });
+                    });
+            }
+        });
+
+        // Crop-mode edits land in `working` immediately…
+        self.write_through_crop();
+        // …and, like a slider edit, snapshot for undo once the drag settles.
+        self.record_history(ctx);
+    }
+
+    /// Ctrl+scroll (or pinch) zoom about the pointer, while `resp` is
+    /// hovered. Shared by the ordinary preview gesture set and crop mode,
+    /// which otherwise routes pointer interaction through its own overlay.
+    pub(crate) fn zoom_on_scroll(&mut self, ui: &egui::Ui, resp: &egui::Response) {
+        if !resp.hovered() {
+            return;
+        }
+        let factor = ui.input(|i| i.zoom_delta());
+        if factor != 1.0 {
+            self.preview_state
+                .zoom_mut()
+                .zoom_by(factor, resp.hover_pos());
+        }
+    }
+}
