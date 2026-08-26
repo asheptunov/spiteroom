@@ -168,7 +168,7 @@ note = "1097 production lines / 400"
 [[debt]]
 id = "file-production-lines:crates/rpe-gui/src/main.rs"
 issue = 386
-note = "3814 production lines / 400"
+note = "2418 production lines / 400"
 
 [[debt]]
 id = "file-production-lines:crates/rpe-intake/src/contract.rs"
@@ -238,7 +238,7 @@ note = "1097 lines / 600"
 [[debt]]
 id = "file-total-lines:crates/rpe-gui/src/main.rs"
 issue = 386
-note = "3814 lines / 600"
+note = "2418 lines / 600"
 
 [[debt]]
 id = "file-total-lines:crates/rpe-intake/src/contract.rs"
@@ -253,7 +253,7 @@ note = "1401 lines / 50"
 [[debt]]
 id = "main-lines:crates/rpe-gui/src/main.rs"
 issue = 386
-note = "3814 lines / 50"
+note = "2418 lines / 50"
 
 [[debt]]
 id = "test-sibling-lines:crates/rpe-core/src/mask_tests.rs"
@@ -288,7 +288,7 @@ note = "1744 impl lines / 400 (crates/rpe-catalog/src/store.rs)"
 [[debt]]
 id = "type-impl-lines:rpe-gui::RpeApp"
 issue = 373
-note = "7983 impl lines / 400 (crates/rpe-gui/src/main.rs)"
+note = "7988 impl lines / 400 (crates/rpe-gui/src/main.rs)"
 
 [[debt]]
 id = "type-methods:rpe-catalog::Catalog"
