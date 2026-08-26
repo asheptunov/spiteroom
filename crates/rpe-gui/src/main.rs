@@ -1641,6 +1641,76 @@ impl RpeApp {
     }
 
     fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
+        self.develop_header_controls(ui, id);
+
+        ui.separator();
+        ui.label(egui::RichText::new("Develop tools").strong());
+        ui.horizontal(|ui| {
+            for (mode, label) in [
+                (DevelopToolMode::Edit, "Edit"),
+                (DevelopToolMode::Crop, "Crop"),
+                (DevelopToolMode::Mask, "Mask"),
+                (DevelopToolMode::Versions, "Versions"),
+            ] {
+                if ui
+                    .selectable_label(self.tool_mode() == mode, label)
+                    .clicked()
+                {
+                    self.set_develop_tool_mode(mode);
+                }
+            }
+        });
+        ui.small("Edits live-render immediately and save when each action settles.");
+
+        if self.tool_mode() == DevelopToolMode::Versions {
+            self.versions_controls(ui);
+            return;
+        }
+
+        self.develop_compare_controls(ui);
+        self.develop_crop_controls(ui);
+
+        if self.tool_mode() != DevelopToolMode::Edit {
+            if self.tool_mode() == DevelopToolMode::Mask {
+                self.masking_controls(ui);
+            }
+            return;
+        }
+
+        self.develop_histogram(ui, id);
+
+        // Holding Shift slows every slider for fine adjustment; double-clicking
+        // a slider resets it to its default.
+        let fine = ui.input(|i| {
+            self.settings_flow
+                .keymap
+                .gesture_active(MouseGesture::FineAdjust, i.modifiers)
+        });
+
+        // Make slider rails fill the (resizable) pane, leaving room for the value
+        // box and label that egui lays out to their right.
+        ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE).max(80.0);
+
+        self.develop_profile_controls(ui);
+        self.develop_wb_controls(ui, id, fine);
+
+        let mut edited = self.develop_tone_controls(ui, fine);
+        edited |= self.develop_detail_controls(ui, fine);
+        if edited {
+            self.stage_working(DevelopAction::Auto);
+        }
+
+        ui.separator();
+        if ui.button("Reset develop").clicked() {
+            self.develop
+                .replace_working(DevelopSettings::default(), &mut self.canvas);
+            self.stage_working(DevelopAction::Reset);
+            self.commit_edit();
+        }
+    }
+
+    /// Header/cull block: metadata heading, rating, flag, colour label, tags.
+    fn develop_header_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- header / cull ---
         if let Some(a) = self.asset(id) {
             ui.heading(truncate(&a.display_name(), 28));
@@ -1729,31 +1799,10 @@ impl RpeApp {
 
         ui.separator();
         self.tag_editor(ui, id);
+    }
 
-        ui.separator();
-        ui.label(egui::RichText::new("Develop tools").strong());
-        ui.horizontal(|ui| {
-            for (mode, label) in [
-                (DevelopToolMode::Edit, "Edit"),
-                (DevelopToolMode::Crop, "Crop"),
-                (DevelopToolMode::Mask, "Mask"),
-                (DevelopToolMode::Versions, "Versions"),
-            ] {
-                if ui
-                    .selectable_label(self.tool_mode() == mode, label)
-                    .clicked()
-                {
-                    self.set_develop_tool_mode(mode);
-                }
-            }
-        });
-        ui.small("Edits live-render immediately and save when each action settles.");
-
-        if self.tool_mode() == DevelopToolMode::Versions {
-            self.versions_controls(ui);
-            return;
-        }
-
+    /// Before/after comparison controls (Single/Wipe/Split shells).
+    fn develop_compare_controls(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         let comparison_enabled = self.tool_mode() == DevelopToolMode::Edit;
         ui.add_enabled_ui(comparison_enabled, |ui| {
@@ -1810,7 +1859,10 @@ impl RpeApp {
                 );
             }
         });
+    }
 
+    /// Crop workspace: enter/apply/cancel/reset, orientation, aspect ratio.
+    fn develop_crop_controls(&mut self, ui: &mut egui::Ui) {
         // --- Crop workspace ---
         if self.tool_mode() == DevelopToolMode::Crop {
             ui.horizontal(|ui| {
@@ -1925,14 +1977,10 @@ impl RpeApp {
                 }
             }
         }
+    }
 
-        if self.tool_mode() != DevelopToolMode::Edit {
-            if self.tool_mode() == DevelopToolMode::Mask {
-                self.masking_controls(ui);
-            }
-            return;
-        }
-
+    /// Live-render histogram with per-channel clip summary and sticky toggles.
+    fn develop_histogram(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- Histogram (of the live render, so it reflects every edit) ---
         ui.horizontal(|ui| {
             ui.label("Histogram");
@@ -1984,19 +2032,10 @@ impl RpeApp {
             ui.painter()
                 .rect_filled(rect, 4.0, egui::Color32::from_gray(20));
         }
+    }
 
-        // Holding Shift slows every slider for fine adjustment; double-clicking
-        // a slider resets it to its default.
-        let fine = ui.input(|i| {
-            self.settings_flow
-                .keymap
-                .gesture_active(MouseGesture::FineAdjust, i.modifiers)
-        });
-
-        // Make slider rails fill the (resizable) pane, leaving room for the value
-        // box and label that egui lays out to their right.
-        ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE).max(80.0);
-
+    /// Profile picker (Camera / Monochrome / Linear base look).
+    fn develop_profile_controls(&mut self, ui: &mut egui::Ui) {
         // --- Profile (the base look everything else sits on) ---
         let profile_label = |p: Profile| match p {
             Profile::Camera => "Camera default",
@@ -2018,7 +2057,10 @@ impl RpeApp {
         if self.develop.working().profile != before {
             self.stage_working(DevelopAction::Auto);
         }
+    }
 
+    /// White balance: As-shot / Custom with Temp and Tint sliders.
+    fn develop_wb_controls(&mut self, ui: &mut egui::Ui, id: AssetId, fine: bool) {
         // --- White balance ---
         // The camera's as-shot WB as a Lightroom-scale (temperature, tint)
         // label, so the panel can show the numbers in As-shot mode and seed
@@ -2085,7 +2127,11 @@ impl RpeApp {
             };
             self.stage_working(DevelopAction::Auto);
         }
+    }
 
+    /// Tone/colour sliders (exposure, contrast, HSL-ish, colour grading).
+    /// Returns whether any control changed, for the caller to stage once.
+    fn develop_tone_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
         // --- Tone / color sliders ---
         // Defaults drive double-click-to-reset; every adjustment defaults to 0.
         let d = DevelopSettings::default();
@@ -2180,11 +2226,20 @@ impl RpeApp {
             fine,
         );
 
+        edited
+    }
+
+    /// Detail panel: AI denoise, sharpening, and manual noise reduction.
+    /// Returns whether any control changed, for the caller to stage once.
+    fn develop_detail_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
         // --- Detail (sharpening) ---
         // Lightroom's Detail panel, with its raw-file defaults pre-applied
         // (capture sharpening). Holding the mask-preview modifier (Alt) while
         // dragging Masking swaps the preview for the edge-mask overlay:
         // white = sharpened, black = suppressed.
+        let d = DevelopSettings::default();
+        let w = self.develop.working_mut();
+        let mut edited = false;
         ui.separator();
         ui.label("Detail");
         ui.horizontal(|ui| {
@@ -2258,17 +2313,7 @@ impl RpeApp {
             );
         });
 
-        if edited {
-            self.stage_working(DevelopAction::Auto);
-        }
-
-        ui.separator();
-        if ui.button("Reset develop").clicked() {
-            self.develop
-                .replace_working(DevelopSettings::default(), &mut self.canvas);
-            self.stage_working(DevelopAction::Reset);
-            self.commit_edit();
-        }
+        edited
     }
 
     /// The Masking panel section: enter/leave the tool, pick/add/delete masks,
@@ -2353,6 +2398,57 @@ impl RpeApp {
         let count = self.develop.working().masks.len();
         let active = self.mask_edit().and_then(|e| e.active);
         let mut mask_action: Option<MaskAction> = None;
+        self.masking_mask_list(
+            ui,
+            count,
+            active,
+            &subject_input,
+            subject_busy,
+            &mut mask_action,
+        );
+
+        // --- active-mask editor ---
+        if let Some(idx) = active.filter(|&i| i < count) {
+            self.masking_active_mask_editor(
+                ui,
+                idx,
+                &subject_input,
+                subject_busy,
+                &mut mask_action,
+            );
+        } else {
+            ui.small("No mask yet — add a Brush, Linear, or Radial mask above.");
+        }
+
+        match mask_action {
+            Some(MaskAction::Select(i)) => {
+                if let Some(edit) = self.mask_edit_mut() {
+                    edit.active = Some(i);
+                    edit.active_component = 0;
+                    edit.handle_drag = None;
+                    edit.overlay = None;
+                }
+            }
+            Some(MaskAction::Add) => self.add_brush_mask(),
+            Some(MaskAction::AddGeometry(g)) => self.add_geometry_mask(g),
+            Some(MaskAction::Delete) => self.delete_active_mask(),
+            Some(MaskAction::Move(from, to)) => self.move_mask(from, to),
+            None => {}
+        }
+    }
+
+    /// The mask layer list, Add/AI-Select row, subject status, and coverage
+    /// overlay toggle. Records any pick/add/reorder into `mask_action`.
+    #[allow(clippy::type_complexity)]
+    fn masking_mask_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        count: usize,
+        active: Option<usize>,
+        subject_input: &Option<(AssetId, std::path::PathBuf)>,
+        subject_busy: bool,
+        mask_action: &mut Option<MaskAction>,
+    ) {
         if count > 1 {
             ui.small("Masks apply top-to-bottom; a lower row paints over the ones above it where they overlap.");
         }
@@ -2363,7 +2459,7 @@ impl RpeApp {
                     .selectable_label(active == Some(i), format!("{} · {kind}", i + 1))
                     .clicked()
                 {
-                    mask_action = Some(MaskAction::Select(i));
+                    *mask_action = Some(MaskAction::Select(i));
                 }
                 // Reorder controls: ▲ moves a mask earlier (painted under), ▼
                 // later (painted on top). Disabled at the ends.
@@ -2372,14 +2468,14 @@ impl RpeApp {
                     .on_hover_text("Move up (apply earlier / under)")
                     .clicked()
                 {
-                    mask_action = Some(MaskAction::Move(i, i - 1));
+                    *mask_action = Some(MaskAction::Move(i, i - 1));
                 }
                 if ui
                     .add_enabled(i + 1 < count, egui::Button::new("▼").small())
                     .on_hover_text("Move down (apply later / on top)")
                     .clicked()
                 {
-                    mask_action = Some(MaskAction::Move(i, i + 1));
+                    *mask_action = Some(MaskAction::Move(i, i + 1));
                 }
             });
         }
@@ -2390,21 +2486,21 @@ impl RpeApp {
                 .on_hover_text("A painted brush mask")
                 .clicked()
             {
-                mask_action = Some(MaskAction::Add);
+                *mask_action = Some(MaskAction::Add);
             }
             if ui
                 .button("Linear")
                 .on_hover_text("A linear gradient — drag its handles on the photo")
                 .clicked()
             {
-                mask_action = Some(MaskAction::AddGeometry(default_linear_geometry()));
+                *mask_action = Some(MaskAction::AddGeometry(default_linear_geometry()));
             }
             if ui
                 .button("Radial")
                 .on_hover_text("A radial (elliptical) gradient — drag its handles on the photo")
                 .clicked()
             {
-                mask_action = Some(MaskAction::AddGeometry(default_radial_geometry()));
+                *mask_action = Some(MaskAction::AddGeometry(default_radial_geometry()));
             }
             if let Some((id, path)) = &subject_input {
                 // One menu for every AI selection (#236), rather than a button
@@ -2459,9 +2555,20 @@ impl RpeApp {
                 edit.show_overlay = show_overlay;
             }
         }
+    }
 
-        // --- active-mask editor ---
-        if let Some(idx) = active.filter(|&i| i < count) {
+    /// The active mask's editor: delete/invert/opacity, the component list and
+    /// operation menus, the active component, and its local adjustments.
+    #[allow(clippy::type_complexity)]
+    fn masking_active_mask_editor(
+        &mut self,
+        ui: &mut egui::Ui,
+        idx: usize,
+        subject_input: &Option<(AssetId, std::path::PathBuf)>,
+        subject_busy: bool,
+        mask_action: &mut Option<MaskAction>,
+    ) {
+        {
             ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE).max(80.0);
             let fine = ui.input(|i| {
                 self.settings_flow
@@ -2473,7 +2580,7 @@ impl RpeApp {
 
             ui.horizontal(|ui| {
                 if ui.button("Delete mask").clicked() {
-                    mask_action = Some(MaskAction::Delete);
+                    *mask_action = Some(MaskAction::Delete);
                 }
                 let m = &mut self.develop.working_mut().masks[idx];
                 changed |= ui
@@ -2532,216 +2639,10 @@ impl RpeApp {
             }
 
             // --- active component: combine op, invert, geometry controls ---
-            if ci < ncomp {
-                if ci > 0 {
-                    let mut op = self.develop.working().masks[idx].components[ci].op;
-                    egui::ComboBox::from_label("Combine")
-                        .selected_text(combine_op_label(op))
-                        .show_ui(ui, |ui| {
-                            for o in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
-                                ui.selectable_value(&mut op, o, combine_op_label(o));
-                            }
-                        });
-                    if op != self.develop.working().masks[idx].components[ci].op {
-                        self.develop.working_mut().masks[idx].components[ci].op = op;
-                        changed = true;
-                    }
-                }
-                changed |= ui
-                    .checkbox(
-                        &mut self.develop.working_mut().masks[idx].components[ci].invert,
-                        "Invert this component",
-                    )
-                    .changed();
-
-                let is_brush = matches!(
-                    self.develop.working_mut().masks[idx].components[ci].geometry,
-                    MaskGeometry::Brush { .. }
-                );
-                if is_brush {
-                    ui.label("Brush");
-                    let bd = BrushParams::default();
-                    // `brush` (mask_edit) and the masks Vec are disjoint fields.
-                    let brush = &mut self.mask_edit_mut().expect("masking").brush;
-                    slider(ui, "Size", &mut brush.size, 0.005..=0.5, bd.size, fine);
-                    slider(
-                        ui,
-                        "Feather",
-                        &mut brush.feather,
-                        0.0..=1.0,
-                        bd.feather,
-                        fine,
-                    );
-                    slider(ui, "Flow", &mut brush.flow, 0.0..=1.0, bd.flow, fine);
-                    slider(
-                        ui,
-                        "Density",
-                        &mut brush.density,
-                        0.0..=1.0,
-                        bd.density,
-                        fine,
-                    );
-                    ui.checkbox(&mut brush.erase, "Erase")
-                        .on_hover_text("Subtract strokes from this component");
-                    ui.checkbox(&mut brush.auto_mask, "Auto Mask")
-                        .on_hover_text(
-                            "Auto Mask — limit each dab to colors like the one under the brush \
-                         center, so strokes stop at edges",
-                        );
-                } else {
-                    ui.small("Drag the handles on the photo to position it.");
-                    match &mut self.develop.working_mut().masks[idx].components[ci].geometry {
-                        MaskGeometry::Radial { feather, .. } => {
-                            changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.5, fine);
-                        }
-                        MaskGeometry::Rect { feather, .. } => {
-                            changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.0, fine);
-                        }
-                        _ => {}
-                    }
-                }
-
-                // --- range refinement (luminance/color) ---
-                ui.separator();
-                let mut has_range = self.develop.working().masks[idx].components[ci]
-                    .range
-                    .is_some();
-                if ui
-                    .checkbox(&mut has_range, "Range")
-                    .on_hover_text(
-                        "Keep coverage only where the pixel's luminance/color is in range",
-                    )
-                    .changed()
-                {
-                    self.develop.working_mut().masks[idx].components[ci].range =
-                        has_range.then(RangeMask::default);
-                    changed = true;
-                }
-                if let Some(range) = &mut self.develop.working_mut().masks[idx].components[ci].range
-                {
-                    let mut channel = range.channel;
-                    egui::ComboBox::from_label("Channel")
-                        .selected_text(range_channel_label(channel))
-                        .show_ui(ui, |ui| {
-                            for ch in [
-                                RangeChannel::Luminance,
-                                RangeChannel::Red,
-                                RangeChannel::Green,
-                                RangeChannel::Blue,
-                            ] {
-                                ui.selectable_value(&mut channel, ch, range_channel_label(ch));
-                            }
-                        });
-                    if channel != range.channel {
-                        range.channel = channel;
-                        changed = true;
-                    }
-                    changed |= slider(ui, "Low", &mut range.low, 0.0..=1.0, 0.0, fine);
-                    changed |= slider(ui, "High", &mut range.high, 0.0..=1.0, 1.0, fine);
-                    changed |= slider(
-                        ui,
-                        "Range feather",
-                        &mut range.feather,
-                        0.0..=1.0,
-                        0.25,
-                        fine,
-                    );
-                }
-            }
+            changed |= self.masking_active_component(ui, idx, ci, ncomp, fine);
 
             // --- local adjustments (reuse the develop slider widgets) ---
-            ui.separator();
-            ui.label("Adjustments");
-            let d = LocalAdjustments::default();
-            let a = &mut self.develop.working_mut().masks[idx].adjustments;
-            changed |= slider(
-                ui,
-                "Exposure",
-                &mut a.exposure,
-                -5.0..=5.0,
-                d.exposure,
-                fine,
-            );
-            changed |= slider(
-                ui,
-                "Contrast",
-                &mut a.contrast,
-                -100.0..=100.0,
-                d.contrast,
-                fine,
-            );
-            changed |= slider(
-                ui,
-                "Highlights",
-                &mut a.highlights,
-                -100.0..=100.0,
-                d.highlights,
-                fine,
-            );
-            changed |= slider(
-                ui,
-                "Shadows",
-                &mut a.shadows,
-                -100.0..=100.0,
-                d.shadows,
-                fine,
-            );
-            changed |= slider(ui, "Whites", &mut a.whites, -100.0..=100.0, d.whites, fine);
-            changed |= slider(ui, "Blacks", &mut a.blacks, -100.0..=100.0, d.blacks, fine);
-
-            // Lightroom's mask "Color" group. Temp/Tint are relative
-            // −100..+100 shifts here, not the global panel's absolute Kelvin —
-            // a mask has no illuminant of its own to be absolute about. The
-            // labels "Tint" and "Dehaze" repeat the global panel's, which is
-            // safe (and already the pattern for Exposure/Contrast/…):
-            // `develop_controls` returns into this panel instead of drawing the
-            // global sliders, so the two never render in the same frame.
-            ui.separator();
-            ui.label("Color");
-            changed |= slider(ui, "Temp", &mut a.temp, -100.0..=100.0, d.temp, fine);
-            changed |= slider(ui, "Tint", &mut a.tint, -100.0..=100.0, d.tint, fine);
-            changed |= slider(ui, "Hue", &mut a.hue, -100.0..=100.0, d.hue, fine);
-            changed |= slider(
-                ui,
-                "Vibrance",
-                &mut a.vibrance,
-                -100.0..=100.0,
-                d.vibrance,
-                fine,
-            );
-            changed |= slider(
-                ui,
-                "Saturation",
-                &mut a.saturation,
-                -100.0..=100.0,
-                d.saturation,
-                fine,
-            );
-
-            ui.separator();
-            ui.label("Color Grading");
-            changed |= color_grading_controls(
-                ui,
-                &mut a.color_grade,
-                self.preview_state.grade_band_mut(),
-                fine,
-            );
-
-            ui.separator();
-            ui.label("Effects");
-            changed |= slider(ui, "Dehaze", &mut a.dehaze, -100.0..=100.0, d.dehaze, fine);
-
-            ui.separator();
-            ui.label("Detail");
-            changed |= slider(
-                ui,
-                "Local Sharpness",
-                &mut a.sharpness,
-                0.0..=100.0,
-                d.sharpness,
-                fine,
-            );
-            changed |= slider(ui, "Local Noise", &mut a.noise, 0.0..=100.0, d.noise, fine);
+            changed |= self.masking_local_adjustments(ui, idx, fine);
 
             if changed {
                 self.stage_working(DevelopAction::Mask);
@@ -2759,25 +2660,235 @@ impl RpeApp {
                 Some(ComponentAction::Delete) => self.delete_active_component(),
                 None => {}
             }
-        } else {
-            ui.small("No mask yet — add a Brush, Linear, or Radial mask above.");
         }
+    }
 
-        match mask_action {
-            Some(MaskAction::Select(i)) => {
-                if let Some(edit) = self.mask_edit_mut() {
-                    edit.active = Some(i);
-                    edit.active_component = 0;
-                    edit.handle_drag = None;
-                    edit.overlay = None;
+    /// The active component's controls: combine op, invert, brush/geometry
+    /// params, and range refinement. Returns whether anything changed.
+    fn masking_active_component(
+        &mut self,
+        ui: &mut egui::Ui,
+        idx: usize,
+        ci: usize,
+        ncomp: usize,
+        fine: bool,
+    ) -> bool {
+        let mut changed = false;
+        if ci < ncomp {
+            if ci > 0 {
+                let mut op = self.develop.working().masks[idx].components[ci].op;
+                egui::ComboBox::from_label("Combine")
+                    .selected_text(combine_op_label(op))
+                    .show_ui(ui, |ui| {
+                        for o in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
+                            ui.selectable_value(&mut op, o, combine_op_label(o));
+                        }
+                    });
+                if op != self.develop.working().masks[idx].components[ci].op {
+                    self.develop.working_mut().masks[idx].components[ci].op = op;
+                    changed = true;
                 }
             }
-            Some(MaskAction::Add) => self.add_brush_mask(),
-            Some(MaskAction::AddGeometry(g)) => self.add_geometry_mask(g),
-            Some(MaskAction::Delete) => self.delete_active_mask(),
-            Some(MaskAction::Move(from, to)) => self.move_mask(from, to),
-            None => {}
+            changed |= ui
+                .checkbox(
+                    &mut self.develop.working_mut().masks[idx].components[ci].invert,
+                    "Invert this component",
+                )
+                .changed();
+
+            let is_brush = matches!(
+                self.develop.working_mut().masks[idx].components[ci].geometry,
+                MaskGeometry::Brush { .. }
+            );
+            if is_brush {
+                ui.label("Brush");
+                let bd = BrushParams::default();
+                // `brush` (mask_edit) and the masks Vec are disjoint fields.
+                let brush = &mut self.mask_edit_mut().expect("masking").brush;
+                slider(ui, "Size", &mut brush.size, 0.005..=0.5, bd.size, fine);
+                slider(
+                    ui,
+                    "Feather",
+                    &mut brush.feather,
+                    0.0..=1.0,
+                    bd.feather,
+                    fine,
+                );
+                slider(ui, "Flow", &mut brush.flow, 0.0..=1.0, bd.flow, fine);
+                slider(
+                    ui,
+                    "Density",
+                    &mut brush.density,
+                    0.0..=1.0,
+                    bd.density,
+                    fine,
+                );
+                ui.checkbox(&mut brush.erase, "Erase")
+                    .on_hover_text("Subtract strokes from this component");
+                ui.checkbox(&mut brush.auto_mask, "Auto Mask")
+                    .on_hover_text(
+                        "Auto Mask — limit each dab to colors like the one under the brush \
+                         center, so strokes stop at edges",
+                    );
+            } else {
+                ui.small("Drag the handles on the photo to position it.");
+                match &mut self.develop.working_mut().masks[idx].components[ci].geometry {
+                    MaskGeometry::Radial { feather, .. } => {
+                        changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.5, fine);
+                    }
+                    MaskGeometry::Rect { feather, .. } => {
+                        changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.0, fine);
+                    }
+                    _ => {}
+                }
+            }
+
+            // --- range refinement (luminance/color) ---
+            ui.separator();
+            let mut has_range = self.develop.working().masks[idx].components[ci]
+                .range
+                .is_some();
+            if ui
+                .checkbox(&mut has_range, "Range")
+                .on_hover_text("Keep coverage only where the pixel's luminance/color is in range")
+                .changed()
+            {
+                self.develop.working_mut().masks[idx].components[ci].range =
+                    has_range.then(RangeMask::default);
+                changed = true;
+            }
+            if let Some(range) = &mut self.develop.working_mut().masks[idx].components[ci].range {
+                let mut channel = range.channel;
+                egui::ComboBox::from_label("Channel")
+                    .selected_text(range_channel_label(channel))
+                    .show_ui(ui, |ui| {
+                        for ch in [
+                            RangeChannel::Luminance,
+                            RangeChannel::Red,
+                            RangeChannel::Green,
+                            RangeChannel::Blue,
+                        ] {
+                            ui.selectable_value(&mut channel, ch, range_channel_label(ch));
+                        }
+                    });
+                if channel != range.channel {
+                    range.channel = channel;
+                    changed = true;
+                }
+                changed |= slider(ui, "Low", &mut range.low, 0.0..=1.0, 0.0, fine);
+                changed |= slider(ui, "High", &mut range.high, 0.0..=1.0, 1.0, fine);
+                changed |= slider(
+                    ui,
+                    "Range feather",
+                    &mut range.feather,
+                    0.0..=1.0,
+                    0.25,
+                    fine,
+                );
+            }
         }
+
+        changed
+    }
+
+    /// The active mask's local adjustment sliders (tone, colour, grading,
+    /// effects, detail). Returns whether any slider changed.
+    fn masking_local_adjustments(&mut self, ui: &mut egui::Ui, idx: usize, fine: bool) -> bool {
+        let mut changed = false;
+        ui.separator();
+        ui.label("Adjustments");
+        let d = LocalAdjustments::default();
+        let a = &mut self.develop.working_mut().masks[idx].adjustments;
+        changed |= slider(
+            ui,
+            "Exposure",
+            &mut a.exposure,
+            -5.0..=5.0,
+            d.exposure,
+            fine,
+        );
+        changed |= slider(
+            ui,
+            "Contrast",
+            &mut a.contrast,
+            -100.0..=100.0,
+            d.contrast,
+            fine,
+        );
+        changed |= slider(
+            ui,
+            "Highlights",
+            &mut a.highlights,
+            -100.0..=100.0,
+            d.highlights,
+            fine,
+        );
+        changed |= slider(
+            ui,
+            "Shadows",
+            &mut a.shadows,
+            -100.0..=100.0,
+            d.shadows,
+            fine,
+        );
+        changed |= slider(ui, "Whites", &mut a.whites, -100.0..=100.0, d.whites, fine);
+        changed |= slider(ui, "Blacks", &mut a.blacks, -100.0..=100.0, d.blacks, fine);
+
+        // Lightroom's mask "Color" group. Temp/Tint are relative
+        // −100..+100 shifts here, not the global panel's absolute Kelvin —
+        // a mask has no illuminant of its own to be absolute about. The
+        // labels "Tint" and "Dehaze" repeat the global panel's, which is
+        // safe (and already the pattern for Exposure/Contrast/…):
+        // `develop_controls` returns into this panel instead of drawing the
+        // global sliders, so the two never render in the same frame.
+        ui.separator();
+        ui.label("Color");
+        changed |= slider(ui, "Temp", &mut a.temp, -100.0..=100.0, d.temp, fine);
+        changed |= slider(ui, "Tint", &mut a.tint, -100.0..=100.0, d.tint, fine);
+        changed |= slider(ui, "Hue", &mut a.hue, -100.0..=100.0, d.hue, fine);
+        changed |= slider(
+            ui,
+            "Vibrance",
+            &mut a.vibrance,
+            -100.0..=100.0,
+            d.vibrance,
+            fine,
+        );
+        changed |= slider(
+            ui,
+            "Saturation",
+            &mut a.saturation,
+            -100.0..=100.0,
+            d.saturation,
+            fine,
+        );
+
+        ui.separator();
+        ui.label("Color Grading");
+        changed |= color_grading_controls(
+            ui,
+            &mut a.color_grade,
+            self.preview_state.grade_band_mut(),
+            fine,
+        );
+
+        ui.separator();
+        ui.label("Effects");
+        changed |= slider(ui, "Dehaze", &mut a.dehaze, -100.0..=100.0, d.dehaze, fine);
+
+        ui.separator();
+        ui.label("Detail");
+        changed |= slider(
+            ui,
+            "Local Sharpness",
+            &mut a.sharpness,
+            0.0..=100.0,
+            d.sharpness,
+            fine,
+        );
+        changed |= slider(ui, "Local Noise", &mut a.noise, 0.0..=100.0, d.noise, fine);
+
+        changed
     }
 
     /// Dispatch keyboard shortcuts. `InputContext::App` actions (e.g. the
