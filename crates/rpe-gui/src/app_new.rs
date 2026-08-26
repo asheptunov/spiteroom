@@ -1,0 +1,71 @@
+//! `impl RpeApp` methods for RpeApp constructors.
+//!
+//! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
+//! privacy, split out only to keep any one file and `impl` block under the
+//! architecture budgets.
+
+use super::*;
+
+impl RpeApp {
+    pub(crate) fn new(catalog: Catalog) -> Self {
+        Self::new_with_settings_path(catalog, settings::settings_path())
+    }
+
+    /// Constructs an app whose settings are loaded from, and later persisted to, one path.
+    pub(crate) fn new_with_settings_path(catalog: Catalog, settings_path: Option<PathBuf>) -> Self {
+        let keymap_report = Keymap::load_report();
+        let keymap_warning = keymap_report.warning.clone();
+        let mut app = RpeApp {
+            session: Session::new(catalog),
+            images: ImageStore::default(),
+            preview_state: PreviewState::new(FILMSTRIP_DEFAULT_HEIGHT),
+            export_flow: ExportFlow::default(),
+            subject: subject_select::SubjectSelector::default(),
+            diagnostics_dialog: None,
+            #[cfg(test)]
+            diagnostics_save_path: None,
+
+            subject_error: None,
+            assets: AssetSnapshot::default(),
+            hidden_assets: Vec::new(),
+            browse: LibraryBrowse::default(),
+            tag_input: TagInput::default(),
+            imports: Vec::new(),
+            untracked_count: 0,
+            develop: DevelopVersionState::default(),
+            versions_view: VersionsView::History,
+            snapshot_name_input: String::new(),
+            canvas: CanvasMode::Edit,
+            import_flow: ImportFlow::new(),
+            status: String::new(),
+            settings_flow: SettingsFlow::new(keymap_report.keymap, settings_path),
+            update_flow: UpdateFlow::default(),
+            overlays: Overlays::default(),
+            debug_overlay: false,
+        };
+        app.reload_assets();
+        app.status = if let Some(warning) = keymap_warning {
+            format!("{} asset(s); {warning}", app.assets.len())
+        } else {
+            format!("{} asset(s)", app.assets.len())
+        };
+        app
+    }
+
+    /// Like [`RpeApp::new`], but surfaces an [`OpenReport`] from
+    /// [`Catalog::open_with_report`] as a one-time status banner (e.g. "catalog
+    /// upgraded from v1; backup saved to …") so open-time side effects aren't
+    /// silent.
+    pub(crate) fn new_with_report(catalog: Catalog, report: OpenReport) -> Self {
+        let mut app = Self::new(catalog);
+        if let Some(v) = report.migrated_from {
+            let backup = report
+                .premigration_backup
+                .as_ref()
+                .map(|b| format!("; backup saved to {}", b.path.display()))
+                .unwrap_or_default();
+            app.status = format!("catalog upgraded from v{v}{backup}");
+        }
+        app
+    }
+}

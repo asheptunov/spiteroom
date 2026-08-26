@@ -91,11 +91,6 @@ issue = 400
 note = "has a [[bin]] target and no [lib]"
 
 [[debt]]
-id = "crate-missing-lib:rpe-gui"
-issue = 386
-note = "has a [[bin]] target and no [lib]"
-
-[[debt]]
 id = "file-production-lines:crates/rpe-catalog/src/import.rs"
 issue = 400
 note = "757 production lines / 400"
@@ -166,11 +161,6 @@ issue = 400
 note = "1097 production lines / 400"
 
 [[debt]]
-id = "file-production-lines:crates/rpe-gui/src/main.rs"
-issue = 386
-note = "2418 production lines / 400"
-
-[[debt]]
 id = "file-production-lines:crates/rpe-intake/src/contract.rs"
 issue = 400
 note = "951 production lines / 400"
@@ -236,11 +226,6 @@ issue = 400
 note = "1097 lines / 600"
 
 [[debt]]
-id = "file-total-lines:crates/rpe-gui/src/main.rs"
-issue = 386
-note = "2418 lines / 600"
-
-[[debt]]
 id = "file-total-lines:crates/rpe-intake/src/contract.rs"
 issue = 400
 note = "951 lines / 600"
@@ -249,11 +234,6 @@ note = "951 lines / 600"
 id = "main-lines:crates/rpe-cli/src/main.rs"
 issue = 400
 note = "1401 lines / 50"
-
-[[debt]]
-id = "main-lines:crates/rpe-gui/src/main.rs"
-issue = 386
-note = "2418 lines / 50"
 
 [[debt]]
 id = "test-sibling-lines:crates/rpe-core/src/mask_tests.rs"
@@ -278,7 +258,7 @@ note = "20 fields / 15 (crates/rpe-core/src/develop.rs)"
 [[debt]]
 id = "type-fields:rpe-gui::RpeApp"
 issue = 373
-note = "24 fields / 15 (crates/rpe-gui/src/main.rs)"
+note = "24 fields / 15 (crates/rpe-gui/src/app_types.rs)"
 
 [[debt]]
 id = "type-impl-lines:rpe-catalog::Catalog"
@@ -288,7 +268,7 @@ note = "1744 impl lines / 400 (crates/rpe-catalog/src/store.rs)"
 [[debt]]
 id = "type-impl-lines:rpe-gui::RpeApp"
 issue = 373
-note = "7988 impl lines / 400 (crates/rpe-gui/src/main.rs)"
+note = "7985 impl lines / 400 (crates/rpe-gui/src/app_types.rs)"
 
 [[debt]]
 id = "type-methods:rpe-catalog::Catalog"
@@ -298,4 +278,4 @@ note = "71 methods / 20 (crates/rpe-catalog/src/store.rs)"
 [[debt]]
 id = "type-methods:rpe-gui::RpeApp"
 issue = 373
-note = "203 methods / 20 (crates/rpe-gui/src/main.rs)"
+note = "203 methods / 20 (crates/rpe-gui/src/app_types.rs)"

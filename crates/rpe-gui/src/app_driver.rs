@@ -1,0 +1,270 @@
+//! `impl RpeApp` methods for the per-frame UI driver: top-level ui, key handling and debug overlay.
+//!
+//! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
+//! privacy, split out only to keep any one file and `impl` block under the
+//! architecture budgets.
+
+use super::*;
+
+impl RpeApp {
+    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.sync_working();
+        self.handle_keys(&ctx);
+        self.maybe_start_auto_check(&ctx);
+
+        self.top_bar(ui);
+        self.update_toast_ui(&ctx);
+
+        match self.session.module() {
+            Module::Library => self.library_view(ui, &ctx),
+            Module::Develop => self.develop_view(ui, &ctx),
+        }
+
+        // The modal overlays live at the top level, so they surface over whichever module is active.
+        self.import_overlay_ui(&ctx);
+        self.export_overlay(&ctx);
+        self.settings_overlay_ui(&ctx);
+        self.integrity_overlay_ui(&ctx);
+        self.diagnostics_overlay_ui(&ctx);
+        self.manage_tags_overlay_ui(&ctx);
+        self.delete_overlay_ui(&ctx);
+        self.hide_folder_overlay_ui(&ctx);
+        self.debug_overlay_ui(&ctx);
+        self.pump_import();
+        if let Some(outcome) = self.export_flow.exporter.poll() {
+            self.status = outcome.summary();
+        }
+        self.pump_update_check();
+        self.pump_update_install(&ctx);
+        self.pump_subject_select();
+        if self.export_flow.exporter.is_busy()
+            || self.import_flow.importer.is_busy()
+            || self.update_flow.checker.is_busy()
+            || self.update_flow.installer.is_busy()
+            || self.subject.is_busy()
+        {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Dispatch keyboard shortcuts. `InputContext::App` actions (e.g. the
+    /// debug-overlay toggle) fire regardless of module or active asset;
+    /// Develop/Crop actions only fire in Develop with a photo selected.
+    ///
+    /// Note: `Action::Undo`/`Action::Redo` and the rotate/mirror actions are
+    /// also `InputContext::App` per [`Action::default_context`], but are
+    /// dispatched below in the Develop-only loop rather than here, so they
+    /// remain Develop-scoped as undo/redo always have been — none of them has
+    /// meaning in the Library module today (there's nothing to undo or
+    /// reorient outside an edit session). `InputContext::App` is what makes
+    /// them fire in both the Develop and Crop query contexts below, since
+    /// crop mode should stay rotatable. Widening their module scope is a
+    /// separate change; this function only adds a home for App actions that
+    /// genuinely are module-independent.
+    pub(crate) fn handle_keys(&mut self, ctx: &egui::Context) {
+        // A focused text box owns the keyboard: shortcuts must not fire while
+        // the user is typing.
+        if ctx.text_edit_focused() {
+            self.preview_state.before_after_mut().holding_before = false;
+            return;
+        }
+
+        for action in ctx.input(|i| self.settings_flow.keymap.actions(InputContext::App, i)) {
+            if action == Action::ToggleDebugOverlay {
+                self.debug_overlay = !self.debug_overlay;
+            }
+            if action == Action::OpenImport {
+                self.open_import_overlay();
+            }
+            if action == Action::CheckForUpdates {
+                self.start_update_check(ctx, false);
+            }
+            if action == Action::SelectAll {
+                let order = self.selection_order();
+                self.session.select_all(&order);
+            }
+            if action == Action::DeletePhotos {
+                self.open_delete_prompt();
+            }
+            if action == Action::FocusTagField && self.tag_editor_will_render() {
+                self.tag_input.request_focus();
+            }
+        }
+
+        // Esc collapses a Library multi-selection back to the active photo.
+        // Handled here rather than as a rebindable binding because Esc is an
+        // overloaded modal exit (crop-cancel in Crop, fullscreen-exit in
+        // Develop); an App-context Esc binding would collide with those in the
+        // keymap's overlap check. Only consumes Esc while actually multi-selected.
+        if self.session.module() == Module::Library
+            && self.session.selection_len() > 1
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.session.clear_selection();
+        }
+
+        if self.session.module() != Module::Develop {
+            return;
+        }
+        // Develop/Crop actions only make sense with a photo in focus; batch
+        // cull targets are resolved per-action from the selection.
+        let Some(_id) = self.session.active_id() else {
+            return;
+        };
+
+        let context = if self.crop_edit().is_some() {
+            InputContext::Crop
+        } else {
+            InputContext::Develop
+        };
+        self.preview_state.before_after_mut().holding_before = ctx.input(|i| {
+            self.settings_flow
+                .keymap
+                .action_active(context, i, Action::HoldBefore)
+        });
+        let actions = ctx.input(|i| self.settings_flow.keymap.actions(context, i));
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        for action in actions {
+            match action {
+                Action::Undo => self.undo(),
+                Action::Redo => self.redo(),
+                Action::CropCommit => self.set_develop_tool_mode(DevelopToolMode::Edit),
+                Action::CropCancel => {
+                    self.cancel_crop();
+                    self.set_develop_tool_mode(DevelopToolMode::Edit);
+                }
+                Action::CropFlipRatio => self.flip_crop_ratio(),
+                Action::EnterCropMode => {
+                    let target = if self.tool_mode() == DevelopToolMode::Crop {
+                        DevelopToolMode::Edit
+                    } else {
+                        DevelopToolMode::Crop
+                    };
+                    self.set_develop_tool_mode(target);
+                }
+                Action::ToggleMaskMode => self.toggle_mask_mode(),
+                Action::NavigatePrevious => self.navigate(-1),
+                Action::NavigateNext => self.navigate(1),
+                Action::ZoomIn => self.preview_state.zoom_mut().zoom_by(zoom::KEY_STEP, None),
+                Action::ZoomOut => self
+                    .preview_state
+                    .zoom_mut()
+                    .zoom_by(1.0 / zoom::KEY_STEP, None),
+                Action::ToggleZoom => self.preview_state.zoom_mut().toggle(pointer),
+                Action::ToggleBeforeAfter => self.toggle_before(),
+                Action::HoldBefore => {}
+                Action::ClipToggle => self.toggle_clip_sticky(),
+                Action::ClipHold => {}
+                Action::Rate(stars) => self.rate_selection(stars),
+                Action::Flag(flag) => self.flag_selection(flag),
+                Action::ToggleFullscreen => {
+                    self.preview_state.filmstrip_mut().toggle_fullscreen();
+                }
+                Action::RotateLeft => self.apply_orientation_delta(Orientation::Rotate270),
+                Action::RotateRight => self.apply_orientation_delta(Orientation::Rotate90),
+                Action::MirrorHorizontal => {
+                    self.apply_orientation_delta(Orientation::MirrorHorizontal)
+                }
+                Action::MirrorVertical => self.apply_orientation_delta(Orientation::MirrorVertical),
+                // Dispatched above, unconditionally, before the Develop gate.
+                Action::ToggleDebugOverlay => {}
+                Action::OpenImport => {}
+                Action::CheckForUpdates => {}
+                Action::SelectAll => {}
+                Action::DeletePhotos => {}
+                Action::FocusTagField => {}
+            }
+        }
+
+        // Esc dismisses fullscreen (a modal-style exit, so it's handled here
+        // rather than as a rebindable binding — Esc is crop-cancel in Crop
+        // context). Only consumes the key while actually fullscreen.
+        if self.preview_state.filmstrip().fullscreen()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.preview_state.filmstrip_mut().set_fullscreen(false);
+        }
+    }
+
+    /// Top-left developer overlay: frame timing, build/version metadata, and
+    /// memory use. Read-only (no interactive widgets), so it never steals
+    /// focus/clicks from the photo.
+    pub(crate) fn debug_overlay_ui(&mut self, ctx: &egui::Context) {
+        if !self.debug_overlay {
+            return;
+        }
+        // Without this, FPS/memory only update on input, not on a timer.
+        // Throttled (not every frame) so the overlay doesn't pin the app to
+        // continuous redraws for as long as it's open.
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+
+        let rows = self.debug_overlay_rows(ctx);
+        egui::Area::new(egui::Id::new("debug_overlay"))
+            .anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 48.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    for (label, value) in rows {
+                        if value.is_empty() {
+                            ui.strong(label);
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label(label);
+                                ui.monospace(value);
+                            });
+                        }
+                    }
+                });
+            });
+    }
+
+    /// Metric rows for the debug overlay, grouped under section headers (a
+    /// header row has an empty value). Adding a metric is just pushing another
+    /// row here — no new abstraction needed.
+    pub(crate) fn debug_overlay_rows(&self, ctx: &egui::Context) -> Vec<(String, String)> {
+        let mut rows = Vec::new();
+
+        rows.push(("Timing".into(), String::new()));
+        let dt = ctx.input(|i| i.stable_dt);
+        rows.push((
+            "frame".into(),
+            format!("{:.1} ms ({:.0} fps)", dt * 1000.0, 1.0 / dt),
+        ));
+        rows.push((
+            "render".into(),
+            match self.preview_state.preview().last_render_ms() {
+                Some(ms) => format!("{ms:.1} ms"),
+                None => "n/a".into(),
+            },
+        ));
+
+        rows.push(("Build".into(), String::new()));
+        rows.push(("version".into(), env!("CARGO_PKG_VERSION").into()));
+        rows.push((
+            "profile".into(),
+            if cfg!(debug_assertions) {
+                "debug".into()
+            } else {
+                "release".into()
+            },
+        ));
+        rows.push((
+            "git".into(),
+            std::hint::black_box(GIT_SHA_MARKER)
+                .strip_prefix("rpe-git-sha:")
+                .unwrap_or(GIT_SHA_MARKER)
+                .into(),
+        ));
+
+        rows.push(("Memory".into(), String::new()));
+        rows.push((
+            "mem".into(),
+            match memory_stats::memory_stats() {
+                Some(stats) => format!("{:.1} MiB", stats.physical_mem as f64 / (1024.0 * 1024.0)),
+                None => "n/a".into(),
+            },
+        ));
+
+        rows
+    }
+}

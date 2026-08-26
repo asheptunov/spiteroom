@@ -6,6 +6,10 @@ license.workspace = true
 authors.workspace = true
 description = "Native GUI (egui) for RawPhotoEditor: Library + Develop modules over the headless engine."
 
+[lib]
+name = "rpe_gui"
+path = "src/lib.rs"
+
 [[bin]]
 name = "rpe-gui"
 path = "src/main.rs"
