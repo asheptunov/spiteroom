@@ -246,11 +246,6 @@ issue = 396
 note = "2496 lines / 1000"
 
 [[debt]]
-id = "test-sibling-lines:crates/rpe-gui/src/main_smoke.rs"
-issue = 386
-note = "8107 lines / 1000"
-
-[[debt]]
 id = "type-fields:rpe-core::DevelopSettings"
 issue = 398
 note = "20 fields / 15 (crates/rpe-core/src/develop.rs)"

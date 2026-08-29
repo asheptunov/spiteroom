@@ -296,8 +296,44 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "main_smoke.rs"]
-mod smoke;
+#[path = "smoke_cull_a.rs"]
+mod smoke_cull_a;
+#[cfg(test)]
+#[path = "smoke_cull_b.rs"]
+mod smoke_cull_b;
+#[cfg(test)]
+#[path = "smoke_develop_a.rs"]
+mod smoke_develop_a;
+#[cfg(test)]
+#[path = "smoke_develop_b.rs"]
+mod smoke_develop_b;
+#[cfg(test)]
+#[path = "smoke_export.rs"]
+mod smoke_export;
+#[cfg(test)]
+#[path = "smoke_helpers.rs"]
+mod smoke_helpers;
+#[cfg(test)]
+#[path = "smoke_import.rs"]
+mod smoke_import;
+#[cfg(test)]
+#[path = "smoke_library.rs"]
+mod smoke_library;
+#[cfg(test)]
+#[path = "smoke_masking_a.rs"]
+mod smoke_masking_a;
+#[cfg(test)]
+#[path = "smoke_masking_b.rs"]
+mod smoke_masking_b;
+#[cfg(test)]
+#[path = "smoke_masking_c.rs"]
+mod smoke_masking_c;
+#[cfg(test)]
+#[path = "smoke_settings.rs"]
+mod smoke_settings;
+#[cfg(test)]
+#[path = "smoke_sort_group.rs"]
+mod smoke_sort_group;
 
 #[cfg(test)]
 #[path = "diagnostics_ui_tests.rs"]
