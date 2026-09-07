@@ -560,3 +560,47 @@ fn filter_bar_label_chip_and_tag_combo_drive_the_cull_filter() {
     );
     assert_eq!(harness.state().visible_asset_ids(), vec![ids[1]]);
 }
+
+#[test]
+fn culling_zoomed_keeps_the_anchor_across_a_photo_switch() {
+    // #406: zoom into a detail (an eye, checking focus) and step through the
+    // take — the viewport must stay on that detail, which is the whole point
+    // of culling zoomed. Before the fix the anchor reset to the frame center
+    // on every advance while the zoom level survived.
+    let (mut app, ids) = app_with_photos(2);
+    app.session.set_active(ids[0]);
+    app.sync_working();
+
+    let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 300.0));
+    let full = egui::vec2(4000.0, 3000.0);
+    let ppp = 1.0;
+
+    // Fit (caches the geometry), then zoom in and pan off the center.
+    app.preview_state.zoom_mut().image_rect(viewport, full, ppp);
+    app.preview_state.zoom_mut().zoom_by(2.0, None);
+    app.preview_state.zoom_mut().image_rect(viewport, full, ppp);
+    app.preview_state.zoom_mut().pan(egui::vec2(-600.0, -450.0));
+    app.preview_state.zoom_mut().image_rect(viewport, full, ppp);
+    let anchor = app.preview_state.zoom().center();
+    assert!(
+        anchor != egui::Vec2::splat(0.5),
+        "test needs a non-center anchor"
+    );
+    let percent = app.preview_state.zoom().percent().unwrap();
+
+    // Advance to the next photo through the real photo-switch path.
+    app.session.set_active(ids[1]);
+    app.sync_working();
+    app.preview_state.zoom_mut().image_rect(viewport, full, ppp);
+
+    assert!(!app.preview_state.zoom().is_fit(), "still zoomed");
+    assert!(
+        (app.preview_state.zoom().percent().unwrap() - percent).abs() < 1e-3,
+        "zoom level carries over"
+    );
+    assert_eq!(
+        app.preview_state.zoom().center(),
+        anchor,
+        "same-size photo keeps the anchor exactly"
+    );
+}

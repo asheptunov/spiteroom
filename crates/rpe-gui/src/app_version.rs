@@ -34,9 +34,16 @@ impl RpeApp {
                 }
             }
 
-            // The zoom mode and level carry over (Lightroom-style: stepping
-            // through photos at 1:1 stays at 1:1) but the pan doesn't.
-            self.preview_state.zoom_mut().recenter();
+            // Zoom state is deliberately untouched here (#406): the mode,
+            // level *and* anchor all carry over, Lightroom-style, so stepping
+            // through a burst at 1:1 keeps comparing the same part of the
+            // frame — the whole reason to cull zoomed. `PreviewZoom` holds the
+            // anchor normalized and re-clamps it against the new photo's
+            // geometry on the next `image_rect`, so a different aspect ratio
+            // needs nothing from us. Clearing its cached frame here would look
+            // tidier but would swallow a zoom hotkey pressed on this same
+            // frame, since `ui` runs us before `handle_keys` and only paints
+            // afterwards.
             self.develop.reset_edit_history();
         }
     }
@@ -50,8 +57,9 @@ impl RpeApp {
     /// [`Self::create_version`], [`Self::delete_version`]). Does not touch
     /// `self.develop.history` (undo/redo) or the crop/mask session — callers that
     /// change the active version reset those themselves, since a photo switch
-    /// and a same-photo version switch differ in what else must reset (zoom
-    /// recenters on a photo switch but not a version switch, for instance).
+    /// and a same-photo version switch differ in what else must reset (a photo
+    /// switch resets the edit history, a version switch's caller does that
+    /// itself, for instance).
     fn load_version_state(&mut self, asset_id: AssetId, version: DevelopVersion) {
         self.develop
             .replace_working(version.develop, &mut self.canvas);
