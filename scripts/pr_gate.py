@@ -89,8 +89,21 @@ def parse_test_hits(raw: str) -> dict[str, int]:
     return hits
 
 
+def normalize_newlines(body: str) -> str:
+    r"""Collapse CRLF/CR line endings to LF before matching.
+
+    Every declaration regex here is `re.MULTILINE` and `$`-anchored, and `$`
+    matches before "\n" but not before "\r\n". A PR body fetched by
+    `gh pr view` on Windows therefore failed the release-impact and
+    platform-impact checks even though the lines were present and correct,
+    while the same body read from a file passed — which made a gate bug
+    look like a bad PR description.
+    """
+    return body.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def release_impact(body: str) -> tuple[str, str] | None:
-    matches = list(RELEASE_IMPACT_RE.finditer(body))
+    matches = list(RELEASE_IMPACT_RE.finditer(normalize_newlines(body)))
     if len(matches) != 1:
         return None
     match = matches[0]
@@ -98,7 +111,7 @@ def release_impact(body: str) -> tuple[str, str] | None:
 
 
 def platform_impact(body: str) -> tuple[str, str] | None:
-    matches = list(PLATFORM_IMPACT_RE.finditer(body))
+    matches = list(PLATFORM_IMPACT_RE.finditer(normalize_newlines(body)))
     if len(matches) != 1:
         return None
     match = matches[0]
@@ -179,7 +192,13 @@ def claude_md_not_a_stub(root: Path) -> str | None:
 
 
 def main() -> int:
-    body = os.environ.get("PR_BODY", "") or ""
+    # Normalize CRLF before any matching. Every declaration regex below is
+    # `re.MULTILINE` and `$`-anchored, and `$` matches before "\n" but not
+    # before "\r\n" — so a body fetched by `gh pr view` on Windows failed the
+    # release-impact and platform-impact checks even though the lines were
+    # present and correct. Bodies read from a file were fine, which is what
+    # made this look like a bad PR description rather than a gate bug.
+    body = (os.environ.get("PR_BODY", "") or "").replace("\r\n", "\n").replace("\r", "\n")
     changed = [f.strip() for f in os.environ.get("CHANGED_FILES", "").splitlines() if f.strip()]
     test_hits = parse_test_hits(os.environ.get("TEST_DIFF_HITS", ""))
 
