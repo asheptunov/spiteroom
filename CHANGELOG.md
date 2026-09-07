@@ -18,6 +18,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Performance: Browsing and scrolling a large photo library stays smooth as the catalog grows to tens of thousands of photos.
 
+### Fixed
+
+- Develop: Zooming into a detail and stepping through photos now keeps the same part of the frame in view instead of jumping back to the center.
+
 ## 0.2.0 - 2026-07-28
 
 ### Added
