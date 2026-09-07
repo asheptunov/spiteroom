@@ -22,6 +22,12 @@ fn action_strings_round_trip() {
         Action::Flag(Flag::Pick),
         Action::Flag(Flag::Reject),
         Action::Flag(Flag::Unflagged),
+        Action::Label(ColorLabel::None),
+        Action::Label(ColorLabel::Red),
+        Action::Label(ColorLabel::Yellow),
+        Action::Label(ColorLabel::Green),
+        Action::Label(ColorLabel::Blue),
+        Action::Label(ColorLabel::Purple),
         Action::ToggleDebugOverlay,
         Action::OpenImport,
         Action::CheckForUpdates,
@@ -85,6 +91,66 @@ fn rotate_and_mirror_bindings_have_defaults_and_parse() {
             "{chord} already bound to {collisions:?}"
         );
     }
+}
+
+#[test]
+fn color_label_bindings_default_to_six_through_nine() {
+    for (id, label, expected) in [
+        ("develop.label-red", ColorLabel::Red, "6"),
+        ("develop.label-yellow", ColorLabel::Yellow, "7"),
+        ("develop.label-green", ColorLabel::Green, "8"),
+        ("develop.label-blue", ColorLabel::Blue, "9"),
+    ] {
+        let def = DEFAULT_KEY_BINDINGS
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("{id} must be registered"));
+        assert_eq!(def.action, Action::Label(label));
+        assert_eq!(def.context, InputContext::Develop);
+        let chord = def.default.expect("must have a default chord");
+        assert_eq!(chord.to_string(), expected);
+        assert_eq!(chord.to_string().parse::<Chord>().unwrap(), chord);
+
+        let collisions: Vec<_> = DEFAULT_KEY_BINDINGS
+            .iter()
+            .filter(|other| other.id != def.id)
+            .filter(|other| other.default == Some(chord))
+            .map(|other| other.id)
+            .collect();
+        assert!(
+            collisions.is_empty(),
+            "{chord} already bound to {collisions:?}"
+        );
+    }
+}
+
+#[test]
+fn purple_and_clear_label_are_listed_but_unbound() {
+    // Lightroom ships Purple unbound, and 0 is already Rate 0 — but both are
+    // registered so they appear in the Keybindings settings and can be bound.
+    for (id, label) in [
+        ("develop.label-purple", ColorLabel::Purple),
+        ("develop.label-none", ColorLabel::None),
+    ] {
+        let def = DEFAULT_KEY_BINDINGS
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("{id} must be registered"));
+        assert_eq!(def.action, Action::Label(label));
+        assert_eq!(def.context, InputContext::Develop);
+        assert!(def.default.is_none(), "{id} must ship unbound");
+    }
+}
+
+#[test]
+fn label_ids_reject_malformed_spellings() {
+    assert!("label-".parse::<Action>().is_err());
+    assert!("label-mauve".parse::<Action>().is_err());
+    // The clear-label action is spelled "label-none", not a bare prefix.
+    assert_eq!(
+        "label-none".parse::<Action>().unwrap(),
+        Action::Label(ColorLabel::None)
+    );
 }
 
 #[test]

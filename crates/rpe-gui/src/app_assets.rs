@@ -34,7 +34,8 @@ impl RpeApp {
     /// Batch star rating with toggle semantics decided by the active (primary)
     /// photo: pressing the value it already has clears the whole selection to
     /// 0, otherwise every selected photo gets `stars` (Lightroom behavior).
-    pub(crate) fn rate_selection(&mut self, stars: u8) {
+    /// Returns the rating actually applied, for the caller's feedback toast.
+    pub(crate) fn rate_selection(&mut self, stars: u8) -> u8 {
         let anchor = self
             .session
             .active_id()
@@ -45,6 +46,30 @@ impl RpeApp {
         for id in self.cull_targets() {
             self.set_rating(id, new);
         }
+        new
+    }
+
+    /// Batch color label with the same anchor-toggle rule as [`Self::rate_selection`]
+    /// (#411): pressing the label the active photo already carries clears the
+    /// whole selection to [`ColorLabel::None`], any other label applies it.
+    /// Independent of the star rating — neither field reads or writes the other.
+    /// Returns the label actually applied, for the caller's feedback toast.
+    pub(crate) fn label_selection(&mut self, label: ColorLabel) -> ColorLabel {
+        let anchor = self
+            .session
+            .active_id()
+            .and_then(|id| self.asset(id))
+            .map(|a| a.cull.label)
+            .unwrap_or(ColorLabel::None);
+        let new = if anchor == label {
+            ColorLabel::None
+        } else {
+            label
+        };
+        for id in self.cull_targets() {
+            self.set_label(id, new);
+        }
+        new
     }
 
     /// Apply a flag to every selected photo (or the active one when there is no

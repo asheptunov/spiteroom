@@ -4,6 +4,8 @@
 //! privacy, split out only to keep any one file and `impl` block under the
 //! architecture budgets.
 
+use std::time::Instant;
+
 use super::*;
 
 impl RpeApp {
@@ -156,7 +158,22 @@ impl RpeApp {
                 Action::HoldBefore => {}
                 Action::ClipToggle => self.toggle_clip_sticky(),
                 Action::ClipHold => {}
-                Action::Rate(stars) => self.rate_selection(stars),
+                // The toast is raised here, in the keystroke dispatch, rather
+                // than inside the selection methods, so it stays keystroke-only
+                // (#411) — the develop sidebar's own rating and label controls
+                // already show their state in place. Those controls take a
+                // different path anyway (`set_rating`/`set_label` on the active
+                // photo); only these keystrokes batch across the selection.
+                Action::Rate(stars) => {
+                    let applied = self.rate_selection(stars);
+                    self.cull_toast
+                        .show(cull_toast::rating_message(applied), Instant::now());
+                }
+                Action::Label(label) => {
+                    let applied = self.label_selection(label);
+                    self.cull_toast
+                        .show(cull_toast::label_message(applied), Instant::now());
+                }
                 Action::Flag(flag) => self.flag_selection(flag),
                 Action::ToggleFullscreen => {
                     self.preview_state.filmstrip_mut().toggle_fullscreen();

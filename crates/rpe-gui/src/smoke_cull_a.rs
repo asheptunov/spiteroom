@@ -95,6 +95,123 @@ fn rating_op_cycles_like_lightroom_and_maps_to_the_filter() {
 }
 
 #[test]
+fn label_selection_sets_switches_and_toggles_off() {
+    let (mut app, ids) = app_with_photos(3);
+    let active = app.session.active_id().unwrap();
+    assert_eq!(active, ids[0]);
+
+    // A label the photo doesn't have: applied.
+    assert_eq!(app.label_selection(ColorLabel::Red), ColorLabel::Red);
+    assert_eq!(app.asset(ids[0]).unwrap().cull.label, ColorLabel::Red);
+
+    // A *different* label: switches outright, never clears (#411).
+    assert_eq!(app.label_selection(ColorLabel::Green), ColorLabel::Green);
+    assert_eq!(app.asset(ids[0]).unwrap().cull.label, ColorLabel::Green);
+
+    // The label it already carries: cleared.
+    assert_eq!(app.label_selection(ColorLabel::Green), ColorLabel::None);
+    assert_eq!(app.asset(ids[0]).unwrap().cull.label, ColorLabel::None);
+}
+
+#[test]
+fn labels_and_star_ratings_are_independent() {
+    // The two keystroke families write different fields; neither disturbs the
+    // other, so a labelled photo keeps its stars and vice versa (#411).
+    let (mut app, ids) = app_with_photos(2);
+
+    app.rate_selection(3);
+    app.label_selection(ColorLabel::Blue);
+    assert_eq!(app.asset(ids[0]).unwrap().cull.rating, 3);
+    assert_eq!(app.asset(ids[0]).unwrap().cull.label, ColorLabel::Blue);
+
+    // Clearing the label leaves the rating alone.
+    app.label_selection(ColorLabel::Blue);
+    assert_eq!(app.asset(ids[0]).unwrap().cull.label, ColorLabel::None);
+    assert_eq!(app.asset(ids[0]).unwrap().cull.rating, 3, "stars survive");
+
+    // Clearing the rating leaves the label alone.
+    app.label_selection(ColorLabel::Red);
+    app.rate_selection(3);
+    assert_eq!(app.asset(ids[0]).unwrap().cull.rating, 0);
+    assert_eq!(
+        app.asset(ids[0]).unwrap().cull.label,
+        ColorLabel::Red,
+        "label survives"
+    );
+}
+
+#[test]
+fn label_selection_batches_over_the_selection() {
+    let (mut app, ids) = app_with_photos(3);
+    let order = app.visible_asset_ids();
+    app.session.select_all(&order);
+
+    app.label_selection(ColorLabel::Yellow);
+    for &id in &ids {
+        assert_eq!(app.asset(id).unwrap().cull.label, ColorLabel::Yellow);
+    }
+
+    // Direction is decided by the active photo, like `rate_selection`.
+    app.label_selection(ColorLabel::Yellow);
+    for &id in &ids {
+        assert_eq!(app.asset(id).unwrap().cull.label, ColorLabel::None);
+    }
+}
+
+#[test]
+fn the_cull_toast_paints_under_the_image_and_then_disappears() {
+    use egui_kittest::kittest::Queryable as _;
+    use std::time::Instant;
+
+    let (mut app, _ids) = app_with_photos(2);
+    app.session.enter_module(Module::Develop);
+    app.sync_working();
+
+    // Raised the way the keymap dispatch raises it, at a time we control.
+    let shown_at = Instant::now();
+    app.cull_toast
+        .show(crate::cull_toast::label_message(ColorLabel::Red), shown_at);
+
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        |ui, app: &mut RpeApp| {
+            let ctx = ui.ctx().clone();
+            app.develop_view(ui, &ctx);
+        },
+        app,
+    );
+    harness.set_size(egui::vec2(1100.0, 720.0));
+    harness.run();
+    let toast = harness.get_by_label("Red").rect();
+
+    // It belongs over the image, not over the filmstrip along the bottom edge
+    // or the controls sidebar — an Area anchored to the context rather than to
+    // the central panel would land on both.
+    let filmstrip_top = harness.state().preview_state.filmstrip().height();
+    let window = egui::vec2(1100.0, 720.0);
+    assert!(
+        toast.max.y < window.y - filmstrip_top,
+        "toast at {toast:?} overlaps the {filmstrip_top}px filmstrip"
+    );
+    assert!(
+        toast.min.x > 0.0 && toast.max.x < window.x,
+        "toast at {toast:?} must sit within the window"
+    );
+
+    // Backdate the deadline past the dwell rather than sleeping through it.
+    // `checked_sub` because `Instant` subtraction panics on underflow, and on
+    // Windows the clock is measured from boot.
+    let expired = shown_at
+        .checked_sub(crate::cull_toast::TOAST_DWELL)
+        .expect("clock is at least one dwell past its origin");
+    harness.state_mut().cull_toast.show("Red", expired);
+    harness.run();
+    assert!(
+        harness.query_by_label("Red").is_none(),
+        "the toast clears itself once the dwell has elapsed"
+    );
+}
+
+#[test]
 fn cull_filter_label_matches_exact() {
     let (mut app, ids) = app_with_photos(3);
     app.set_label(ids[0], ColorLabel::Red);
