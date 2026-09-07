@@ -432,6 +432,102 @@ pub(crate) fn visible_items(app: &RpeApp) -> Vec<(AssetId, PathBuf)> {
         .collect()
 }
 
+/// On-screen rect the crop canvas harness draws the image into. Fixed and
+/// inset from the panel so tests can address the dimmed margin, the crop
+/// interior and the rotate zones by absolute coordinates.
+pub(crate) const CROP_CANVAS_IMG: egui::Rect = egui::Rect {
+    min: egui::pos2(100.0, 100.0),
+    max: egui::pos2(500.0, 400.0),
+};
+
+/// Headless harness rendering the crop canvas — the Develop key handler plus
+/// `crop_interact_and_paint` over [`CROP_CANVAS_IMG`] — with real pointer and
+/// keyboard input. The full preview needs a decoded RAW; this drives the same
+/// interaction code over a fixed image rect instead, so gestures (drag the
+/// interior, the pan hold, the ruler) can be exercised without one.
+///
+/// The app enters crop mode and the zoom is taken off fit first: `pan` is a
+/// no-op in fit mode and before the first paint has given the zoom a frame,
+/// so a pan gesture would otherwise be untestable.
+pub(crate) fn crop_canvas_harness(mut app: RpeApp) -> egui_kittest::Harness<'static, RpeApp> {
+    app.enter_crop_mode();
+    app.preview_state
+        .zoom_mut()
+        .image_rect(CROP_CANVAS_IMG, CROP_CANVAS_IMG.size() * 4.0, 1.0);
+    app.preview_state.zoom_mut().toggle(None);
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        move |ui, app: &mut RpeApp| {
+            let ctx = ui.ctx().clone();
+            app.sync_working();
+            app.handle_keys(&ctx);
+            let area = ui.available_rect_before_wrap();
+            app.crop_interact_and_paint(ui, &ctx, CROP_CANVAS_IMG, area);
+        },
+        app,
+    );
+    harness.set_size(egui::vec2(600.0, 500.0));
+    harness.run();
+    harness
+}
+
+/// Press at `from`, drag to `to`, release — as separate frames, so egui sees
+/// a press, then movement past its drag threshold, then a release, the way
+/// `crop_interact_and_paint` reads a real gesture.
+pub(crate) fn drag_pointer(
+    harness: &mut egui_kittest::Harness<'static, RpeApp>,
+    from: egui::Pos2,
+    to: egui::Pos2,
+) {
+    harness.input_mut().events.extend([
+        egui::Event::PointerMoved(from),
+        egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default(),
+        },
+    ]);
+    harness.run();
+    // Two moves: the first crosses egui's drag threshold and registers the
+    // drag, the second carries the delta the gesture is measured by.
+    for pos in [from + (to - from) * 0.5, to] {
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(pos));
+        harness.run();
+    }
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    harness.run();
+}
+
+/// Hold `key` down for the duration of `body`, releasing it afterwards — for
+/// the hold-style bindings read with `Keymap::action_active` (`key_down`),
+/// which a press/release in one frame would never show as held.
+pub(crate) fn with_key_held(
+    harness: &mut egui_kittest::Harness<'static, RpeApp>,
+    key: egui::Key,
+    body: impl FnOnce(&mut egui_kittest::Harness<'static, RpeApp>),
+) {
+    let event = |pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    };
+    harness.input_mut().events.push(event(true));
+    harness.run();
+    body(harness);
+    harness.input_mut().events.push(event(false));
+    harness.run();
+}
+
 /// Test convenience for `RpeApp::group_sections` over a freshly computed
 /// visible list. Production code calls `group_sections` directly so it can
 /// reuse a `visible_assets_ordered()` it already computed this frame.

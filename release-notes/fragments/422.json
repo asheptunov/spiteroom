@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "422",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Drag anywhere inside the crop to move it; hold Space to pan the view, and press Z to toggle zoom while cropping."
+}
