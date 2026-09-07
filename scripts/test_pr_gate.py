@@ -82,6 +82,16 @@ check(
     == ("none", "internal test refactor"),
 )
 check(
+    "CRLF body still declares release impact",
+    pr_gate.release_impact("## Summary\r\nrelease-impact: note\r\n")
+    == ("note", ""),
+)
+check(
+    "CRLF body still declares platform impact",
+    pr_gate.platform_impact("## Summary\r\nplatform-impact: all\r\n")
+    == ("all", ""),
+)
+check(
     "duplicate release declarations rejected",
     pr_gate.release_impact("release-impact: note\nrelease-impact: none - no") is None,
 )
