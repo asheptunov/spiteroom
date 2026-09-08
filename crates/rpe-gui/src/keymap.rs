@@ -17,6 +17,34 @@ const CONFIG_ENV: &str = "RPE_KEYBINDINGS";
 const CONFIG_DIR_ENV: &str = "RPE_CONFIG_DIR";
 const CONFIG_FILE: &str = "keybindings.txt";
 const BACKUP_EXT: &str = "bak";
+/// Schema number written into every saved config, and the highest one this
+/// build understands. **Bump it whenever a default binding is added on a key
+/// that was previously free**, and list the new ids in [`BINDINGS_SINCE`].
+///
+/// A file's schema tells load which defaults the user has actually seen, so a
+/// default shipped after they saved can yield to their own binding instead of
+/// invalidating the whole file (#420).
+const CONFIG_SCHEMA: u32 = 2;
+
+/// Key binding ids that were given a *default key* after a given schema,
+/// newest first. A file at schema `n` has never shown the user any id listed
+/// under a schema `> n`, so those defaults can yield to what it already binds.
+///
+/// Only ids added after schema 1 appear here; everything else predates the
+/// marker and counts as seen by every file. Ids that ship unbound never
+/// contend for a key, so they do not belong here — `develop.label-purple` and
+/// `develop.label-none` arrived with these but have no default.
+const BINDINGS_SINCE: &[(u32, &[&str])] = &[(
+    2,
+    &[
+        "develop.label-red",
+        "develop.label-yellow",
+        "develop.label-green",
+        "develop.label-blue",
+    ],
+)];
+
+const SCHEMA_KEY: &str = "schema";
 const CROP_TOGGLE_ZOOM_ID: &str = "crop.toggle-zoom";
 const CROP_PAN_DRAG_ID: &str = "crop.pan-drag";
 
@@ -910,6 +938,9 @@ impl Keymap {
     pub fn from_config(text: &str) -> Result<Self, String> {
         let mut map = Self::default();
         let mut seen_ids = HashSet::new();
+        // A file written before the marker existed carries no `schema` line;
+        // treat it as schema 1, the state of the defaults at that time.
+        let mut schema = 1;
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -918,6 +949,19 @@ impl Keymap {
             let (id, binding) = line
                 .split_once('=')
                 .ok_or_else(|| format!("line {}: expected `binding-id = binding`", n + 1))?;
+            if id.trim() == SCHEMA_KEY {
+                if !seen_ids.insert(SCHEMA_KEY) {
+                    return Err(format!(
+                        "line {}: duplicate binding id {SCHEMA_KEY:?}",
+                        n + 1
+                    ));
+                }
+                schema = binding
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| format!("line {}: expected `{SCHEMA_KEY} = <number>`", n + 1))?;
+                continue;
+            }
             let id = normalize_binding_id(id.trim())?;
             if !seen_ids.insert(id.name()) {
                 return Err(format!(
@@ -930,8 +974,57 @@ impl Keymap {
                 .map_err(|e| format!("line {}: {e}", n + 1))?;
         }
         map.migrate_crop_space(&seen_ids);
+        map.yield_new_defaults(schema, &seen_ids);
         map.validate()?;
         Ok(map)
+    }
+
+    /// Let a binding the user already had win over a default that shipped
+    /// after they saved their config (#420).
+    ///
+    /// A file's `schema` marker says which defaults the user has seen. A
+    /// binding introduced under a *later* schema is one they have never been
+    /// shown and cannot have chosen, so if its default collides with a chord
+    /// their file already uses, leave the new binding unbound instead of
+    /// failing [`Self::validate`] — which would discard every unrelated
+    /// customization in the file too.
+    ///
+    /// A collision between two bindings that both predate the file is a
+    /// genuine conflict the user created, and still errors.
+    fn yield_new_defaults(&mut self, schema: u32, seen_ids: &HashSet<&'static str>) {
+        // A binding the file names is one the user (or a build they ran) chose
+        // to write down, whatever the schema says; only an id the file never
+        // mentions is one this build injected on their behalf.
+        let new_ids: HashSet<&str> = BINDINGS_SINCE
+            .iter()
+            .filter(|(since, _)| *since > schema)
+            .flat_map(|(_, ids)| ids.iter().copied())
+            .filter(|id| !seen_ids.contains(id))
+            .collect();
+        if new_ids.is_empty() {
+            return;
+        }
+
+        for (idx, def) in DEFAULT_KEY_BINDINGS.iter().enumerate() {
+            if !new_ids.contains(def.id) {
+                continue;
+            }
+            let Some(chord) = self.chords[idx] else {
+                continue;
+            };
+            let context = def.context;
+            // Compare against every binding the user's file already had — not
+            // just ids it named — so a default cannot take a key that an
+            // older, unlisted binding is holding.
+            let collides = DEFAULT_KEY_BINDINGS.iter().enumerate().any(|(other, def)| {
+                !new_ids.contains(def.id)
+                    && self.chords[other] == Some(chord)
+                    && context.overlaps(def.context)
+            });
+            if collides {
+                self.chords[idx] = None;
+            }
+        }
     }
 
     /// Space moved from crop's toggle-zoom to its pan-drag hold (#417). A file
@@ -972,6 +1065,9 @@ impl Keymap {
         out.push_str(
             "# Edit from File > Settings > Keybindings, or by hand while the app is closed.\n",
         );
+        // Records which defaults this file's author had been shown, so a later
+        // build can tell a newly shipped default from one the user kept (#420).
+        out.push_str(&format!("{SCHEMA_KEY} = {CONFIG_SCHEMA}\n"));
         for entry in self.entries() {
             let binding = entry.binding.as_deref().unwrap_or("None");
             out.push_str(&format!("{} = {}\n", entry.id, binding));

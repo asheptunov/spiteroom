@@ -635,3 +635,130 @@ fn writes_config_via_temp_and_backup() {
         [Action::Flag(Flag::Pick)]
     );
 }
+
+/// A config as a build at `schema` would have written it: every binding it
+/// knew about, with the user's own overrides applied. Ids introduced after
+/// `schema` are left out, exactly as that build would have left them out.
+fn config_at_schema(schema: u32, overrides: &[(&str, &str)]) -> String {
+    let newer: Vec<&str> = BINDINGS_SINCE
+        .iter()
+        .filter(|(since, _)| *since > schema)
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .collect();
+
+    let mut out = String::new();
+    if schema > 1 {
+        out.push_str(&format!("{SCHEMA_KEY} = {schema}\n"));
+    }
+    for entry in Keymap::default().entries() {
+        if newer.contains(&entry.id) {
+            continue;
+        }
+        let binding = overrides
+            .iter()
+            .find(|(id, _)| *id == entry.id)
+            .map(|(_, b)| (*b).to_string())
+            .or(entry.binding)
+            .unwrap_or_else(|| "None".into());
+        out.push_str(&format!("{} = {}\n", entry.id, binding));
+    }
+    out
+}
+
+#[test]
+fn new_default_yields_to_an_older_binding_and_keeps_other_customizations() {
+    // The user rebound "rate 3" to 6 and undo to Ctrl+J, then updated to a
+    // build that claims 6 for the new develop.label-red (#420).
+    let text = config_at_schema(1, &[("develop.rate-3", "6"), ("app.undo", "Ctrl+J")]);
+    let km = Keymap::from_config(&text).expect("a newly shipped default must not reject the file");
+
+    // The user's binding wins, and the unrelated customization survives.
+    assert_eq!(
+        km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Num6),
+        [Action::Rate(3)]
+    );
+    assert_eq!(
+        km.actions_for(InputContext::App, Modifiers::COMMAND, |k| k == Key::J),
+        [Action::Undo]
+    );
+    // The new action is left unbound rather than stealing a key.
+    assert_eq!(
+        km.binding_label(InputContext::Develop, Action::Label(ColorLabel::Red)),
+        None
+    );
+}
+
+#[test]
+fn new_default_keeps_its_key_when_nothing_older_collides() {
+    let text = config_at_schema(1, &[("app.undo", "Ctrl+J")]);
+    let km = Keymap::from_config(&text).expect("an older config must load");
+    assert_eq!(
+        km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Num6),
+        [Action::Label(ColorLabel::Red)]
+    );
+}
+
+#[test]
+fn conflict_between_two_current_bindings_is_still_reported() {
+    // At the current schema nothing is new, so this is a conflict the user made.
+    let text = config_at_schema(CONFIG_SCHEMA, &[("develop.rate-3", "6")]);
+    let err =
+        Keymap::from_config(&text).expect_err("two bindings the user saved must still conflict");
+    assert!(err.contains("both use 6"), "{err}");
+}
+
+#[test]
+fn partial_config_does_not_unbind_long_standing_defaults() {
+    // A hand-written one-liner omits nearly every id, but omission is not the
+    // signal — only the schema is — so a collision here is a real conflict.
+    let err = Keymap::from_config("develop.flag-pick = U\n")
+        .expect_err("a partial file must not silently unbind U");
+    assert!(err.contains("both use U"), "{err}");
+}
+
+#[test]
+fn a_new_default_yields_to_an_older_binding_the_file_never_names() {
+    // A hand-trimmed schema-1 file: it moves rate-3 onto 6 and mentions
+    // nothing else. label-red is new, so it yields even though the file names
+    // only one id — omission is not what decides it, the schema is.
+    let km = Keymap::from_config("develop.rate-3 = 6\n")
+        .expect("a new default must not reject a file that claimed its key");
+    assert_eq!(
+        km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Num6),
+        [Action::Rate(3)]
+    );
+}
+
+#[test]
+fn a_binding_the_file_names_is_never_yielded_even_if_new() {
+    // A schema-1 file that already spells out label-red — written by a build
+    // that shipped the binding before the marker existed. The user wrote it
+    // down, so it is a genuine conflict, not a default to drop silently.
+    let err = Keymap::from_config("develop.label-red = 6\ndevelop.rate-3 = 6\n")
+        .expect_err("two bindings the file names must conflict");
+    assert!(err.contains("both use 6"), "{err}");
+}
+
+#[test]
+fn rejects_a_repeated_schema_marker() {
+    let err = Keymap::from_config("schema = 2\nschema = 1\n")
+        .expect_err("a second schema line must not silently win");
+    assert!(err.contains("duplicate"), "{err}");
+}
+
+#[test]
+fn saved_config_records_the_current_schema() {
+    let saved = Keymap::default().to_config();
+    assert!(
+        saved.contains(&format!("{SCHEMA_KEY} = {CONFIG_SCHEMA}")),
+        "{saved}"
+    );
+    // And it round-trips: the marker is not mistaken for a binding id.
+    Keymap::from_config(&saved).expect("a freshly written config must load");
+}
+
+#[test]
+fn rejects_a_malformed_schema_marker() {
+    let err = Keymap::from_config("schema = later\n").expect_err("schema must be a number");
+    assert!(err.contains("schema"), "{err}");
+}
