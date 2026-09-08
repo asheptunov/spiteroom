@@ -17,6 +17,8 @@ const CONFIG_ENV: &str = "RPE_KEYBINDINGS";
 const CONFIG_DIR_ENV: &str = "RPE_CONFIG_DIR";
 const CONFIG_FILE: &str = "keybindings.txt";
 const BACKUP_EXT: &str = "bak";
+const CROP_TOGGLE_ZOOM_ID: &str = "crop.toggle-zoom";
+const CROP_PAN_DRAG_ID: &str = "crop.pan-drag";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum InputContext {
@@ -81,6 +83,10 @@ pub enum Action {
     MirrorVertical,
     /// Library/Develop: focus the tag editor's add-tag field (#300).
     FocusTagField,
+    /// Crop: hold while dragging to pan the view instead of moving the crop
+    /// rect, which owns the whole crop interior (#417). Queried as a held key
+    /// via [`Keymap::action_active`], not dispatched as a press.
+    PanDrag,
 }
 
 impl Action {
@@ -119,6 +125,7 @@ impl Action {
             Action::MirrorHorizontal => "Mirror horizontal".into(),
             Action::MirrorVertical => "Mirror vertical".into(),
             Action::FocusTagField => "Focus tag field".into(),
+            Action::PanDrag => "Hold to pan drag".into(),
         }
     }
 
@@ -136,7 +143,9 @@ impl Action {
             | Action::MirrorHorizontal
             | Action::MirrorVertical
             | Action::FocusTagField => InputContext::App,
-            Action::CropCommit | Action::CropCancel | Action::CropFlipRatio => InputContext::Crop,
+            Action::CropCommit | Action::CropCancel | Action::CropFlipRatio | Action::PanDrag => {
+                InputContext::Crop
+            }
             Action::EnterCropMode
             | Action::ToggleMaskMode
             | Action::NavigatePrevious
@@ -193,6 +202,7 @@ impl fmt::Display for Action {
             Action::MirrorHorizontal => f.write_str("mirror-horizontal"),
             Action::MirrorVertical => f.write_str("mirror-vertical"),
             Action::FocusTagField => f.write_str("focus-tag-field"),
+            Action::PanDrag => f.write_str("pan-drag"),
         }
     }
 }
@@ -232,6 +242,7 @@ impl FromStr for Action {
             "mirror-horizontal" => return Ok(Action::MirrorHorizontal),
             "mirror-vertical" => return Ok(Action::MirrorVertical),
             "focus-tag-field" => return Ok(Action::FocusTagField),
+            "pan-drag" => return Ok(Action::PanDrag),
             _ => {}
         }
         if let Some(label) = s.strip_prefix("label-") {
@@ -778,9 +789,17 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         default: Some(Chord::command(Key::Minus)),
     },
     KeyBindingDef {
+        // Space is the pan-drag hold in crop mode (below), matching Lightroom,
+        // so crop's toggle-zoom moves off it rather than losing the capability.
         id: "crop.toggle-zoom",
         context: InputContext::Crop,
         action: Action::ToggleZoom,
+        default: Some(Chord::key(Key::Z)),
+    },
+    KeyBindingDef {
+        id: "crop.pan-drag",
+        context: InputContext::Crop,
+        action: Action::PanDrag,
         default: Some(Chord::key(Key::Space)),
     },
 ];
@@ -910,8 +929,29 @@ impl Keymap {
             map.rebind(id, binding.trim())
                 .map_err(|e| format!("line {}: {e}", n + 1))?;
         }
+        map.migrate_crop_space(&seen_ids);
         map.validate()?;
         Ok(map)
+    }
+
+    /// Space moved from crop's toggle-zoom to its pan-drag hold (#417). A file
+    /// written before that still says `crop.toggle-zoom = Space` and says
+    /// nothing about `crop.pan-drag`, which then takes its new default —
+    /// Space — and collides, costing the user their whole saved keymap. Drop
+    /// the stale toggle-zoom binding back to its own new default instead.
+    fn migrate_crop_space(&mut self, seen_ids: &HashSet<&'static str>) {
+        if seen_ids.contains(CROP_PAN_DRAG_ID) {
+            return;
+        }
+        let Some(toggle) = binding_index(CROP_TOGGLE_ZOOM_ID) else {
+            return;
+        };
+        let Some(pan) = binding_index(CROP_PAN_DRAG_ID) else {
+            return;
+        };
+        if self.chords[toggle] == DEFAULT_KEY_BINDINGS[pan].default {
+            self.chords[toggle] = DEFAULT_KEY_BINDINGS[toggle].default;
+        }
     }
 
     pub fn from_entries(entries: &[(String, String)]) -> Result<Self, String> {
@@ -979,6 +1019,21 @@ impl Keymap {
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
         write_replaceable(path, &self.to_config())
+    }
+
+    /// How `action`'s binding in `context` should be written in on-screen
+    /// hint text, or `None` if it is unbound. Reads the live keymap so a hint
+    /// keeps naming the right key after the user rebinds it.
+    pub fn binding_label(&self, context: InputContext, action: Action) -> Option<String> {
+        DEFAULT_KEY_BINDINGS
+            .iter()
+            .zip(&self.chords)
+            .find(|(def, chord)| {
+                def.action == action
+                    && (def.context == InputContext::App || def.context == context)
+                    && chord.is_some()
+            })
+            .and_then(|(_, chord)| chord.map(|c| c.to_string()))
     }
 
     pub fn actions(&self, context: InputContext, input: &InputState) -> Vec<Action> {
@@ -1076,6 +1131,12 @@ impl BindingId {
             BindingId::Gesture(idx) => DEFAULT_GESTURE_BINDINGS[idx].id,
         }
     }
+}
+
+/// Index of a key binding by its stable id, for the few places that need to
+/// reach a specific default (see [`Keymap::migrate_crop_space`]).
+fn binding_index(id: &str) -> Option<usize> {
+    DEFAULT_KEY_BINDINGS.iter().position(|def| def.id == id)
 }
 
 fn normalize_binding_id(raw: &str) -> Result<BindingId, String> {

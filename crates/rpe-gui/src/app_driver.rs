@@ -156,6 +156,9 @@ impl RpeApp {
                 Action::ToggleZoom => self.preview_state.zoom_mut().toggle(pointer),
                 Action::ToggleBeforeAfter => self.toggle_before(),
                 Action::HoldBefore => {}
+                // A held modifier for the crop drag, read where the drag
+                // starts (`crop_interact_and_paint`), not on key-press.
+                Action::PanDrag => {}
                 Action::ClipToggle => self.toggle_clip_sticky(),
                 Action::ClipHold => {}
                 // The toast is raised here, in the keystroke dispatch, rather

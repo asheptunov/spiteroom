@@ -27,12 +27,6 @@ pub const HANDLE_HIT_RADIUS: f32 = 16.0;
 /// Side length of a drawn handle marker, in screen pixels.
 pub const HANDLE_DRAW_SIZE: f32 = 9.0;
 
-/// Pointer grab distance for the move-anchor at the crop rect's center, in
-/// screen pixels. Larger than [`HANDLE_DRAW_SIZE`] so the marker is easy to
-/// grab; interior clicks outside this radius fall through to a view pan
-/// instead of moving the rect (see [`pick_handle`]).
-pub const MOVE_ANCHOR_HIT_RADIUS: f32 = 24.0;
-
 /// Straighten range, degrees either side of level (Lightroom's crop-mode
 /// limit; anything past 45° is better expressed as a 90° orientation turn).
 pub const MAX_STRAIGHTEN: f32 = 45.0;
@@ -480,6 +474,16 @@ pub fn move_clamped(mut crop: Crop, dx: f32, dy: f32, img_aspect: f32) -> Crop {
     crop
 }
 
+/// Whether [`move_clamped`] has any room to move `crop` on either axis. A
+/// full-frame crop's footprint fills the image, so its clamp pins the center
+/// and every move is a no-op — the caller drags the view instead, rather than
+/// offering a grab cursor for a gesture that cannot do anything (#417).
+pub fn can_move(crop: &Crop, img_aspect: f32) -> bool {
+    let (ex, ey) = rotated_half_extents(crop.width, crop.height, crop.angle, img_aspect);
+    const EPS: f32 = 1e-4;
+    ex < 0.5 - EPS || ey < 0.5 - EPS
+}
+
 /// Apply a pointer drag to `crop` for `handle`, honoring every constraint at
 /// once: the optional normalized ratio lock `k`, the axis-aligned image
 /// bounds, and — when a straighten angle is set — the rotated-footprint
@@ -640,10 +644,10 @@ pub fn crop_screen_rect(img: egui::Rect, crop: &Crop) -> egui::Rect {
 /// [`HANDLE_HIT_RADIUS`] of the corner point (checked first, so it takes
 /// priority in the shared zone); an **edge** grabs within that perpendicular
 /// distance anywhere along its length — not just at the drawn midpoint marker,
-/// so the whole side is draggable. Otherwise [`Handle::Move`] within
-/// [`MOVE_ANCHOR_HIT_RADIUS`] of the rect's center — the move-anchor — or
-/// `None` for the rest of the interior, which is pannable view, not a move
-/// gesture.
+/// so the whole side is draggable. Otherwise [`Handle::Move`] anywhere in the
+/// interior — the whole crop region drags (#417) — or `None` outside the rect.
+/// Panning the view under the crop is the configured pan-drag hold
+/// (`Action::PanDrag`, Space by default), checked by the caller before this.
 pub fn pick_handle(img: egui::Rect, crop: &Crop, pointer: egui::Pos2) -> Option<Handle> {
     let r = crop_screen_rect(img, crop);
     const R: f32 = HANDLE_HIT_RADIUS;
@@ -681,7 +685,7 @@ pub fn pick_handle(img: egui::Rect, crop: &Crop, pointer: egui::Pos2) -> Option<
         return Some(Handle::Bottom);
     }
 
-    (r.center().distance(pointer) <= MOVE_ANCHOR_HIT_RADIUS).then_some(Handle::Move)
+    r.contains(pointer).then_some(Handle::Move)
 }
 
 /// Paint the crop overlay: dim everything in `bounds` outside the crop,
@@ -749,19 +753,6 @@ pub fn paint(
             egui::Color32::WHITE,
         );
     }
-
-    // Move-anchor marker: a small circle at the rect's center, marking the
-    // one spot that grabs Handle::Move rather than panning the view.
-    painter.circle_filled(
-        r.center(),
-        HANDLE_DRAW_SIZE / 2.0,
-        egui::Color32::from_black_alpha(180),
-    );
-    painter.circle_stroke(
-        r.center(),
-        HANDLE_DRAW_SIZE / 2.0,
-        egui::Stroke::new(1.5_f32, egui::Color32::WHITE),
-    );
 }
 
 #[cfg(test)]

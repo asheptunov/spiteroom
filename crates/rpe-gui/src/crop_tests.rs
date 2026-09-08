@@ -64,8 +64,8 @@ fn angle_is_preserved() {
 
 #[test]
 fn pick_prefers_handle_then_move_then_none() {
-    // A rect large enough that its interior has room clear of both the
-    // corner/edge hit bands and the move-anchor's grace radius.
+    // A rect large enough that its interior has room clear of the
+    // corner/edge hit bands.
     let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
     let c = crop(0.1, 0.1, 0.7, 0.7); // screen rect (40,40)-(320,320), center (180,180)
                                       // Near the top-left corner handle at (40,40).
@@ -73,63 +73,75 @@ fn pick_prefers_handle_then_move_then_none() {
         pick_handle(img, &c, egui::pos2(42.0, 43.0)),
         Some(Handle::TopLeft)
     );
-    // Center (the move-anchor) → Move.
+    // Center → Move.
     assert_eq!(
         pick_handle(img, &c, egui::pos2(180.0, 180.0)),
         Some(Handle::Move)
     );
-    // Interior but off-center, clear of the move-anchor's grace radius →
-    // nothing (falls through to a view pan, not a rect move).
-    assert_eq!(pick_handle(img, &c, egui::pos2(100.0, 100.0)), None);
+    // Interior but off-center, clear of the handle bands → still Move: the
+    // whole crop region drags (#417).
+    assert_eq!(
+        pick_handle(img, &c, egui::pos2(100.0, 100.0)),
+        Some(Handle::Move)
+    );
     // On the dimmed margin → nothing.
     assert_eq!(pick_handle(img, &c, egui::pos2(5.0, 5.0)), None);
 }
 
 #[test]
-fn move_anchor_grabbed_only_near_center() {
+fn interior_is_move_everywhere() {
     let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
     let c = crop(0.1, 0.1, 0.7, 0.7); // screen rect (40,40)-(320,320), center (180,180)
-    assert_eq!(
-        pick_handle(img, &c, egui::pos2(180.0, 180.0)),
-        Some(Handle::Move)
-    );
-    assert_eq!(
-        pick_handle(
-            img,
-            &c,
-            egui::pos2(180.0 + MOVE_ANCHOR_HIT_RADIUS - 1.0, 180.0)
-        ),
-        Some(Handle::Move)
-    );
-    // Just outside the grace radius, still well inside the rect.
-    assert_eq!(
-        pick_handle(
-            img,
-            &c,
-            egui::pos2(180.0 + MOVE_ANCHOR_HIT_RADIUS + 1.0, 180.0)
-        ),
-        None
-    );
-    assert_eq!(pick_handle(img, &c, egui::pos2(100.0, 100.0)), None);
+    for p in [
+        egui::pos2(180.0, 180.0), // center
+        egui::pos2(100.0, 100.0), // off-center
+        egui::pos2(300.0, 60.0),  // near a corner, but clear of its hit band
+        egui::pos2(180.0, 60.0),  // just inside the top edge's band
+    ] {
+        assert_eq!(pick_handle(img, &c, p), Some(Handle::Move), "at {p:?}");
+    }
+    // Outside the rect there is no move gesture — that region pans.
+    assert_eq!(pick_handle(img, &c, egui::pos2(360.0, 180.0)), None);
+    assert_eq!(pick_handle(img, &c, egui::pos2(5.0, 5.0)), None);
+}
+
+/// A crop whose footprint fills the frame is pinned by `move_clamped`, so a
+/// move gesture there could only be a no-op — callers fall through to a pan
+/// rather than offering a grab cursor for it (#417).
+#[test]
+fn can_move_is_false_only_when_the_crop_fills_the_frame() {
+    // Full frame: no room on either axis.
+    assert!(!can_move(&crop(0.0, 0.0, 1.0, 1.0), 1.5));
+    // Full width but short: still free vertically.
+    assert!(can_move(&crop(0.0, 0.2, 1.0, 0.5), 1.5));
+    // Full height but narrow: still free horizontally.
+    assert!(can_move(&crop(0.2, 0.0, 0.5, 1.0), 1.5));
+    // An ordinary inset crop moves on both axes.
+    assert!(can_move(&crop(0.2, 0.2, 0.4, 0.4), 1.5));
+    // Straightening a full-frame crop shrinks it to fit, so it gains room.
+    let straightened = fit_angle(crop(0.0, 0.0, 1.0, 1.0), 5.0, 1.5);
+    assert!(can_move(&straightened, 1.5));
+}
+
+/// The guard above must agree with what `move_clamped` actually does.
+#[test]
+fn a_full_frame_move_really_is_a_no_op() {
+    let full = crop(0.0, 0.0, 1.0, 1.0);
+    assert_eq!(move_clamped(full, 0.25, 0.25, 1.5), full);
 }
 
 #[test]
-fn corner_and_edge_still_win_over_move_anchor() {
-    // A crop rect narrow enough that the move-anchor's grace radius
-    // (centered at (50,35)) reaches all the way to the top and bottom
-    // edges, but wide enough that a point on the top edge, off to the
-    // side, clears both corners' HANDLE_HIT_RADIUS. Edge/corner must
-    // still win over Move in the overlap.
+fn corner_and_edge_still_win_over_move() {
+    // Corner and edge bands must keep priority over the interior's Move now
+    // that Move claims the whole rect.
     let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
     let c = crop(0.2, 0.25, 0.6, 0.2); // screen rect (20,25)-(80,45), center (50,35)
-                                       // Top-left corner: within the corner radius (and also within the
-                                       // move-anchor's grace radius from the center) — corner wins.
+                                       // Top-left corner: within the corner radius — corner wins.
     assert_eq!(
         pick_handle(img, &c, egui::pos2(21.0, 26.0)),
         Some(Handle::TopLeft)
     );
-    // On the top edge, far from either corner (50,25) but still within
-    // MOVE_ANCHOR_HIT_RADIUS of the center (50,35) — edge wins over Move.
+    // On the top edge, far from either corner — edge wins over Move.
     assert_eq!(
         pick_handle(img, &c, egui::pos2(50.0, 25.0)),
         Some(Handle::Top)

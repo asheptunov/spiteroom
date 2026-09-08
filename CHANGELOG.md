@@ -17,6 +17,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Changed
 
+- Develop: Drag anywhere inside the crop to move it; hold Space to pan the view, and press Z to toggle zoom while cropping.
 - Performance: Browsing and scrolling a large photo library stays smooth as the catalog grows to tens of thousands of photos.
 
 ### Fixed

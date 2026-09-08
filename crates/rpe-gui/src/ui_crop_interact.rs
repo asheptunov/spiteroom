@@ -1,181 +1,13 @@
-//! `impl RpeApp` methods for filmstrip, navigation and crop interaction painting.
+//! `impl RpeApp` crop-overlay interaction and painting.
 //!
 //! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
 //! privacy, split out only to keep any one file and `impl` block under the
-//! architecture budgets.
+//! architecture budgets. Split off `ui_filmstrip.rs`, which keeps the
+//! filmstrip and photo navigation.
 
 use super::*;
 
 impl RpeApp {
-    /// Bottom strip of thumbnails in library order (Lightroom's filmstrip):
-    /// click a cell to switch photos, ←/→ step through them (see
-    /// [`Self::handle_keys`]), right-click for Copy / Reveal / Export /
-    /// Delete via the same [`Self::thumb_context_menu`] the Library grid
-    /// uses (#322). Reuses the Library grid's lazily-cached thumbs. When the
-    /// active photo changes — keys, a cell click, or the grid — the strip
-    /// scrolls it into view once.
-    pub(crate) fn filmstrip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let active = self.session.active_id();
-        // Ids only. This used to snapshot a `PathBuf` + display-name `String`
-        // per visible asset per frame purely to escape the loop's `&mut self`;
-        // each cell now re-reads the snapshot in O(1) instead (#392).
-        let items = self.visible_asset_ids();
-        // Shift-click range math must agree with the grid, so it reads the
-        // same grouped/deduped order as `library_view` (#8) even though the
-        // filmstrip itself always lays out flat by sort order — a range
-        // selected in one view must mean the same photos in the other.
-        let order = self.selection_order();
-        let thumb_height = self.filmstrip_thumb_height();
-        ui.scope(|ui| {
-            ui.style_mut().always_scroll_the_only_direction = true;
-            egui::ScrollArea::horizontal().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for id in &items {
-                        let Some((name, rating, flag, label, version_count)) =
-                            self.assets.get(*id).map(|a| {
-                                (
-                                    a.display_name(),
-                                    a.cull.rating,
-                                    a.cull.flag,
-                                    a.cull.label,
-                                    a.versions.version_count,
-                                )
-                            })
-                        else {
-                            continue;
-                        };
-                        let (name, rating, flag, label, version_count) =
-                            (&name, &rating, &flag, &label, &version_count);
-                        let is_active = active == Some(*id);
-                        let is_selected = self.session.is_selected(*id);
-                        let cell = egui::vec2(thumb_height * 1.4, thumb_height);
-                        ui.vertical(|ui| {
-                            let tint = thumb_tint(*flag);
-                            // Disjoint field borrows (see `thumb_cell`) so the
-                            // path never has to be cloned out of the snapshot.
-                            let RpeApp { assets, images, .. } = self;
-                            let tex = match assets.get(*id) {
-                                Some(a) => images.thumb(ctx, *id, &a.path),
-                                None => None,
-                            };
-                            let resp = if let Some(tex) = tex {
-                                let size = fit_size(tex.size_vec2(), cell);
-                                let mut img = egui::Image::new(SizedTexture::new(tex.id(), size))
-                                    .maintain_aspect_ratio(true);
-                                if let Some(tint) = tint {
-                                    img = img.tint(tint);
-                                }
-                                ui.add(egui::Button::image(img).selected(is_selected))
-                            } else {
-                                // No embedded preview — a labelled cell keeps
-                                // the strip navigable all the same.
-                                ui.add_sized(
-                                    cell,
-                                    egui::Button::new(truncate(name, 12)).selected(is_selected),
-                                )
-                            }
-                            .on_hover_text(name);
-                            paint_thumb_border(ui, resp.rect, thumb_border(*label));
-                            if is_active && self.preview_state.filmstrip().scrolled() != Some(*id) {
-                                resp.scroll_to_me(Some(egui::Align::Center));
-                                self.preview_state.filmstrip_mut().set_scrolled(Some(*id));
-                            }
-                            // Already in Develop: a filmstrip click only ever
-                            // needs to move the selection.
-                            if resp.clicked() {
-                                self.on_thumb_click(ui, *id, &order, false);
-                            }
-                            // Same shared Copy / Reveal / Export / Delete menu
-                            // as the Library grid (#322) — right-clicking a
-                            // selected filmstrip photo acts on the whole
-                            // selection, an unselected one acts alone without
-                            // disturbing it, via `context_menu_targets`.
-                            resp.context_menu(|ui| self.thumb_context_menu(ui, *id));
-                            // Rating stays visible at all times (#8 follow-up)
-                            // rather than hover-only — it's the highest-value
-                            // signal for culling from the filmstrip.
-                            ui.horizontal(|ui| {
-                                ui.label(stars(*rating));
-                                ui.label(flag_glyph(*flag));
-                                // Develop versions (#276) never appear as
-                                // separate filmstrip items — this compact
-                                // count is the only trace of there being more
-                                // than one.
-                                if let Some(indicator) = version_count_indicator(*version_count) {
-                                    ui.small(indicator)
-                                        .on_hover_text(format!("{version_count} Develop versions"));
-                                }
-                            });
-                        });
-                    }
-                });
-            });
-        });
-    }
-
-    /// Step the active photo by `delta` in library order (filmstrip arrows).
-    /// The next frame's [`Self::sync_working`] swaps the edit buffer, undo
-    /// history, and crop mode over to the new photo.
-    pub(crate) fn navigate(&mut self, delta: isize) {
-        if let Some(active) = self.session.active_id() {
-            let visible = self.visible_asset_ids();
-            if let Some(next) = neighbor(&visible, active, delta) {
-                self.session.set_active(next);
-            }
-        }
-    }
-
-    pub(crate) fn preview_wheel_navigation_delta(
-        &mut self,
-        input: &egui::InputState,
-    ) -> Option<isize> {
-        if input.modifiers.any() {
-            self.preview_state.filmstrip_mut().reset_wheel_points();
-            return None;
-        }
-
-        let mut steps = 0isize;
-        let mut saw_point_event = false;
-        for event in &input.events {
-            let egui::Event::MouseWheel {
-                unit,
-                delta,
-                modifiers,
-                ..
-            } = event
-            else {
-                continue;
-            };
-            if modifiers.any() || delta.y == 0.0 {
-                continue;
-            }
-            match unit {
-                egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
-                    steps += wheel_step_from_lines(delta.y);
-                }
-                egui::MouseWheelUnit::Point => {
-                    saw_point_event = true;
-                    *self.preview_state.filmstrip_mut().wheel_points_mut() -= delta.y;
-                }
-            }
-        }
-
-        if steps != 0 {
-            self.preview_state.filmstrip_mut().reset_wheel_points();
-            return Some(steps);
-        }
-
-        if saw_point_event {
-            let steps =
-                consume_point_wheel_steps(self.preview_state.filmstrip_mut().wheel_points_mut());
-            if steps != 0 {
-                return Some(steps);
-            }
-        }
-
-        None
-    }
-
     /// Drive and draw the crop overlay over the full-frame preview at
     /// `img_rect`: grab a resize handle, corner rotate zone, or ruler line on
     /// press; reshape or straighten on drag; paint the dimmed margin / grid /
@@ -215,18 +47,33 @@ impl RpeApp {
                 .keymap
                 .gesture_active(MouseGesture::RulerStraighten, i.modifiers)
         });
+        // The crop interior now moves the rect, so panning the view under it
+        // needs its own hold — Space by default, as in Lightroom (#417).
+        // Gated on text focus like every other key binding (`handle_keys`):
+        // the tag editor renders during crop mode, and the space bar in a
+        // multi-word tag must not silently re-arm the canvas gesture.
+        let pan_armed = !ctx.text_edit_focused()
+            && ctx.input(|i| {
+                self.settings_flow
+                    .keymap
+                    .action_active(InputContext::Crop, i, Action::PanDrag)
+            });
         if resp.drag_started() {
             // Pick from the *press* point, not `interact_pointer_pos()`: by the
             // time a drag registers the pointer has already moved past egui's
             // drag threshold, which would miss the handle it was pressed on
             // (the hover cursor and the grab must agree on the same spot).
             edit.active = ctx.input(|i| i.pointer.press_origin()).map(|p| {
-                if ruler_armed && img_rect.contains(p) {
+                if pan_armed {
+                    // Wins over every zone: the hold is how you reach the view
+                    // when the crop rect covers the spot you want to drag.
+                    CropDrag::Pan
+                } else if ruler_armed && img_rect.contains(p) {
                     CropDrag::Ruler {
                         start: p,
                         current: p,
                     }
-                } else if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
+                } else if let Some(h) = pick_grab(img_rect, &edit.crop, p, aspect) {
                     CropDrag::Resize(h)
                 } else if crop::pick_rotate(img_rect, &edit.crop, p) {
                     let center = crop::crop_screen_rect(img_rect, &edit.crop).center();
@@ -235,9 +82,9 @@ impl RpeApp {
                         start_ptr: crop::pointer_angle(center, p),
                     }
                 } else {
-                    // Empty/dimmed space, or the crop interior off the
-                    // move-anchor: pans the (possibly zoomed) view instead of
-                    // moving the rect.
+                    // Empty/dimmed space outside the crop: pans the (possibly
+                    // zoomed) view. The interior is claimed by `pick_grab`
+                    // above, as `Handle::Move`.
                     CropDrag::Pan
                 }
             });
@@ -318,24 +165,31 @@ impl RpeApp {
         }
         // Cursor affordance for whatever a press would grab. Rotation has no
         // OS cursor, so in a rotate zone (and mid-rotation) the pointer is
-        // hidden and the arc glyph painted below stands in for it. Elsewhere
-        // in the dimmed margin or unclaimed interior, a pan is on offer —
-        // matching the ordinary (non-crop) develop view's grab cursor.
+        // hidden and the arc glyph painted below stands in for it. Otherwise
+        // the crop interior grabs the rect and the dimmed margin pans the
+        // view — both a grab, matching the ordinary develop view's cursor.
         let rotating = matches!(edit.active, Some(CropDrag::Rotate { .. }));
         let panning = matches!(edit.active, Some(CropDrag::Pan));
+        // A gesture is latched at `drag_started`, so mid-drag the *latched*
+        // one decides the cursor: arming or releasing the pan hold partway
+        // through a move must not make the cursor describe a different drag
+        // than the one actually running.
+        let dragging = edit.active.is_some();
         let mut rotate_glyph_at = rotating.then(|| resp.interact_pointer_pos()).flatten();
         if let Some(p) = resp.hover_pos() {
             let icon = if rotating {
                 Some(egui::CursorIcon::None)
+            } else if panning {
+                Some(egui::CursorIcon::Grabbing)
+            } else if pan_armed && !dragging {
+                Some(egui::CursorIcon::Grab)
             } else if ruler_armed && img_rect.contains(p) {
                 Some(egui::CursorIcon::Crosshair)
-            } else if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
+            } else if let Some(h) = pick_grab(img_rect, &edit.crop, p, aspect) {
                 Some(crop::cursor_for(h))
             } else if crop::pick_rotate(img_rect, &edit.crop, p) {
                 rotate_glyph_at = Some(p);
                 Some(egui::CursorIcon::None)
-            } else if panning {
-                Some(egui::CursorIcon::Grabbing)
             } else {
                 Some(egui::CursorIcon::Grab)
             };
@@ -365,6 +219,16 @@ impl RpeApp {
         let mut hint = String::from(
             "Crop  ·  drag to adjust  ·  rotate outside corners  ·  modifier-drag to straighten",
         );
+        // The interior drags the crop now, so the pan gesture has no on-screen
+        // affordance of its own — name its key here or it is undiscoverable
+        // (#417). Reads the live binding, so a rebind stays honest.
+        if let Some(key) = self
+            .settings_flow
+            .keymap
+            .binding_label(InputContext::Crop, Action::PanDrag)
+        {
+            hint.push_str(&format!("  ·  hold {key} to pan"));
+        }
         if edit.ratio.is_flippable() {
             hint.push_str("  ·  flip available");
         }
@@ -380,4 +244,24 @@ impl RpeApp {
                 });
             });
     }
+}
+
+/// The handle a press at `pointer` grabs, or `None` where the press should
+/// fall through to a view pan.
+///
+/// [`crop::pick_handle`] over the crop rect, minus the one case it cannot see
+/// without the image aspect: a crop whose footprint fills the frame has no
+/// room to move, so its interior would answer [`crop::Handle::Move`] for a
+/// drag that is clamped to a no-op — and, since the grab and the hover cursor
+/// both come through here, would show a grab cursor promising it (#417).
+/// Full-frame is the *default* crop on entry, so that is the common case, not
+/// a corner one.
+fn pick_grab(
+    img: egui::Rect,
+    crop: &Crop,
+    pointer: egui::Pos2,
+    img_aspect: f32,
+) -> Option<crop::Handle> {
+    let handle = crop::pick_handle(img, crop, pointer)?;
+    (handle != crop::Handle::Move || crop::can_move(crop, img_aspect)).then_some(handle)
 }
