@@ -12,6 +12,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Preview a mask’s before state while masking, omitting only the active mask so global edits and other masks remain visible.
 - Develop: Right-click photos in the filmstrip to copy, reveal, export, or delete one photo or the current selection.
 - Develop: Drag the filmstrip's top edge to resize it, showing larger or smaller photo thumbnails.
+- Develop: Keys 6 through 9 now assign red, yellow, green, and blue color labels, and a brief on-image note confirms the rating or label you just applied.
 - Export: Review privacy-redacted diagnostic details, exclude individual sections, and save the exact selected bundle locally for support.
 
 ### Changed

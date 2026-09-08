@@ -27,6 +27,7 @@ mod app_version;
 mod clip_overlay;
 mod color_wheel;
 mod crop;
+mod cull_toast;
 mod develop_preview;
 mod develop_state;
 mod diagnostics;
@@ -85,6 +86,7 @@ use std::{
 use eframe::egui;
 use egui::load::SizedTexture;
 
+use crate::cull_toast::CullToast;
 use crate::tag_input::TagInput;
 use rpe_catalog::{
     Asset, AssetId, BackupInfo, BackupReason, Catalog, ColorLabel, DevelopAction, DevelopHistoryId,

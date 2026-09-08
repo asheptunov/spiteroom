@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use egui::{InputState, Key, Modifiers};
-use rpe_catalog::Flag;
+use rpe_catalog::{ColorLabel, Flag};
 
 const CONFIG_ENV: &str = "RPE_KEYBINDINGS";
 const CONFIG_DIR_ENV: &str = "RPE_CONFIG_DIR";
@@ -63,6 +63,10 @@ pub enum Action {
     ClipToggle,
     Rate(u8),
     Flag(Flag),
+    /// Develop: set the color label, or clear it when the photo already has
+    /// this one (#411). Orthogonal to [`Action::Rate`] — labels and stars are
+    /// independent fields, so neither keystroke disturbs the other.
+    Label(ColorLabel),
     ToggleDebugOverlay,
     OpenImport,
     CheckForUpdates,
@@ -108,6 +112,8 @@ impl Action {
             Action::Flag(Flag::Pick) => "Flag pick".into(),
             Action::Flag(Flag::Reject) => "Flag reject".into(),
             Action::Flag(Flag::Unflagged) => "Clear flag".into(),
+            Action::Label(ColorLabel::None) => "Clear label".into(),
+            Action::Label(label) => format!("Label {}", label.as_str()),
             Action::ToggleDebugOverlay => "Toggle debug overlay".into(),
             Action::OpenImport => "Import photos".into(),
             Action::CheckForUpdates => "Check for updates".into(),
@@ -153,6 +159,7 @@ impl Action {
             | Action::ClipToggle
             | Action::Rate(_)
             | Action::Flag(_)
+            | Action::Label(_)
             | Action::ToggleFullscreen => InputContext::Develop,
         }
     }
@@ -181,6 +188,9 @@ impl fmt::Display for Action {
             Action::Flag(Flag::Pick) => f.write_str("flag-pick"),
             Action::Flag(Flag::Reject) => f.write_str("flag-reject"),
             Action::Flag(Flag::Unflagged) => f.write_str("flag-unflag"),
+            // Spelled from the model so the config vocabulary cannot drift from
+            // `ColorLabel`; `FromStr` parses it back with `ColorLabel::parse`.
+            Action::Label(label) => write!(f, "label-{}", label.as_str()),
             Action::ToggleDebugOverlay => f.write_str("toggle-debug-overlay"),
             Action::OpenImport => f.write_str("open-import"),
             Action::CheckForUpdates => f.write_str("check-for-updates"),
@@ -234,6 +244,16 @@ impl FromStr for Action {
             "focus-tag-field" => return Ok(Action::FocusTagField),
             "pan-drag" => return Ok(Action::PanDrag),
             _ => {}
+        }
+        if let Some(label) = s.strip_prefix("label-") {
+            // `ColorLabel::parse` accepts "" as None; a bare "label-" is a
+            // malformed id rather than a spelling of clear-label ("label-none").
+            if label.is_empty() {
+                return Err(format!("unknown action: {s:?}"));
+            }
+            return ColorLabel::parse(label)
+                .map(Action::Label)
+                .ok_or_else(|| format!("unknown color label: {s:?}"));
         }
         if let Some(stars) = s.strip_prefix("rate-") {
             let stars: u8 = stars.parse().map_err(|_| format!("bad rating: {s:?}"))?;
@@ -613,6 +633,46 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::Develop,
         action: Action::Flag(Flag::Unflagged),
         default: Some(Chord::key(Key::U)),
+    },
+    // Color labels (#411): 6-9 for Red/Yellow/Green/Blue, matching Lightroom's
+    // defaults. Purple and clear-label are listed so they show up in the
+    // Keybindings settings and can be bound by hand, but ship unbound —
+    // Lightroom leaves Purple unbound too, and 0 is already Rate 0.
+    KeyBindingDef {
+        id: "develop.label-red",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::Red),
+        default: Some(Chord::key(Key::Num6)),
+    },
+    KeyBindingDef {
+        id: "develop.label-yellow",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::Yellow),
+        default: Some(Chord::key(Key::Num7)),
+    },
+    KeyBindingDef {
+        id: "develop.label-green",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::Green),
+        default: Some(Chord::key(Key::Num8)),
+    },
+    KeyBindingDef {
+        id: "develop.label-blue",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::Blue),
+        default: Some(Chord::key(Key::Num9)),
+    },
+    KeyBindingDef {
+        id: "develop.label-purple",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::Purple),
+        default: None,
+    },
+    KeyBindingDef {
+        id: "develop.label-none",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::None),
+        default: None,
     },
     KeyBindingDef {
         id: "develop.enter-crop",

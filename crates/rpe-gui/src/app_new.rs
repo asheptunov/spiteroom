@@ -38,6 +38,7 @@ impl RpeApp {
             canvas: CanvasMode::Edit,
             import_flow: ImportFlow::new(),
             status: String::new(),
+            cull_toast: CullToast::default(),
             settings_flow: SettingsFlow::new(keymap_report.keymap, settings_path),
             update_flow: UpdateFlow::default(),
             overlays: Overlays::default(),
