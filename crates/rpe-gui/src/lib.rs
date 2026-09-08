@@ -50,11 +50,12 @@ mod tag_input;
 mod tasks;
 mod textures;
 mod ui_crop;
+mod ui_crop_interact;
 mod ui_develop_controls;
 mod ui_develop_sliders;
 mod ui_develop_view;
 mod ui_export_diagnostics;
-mod ui_filmstrip_crop;
+mod ui_filmstrip;
 mod ui_filter_bar;
 mod ui_import_overlay;
 mod ui_integrity_tags;
@@ -295,6 +296,9 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "smoke_crop.rs"]
+mod smoke_crop;
 #[cfg(test)]
 #[path = "smoke_cull_a.rs"]
 mod smoke_cull_a;

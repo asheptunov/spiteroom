@@ -33,6 +33,7 @@ fn action_strings_round_trip() {
         Action::MirrorHorizontal,
         Action::MirrorVertical,
         Action::FocusTagField,
+        Action::PanDrag,
     ] {
         let s = action.to_string();
         assert_eq!(s.parse::<Action>().unwrap(), action, "round-trip {s:?}");
@@ -260,6 +261,58 @@ fn old_action_config_is_still_accepted() {
     );
 }
 
+/// A config saved before #417 binds crop's toggle-zoom to Space and says
+/// nothing about the pan-drag hold. Without a migration the two collide on
+/// Space and the user loses the whole file to "using defaults".
+#[test]
+fn pre_pan_drag_config_migrates_crop_space_instead_of_colliding() {
+    let km = Keymap::from_config(
+        "crop.toggle-zoom = Space\ndevelop.toggle-zoom = Space\ndevelop.flag-pick = Q\n",
+    )
+    .expect("a pre-#417 config must still load");
+    assert_eq!(
+        km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::Space),
+        [Action::PanDrag]
+    );
+    assert_eq!(
+        km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::Z),
+        [Action::ToggleZoom]
+    );
+    // Unrelated customizations in the same file survive.
+    assert_eq!(
+        km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Q),
+        [Action::Flag(Flag::Pick)]
+    );
+}
+
+/// The migration is keyed to the legacy default only: a file that already
+/// knows about `crop.pan-drag`, or that put toggle-zoom somewhere else, is
+/// left exactly as written.
+#[test]
+fn crop_space_migration_leaves_deliberate_bindings_alone() {
+    let km = Keymap::from_config("crop.toggle-zoom = Space\ncrop.pan-drag = B\n")
+        .expect("an explicit pan-drag binding must load as written");
+    assert_eq!(
+        km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::Space),
+        [Action::ToggleZoom]
+    );
+    assert_eq!(
+        km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::B),
+        [Action::PanDrag]
+    );
+
+    let km = Keymap::from_config("crop.toggle-zoom = Q\n")
+        .expect("a non-default toggle-zoom must load as written");
+    assert_eq!(
+        km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::Q),
+        [Action::ToggleZoom]
+    );
+    assert_eq!(
+        km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::Space),
+        [Action::PanDrag]
+    );
+}
+
 #[test]
 fn context_allows_same_key_when_modes_do_not_overlap() {
     let km = Keymap::default();
@@ -285,9 +338,28 @@ fn crop_context_has_zoom_bindings() {
         [Action::ZoomOut]
     );
     assert_eq!(
-        km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::Space),
+        km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::Z),
         [Action::ToggleZoom]
     );
+}
+
+/// Space is the pan-drag hold in crop mode and toggle-zoom everywhere else in
+/// Develop (#417) — the two must not bleed into each other's context.
+#[test]
+fn space_pans_in_crop_and_toggles_zoom_in_develop() {
+    let km = Keymap::default();
+    assert_eq!(
+        km.actions_for(InputContext::Crop, Modifiers::NONE, |k| k == Key::Space),
+        [Action::PanDrag]
+    );
+    assert_eq!(
+        km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Space),
+        [Action::ToggleZoom]
+    );
+    // Crop's toggle-zoom does not leak into Develop, where Z is unbound.
+    assert!(km
+        .actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Z)
+        .is_empty());
 }
 
 #[test]
