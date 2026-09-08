@@ -219,7 +219,7 @@ fn fit_ratio_shrinks_longer_axis_and_holds_center() {
 fn locked_corner_holds_ratio() {
     let c = crop(0.2, 0.2, 0.4, 0.4); // k=1
                                       // Drag the bottom-right corner outward; ratio stays 1, top-left fixed.
-    let r = apply_drag_ratio(c, Handle::BottomRight, 0.2, 0.05, 1.0);
+    let r = apply_drag_ratio(c, Handle::BottomRight, 0.2, 0.05, 1.0, EdgeMode::Centered);
     assert!((nratio(&r) - 1.0).abs() < 1e-4, "ratio held");
     assert!(
         (r.x - 0.2).abs() < 1e-6 && (r.y - 0.2).abs() < 1e-6,
@@ -232,7 +232,7 @@ fn locked_corner_holds_ratio() {
 fn locked_corner_clamps_to_bounds_keeping_ratio() {
     let c = crop(0.2, 0.2, 0.4, 0.4);
     // Over-drag past the image edge: bounded but ratio preserved.
-    let r = apply_drag_ratio(c, Handle::BottomRight, 5.0, 5.0, 1.0);
+    let r = apply_drag_ratio(c, Handle::BottomRight, 5.0, 5.0, 1.0, EdgeMode::Centered);
     assert!((nratio(&r) - 1.0).abs() < 1e-4);
     assert!(r.x + r.width <= 1.0 + 1e-6 && r.y + r.height <= 1.0 + 1e-6);
 }
@@ -241,7 +241,7 @@ fn locked_corner_clamps_to_bounds_keeping_ratio() {
 fn locked_edge_centers_perpendicular_axis() {
     let c = crop(0.2, 0.4, 0.2, 0.2); // center (0.3, 0.5)
                                       // Widen via the right edge; height follows to hold ratio, centered on cy.
-    let r = apply_drag_ratio(c, Handle::Right, 0.2, 0.0, 1.0);
+    let r = apply_drag_ratio(c, Handle::Right, 0.2, 0.0, 1.0, EdgeMode::Centered);
     assert!((nratio(&r) - 1.0).abs() < 1e-4);
     assert!(
         (r.y + r.height / 2.0 - 0.5).abs() < 1e-6,
@@ -453,4 +453,143 @@ fn to_screen_maps_corners() {
     let r = crop_screen_rect(img, &crop(0.5, 0.0, 0.5, 1.0));
     assert_eq!(r.min, egui::pos2(110.0, 20.0));
     assert_eq!(r.max, egui::pos2(210.0, 120.0));
+}
+
+// ---- Shift-constrained free drags (#416) --------------------------------
+//
+// The constraint reuses the padlock's resolvers with the crop's *own* ratio,
+// latched at Shift-press time, so these assert the two properties the gesture
+// promises: the ratio is held while set, and clearing it resumes freeform from
+// the constrained rect rather than jumping.
+
+#[test]
+fn constrained_corner_holds_the_crops_own_ratio() {
+    // A 2:1 rect — the ratio Shift would latch, not any preset.
+    let c = crop(0.1, 0.2, 0.4, 0.2);
+    let k = nratio(&c);
+    for handle in [Handle::BottomRight, Handle::TopLeft] {
+        let r = drag(c, handle, 0.15, 0.15, Some(RatioLock::constrained(k)), 1.0);
+        assert!(
+            (nratio(&r) - k).abs() < 1e-4,
+            "{handle:?}: ratio held at {k}, got {}",
+            nratio(&r)
+        );
+        // The opposite corner is the anchor and must not have moved.
+        let (ax, ay) = handle.opposite().anchor(&c);
+        let (rx, ry) = handle.opposite().anchor(&r);
+        assert!(
+            (ax - rx).abs() < 1e-6 && (ay - ry).abs() < 1e-6,
+            "{handle:?}: opposite corner pinned"
+        );
+    }
+}
+
+#[test]
+fn constrained_edge_anchors_the_opposite_edge_unlike_the_padlock() {
+    // Off-center vertically, so "centered" and "anchored" cannot coincide.
+    let c = crop(0.2, 0.1, 0.2, 0.2);
+    let k = nratio(&c);
+    let anchored = apply_drag_ratio(c, Handle::Right, 0.2, 0.0, k, EdgeMode::Anchored);
+    let centered = apply_drag_ratio(c, Handle::Right, 0.2, 0.0, k, EdgeMode::Centered);
+
+    // Both hold the ratio; that is not what distinguishes them.
+    assert!((nratio(&anchored) - k).abs() < 1e-4, "anchored holds ratio");
+    assert!((nratio(&centered) - k).abs() < 1e-4, "centered holds ratio");
+
+    // The anchored one leaves the top edge exactly where it was; the padlock's
+    // centered growth moves it.
+    assert!((anchored.y - c.y).abs() < 1e-6, "top edge pinned");
+    assert!(
+        (centered.y - c.y).abs() > 1e-3,
+        "the padlock's centered growth does move it — otherwise this test \
+         proves nothing"
+    );
+    assert!(anchored.width > c.width, "widened");
+}
+
+#[test]
+fn constrained_edge_anchors_on_the_vertical_axis_too() {
+    // Off-center horizontally, dragging the bottom edge.
+    let c = crop(0.1, 0.2, 0.2, 0.2);
+    let k = nratio(&c);
+    let r = apply_drag_ratio(c, Handle::Bottom, 0.0, 0.2, k, EdgeMode::Anchored);
+    assert!((nratio(&r) - k).abs() < 1e-4, "ratio held");
+    assert!((r.x - c.x).abs() < 1e-6, "left edge pinned");
+    assert!(r.height > c.height, "grew taller");
+}
+
+#[test]
+fn releasing_the_constraint_resumes_freeform_without_a_jump() {
+    let c = crop(0.2, 0.2, 0.4, 0.2);
+    let k = nratio(&c);
+    // Drag with the constraint on...
+    let held = drag(
+        c,
+        Handle::BottomRight,
+        0.15,
+        0.15,
+        Some(RatioLock::constrained(k)),
+        1.0,
+    );
+    assert!((nratio(&held) - k).abs() < 1e-4, "ratio held while set");
+    // ...then release it. The next frame's delta applies to the *constrained*
+    // rect, so a zero delta is exactly a no-op: no jump on release.
+    let settled = drag(held, Handle::BottomRight, 0.0, 0.0, None, 1.0);
+    assert!(
+        (settled.x - held.x).abs() < 1e-6
+            && (settled.y - held.y).abs() < 1e-6
+            && (settled.width - held.width).abs() < 1e-6
+            && (settled.height - held.height).abs() < 1e-6,
+        "clearing the constraint must not move the rect"
+    );
+    // And the ratio is free to change again.
+    let free = drag(settled, Handle::BottomRight, 0.0, 0.15, None, 1.0);
+    assert!(
+        (nratio(&free) - k).abs() > 1e-3,
+        "freeform again: a one-axis drag now changes the ratio"
+    );
+}
+
+#[test]
+fn constrained_drag_respects_the_rotated_footprint() {
+    // A tilted crop, widened hard under the constraint: the ratio holds and
+    // the rotated footprint never escapes the frame (no black corners).
+    let mut c = fit_angle(crop(0.25, 0.3, 0.5, 0.25), 20.0, 1.0);
+    let k = nratio(&c);
+    for _ in 0..100 {
+        c = drag(
+            c,
+            Handle::BottomRight,
+            0.01,
+            0.01,
+            Some(RatioLock::constrained(k)),
+            1.0,
+        );
+    }
+    assert!(fits_rotated(&c, 1.0), "footprint stayed inside the frame");
+    assert!((nratio(&c) - k).abs() < 1e-3, "ratio held throughout");
+}
+
+#[test]
+fn constrained_drag_clamped_at_a_bound_still_holds_the_ratio() {
+    // Wide rect low in the frame: growing via the right edge runs the anchored
+    // height into the bottom bound, so the width must be back-solved rather
+    // than left off-ratio.
+    let c = crop(0.05, 0.6, 0.3, 0.3);
+    let k = nratio(&c);
+    let r = apply_drag_ratio(c, Handle::Right, 5.0, 0.0, k, EdgeMode::Anchored);
+    assert!(
+        (nratio(&r) - k).abs() < 1e-4,
+        "ratio survives the clamp, got {}",
+        nratio(&r)
+    );
+    assert!(r.y + r.height <= 1.0 + 1e-6, "stayed inside the frame");
+    assert!(r.x + r.width <= 1.0 + 1e-6, "stayed inside the frame");
+
+    // Same on the vertical axis.
+    let c = crop(0.6, 0.05, 0.3, 0.3);
+    let k = nratio(&c);
+    let r = apply_drag_ratio(c, Handle::Bottom, 0.0, 5.0, k, EdgeMode::Anchored);
+    assert!((nratio(&r) - k).abs() < 1e-4, "ratio survives the clamp");
+    assert!(r.x + r.width <= 1.0 + 1e-6, "stayed inside the frame");
 }

@@ -140,7 +140,20 @@ impl CropEdit {
 #[derive(Clone, Copy)]
 pub(crate) enum CropDrag {
     /// Reshaping or moving the rect via one of the nine handles.
-    Resize(crop::Handle),
+    Resize {
+        handle: crop::Handle,
+        /// Normalized w/h ratio the Shift constraint is holding, captured the
+        /// frame the modifier went down and held until it comes back up;
+        /// `None` while it is not held. Snapshotted rather than recomputed
+        /// each frame so the ratio does not drift with the drag — recomputing
+        /// would make the constraint a no-op ratchet.
+        ///
+        /// Releasing clears it, so freeform resumes from the (already
+        /// ratio-true) current rect with no jump. Pressing again within the
+        /// same drag therefore latches the crop's *new* ratio, not the
+        /// original one: each press means "hold what I have now."
+        shift_k: Option<f32>,
+    },
     /// Corner-anchor rotation: the straighten angle follows the pointer's
     /// sweep about the crop center. `base` is the state at drag start; each
     /// frame re-fits from it, so sweeping back toward level grows the rect

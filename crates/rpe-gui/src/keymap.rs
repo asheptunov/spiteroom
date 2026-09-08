@@ -276,6 +276,10 @@ pub enum MouseGesture {
     /// Hold while dragging the Basic panel's Whites/Blacks/Exposure sliders to
     /// preview the highlight/shadow clipping overlay.
     ClippingPreview,
+    /// Hold while dragging a crop handle to hold the crop's current aspect
+    /// ratio; releasing returns to freeform. Only meaningful when no preset
+    /// ratio is padlocked.
+    ConstrainAspect,
 }
 
 impl MouseGesture {
@@ -285,6 +289,7 @@ impl MouseGesture {
             MouseGesture::RulerStraighten => "Ruler straighten drag",
             MouseGesture::SharpenMaskPreview => "Sharpen mask preview drag",
             MouseGesture::ClippingPreview => "Clipping preview drag",
+            MouseGesture::ConstrainAspect => "Constrain crop aspect drag",
         }
     }
 }
@@ -829,6 +834,17 @@ const DEFAULT_GESTURE_BINDINGS: &[GestureBindingDef] = &[
         gesture: MouseGesture::ClippingPreview,
         default: ModifierBinding::alt(),
     },
+    // Shares the Crop context with `crop.ruler-straighten` (Cmd). Not a
+    // collision: `ModifierBinding::active` is subset-permissive, so Cmd+Shift
+    // satisfies both, but the ruler is latched once at `drag_started` while
+    // this is read only mid-drag on an already-latched resize — the two can
+    // never be in force at the same moment.
+    GestureBindingDef {
+        id: "crop.constrain-aspect",
+        context: InputContext::Crop,
+        gesture: MouseGesture::ConstrainAspect,
+        default: ModifierBinding::shift(),
+    },
 ];
 
 #[derive(Clone, Debug)]
@@ -1034,6 +1050,18 @@ impl Keymap {
                     && chord.is_some()
             })
             .and_then(|(_, chord)| chord.map(|c| c.to_string()))
+    }
+
+    /// Display string for the modifier `gesture` is bound to, or `None` when
+    /// the binding has been cleared. The gesture counterpart of
+    /// [`Self::binding_label`], so an on-screen hint can name the live binding
+    /// rather than a hard-coded key.
+    pub fn gesture_label(&self, gesture: MouseGesture) -> Option<String> {
+        DEFAULT_GESTURE_BINDINGS
+            .iter()
+            .zip(&self.gesture_modifiers)
+            .find(|(def, _)| def.gesture == gesture)
+            .and_then(|(_, binding)| binding.map(|b| b.to_string()))
     }
 
     pub fn actions(&self, context: InputContext, input: &InputState) -> Vec<Action> {
