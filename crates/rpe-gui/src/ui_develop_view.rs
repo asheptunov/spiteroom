@@ -297,18 +297,45 @@ impl RpeApp {
         if let Some(remaining) = self.cull_toast.remaining_at(now) {
             ctx.request_repaint_after(remaining);
         }
-        let Some(message) = self.cull_toast.visible_at(now) else {
+        let Some(message) = self.cull_toast.visible_at(now).cloned() else {
             return;
         };
         egui::Area::new(egui::Id::new("cull_toast"))
             .fixed_pos(image_area.center_bottom() - egui::vec2(0.0, 32.0))
             // The fixed position is the toast's bottom center, not its top-left.
             .pivot(egui::Align2::CENTER_BOTTOM)
-            .constrain_to(image_area)
+            // Deliberately *not* `constrain_to(image_area)`: with a CENTER_BOTTOM
+            // pivot that clamps the layout width to the gap between the pivot and
+            // the rect's edge, which wrapped the label to one or two characters
+            // per line. The Area sizes to its content instead, and the pivot
+            // keeps it centered over the image.
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new(message).size(20.0).strong());
+                    // An Area gives its content the *remaining* width to the
+                    // right of the pivot, which under a CENTER_BOTTOM pivot is
+                    // a few pixels — enough to wrap a word to one letter per
+                    // line. Turning wrapping off lets the toast size to its own
+                    // content instead, so it is exactly as wide as its longest
+                    // line and no wider (no fixed width to keep in sync).
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.vertical_centered(|ui| {
+                        // The glyph line: stars as text, or a square in the
+                        // label's own color — the same palette the thumbnail
+                        // borders use, so the toast and the grid agree.
+                        if let Some(label) = message.swatch {
+                            let size = egui::vec2(28.0, 28.0);
+                            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                            ui.painter().rect_filled(
+                                rect,
+                                4.0,
+                                crate::widgets_thumbs::label_color(label),
+                            );
+                        } else if !message.glyph.is_empty() {
+                            ui.label(egui::RichText::new(&message.glyph).size(24.0).strong());
+                        }
+                        ui.label(egui::RichText::new(&message.text).size(14.0));
+                    });
                 });
             });
     }

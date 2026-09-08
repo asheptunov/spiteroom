@@ -19,12 +19,12 @@ fn nothing_is_visible_before_the_first_keystroke() {
 fn a_shown_toast_is_visible_until_the_dwell_elapses() {
     let now = origin();
     let mut toast = CullToast::default();
-    toast.show("★★★ (3)", now);
+    toast.show(rating_message(3), now);
 
-    assert_eq!(toast.visible_at(now), Some("★★★ (3)"));
+    assert_eq!(toast.visible_at(now), Some(&rating_message(3)));
     assert_eq!(
         toast.visible_at(now + TOAST_DWELL - Duration::from_millis(1)),
-        Some("★★★ (3)"),
+        Some(&rating_message(3)),
         "still up a millisecond before expiry"
     );
     assert_eq!(
@@ -39,16 +39,20 @@ fn a_shown_toast_is_visible_until_the_dwell_elapses() {
 fn showing_again_replaces_the_message_and_extends_the_dwell() {
     let now = origin();
     let mut toast = CullToast::default();
-    toast.show("★★★ (3)", now);
+    toast.show(rating_message(3), now);
 
     // A second keystroke midway through the first toast's life.
     let later = now + TOAST_DWELL / 2;
-    toast.show("Red", later);
+    toast.show(label_message(ColorLabel::Red), later);
 
-    assert_eq!(toast.visible_at(later), Some("Red"), "latest value wins");
+    assert_eq!(
+        toast.visible_at(later),
+        Some(&label_message(ColorLabel::Red)),
+        "latest value wins"
+    );
     assert_eq!(
         toast.visible_at(now + TOAST_DWELL),
-        Some("Red"),
+        Some(&label_message(ColorLabel::Red)),
         "the dwell restarts from the second keystroke, not the first"
     );
     assert_eq!(toast.visible_at(later + TOAST_DWELL), None);
@@ -58,7 +62,7 @@ fn showing_again_replaces_the_message_and_extends_the_dwell() {
 fn remaining_counts_down_and_stops_at_expiry() {
     let now = origin();
     let mut toast = CullToast::default();
-    toast.show("Blue", now);
+    toast.show(label_message(ColorLabel::Blue), now);
 
     assert_eq!(toast.remaining_at(now), Some(TOAST_DWELL));
     assert_eq!(
@@ -78,16 +82,30 @@ fn remaining_counts_down_and_stops_at_expiry() {
 }
 
 #[test]
-fn rating_messages_spell_out_the_star_count() {
-    assert_eq!(rating_message(0), "No rating");
-    assert_eq!(rating_message(1), "★ (1)");
-    assert_eq!(rating_message(3), "★★★ (3)");
-    assert_eq!(rating_message(5), "★★★★★ (5)");
+fn a_rating_draws_its_stars_over_the_spelled_out_count() {
+    // The glyph line is the stars themselves; the count reads underneath.
+    for (stars, glyph, text) in [
+        (1, "★", "1 star"),
+        (3, "★★★", "3 stars"),
+        (5, "★★★★★", "5 stars"),
+    ] {
+        let message = rating_message(stars);
+        assert_eq!(message.glyph, glyph);
+        assert_eq!(message.text, text);
+        assert_eq!(message.swatch, None, "a rating never draws a color square");
+    }
 }
 
 #[test]
-fn label_messages_are_capitalized_names() {
-    assert_eq!(label_message(ColorLabel::None), "No label");
+fn a_cleared_rating_has_no_stars_to_draw() {
+    let message = rating_message(0);
+    assert!(message.glyph.is_empty(), "zero stars is prose alone");
+    assert_eq!(message.text, "No rating");
+    assert_eq!(message.swatch, None);
+}
+
+#[test]
+fn a_label_draws_a_swatch_in_its_own_color_over_its_name() {
     for (label, expected) in [
         (ColorLabel::Red, "Red"),
         (ColorLabel::Yellow, "Yellow"),
@@ -95,6 +113,27 @@ fn label_messages_are_capitalized_names() {
         (ColorLabel::Blue, "Blue"),
         (ColorLabel::Purple, "Purple"),
     ] {
-        assert_eq!(label_message(label), expected);
+        let message = label_message(label);
+        assert_eq!(
+            message.swatch,
+            Some(label),
+            "the square carries the label's own color"
+        );
+        assert_eq!(message.text, expected);
+        assert!(
+            message.glyph.is_empty(),
+            "a label's mark is the square, not a character"
+        );
     }
+}
+
+#[test]
+fn a_cleared_label_has_no_color_to_draw() {
+    let message = label_message(ColorLabel::None);
+    assert_eq!(
+        message.swatch, None,
+        "clearing draws prose, not an empty or gray square"
+    );
+    assert!(message.glyph.is_empty());
+    assert_eq!(message.text, "No label");
 }

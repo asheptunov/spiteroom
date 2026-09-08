@@ -197,13 +197,29 @@ fn the_cull_toast_paints_under_the_image_and_then_disappears() {
         "toast at {toast:?} must sit within the window"
     );
 
+    // The name must fit on one line. Constraining the Area to the image rect
+    // under a CENTER_BOTTOM pivot clamped the layout width to a few pixels and
+    // wrapped "Purple" to one or two characters per line — legible only as a
+    // vertical column of letters.
+    let wide = crate::cull_toast::label_message(ColorLabel::Purple);
+    harness.state_mut().cull_toast.show(wide, Instant::now());
+    harness.run();
+    let purple = harness.get_by_label("Purple").rect();
+    assert!(
+        purple.width() > purple.height(),
+        "'Purple' wrapped into a column: {purple:?}"
+    );
+
     // Backdate the deadline past the dwell rather than sleeping through it.
     // `checked_sub` because `Instant` subtraction panics on underflow, and on
     // Windows the clock is measured from boot.
     let expired = shown_at
         .checked_sub(crate::cull_toast::TOAST_DWELL)
         .expect("clock is at least one dwell past its origin");
-    harness.state_mut().cull_toast.show("Red", expired);
+    harness
+        .state_mut()
+        .cull_toast
+        .show(crate::cull_toast::label_message(ColorLabel::Red), expired);
     harness.run();
     assert!(
         harness.query_by_label("Red").is_none(),
