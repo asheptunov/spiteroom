@@ -58,6 +58,14 @@ impl RpeApp {
                     .keymap
                     .action_active(InputContext::Crop, i, Action::PanDrag)
             });
+        // Hold to freeze the crop's current proportions mid-drag (#416). Read
+        // every frame, not latched at press: the whole point is arming and
+        // releasing it partway through a drag.
+        let constrain_armed = ctx.input(|i| {
+            self.settings_flow
+                .keymap
+                .gesture_active(MouseGesture::ConstrainAspect, i.modifiers)
+        });
         if resp.drag_started() {
             // Pick from the *press* point, not `interact_pointer_pos()`: by the
             // time a drag registers the pointer has already moved past egui's
@@ -74,7 +82,10 @@ impl RpeApp {
                         current: p,
                     }
                 } else if let Some(h) = pick_grab(img_rect, &edit.crop, p, aspect) {
-                    CropDrag::Resize(h)
+                    CropDrag::Resize {
+                        handle: h,
+                        shift_k: None,
+                    }
                 } else if crop::pick_rotate(img_rect, &edit.crop, p) {
                     let center = crop::crop_screen_rect(img_rect, &edit.crop).center();
                     CropDrag::Rotate {
@@ -94,40 +105,65 @@ impl RpeApp {
         let mut pan_delta = None;
         if resp.dragged() {
             match edit.active {
-                Some(CropDrag::Resize(h)) => {
+                Some(CropDrag::Resize { handle: h, shift_k }) => {
+                    // Latch the Shift ratio on the frame the modifier goes
+                    // down and hold it until release (#416). Two cases never
+                    // latch: a padlocked ratio owns the drag outright, and
+                    // `Move` only translates, so a ratio there would be dead
+                    // state relying on `crop::drag`'s early return to stay
+                    // harmless.
+                    let constrains = constrain_armed && !edit.locked && h != crop::Handle::Move;
+                    let shift_k = match (constrains, shift_k) {
+                        (false, _) => None,
+                        (true, Some(k)) => Some(k),
+                        (true, None) => Some(edit.crop.width / edit.crop.height),
+                    };
+                    edit.active = Some(CropDrag::Resize { handle: h, shift_k });
+
                     let d = resp.drag_delta();
                     let mut dx = d.x / img_rect.width();
                     let mut dy = d.y / img_rect.height();
-                    if edit.locked {
-                        // A locked corner tracks the absolute pointer, not the
-                        // per-frame delta: the ratio projection discards the
-                        // pointer's off-axis component each frame, so accumulated
-                        // deltas let the corner drift away from the cursor — and
-                        // the flip test below would never see the pointer actually
-                        // cross the diagonal.
-                        if h.is_corner() {
-                            if let Some(p) = resp.interact_pointer_pos() {
-                                let (mx, my) = h.anchor(&edit.crop);
-                                dx = (p.x - img_rect.left()) / img_rect.width() - mx;
-                                dy = (p.y - img_rect.top()) / img_rect.height() - my;
-                            }
-                        }
-                        // Drag-to-flip: crossing the square diagonal on a corner
-                        // swaps the ratio to its reciprocal, matching Lightroom.
-                        if edit.ratio.is_flippable()
-                            && crop::flip_crossed(
-                                &edit.crop,
-                                h,
-                                dx,
-                                dy,
-                                aspect,
-                                edit.ratio.pixel_ratio(aspect),
-                            )
-                        {
-                            edit.ratio = edit.ratio.flipped();
+                    // Whenever *any* ratio is in force, a corner tracks the
+                    // absolute pointer rather than the per-frame delta: the
+                    // ratio projection discards the pointer's off-axis
+                    // component each frame, so accumulated deltas let the
+                    // corner drift away from the cursor — and the flip test
+                    // below would never see the pointer actually cross the
+                    // diagonal. True of the Shift constraint exactly as it is
+                    // of the padlock.
+                    if (edit.locked || shift_k.is_some()) && h.is_corner() {
+                        if let Some(p) = resp.interact_pointer_pos() {
+                            let (mx, my) = h.anchor(&edit.crop);
+                            dx = (p.x - img_rect.left()) / img_rect.width() - mx;
+                            dy = (p.y - img_rect.top()) / img_rect.height() - my;
                         }
                     }
-                    let k = edit.locked.then(|| edit.ratio.normalized(aspect));
+                    // Drag-to-flip: crossing the square diagonal on a corner
+                    // swaps the ratio to its reciprocal, matching Lightroom.
+                    // Padlock only — a Shift-held free ratio has no reciprocal
+                    // preset to flip to, and swapping it would be the jump
+                    // #416 exists to avoid.
+                    if edit.locked
+                        && edit.ratio.is_flippable()
+                        && crop::flip_crossed(
+                            &edit.crop,
+                            h,
+                            dx,
+                            dy,
+                            aspect,
+                            edit.ratio.pixel_ratio(aspect),
+                        )
+                    {
+                        edit.ratio = edit.ratio.flipped();
+                    }
+                    // The padlock's preset if locked, else whatever Shift
+                    // latched — the same resolver either way, differing only
+                    // in where the ratio came from.
+                    let k = if edit.locked {
+                        Some(edit.ratio.normalized(aspect))
+                    } else {
+                        shift_k
+                    };
                     edit.crop = crop::drag(edit.crop, h, dx, dy, k, aspect);
                 }
                 Some(CropDrag::Rotate { base, start_ptr }) => {
@@ -228,6 +264,18 @@ impl RpeApp {
             .binding_label(InputContext::Crop, Action::PanDrag)
         {
             hint.push_str(&format!("  ·  hold {key} to pan"));
+        }
+        // Same reasoning as the pan hold: a modifier gesture has no on-screen
+        // affordance, so name the live binding or it is undiscoverable (#416).
+        // Only while freeform — a padlocked ratio ignores it.
+        if !edit.locked {
+            if let Some(key) = self
+                .settings_flow
+                .keymap
+                .gesture_label(MouseGesture::ConstrainAspect)
+            {
+                hint.push_str(&format!("  ·  hold {key} to keep proportions"));
+            }
         }
         if edit.ratio.is_flippable() {
             hint.push_str("  ·  flip available");

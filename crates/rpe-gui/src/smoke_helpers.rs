@@ -506,6 +506,48 @@ pub(crate) fn drag_pointer(
     harness.run();
 }
 
+/// Press at `from`, then move through each `(waypoint, modifiers)` step in its
+/// own frame before releasing — the modifier-aware sibling of [`drag_pointer`].
+///
+/// Modifier gestures read live off `i.modifiers` rather than being latched at
+/// press, so the ones that can be armed and released *mid-drag* (the crop
+/// aspect constraint, #416) can only be exercised by varying the modifiers
+/// between the moves of a single gesture. Returns after the release frame.
+pub(crate) fn drag_pointer_with_modifiers(
+    harness: &mut egui_kittest::Harness<'static, RpeApp>,
+    from: egui::Pos2,
+    steps: &[(egui::Pos2, egui::Modifiers)],
+) {
+    harness.input_mut().events.extend([
+        egui::Event::PointerMoved(from),
+        egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default(),
+        },
+    ]);
+    harness.run();
+    let mut last = from;
+    for &(pos, modifiers) in steps {
+        harness.input_mut().modifiers = modifiers;
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(pos));
+        harness.run();
+        last = pos;
+    }
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: last,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    harness.run();
+    harness.input_mut().modifiers = egui::Modifiers::default();
+}
+
 /// Hold `key` down for the duration of `body`, releasing it afterwards — for
 /// the hold-style bindings read with `Keymap::action_active` (`key_down`),
 /// which a press/release in one frame would never show as held.

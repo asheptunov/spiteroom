@@ -272,9 +272,15 @@ pub fn flip_fit(mut crop: Crop, img_aspect: f32) -> Crop {
 
 /// Like [`apply_drag`], but constrains the crop to the normalized width/height
 /// ratio `k`. A corner keeps the opposite corner anchored and slides the
-/// dragged corner along the ratio line; an edge grows the perpendicular
-/// dimension symmetrically about the crop's center. [`Handle::Move`] still just
-/// translates. Result clamped to the image bounds and [`MIN_CROP`], ratio held.
+/// dragged corner along the ratio line; an edge holds its opposite edge and
+/// grows the perpendicular dimension symmetrically about the crop's
+/// centerline, so it scales toward that edge's midpoint rather than toward one
+/// of its corners. [`Handle::Move`] still just translates. Result clamped to
+/// the image bounds and [`MIN_CROP`], ratio held.
+///
+/// Shared verbatim by the aspect-ratio padlock and the Shift constraint
+/// (#416): the two differ only in *where* `k` comes from — a preset versus the
+/// crop's own live ratio — never in how the rect is reshaped.
 pub fn apply_drag_ratio(crop: Crop, handle: Handle, dx: f32, dy: f32, k: f32) -> Crop {
     if handle == Handle::Move {
         return apply_drag(crop, handle, dx, dy);

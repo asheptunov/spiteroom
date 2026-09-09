@@ -249,6 +249,27 @@ fn config_can_clear_mouse_modifier_gestures() {
 }
 
 #[test]
+fn constrain_aspect_defaults_to_shift_and_is_rebindable() {
+    let km = Keymap::default();
+    assert!(km.gesture_active(MouseGesture::ConstrainAspect, Modifiers::SHIFT));
+    assert!(!km.gesture_active(MouseGesture::ConstrainAspect, Modifiers::ALT));
+    // The crop hint names the live binding, so it has to resolve.
+    assert_eq!(
+        km.gesture_label(MouseGesture::ConstrainAspect).as_deref(),
+        Some("Shift")
+    );
+
+    let km = Keymap::from_config("crop.constrain-aspect = Alt\n").unwrap();
+    assert!(km.gesture_active(MouseGesture::ConstrainAspect, Modifiers::ALT));
+    assert!(!km.gesture_active(MouseGesture::ConstrainAspect, Modifiers::SHIFT));
+
+    // Cleared: no modifier constrains, and the hint drops the mention.
+    let km = Keymap::from_config("crop.constrain-aspect = None\n").unwrap();
+    assert!(!km.gesture_active(MouseGesture::ConstrainAspect, Modifiers::SHIFT));
+    assert!(km.gesture_label(MouseGesture::ConstrainAspect).is_none());
+}
+
+#[test]
 fn sharpen_mask_preview_defaults_to_alt_and_is_rebindable() {
     let km = Keymap::default();
     assert!(km.gesture_active(MouseGesture::SharpenMaskPreview, Modifiers::ALT));
