@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "425",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Hold Shift while dragging a crop handle to keep the current proportions, and release to go back to adjusting them freely."
+}
