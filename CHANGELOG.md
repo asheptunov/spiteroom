@@ -23,6 +23,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Fixed
 
 - Develop: Zooming into a detail and stepping through photos now keeps the same part of the frame in view instead of jumping back to the center.
+- Develop: Your customized shortcuts survive an update that adds a new default on a key you had already assigned.
 
 ## 0.2.0 - 2026-07-28
 
