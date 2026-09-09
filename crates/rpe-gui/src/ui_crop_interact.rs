@@ -156,12 +156,13 @@ impl RpeApp {
                     {
                         edit.ratio = edit.ratio.flipped();
                     }
-                    // The padlock wins when both are somehow live; Shift is
-                    // already gated off in that case above.
+                    // The padlock's preset if locked, else whatever Shift
+                    // latched — the same resolver either way, differing only
+                    // in where the ratio came from.
                     let k = if edit.locked {
-                        Some(crop::RatioLock::padlock(edit.ratio.normalized(aspect)))
+                        Some(edit.ratio.normalized(aspect))
                     } else {
-                        shift_k.map(crop::RatioLock::constrained)
+                        shift_k
                     };
                     edit.crop = crop::drag(edit.crop, h, dx, dy, k, aspect);
                 }

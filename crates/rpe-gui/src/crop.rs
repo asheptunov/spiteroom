@@ -270,73 +270,25 @@ pub fn flip_fit(mut crop: Crop, img_aspect: f32) -> Crop {
     crop
 }
 
-/// How a ratio constraint reshapes an *edge* drag — the one place the padlock
-/// and the Shift constraint want different geometry. Corners are unaffected:
-/// both anchor the opposite corner.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum EdgeMode {
-    /// The perpendicular axis grows symmetrically about the crop's center, so
-    /// both perpendicular edges move. The aspect-ratio padlock's behavior.
-    Centered,
-    /// The perpendicular axis grows from the crop's leading edge, holding the
-    /// opposite one still. Lightroom's edge feel, used by the Shift
-    /// constraint, where the rect the user is holding should not creep out
-    /// from under the side they are not dragging.
-    Anchored,
-}
-
-/// A ratio constraint in force for one drag: the normalized width/height ratio
-/// to hold, and how an edge drag should honor it. Paired in one value so a
-/// call site cannot pass a ratio with the wrong [`EdgeMode`] — the padlock is
-/// always [`EdgeMode::Centered`] and the Shift constraint always
-/// [`EdgeMode::Anchored`].
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct RatioLock {
-    pub k: f32,
-    pub edge: EdgeMode,
-}
-
-impl RatioLock {
-    /// The aspect-ratio padlock: a preset ratio, edges centered.
-    pub fn padlock(k: f32) -> Self {
-        Self {
-            k,
-            edge: EdgeMode::Centered,
-        }
-    }
-
-    /// The Shift constraint: the crop's own ratio, edges anchored.
-    pub fn constrained(k: f32) -> Self {
-        Self {
-            k,
-            edge: EdgeMode::Anchored,
-        }
-    }
-}
-
 /// Like [`apply_drag`], but constrains the crop to the normalized width/height
 /// ratio `k`. A corner keeps the opposite corner anchored and slides the
-/// dragged corner along the ratio line; an edge grows the perpendicular
-/// dimension per `edge`. [`Handle::Move`] still just translates. Result clamped
-/// to the image bounds and [`MIN_CROP`], ratio held.
-pub fn apply_drag_ratio(
-    crop: Crop,
-    handle: Handle,
-    dx: f32,
-    dy: f32,
-    k: f32,
-    edge: EdgeMode,
-) -> Crop {
+/// dragged corner along the ratio line; an edge holds its opposite edge and
+/// grows the perpendicular dimension symmetrically about the crop's
+/// centerline, so it scales toward that edge's midpoint rather than toward one
+/// of its corners. [`Handle::Move`] still just translates. Result clamped to
+/// the image bounds and [`MIN_CROP`], ratio held.
+///
+/// Shared verbatim by the aspect-ratio padlock and the Shift constraint
+/// (#416): the two differ only in *where* `k` comes from — a preset versus the
+/// crop's own live ratio — never in how the rect is reshaped.
+pub fn apply_drag_ratio(crop: Crop, handle: Handle, dx: f32, dy: f32, k: f32) -> Crop {
     if handle == Handle::Move {
         return apply_drag(crop, handle, dx, dy);
     }
     if handle.is_corner() {
         corner_ratio(crop, handle, dx, dy, k)
     } else {
-        match edge {
-            EdgeMode::Centered => edge_ratio(crop, handle, dx, dy, k),
-            EdgeMode::Anchored => edge_ratio_anchored(crop, handle, dx, dy, k),
-        }
+        edge_ratio(crop, handle, dx, dy, k)
     }
 }
 
@@ -416,64 +368,6 @@ fn edge_ratio(mut crop: Crop, handle: Handle, dx: f32, dy: f32, k: f32) -> Crop 
             };
             crop.height = h;
             crop.x = cx - w / 2.0;
-            crop.width = w;
-        }
-        _ => {}
-    }
-    crop
-}
-
-/// Ratio-locked edge resize that anchors the *opposite* edge on both axes: the
-/// dragged edge's axis follows the pointer (its far edge fixed, as in
-/// [`edge_ratio`]) and the perpendicular axis grows from the crop's leading
-/// edge — top for a Left/Right drag, left for a Top/Bottom one — rather than
-/// about the center. See [`EdgeMode::Anchored`].
-///
-/// The perpendicular extent is bounded by the room between that anchored edge
-/// and the image bound; when that bites, the *driven* axis is back-solved from
-/// the clamped one so `k` still holds exactly rather than being silently
-/// broken by the clamp.
-fn edge_ratio_anchored(mut crop: Crop, handle: Handle, dx: f32, dy: f32, k: f32) -> Crop {
-    let left = crop.x;
-    let right = crop.x + crop.width;
-    let top = crop.y;
-    let bottom = crop.y + crop.height;
-    match handle {
-        Handle::Left | Handle::Right => {
-            let driven = if handle == Handle::Left {
-                (right - (left + dx)).clamp(MIN_CROP, right)
-            } else {
-                ((right + dx) - left).clamp(MIN_CROP, 1.0 - left)
-            };
-            // Height hangs off the anchored top edge, so it can only reach the
-            // bottom of the image.
-            let h = (driven / k).min(1.0 - top).max(MIN_CROP);
-            // Back-solve so a clamped height doesn't leave `w` off-ratio.
-            let w = k * h;
-            crop.x = if handle == Handle::Left {
-                right - w
-            } else {
-                left
-            };
-            crop.width = w;
-            crop.y = top;
-            crop.height = h;
-        }
-        Handle::Top | Handle::Bottom => {
-            let driven = if handle == Handle::Top {
-                (bottom - (top + dy)).clamp(MIN_CROP, bottom)
-            } else {
-                ((bottom + dy) - top).clamp(MIN_CROP, 1.0 - top)
-            };
-            let w = (driven * k).min(1.0 - left).max(MIN_CROP);
-            let h = w / k;
-            crop.y = if handle == Handle::Top {
-                bottom - h
-            } else {
-                top
-            };
-            crop.height = h;
-            crop.x = left;
             crop.width = w;
         }
         _ => {}
@@ -604,19 +498,12 @@ pub fn can_move(crop: &Crop, img_aspect: f32) -> bool {
 /// each axis alone, so a corner drag slides along the rotated bound rather
 /// than sticking (at zero angle the first candidate always fits, so this is
 /// exactly [`apply_drag`] / [`apply_drag_ratio`]).
-pub fn drag(
-    crop: Crop,
-    handle: Handle,
-    dx: f32,
-    dy: f32,
-    k: Option<RatioLock>,
-    img_aspect: f32,
-) -> Crop {
+pub fn drag(crop: Crop, handle: Handle, dx: f32, dy: f32, k: Option<f32>, img_aspect: f32) -> Crop {
     if handle == Handle::Move {
         return move_clamped(crop, dx, dy, img_aspect);
     }
     let apply = |dx: f32, dy: f32| match k {
-        Some(lock) => apply_drag_ratio(crop, handle, dx, dy, lock.k, lock.edge),
+        Some(k) => apply_drag_ratio(crop, handle, dx, dy, k),
         None => apply_drag(crop, handle, dx, dy),
     };
     [(dx, dy), (dx, 0.0), (0.0, dy)]
