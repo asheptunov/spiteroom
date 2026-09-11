@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "429",
+  "section": "Changed",
+  "area": "Import",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Scrolling the import grid stays smooth while thumbnails load, and photos you scroll to now load first."
+}
