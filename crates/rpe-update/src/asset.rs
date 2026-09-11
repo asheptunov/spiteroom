@@ -17,9 +17,10 @@ impl Platform {
     /// asset for.
     ///
     /// Only `x86_64` is checked on Windows: that's the only Windows target
-    /// `.github/workflows/release.yml` builds today. macOS ships a universal
-    /// or per-arch DMG selected by filename convention below, so both
-    /// `aarch64` and `x86_64` map to the same [`Platform::MacOs`].
+    /// `.github/workflows/release.yml` builds today. The macOS DMG is selected
+    /// by file extension, never by the arch in its filename, so both `aarch64`
+    /// and `x86_64` map to the same [`Platform::MacOs`] — even though releases
+    /// currently ship arm64 only.
     pub fn current() -> Option<Platform> {
         match (std::env::consts::OS, std::env::consts::ARCH) {
             ("windows", "x86_64") => Some(Platform::WindowsX64),
