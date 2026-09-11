@@ -33,6 +33,8 @@ make_stubs() {
 		# Only -archs is stubbed; any other invocation is a test bug, not a
 		# silent pass.
 		echo '[[ "${1:-}" == "-archs" ]] || { echo "unexpected lipo args: $*" >&2; exit 64; }'
+		# Single line, like the real `lipo -archs` (it is `-info` that wraps).
+		# The script reads one line, so a multi-line stub would not model it.
 		echo "echo '$lipo_out'"
 		echo "exit $lipo_status"
 	} >"$dir/lipo"
@@ -93,8 +95,11 @@ expect_status "fat build succeeds" 0
 run_bundle unreadable "" 1
 expect_status "unreadable binary is a usage error" 2
 expect_contains "unreadable binary explains itself" "$LAST_OUTPUT" "lipo could not read"
-[[ ! -e "$OUT_DIR/dmg-stage" ]] ||
-	fail "must not stage a bundle for a binary lipo cannot read"
+# Arch resolution runs before `mkdir -p "$out_dir"`, so a bad binary must leave
+# no out-dir at all. Asserting the absence of dmg-stage alone would pass
+# vacuously and stop catching a regression that moved the check later.
+[[ ! -e "$OUT_DIR" ]] ||
+	fail "must not create the out-dir for a binary lipo cannot read: $(ls -a "$OUT_DIR" 2>&1)"
 
 # lipo exiting 0 with no architectures is not a real lipo, but the guard is
 # cheap and an empty suffix would silently ship "RawPhotoEditor-9.9.9-.dmg".
