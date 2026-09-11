@@ -134,6 +134,61 @@ fn a_press_on_the_resize_margin_resizes_rather_than_rotating() {
     );
 }
 
+/// Mid-resize, the latched gesture keeps its own cursor. A resize that clamps
+/// at the minimum width leaves the pointer far outside the crop, where a press
+/// *would* rotate — but the pointer must not vanish and sprout a rotate glyph
+/// while the user is actively dragging a handle.
+#[test]
+fn a_clamped_resize_does_not_switch_to_the_rotate_cursor() {
+    let (app, _) = app_in_develop();
+    let mut harness = crop_canvas_harness(app);
+    harness.state_mut().crop_edit_mut().unwrap().crop = Crop {
+        x: 0.4,
+        y: 0.4,
+        width: 0.2,
+        height: 0.2,
+        angle: 0.0,
+    };
+    harness.run();
+    let crop_before = harness.state().crop_edit().unwrap().crop;
+
+    // Press the left edge, then drag far right so the rect clamps at MIN_CROP
+    // and the pointer ends up well outside it.
+    let edge = crop::to_screen(
+        CROP_CANVAS_IMG,
+        crop_before.x,
+        crop_before.y + crop_before.height / 2.0,
+    );
+    harness.input_mut().events.extend([
+        egui::Event::PointerMoved(edge),
+        egui::Event::PointerButton {
+            pos: edge,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default(),
+        },
+    ]);
+    harness.run();
+    for dx in [40.0, 200.0] {
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(edge + egui::vec2(dx, 0.0)));
+        harness.run();
+    }
+
+    let after = harness.state().crop_edit().unwrap().crop;
+    assert!(
+        after.width <= crop::MIN_CROP + 1e-4,
+        "the drag should have clamped the crop to its minimum: {after:?}"
+    );
+    assert_eq!(
+        harness.output().platform_output.cursor_icon,
+        egui::CursorIcon::ResizeHorizontal,
+        "a latched resize keeps the resize cursor even once the pointer          leaves the clamped rect"
+    );
+}
+
 /// Space+drag pans the view and leaves the crop alone — the gesture that
 /// replaces the interior falling through to a pan.
 #[test]

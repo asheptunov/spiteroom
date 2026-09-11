@@ -201,11 +201,11 @@ impl RpeApp {
             }
             edit.active = None;
         }
-        // Cursor affordance for whatever a press would grab. Rotation has no
-        // OS cursor, so in a rotate zone (and mid-rotation) the pointer is
-        // hidden and the arc glyph painted below stands in for it. Otherwise
-        // the crop interior grabs the rect and the dimmed margin pans the
-        // view — both a grab, matching the ordinary develop view's cursor.
+        // Cursor affordance for whatever a press would grab. The crop interior
+        // and its handles get the matching resize/move cursor; everywhere else
+        // outside the crop rotates, and rotation has no OS cursor, so there
+        // (and mid-rotation) the pointer is hidden and the arc glyph painted
+        // below stands in for it.
         let rotating = matches!(edit.active, Some(CropDrag::Rotate { .. }));
         let panning = matches!(edit.active, Some(CropDrag::Pan));
         // A gesture is latched at `drag_started`, so mid-drag the *latched*
@@ -225,6 +225,17 @@ impl RpeApp {
                 Some(egui::CursorIcon::Crosshair)
             } else if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
                 Some(crop::cursor_for(h))
+            } else if let Some(CropDrag::Resize { handle, .. }) = edit.active {
+                // A latched resize keeps its own cursor once the pointer
+                // leaves what `pick_handle` claims — clamping at the minimum
+                // extent strands the pointer outside the rect, and the
+                // gesture running is still a resize, not a rotate.
+                Some(crop::cursor_for(handle))
+            } else if dragging {
+                // Likewise any other latched gesture (a ruler line drawn past
+                // the image): leave its cursor alone rather than hiding the
+                // pointer and painting a rotate glyph over it.
+                None
             } else {
                 // Mirrors the press chain: outside the crop rotates, so the
                 // glyph stands in for the pointer there.
@@ -249,7 +260,11 @@ impl RpeApp {
         }
         if let Some(p) = rotate_glyph_at {
             let center = crop::crop_screen_rect(img_rect, &edit.crop).center();
-            crop_rotate::paint_rotate_cursor(ui.painter(), center, p);
+            // Clipped to the crop area: the rotate zone reaches the very edge
+            // of `bounds` now, and the glyph extends ~21px past the pointer,
+            // so an unclipped painter would bleed the arc onto the sidebar.
+            let painter = ui.painter().with_clip_rect(bounds);
+            crop_rotate::paint_rotate_cursor(&painter, center, p);
         }
 
         // Only advertise flip when the active ratio can actually flip; append

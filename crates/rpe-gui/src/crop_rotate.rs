@@ -23,8 +23,9 @@ pub const MIN_RULER_LEN: f32 = 8.0;
 /// the old glyph read as a plain diagonal arrow (#415).
 const GLYPH_RADIUS: f32 = 14.0;
 
-/// Half-sweep of the drawn arc, in radians — a bit over a quarter turn each
-/// way, so the curvature is unmistakable.
+/// Half-sweep of the drawn arc, in radians — about 49° either side of the
+/// pointer, so the arc spans a bit over a quarter turn and the curvature is
+/// unmistakable.
 const GLYPH_HALF_SWEEP: f32 = 0.85;
 
 /// Screen angle of `p` about `center`, in degrees: 0° points right and
