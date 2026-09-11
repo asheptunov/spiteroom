@@ -105,25 +105,9 @@ fn interior_is_move_everywhere() {
     assert_eq!(pick_handle(img, &c, egui::pos2(5.0, 5.0)), None);
 }
 
-/// A crop whose footprint fills the frame is pinned by `move_clamped`, so a
-/// move gesture there could only be a no-op — callers fall through to a pan
-/// rather than offering a grab cursor for it (#417).
-#[test]
-fn can_move_is_false_only_when_the_crop_fills_the_frame() {
-    // Full frame: no room on either axis.
-    assert!(!can_move(&crop(0.0, 0.0, 1.0, 1.0), 1.5));
-    // Full width but short: still free vertically.
-    assert!(can_move(&crop(0.0, 0.2, 1.0, 0.5), 1.5));
-    // Full height but narrow: still free horizontally.
-    assert!(can_move(&crop(0.2, 0.0, 0.5, 1.0), 1.5));
-    // An ordinary inset crop moves on both axes.
-    assert!(can_move(&crop(0.2, 0.2, 0.4, 0.4), 1.5));
-    // Straightening a full-frame crop shrinks it to fit, so it gains room.
-    let straightened = fit_angle(crop(0.0, 0.0, 1.0, 1.0), 5.0, 1.5);
-    assert!(can_move(&straightened, 1.5));
-}
-
-/// The guard above must agree with what `move_clamped` actually does.
+/// A full-frame crop has no room to move, so a drag on its interior settles
+/// as a no-op — that is what makes the interior inert there rather than
+/// doing something surprising.
 #[test]
 fn a_full_frame_move_really_is_a_no_op() {
     let full = crop(0.0, 0.0, 1.0, 1.0);
@@ -402,47 +386,6 @@ fn drag_stops_a_resize_at_the_rotated_footprint() {
     assert!(fits_rotated(&c, 1.0));
     assert!(c.width > 0.5, "grew until the rotated bound");
     assert!(c.x + c.width < 1.0, "stopped short of the frame edge");
-}
-
-#[test]
-fn ruler_correction_levels_to_the_nearest_axis() {
-    // Nearly horizontal, sloping down-right on screen → the image must
-    // turn counter-clockwise (negative) to level it.
-    let c = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(100.0, 10.0)).unwrap();
-    assert!((c - (-5.71)).abs() < 0.05);
-    // Nearly vertical, leaning right → clockwise (positive) to plumb.
-    let c = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(10.0, 100.0)).unwrap();
-    assert!((c - 5.71).abs() < 0.05);
-    // Only the line matters, not the stroke direction.
-    let a = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(100.0, 10.0)).unwrap();
-    let b = ruler_correction(egui::pos2(100.0, 10.0), egui::pos2(0.0, 0.0)).unwrap();
-    assert!((a - b).abs() < 1e-4);
-    // Too short to read a direction from.
-    assert!(ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(3.0, 2.0)).is_none());
-}
-
-#[test]
-fn angle_delta_takes_the_short_way_around() {
-    assert!((angle_delta(10.0, 30.0) - 20.0).abs() < 1e-4);
-    assert!((angle_delta(30.0, 10.0) + 20.0).abs() < 1e-4);
-    // Across the ±180 seam.
-    assert!((angle_delta(170.0, -170.0) - 20.0).abs() < 1e-4);
-    assert!((angle_delta(-170.0, 170.0) + 20.0).abs() < 1e-4);
-}
-
-#[test]
-fn pick_rotate_only_outside_near_corners() {
-    let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
-    let c = crop(0.4, 0.4, 0.2, 0.2); // screen rect (40,40)-(60,60)
-                                      // Outside the top-left corner, past the resize handle's reach:
-                                      // rotate zone, and pick_handle doesn't claim it.
-    let p = egui::pos2(20.0, 25.0); // ~25px from (40,40)
-    assert_eq!(pick_handle(img, &c, p), None);
-    assert!(pick_rotate(img, &c, p));
-    // Inside the rect is Move territory, never rotate.
-    assert!(!pick_rotate(img, &c, egui::pos2(50.0, 50.0)));
-    // Far out on the margin: nothing.
-    assert!(!pick_rotate(img, &c, egui::pos2(5.0, 95.0)));
 }
 
 #[test]

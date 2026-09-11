@@ -49,10 +49,11 @@ fn interior_drag_moves_the_crop_not_the_view() {
 }
 
 /// A full-frame crop — the default on entering crop mode — cannot move: its
-/// footprint fills the image, so the clamp pins it. The interior must fall
-/// through to a view pan there rather than swallowing every drag (#417).
+/// footprint fills the image, so the clamp pins it. Dragging its interior is
+/// therefore inert: the interior always drags the crop, and here there is
+/// nowhere for the crop to go. Space+drag is how you pan (#422).
 #[test]
-fn full_frame_crop_interior_pans_instead_of_swallowing_the_drag() {
+fn full_frame_crop_interior_drag_is_inert() {
     let (app, _) = app_in_develop();
     let mut harness = crop_canvas_harness(app);
     let before = harness.state().crop_edit().unwrap().crop;
@@ -67,10 +68,124 @@ fn full_frame_crop_interior_pans_instead_of_swallowing_the_drag() {
         before,
         "a full-frame crop has no room to move"
     );
-    assert_ne!(
+    assert_eq!(
         harness.state().preview_state.zoom().center(),
         center,
-        "so the drag must pan the view instead of doing nothing"
+        "and the interior no longer falls through to a view pan"
+    );
+}
+
+/// Every press outside the crop that the resize handles don't claim rotates —
+/// including out in the gutter beyond the image itself. There is no longer a
+/// band to hunt for, and no drag-the-margin-to-pan fallback to compete with.
+#[test]
+fn a_gutter_press_rotates_the_crop() {
+    let (app, _) = app_in_develop();
+    let mut harness = crop_canvas_harness(app);
+    harness.state_mut().crop_edit_mut().unwrap().crop = Crop {
+        x: 0.2,
+        y: 0.2,
+        width: 0.4,
+        height: 0.4,
+        angle: 0.0,
+    };
+    harness.run();
+    let center = harness.state().preview_state.zoom().center();
+
+    // Well outside the image rect, not merely outside the crop.
+    let from = egui::pos2(CROP_CANVAS_IMG.left() - 60.0, CROP_CANVAS_IMG.center().y);
+    drag_pointer(&mut harness, from, from + egui::vec2(0.0, 60.0));
+
+    let after = harness.state().crop_edit().unwrap().crop;
+    assert_ne!(after.angle, 0.0, "a gutter drag must straighten the crop");
+    assert_eq!(
+        harness.state().preview_state.zoom().center(),
+        center,
+        "and must not pan the view"
+    );
+}
+
+/// The resize handles still own the band they grab in, just outside the rect —
+/// rotating everywhere outside must not steal a press meant for a handle.
+#[test]
+fn a_press_on_the_resize_margin_resizes_rather_than_rotating() {
+    let (app, _) = app_in_develop();
+    let mut harness = crop_canvas_harness(app);
+    harness.state_mut().crop_edit_mut().unwrap().crop = Crop {
+        x: 0.2,
+        y: 0.2,
+        width: 0.4,
+        height: 0.4,
+        angle: 0.0,
+    };
+    harness.run();
+    let before = harness.state().crop_edit().unwrap().crop;
+
+    // Just outside the left edge, inside the handle's outward reach.
+    let edge = crop::to_screen(CROP_CANVAS_IMG, before.x, before.y + before.height / 2.0);
+    let from = edge - egui::vec2(crop::HANDLE_HIT_RADIUS - 4.0, 0.0);
+    drag_pointer(&mut harness, from, from + egui::vec2(-30.0, 0.0));
+
+    let after = harness.state().crop_edit().unwrap().crop;
+    assert_eq!(after.angle, 0.0, "the resize margin must not rotate");
+    assert!(
+        after.width > before.width,
+        "it must resize instead: {before:?} -> {after:?}"
+    );
+}
+
+/// Mid-resize, the latched gesture keeps its own cursor. A resize that clamps
+/// at the minimum width leaves the pointer far outside the crop, where a press
+/// *would* rotate — but the pointer must not vanish and sprout a rotate glyph
+/// while the user is actively dragging a handle.
+#[test]
+fn a_clamped_resize_does_not_switch_to_the_rotate_cursor() {
+    let (app, _) = app_in_develop();
+    let mut harness = crop_canvas_harness(app);
+    harness.state_mut().crop_edit_mut().unwrap().crop = Crop {
+        x: 0.4,
+        y: 0.4,
+        width: 0.2,
+        height: 0.2,
+        angle: 0.0,
+    };
+    harness.run();
+    let crop_before = harness.state().crop_edit().unwrap().crop;
+
+    // Press the left edge, then drag far right so the rect clamps at MIN_CROP
+    // and the pointer ends up well outside it.
+    let edge = crop::to_screen(
+        CROP_CANVAS_IMG,
+        crop_before.x,
+        crop_before.y + crop_before.height / 2.0,
+    );
+    harness.input_mut().events.extend([
+        egui::Event::PointerMoved(edge),
+        egui::Event::PointerButton {
+            pos: edge,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default(),
+        },
+    ]);
+    harness.run();
+    for dx in [40.0, 200.0] {
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(edge + egui::vec2(dx, 0.0)));
+        harness.run();
+    }
+
+    let after = harness.state().crop_edit().unwrap().crop;
+    assert!(
+        after.width <= crop::MIN_CROP + 1e-4,
+        "the drag should have clamped the crop to its minimum: {after:?}"
+    );
+    assert_eq!(
+        harness.output().platform_output.cursor_icon,
+        egui::CursorIcon::ResizeHorizontal,
+        "a latched resize keeps the resize cursor even once the pointer          leaves the clamped rect"
     );
 }
 
