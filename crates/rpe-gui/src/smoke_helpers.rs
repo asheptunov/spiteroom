@@ -397,6 +397,66 @@ pub(crate) fn filmstrip_harness(app: RpeApp) -> egui_kittest::Harness<'static, R
     harness
 }
 
+/// Run the filmstrip and report how many *new* thumbnail requests each
+/// individual call made, in call order.
+///
+/// The per-call request pattern cannot be observed through the plain harness:
+/// `Harness` runs frames to convergence at construction, and several
+/// `filmstrip` calls happen before a test regains control — by which point the
+/// visible cells are all resolved and the per-call counts are invisible.
+/// Counting the store's growth around each call measures the invariant
+/// directly.
+///
+/// Decode is asynchronous now (#345), so this counts *requests*, not completed
+/// decodes — which is the right unit for the #427 invariants: what mattered was
+/// never how fast a decode finished, but that the strip does not ask for a
+/// thumbnail it is about to scroll past. The pool is kept idle here (no `pump`
+/// between calls beyond the strip's own) so a request stays observable instead
+/// of resolving mid-measurement.
+pub(crate) fn filmstrip_requests_per_call(
+    mut app: RpeApp,
+    ids: &[rpe_catalog::AssetId],
+) -> Vec<usize> {
+    let counts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = counts.clone();
+    let owned: Vec<rpe_catalog::AssetId> = ids.to_vec();
+    let mut typed = String::new();
+    app.thumbs
+        .set_cache_for_test(crate::thumb_cache::ThumbCache::new(
+            tempfile::tempdir().unwrap().keep().join("thumbs"),
+        ));
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        move |ui, app: &mut RpeApp| {
+            let ctx = ui.ctx().clone();
+            app.sync_working();
+            app.handle_keys(&ctx);
+            ui.add(egui::TextEdit::singleline(&mut typed).hint_text("import path"));
+            let before = requested_thumbs(app, &owned);
+            app.filmstrip(ui);
+            sink.borrow_mut()
+                .push(requested_thumbs(app, &owned) - before);
+        },
+        app,
+    );
+    harness.set_size(egui::vec2(640.0, 220.0));
+    harness.run();
+    let out = counts.borrow().clone();
+    out
+}
+
+/// How many of `ids` the thumbnail store has been asked about — queued, in
+/// flight, or already resolved.
+pub(crate) fn requested_thumbs(app: &RpeApp, ids: &[rpe_catalog::AssetId]) -> usize {
+    ids.iter()
+        .filter(|id| match app.asset(**id) {
+            Some(a) => app
+                .thumbs
+                .is_requested(&ThumbKey::Asset(**id, a.path.clone())),
+            None => false,
+        })
+        .count()
+}
+
 /// A source folder with two files an import scan recognizes (garbage
 /// bytes — probing them fails, which is fine: these tests exercise the
 /// dialog's scan/select/import flow, not decoding).

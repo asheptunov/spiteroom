@@ -211,6 +211,16 @@ impl ThumbStore {
         }
     }
 
+    /// Whether `key` has been asked about at all — queued, in flight, or
+    /// already resolved. Lets a test count requests per frame without
+    /// depending on how fast the pool answers them.
+    #[cfg(test)]
+    pub(crate) fn is_requested(&self, key: &ThumbKey) -> bool {
+        self.textures.contains_key(key)
+            || self.in_flight.contains(key)
+            || self.pending.iter().any(|(k, _)| k == key)
+    }
+
     /// Whether any decode is queued or running. Drives the repaint request in
     /// [`Self::pump`], and lets a test settle before querying cell labels.
     pub(crate) fn is_busy(&self) -> bool {

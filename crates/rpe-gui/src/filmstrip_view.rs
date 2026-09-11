@@ -28,6 +28,12 @@ pub struct FilmstripView {
     /// Residual point-based wheel motion toward the next photo, kept so high-
     /// resolution scroll devices scrub one image at a time without overshoot.
     wheel_points: f32,
+    /// Whether the active cell sat fully inside the viewport at the end of the
+    /// last frame — i.e. the scroll-into-view animation has finished. Read on
+    /// the next frame to decide whether to spend the thumbnail decode budget:
+    /// mid-animation the budget would go on cells the strip is scrolling past
+    /// and will never show (#427).
+    active_settled: bool,
 }
 
 impl FilmstripView {
@@ -75,5 +81,14 @@ impl FilmstripView {
 
     pub fn reset_wheel_points(&mut self) {
         self.wheel_points = 0.0;
+    }
+
+    /// Whether the active cell had settled in view as of the last frame.
+    pub fn active_settled(&self) -> bool {
+        self.active_settled
+    }
+
+    pub fn set_active_settled(&mut self, settled: bool) {
+        self.active_settled = settled;
     }
 }
