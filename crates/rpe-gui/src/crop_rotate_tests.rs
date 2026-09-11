@@ -79,8 +79,11 @@ fn rotate_zone_ends_at_the_outer_reach() {
         "outer boundary"
     );
     assert!(!pick_rotate(img, &c, at(ROTATE_HIT_RADIUS + 0.5)));
-    // Far out on the dimmed margin: pans the view, doesn't rotate.
-    assert!(!pick_rotate(img, &c, egui::pos2(10.0, 390.0)));
+    // Past the outer reach along the same normal: pans the view, doesn't
+    // rotate. Probed relative to the constant rather than at a fixed screen
+    // point, because the band is now wide enough to cover a whole small
+    // preview's margin — a literal corner probe would only test the fixture.
+    assert!(!pick_rotate(img, &c, at(ROTATE_HIT_RADIUS * 2.0)));
 }
 
 #[test]

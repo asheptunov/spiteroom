@@ -22,10 +22,12 @@ pub const MAX_STRAIGHTEN: f32 = 45.0;
 /// they grab in (callers try `pick_handle` first regardless).
 ///
 /// Wide on purpose. The band is the only affordance for straightening, and at
-/// the corner-era 40px it read as a sliver you had to hunt for; 80px gives the
-/// gesture a target you can hit without aiming, while still leaving the dimmed
-/// margin beyond it free to pan the view.
-pub const ROTATE_HIT_RADIUS: f32 = 80.0;
+/// the corner-era 40px it read as a sliver you had to hunt for; this gives the
+/// gesture a target you can hit without aiming. It is wide enough that on a
+/// crop inset less than this from the frame edge the band simply runs off the
+/// preview, which is fine — the gesture stays reachable from whatever part of
+/// the band is on screen.
+pub const ROTATE_HIT_RADIUS: f32 = 200.0;
 
 /// Minimum on-screen ruler-line length, in pixels, for a straighten line to
 /// carry a readable direction; shorter lines are discarded as pointer noise.
