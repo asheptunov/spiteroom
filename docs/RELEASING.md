@@ -152,12 +152,17 @@ Local DMG builds run on macOS and use only the base toolchain (`lipo`,
 
 **macOS releases are Apple Silicon (arm64) only.** `ort` (ONNX Runtime) dropped
 its `x86_64-apple-darwin` binaries as of 2.0.0-rc.12, so the Intel target no
-longer links and no universal binary can be produced. `.github/workflows/release.yml`
-still contains the stale x86_64 + `lipo` steps and `scripts/make_macos_bundle.sh`
-still hardcodes a `-universal.dmg` name; releases are currently built by hand,
-arm64-only, with the DMG renamed to `-arm64.dmg`. Aligning both with reality is
-tracked in #399. See the "Known divergences" section of
-`.claude/skills/release-rpe/SKILL.md` for the procedure that shipped v0.2.0.
+longer links and no universal binary can be produced. Do not reinstate the
+x86_64 leg without first confirming that `ort` ships an x86_64 macOS runtime
+again. `.github/workflows/release.yml` builds `aarch64-apple-darwin` only, and
+`scripts/make_macos_bundle.sh` names the DMG for the arch its input binary
+actually contains (from `lipo -archs`), so a release DMG is
+`RawPhotoEditor-X.Y.Z-arm64.dmg` with no rename step.
+
+The suffix is cosmetic to installed clients: `rpe_update`'s `select_asset`
+(`crates/rpe-update/src/asset.rs`) matches release assets by file extension
+only. It must still match the `SHA256SUMS` line, which is keyed by the bare
+filename, so checksum the file the script actually wrote.
 
 ```bash
 version="0.1.0"
@@ -171,14 +176,15 @@ bash scripts/make_macos_bundle.sh \
 ```
 
 The script assembles `target/macos/dmg-stage/RawPhotoEditor.app` (ad-hoc
-signed), then produces
-`target/macos/RawPhotoEditor-$version-universal.dmg`. Verify it:
+signed), then produces `target/macos/RawPhotoEditor-$version-<arch>.dmg` and
+prints the path it wrote. The `cargo build --release` above is native, so
+`<arch>` is `arm64` on an Apple Silicon mac. Verify it:
 
 ```bash
 plutil -lint target/macos/dmg-stage/RawPhotoEditor.app/Contents/Info.plist
 codesign --verify --strict --verbose=2 target/macos/dmg-stage/RawPhotoEditor.app
 
-hdiutil attach "target/macos/RawPhotoEditor-$version-universal.dmg"
+hdiutil attach "target/macos/RawPhotoEditor-$version-arm64.dmg"
 ls /Volumes/RawPhotoEditor                        # RawPhotoEditor.app, Applications
 open /Volumes/RawPhotoEditor/RawPhotoEditor.app   # GUI launches
 hdiutil detach /Volumes/RawPhotoEditor
@@ -211,9 +217,9 @@ since the feed base URL and asset URLs are overridable via
    ```bash
    rel="target/stub-release"
    mkdir -p "$rel"
-   cp "target/macos/RawPhotoEditor-0.2.0-universal.dmg" "$rel/"
+   cp "target/macos/RawPhotoEditor-0.2.0-arm64.dmg" "$rel/"
    # SHA256SUMS uses `shasum -a 256` shape: `<hex><2 spaces><name>`
-   ( cd "$rel" && shasum -a 256 RawPhotoEditor-0.2.0-universal.dmg > SHA256SUMS )
+   ( cd "$rel" && shasum -a 256 RawPhotoEditor-0.2.0-arm64.dmg > SHA256SUMS )
    ```
 
 2. **Install the lower version** by mounting its DMG and dragging

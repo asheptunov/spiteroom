@@ -146,40 +146,32 @@ jobs:
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustup target add aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      # KNOWN BROKEN: the x86_64 leg below cannot build. `ort` (ONNX Runtime)
-      # dropped Intel macOS binaries as of 2.0.0-rc.12, so
-      # `--target x86_64-apple-darwin` fails to link, and with it the `lipo`
-      # universal step. This job has not run since hosted Actions was disabled
-      # (docs/ci-status.md), so the breakage is latent, not observed red.
-      #
-      # v0.2.0 shipped an **arm64-only** DMG, built by hand per
-      # `.claude/skills/release-rpe/SKILL.md` ("Known divergences"). Before
-      # re-enabling this workflow, drop the x86_64 build + `lipo` and have
-      # `scripts/make_macos_bundle.sh` name the DMG for its actual arch (it
-      # still hardcodes `-universal.dmg`). Tracked in #399. Do not "fix" this
-      # by reinstating Intel support without first confirming that ort ships
-      # an x86_64 macOS runtime again.
-      - name: Build universal GUI binary
+      # macOS releases are arm64-only. `ort` (ONNX Runtime) dropped its
+      # x86_64-apple-darwin binaries as of 2.0.0-rc.12, so that target no longer
+      # links and no universal binary can be produced. Do not reinstate the
+      # x86_64 leg and `lipo` step without first confirming that ort ships an
+      # x86_64 macOS runtime again. macos-14 runners are Apple Silicon, so
+      # aarch64-apple-darwin is also the native target here.
+      - name: Build arm64 GUI binary
+        id: gui
         run: |
           cargo build -p rpe-gui --release --target aarch64-apple-darwin
-          cargo build -p rpe-gui --release --target x86_64-apple-darwin
           target_dir="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-          mkdir -p target/universal
-          lipo -create \
-            "$target_dir/aarch64-apple-darwin/release/rpe-gui" \
-            "$target_dir/x86_64-apple-darwin/release/rpe-gui" \
-            -output target/universal/rpe-gui
-          lipo -archs target/universal/rpe-gui
+          binary="$target_dir/aarch64-apple-darwin/release/rpe-gui"
+          lipo -archs "$binary"
+          echo "binary=$binary" >> "$GITHUB_OUTPUT"
       - name: Verify embedded git SHA
-        run: python3 scripts/check_git_sha.py target/universal/rpe-gui
+        run: python3 scripts/check_git_sha.py "${{ steps.gui.outputs.binary }}"
+      # make_macos_bundle.sh derives the DMG's arch suffix from the binary, so
+      # this produces RawPhotoEditor-X.Y.Z-arm64.dmg.
       - name: Build DMG
         run: |
           version="${{ steps.version.outputs.version }}"
           bash scripts/make_macos_bundle.sh \
             --version "$version" \
-            --binary target/universal/rpe-gui \
+            --binary "${{ steps.gui.outputs.binary }}" \
             --out-dir target/macos
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v7
