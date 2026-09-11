@@ -318,6 +318,48 @@ pub(crate) fn filmstrip_harness(app: RpeApp) -> egui_kittest::Harness<'static, R
     harness
 }
 
+/// Run the filmstrip and report how many *fresh* thumbnail decodes each
+/// individual call made, in call order.
+///
+/// The per-call decode budget (#427) cannot be observed through the plain
+/// harness: `Harness` runs frames to convergence at construction, and several
+/// `filmstrip` calls happen before a test regains control — by which point the
+/// visible cells are all cached and the per-call counts are invisible. Counting
+/// the cache's growth around each call measures the invariant directly, which
+/// is what makes `FILMSTRIP_THUMB_BUDGET` load-bearing in a test.
+pub(crate) fn filmstrip_decodes_per_call(app: RpeApp, ids: &[rpe_catalog::AssetId]) -> Vec<usize> {
+    let counts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = counts.clone();
+    let owned: Vec<rpe_catalog::AssetId> = ids.to_vec();
+    let mut typed = String::new();
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        move |ui, app: &mut RpeApp| {
+            let ctx = ui.ctx().clone();
+            app.sync_working();
+            app.handle_keys(&ctx);
+            ui.add(egui::TextEdit::singleline(&mut typed).hint_text("import path"));
+            let before = cached_thumbs(app, &owned);
+            app.filmstrip(ui, &ctx);
+            sink.borrow_mut().push(cached_thumbs(app, &owned) - before);
+        },
+        app,
+    );
+    harness.set_size(egui::vec2(640.0, 220.0));
+    harness.run();
+    let out = counts.borrow().clone();
+    out
+}
+
+/// How many of `ids` have had a thumbnail decode attempted (hit or miss).
+pub(crate) fn cached_thumbs(app: &RpeApp, ids: &[rpe_catalog::AssetId]) -> usize {
+    ids.iter()
+        .filter(|id| match app.asset(**id) {
+            Some(a) => app.images.thumb_cached(**id, &a.path),
+            None => false,
+        })
+        .count()
+}
+
 /// A source folder with two files an import scan recognizes (garbage
 /// bytes — probing them fails, which is fine: these tests exercise the
 /// dialog's scan/select/import flow, not decoding).
