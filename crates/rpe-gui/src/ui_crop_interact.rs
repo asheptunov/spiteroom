@@ -86,11 +86,11 @@ impl RpeApp {
                         handle: h,
                         shift_k: None,
                     }
-                } else if crop::pick_rotate(img_rect, &edit.crop, p) {
+                } else if crop_rotate::pick_rotate(img_rect, &edit.crop, p) {
                     let center = crop::crop_screen_rect(img_rect, &edit.crop).center();
                     CropDrag::Rotate {
                         base: edit.crop,
-                        start_ptr: crop::pointer_angle(center, p),
+                        start_ptr: crop_rotate::pointer_angle(center, p),
                     }
                 } else {
                     // Empty/dimmed space outside the crop: pans the (possibly
@@ -171,9 +171,12 @@ impl RpeApp {
                         // The image follows the pointer: its sweep about the crop
                         // center reads directly as the angle change.
                         let center = crop::crop_screen_rect(img_rect, &base).center();
-                        let sweep = crop::angle_delta(start_ptr, crop::pointer_angle(center, p));
-                        let angle =
-                            (base.angle + sweep).clamp(-crop::MAX_STRAIGHTEN, crop::MAX_STRAIGHTEN);
+                        let sweep = crop_rotate::angle_delta(
+                            start_ptr,
+                            crop_rotate::pointer_angle(center, p),
+                        );
+                        let angle = (base.angle + sweep)
+                            .clamp(-crop_rotate::MAX_STRAIGHTEN, crop_rotate::MAX_STRAIGHTEN);
                         edit.crop = crop::fit_angle(base, angle, aspect);
                     }
                 }
@@ -191,9 +194,9 @@ impl RpeApp {
         }
         if resp.drag_stopped() {
             if let Some(CropDrag::Ruler { start, current }) = edit.active {
-                if let Some(correction) = crop::ruler_correction(start, current) {
+                if let Some(correction) = crop_rotate::ruler_correction(start, current) {
                     let angle = (edit.crop.angle + correction)
-                        .clamp(-crop::MAX_STRAIGHTEN, crop::MAX_STRAIGHTEN);
+                        .clamp(-crop_rotate::MAX_STRAIGHTEN, crop_rotate::MAX_STRAIGHTEN);
                     edit.crop = crop::fit_angle(edit.crop, angle, aspect);
                 }
             }
@@ -223,7 +226,7 @@ impl RpeApp {
                 Some(egui::CursorIcon::Crosshair)
             } else if let Some(h) = pick_grab(img_rect, &edit.crop, p, aspect) {
                 Some(crop::cursor_for(h))
-            } else if crop::pick_rotate(img_rect, &edit.crop, p) {
+            } else if crop_rotate::pick_rotate(img_rect, &edit.crop, p) {
                 rotate_glyph_at = Some(p);
                 Some(egui::CursorIcon::None)
             } else {
@@ -247,13 +250,13 @@ impl RpeApp {
         }
         if let Some(p) = rotate_glyph_at {
             let center = crop::crop_screen_rect(img_rect, &edit.crop).center();
-            crop::paint_rotate_cursor(ui.painter(), center, p);
+            crop_rotate::paint_rotate_cursor(ui.painter(), center, p);
         }
 
         // Only advertise flip when the active ratio can actually flip; append
         // the live angle readout while straightened.
         let mut hint = String::from(
-            "Crop  ·  drag to adjust  ·  rotate outside corners  ·  modifier-drag to straighten",
+            "Crop  ·  drag to adjust  ·  rotate just outside  ·  modifier-drag to straighten",
         );
         // The interior drags the crop now, so the pan gesture has no on-screen
         // affordance of its own — name its key here or it is undiscoverable

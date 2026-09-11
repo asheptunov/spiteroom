@@ -27,6 +27,7 @@ mod app_version;
 mod clip_overlay;
 mod color_wheel;
 mod crop;
+mod crop_rotate;
 mod cull_toast;
 mod develop_preview;
 mod develop_state;

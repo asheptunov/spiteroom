@@ -405,47 +405,6 @@ fn drag_stops_a_resize_at_the_rotated_footprint() {
 }
 
 #[test]
-fn ruler_correction_levels_to_the_nearest_axis() {
-    // Nearly horizontal, sloping down-right on screen → the image must
-    // turn counter-clockwise (negative) to level it.
-    let c = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(100.0, 10.0)).unwrap();
-    assert!((c - (-5.71)).abs() < 0.05);
-    // Nearly vertical, leaning right → clockwise (positive) to plumb.
-    let c = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(10.0, 100.0)).unwrap();
-    assert!((c - 5.71).abs() < 0.05);
-    // Only the line matters, not the stroke direction.
-    let a = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(100.0, 10.0)).unwrap();
-    let b = ruler_correction(egui::pos2(100.0, 10.0), egui::pos2(0.0, 0.0)).unwrap();
-    assert!((a - b).abs() < 1e-4);
-    // Too short to read a direction from.
-    assert!(ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(3.0, 2.0)).is_none());
-}
-
-#[test]
-fn angle_delta_takes_the_short_way_around() {
-    assert!((angle_delta(10.0, 30.0) - 20.0).abs() < 1e-4);
-    assert!((angle_delta(30.0, 10.0) + 20.0).abs() < 1e-4);
-    // Across the ±180 seam.
-    assert!((angle_delta(170.0, -170.0) - 20.0).abs() < 1e-4);
-    assert!((angle_delta(-170.0, 170.0) + 20.0).abs() < 1e-4);
-}
-
-#[test]
-fn pick_rotate_only_outside_near_corners() {
-    let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
-    let c = crop(0.4, 0.4, 0.2, 0.2); // screen rect (40,40)-(60,60)
-                                      // Outside the top-left corner, past the resize handle's reach:
-                                      // rotate zone, and pick_handle doesn't claim it.
-    let p = egui::pos2(20.0, 25.0); // ~25px from (40,40)
-    assert_eq!(pick_handle(img, &c, p), None);
-    assert!(pick_rotate(img, &c, p));
-    // Inside the rect is Move territory, never rotate.
-    assert!(!pick_rotate(img, &c, egui::pos2(50.0, 50.0)));
-    // Far out on the margin: nothing.
-    assert!(!pick_rotate(img, &c, egui::pos2(5.0, 95.0)));
-}
-
-#[test]
 fn to_screen_maps_corners() {
     let img = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(200.0, 100.0));
     assert_eq!(to_screen(img, 0.0, 0.0), egui::pos2(10.0, 20.0));
