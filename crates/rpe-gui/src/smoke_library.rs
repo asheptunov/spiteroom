@@ -298,7 +298,9 @@ fn removing_a_folder_hides_it_and_restore_brings_it_back() {
     assert!(harness.query_by_label("Hidden").is_some());
     assert!(harness.query_by_label("tripA (2)").is_some());
     harness.get_all_by_label("Restore").nth(1).unwrap().click();
-    harness.run();
+    // Restore runs `reload_assets`, which drops the texture map and re-requests
+    // the visible cells, so a bare `run()` here can race the pool (#345).
+    run_and_settle(&mut harness);
 
     assert!(harness.query_by_label("tripA (2) !").is_some());
     assert_eq!(harness.state().assets.len(), 3);

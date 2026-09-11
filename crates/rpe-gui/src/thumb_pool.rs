@@ -114,7 +114,19 @@ fn worker_loop(
             break;
         }
         // Sends don't wake egui on their own.
+        //
+        // Suppressed under `cfg(test)`: a repaint arriving from a worker thread
+        // lands at an arbitrary point in a test's frame loop, and
+        // `egui_kittest`'s `Harness::run` *panics* once repaints push it past
+        // max_steps (4). That made any test drawing thumbnails intermittently
+        // fail on timing rather than behavior. Tests drive frames explicitly
+        // instead (`settle_thumbs`), so nothing there needs waking; production
+        // keeps the nudge, which is what makes thumbnails appear without the
+        // user moving the mouse.
+        #[cfg(not(test))]
         ctx.request_repaint();
+        #[cfg(test)]
+        let _ = ctx;
     }
 }
 

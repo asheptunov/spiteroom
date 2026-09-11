@@ -255,9 +255,32 @@ pub(crate) fn subject_target(
 /// enough on its own: it returns as soon as no *immediate* repaint is pending,
 /// and a worker's `request_repaint` arrives asynchronously. Any test that
 /// queries a cell by its label has to settle first.
+/// `harness.run()` followed by [`settle_thumbs`] — the combination any Library
+/// or import test needs after an interaction that re-requests thumbnails.
+///
+/// A bare `run()` is not enough once decode is asynchronous (#345): it returns
+/// as soon as no *immediate* repaint is pending, and a worker finishing a decode
+/// both arrives later and asks for a repaint of its own. So a `run()` that races
+/// an arriving decode either stops with cells still showing `…` or, if several
+/// land while it loops, trips its max_steps guard. Anything that calls
+/// `reload_assets` (hide/restore a folder, relink, delete, import settle) clears
+/// the texture map and re-requests the visible cells, which is exactly when this
+/// bites.
+pub(crate) fn run_and_settle(harness: &mut egui_kittest::Harness<'static, RpeApp>) {
+    // Settle *first*, then `run()`. The other order is what made this flaky:
+    // `Harness::run` panics past its max_steps (4 here), and a worker repaint
+    // landing while it loops counts toward that budget — so `run()` must not be
+    // called while the pool can still wake the context. Draining the pool with
+    // bare `step()`s, which have no such ceiling, removes the race entirely.
+    settle_thumbs(harness);
+    harness.run();
+}
+
 pub(crate) fn settle_thumbs(harness: &mut egui_kittest::Harness<'static, RpeApp>) {
-    // Generous bound: the pool is answering unreadable paths, which is fast,
-    // but thread scheduling is not something a test should race.
+    // `step()`, never `run()`: `run()` has a max_steps ceiling and panics when a
+    // worker's repaint pushes it over, which is precisely the condition this
+    // helper exists to drain. Generous bound: the pool answers unreadable paths
+    // fast, but thread scheduling is not something a test should race.
     for _ in 0..600 {
         harness.step();
         if !harness.state().thumbs.is_busy() {
@@ -439,10 +462,23 @@ pub(crate) fn filmstrip_requests_per_call(
         app,
     );
     harness.set_size(egui::vec2(640.0, 220.0));
-    harness.run();
+    // Explicit steps, not `run()`. `run()` loops until no immediate repaint is
+    // pending, which these tests cannot rely on: the strip asks for one more
+    // frame when a deferred scroll settles, and pool completions arrive on their
+    // own schedule, so convergence is timing-dependent and `run()` intermittently
+    // hit max_steps. A fixed count also makes the per-call sequence reproducible,
+    // which is the whole point of measuring it.
+    for _ in 0..FILMSTRIP_MEASURE_FRAMES {
+        harness.step();
+    }
     let out = counts.borrow().clone();
     out
 }
+
+/// Frames driven by [`filmstrip_requests_per_call`]. Enough for the
+/// scroll-into-view animation to settle and the strip to request the cells that
+/// land in view, with room to observe it stop.
+const FILMSTRIP_MEASURE_FRAMES: usize = 30;
 
 /// How many of `ids` the thumbnail store has been asked about — queued, in
 /// flight, or already resolved.

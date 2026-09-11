@@ -131,9 +131,15 @@ fn import_dialog_ui_unchecks_and_imports_through_real_widgets() {
     );
     harness.set_size(egui::vec2(900.0, 600.0));
     harness.run();
+    // The overlay pumps the thumbnail pool, so a decode landing mid-`run()`
+    // counts as a fresh repaint and can push it past max_steps. Settle once up
+    // front and every later `run()` in the test converges deterministically.
+    settle_thumbs(&mut harness);
 
     // Uncheck b.arw via its checkbox, then press the Import button.
-    harness.get_by_label("b.arw").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::CheckBox, "b.arw")
+        .click();
     harness.run();
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, "Import")
@@ -261,6 +267,10 @@ fn copy_mode_ui_requires_a_destination() {
     );
     harness.set_size(egui::vec2(900.0, 600.0));
     harness.run();
+    // The overlay pumps the thumbnail pool, so a decode landing mid-`run()`
+    // counts as a fresh repaint and can push it past max_steps. Settle once up
+    // front and every later `run()` in the test converges deterministically.
+    settle_thumbs(&mut harness);
 
     // No destination: the Import click is ignored (button disabled).
     harness
@@ -323,6 +333,10 @@ fn import_dialog_ui_uncheck_all_disables_import() {
     );
     harness.set_size(egui::vec2(900.0, 600.0));
     harness.run();
+    // The overlay pumps the thumbnail pool, so a decode landing mid-`run()`
+    // counts as a fresh repaint and can push it past max_steps. Settle once up
+    // front and every later `run()` in the test converges deterministically.
+    settle_thumbs(&mut harness);
 
     harness.get_by_label("Uncheck all").click();
     harness.run();
