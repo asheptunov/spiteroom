@@ -51,6 +51,9 @@ mod subject_select;
 mod tag_input;
 mod tasks;
 mod textures;
+mod thumb_cache;
+mod thumb_pool;
+mod thumbs;
 mod ui_crop;
 mod ui_crop_interact;
 mod ui_develop_controls;
@@ -117,6 +120,7 @@ use settings::{Settings, SettingsFlow};
 use snapshot::AssetSnapshot;
 use tasks::TaskStatus;
 use textures::ImageStore;
+use thumbs::{ThumbKey, ThumbStore};
 use update_check::{UpdateCheckOutcome, UpdateFlow};
 use update_install::InstallOutcome;
 
@@ -130,6 +134,10 @@ pub fn run() -> eframe::Result<()> {
 
     logging::init(app_paths::logs_dir());
     platform::prepare();
+    // Bound the thumbnail cache once, at launch, on a background thread. Never
+    // mid-session: a sweep then could delete an entry the grid is about to ask
+    // for (#345 decision 8).
+    thumb_pool::spawn_startup_trim();
 
     let catalog_path = std::env::args()
         .nth(1)

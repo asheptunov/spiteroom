@@ -246,6 +246,106 @@ pub(crate) fn subject_target(
     }
 }
 
+/// Step `harness` until the thumbnail pool has answered every request it was
+/// given, so cells show their final `(no preview)` / image state rather than the
+/// transient `…` placeholder.
+///
+/// Decoding moved off the UI thread in #345, so a thumbnail is no longer
+/// resolved by the end of the frame that asked for it. `harness.run()` is not
+/// enough on its own: it returns as soon as no *immediate* repaint is pending,
+/// and a worker's `request_repaint` arrives asynchronously. Any test that
+/// queries a cell by its label has to settle first.
+/// `harness.run()` followed by [`settle_thumbs`] — the combination any Library
+/// or import test needs after an interaction that re-requests thumbnails.
+///
+/// A bare `run()` is not enough once decode is asynchronous (#345): it returns
+/// as soon as no *immediate* repaint is pending, and a worker finishing a decode
+/// both arrives later and asks for a repaint of its own. So a `run()` that races
+/// an arriving decode either stops with cells still showing `…` or, if several
+/// land while it loops, trips its max_steps guard. Anything that calls
+/// `reload_assets` (hide/restore a folder, relink, delete, import settle) clears
+/// the texture map and re-requests the visible cells, which is exactly when this
+/// bites.
+pub(crate) fn run_and_settle(harness: &mut egui_kittest::Harness<'static, RpeApp>) {
+    // Settle *first*, then `run()`. The other order is what made this flaky:
+    // `Harness::run` panics past its max_steps (4 here), and a worker repaint
+    // landing while it loops counts toward that budget — so `run()` must not be
+    // called while the pool can still wake the context. Draining the pool with
+    // bare `step()`s, which have no such ceiling, removes the race entirely.
+    settle_thumbs(harness);
+    harness.run();
+}
+
+pub(crate) fn settle_thumbs(harness: &mut egui_kittest::Harness<'static, RpeApp>) {
+    // `step()`, never `run()`: `run()` has a max_steps ceiling and panics when a
+    // worker's repaint pushes it over, which is precisely the condition this
+    // helper exists to drain. Generous bound: the pool answers unreadable paths
+    // fast, but thread scheduling is not something a test should race.
+    for _ in 0..600 {
+        harness.step();
+        if !harness.state().thumbs.is_busy() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!(
+        "thumbnail pool did not settle: {}",
+        harness.state().thumbs.debug_state()
+    );
+}
+
+/// Pump `store` until every queued decode has been answered, yielding to the
+/// pool between polls.
+///
+/// Unlike [`settle_thumbs`], this drives a bare [`ThumbStore`] with no harness.
+/// The short sleep matters: `pump` only uploads what a worker has already
+/// finished, so spinning without yielding just burns the iteration budget while
+/// the decode threads wait for a timeslice.
+pub(crate) fn settle_store(store: &mut ThumbStore, ctx: &egui::Context) {
+    for _ in 0..600 {
+        store.pump(ctx);
+        if !store.is_busy() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("thumbnail store did not settle: {}", store.debug_state());
+}
+
+/// Upper bound on thumbnails one Library viewport can hold at the harness's
+/// 1100x720 with a 210x200 cell (~5 columns x ~4 rows). Generous slack for
+/// partially-visible edge rows, but far below the asset counts the gate tests
+/// use — a surface that requested everything would blow straight past this.
+pub(crate) const LIBRARY_VIEWPORT_CELLS: usize = 60;
+
+/// Same bound for the filmstrip harness's 640x220 strip.
+pub(crate) const FILMSTRIP_VIEWPORT_CELLS: usize = 30;
+
+/// Same bound for the import grid at the harness size used below, with a
+/// 150x140 cell.
+pub(crate) const IMPORT_VIEWPORT_CELLS: usize = 80;
+
+/// A harness for the viewport-gate tests: runs `body` against a store pointed at
+/// a throwaway thumbnail cache, so a test never reads or writes the real
+/// per-user one (which would make the assertions depend on the developer's
+/// machine). Returns after `set_size` but deliberately does **not** `run()` —
+/// these tests assert on the *first* frame's requests.
+pub(crate) fn thumb_gate_harness(
+    mut app: RpeApp,
+    module: Module,
+    body: impl Fn(&mut RpeApp, &mut egui::Ui) + 'static,
+) -> egui_kittest::Harness<'static, RpeApp> {
+    app.session.enter_module(module);
+    app.thumbs
+        .set_cache_for_test(crate::thumb_cache::ThumbCache::new(
+            tempfile::tempdir().unwrap().keep().join("thumbs"),
+        ));
+    let mut harness =
+        egui_kittest::Harness::new_ui_state(move |ui, app: &mut RpeApp| body(app, ui), app);
+    harness.set_size(egui::vec2(1100.0, 720.0));
+    harness
+}
+
 pub(crate) fn library_harness(mut app: RpeApp) -> egui_kittest::Harness<'static, RpeApp> {
     app.session.enter_module(Module::Library);
     let mut harness = egui_kittest::Harness::new_ui_state(
@@ -257,6 +357,7 @@ pub(crate) fn library_harness(mut app: RpeApp) -> egui_kittest::Harness<'static,
     );
     harness.set_size(egui::vec2(1100.0, 720.0));
     harness.run();
+    settle_thumbs(&mut harness);
     harness
 }
 
@@ -309,52 +410,84 @@ pub(crate) fn filmstrip_harness(app: RpeApp) -> egui_kittest::Harness<'static, R
             app.sync_working();
             app.handle_keys(&ctx);
             ui.add(egui::TextEdit::singleline(&mut typed).hint_text("import path"));
-            app.filmstrip(ui, &ctx);
+            app.filmstrip(ui);
         },
         app,
     );
     harness.set_size(egui::vec2(640.0, 220.0));
     harness.run();
+    settle_thumbs(&mut harness);
     harness
 }
 
-/// Run the filmstrip and report how many *fresh* thumbnail decodes each
+/// Run the filmstrip and report how many *new* thumbnail requests each
 /// individual call made, in call order.
 ///
-/// The per-call decode budget (#427) cannot be observed through the plain
-/// harness: `Harness` runs frames to convergence at construction, and several
+/// The per-call request pattern cannot be observed through the plain harness:
+/// `Harness` runs frames to convergence at construction, and several
 /// `filmstrip` calls happen before a test regains control — by which point the
-/// visible cells are all cached and the per-call counts are invisible. Counting
-/// the cache's growth around each call measures the invariant directly, which
-/// is what makes `FILMSTRIP_THUMB_BUDGET` load-bearing in a test.
-pub(crate) fn filmstrip_decodes_per_call(app: RpeApp, ids: &[rpe_catalog::AssetId]) -> Vec<usize> {
+/// visible cells are all resolved and the per-call counts are invisible.
+/// Counting the store's growth around each call measures the invariant
+/// directly.
+///
+/// Decode is asynchronous now (#345), so this counts *requests*, not completed
+/// decodes — which is the right unit for the #427 invariants: what mattered was
+/// never how fast a decode finished, but that the strip does not ask for a
+/// thumbnail it is about to scroll past. The pool is kept idle here (no `pump`
+/// between calls beyond the strip's own) so a request stays observable instead
+/// of resolving mid-measurement.
+pub(crate) fn filmstrip_requests_per_call(
+    mut app: RpeApp,
+    ids: &[rpe_catalog::AssetId],
+) -> Vec<usize> {
     let counts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let sink = counts.clone();
     let owned: Vec<rpe_catalog::AssetId> = ids.to_vec();
     let mut typed = String::new();
+    app.thumbs
+        .set_cache_for_test(crate::thumb_cache::ThumbCache::new(
+            tempfile::tempdir().unwrap().keep().join("thumbs"),
+        ));
     let mut harness = egui_kittest::Harness::new_ui_state(
         move |ui, app: &mut RpeApp| {
             let ctx = ui.ctx().clone();
             app.sync_working();
             app.handle_keys(&ctx);
             ui.add(egui::TextEdit::singleline(&mut typed).hint_text("import path"));
-            let before = cached_thumbs(app, &owned);
-            app.filmstrip(ui, &ctx);
-            sink.borrow_mut().push(cached_thumbs(app, &owned) - before);
+            let before = requested_thumbs(app, &owned);
+            app.filmstrip(ui);
+            sink.borrow_mut()
+                .push(requested_thumbs(app, &owned) - before);
         },
         app,
     );
     harness.set_size(egui::vec2(640.0, 220.0));
-    harness.run();
+    // Explicit steps, not `run()`. `run()` loops until no immediate repaint is
+    // pending, which these tests cannot rely on: the strip asks for one more
+    // frame when a deferred scroll settles, and pool completions arrive on their
+    // own schedule, so convergence is timing-dependent and `run()` intermittently
+    // hit max_steps. A fixed count also makes the per-call sequence reproducible,
+    // which is the whole point of measuring it.
+    for _ in 0..FILMSTRIP_MEASURE_FRAMES {
+        harness.step();
+    }
     let out = counts.borrow().clone();
     out
 }
 
-/// How many of `ids` have had a thumbnail decode attempted (hit or miss).
-pub(crate) fn cached_thumbs(app: &RpeApp, ids: &[rpe_catalog::AssetId]) -> usize {
+/// Frames driven by [`filmstrip_requests_per_call`]. Enough for the
+/// scroll-into-view animation to settle and the strip to request the cells that
+/// land in view, with room to observe it stop.
+const FILMSTRIP_MEASURE_FRAMES: usize = 30;
+
+/// How many of `ids` the thumbnail store has been asked about — queued, in
+/// flight, or already resolved.
+pub(crate) fn requested_thumbs(app: &RpeApp, ids: &[rpe_catalog::AssetId]) -> usize {
     ids.iter()
         .filter(|id| match app.asset(**id) {
-            Some(a) => app.images.thumb_cached(**id, &a.path),
+            Some(a) => app
+                .thumbs
+                .is_requested(&ThumbKey::Asset(**id, a.path.clone())),
             None => false,
         })
         .count()

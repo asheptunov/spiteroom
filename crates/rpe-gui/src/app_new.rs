@@ -18,6 +18,7 @@ impl RpeApp {
         let mut app = RpeApp {
             session: Session::new(catalog),
             images: ImageStore::default(),
+            thumbs: ThumbStore::default(),
             preview_state: PreviewState::new(FILMSTRIP_DEFAULT_HEIGHT),
             export_flow: ExportFlow::default(),
             subject: subject_select::SubjectSelector::default(),

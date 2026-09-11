@@ -3,36 +3,49 @@ use super::*;
 use rpe_catalog::Module;
 
 #[test]
-fn library_grid_loads_only_visible_uncached_thumbnails() {
-    let (app, ids) = app_with_photos(20);
-    let mut harness = egui_kittest::Harness::new_ui_state(
-        |ui, app: &mut RpeApp| {
-            let ctx = ui.ctx().clone();
-            app.library_view(ui, &ctx);
-        },
-        {
-            let mut app = app;
-            app.session.enter_module(Module::Library);
-            app
-        },
-    );
-    harness.set_size(egui::vec2(1100.0, 720.0));
+fn library_grid_requests_only_a_viewport_of_thumbnails() {
+    // N far above what one viewport holds. The old version of this test used
+    // 20 assets and asserted only `attempted < 20`, which passed on the
+    // 4-per-frame *budget* rather than on the visibility gate — and the budget
+    // is gone now (#345). The bound here is an explicit viewport count.
+    let (app, ids) = app_with_photos(300);
+    let mut harness = thumb_gate_harness(app, Module::Library, |app, ui| {
+        let ctx = ui.ctx().clone();
+        app.library_view(ui, &ctx);
+    });
     harness.step();
 
-    let attempted = ids
-        .iter()
-        .filter(|id| {
-            let path = &harness.state().asset(**id).unwrap().path;
-            harness.state().images.thumb_cached(**id, path)
-        })
-        .count();
+    let requested = harness.state().thumbs.requested_keys();
     assert!(
-        attempted > 0,
-        "the visible grid should start loading thumbnails"
+        requested > 0,
+        "the visible grid must start loading thumbnails"
     );
+    // 1100x720 at a 210x200 cell is ~5 columns x ~4 rows. Allow generous slack
+    // for partially-visible edge rows while staying far below `ids.len()`.
     assert!(
-        attempted < ids.len(),
-        "off-screen thumbnails should remain lazy: attempted={attempted} total={}",
+        requested <= LIBRARY_VIEWPORT_CELLS,
+        "a frame must request a viewport's worth, not the catalog: \
+         requested={requested} viewport<={LIBRARY_VIEWPORT_CELLS} total={}",
+        ids.len()
+    );
+}
+
+#[test]
+fn filmstrip_requests_only_a_viewport_of_thumbnails() {
+    // The filmstrip had neither a budget nor a gate: it called `thumb` for
+    // every item in the filtered set on one frame, so entering Develop against
+    // a large filter was a hard freeze (#345). This is that regression test.
+    let (app, ids) = app_with_photos(300);
+    let mut harness = filmstrip_harness(app);
+    harness.step();
+
+    let requested = harness.state().thumbs.requested_keys();
+    assert!(requested > 0, "the strip must start loading thumbnails");
+    // A 640pt-wide strip of ~300pt cells holds a handful, not 300.
+    assert!(
+        requested <= FILMSTRIP_VIEWPORT_CELLS,
+        "entering Develop must not request the whole filtered set: \
+         requested={requested} viewport<={FILMSTRIP_VIEWPORT_CELLS} total={}",
         ids.len()
     );
 }
@@ -55,6 +68,9 @@ fn grid_single_click_selects_and_double_click_opens_develop() {
     // and tag-metadata side panels to keep 3 cells on one row.
     harness.set_size(egui::vec2(1400.0, 720.0));
     harness.run();
+    // Decode is off-thread now (#345), so a cell reads "…" until the pool
+    // answers; this test locates cells by their "(no preview)" label.
+    settle_thumbs(&mut harness);
 
     // A single click on the second cell (fake paths have no preview, so
     // cells render as "(no preview)" buttons) selects it — and stays in
@@ -282,7 +298,9 @@ fn removing_a_folder_hides_it_and_restore_brings_it_back() {
     assert!(harness.query_by_label("Hidden").is_some());
     assert!(harness.query_by_label("tripA (2)").is_some());
     harness.get_all_by_label("Restore").nth(1).unwrap().click();
-    harness.run();
+    // Restore runs `reload_assets`, which drops the texture map and re-requests
+    // the visible cells, so a bare `run()` here can race the pool (#345).
+    run_and_settle(&mut harness);
 
     assert!(harness.query_by_label("tripA (2) !").is_some());
     assert_eq!(harness.state().assets.len(), 3);

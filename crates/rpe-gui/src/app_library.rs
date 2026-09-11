@@ -12,6 +12,9 @@ impl RpeApp {
             .replace_all(self.session.catalog.all_assets().unwrap_or_default());
         self.hidden_assets = self.session.catalog.hidden_assets().unwrap_or_default();
         self.images.clear();
+        // Drops GPU textures only — the disk cache survives, so this reload
+        // re-reads 256px JPEGs instead of re-decoding every RAW (#345).
+        self.thumbs.clear();
         self.imports = self.session.catalog.list_imports().unwrap_or_default();
         self.untracked_count = self.session.catalog.count_untracked().unwrap_or(0);
     }
