@@ -9,9 +9,9 @@ use super::*;
 
 impl RpeApp {
     /// Drive and draw the crop overlay over the full-frame preview at
-    /// `img_rect`: grab a resize handle, corner rotate zone, or ruler line on
-    /// press; reshape or straighten on drag; paint the dimmed margin / grid /
-    /// handles; and show a keybinding hint. `bounds` is the whole central
+    /// `img_rect`: grab a resize handle, the rotate zone surrounding the
+    /// crop, or a ruler line on press; reshape or straighten on drag; paint
+    /// the dimmed margin / grid / handles; and show a keybinding hint. `bounds` is the whole central
     /// area — the dim covers it because a straightened preview is drawn
     /// rotated and pokes outside `img_rect`.
     pub(crate) fn crop_interact_and_paint(

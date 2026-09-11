@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "426",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Straighten a crop by dragging just outside any edge, not only the corners, with a clearer curved rotate cursor."
+}
