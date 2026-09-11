@@ -12,16 +12,20 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Preview a mask’s before state while masking, omitting only the active mask so global edits and other masks remain visible.
 - Develop: Right-click photos in the filmstrip to copy, reveal, export, or delete one photo or the current selection.
 - Develop: Drag the filmstrip's top edge to resize it, showing larger or smaller photo thumbnails.
+- Develop: Keys 6 through 9 now assign red, yellow, green, and blue color labels, and a brief on-image note confirms the rating or label you just applied.
+- Develop: Hold Shift while dragging a crop handle to keep the current proportions, and release to go back to adjusting them freely.
 - Export: Review privacy-redacted diagnostic details, exclude individual sections, and save the exact selected bundle locally for support.
 
 ### Changed
 
 - Develop: Drag anywhere inside the crop to move it; hold Space to pan the view, and press Z to toggle zoom while cropping.
+- Develop: Straighten a crop by dragging anywhere outside it, not just the corners, with a clearer curved rotate cursor.
 - Performance: Browsing and scrolling a large photo library stays smooth as the catalog grows to tens of thousands of photos.
 
 ### Fixed
 
 - Develop: Zooming into a detail and stepping through photos now keeps the same part of the frame in view instead of jumping back to the center.
+- Develop: Your customized shortcuts survive an update that adds a new default on a key you had already assigned.
 - Develop: Opening a photo from a folder with hundreds of photos no longer freezes the window for several seconds.
 
 ## 0.2.0 - 2026-07-28

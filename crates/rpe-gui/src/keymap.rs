@@ -11,12 +11,40 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use egui::{InputState, Key, Modifiers};
-use rpe_catalog::Flag;
+use rpe_catalog::{ColorLabel, Flag};
 
 const CONFIG_ENV: &str = "RPE_KEYBINDINGS";
 const CONFIG_DIR_ENV: &str = "RPE_CONFIG_DIR";
 const CONFIG_FILE: &str = "keybindings.txt";
 const BACKUP_EXT: &str = "bak";
+/// Schema number written into every saved config, and the highest one this
+/// build understands. **Bump it whenever a default binding is added on a key
+/// that was previously free**, and list the new ids in [`BINDINGS_SINCE`].
+///
+/// A file's schema tells load which defaults the user has actually seen, so a
+/// default shipped after they saved can yield to their own binding instead of
+/// invalidating the whole file (#420).
+const CONFIG_SCHEMA: u32 = 2;
+
+/// Key binding ids that were given a *default key* after a given schema,
+/// newest first. A file at schema `n` has never shown the user any id listed
+/// under a schema `> n`, so those defaults can yield to what it already binds.
+///
+/// Only ids added after schema 1 appear here; everything else predates the
+/// marker and counts as seen by every file. Ids that ship unbound never
+/// contend for a key, so they do not belong here — `develop.label-purple` and
+/// `develop.label-none` arrived with these but have no default.
+const BINDINGS_SINCE: &[(u32, &[&str])] = &[(
+    2,
+    &[
+        "develop.label-red",
+        "develop.label-yellow",
+        "develop.label-green",
+        "develop.label-blue",
+    ],
+)];
+
+const SCHEMA_KEY: &str = "schema";
 const CROP_TOGGLE_ZOOM_ID: &str = "crop.toggle-zoom";
 const CROP_PAN_DRAG_ID: &str = "crop.pan-drag";
 
@@ -63,6 +91,10 @@ pub enum Action {
     ClipToggle,
     Rate(u8),
     Flag(Flag),
+    /// Develop: set the color label, or clear it when the photo already has
+    /// this one (#411). Orthogonal to [`Action::Rate`] — labels and stars are
+    /// independent fields, so neither keystroke disturbs the other.
+    Label(ColorLabel),
     ToggleDebugOverlay,
     OpenImport,
     CheckForUpdates,
@@ -108,6 +140,8 @@ impl Action {
             Action::Flag(Flag::Pick) => "Flag pick".into(),
             Action::Flag(Flag::Reject) => "Flag reject".into(),
             Action::Flag(Flag::Unflagged) => "Clear flag".into(),
+            Action::Label(ColorLabel::None) => "Clear label".into(),
+            Action::Label(label) => format!("Label {}", label.as_str()),
             Action::ToggleDebugOverlay => "Toggle debug overlay".into(),
             Action::OpenImport => "Import photos".into(),
             Action::CheckForUpdates => "Check for updates".into(),
@@ -153,6 +187,7 @@ impl Action {
             | Action::ClipToggle
             | Action::Rate(_)
             | Action::Flag(_)
+            | Action::Label(_)
             | Action::ToggleFullscreen => InputContext::Develop,
         }
     }
@@ -181,6 +216,9 @@ impl fmt::Display for Action {
             Action::Flag(Flag::Pick) => f.write_str("flag-pick"),
             Action::Flag(Flag::Reject) => f.write_str("flag-reject"),
             Action::Flag(Flag::Unflagged) => f.write_str("flag-unflag"),
+            // Spelled from the model so the config vocabulary cannot drift from
+            // `ColorLabel`; `FromStr` parses it back with `ColorLabel::parse`.
+            Action::Label(label) => write!(f, "label-{}", label.as_str()),
             Action::ToggleDebugOverlay => f.write_str("toggle-debug-overlay"),
             Action::OpenImport => f.write_str("open-import"),
             Action::CheckForUpdates => f.write_str("check-for-updates"),
@@ -235,6 +273,16 @@ impl FromStr for Action {
             "pan-drag" => return Ok(Action::PanDrag),
             _ => {}
         }
+        if let Some(label) = s.strip_prefix("label-") {
+            // `ColorLabel::parse` accepts "" as None; a bare "label-" is a
+            // malformed id rather than a spelling of clear-label ("label-none").
+            if label.is_empty() {
+                return Err(format!("unknown action: {s:?}"));
+            }
+            return ColorLabel::parse(label)
+                .map(Action::Label)
+                .ok_or_else(|| format!("unknown color label: {s:?}"));
+        }
         if let Some(stars) = s.strip_prefix("rate-") {
             let stars: u8 = stars.parse().map_err(|_| format!("bad rating: {s:?}"))?;
             if stars <= 5 {
@@ -256,6 +304,10 @@ pub enum MouseGesture {
     /// Hold while dragging the Basic panel's Whites/Blacks/Exposure sliders to
     /// preview the highlight/shadow clipping overlay.
     ClippingPreview,
+    /// Hold while dragging a crop handle to hold the crop's current aspect
+    /// ratio; releasing returns to freeform. Only meaningful when no preset
+    /// ratio is padlocked.
+    ConstrainAspect,
 }
 
 impl MouseGesture {
@@ -265,6 +317,7 @@ impl MouseGesture {
             MouseGesture::RulerStraighten => "Ruler straighten drag",
             MouseGesture::SharpenMaskPreview => "Sharpen mask preview drag",
             MouseGesture::ClippingPreview => "Clipping preview drag",
+            MouseGesture::ConstrainAspect => "Constrain crop aspect drag",
         }
     }
 }
@@ -614,6 +667,46 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         action: Action::Flag(Flag::Unflagged),
         default: Some(Chord::key(Key::U)),
     },
+    // Color labels (#411): 6-9 for Red/Yellow/Green/Blue, matching Lightroom's
+    // defaults. Purple and clear-label are listed so they show up in the
+    // Keybindings settings and can be bound by hand, but ship unbound —
+    // Lightroom leaves Purple unbound too, and 0 is already Rate 0.
+    KeyBindingDef {
+        id: "develop.label-red",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::Red),
+        default: Some(Chord::key(Key::Num6)),
+    },
+    KeyBindingDef {
+        id: "develop.label-yellow",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::Yellow),
+        default: Some(Chord::key(Key::Num7)),
+    },
+    KeyBindingDef {
+        id: "develop.label-green",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::Green),
+        default: Some(Chord::key(Key::Num8)),
+    },
+    KeyBindingDef {
+        id: "develop.label-blue",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::Blue),
+        default: Some(Chord::key(Key::Num9)),
+    },
+    KeyBindingDef {
+        id: "develop.label-purple",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::Purple),
+        default: None,
+    },
+    KeyBindingDef {
+        id: "develop.label-none",
+        context: InputContext::Develop,
+        action: Action::Label(ColorLabel::None),
+        default: None,
+    },
     KeyBindingDef {
         id: "develop.enter-crop",
         context: InputContext::Develop,
@@ -769,6 +862,17 @@ const DEFAULT_GESTURE_BINDINGS: &[GestureBindingDef] = &[
         gesture: MouseGesture::ClippingPreview,
         default: ModifierBinding::alt(),
     },
+    // Shares the Crop context with `crop.ruler-straighten` (Cmd). Not a
+    // collision: `ModifierBinding::active` is subset-permissive, so Cmd+Shift
+    // satisfies both, but the ruler is latched once at `drag_started` while
+    // this is read only mid-drag on an already-latched resize — the two can
+    // never be in force at the same moment.
+    GestureBindingDef {
+        id: "crop.constrain-aspect",
+        context: InputContext::Crop,
+        gesture: MouseGesture::ConstrainAspect,
+        default: ModifierBinding::shift(),
+    },
 ];
 
 #[derive(Clone, Debug)]
@@ -850,6 +954,9 @@ impl Keymap {
     pub fn from_config(text: &str) -> Result<Self, String> {
         let mut map = Self::default();
         let mut seen_ids = HashSet::new();
+        // A file written before the marker existed carries no `schema` line;
+        // treat it as schema 1, the state of the defaults at that time.
+        let mut schema = 1;
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -858,6 +965,19 @@ impl Keymap {
             let (id, binding) = line
                 .split_once('=')
                 .ok_or_else(|| format!("line {}: expected `binding-id = binding`", n + 1))?;
+            if id.trim() == SCHEMA_KEY {
+                if !seen_ids.insert(SCHEMA_KEY) {
+                    return Err(format!(
+                        "line {}: duplicate binding id {SCHEMA_KEY:?}",
+                        n + 1
+                    ));
+                }
+                schema = binding
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| format!("line {}: expected `{SCHEMA_KEY} = <number>`", n + 1))?;
+                continue;
+            }
             let id = normalize_binding_id(id.trim())?;
             if !seen_ids.insert(id.name()) {
                 return Err(format!(
@@ -870,8 +990,57 @@ impl Keymap {
                 .map_err(|e| format!("line {}: {e}", n + 1))?;
         }
         map.migrate_crop_space(&seen_ids);
+        map.yield_new_defaults(schema, &seen_ids);
         map.validate()?;
         Ok(map)
+    }
+
+    /// Let a binding the user already had win over a default that shipped
+    /// after they saved their config (#420).
+    ///
+    /// A file's `schema` marker says which defaults the user has seen. A
+    /// binding introduced under a *later* schema is one they have never been
+    /// shown and cannot have chosen, so if its default collides with a chord
+    /// their file already uses, leave the new binding unbound instead of
+    /// failing [`Self::validate`] — which would discard every unrelated
+    /// customization in the file too.
+    ///
+    /// A collision between two bindings that both predate the file is a
+    /// genuine conflict the user created, and still errors.
+    fn yield_new_defaults(&mut self, schema: u32, seen_ids: &HashSet<&'static str>) {
+        // A binding the file names is one the user (or a build they ran) chose
+        // to write down, whatever the schema says; only an id the file never
+        // mentions is one this build injected on their behalf.
+        let new_ids: HashSet<&str> = BINDINGS_SINCE
+            .iter()
+            .filter(|(since, _)| *since > schema)
+            .flat_map(|(_, ids)| ids.iter().copied())
+            .filter(|id| !seen_ids.contains(id))
+            .collect();
+        if new_ids.is_empty() {
+            return;
+        }
+
+        for (idx, def) in DEFAULT_KEY_BINDINGS.iter().enumerate() {
+            if !new_ids.contains(def.id) {
+                continue;
+            }
+            let Some(chord) = self.chords[idx] else {
+                continue;
+            };
+            let context = def.context;
+            // Compare against every binding the user's file already had — not
+            // just ids it named — so a default cannot take a key that an
+            // older, unlisted binding is holding.
+            let collides = DEFAULT_KEY_BINDINGS.iter().enumerate().any(|(other, def)| {
+                !new_ids.contains(def.id)
+                    && self.chords[other] == Some(chord)
+                    && context.overlaps(def.context)
+            });
+            if collides {
+                self.chords[idx] = None;
+            }
+        }
     }
 
     /// Space moved from crop's toggle-zoom to its pan-drag hold (#417). A file
@@ -912,6 +1081,9 @@ impl Keymap {
         out.push_str(
             "# Edit from File > Settings > Keybindings, or by hand while the app is closed.\n",
         );
+        // Records which defaults this file's author had been shown, so a later
+        // build can tell a newly shipped default from one the user kept (#420).
+        out.push_str(&format!("{SCHEMA_KEY} = {CONFIG_SCHEMA}\n"));
         for entry in self.entries() {
             let binding = entry.binding.as_deref().unwrap_or("None");
             out.push_str(&format!("{} = {}\n", entry.id, binding));
@@ -974,6 +1146,18 @@ impl Keymap {
                     && chord.is_some()
             })
             .and_then(|(_, chord)| chord.map(|c| c.to_string()))
+    }
+
+    /// Display string for the modifier `gesture` is bound to, or `None` when
+    /// the binding has been cleared. The gesture counterpart of
+    /// [`Self::binding_label`], so an on-screen hint can name the live binding
+    /// rather than a hard-coded key.
+    pub fn gesture_label(&self, gesture: MouseGesture) -> Option<String> {
+        DEFAULT_GESTURE_BINDINGS
+            .iter()
+            .zip(&self.gesture_modifiers)
+            .find(|(def, _)| def.gesture == gesture)
+            .and_then(|(_, binding)| binding.map(|b| b.to_string()))
     }
 
     pub fn actions(&self, context: InputContext, input: &InputState) -> Vec<Action> {

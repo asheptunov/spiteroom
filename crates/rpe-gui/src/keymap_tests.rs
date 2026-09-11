@@ -22,6 +22,12 @@ fn action_strings_round_trip() {
         Action::Flag(Flag::Pick),
         Action::Flag(Flag::Reject),
         Action::Flag(Flag::Unflagged),
+        Action::Label(ColorLabel::None),
+        Action::Label(ColorLabel::Red),
+        Action::Label(ColorLabel::Yellow),
+        Action::Label(ColorLabel::Green),
+        Action::Label(ColorLabel::Blue),
+        Action::Label(ColorLabel::Purple),
         Action::ToggleDebugOverlay,
         Action::OpenImport,
         Action::CheckForUpdates,
@@ -86,6 +92,66 @@ fn rotate_and_mirror_bindings_have_defaults_and_parse() {
             "{chord} already bound to {collisions:?}"
         );
     }
+}
+
+#[test]
+fn color_label_bindings_default_to_six_through_nine() {
+    for (id, label, expected) in [
+        ("develop.label-red", ColorLabel::Red, "6"),
+        ("develop.label-yellow", ColorLabel::Yellow, "7"),
+        ("develop.label-green", ColorLabel::Green, "8"),
+        ("develop.label-blue", ColorLabel::Blue, "9"),
+    ] {
+        let def = DEFAULT_KEY_BINDINGS
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("{id} must be registered"));
+        assert_eq!(def.action, Action::Label(label));
+        assert_eq!(def.context, InputContext::Develop);
+        let chord = def.default.expect("must have a default chord");
+        assert_eq!(chord.to_string(), expected);
+        assert_eq!(chord.to_string().parse::<Chord>().unwrap(), chord);
+
+        let collisions: Vec<_> = DEFAULT_KEY_BINDINGS
+            .iter()
+            .filter(|other| other.id != def.id)
+            .filter(|other| other.default == Some(chord))
+            .map(|other| other.id)
+            .collect();
+        assert!(
+            collisions.is_empty(),
+            "{chord} already bound to {collisions:?}"
+        );
+    }
+}
+
+#[test]
+fn purple_and_clear_label_are_listed_but_unbound() {
+    // Lightroom ships Purple unbound, and 0 is already Rate 0 — but both are
+    // registered so they appear in the Keybindings settings and can be bound.
+    for (id, label) in [
+        ("develop.label-purple", ColorLabel::Purple),
+        ("develop.label-none", ColorLabel::None),
+    ] {
+        let def = DEFAULT_KEY_BINDINGS
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("{id} must be registered"));
+        assert_eq!(def.action, Action::Label(label));
+        assert_eq!(def.context, InputContext::Develop);
+        assert!(def.default.is_none(), "{id} must ship unbound");
+    }
+}
+
+#[test]
+fn label_ids_reject_malformed_spellings() {
+    assert!("label-".parse::<Action>().is_err());
+    assert!("label-mauve".parse::<Action>().is_err());
+    // The clear-label action is spelled "label-none", not a bare prefix.
+    assert_eq!(
+        "label-none".parse::<Action>().unwrap(),
+        Action::Label(ColorLabel::None)
+    );
 }
 
 #[test]
@@ -180,6 +246,27 @@ fn config_overrides_mouse_modifier_gestures() {
 fn config_can_clear_mouse_modifier_gestures() {
     let km = Keymap::from_config("develop.fine-adjust = None\n").unwrap();
     assert!(!km.gesture_active(MouseGesture::FineAdjust, Modifiers::SHIFT));
+}
+
+#[test]
+fn constrain_aspect_defaults_to_shift_and_is_rebindable() {
+    let km = Keymap::default();
+    assert!(km.gesture_active(MouseGesture::ConstrainAspect, Modifiers::SHIFT));
+    assert!(!km.gesture_active(MouseGesture::ConstrainAspect, Modifiers::ALT));
+    // The crop hint names the live binding, so it has to resolve.
+    assert_eq!(
+        km.gesture_label(MouseGesture::ConstrainAspect).as_deref(),
+        Some("Shift")
+    );
+
+    let km = Keymap::from_config("crop.constrain-aspect = Alt\n").unwrap();
+    assert!(km.gesture_active(MouseGesture::ConstrainAspect, Modifiers::ALT));
+    assert!(!km.gesture_active(MouseGesture::ConstrainAspect, Modifiers::SHIFT));
+
+    // Cleared: no modifier constrains, and the hint drops the mention.
+    let km = Keymap::from_config("crop.constrain-aspect = None\n").unwrap();
+    assert!(!km.gesture_active(MouseGesture::ConstrainAspect, Modifiers::SHIFT));
+    assert!(km.gesture_label(MouseGesture::ConstrainAspect).is_none());
 }
 
 #[test]
@@ -568,4 +655,131 @@ fn writes_config_via_temp_and_backup() {
         loaded.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::W),
         [Action::Flag(Flag::Pick)]
     );
+}
+
+/// A config as a build at `schema` would have written it: every binding it
+/// knew about, with the user's own overrides applied. Ids introduced after
+/// `schema` are left out, exactly as that build would have left them out.
+fn config_at_schema(schema: u32, overrides: &[(&str, &str)]) -> String {
+    let newer: Vec<&str> = BINDINGS_SINCE
+        .iter()
+        .filter(|(since, _)| *since > schema)
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .collect();
+
+    let mut out = String::new();
+    if schema > 1 {
+        out.push_str(&format!("{SCHEMA_KEY} = {schema}\n"));
+    }
+    for entry in Keymap::default().entries() {
+        if newer.contains(&entry.id) {
+            continue;
+        }
+        let binding = overrides
+            .iter()
+            .find(|(id, _)| *id == entry.id)
+            .map(|(_, b)| (*b).to_string())
+            .or(entry.binding)
+            .unwrap_or_else(|| "None".into());
+        out.push_str(&format!("{} = {}\n", entry.id, binding));
+    }
+    out
+}
+
+#[test]
+fn new_default_yields_to_an_older_binding_and_keeps_other_customizations() {
+    // The user rebound "rate 3" to 6 and undo to Ctrl+J, then updated to a
+    // build that claims 6 for the new develop.label-red (#420).
+    let text = config_at_schema(1, &[("develop.rate-3", "6"), ("app.undo", "Ctrl+J")]);
+    let km = Keymap::from_config(&text).expect("a newly shipped default must not reject the file");
+
+    // The user's binding wins, and the unrelated customization survives.
+    assert_eq!(
+        km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Num6),
+        [Action::Rate(3)]
+    );
+    assert_eq!(
+        km.actions_for(InputContext::App, Modifiers::COMMAND, |k| k == Key::J),
+        [Action::Undo]
+    );
+    // The new action is left unbound rather than stealing a key.
+    assert_eq!(
+        km.binding_label(InputContext::Develop, Action::Label(ColorLabel::Red)),
+        None
+    );
+}
+
+#[test]
+fn new_default_keeps_its_key_when_nothing_older_collides() {
+    let text = config_at_schema(1, &[("app.undo", "Ctrl+J")]);
+    let km = Keymap::from_config(&text).expect("an older config must load");
+    assert_eq!(
+        km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Num6),
+        [Action::Label(ColorLabel::Red)]
+    );
+}
+
+#[test]
+fn conflict_between_two_current_bindings_is_still_reported() {
+    // At the current schema nothing is new, so this is a conflict the user made.
+    let text = config_at_schema(CONFIG_SCHEMA, &[("develop.rate-3", "6")]);
+    let err =
+        Keymap::from_config(&text).expect_err("two bindings the user saved must still conflict");
+    assert!(err.contains("both use 6"), "{err}");
+}
+
+#[test]
+fn partial_config_does_not_unbind_long_standing_defaults() {
+    // A hand-written one-liner omits nearly every id, but omission is not the
+    // signal — only the schema is — so a collision here is a real conflict.
+    let err = Keymap::from_config("develop.flag-pick = U\n")
+        .expect_err("a partial file must not silently unbind U");
+    assert!(err.contains("both use U"), "{err}");
+}
+
+#[test]
+fn a_new_default_yields_to_an_older_binding_the_file_never_names() {
+    // A hand-trimmed schema-1 file: it moves rate-3 onto 6 and mentions
+    // nothing else. label-red is new, so it yields even though the file names
+    // only one id — omission is not what decides it, the schema is.
+    let km = Keymap::from_config("develop.rate-3 = 6\n")
+        .expect("a new default must not reject a file that claimed its key");
+    assert_eq!(
+        km.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Num6),
+        [Action::Rate(3)]
+    );
+}
+
+#[test]
+fn a_binding_the_file_names_is_never_yielded_even_if_new() {
+    // A schema-1 file that already spells out label-red — written by a build
+    // that shipped the binding before the marker existed. The user wrote it
+    // down, so it is a genuine conflict, not a default to drop silently.
+    let err = Keymap::from_config("develop.label-red = 6\ndevelop.rate-3 = 6\n")
+        .expect_err("two bindings the file names must conflict");
+    assert!(err.contains("both use 6"), "{err}");
+}
+
+#[test]
+fn rejects_a_repeated_schema_marker() {
+    let err = Keymap::from_config("schema = 2\nschema = 1\n")
+        .expect_err("a second schema line must not silently win");
+    assert!(err.contains("duplicate"), "{err}");
+}
+
+#[test]
+fn saved_config_records_the_current_schema() {
+    let saved = Keymap::default().to_config();
+    assert!(
+        saved.contains(&format!("{SCHEMA_KEY} = {CONFIG_SCHEMA}")),
+        "{saved}"
+    );
+    // And it round-trips: the marker is not mistaken for a binding id.
+    Keymap::from_config(&saved).expect("a freshly written config must load");
+}
+
+#[test]
+fn rejects_a_malformed_schema_marker() {
+    let err = Keymap::from_config("schema = later\n").expect_err("schema must be a number");
+    assert!(err.contains("schema"), "{err}");
 }

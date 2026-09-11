@@ -179,6 +179,11 @@ pub(crate) struct RpeApp {
     /// the options remembered between imports.
     pub(crate) import_flow: ImportFlow,
     pub(crate) status: String,
+    /// The transient "★★★" / "Red" confirmation shown under the image after a
+    /// rating or color-label keystroke (#411). App chrome rather than preview
+    /// state: it is driven by the keymap dispatch and outlives any one render,
+    /// so it sits here beside `status` rather than in [`PreviewState`].
+    pub(crate) cull_toast: CullToast,
     /// Keybindings + general settings, with the destinations they persist to
     /// (#389). Holding the keymap destination here removed a compile-time
     /// test fork: `save_keymap` is now one code path for shipped and test builds.

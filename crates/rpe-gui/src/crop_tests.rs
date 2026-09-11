@@ -105,25 +105,9 @@ fn interior_is_move_everywhere() {
     assert_eq!(pick_handle(img, &c, egui::pos2(5.0, 5.0)), None);
 }
 
-/// A crop whose footprint fills the frame is pinned by `move_clamped`, so a
-/// move gesture there could only be a no-op — callers fall through to a pan
-/// rather than offering a grab cursor for it (#417).
-#[test]
-fn can_move_is_false_only_when_the_crop_fills_the_frame() {
-    // Full frame: no room on either axis.
-    assert!(!can_move(&crop(0.0, 0.0, 1.0, 1.0), 1.5));
-    // Full width but short: still free vertically.
-    assert!(can_move(&crop(0.0, 0.2, 1.0, 0.5), 1.5));
-    // Full height but narrow: still free horizontally.
-    assert!(can_move(&crop(0.2, 0.0, 0.5, 1.0), 1.5));
-    // An ordinary inset crop moves on both axes.
-    assert!(can_move(&crop(0.2, 0.2, 0.4, 0.4), 1.5));
-    // Straightening a full-frame crop shrinks it to fit, so it gains room.
-    let straightened = fit_angle(crop(0.0, 0.0, 1.0, 1.0), 5.0, 1.5);
-    assert!(can_move(&straightened, 1.5));
-}
-
-/// The guard above must agree with what `move_clamped` actually does.
+/// A full-frame crop has no room to move, so a drag on its interior settles
+/// as a no-op — that is what makes the interior inert there rather than
+/// doing something surprising.
 #[test]
 fn a_full_frame_move_really_is_a_no_op() {
     let full = crop(0.0, 0.0, 1.0, 1.0);
@@ -405,47 +389,6 @@ fn drag_stops_a_resize_at_the_rotated_footprint() {
 }
 
 #[test]
-fn ruler_correction_levels_to_the_nearest_axis() {
-    // Nearly horizontal, sloping down-right on screen → the image must
-    // turn counter-clockwise (negative) to level it.
-    let c = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(100.0, 10.0)).unwrap();
-    assert!((c - (-5.71)).abs() < 0.05);
-    // Nearly vertical, leaning right → clockwise (positive) to plumb.
-    let c = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(10.0, 100.0)).unwrap();
-    assert!((c - 5.71).abs() < 0.05);
-    // Only the line matters, not the stroke direction.
-    let a = ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(100.0, 10.0)).unwrap();
-    let b = ruler_correction(egui::pos2(100.0, 10.0), egui::pos2(0.0, 0.0)).unwrap();
-    assert!((a - b).abs() < 1e-4);
-    // Too short to read a direction from.
-    assert!(ruler_correction(egui::pos2(0.0, 0.0), egui::pos2(3.0, 2.0)).is_none());
-}
-
-#[test]
-fn angle_delta_takes_the_short_way_around() {
-    assert!((angle_delta(10.0, 30.0) - 20.0).abs() < 1e-4);
-    assert!((angle_delta(30.0, 10.0) + 20.0).abs() < 1e-4);
-    // Across the ±180 seam.
-    assert!((angle_delta(170.0, -170.0) - 20.0).abs() < 1e-4);
-    assert!((angle_delta(-170.0, 170.0) + 20.0).abs() < 1e-4);
-}
-
-#[test]
-fn pick_rotate_only_outside_near_corners() {
-    let img = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
-    let c = crop(0.4, 0.4, 0.2, 0.2); // screen rect (40,40)-(60,60)
-                                      // Outside the top-left corner, past the resize handle's reach:
-                                      // rotate zone, and pick_handle doesn't claim it.
-    let p = egui::pos2(20.0, 25.0); // ~25px from (40,40)
-    assert_eq!(pick_handle(img, &c, p), None);
-    assert!(pick_rotate(img, &c, p));
-    // Inside the rect is Move territory, never rotate.
-    assert!(!pick_rotate(img, &c, egui::pos2(50.0, 50.0)));
-    // Far out on the margin: nothing.
-    assert!(!pick_rotate(img, &c, egui::pos2(5.0, 95.0)));
-}
-
-#[test]
 fn to_screen_maps_corners() {
     let img = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(200.0, 100.0));
     assert_eq!(to_screen(img, 0.0, 0.0), egui::pos2(10.0, 20.0));
@@ -453,4 +396,170 @@ fn to_screen_maps_corners() {
     let r = crop_screen_rect(img, &crop(0.5, 0.0, 0.5, 1.0));
     assert_eq!(r.min, egui::pos2(110.0, 20.0));
     assert_eq!(r.max, egui::pos2(210.0, 120.0));
+}
+
+// ---- Shift-constrained free drags (#416) --------------------------------
+//
+// The constraint reuses the padlock's resolvers with the crop's *own* ratio,
+// latched at Shift-press time, so these assert the two properties the gesture
+// promises: the ratio is held while set, and clearing it resumes freeform from
+// the constrained rect rather than jumping.
+
+#[test]
+fn constrained_corner_holds_the_crops_own_ratio() {
+    // A 2:1 rect — the ratio Shift would latch, not any preset.
+    let c = crop(0.1, 0.2, 0.4, 0.2);
+    let k = nratio(&c);
+    for handle in [Handle::BottomRight, Handle::TopLeft] {
+        let r = drag(c, handle, 0.15, 0.15, Some(k), 1.0);
+        assert!(
+            (nratio(&r) - k).abs() < 1e-4,
+            "{handle:?}: ratio held at {k}, got {}",
+            nratio(&r)
+        );
+        // The opposite corner is the anchor and must not have moved.
+        let (ax, ay) = handle.opposite().anchor(&c);
+        let (rx, ry) = handle.opposite().anchor(&r);
+        assert!(
+            (ax - rx).abs() < 1e-6 && (ay - ry).abs() < 1e-6,
+            "{handle:?}: opposite corner pinned"
+        );
+    }
+}
+
+#[test]
+fn constrained_edge_holds_the_edge_opposite_the_handle() {
+    // Dragging the right edge leaves the left edge — the one opposite the
+    // handle — exactly where it was, on both sides of the rect's own center.
+    for c in [crop(0.2, 0.4, 0.2, 0.2), crop(0.6, 0.4, 0.2, 0.2)] {
+        let k = nratio(&c);
+        let r = apply_drag_ratio(c, Handle::Right, 0.1, 0.0, k);
+        assert!((nratio(&r) - k).abs() < 1e-4, "ratio held");
+        assert!((r.x - c.x).abs() < 1e-6, "opposite (left) edge pinned");
+        assert!(r.width > c.width, "widened");
+    }
+    // And dragging the left edge holds the right one.
+    let c = crop(0.4, 0.4, 0.2, 0.2);
+    let k = nratio(&c);
+    let r = apply_drag_ratio(c, Handle::Left, -0.1, 0.0, k);
+    assert!((nratio(&r) - k).abs() < 1e-4, "ratio held");
+    assert!(
+        ((r.x + r.width) - (c.x + c.width)).abs() < 1e-6,
+        "opposite (right) edge pinned"
+    );
+}
+
+/// The perpendicular axis grows symmetrically about the crop's centerline, so
+/// an edge drag scales toward the opposite edge's *midpoint* rather than
+/// toward one of its corners.
+#[test]
+fn constrained_edge_grows_symmetrically_about_the_centerline() {
+    // Dragging a side: symmetry about the horizontal centerline, so the top
+    // and bottom edges move outward by equal amounts.
+    let c = crop(0.2, 0.35, 0.2, 0.2);
+    let k = nratio(&c);
+    let cy = c.y + c.height / 2.0;
+    let r = apply_drag_ratio(c, Handle::Right, 0.15, 0.0, k);
+    assert!((nratio(&r) - k).abs() < 1e-4, "ratio held");
+    assert!(r.height > c.height, "grew taller");
+    let grew_top = c.y - r.y;
+    let grew_bottom = (r.y + r.height) - (c.y + c.height);
+    assert!(
+        (grew_top - grew_bottom).abs() < 1e-6,
+        "top and bottom must move by the same amount: {grew_top} vs {grew_bottom}"
+    );
+    assert!(
+        (r.y + r.height / 2.0 - cy).abs() < 1e-6,
+        "the horizontal centerline is the axis of symmetry"
+    );
+
+    // Dragging the bottom edge: symmetry about the vertical centerline.
+    let c = crop(0.35, 0.2, 0.2, 0.2);
+    let k = nratio(&c);
+    let cx = c.x + c.width / 2.0;
+    let r = apply_drag_ratio(c, Handle::Bottom, 0.0, 0.15, k);
+    assert!((nratio(&r) - k).abs() < 1e-4, "ratio held");
+    assert!((r.y - c.y).abs() < 1e-6, "opposite (top) edge pinned");
+    assert!(r.height > c.height, "grew taller");
+    let grew_left = c.x - r.x;
+    let grew_right = (r.x + r.width) - (c.x + c.width);
+    assert!(
+        (grew_left - grew_right).abs() < 1e-6,
+        "left and right must move by the same amount: {grew_left} vs {grew_right}"
+    );
+    assert!(
+        (r.x + r.width / 2.0 - cx).abs() < 1e-6,
+        "the vertical centerline is the axis of symmetry"
+    );
+}
+
+#[test]
+fn releasing_the_constraint_resumes_freeform_without_a_jump() {
+    let c = crop(0.2, 0.2, 0.4, 0.2);
+    let k = nratio(&c);
+    // Drag with the constraint on...
+    let held = drag(c, Handle::BottomRight, 0.15, 0.15, Some(k), 1.0);
+    assert!((nratio(&held) - k).abs() < 1e-4, "ratio held while set");
+    // ...then release it. The next frame's delta applies to the *constrained*
+    // rect, so a zero delta is exactly a no-op: no jump on release.
+    let settled = drag(held, Handle::BottomRight, 0.0, 0.0, None, 1.0);
+    assert!(
+        (settled.x - held.x).abs() < 1e-6
+            && (settled.y - held.y).abs() < 1e-6
+            && (settled.width - held.width).abs() < 1e-6
+            && (settled.height - held.height).abs() < 1e-6,
+        "clearing the constraint must not move the rect"
+    );
+    // And the ratio is free to change again.
+    let free = drag(settled, Handle::BottomRight, 0.0, 0.15, None, 1.0);
+    assert!(
+        (nratio(&free) - k).abs() > 1e-3,
+        "freeform again: a one-axis drag now changes the ratio"
+    );
+}
+
+#[test]
+fn constrained_drag_respects_the_rotated_footprint() {
+    // A tilted crop, widened hard under the constraint: the ratio holds and
+    // the rotated footprint never escapes the frame (no black corners).
+    let mut c = fit_angle(crop(0.25, 0.3, 0.5, 0.25), 20.0, 1.0);
+    let k = nratio(&c);
+    for _ in 0..100 {
+        c = drag(c, Handle::BottomRight, 0.01, 0.01, Some(k), 1.0);
+    }
+    assert!(fits_rotated(&c, 1.0), "footprint stayed inside the frame");
+    assert!((nratio(&c) - k).abs() < 1e-3, "ratio held throughout");
+}
+
+#[test]
+fn constrained_drag_clamped_at_a_bound_still_holds_the_ratio() {
+    // Off-center vertically: growing via the right edge runs the symmetric
+    // height into the nearer (bottom) bound, so the width must be back-solved
+    // rather than left off-ratio.
+    let c = crop(0.05, 0.55, 0.3, 0.3);
+    let k = nratio(&c);
+    let r = apply_drag_ratio(c, Handle::Right, 5.0, 0.0, k);
+    assert!(
+        (nratio(&r) - k).abs() < 1e-4,
+        "ratio survives the clamp, got {}",
+        nratio(&r)
+    );
+    assert!(
+        r.y >= -1e-6 && r.y + r.height <= 1.0 + 1e-6,
+        "stayed inside the frame vertically: {r:?}"
+    );
+    assert!(
+        r.x >= -1e-6 && r.x + r.width <= 1.0 + 1e-6,
+        "stayed inside the frame horizontally: {r:?}"
+    );
+
+    // Same on the vertical axis, off-center horizontally.
+    let c = crop(0.55, 0.05, 0.3, 0.3);
+    let k = nratio(&c);
+    let r = apply_drag_ratio(c, Handle::Bottom, 0.0, 5.0, k);
+    assert!((nratio(&r) - k).abs() < 1e-4, "ratio survives the clamp");
+    assert!(
+        r.x >= -1e-6 && r.x + r.width <= 1.0 + 1e-6,
+        "stayed inside the frame horizontally: {r:?}"
+    );
 }
