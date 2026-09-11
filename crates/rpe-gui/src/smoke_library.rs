@@ -24,7 +24,8 @@ fn library_grid_requests_only_a_viewport_of_thumbnails() {
     // for partially-visible edge rows while staying far below `ids.len()`.
     assert!(
         requested <= LIBRARY_VIEWPORT_CELLS,
-        "a frame must request a viewport's worth, not the catalog:          requested={requested} viewport<={LIBRARY_VIEWPORT_CELLS} total={}",
+        "a frame must request a viewport's worth, not the catalog: \
+         requested={requested} viewport<={LIBRARY_VIEWPORT_CELLS} total={}",
         ids.len()
     );
 }
@@ -43,7 +44,8 @@ fn filmstrip_requests_only_a_viewport_of_thumbnails() {
     // A 640pt-wide strip of ~300pt cells holds a handful, not 300.
     assert!(
         requested <= FILMSTRIP_VIEWPORT_CELLS,
-        "entering Develop must not request the whole filtered set:          requested={requested} viewport<={FILMSTRIP_VIEWPORT_CELLS} total={}",
+        "entering Develop must not request the whole filtered set: \
+         requested={requested} viewport<={FILMSTRIP_VIEWPORT_CELLS} total={}",
         ids.len()
     );
 }

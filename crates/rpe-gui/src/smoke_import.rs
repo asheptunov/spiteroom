@@ -431,7 +431,6 @@ fn a_second_launch_reads_the_cache_instead_of_decoding_again() {
     assert_eq!(
         cache.misses(),
         2,
-        "the second launch must answer from the cache: no further misses, so          neither the embedded-JPEG decode nor the render_preview fallback re-ran"
+        "the second launch must answer from the cache: no further misses, so \n         neither the embedded-JPEG decode nor the render_preview fallback re-ran"
     );
 }
-
