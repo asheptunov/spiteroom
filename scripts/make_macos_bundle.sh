@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Assemble RawPhotoEditor.app from a (universal) rpe-gui binary, ad-hoc sign it,
-# and wrap it in a drag-to-/Applications DMG.
+# Assemble RawPhotoEditor.app from an rpe-gui binary, ad-hoc sign it, and wrap
+# it in a drag-to-/Applications DMG.
 #
 # Usage:
 #   scripts/make_macos_bundle.sh --version X.Y.Z \
@@ -9,16 +9,16 @@
 #
 # Produces:
 #   <out-dir>/RawPhotoEditor.app          (staged, signed)
-#   <out-dir>/RawPhotoEditor-X.Y.Z-universal.dmg
+#   <out-dir>/RawPhotoEditor-X.Y.Z-<arch>.dmg
 #
-# NOTE: the "-universal" suffix is hardcoded and is now a misnomer. `ort` (ONNX
-# Runtime) dropped Intel macOS, so releases build arm64-only and the operator
-# renames the output to "-arm64.dmg" afterwards (see the "Known divergences"
-# section of .claude/skills/release-rpe/SKILL.md). The suffix is cosmetic to
-# update clients — rpe_update's select_asset matches on file extension only —
-# but SHA256SUMS must be generated from the final filename. If you fix this to
-# derive the suffix from `lipo -archs`, update that skill and release.yml too.
-# Tracked in #399.
+# The <arch> suffix is derived from the binary via `lipo -archs`: a single-slice
+# binary is named for its own arch ("arm64", "x86_64"); a fat binary with more
+# than one slice is named "universal". Releases are arm64-only, since `ort`
+# (ONNX Runtime) dropped Intel macOS as of 2.0.0-rc.12 and
+# `x86_64-apple-darwin` no longer links -- but the suffix follows the input
+# rather than assuming that. The suffix is cosmetic to update clients
+# (rpe_update's select_asset matches on file extension only); SHA256SUMS is
+# keyed by the bare filename, so checksum the path this script prints.
 #
 # Not CI-specific: does not read $GITHUB_* and can be run on a maintainer Mac
 # against a single-arch local build.
@@ -64,6 +64,28 @@ if [[ ! -f "$binary" ]]; then
 	exit 2
 fi
 
+# Name the DMG for the arch the binary actually contains rather than assuming
+# one. `lipo -archs` prints the slices space-separated on a single line, so more
+# than one word means a fat binary. Resolved up front: a binary lipo cannot read
+# is a bad input, and should fail before any signing or hdiutil work.
+if ! archs="$(lipo -archs "$binary")"; then
+	echo "lipo could not read $binary; not a Mach-O binary?" >&2
+	exit 2
+fi
+read -r -a arch_slices <<<"$archs"
+case ${#arch_slices[@]} in
+0)
+	echo "lipo reported no architectures for $binary" >&2
+	exit 2
+	;;
+1)
+	arch_suffix="${arch_slices[0]}"
+	;;
+*)
+	arch_suffix="universal"
+	;;
+esac
+
 # Resolve the plist template relative to this script so the script works from
 # any working directory.
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -103,7 +125,7 @@ codesign --verify --strict --verbose=2 "$app"
 
 ln -sf /Applications "$stage/Applications"
 
-dmg="$out_dir/RawPhotoEditor-$version-universal.dmg"
+dmg="$out_dir/RawPhotoEditor-$version-$arch_suffix.dmg"
 rm -f "$dmg"
 
 # hdiutil create intermittently reports "Resource busy" on GitHub runners; retry.

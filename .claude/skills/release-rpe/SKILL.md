@@ -25,7 +25,7 @@ either. `join` and `finalize` are usually run together on the second machine.
 **Read `docs/RELEASING.md` before acting.** It is the authoritative procedure;
 this skill is the executable form of it. Where they disagree, `RELEASING.md`
 wins on policy and this skill wins on the mechanical arch/naming details noted
-under "Known divergences".
+under "macOS is arm64-only".
 
 ---
 
@@ -52,30 +52,27 @@ downloading it.
 
 ---
 
-## Known divergences (read before building macOS)
+## macOS is arm64-only (read before building macOS)
 
-Two things in the repo currently describe a **universal** macOS binary that is
-no longer buildable. This is deliberate and load-bearing:
+**Intel macOS is dropped.** `ort 2.0.0-rc.12` (ONNX Runtime) no longer ships
+`x86_64-apple-darwin` binaries, so that target cannot link. **Build arm64
+only** — do not attempt a `lipo` universal step; it fails at link time and
+costs a full build cycle. Do not reinstate Intel without first confirming that
+`ort` ships an x86_64 macOS runtime again.
 
-- **Intel macOS is dropped.** `ort 2.0.0-rc.12` (ONNX Runtime) no longer ships
-  `x86_64-apple-darwin` binaries, so that target cannot link. **Build arm64
-  only.** Do not attempt the `lipo` universal step from `release.yml` or
-  `docs/RELEASING.md` §"Local DMG testing" — it will fail at link time and cost
-  a full build cycle.
-- **`scripts/make_macos_bundle.sh` hardcodes `-universal.dmg`.** It names its
-  output `RawPhotoEditor-$version-universal.dmg` regardless of the binary's
-  actual arch. After running it, **rename to `-arm64.dmg`** and checksum the
-  renamed file. v0.2.0 shipped `RawPhotoEditor-0.2.0-arm64.dmg` this way.
+`.github/workflows/release.yml` and `scripts/make_macos_bundle.sh` both match
+that reality as of #430: the workflow builds `aarch64-apple-darwin` only, and
+the bundle script derives the DMG's arch suffix from `lipo -archs` on the binary
+it is handed. Building arm64 therefore yields
+`RawPhotoEditor-$version-arm64.dmg` directly — **no rename step**, unlike the
+v0.2.0 release, which predates the fix.
 
-  The rename is safe for the update client: `rpe_update`'s `select_asset`
-  (`crates/rpe-update/src/asset.rs`) matches assets by **file extension only**,
-  never by the arch suffix, and `SHA256SUMS` is keyed by whatever bare filename
-  you upload. So the suffix is cosmetic to clients — but it must match between
-  the DMG and its `SHA256SUMS` line, which is why you checksum *after* renaming.
+The suffix is cosmetic to the update client: `rpe_update`'s `select_asset`
+(`crates/rpe-update/src/asset.rs`) matches assets by **file extension only**,
+never by the arch suffix, and `SHA256SUMS` is keyed by whatever bare filename
+you upload. It must still match between the DMG and its `SHA256SUMS` line, so
+checksum the file the script actually wrote.
 
-Both `.github/workflows/release.yml` (still builds the x86_64 leg) and
-`make_macos_bundle.sh` (still hardcodes the name) remain stale. Fixing them is
-tracked in **#399** — **do not fix them during a release**, per the ground rules.
 Release notes must state the arm64-only scope, as v0.2.0's did:
 
 > This macOS release is provided for Apple Silicon (arm64). Intel macOS support
@@ -158,7 +155,7 @@ python3 scripts/release_metadata.py --version "$version" --notes-out release-not
 ```
 
 For macOS-arm64-only releases, confirm the notes carry the arm64 scope
-paragraph (see "Known divergences"). If absent, **stop** — it belongs in
+paragraph (see "macOS is arm64-only"). If absent, **stop** — it belongs in
 `CHANGELOG.md` via the release-prep PR, not patched in here.
 
 Generate `SHA256SUMS` over this platform's artifact, with **bare filenames** and
@@ -340,7 +337,7 @@ and documented, not a packaging failure.
 ## Build: macOS (DMG, arm64)
 
 Produces `RawPhotoEditor-X.Y.Z-arm64.dmg`. Needs Xcode command-line tools.
-**arm64 only** — see "Known divergences".
+**arm64 only** — see "macOS is arm64-only".
 
 ```bash
 version="X.Y.Z"
@@ -356,16 +353,11 @@ binary="$cargo_target/aarch64-apple-darwin/release/rpe-gui"
 lipo -archs "$binary"                        # expect: arm64
 python3 scripts/check_git_sha.py "$binary"   # must match the tag's short SHA
 
+# Names the DMG from `lipo -archs` on the binary, so an arm64 build yields
+# RawPhotoEditor-$version-arm64.dmg.
 bash scripts/make_macos_bundle.sh \
   --version "$version" --binary "$binary" --out-dir target/macos
 
-# The script hardcodes "-universal" but the binary is arm64-only, so rename.
-# Guarded so this becomes a no-op once make_macos_bundle.sh is fixed to derive
-# the suffix — otherwise a fixed script would fail the release here.
-if [[ -f "target/macos/RawPhotoEditor-$version-universal.dmg" ]]; then
-  mv "target/macos/RawPhotoEditor-$version-universal.dmg" \
-     "target/macos/RawPhotoEditor-$version-arm64.dmg"
-fi
 test -f "target/macos/RawPhotoEditor-$version-arm64.dmg"
 ```
 
