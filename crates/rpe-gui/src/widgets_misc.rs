@@ -157,6 +157,14 @@ pub(crate) const IMPORT_THUMB_BUDGET: usize = 4;
 /// filter changes can reveal many uncached photos, and decoding is synchronous.
 pub(crate) const LIBRARY_THUMB_BUDGET: usize = 4;
 
+/// How many new Develop filmstrip thumbnails may decode in one frame, for the
+/// same reason as [`LIBRARY_THUMB_BUDGET`]: `ImageStore::thumb` decodes an
+/// embedded JPEG (or renders from RAW) synchronously on the UI thread, and
+/// entering Develop lays out the whole strip at once. Unbudgeted, the first
+/// Develop frame decoded *every* visible photo — a 5-10s freeze on a folder of
+/// ~126 RAWs, long enough for Windows to grey the window out (#427).
+pub(crate) const FILMSTRIP_THUMB_BUDGET: usize = 4;
+
 /// One cell of the import grid: a thumbnail (budgeted lazy decode), a checkbox
 /// with the filename, and an "in catalog" marker on rows that can't re-import.
 pub(crate) fn import_cell(

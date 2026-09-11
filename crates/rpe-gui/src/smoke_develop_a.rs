@@ -3,6 +3,78 @@ use super::*;
 use rpe_catalog::{Catalog, Module};
 use rpe_core::DevelopSettings;
 
+/// #427: entering Develop used to decode a thumbnail for every visible photo
+/// in the first filmstrip frame — synchronously, on the UI thread — freezing
+/// the app for 5-10s on a folder of ~126 RAWs. The strip must be as lazy as
+/// the Library grid (`library_grid_loads_only_visible_uncached_thumbnails`).
+#[test]
+fn filmstrip_loads_only_visible_uncached_thumbnails() {
+    let (app, ids) = app_with_photos(40);
+    let mut harness = filmstrip_harness(app);
+    harness.step();
+
+    let attempted = ids
+        .iter()
+        .filter(|id| {
+            let path = &harness.state().asset(**id).unwrap().path;
+            harness.state().images.thumb_cached(**id, path)
+        })
+        .count();
+    assert!(
+        attempted > 0,
+        "the active photo's thumbnail should always load"
+    );
+    assert!(
+        attempted < ids.len(),
+        "off-screen and over-budget filmstrip thumbnails should stay lazy: \
+         attempted={attempted} total={}",
+        ids.len()
+    );
+}
+
+/// The lazy strip must still converge: the per-frame budget refills, so
+/// successive frames keep loading until every *on-screen* cell is attempted and
+/// then stop. Without the refill the strip would stall permanently
+/// half-loaded; without the visible-only limit it would walk the whole folder.
+#[test]
+fn filmstrip_budget_refills_each_frame_then_settles() {
+    let (app, ids) = app_with_photos(40);
+    let mut harness = filmstrip_harness(app);
+
+    // `filmstrip_harness` already ran a frame, so this is at least the second:
+    // more than one frame's budget has been spent, which is the refill.
+    harness.step();
+    let early = attempted_thumbs(&harness, &ids);
+    assert!(
+        early > FILMSTRIP_THUMB_BUDGET,
+        "the budget should refill across frames: attempted={early} budget={FILMSTRIP_THUMB_BUDGET}"
+    );
+
+    // Converges on the cells that fit this 640px-wide harness and stops there,
+    // rather than creeping through all 40 photos.
+    for _ in 0..8 {
+        harness.step();
+    }
+    let settled = attempted_thumbs(&harness, &ids);
+    assert!(
+        settled >= early && settled < ids.len(),
+        "should settle on the visible cells only: early={early} settled={settled} total={}",
+        ids.len()
+    );
+}
+
+fn attempted_thumbs(
+    harness: &egui_kittest::Harness<'static, RpeApp>,
+    ids: &[rpe_catalog::AssetId],
+) -> usize {
+    ids.iter()
+        .filter(|id| {
+            let path = &harness.state().asset(**id).unwrap().path;
+            harness.state().images.thumb_cached(**id, path)
+        })
+        .count()
+}
+
 #[test]
 fn f_toggles_develop_fullscreen_and_esc_exits() {
     let (mut app, ids) = app_with_photos(1);
