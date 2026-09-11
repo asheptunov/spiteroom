@@ -37,6 +37,17 @@ impl RpeApp {
         // (`thumb_cell`). Without this, the first Develop frame decoded every
         // visible photo before it could paint (#427).
         let mut thumb_budget = FILMSTRIP_THUMB_BUDGET;
+        // Switching photos scrolls the active cell into view, and egui animates
+        // that over several frames. Spending the budget during the animation
+        // burns it on cells the strip is sliding *past* — never displayed, but
+        // paid for at full synchronous decode cost. So bulk loading waits until
+        // the active cell has settled inside the viewport; the active photo
+        // itself is exempt below and still decodes on the first frame (#427).
+        // Read from the last frame, since cells before the active one are laid
+        // out before its position is known. With no active photo there is
+        // nothing to scroll to, so loading proceeds immediately.
+        let may_bulk_load = active.is_none() || self.preview_state.filmstrip().active_settled();
+        let mut active_in_view = false;
         ui.scope(|ui| {
             ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().show(ui, |ui| {
@@ -93,7 +104,7 @@ impl RpeApp {
                                         // visibility test would skip precisely
                                         // the most important thumbnail.
                                         images.thumb(ctx, *id, path)
-                                    } else if cell_visible && thumb_budget > 0 {
+                                    } else if may_bulk_load && cell_visible && thumb_budget > 0 {
                                         thumb_budget -= 1;
                                         images.thumb(ctx, *id, path)
                                     } else {
@@ -119,9 +130,15 @@ impl RpeApp {
                             }
                             .on_hover_text(name);
                             paint_thumb_border(ui, resp.rect, thumb_border(*label));
-                            if is_active && self.preview_state.filmstrip().scrolled() != Some(*id) {
-                                resp.scroll_to_me(Some(egui::Align::Center));
-                                self.preview_state.filmstrip_mut().set_scrolled(Some(*id));
+                            if is_active {
+                                // Fully inside the viewport, not merely
+                                // touching it: a partly-visible active cell
+                                // means the scroll animation is still running.
+                                active_in_view = ui.clip_rect().contains_rect(resp.rect);
+                                if self.preview_state.filmstrip().scrolled() != Some(*id) {
+                                    resp.scroll_to_me(Some(egui::Align::Center));
+                                    self.preview_state.filmstrip_mut().set_scrolled(Some(*id));
+                                }
                             }
                             // Already in Develop: a filmstrip click only ever
                             // needs to move the selection.
@@ -154,10 +171,15 @@ impl RpeApp {
                 });
             });
         });
-        if thumb_budget == 0 {
+        self.preview_state
+            .filmstrip_mut()
+            .set_active_settled(active_in_view);
+        if thumb_budget == 0 || (!may_bulk_load && active_in_view) {
             // More uncached thumbnails may be on screen. Ask for another frame
             // so the strip fills in without needing user input, the same way
-            // the Library grid progresses.
+            // the Library grid progresses. The second case is the frame the
+            // scroll just settled on: loading was still deferred, so drive one
+            // more frame rather than waiting for the user to move something.
             ctx.request_repaint();
         }
     }

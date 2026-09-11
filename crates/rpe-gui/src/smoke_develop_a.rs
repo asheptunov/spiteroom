@@ -4,77 +4,119 @@ use rpe_catalog::{Catalog, Module};
 use rpe_core::DevelopSettings;
 
 /// #427: entering Develop used to decode a thumbnail for every visible photo
-/// in the first filmstrip frame — synchronously, on the UI thread — freezing
-/// the app for 5-10s on a folder of ~126 RAWs. The strip must be as lazy as
-/// the Library grid (`library_grid_loads_only_visible_uncached_thumbnails`).
+/// in one filmstrip pass — synchronously, on the UI thread — freezing the app
+/// for 5-10s on a folder of ~126 RAWs.
+///
+/// No single call may exceed the budget (plus the exempt active photo).
+/// Asserting the per-call ceiling is what makes `FILMSTRIP_THUMB_BUDGET`
+/// load-bearing: a "fewer than all of them" bound alone still passes with the
+/// budget deleted, because the viewport limit carries it.
 #[test]
-fn filmstrip_loads_only_visible_uncached_thumbnails() {
+fn filmstrip_never_decodes_more_than_the_budget_in_one_pass() {
     let (app, ids) = app_with_photos(40);
-    let mut harness = filmstrip_harness(app);
-    harness.step();
+    let per_call = filmstrip_decodes_per_call(app, &ids);
 
-    let attempted = ids
-        .iter()
-        .filter(|id| {
-            let path = &harness.state().asset(**id).unwrap().path;
-            harness.state().images.thumb_cached(**id, path)
-        })
-        .count();
+    assert!(!per_call.is_empty(), "the filmstrip should have rendered");
+    let ceiling = FILMSTRIP_THUMB_BUDGET + 1; // + the unbudgeted active photo
     assert!(
-        attempted > 0,
-        "the active photo's thumbnail should always load"
+        per_call.iter().all(|n| *n <= ceiling),
+        "no pass may exceed the budget: per_call={per_call:?} ceiling={ceiling}"
     );
     assert!(
-        attempted < ids.len(),
-        "off-screen and over-budget filmstrip thumbnails should stay lazy: \
-         attempted={attempted} total={}",
-        ids.len()
+        per_call.iter().any(|n| *n > 0),
+        "the strip should load something: per_call={per_call:?}"
     );
 }
 
-/// The lazy strip must still converge: the per-frame budget refills, so
-/// successive frames keep loading until every *on-screen* cell is attempted and
-/// then stop. Without the refill the strip would stall permanently
-/// half-loaded; without the visible-only limit it would walk the whole folder.
+/// The lazy strip must still converge on its own: the budget refills on every
+/// pass and the view keeps requesting repaints, so the visible cells fill in
+/// without user input — and then it stops, rather than walking the whole
+/// folder. Without the refill the strip would stall permanently half-loaded.
 #[test]
-fn filmstrip_budget_refills_each_frame_then_settles() {
+fn filmstrip_budget_refills_then_settles_on_the_visible_cells() {
     let (app, ids) = app_with_photos(40);
-    let mut harness = filmstrip_harness(app);
+    let total = ids.len();
+    let per_call = filmstrip_decodes_per_call(app, &ids);
 
-    // `filmstrip_harness` already ran a frame, so this is at least the second:
-    // more than one frame's budget has been spent, which is the refill.
-    harness.step();
-    let early = attempted_thumbs(&harness, &ids);
+    let loading_passes = per_call.iter().filter(|n| **n > 0).count();
     assert!(
-        early > FILMSTRIP_THUMB_BUDGET,
-        "the budget should refill across frames: attempted={early} budget={FILMSTRIP_THUMB_BUDGET}"
+        loading_passes > 1,
+        "the budget should refill across passes: per_call={per_call:?}"
     );
-
-    // Converges on the cells that fit this 640px-wide harness and stops there,
-    // rather than creeping through all 40 photos.
-    for _ in 0..8 {
-        harness.step();
-    }
-    let settled = attempted_thumbs(&harness, &ids);
+    let loaded: usize = per_call.iter().sum();
     assert!(
-        settled >= early && settled < ids.len(),
-        "should settle on the visible cells only: early={early} settled={settled} total={}",
-        ids.len()
+        loaded < total,
+        "should settle on the visible cells only: loaded={loaded} total={total}"
+    );
+    assert_eq!(
+        per_call.last(),
+        Some(&0),
+        "loading should stop once the visible cells are cached: per_call={per_call:?}"
     );
 }
 
-fn attempted_thumbs(
-    harness: &egui_kittest::Harness<'static, RpeApp>,
-    ids: &[rpe_catalog::AssetId],
-) -> usize {
-    ids.iter()
-        .filter(|id| {
-            let path = &harness.state().asset(**id).unwrap().path;
-            harness.state().images.thumb_cached(**id, path)
-        })
-        .count()
+/// The strip must drive its own filling-in: while decodes are still outstanding
+/// it asks for another frame, so the remaining cells appear without the user
+/// touching anything. Without that request a partly-loaded strip would sit
+/// there until some unrelated input happened to repaint it.
+#[test]
+fn filmstrip_requests_repaints_while_it_still_has_loading_to_do() {
+    let (app, ids) = app_with_photos(40);
+    let requested = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = requested.clone();
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        move |ui, app: &mut RpeApp| {
+            let ctx = ui.ctx().clone();
+            app.filmstrip(ui, &ctx);
+            // Attribute the request to *this* file: the scroll-into-view
+            // animation also asks for repaints, so a bare
+            // `has_requested_repaint` would stay true with the strip's own
+            // request deleted and prove nothing.
+            sink.borrow_mut().push(
+                ctx.repaint_causes()
+                    .iter()
+                    .any(|c| c.file.ends_with("ui_filmstrip.rs")),
+            );
+        },
+        app,
+    );
+    harness.set_size(egui::vec2(640.0, 220.0));
+    harness.run();
+
+    // `repaint_causes` reports the *previous* pass's causes, so the sequence is
+    // shifted by one; assert on its shape rather than a specific index.
+    let asks = requested.borrow();
+    assert!(
+        !ids.is_empty() && asks.iter().any(|a| *a),
+        "the strip must drive its own loading by requesting repaints: {asks:?}"
+    );
+    assert_eq!(
+        asks.last(),
+        Some(&false),
+        "and must stop once the visible cells are cached, or it would spin forever: {asks:?}"
+    );
 }
 
+/// Switching photos scrolls the active cell into view, and egui animates that
+/// over several frames. Spending the budget mid-animation pays full synchronous
+/// decode cost for cells the strip slides straight past and never shows — which
+/// left a real part of the #427 freeze in place, since opening a photo in the
+/// middle of a folder decoded thumbnails from the start of it. Until the scroll
+/// settles, only the active photo may decode.
+#[test]
+fn filmstrip_defers_bulk_decodes_until_the_scroll_settles() {
+    let (mut app, ids) = app_with_photos(40);
+    // Far enough along that scrolling to it crosses many cells the viewport
+    // never ends up showing.
+    app.session.set_active(ids[35]);
+    let per_call = filmstrip_decodes_per_call(app, &ids);
+
+    assert_eq!(
+        per_call.first(),
+        Some(&1),
+        "the first pass should decode the active photo and nothing else: per_call={per_call:?}"
+    );
+}
 #[test]
 fn f_toggles_develop_fullscreen_and_esc_exits() {
     let (mut app, ids) = app_with_photos(1);
