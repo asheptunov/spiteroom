@@ -15,7 +15,10 @@ impl RpeApp {
     /// uses (#322). Reuses the Library grid's lazily-cached thumbs. When the
     /// active photo changes — keys, a cell click, or the grid — the strip
     /// scrolls it into view once.
-    pub(crate) fn filmstrip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(crate) fn filmstrip(&mut self, ui: &mut egui::Ui) {
+        // See `library_view`: pump here too so a filmstrip-only harness (and
+        // Develop, which draws no grid) still drives the decode pool.
+        self.thumbs.pump(&ui.ctx().clone());
         let active = self.session.active_id();
         // Ids only. This used to snapshot a `PathBuf` + display-name `String`
         // per visible asset per frame purely to escape the loop's `&mut self`;
@@ -52,11 +55,20 @@ impl RpeApp {
                         let cell = egui::vec2(thumb_height * 1.4, thumb_height);
                         ui.vertical(|ui| {
                             let tint = thumb_tint(*flag);
+                            // The strip lays out every item in the filtered
+                            // set, so without a gate entering Develop used to
+                            // decode all of them on one frame — a hard freeze
+                            // on a large filter (#345). Requesting only the
+                            // visible cells bounds that to a viewport's worth.
+                            let cell_visible = ui.is_rect_visible(ui.max_rect());
                             // Disjoint field borrows (see `thumb_cell`) so the
                             // path never has to be cloned out of the snapshot.
-                            let RpeApp { assets, images, .. } = self;
+                            let RpeApp { assets, thumbs, .. } = self;
                             let tex = match assets.get(*id) {
-                                Some(a) => images.thumb(ctx, *id, &a.path),
+                                Some(a) => {
+                                    let key = ThumbKey::Asset(*id, a.path.clone());
+                                    thumbs.lookup(key, cell_visible).0
+                                }
                                 None => None,
                             };
                             let resp = if let Some(tex) = tex {

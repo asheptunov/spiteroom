@@ -40,7 +40,7 @@ impl RpeApp {
                     // fill constraint every frame shrinks the panel back to
                     // the minimum and discards a resize drag.
                     ui.set_min_height(ui.max_rect().height());
-                    self.filmstrip(ui, ctx);
+                    self.filmstrip(ui);
                 });
             self.preview_state.filmstrip_mut().set_height(
                 filmstrip_response

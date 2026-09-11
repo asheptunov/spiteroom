@@ -12,12 +12,13 @@ impl RpeApp {
     /// and a checkable thumbnail grid of the scanned files.
     pub(crate) fn import_overlay_ui(&mut self, ctx: &egui::Context) {
         // Split the borrow rather than taking the overlay out of its field:
-        // the window body needs `&mut` the overlay *and* `&mut self.images`
+        // the window body needs `&mut` the overlay *and* `&mut self.thumbs`
         // (for thumbnails), which are disjoint fields, so naming them
         // separately satisfies the borrow checker without moving the overlay
         // anywhere. The overlay is therefore never detached from `self`, and
         // no early return can lose it.
-        let images = &mut self.images;
+        self.thumbs.pump(ctx);
+        let thumbs = &mut self.thumbs;
         let import_busy = self.import_flow.importer.is_busy();
         let Some(ov) = self.import_flow.overlay.as_mut() else {
             return;
@@ -231,20 +232,18 @@ impl RpeApp {
                         });
                         return;
                     }
-                    // Budget fresh thumbnail decodes per frame so a big folder
-                    // fills in progressively instead of stalling the UI.
-                    let mut budget = IMPORT_THUMB_BUDGET;
+                    // Decode happens on the thumbnail pool, which each cell
+                    // feeds only while it is on screen (#345), so a big folder
+                    // costs a viewport's worth of work rather than a sweep over
+                    // every file. `ThumbStore::pump` asks for the repaints that
+                    // let finished decodes land.
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             for (cand, checked) in &mut ov.rows {
-                                import_cell(ui, ctx, images, cand, checked, &mut budget);
+                                import_cell(ui, thumbs, cand, checked);
                             }
                         });
                     });
-                    if budget == 0 {
-                        // More thumbs may still be pending — keep painting.
-                        ctx.request_repaint();
-                    }
                 });
             });
 

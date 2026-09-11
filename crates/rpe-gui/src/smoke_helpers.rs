@@ -246,6 +246,83 @@ pub(crate) fn subject_target(
     }
 }
 
+/// Step `harness` until the thumbnail pool has answered every request it was
+/// given, so cells show their final `(no preview)` / image state rather than the
+/// transient `…` placeholder.
+///
+/// Decoding moved off the UI thread in #345, so a thumbnail is no longer
+/// resolved by the end of the frame that asked for it. `harness.run()` is not
+/// enough on its own: it returns as soon as no *immediate* repaint is pending,
+/// and a worker's `request_repaint` arrives asynchronously. Any test that
+/// queries a cell by its label has to settle first.
+pub(crate) fn settle_thumbs(harness: &mut egui_kittest::Harness<'static, RpeApp>) {
+    // Generous bound: the pool is answering unreadable paths, which is fast,
+    // but thread scheduling is not something a test should race.
+    for _ in 0..600 {
+        harness.step();
+        if !harness.state().thumbs.is_busy() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!(
+        "thumbnail pool did not settle: {}",
+        harness.state().thumbs.debug_state()
+    );
+}
+
+/// Pump `store` until every queued decode has been answered, yielding to the
+/// pool between polls.
+///
+/// Unlike [`settle_thumbs`], this drives a bare [`ThumbStore`] with no harness.
+/// The short sleep matters: `pump` only uploads what a worker has already
+/// finished, so spinning without yielding just burns the iteration budget while
+/// the decode threads wait for a timeslice.
+pub(crate) fn settle_store(store: &mut ThumbStore, ctx: &egui::Context) {
+    for _ in 0..600 {
+        store.pump(ctx);
+        if !store.is_busy() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("thumbnail store did not settle: {}", store.debug_state());
+}
+
+/// Upper bound on thumbnails one Library viewport can hold at the harness's
+/// 1100x720 with a 210x200 cell (~5 columns x ~4 rows). Generous slack for
+/// partially-visible edge rows, but far below the asset counts the gate tests
+/// use — a surface that requested everything would blow straight past this.
+pub(crate) const LIBRARY_VIEWPORT_CELLS: usize = 60;
+
+/// Same bound for the filmstrip harness's 640x220 strip.
+pub(crate) const FILMSTRIP_VIEWPORT_CELLS: usize = 30;
+
+/// Same bound for the import grid at the harness size used below, with a
+/// 150x140 cell.
+pub(crate) const IMPORT_VIEWPORT_CELLS: usize = 80;
+
+/// A harness for the viewport-gate tests: runs `body` against a store pointed at
+/// a throwaway thumbnail cache, so a test never reads or writes the real
+/// per-user one (which would make the assertions depend on the developer's
+/// machine). Returns after `set_size` but deliberately does **not** `run()` —
+/// these tests assert on the *first* frame's requests.
+pub(crate) fn thumb_gate_harness(
+    mut app: RpeApp,
+    module: Module,
+    body: impl Fn(&mut RpeApp, &mut egui::Ui) + 'static,
+) -> egui_kittest::Harness<'static, RpeApp> {
+    app.session.enter_module(module);
+    app.thumbs
+        .set_cache_for_test(crate::thumb_cache::ThumbCache::new(
+            tempfile::tempdir().unwrap().keep().join("thumbs"),
+        ));
+    let mut harness =
+        egui_kittest::Harness::new_ui_state(move |ui, app: &mut RpeApp| body(app, ui), app);
+    harness.set_size(egui::vec2(1100.0, 720.0));
+    harness
+}
+
 pub(crate) fn library_harness(mut app: RpeApp) -> egui_kittest::Harness<'static, RpeApp> {
     app.session.enter_module(Module::Library);
     let mut harness = egui_kittest::Harness::new_ui_state(
@@ -257,6 +334,7 @@ pub(crate) fn library_harness(mut app: RpeApp) -> egui_kittest::Harness<'static,
     );
     harness.set_size(egui::vec2(1100.0, 720.0));
     harness.run();
+    settle_thumbs(&mut harness);
     harness
 }
 
@@ -309,12 +387,13 @@ pub(crate) fn filmstrip_harness(app: RpeApp) -> egui_kittest::Harness<'static, R
             app.sync_working();
             app.handle_keys(&ctx);
             ui.add(egui::TextEdit::singleline(&mut typed).hint_text("import path"));
-            app.filmstrip(ui, &ctx);
+            app.filmstrip(ui);
         },
         app,
     );
     harness.set_size(egui::vec2(640.0, 220.0));
     harness.run();
+    settle_thumbs(&mut harness);
     harness
 }
 

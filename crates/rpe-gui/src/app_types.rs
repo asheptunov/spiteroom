@@ -114,6 +114,10 @@ pub(crate) enum VersionsView {
 pub(crate) struct RpeApp {
     pub(crate) session: Session,
     pub(crate) images: ImageStore,
+    /// Grid/filmstrip/import thumbnails: a decode pool plus a persistent disk
+    /// cache (#345). Separate from `images`, which is now only the
+    /// full-resolution single-image preview path.
+    pub(crate) thumbs: ThumbStore,
     /// The Develop preview: both render lanes, zoom/pan, the before/after
     /// comparison shell, the clipping-overlay triggers and cache, and the
     /// small per-panel view toggles (#395). Owning the renderers and the

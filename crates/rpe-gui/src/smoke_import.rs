@@ -363,3 +363,75 @@ fn import_dialog_ui_uncheck_all_disables_import() {
         .count();
     assert_eq!(checked, 2);
 }
+
+#[test]
+fn import_grid_requests_only_a_viewport_of_thumbnails() {
+    // The symptom that motivated #345: the import grid had a per-frame decode
+    // budget but no visibility gate, so a big card dump filled strictly in scan
+    // order and the cells you scrolled to came last. N here is far more than
+    // one viewport holds.
+    let src = tempfile::tempdir().unwrap();
+    for i in 0..400 {
+        std::fs::write(src.path().join(format!("f{i:04}.arw")), b"garbage").unwrap();
+    }
+    let cat = Catalog::open_in_memory().unwrap();
+    let mut app = RpeApp::new(cat);
+    let ov = scanned_overlay(&mut app, src.path());
+    assert_eq!(ov.rows.len(), 400, "all files scanned");
+    app.import_flow.overlay = Some(ov);
+
+    let mut harness = thumb_gate_harness(app, Module::Library, |app, ui| {
+        let ctx = ui.ctx().clone();
+        app.import_overlay_ui(&ctx);
+    });
+    harness.step();
+
+    let requested = harness.state().thumbs.requested_keys();
+    assert!(
+        requested > 0,
+        "the visible grid must start loading thumbnails"
+    );
+    assert!(
+        requested <= IMPORT_VIEWPORT_CELLS,
+        "one frame must request a viewport's worth, not the whole folder: \
+         requested={requested} viewport<={IMPORT_VIEWPORT_CELLS} total=400"
+    );
+}
+
+#[test]
+fn a_second_launch_reads_the_cache_instead_of_decoding_again() {
+    // Proves the disk cache actually spares the decode: assert on dispatch
+    // counts, not wall time. `b.arw` has no recoverable preview, so this also
+    // covers the negative marker — the case that would otherwise re-run the
+    // ~25-50 ms render_preview fallback on every launch.
+    let src = import_source();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache = crate::thumb_cache::ThumbCache::new(cache_dir.path().join("thumbs"));
+    let ctx = egui::Context::default();
+
+    // First "launch": both files decode and cache their (negative) result.
+    let mut first = ThumbStore::default();
+    first.set_cache_for_test(cache.clone());
+    for name in ["a.arw", "b.arw"] {
+        first.lookup(ThumbKey::Path(src.path().join(name)), true);
+    }
+    settle_store(&mut first, &ctx);
+    assert_eq!(first.dispatched(), 2, "both files decoded on a cold cache");
+    assert_eq!(cache.misses(), 2, "a cold cache spares no decode");
+
+    // Second "launch": a fresh store over the same cache dir. It still
+    // dispatches (the cache read happens on the worker), but must resolve from
+    // the cache rather than re-running the RAW decode.
+    let mut second = ThumbStore::default();
+    second.set_cache_for_test(cache.clone());
+    for name in ["a.arw", "b.arw"] {
+        second.lookup(ThumbKey::Path(src.path().join(name)), true);
+    }
+    settle_store(&mut second, &ctx);
+    assert_eq!(
+        cache.misses(),
+        2,
+        "the second launch must answer from the cache: no further misses, so          neither the embedded-JPEG decode nor the render_preview fallback re-ran"
+    );
+}
+

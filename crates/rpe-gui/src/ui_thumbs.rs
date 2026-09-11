@@ -172,10 +172,8 @@ impl RpeApp {
     pub(crate) fn thumb_cell(
         &mut self,
         ui: &mut egui::Ui,
-        ctx: &egui::Context,
         id: AssetId,
         is_selected: bool,
-        thumb_budget: &mut usize,
     ) -> Option<ThumbClick> {
         let cell_w = 210.0;
         let mut clicked = None;
@@ -199,29 +197,28 @@ impl RpeApp {
                     .as_ref()
                     .and_then(|(_, label, ..)| thumb_border(*label));
                 // The wrapped layout still visits every cell in the scroll
-                // area, but only decode thumbnails that intersect the
-                // viewport. This makes scrolling and filter changes lazy in
-                // both dimensions rather than merely rate-limited.
+                // area, but only *request* thumbnails that intersect the
+                // viewport. Decode itself is off-thread now (#345), so this
+                // gate is about priority rather than frame time: it is what
+                // makes the pool spend its threads on what the user is looking
+                // at instead of on cells scrolled past.
                 let cell_visible = ui.is_rect_visible(ui.max_rect());
-                // Borrow `assets` and `images` as separate fields rather than
+                // Borrow `assets` and `thumbs` as separate fields rather than
                 // taking a `&Path` argument the caller had to clone out of the
                 // snapshot per cell per frame (#392). Disjoint field borrows
                 // are fine inside one function body; it was only crossing a
                 // `&mut self` call boundary that forced the old clone.
-                let RpeApp { assets, images, .. } = self;
+                let RpeApp { assets, thumbs, .. } = self;
                 let (tex, pending) = match assets.get(id).map(|a| a.path.as_path()) {
                     None => (None, true),
                     Some(path) => {
-                        if images.thumb_cached(id, path) {
-                            (images.thumb(ctx, id, path), false)
-                        } else if !cell_visible {
-                            (None, true)
-                        } else if *thumb_budget > 0 {
-                            *thumb_budget -= 1;
-                            (images.thumb(ctx, id, path), false)
-                        } else {
-                            (None, true)
-                        }
+                        let key = ThumbKey::Asset(id, path.to_path_buf());
+                        // An off-screen cell reads the cache but never enqueues,
+                        // so the pool spends its threads on the viewport. It
+                        // still *shows* an already-decoded texture — dropping
+                        // one back to a placeholder would be a visible
+                        // regression on scroll-back.
+                        thumbs.lookup(key, cell_visible)
                     }
                 };
                 let response = if let Some(tex) = tex {
