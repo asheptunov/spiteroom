@@ -7,18 +7,23 @@ under it explain how to work with each state and carry the standing CI
 decisions, so read them too.
 
 <!-- CI-STATUS: START -->
-**Status: DISABLED** (since 2026-07-13)
+**Status: TAG-ONLY** (since 2026-09-11)
 
-Hosted GitHub Actions is intentionally off: the repo is private and CI burned
-through the monthly free minutes, so the owner disabled/limited it. Pushes and
-PRs get **zero** workflow runs — this is silent, not a red check. Do **not**
-open a PR and watch `gh pr checks`/`gh run watch` expecting them to go green;
-they won't, and polling them is wasted effort.
+Hosted GitHub Actions runs `release.yml` on `v*` tags only. Pushes and PRs still
+get **zero** workflow runs by design — do not watch `gh pr checks` for them. The
+per-PR merge gate remains a green full `scripts/ci-local.sh` run, exactly as
+under DISABLED.
+
+`ci.yml` and `pr-gate.yml` still exist, but trigger on `workflow_dispatch` only,
+so they never fire on push or PR. Run one by hand from the Actions tab when you
+specifically want hosted confirmation for a branch; expect it to cost billable
+minutes (private repo).
 <!-- CI-STATUS: END -->
 
 ## What this means for you (implementer or agent)
 
-While status is **DISABLED**, the merge gate is a green **full** local CI run:
+While status is **TAG-ONLY** (or **DISABLED**), the merge gate is a green
+**full** local CI run:
 
 ```bash
 scripts/ci/bootstrap-tools.sh          # once per machine/lane
@@ -29,7 +34,7 @@ scripts/ci-local.sh --pr-body-file .git/pr-body.md
 a green full run is the stand-in for green hosted CI. State it in the PR body:
 
 ```
-local-ci: full run green; hosted Actions disabled (see docs/ci-status.md)
+local-ci: full run green; hosted Actions is tag-only (see docs/ci-status.md)
 ```
 
 Then hand back / merge on the human's QA — do **not** loop on `gh pr checks`.
@@ -60,8 +65,8 @@ Nothing validates `main` after a merge, and nothing is going to. A self-hosted
 runner for a slim `main-integrity` job (lint + test on `push: main`) was
 installed and working, then **torn down on 2026-07-25**: the owner does not want
 this machine as a 24/7 CI runner, and does not want Actions re-enabled repo-wide
-just to get that one check. The target end state is hosted Actions running
-*only* `release.yml` on `v*` tags.
+just to get that one check. That end state — hosted Actions running *only*
+`release.yml` on `v*` tags — is the one in place now.
 
 This blind spot is therefore permanent, not a gap awaiting a fix. `ci-local.sh`
 validates *branches*; it has never validated post-merge `main`. It has already
@@ -70,19 +75,22 @@ CHANGELOG content. **The only defence is the human serializing QA and merge**,
 so do not assume a green local run on your branch says anything about the state
 of `main` after you land.
 
-Note the repo Actions toggle is all-or-nothing: reaching the tag-only end state
-means flipping Actions back on repo-wide *and* narrowing or removing the
-`ci.yml` (`pull_request` + `push: main`) and `pr-gate.yml` (`pull_request`)
-triggers, or they immediately start burning minutes again.
+The repo Actions toggle is all-or-nothing, which is why the tag-only state takes
+two things and not one: Actions on repo-wide, *and* `ci.yml` / `pr-gate.yml`
+narrowed to `workflow_dispatch` so they don't fire on push or PR. Both are done
+— the narrowing in #431, the settings flip by the owner straight after it
+merged. Do not re-add a `pull_request` or `push: main` trigger to either
+workflow without reversing that decision deliberately (see below); they would
+start billing again the moment they land.
 
-## When hosted CI comes back
+## If per-PR CI is ever restored
 
-Whoever re-enables Actions (raises the billing limit, or makes the repo public)
-flips the block above. Which replacement to use depends on *why* it was
-re-enabled — per the decision above, the intended end state is tag-only, so
-full per-PR CI is a deliberate reversal, not the default.
-
-If Actions was re-enabled for per-PR CI (a reversal of the tag-only plan):
+Restoring full per-PR CI is a deliberate reversal of the tag-only decision
+above, not a default to drift back into. It means re-adding the `pull_request`
+(and `push: main`) triggers to `ci.yml` and `pr-gate.yml`, restoring the
+`github.event_name`/`github.base_ref` plumbing those jobs used to read instead
+of the `base` dispatch input, and confirming the billing headroom that caused
+the original shutdown is actually there. Then replace the status block with:
 
 ```
 **Status: ENABLED**
@@ -93,17 +101,19 @@ recommended pre-push gate — it catches fmt/clippy/gate failures without an
 Actions round-trip — but it is no longer the *only* gate.
 ```
 
-If Actions was re-enabled only to reach the tag-only end state (`ci.yml` and
-`pr-gate.yml` triggers narrowed or removed):
+And if Actions gets switched off again at the repo level, restore:
 
 ```
-**Status: TAG-ONLY**
+**Status: DISABLED**
 
-Hosted GitHub Actions runs `release.yml` on `v*` tags only. Pushes and PRs still
-get **zero** workflow runs by design — do not watch `gh pr checks` for them. The
-per-PR merge gate remains a green full `scripts/ci-local.sh` run, exactly as
-under DISABLED.
+Hosted GitHub Actions is intentionally off: the repo is private and CI burned
+through the monthly free minutes, so the owner disabled/limited it. Pushes and
+PRs get **zero** workflow runs — this is silent, not a red check. Do **not**
+open a PR and watch `gh pr checks`/`gh run watch` expecting them to go green;
+they won't, and polling them is wasted effort.
 ```
 
-No other doc needs editing: `AGENTS.md` and the `/handoff` skill both defer to
-this file for the live on/off bit.
+Flipping between these three states is almost always an edit to the block above
+and nothing else — the `/handoff` skill defers to this file for the live on/off
+bit. `AGENTS.md`'s **Opening PRs** list is the one exception: it names the
+current state inline, so correct it there too.

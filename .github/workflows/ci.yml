@@ -1,9 +1,19 @@
 name: CI
 
+# Dispatch-only by design. Hosted Actions is re-enabled repo-wide solely so
+# `release.yml` can build installers on `v*` tags; the repo toggle is
+# all-or-nothing, so a `pull_request` or `push: main` trigger here would
+# immediately start burning billable minutes again. The per-PR merge gate is a
+# green full local `scripts/ci-local.sh` run instead — see docs/ci-status.md.
+# Run this by hand (Actions → CI → Run workflow) when you want hosted
+# confirmation for a branch.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Branch the diff-scoped checks compare against (arch ratchet, diff coverage)"
+        required: false
+        default: "main"
 
 env:
   CARGO_TERM_COLOR: always
@@ -39,7 +49,7 @@ jobs:
         with:
           workspaces: tools/arch-budget
       - name: Run architecture-budget job
-        run: bash scripts/ci/jobs/arch.sh --base origin/${{ github.base_ref || github.event.repository.default_branch }}
+        run: bash scripts/ci/jobs/arch.sh --base "origin/${{ inputs.base }}"
 
   test:
     name: test + coverage
@@ -75,14 +85,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RPE_REQUIRE_SAMPLES: 1
           RPE_FIXTURES_READY: 1
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            bash scripts/ci/jobs/test.sh --base origin/${{ github.base_ref }}
-          else
-            RPE_DIFF_COVERAGE_REQUIRED=0 bash scripts/ci/jobs/test.sh --base main
-          fi
+        run: bash scripts/ci/jobs/test.sh --base "origin/${{ inputs.base }}"
       - name: Coverage summary
-        if: always() && github.event_name == 'pull_request'
+        if: always()
         run: cat diff-cover.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
       - name: Upload coverage report
         if: always()
