@@ -14,6 +14,10 @@ get **zero** workflow runs by design — do not watch `gh pr checks` for them. T
 per-PR merge gate remains a green full `scripts/ci-local.sh` run, exactly as
 under DISABLED.
 
+This assumes the owner has flipped Actions back on repo-wide (the manual step
+after #431). If a `v*` tag push produces no run whatsoever, that flip is missing
+and the real state is DISABLED — check Settings → Actions → General first.
+
 `ci.yml` and `pr-gate.yml` still exist, but trigger on `workflow_dispatch` only,
 so they never fire on push or PR. Run one by hand from the Actions tab when you
 specifically want hosted confirmation for a branch; expect it to cost billable
@@ -77,11 +81,13 @@ of `main` after you land.
 
 The repo Actions toggle is all-or-nothing, which is why the tag-only state takes
 two things and not one: Actions on repo-wide, *and* `ci.yml` / `pr-gate.yml`
-narrowed to `workflow_dispatch` so they don't fire on push or PR. Both are done
-— the narrowing in #431, the settings flip by the owner straight after it
-merged. Do not re-add a `pull_request` or `push: main` trigger to either
-workflow without reversing that decision deliberately (see below); they would
-start billing again the moment they land.
+narrowed to `workflow_dispatch` so they don't fire on push or PR. The narrowing
+landed in #431; the settings flip is the owner's, done manually right after that
+merged — only they can do it, and nothing in the repo can verify it. If tag
+pushes produce no run at all, that flip is the first thing to check: the state
+is then effectively still DISABLED. Do not re-add a `pull_request` or
+`push: main` trigger to either workflow without reversing that decision
+deliberately (see below); they would start billing again the moment they land.
 
 ## If per-PR CI is ever restored
 

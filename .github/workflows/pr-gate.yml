@@ -17,6 +17,10 @@ on:
         required: false
         default: "main"
 
+permissions:
+  contents: read
+  pull-requests: read # `gh pr view` below; the default token scope may not grant it
+
 jobs:
   gate:
     name: PR description + tests-or-justify
@@ -32,13 +36,23 @@ jobs:
         id: pr
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
         run: |
-          gh pr view "${{ github.ref_name }}" --json title,body > pr.json
+          set -euo pipefail
+          if ! gh pr view "$BRANCH" --json title,body > pr.json; then
+            echo "::error::no open PR found for branch '$BRANCH'." \
+              "Dispatch this workflow on a branch that has an open PR." >&2
+            exit 1
+          fi
+          # A random delimiter, per GitHub's own guidance: a fixed one lets a PR
+          # body containing that exact line close the heredoc early, truncating
+          # PR_BODY and letting the rest inject further step outputs.
+          delim="RPE_PR_FIELD_$(openssl rand -hex 16)"
           for field in title body; do
             {
-              echo "$field<<RPE_PR_FIELD_EOF"
+              echo "$field<<$delim"
               jq -r ".$field // \"\"" pr.json
-              echo "RPE_PR_FIELD_EOF"
+              echo "$delim"
             } >> "$GITHUB_OUTPUT"
           done
           rm -f pr.json
@@ -46,4 +60,7 @@ jobs:
         env:
           PR_TITLE: ${{ steps.pr.outputs.title }}
           PR_BODY: ${{ steps.pr.outputs.body }}
-        run: bash scripts/ci/jobs/gate.sh --base "origin/${{ inputs.base }}"
+          # Via env, not inline interpolation: a dispatch input is free text, and
+          # substituting it into the script text would let it run as shell.
+          BASE: ${{ inputs.base }}
+        run: bash scripts/ci/jobs/gate.sh --base "origin/$BASE"

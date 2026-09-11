@@ -15,6 +15,9 @@ on:
         required: false
         default: "main"
 
+permissions:
+  contents: read # fetch-sample.sh reads fixtures from a private release
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
@@ -49,7 +52,11 @@ jobs:
         with:
           workspaces: tools/arch-budget
       - name: Run architecture-budget job
-        run: bash scripts/ci/jobs/arch.sh --base "origin/${{ inputs.base }}"
+        env:
+          # Via env, not inline interpolation: a dispatch input is free text, and
+          # substituting it into the script text would let it run as shell.
+          BASE: ${{ inputs.base }}
+        run: bash scripts/ci/jobs/arch.sh --base "origin/$BASE"
 
   test:
     name: test + coverage
@@ -85,7 +92,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RPE_REQUIRE_SAMPLES: 1
           RPE_FIXTURES_READY: 1
-        run: bash scripts/ci/jobs/test.sh --base "origin/${{ inputs.base }}"
+          # Via env, not inline interpolation: a dispatch input is free text, and
+          # substituting it into the script text would let it run as shell.
+          BASE: ${{ inputs.base }}
+          REF_NAME: ${{ github.ref_name }}
+        # Diff coverage needs a base the dispatched ref is actually ahead of.
+        # Dispatching the workflow on its own base (the default `main` on `main`)
+        # makes the merge base HEAD itself, so the diff is empty and scoring it is
+        # meaningless — waive it there and run the suite alone, exactly as the old
+        # `push: main` arm did.
+        run: |
+          if [[ "$REF_NAME" == "$BASE" ]]; then
+            RPE_DIFF_COVERAGE_REQUIRED=0 bash scripts/ci/jobs/test.sh --base "origin/$BASE"
+          else
+            bash scripts/ci/jobs/test.sh --base "origin/$BASE"
+          fi
       - name: Coverage summary
         if: always()
         run: cat diff-cover.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
