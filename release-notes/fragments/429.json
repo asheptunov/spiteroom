@@ -5,5 +5,5 @@
   "area": "Import",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "Scrolling the import grid stays smooth while thumbnails load, and photos you scroll to now load first."
+  "summary": "Scrolling the import grid stays smooth while thumbnails load, photos you scroll to load first, and reopening a folder shows its thumbnails almost immediately."
 }

@@ -20,7 +20,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Develop: Drag anywhere inside the crop to move it; hold Space to pan the view, and press Z to toggle zoom while cropping.
 - Develop: Straighten a crop by dragging anywhere outside it, not just the corners, with a clearer curved rotate cursor.
-- Import: Scrolling the import grid stays smooth while thumbnails load, and photos you scroll to now load first.
+- Import: Scrolling the import grid stays smooth while thumbnails load, photos you scroll to load first, and reopening a folder shows its thumbnails almost immediately.
 - Performance: Browsing and scrolling a large photo library stays smooth as the catalog grows to tens of thousands of photos.
 
 ### Fixed
