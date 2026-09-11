@@ -467,16 +467,6 @@ pub fn move_clamped(mut crop: Crop, dx: f32, dy: f32, img_aspect: f32) -> Crop {
     crop
 }
 
-/// Whether [`move_clamped`] has any room to move `crop` on either axis. A
-/// full-frame crop's footprint fills the image, so its clamp pins the center
-/// and every move is a no-op — the caller drags the view instead, rather than
-/// offering a grab cursor for a gesture that cannot do anything (#417).
-pub fn can_move(crop: &Crop, img_aspect: f32) -> bool {
-    let (ex, ey) = rotated_half_extents(crop.width, crop.height, crop.angle, img_aspect);
-    const EPS: f32 = 1e-4;
-    ex < 0.5 - EPS || ey < 0.5 - EPS
-}
-
 /// Apply a pointer drag to `crop` for `handle`, honoring every constraint at
 /// once: the optional normalized ratio lock `k`, the axis-aligned image
 /// bounds, and — when a straighten angle is set — the rotated-footprint

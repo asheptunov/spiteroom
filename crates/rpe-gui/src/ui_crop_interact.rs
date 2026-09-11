@@ -81,22 +81,21 @@ impl RpeApp {
                         start: p,
                         current: p,
                     }
-                } else if let Some(h) = pick_grab(img_rect, &edit.crop, p, aspect) {
+                } else if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
                     CropDrag::Resize {
                         handle: h,
                         shift_k: None,
                     }
-                } else if crop_rotate::pick_rotate(img_rect, &edit.crop, p) {
+                } else {
+                    // Everything outside the crop the resize handles don't
+                    // claim — dimmed margin and gutter alike — rotates. The
+                    // interior is claimed by `pick_handle` above, as
+                    // `Handle::Move`.
                     let center = crop::crop_screen_rect(img_rect, &edit.crop).center();
                     CropDrag::Rotate {
                         base: edit.crop,
                         start_ptr: crop_rotate::pointer_angle(center, p),
                     }
-                } else {
-                    // Empty/dimmed space outside the crop: pans the (possibly
-                    // zoomed) view. The interior is claimed by `pick_grab`
-                    // above, as `Handle::Move`.
-                    CropDrag::Pan
                 }
             });
         }
@@ -224,13 +223,13 @@ impl RpeApp {
                 Some(egui::CursorIcon::Grab)
             } else if ruler_armed && img_rect.contains(p) {
                 Some(egui::CursorIcon::Crosshair)
-            } else if let Some(h) = pick_grab(img_rect, &edit.crop, p, aspect) {
+            } else if let Some(h) = crop::pick_handle(img_rect, &edit.crop, p) {
                 Some(crop::cursor_for(h))
-            } else if crop_rotate::pick_rotate(img_rect, &edit.crop, p) {
+            } else {
+                // Mirrors the press chain: outside the crop rotates, so the
+                // glyph stands in for the pointer there.
                 rotate_glyph_at = Some(p);
                 Some(egui::CursorIcon::None)
-            } else {
-                Some(egui::CursorIcon::Grab)
             };
             if let Some(icon) = icon {
                 ui.output_mut(|o| o.cursor_icon = icon);
@@ -295,24 +294,4 @@ impl RpeApp {
                 });
             });
     }
-}
-
-/// The handle a press at `pointer` grabs, or `None` where the press should
-/// fall through to a view pan.
-///
-/// [`crop::pick_handle`] over the crop rect, minus the one case it cannot see
-/// without the image aspect: a crop whose footprint fills the frame has no
-/// room to move, so its interior would answer [`crop::Handle::Move`] for a
-/// drag that is clamped to a no-op — and, since the grab and the hover cursor
-/// both come through here, would show a grab cursor promising it (#417).
-/// Full-frame is the *default* crop on entry, so that is the common case, not
-/// a corner one.
-fn pick_grab(
-    img: egui::Rect,
-    crop: &Crop,
-    pointer: egui::Pos2,
-    img_aspect: f32,
-) -> Option<crop::Handle> {
-    let handle = crop::pick_handle(img, crop, pointer)?;
-    (handle != crop::Handle::Move || crop::can_move(crop, img_aspect)).then_some(handle)
 }

@@ -105,25 +105,9 @@ fn interior_is_move_everywhere() {
     assert_eq!(pick_handle(img, &c, egui::pos2(5.0, 5.0)), None);
 }
 
-/// A crop whose footprint fills the frame is pinned by `move_clamped`, so a
-/// move gesture there could only be a no-op — callers fall through to a pan
-/// rather than offering a grab cursor for it (#417).
-#[test]
-fn can_move_is_false_only_when_the_crop_fills_the_frame() {
-    // Full frame: no room on either axis.
-    assert!(!can_move(&crop(0.0, 0.0, 1.0, 1.0), 1.5));
-    // Full width but short: still free vertically.
-    assert!(can_move(&crop(0.0, 0.2, 1.0, 0.5), 1.5));
-    // Full height but narrow: still free horizontally.
-    assert!(can_move(&crop(0.2, 0.0, 0.5, 1.0), 1.5));
-    // An ordinary inset crop moves on both axes.
-    assert!(can_move(&crop(0.2, 0.2, 0.4, 0.4), 1.5));
-    // Straightening a full-frame crop shrinks it to fit, so it gains room.
-    let straightened = fit_angle(crop(0.0, 0.0, 1.0, 1.0), 5.0, 1.5);
-    assert!(can_move(&straightened, 1.5));
-}
-
-/// The guard above must agree with what `move_clamped` actually does.
+/// A full-frame crop has no room to move, so a drag on its interior settles
+/// as a no-op — that is what makes the interior inert there rather than
+/// doing something surprising.
 #[test]
 fn a_full_frame_move_really_is_a_no_op() {
     let full = crop(0.0, 0.0, 1.0, 1.0);

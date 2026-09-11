@@ -8,26 +8,10 @@
 //! they unit-test without any `RpeApp`/session state.
 
 use eframe::egui;
-use rpe_core::Crop;
-
-use crate::crop::{crop_screen_rect, HANDLE_HIT_RADIUS};
 
 /// Straighten range, degrees either side of level (Lightroom's crop-mode
 /// limit; anything past 45° is better expressed as a 90° orientation turn).
 pub const MAX_STRAIGHTEN: f32 = 45.0;
-
-/// Outer reach of the rotate zone, in screen pixels: the band of points whose
-/// distance to the crop rect is at most this far starts a rotation drag. Its
-/// inner edge is [`HANDLE_HIT_RADIUS`], so the resize handles keep the band
-/// they grab in (callers try `pick_handle` first regardless).
-///
-/// Wide on purpose. The band is the only affordance for straightening, and at
-/// the corner-era 40px it read as a sliver you had to hunt for; this gives the
-/// gesture a target you can hit without aiming. It is wide enough that on a
-/// crop inset less than this from the frame edge the band simply runs off the
-/// preview, which is fine — the gesture stays reachable from whatever part of
-/// the band is on screen.
-pub const ROTATE_HIT_RADIUS: f32 = 200.0;
 
 /// Minimum on-screen ruler-line length, in pixels, for a straighten line to
 /// carry a readable direction; shorter lines are discarded as pointer noise.
@@ -42,32 +26,6 @@ const GLYPH_RADIUS: f32 = 14.0;
 /// Half-sweep of the drawn arc, in radians — a bit over a quarter turn each
 /// way, so the curvature is unmistakable.
 const GLYPH_HALF_SWEEP: f32 = 0.85;
-
-/// True if a press at `pointer` lands in the rotate zone: the band just
-/// outside the crop rect, from [`HANDLE_HIT_RADIUS`] out to
-/// [`ROTATE_HIT_RADIUS`]. The band wraps the whole perimeter — Lightroom
-/// rotates from outside any edge, not only the corners (#415) — and the
-/// distance-to-rect measure makes it radial around the corners and
-/// perpendicular along the edges from one formula.
-///
-/// The inner cutoff mirrors what `pick_handle` claims outward, so the two
-/// zones abut without overlapping; callers still try `pick_handle` first, and
-/// it owns the boundary itself.
-pub fn pick_rotate(img: egui::Rect, crop: &Crop, pointer: egui::Pos2) -> bool {
-    let d = distance_to_rect(crop_screen_rect(img, crop), pointer);
-    d > HANDLE_HIT_RADIUS && d <= ROTATE_HIT_RADIUS
-}
-
-/// Distance from `pointer` to the nearest point of `rect`; zero inside it.
-fn distance_to_rect(rect: egui::Rect, pointer: egui::Pos2) -> f32 {
-    let dx = (rect.left() - pointer.x)
-        .max(pointer.x - rect.right())
-        .max(0.0);
-    let dy = (rect.top() - pointer.y)
-        .max(pointer.y - rect.bottom())
-        .max(0.0);
-    (dx * dx + dy * dy).sqrt()
-}
 
 /// Screen angle of `p` about `center`, in degrees: 0° points right and
 /// positive sweeps clockwise (y-down screen coordinates) — the same
