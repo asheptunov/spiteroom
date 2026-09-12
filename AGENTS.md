@@ -212,12 +212,15 @@ a PR.** It is billing-metered and gets turned off; a disabled state produces
 **zero** workflow runs, silent rather than red, so polling `gh pr checks` for a
 run that will never exist is the exact waste this rule prevents.
 
-- **DISABLED** (the current state): the merge gate is a green **full**
-  `scripts/ci-local.sh --pr-body-file .git/pr-body.md` run. State it in the PR
-  body — `local-ci: full run green; hosted Actions disabled (see
-  docs/ci-status.md)` — and merge on the human's QA. Do **not** poll
-  `gh pr checks`/`gh run watch`. If a prerequisite genuinely BLOCKs the full
-  run, name the blocked job and use the narrowest green result you can produce.
+- **TAG-ONLY** (the current state) **or DISABLED:** no PR gets hosted runs, so
+  the merge gate is a green **full** `scripts/ci-local.sh --pr-body-file
+  .git/pr-body.md` run. State it in the PR body — `local-ci: full run green;
+  hosted Actions is tag-only (see docs/ci-status.md)` — and merge on the human's
+  QA. Do **not** poll `gh pr checks`/`gh run watch`. If a prerequisite genuinely
+  BLOCKs the full run, name the blocked job and use the narrowest green result
+  you can produce. Under TAG-ONLY, `ci.yml` and `pr-gate.yml` are
+  `workflow_dispatch`-only; running one by hand is allowed but bills minutes, so
+  don't do it reflexively.
 - **ENABLED:** both hosted jobs must be green before merging; watch them with
   `gh pr checks <N> --watch`. `ci-local.sh` stays the recommended pre-push gate.
 - **ENABLED but checks fail within seconds**, with annotations saying a job

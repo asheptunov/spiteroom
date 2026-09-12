@@ -1,9 +1,22 @@
 name: CI
 
+# Dispatch-only by design. Hosted Actions is re-enabled repo-wide solely so
+# `release.yml` can build installers on `v*` tags; the repo toggle is
+# all-or-nothing, so a `pull_request` or `push: main` trigger here would
+# immediately start burning billable minutes again. The per-PR merge gate is a
+# green full local `scripts/ci-local.sh` run instead — see docs/ci-status.md.
+# Run this by hand (Actions → CI → Run workflow) when you want hosted
+# confirmation for a branch.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Branch the diff-scoped checks compare against (arch ratchet, diff coverage)"
+        required: false
+        default: "main"
+
+permissions:
+  contents: read # fetch-sample.sh reads fixtures from a private release
 
 env:
   CARGO_TERM_COLOR: always
@@ -39,7 +52,11 @@ jobs:
         with:
           workspaces: tools/arch-budget
       - name: Run architecture-budget job
-        run: bash scripts/ci/jobs/arch.sh --base origin/${{ github.base_ref || github.event.repository.default_branch }}
+        env:
+          # Via env, not inline interpolation: a dispatch input is free text, and
+          # substituting it into the script text would let it run as shell.
+          BASE: ${{ inputs.base }}
+        run: bash scripts/ci/jobs/arch.sh --base "origin/$BASE"
 
   test:
     name: test + coverage
@@ -75,14 +92,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RPE_REQUIRE_SAMPLES: 1
           RPE_FIXTURES_READY: 1
+          # Via env, not inline interpolation: a dispatch input is free text, and
+          # substituting it into the script text would let it run as shell.
+          BASE: ${{ inputs.base }}
+          REF_NAME: ${{ github.ref_name }}
+        # Diff coverage needs a base the dispatched ref is actually ahead of.
+        # Dispatching the workflow on its own base (the default `main` on `main`)
+        # makes the merge base HEAD itself, so the diff is empty and scoring it is
+        # meaningless — waive it there and run the suite alone, exactly as the old
+        # `push: main` arm did.
         run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            bash scripts/ci/jobs/test.sh --base origin/${{ github.base_ref }}
+          if [[ "$REF_NAME" == "$BASE" ]]; then
+            RPE_DIFF_COVERAGE_REQUIRED=0 bash scripts/ci/jobs/test.sh --base "origin/$BASE"
           else
-            RPE_DIFF_COVERAGE_REQUIRED=0 bash scripts/ci/jobs/test.sh --base main
+            bash scripts/ci/jobs/test.sh --base "origin/$BASE"
           fi
       - name: Coverage summary
-        if: always() && github.event_name == 'pull_request'
+        if: always()
         run: cat diff-cover.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
       - name: Upload coverage report
         if: always()

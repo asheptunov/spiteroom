@@ -1,8 +1,25 @@
 name: PR gate
 
+# Dispatch-only by design. Hosted Actions is re-enabled repo-wide solely so
+# `release.yml` can build installers on `v*` tags; the repo toggle is
+# all-or-nothing, so a `pull_request` trigger here would immediately start
+# burning billable minutes again. The per-PR merge gate is a green full local
+# `scripts/ci-local.sh` run instead — see docs/ci-status.md.
+#
+# To run it by hand, pick the PR's head branch as the workflow ref (Actions →
+# PR gate → Run workflow → Branch). The title and body come from the open PR
+# for that branch, looked up by `gh` below, so there is no body input to paste.
 on:
-  pull_request:
-    types: [opened, edited, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Branch the gate diffs against"
+        required: false
+        default: "main"
+
+permissions:
+  contents: read
+  pull-requests: read # `gh pr view` below; the default token scope may not grant it
 
 jobs:
   gate:
@@ -12,8 +29,38 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      # Resolve the PR for the dispatched branch explicitly rather than letting
+      # gate.sh infer it: a dispatch checkout is not guaranteed to leave HEAD on
+      # a named branch, and `github.ref_name` always is the dispatched one.
+      - name: Look up the PR for this branch
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! gh pr view "$BRANCH" --json title,body > pr.json; then
+            echo "::error::no open PR found for branch '$BRANCH'." \
+              "Dispatch this workflow on a branch that has an open PR." >&2
+            exit 1
+          fi
+          # A random delimiter, per GitHub's own guidance: a fixed one lets a PR
+          # body containing that exact line close the heredoc early, truncating
+          # PR_BODY and letting the rest inject further step outputs.
+          delim="RPE_PR_FIELD_$(openssl rand -hex 16)"
+          for field in title body; do
+            {
+              echo "$field<<$delim"
+              jq -r ".$field // \"\"" pr.json
+              echo "$delim"
+            } >> "$GITHUB_OUTPUT"
+          done
+          rm -f pr.json
       - name: Run gate
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: bash scripts/ci/jobs/gate.sh --base origin/${{ github.base_ref }}
+          PR_TITLE: ${{ steps.pr.outputs.title }}
+          PR_BODY: ${{ steps.pr.outputs.body }}
+          # Via env, not inline interpolation: a dispatch input is free text, and
+          # substituting it into the script text would let it run as shell.
+          BASE: ${{ inputs.base }}
+        run: bash scripts/ci/jobs/gate.sh --base "origin/$BASE"
