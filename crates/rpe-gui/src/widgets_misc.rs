@@ -149,31 +149,14 @@ pub(crate) fn neighbor(assets: &[AssetId], active: AssetId, delta: isize) -> Opt
         .copied()
 }
 
-/// How many *new* import-grid thumbnails may decode in one frame. Cached ones
-/// are free; fresh embedded-JPEG decodes are what would stall the UI.
-pub(crate) const IMPORT_THUMB_BUDGET: usize = 4;
-
-/// How many new Library thumbnails may decode in one frame. Keep this small:
-/// filter changes can reveal many uncached photos, and decoding is synchronous.
-pub(crate) const LIBRARY_THUMB_BUDGET: usize = 4;
-
-/// How many new Develop filmstrip thumbnails may decode in one frame, for the
-/// same reason as [`LIBRARY_THUMB_BUDGET`]: `ImageStore::thumb` decodes an
-/// embedded JPEG (or renders from RAW) synchronously on the UI thread, and
-/// entering Develop lays out the whole strip at once. Unbudgeted, the first
-/// Develop frame decoded *every* visible photo — a 5-10s freeze on a folder of
-/// ~126 RAWs, long enough for Windows to grey the window out (#427).
-pub(crate) const FILMSTRIP_THUMB_BUDGET: usize = 4;
-
-/// One cell of the import grid: a thumbnail (budgeted lazy decode), a checkbox
-/// with the filename, and an "in catalog" marker on rows that can't re-import.
+/// One cell of the import grid: a thumbnail (decoded off-thread, viewport
+/// first), a checkbox with the filename, and an "in catalog" marker on rows
+/// that can't re-import.
 pub(crate) fn import_cell(
     ui: &mut egui::Ui,
-    ctx: &egui::Context,
-    images: &mut ImageStore,
+    thumbs: &mut ThumbStore,
     cand: &rpe_catalog::ScanCandidate,
     checked: &mut bool,
-    budget: &mut usize,
 ) {
     let cell_w = 150.0;
     let thumb_h = 100.0;
@@ -184,15 +167,13 @@ pub(crate) fn import_cell(
         .unwrap_or_default();
     ui.allocate_ui(egui::vec2(cell_w, thumb_h + 40.0), |ui| {
         ui.vertical(|ui| {
-            let cached = images.path_thumb_cached(&cand.path);
-            let tex = if cached {
-                images.path_thumb(ctx, &cand.path)
-            } else if *budget > 0 {
-                *budget -= 1;
-                images.path_thumb(ctx, &cand.path)
-            } else {
-                None // pending: over this frame's decode budget
-            };
+            // Request only what is on screen. Without this gate the grid
+            // decoded in flat scan order regardless of scroll position, so a
+            // 500-file folder filled top-to-bottom and the cells under the
+            // cursor came last (#345) — the Library grid has had the
+            // equivalent gate all along.
+            let cell_visible = ui.is_rect_visible(ui.max_rect());
+            let (tex, pending) = thumbs.lookup(ThumbKey::Path(cand.path.clone()), cell_visible);
             let clicked = if let Some(tex) = tex {
                 let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, thumb_h));
                 let mut img =
@@ -205,7 +186,7 @@ pub(crate) fn import_cell(
                     .on_hover_text(&name)
                     .clicked()
             } else {
-                let label = if cached { "(no preview)" } else { "…" };
+                let label = if pending { "…" } else { "(no preview)" };
                 ui.add_sized(
                     egui::vec2(cell_w, thumb_h),
                     egui::Button::new(label).selected(*checked),

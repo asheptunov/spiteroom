@@ -12,13 +12,16 @@ impl RpeApp {
     /// click a cell to switch photos, ←/→ step through them (see
     /// [`Self::handle_keys`]), right-click for Copy / Reveal / Export /
     /// Delete via the same [`Self::thumb_context_menu`] the Library grid
-    /// uses (#322). Reuses the Library grid's lazily-cached thumbs, and
-    /// decodes fresh ones the same way it does: only for cells on screen, at
-    /// most [`FILMSTRIP_THUMB_BUDGET`] per frame, so opening Develop on a large
-    /// folder paints immediately instead of blocking on every decode (#427).
-    /// When the active photo changes — keys, a cell click, or the grid — the
-    /// strip scrolls it into view once.
-    pub(crate) fn filmstrip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    /// uses (#322). Shares the Library grid's thumbnail pool, and requests
+    /// fresh thumbnails the same way it does: only for cells on screen, with
+    /// decode on a worker thread so opening Develop on a large folder paints
+    /// immediately instead of blocking on every decode (#427, #345). When the
+    /// active photo changes — keys, a cell click, or the grid — the strip
+    /// scrolls it into view once.
+    pub(crate) fn filmstrip(&mut self, ui: &mut egui::Ui) {
+        // See `library_view`: pump here too so a filmstrip-only harness (and
+        // Develop, which draws no grid) still drives the decode pool.
+        self.thumbs.pump(&ui.ctx().clone());
         let active = self.session.active_id();
         // Ids only. This used to snapshot a `PathBuf` + display-name `String`
         // per visible asset per frame purely to escape the loop's `&mut self`;
@@ -30,22 +33,22 @@ impl RpeApp {
         // selected in one view must mean the same photos in the other.
         let order = self.selection_order();
         let thumb_height = self.filmstrip_thumb_height();
-        // Decoding a thumbnail is synchronous (embedded JPEG, or a render from
-        // RAW), and the horizontal ScrollArea lays out every cell in the strip
-        // — not just the ones on screen. So cap fresh decodes per frame and
-        // skip offscreen cells entirely, exactly as the Library grid does
-        // (`thumb_cell`). Without this, the first Develop frame decoded every
-        // visible photo before it could paint (#427).
-        let mut thumb_budget = FILMSTRIP_THUMB_BUDGET;
+        // The horizontal ScrollArea lays out every cell in the strip, not just
+        // the ones on screen, so requests are gated on visibility exactly as
+        // the Library grid does (`thumb_cell`). There is no per-frame budget:
+        // decode runs on the thumbnail pool (#345), which bounds concurrency
+        // itself, and the UI thread never blocks on it.
+        //
         // Switching photos scrolls the active cell into view, and egui animates
-        // that over several frames. Spending the budget during the animation
-        // burns it on cells the strip is sliding *past* — never displayed, but
-        // paid for at full synchronous decode cost. So bulk loading waits until
-        // the active cell has settled inside the viewport; the active photo
-        // itself is exempt below and still decodes on the first frame (#427).
-        // Read from the last frame, since cells before the active one are laid
-        // out before its position is known. With no active photo there is
-        // nothing to scroll to, so loading proceeds immediately.
+        // that over several frames. Enqueueing during the animation spends pool
+        // threads on cells the strip is sliding *past* — never displayed (#427).
+        // The pool's stale-drop would eventually discard them, but only after
+        // they had already displaced visible work, so the strip still waits for
+        // the active cell to settle before bulk-loading; the active photo itself
+        // is exempt below and is requested on the first frame. Read from the
+        // last frame, since cells before the active one are laid out before its
+        // position is known. With no active photo there is nothing to scroll
+        // to, so loading proceeds immediately.
         let may_bulk_load = active.is_none() || self.preview_state.filmstrip().active_settled();
         let mut active_in_view = false;
         ui.scope(|ui| {
@@ -73,43 +76,31 @@ impl RpeApp {
                         let cell = egui::vec2(thumb_height * 1.4, thumb_height);
                         ui.vertical(|ui| {
                             let tint = thumb_tint(*flag);
-                            // Where this cell's thumbnail is about to be laid
-                            // out. Known ahead of the widget because the cell
-                            // size is fixed, which is what lets the decode
-                            // decision below consult visibility *first* — the
-                            // grid gets the same answer from
-                            // `is_rect_visible` inside its sized
-                            // `allocate_ui`.
+                            // Where this cell's thumbnail is about to be
+                            // laid out. Known ahead of the widget because the
+                            // cell size is fixed, which is what lets the
+                            // request decision below consult visibility
+                            // *first*. `is_rect_visible(ui.max_rect())` is
+                            // wrong here — these cells are not inside a sized
+                            // `allocate_ui` the way the grid's are, so
+                            // `max_rect` is not this cell's rect.
                             let cell_rect = egui::Rect::from_min_size(ui.cursor().min, cell);
                             let cell_visible = ui.clip_rect().intersects(cell_rect);
                             // Disjoint field borrows (see `thumb_cell`) so the
                             // path never has to be cloned out of the snapshot.
-                            let RpeApp { assets, images, .. } = self;
-                            // Cached thumbs are free; only a *fresh* decode
-                            // draws on the budget, and only for a cell the
-                            // user can actually see. A skipped cell falls
-                            // through to the labelled-button branch and fills
-                            // in on a later frame.
+                            let RpeApp { assets, thumbs, .. } = self;
                             let tex = match assets.get(*id).map(|a| a.path.as_path()) {
                                 None => None,
                                 Some(path) => {
-                                    if images.thumb_cached(*id, path) {
-                                        images.thumb(ctx, *id, path)
-                                    } else if is_active {
-                                        // The active photo always decodes: it's
-                                        // one file, it's the cell the user is
-                                        // looking at, and on the frame the
-                                        // strip first opens it hasn't been
-                                        // scrolled into view yet, so a
-                                        // visibility test would skip precisely
-                                        // the most important thumbnail.
-                                        images.thumb(ctx, *id, path)
-                                    } else if may_bulk_load && cell_visible && thumb_budget > 0 {
-                                        thumb_budget -= 1;
-                                        images.thumb(ctx, *id, path)
-                                    } else {
-                                        None
-                                    }
+                                    let key = ThumbKey::Asset(*id, path.to_path_buf());
+                                    // The active photo is always requested:
+                                    // it's one file, it's the cell the user is
+                                    // looking at, and on the frame the strip
+                                    // first opens it hasn't been scrolled into
+                                    // view yet, so a visibility test would skip
+                                    // precisely the most important thumbnail.
+                                    let enqueue = is_active || (may_bulk_load && cell_visible);
+                                    thumbs.lookup(key, enqueue).0
                                 }
                             };
                             let resp = if let Some(tex) = tex {
@@ -174,13 +165,14 @@ impl RpeApp {
         self.preview_state
             .filmstrip_mut()
             .set_active_settled(active_in_view);
-        if thumb_budget == 0 || (!may_bulk_load && active_in_view) {
-            // More uncached thumbnails may be on screen. Ask for another frame
-            // so the strip fills in without needing user input, the same way
-            // the Library grid progresses. The second case is the frame the
-            // scroll just settled on: loading was still deferred, so drive one
-            // more frame rather than waiting for the user to move something.
-            ctx.request_repaint();
+        if !may_bulk_load && active_in_view {
+            // This is the frame the scroll just settled on: bulk loading was
+            // still deferred while laying it out, so drive one more frame to
+            // start it rather than waiting for the user to move something.
+            // Progress *after* that is driven by the pool — each worker nudges
+            // the context as its decode lands (#345), so unlike the old
+            // budgeted path this needs no "more work pending" repaint here.
+            ui.ctx().request_repaint();
         }
     }
 

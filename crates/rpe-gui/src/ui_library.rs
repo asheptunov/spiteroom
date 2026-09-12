@@ -171,6 +171,9 @@ impl RpeApp {
     }
 
     pub(crate) fn library_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Absorb thumbnails the pool finished and request the visible ones, so
+        // a harness that only calls `library_view` still drives decoding.
+        self.thumbs.pump(ctx);
         egui::Panel::left("library_folders")
             .resizable(true)
             .default_size(260.0)
@@ -234,12 +237,6 @@ impl RpeApp {
             // undid `visible_assets_ordered`'s no-clone design (#392).
             drop(visible);
             let order = dedup_section_order(&sections);
-            // Decoding an embedded JPEG (and especially rendering a fallback
-            // preview from RAW) is synchronous. Limit fresh thumbnail work so
-            // changing a filter keeps the UI responsive while the matching
-            // photos fill in over subsequent frames.
-            let mut thumb_budget = LIBRARY_THUMB_BUDGET;
-
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (key, ids) in &sections {
                     let collapsed = self.browse.is_collapsed(key);
@@ -273,9 +270,7 @@ impl RpeApp {
                         ui.horizontal_wrapped(|ui| {
                             for id in ids {
                                 let selected = self.session.is_selected(*id);
-                                if let Some(click) =
-                                    self.thumb_cell(ui, ctx, *id, selected, &mut thumb_budget)
-                                {
+                                if let Some(click) = self.thumb_cell(ui, *id, selected) {
                                     self.on_thumb_click(
                                         ui,
                                         *id,
@@ -291,12 +286,6 @@ impl RpeApp {
                     }
                 }
             });
-            if thumb_budget == 0 {
-                // There may be more matching thumbnails to decode. Ask egui
-                // for another frame so the grid progresses without requiring
-                // user input or making the filter change feel stuck.
-                ctx.request_repaint();
-            }
         });
     }
 }

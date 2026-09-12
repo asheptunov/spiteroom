@@ -4061,6 +4061,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "image",
  "memory-stats",
  "open",
  "rfd",
