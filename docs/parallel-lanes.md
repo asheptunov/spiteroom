@@ -84,20 +84,48 @@ takes precedence over a lane's static `jobs`.
 
 A per-lane `jobs` cap cannot keep the machine usable, for two reasons:
 
-- **It only caps compilation.** `cargo test` runs libtest at
-  `available_parallelism()` — every logical CPU — no matter what
-  `CARGO_BUILD_JOBS` says. A lane pinned to `jobs = 6` was measured running a
-  decode test harness with 25 threads on a 20-thread machine. `RUST_TEST_THREADS`
-  is the knob that actually bounds the test phase.
+- **It only caps compilation**, and only the process count at that — see the
+  three knobs below.
 - **It is per-run.** N concurrent lanes take N x the cap, while a lone run on an
   idle machine is throttled for no reason.
 
 So `scripts/ci-local.sh` claims a slice from a semaphore shared by every run on
-the machine (`rpe_cpu_claim` in `scripts/ci/lib.sh`), and exports it as **both**
-`CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. The budget is derived from the host —
-`nproc` minus a reserve kept free for interactive work — so the same code is
-sensible on a laptop and a workstation. Claims live in `~/.cache/rpe-cpu-sem/`,
-outside the repo, so they span worktrees *and* separate clones.
+the machine (`rpe_cpu_claim` in `scripts/ci/lib.sh`). The budget is derived from
+the host — `nproc` minus a reserve kept free for interactive work — so the same
+code is sensible on a laptop and a workstation. Claims live in
+`~/.cache/rpe-cpu-sem/`, outside the repo, so they span worktrees *and* separate
+clones.
+
+### Three independent parallelism knobs
+
+The slice is exported to all three. Each bounds a different dimension, and
+capping only some leaves the machine saturated — which is exactly how this was
+found:
+
+| Export | Bounds | If left unset |
+| --- | --- | --- |
+| `CARGO_BUILD_JOBS` | concurrent `rustc` **processes** | all cores |
+| `RUST_TEST_THREADS` | concurrent **tests** in a harness | `available_parallelism()` — all cores |
+| `RAYON_NUM_THREADS` | threads **inside** a single test | `available_parallelism()` — all cores |
+
+`rpe-core` uses rayon (`par_chunks_*` in `render.rs`, plus `denoise` and
+`geometry`) with no explicit pool configuration, so one test calling the render
+path sizes a pool across every core no matter what the other two say. Measured
+during a gate run correctly pinned to a slice of 2, the `decode_formats` harness
+alone drew **1781 % CPU — about 17.8 of 20 cores — from a single process**.
+Capping `RAYON_NUM_THREADS` takes that harness from 25 threads to 7, and the
+`pipeline` bench from 24 to 6 (both reproducible across trials).
+
+`RUST_TEST_THREADS` is *not* redundant with `RAYON_NUM_THREADS`: the first
+bounds how many tests run at once, the second how wide each one goes.
+
+**The `bench` job is deliberately exempt from the rayon cap.** It measures render
+throughput, so running it at 2 threads would record every timing as a 2-thread
+number — internally consistent, but not comparable to any past or hosted
+baseline. `scripts/ci/jobs/bench.sh` unsets `RAYON_NUM_THREADS` for that reason;
+it is the one job where saturating the machine is the point, and it is brief.
+Compilation and harness scheduling stay capped there, since neither affects a
+measured timing.
 
 | Env var | Default | Meaning |
 | --- | --- | --- |
