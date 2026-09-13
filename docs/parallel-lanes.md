@@ -101,15 +101,26 @@ outside the repo, so they span worktrees *and* separate clones.
 
 | Env var | Default | Meaning |
 | --- | --- | --- |
-| `RPE_CPU_USER_RESERVE` | `4` | CPUs never claimable by builds — **raise this if your desktop still stutters** |
+| `RPE_CPU_USER_RESERVE` | `4` | CPUs never claimable by builds, in total |
+| `RPE_CPU_MAX_SLICE` | `8` | Ceiling for *one* run — **raise for faster solo runs, lower for a quieter machine** |
 | `RPE_CPU_MIN_SLICE` | `2` | Floor per run, so a late arrival is never starved |
 | `RPE_CPU_SEM` | `1` | `0` disables the semaphore entirely |
 | `RPE_CPU_SEM_DIR` | `~/.cache/rpe-cpu-sem` | Where claims live |
 | `RPE_CPU_CLAIM_TTL` | `14400` | Seconds before a claim with a recycled PID is reaped |
 
-On a 20-thread machine with the defaults: one run gets 16, two get 8 each, four
-get 4 each, and past eight runs everyone sits at the floor of 2. An explicit
-`CARGO_BUILD_JOBS` in your own shell is respected and disables the claim.
+On a 20-thread machine with the defaults: one run gets 8 (leaving 12 free), two
+get 8 each, four get 4 each, and past eight runs everyone sits at the floor of 2.
+An explicit `CARGO_BUILD_JOBS` in your own shell is respected and disables the
+claim.
+
+**The reserve alone is not enough, which is why there are two knobs.** The
+reserve bounds the *total*, so without a per-run ceiling a lone run correctly
+claims the entire budget — 16 threads of compilation *and* 16 libtest threads on
+this machine, which pegs 16 of 20 logical processors for the length of the run.
+Everything runs at `BelowNormal`, so the desktop stays responsive, but "responsive"
+is not "idle". `RPE_CPU_MAX_SLICE` is what keeps cores visibly free. Two
+concurrent runs still fill the budget exactly (8 + 8 = 16), so the ceiling costs
+nothing as soon as a second run exists.
 
 **Known limitation — claim-time sizing, not live rebalancing.** A run sizes its
 slice when it claims, and `ci-local.sh` re-claims at each job boundary. A run
