@@ -14,6 +14,7 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; failures=$((failures + 1)); }
 expect_eq() { [[ "$2" == "$3" ]] || fail "$1: expected '$3', got '$2'"; }
+expect_contains() { case "$2" in *"$3"*) ;; *) fail "$1: missing '$3' in '$2'" ;; esac; }
 
 # Run a snippet in a subshell with the library sourced and a fresh claim dir.
 # Keeps each case independent: no claim, env var, or exported slice leaks.
@@ -211,6 +212,66 @@ got="$(ls "$semdir/claims" 2>/dev/null | wc -l | tr -d ' ')"
 expect_eq "lifecycle: claim released despite a caller EXIT trap" "$got" "0"
 [[ -f "$semdir/caller-trap-ran" ]] || fail "lifecycle: caller's own EXIT trap was clobbered"
 
+# --- signal handling -----------------------------------------------------
+# The claim arms traps on HUP/INT/TERM as well as EXIT. A signal handler that
+# releases and *returns* leaves the caller running: ci-local.sh's job loop
+# marched through every remaining job after a Ctrl-C, having already given up
+# its claim, so other runs sized their slices as if it were gone.
+
+semdir="$tmp/sig1"
+mkdir -p "$semdir/claims"
+cat >"$tmp/sigrunner.sh" <<'RUNNER'
+#!/usr/bin/env bash
+set -uo pipefail
+source "$1/scripts/ci/lib.sh" 2>/dev/null
+nproc() { echo 20; }
+rpe_cpu_claim sig >/dev/null 2>&1
+for j in a b c; do
+	echo "job $j"
+	[[ "$j" != a ]] || { kill -INT $$; sleep 0.3; }
+done
+echo "SURVIVED"
+RUNNER
+out="$(RPE_CPU_SEM_DIR="$semdir" bash "$tmp/sigrunner.sh" "$repo_root" 2>&1; echo "rc=$?")"
+case "$out" in
+*SURVIVED*) fail "signals: SIGINT did not stop the script (job loop continued)" ;;
+esac
+case "$out" in
+*"rc=130"*) ;;
+*) fail "signals: expected exit 130 (128+SIGINT), got '$out'" ;;
+esac
+got="$(ls "$semdir/claims" 2>/dev/null | wc -l | tr -d ' ')"
+expect_eq "signals: claim released on SIGINT" "$got" "0"
+
+# A caller may install a *different* handler per signal. Capturing only EXIT and
+# writing one combined trap across all four would silently discard the others.
+semdir="$tmp/sig2"
+mkdir -p "$semdir/claims"
+cat >"$tmp/multisig.sh" <<'RUNNER'
+#!/usr/bin/env bash
+set -uo pipefail
+trap 'echo CALLER_EXIT' EXIT
+trap 'echo CALLER_INT' INT
+source "$1/scripts/ci/lib.sh" 2>/dev/null
+nproc() { echo 20; }
+rpe_cpu_claim m >/dev/null 2>&1
+kill -INT $$
+sleep 0.3
+RUNNER
+out="$(RPE_CPU_SEM_DIR="$semdir" bash "$tmp/multisig.sh" "$repo_root" 2>&1 || true)"
+expect_contains "signals: caller's own INT handler survives" "$out" "CALLER_INT"
+expect_contains "signals: caller's own EXIT handler survives" "$out" "CALLER_EXIT"
+
+# --- lock ownership ------------------------------------------------------
+# The 5s breaker means another run can take the lock while we hold it. Removing
+# it blindly would delete *their* lock and admit a third run alongside them.
+
+semdir="$tmp/lock1"
+mkdir -p "$semdir/claims" "$semdir/lock.d"
+echo "999999" >"$semdir/lock.d/owner"
+in_sem "$semdir" 'rpe_cpu_sem_unlock' || fail "lock: unlock returned non-zero"
+[[ -d "$semdir/lock.d" ]] || fail "lock: unlock deleted a lock owned by another run"
+
 # --- overrides and opt-out -----------------------------------------------
 
 got="$(in_sem "$tmp/o1" 'nproc() { echo 20; }; export CARGO_BUILD_JOBS=12; rpe_cpu_claim override >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
@@ -218,6 +279,14 @@ expect_eq "override: user CARGO_BUILD_JOBS wins" "$got" "12"
 
 got="$(in_sem "$tmp/o2" 'nproc() { echo 20; }; RPE_CPU_SEM=0 rpe_cpu_claim off >/dev/null 2>&1; echo "${CARGO_BUILD_JOBS:-unset}"')"
 expect_eq "opt-out: RPE_CPU_SEM=0 sets nothing" "$got" "unset"
+
+# Opting out mid-run must give back a claim already held, or it stays on disk
+# with a live PID -- the reaper skips it and everyone else divides against a
+# phantom until the TTL (hours) expires.
+semdir="$tmp/o5"
+mkdir -p "$semdir/claims"
+got="$(in_sem "$semdir" 'nproc() { echo 20; }; rpe_cpu_claim on >/dev/null 2>&1; RPE_CPU_SEM=0 rpe_cpu_claim off >/dev/null 2>&1; ls "$RPE_CPU_SEM_DIR/claims" | wc -l | tr -d " "')"
+expect_eq "opt-out: RPE_CPU_SEM=0 releases a claim already held" "$got" "0"
 
 # A run must be able to re-divide its own slice at each job boundary; the
 # override guard keys on the owning PID so it doesn't mistake our own export

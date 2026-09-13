@@ -327,7 +327,18 @@ rpe_cpu_sem_lock() {
 	return 0
 }
 
-rpe_cpu_sem_unlock() { rm -rf "$RPE_CPU_SEM_DIR/lock.d" 2>/dev/null; }
+# Release the lock only if we still own it. The 5s breaker above means another
+# run may have taken the lock from us while we held it; removing it blindly
+# would delete *their* lock and let a third run in alongside them. An owner file
+# we cannot read is treated as not-ours, which only risks leaving a lock the
+# breaker will clear.
+rpe_cpu_sem_unlock() {
+	local lock="$RPE_CPU_SEM_DIR/lock.d" owner=""
+	[[ ! -f "$lock/owner" ]] || owner="$(cat "$lock/owner" 2>/dev/null)"
+	[[ "$owner" == "$RPE_SELF_PID" ]] || return 0
+	rm -rf "$lock" 2>/dev/null
+	return 0
+}
 
 # rpe_cpu_reap: drop claim files whose owning process is gone, or that are
 # older than the TTL. Caller must hold the lock.
@@ -361,7 +372,14 @@ rpe_cpu_reap() {
 # a claim.
 rpe_cpu_claim() {
 	local tag="${1:-ci-local}"
-	[[ "${RPE_CPU_SEM:-1}" != 0 ]] || return 0
+	# Opting out mid-run must also give back anything already claimed. Returning
+	# without releasing would strand a claim whose PID is still alive, so the
+	# reaper leaves it and every other run divides against a phantom until the
+	# TTL (hours) expires.
+	if [[ "${RPE_CPU_SEM:-1}" == 0 ]]; then
+		rpe_cpu_release
+		return 0
+	fi
 	local self="$RPE_SELF_PID"
 
 	# An explicit CARGO_BUILD_JOBS from the user's own shell is a deliberate
@@ -450,22 +468,37 @@ rpe_cpu_claim() {
 		# shape, where the surviving quotes make the body parse as a command
 		# *name*. Here the re-`trap` runs inside a redefinition of
 		# rpe_cpu_release, so the old handler lands in a function body intact.
-		local prev
-		prev="$(trap -p EXIT)"
-		if [[ -n "$prev" ]]; then
-			rpe_cpu_prev_exit_trap() { :; }
-			# Temporarily alias `trap` so re-running the printed line captures
-			# the handler instead of reinstalling it.
-			trap() {
-				# "$3" is the quoted body from `trap -- '<body>' EXIT`.
-				eval "rpe_cpu_prev_exit_trap() { $2; }"
-			}
-			eval "$prev" 2>/dev/null
-			unset -f trap
-			trap 'rpe_cpu_release; rpe_cpu_prev_exit_trap' EXIT HUP INT TERM
-		else
-			trap 'rpe_cpu_release' EXIT HUP INT TERM
-		fi
+		# Each signal is captured separately: a caller may have a different
+		# handler per signal, and writing one combined trap across all four
+		# would silently discard the others.
+		local sig prev
+		for sig in EXIT HUP INT TERM; do
+			eval "rpe_cpu_prev_trap_$sig() { :; }"
+			prev="$(trap -p "$sig")"
+			if [[ -n "$prev" ]]; then
+				# Temporarily shadow `trap` so re-running the printed line
+				# captures the handler instead of reinstalling it. "$2" is the
+				# body from `trap -- '<body>' <SIG>`.
+				trap() { eval "rpe_cpu_prev_trap_${sig}() { $2; }"; }
+				eval "$prev" 2>/dev/null
+				unset -f trap
+			fi
+		done
+
+		# EXIT runs on every termination path, so it only cleans up.
+		trap 'rpe_cpu_release; rpe_cpu_prev_trap_EXIT' EXIT
+
+		# Signals must *terminate*. Before this, the handler released the claim
+		# and returned, so ci-local.sh's `for job in ...` loop carried on into
+		# every remaining job after a Ctrl-C — and did so having already given
+		# up its claim, so other runs sized their slices as if it were gone.
+		# Restore the default disposition and re-raise, which reports the
+		# conventional 128+signo status and cannot be silently swallowed.
+		for sig in HUP INT TERM; do
+			# shellcheck disable=SC2064 # bake $sig in now, not at trap time
+			trap "rpe_cpu_release; rpe_cpu_prev_trap_$sig; trap - $sig; kill -$sig \$\$" "$sig"
+		done
+
 		RPE_CPU_TRAP_ARMED="$self"
 	fi
 
