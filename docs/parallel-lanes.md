@@ -20,12 +20,10 @@ store but have independent working trees, indexes, and branches.
   may not persist env vars between commands, so an exported var can be dropped on
   the next build. `.cargo/config.toml` is read by cargo on every invocation. It
   is gitignored (`/.cargo/`), so it never dirties the tree or leaks into the PR.
-- **The template also caps `jobs = 6`.** Two lanes building concurrently at the
-  default (all logical CPUs each) contend hard on a single machine; 6 keeps two
-  concurrent lanes at <=12 of this machine's 20 threads. This is separate from
-  `scripts/ci-local.sh`'s own background-priority throttle (see its
-  `RPE_CI_THROTTLE` env var) — the lane template's `jobs = 6` applies to any
-  `cargo` invocation in the lane, not just CI runs.
+- **The template also caps `jobs = 6`.** This is a *floor* for bare `cargo`
+  invocations in the lane, which no cross-lane coordination can reach. Runs
+  through `scripts/ci-local.sh` instead get a slice from the global CPU
+  semaphore (below), which overrides this via `CARGO_BUILD_JOBS`.
 - **The template repeats `rustc-wrapper = "sccache"`.** A lane's own
   `.cargo/config.toml` shadows the repo-root one *entirely* — cargo does not
   merge `[build]` tables across config files; the nearest file in the walk-up
@@ -79,12 +77,46 @@ build to them with PowerShell's `(Get-Process -Id <pid>).ProcessorAffinity =
 0xFF000` if you want a lane to stay off the P-cores entirely.
 
 Note: `CARGO_BUILD_JOBS` (an env var) always outranks `.cargo/config.toml`'s
-`jobs` (cargo resolves env before config). `scripts/ci-local.sh` exports
-`CARGO_BUILD_JOBS=6` for its own throttled runs unless it's already set in
-your shell — so if you raise or lower a lane's `jobs` past 6 for `cargo`
-invocations *outside* `ci-local.sh`, also set `CARGO_BUILD_JOBS` in the
-lane's shell to match, or `ci-local.sh` runs in that lane will silently fall
-back to 6.
+`jobs` (cargo resolves env before config), which is how the CPU semaphore below
+takes precedence over a lane's static `jobs`.
+
+## Global CPU budget (the semaphore)
+
+A per-lane `jobs` cap cannot keep the machine usable, for two reasons:
+
+- **It only caps compilation.** `cargo test` runs libtest at
+  `available_parallelism()` — every logical CPU — no matter what
+  `CARGO_BUILD_JOBS` says. A lane pinned to `jobs = 6` was measured running a
+  decode test harness with 25 threads on a 20-thread machine. `RUST_TEST_THREADS`
+  is the knob that actually bounds the test phase.
+- **It is per-run.** N concurrent lanes take N x the cap, while a lone run on an
+  idle machine is throttled for no reason.
+
+So `scripts/ci-local.sh` claims a slice from a semaphore shared by every run on
+the machine (`rpe_cpu_claim` in `scripts/ci/lib.sh`), and exports it as **both**
+`CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. The budget is derived from the host —
+`nproc` minus a reserve kept free for interactive work — so the same code is
+sensible on a laptop and a workstation. Claims live in `~/.cache/rpe-cpu-sem/`,
+outside the repo, so they span worktrees *and* separate clones.
+
+| Env var | Default | Meaning |
+| --- | --- | --- |
+| `RPE_CPU_USER_RESERVE` | `4` | CPUs never claimable by builds — **raise this if your desktop still stutters** |
+| `RPE_CPU_MIN_SLICE` | `2` | Floor per run, so a late arrival is never starved |
+| `RPE_CPU_SEM` | `1` | `0` disables the semaphore entirely |
+| `RPE_CPU_SEM_DIR` | `~/.cache/rpe-cpu-sem` | Where claims live |
+| `RPE_CPU_CLAIM_TTL` | `14400` | Seconds before a claim with a recycled PID is reaped |
+
+On a 20-thread machine with the defaults: one run gets 16, two get 8 each, four
+get 4 each, and past eight runs everyone sits at the floor of 2. An explicit
+`CARGO_BUILD_JOBS` in your own shell is respected and disables the claim.
+
+**Known limitation — claim-time sizing, not live rebalancing.** A run sizes its
+slice when it claims, and `ci-local.sh` re-claims at each job boundary. A run
+that starts alone correctly takes the whole budget and only gives cores back at
+its next boundary, so the total can transiently exceed the budget when several
+runs start at once. Fixing that exactly needs a jobserver, which would still not
+cover libtest's threads; see issue #441.
 
 ## Tear down a lane (after the PR merges)
 

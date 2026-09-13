@@ -32,9 +32,12 @@ rpe_throttle() {
 		[[ "${RPE_CI_THROTTLE:-}" != 0 ]] || return 0
 	fi
 
-	if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
-		export CARGO_BUILD_JOBS=6
-	fi
+	# Priority only. Parallelism is set by rpe_cpu_claim(), called right after
+	# this from ci-local.sh: it derives a slice from the host's CPU count and
+	# how many other runs are live, which a constant here cannot do. Setting
+	# CARGO_BUILD_JOBS here would also be silently authoritative for the rest
+	# of the run, since the claim deliberately does not override a value the
+	# user exported in their own shell.
 
 	# Guard against re-exec loops: on Darwin/Linux this function replaces the
 	# process via `exec ... bash "$self" "$@"`, which re-runs ci-local.sh from
@@ -158,6 +161,318 @@ rpe_require_free_space() {
 	if ((free_gb < RPE_DISK_RESERVE_GB + RPE_DISK_WORST_LANE_GB)); then
 		ci_warn "free disk (${free_gb}G) is below reserve + worst-observed lane size (${RPE_DISK_RESERVE_GB}G + ${RPE_DISK_WORST_LANE_GB}G); a larger-than-typical lane could exhaust the disk"
 	fi
+}
+
+# --- Global CPU semaphore -----------------------------------------------
+#
+# rpe_throttle() above caps CARGO_BUILD_JOBS, which governs *compilation*
+# only: `cargo test` then runs libtest at available_parallelism(), i.e. every
+# logical CPU, regardless of that cap. Observed on a 20-thread machine: a lane
+# pinned to `jobs = 6` ran a decode test harness with 25 threads. Capping
+# RUST_TEST_THREADS too is the part that actually keeps cores free.
+#
+# The cap must also be *global*. Each run is its own process tree with no idea
+# how many other lanes are building, so a per-run constant is wrong in both
+# directions: N concurrent lanes take N x the constant, while a solo run on an
+# idle machine is throttled for no reason. These functions coordinate through a
+# claim directory shared by every worktree and clone on the machine.
+#
+# Sizing is derived from the host, never hardcoded: the budget is the machine's
+# CPU count minus a reserve held back for the user's interactive work, so the
+# same code behaves sensibly on a laptop and a workstation.
+#
+# Best-effort, like rpe_require_free_space(): anything undeterminable warns and
+# falls through unthrottled rather than blocking a build. RPE_CPU_SEM=0 opts out.
+RPE_CPU_USER_RESERVE="${RPE_CPU_USER_RESERVE:-4}"
+RPE_CPU_MIN_SLICE="${RPE_CPU_MIN_SLICE:-2}"
+RPE_CPU_SEM_DIR="${RPE_CPU_SEM_DIR:-$HOME/.cache/rpe-cpu-sem}"
+# Stale-claim age (seconds). A claim older than this whose PID is gone is
+# reaped. Generous: a legitimate full run can exceed an hour.
+RPE_CPU_CLAIM_TTL="${RPE_CPU_CLAIM_TTL:-14400}"
+
+# rpe_cpu_count: print this machine's logical CPU count, or nothing if it
+# can't be determined.
+rpe_cpu_count() {
+	local n=""
+	if command -v nproc >/dev/null 2>&1; then
+		n="$(nproc 2>/dev/null)"
+	elif [[ -n "${NUMBER_OF_PROCESSORS:-}" ]]; then
+		n="$NUMBER_OF_PROCESSORS"
+	elif command -v sysctl >/dev/null 2>&1; then
+		n="$(sysctl -n hw.logicalcpu 2>/dev/null)"
+	fi
+	[[ "$n" =~ ^[0-9]+$ ]] || return 1
+	printf '%s' "$n"
+}
+
+# rpe_cpu_budget: print the number of CPUs claimable by builds — the host's
+# count minus the user's reserve, floored at RPE_CPU_MIN_SLICE so a small
+# machine still gets a usable (if unpolite) budget rather than zero.
+rpe_cpu_budget() {
+	local total
+	total="$(rpe_cpu_count)" || return 1
+	local budget=$((total - RPE_CPU_USER_RESERVE))
+	((budget >= RPE_CPU_MIN_SLICE)) || budget="$RPE_CPU_MIN_SLICE"
+	printf '%s' "$budget"
+}
+
+# RPE_SELF_PID: this shell's own PID, used for claim ownership and locking.
+#
+# Deliberately not `$$`: in a subshell bash keeps `$$` as the *parent's* PID, so
+# two concurrent `( … )` claimers under one shell would write the same claim
+# file and overwrite each other — undercounting the herd and handing both an
+# oversized slice. BASHPID is per-subshell and is what we want.
+#
+# It must be a plain expansion, never a function returning it: `$(rpe_self_pid)`
+# forks a command-substitution subshell, and BASHPID would be *that* fork's PID
+# — a fresh, already-dead value on every call. Claim and release would then use
+# different filenames and every claim would leak.
+#
+# BASHPID arrived in bash 4; macOS still ships bash 3.2, where it is unset, so
+# fall back to `$$`. That is correct for the one-shell-per-run case this is
+# actually used in, and only degrades for concurrent subshells of one shell.
+#
+# Assigned at source time, so a subshell that re-sources the library picks up
+# its own PID while one that merely inherits the variable keeps the parent's —
+# which is what the RPE_CPU_SLICE_OWNER check wants.
+RPE_SELF_PID="${BASHPID:-$$}"
+
+# rpe_pid_alive PID: true if a process with PID currently exists.
+#
+# PIDs here are always MSYS-space `$$` values, not Windows PIDs. Under Git Bash
+# those are different numbers for the same process (`ps` reports both: PID and
+# WINPID), and `tasklist` — which only knows the Windows side — cannot see an
+# MSYS bash process at all. Verified: `tasklist /FI "PID eq <winpid>"` returns
+# nothing for a live Git Bash. Using it as the oracle made every live claim
+# look dead, so the reaper deleted them all and every run took the full budget.
+#
+# `ps -p` is the correct oracle on MSYS and works in the same PID space as `$$`.
+# Keeping one PID space everywhere also means a claim file written on any
+# platform is interpretable by any other reader of the same semaphore dir.
+rpe_pid_alive() {
+	local pid="$1"
+	[[ "$pid" =~ ^[0-9]+$ ]] || return 1
+	case "$(uname -s)" in
+	MINGW* | MSYS* | CYGWIN*)
+		# `ps -p` exits non-zero and prints only a header when PID is gone.
+		ps -p "$pid" 2>/dev/null | awk -v p="$pid" 'NR>1 && $1==p {f=1} END{exit !f}'
+		;;
+	*)
+		kill -0 "$pid" 2>/dev/null
+		;;
+	esac
+}
+
+# rpe_file_mtime PATH: print mtime as a unix timestamp, or nothing.
+rpe_file_mtime() {
+	local f="$1"
+	if stat -c %Y "$f" >/dev/null 2>&1; then
+		stat -c %Y "$f" 2>/dev/null
+	elif stat -f %m "$f" >/dev/null 2>&1; then
+		stat -f %m "$f" 2>/dev/null
+	else
+		return 1
+	fi
+}
+
+# rpe_cpu_sem_lock / rpe_cpu_sem_unlock: mutual exclusion over the claim dir.
+# `mkdir` is atomic on every filesystem we target and, unlike flock(1), is
+# actually present in this repo's Git Bash — verified: Git for Windows ships
+# no flock. Spins briefly, then breaks a lock whose owner is dead or ancient,
+# so one killed run can't wedge every future one.
+rpe_cpu_sem_lock() {
+	local lock="$RPE_CPU_SEM_DIR/lock.d" waited=0
+	while ((waited < 50)); do
+		if mkdir "$lock" 2>/dev/null; then
+			printf '%s' "$RPE_SELF_PID" >"$lock/owner" 2>/dev/null
+			return 0
+		fi
+		local owner=""
+		[[ ! -f "$lock/owner" ]] || owner="$(cat "$lock/owner" 2>/dev/null)"
+		if [[ -n "$owner" ]] && ! rpe_pid_alive "$owner"; then
+			rm -rf "$lock" 2>/dev/null
+			continue
+		fi
+		sleep 0.1
+		waited=$((waited + 1))
+	done
+	# Held for 5s straight by a live owner, or an owner we can't identify:
+	# break it rather than stall the build. Worst case is a racy claim count,
+	# which self-corrects on the next re-read.
+	rm -rf "$lock" 2>/dev/null
+	mkdir "$lock" 2>/dev/null || return 1
+	printf '%s' "$RPE_SELF_PID" >"$lock/owner" 2>/dev/null
+	return 0
+}
+
+rpe_cpu_sem_unlock() { rm -rf "$RPE_CPU_SEM_DIR/lock.d" 2>/dev/null; }
+
+# rpe_cpu_reap: drop claim files whose owning process is gone, or that are
+# older than the TTL. Caller must hold the lock.
+rpe_cpu_reap() {
+	local claims="$RPE_CPU_SEM_DIR/claims" f pid now mtime
+	[[ -d "$claims" ]] || return 0
+	now="$(date +%s 2>/dev/null)" || return 0
+	for f in "$claims"/*; do
+		[[ -f "$f" ]] || continue
+		pid="$(basename "$f")"
+		pid="${pid%%.*}"
+		if ! rpe_pid_alive "$pid"; then
+			rm -f "$f" 2>/dev/null
+			continue
+		fi
+		# A live PID can still be a recycled one on a long-running machine;
+		# the TTL bounds how long a mis-attributed claim can linger.
+		mtime="$(rpe_file_mtime "$f")" || continue
+		[[ -n "$mtime" ]] || continue
+		((now - mtime < RPE_CPU_CLAIM_TTL)) || rm -f "$f" 2>/dev/null
+	done
+}
+
+# rpe_cpu_claim [TAG]: claim a fair slice of the global CPU budget and export
+# it as CARGO_BUILD_JOBS and RUST_TEST_THREADS. Idempotent — call it again at
+# each job boundary to re-divide as other runs come and go.
+#
+# Slice = max(MIN_SLICE, budget / (live claims including ours)). On saturation
+# we proceed at the floor rather than queueing: a blocked agent run is worse
+# than bounded overshoot, and waiting invites deadlock when a run dies holding
+# a claim.
+rpe_cpu_claim() {
+	local tag="${1:-ci-local}"
+	[[ "${RPE_CPU_SEM:-1}" != 0 ]] || return 0
+	local self="$RPE_SELF_PID"
+
+	# An explicit CARGO_BUILD_JOBS from the user's own shell is a deliberate
+	# override and outranks us, matching cargo's own precedence (env beats
+	# config.toml). RPE_CPU_SLICE_OWNER records which process exported the
+	# accompanying slice: on a re-claim in that same process the value is ours
+	# to re-divide, while a value inherited from a parent (or set by the user)
+	# is left alone. Comparing the number alone would be ambiguous — a user
+	# could export exactly the value we would have picked.
+	if [[ -n "${CARGO_BUILD_JOBS:-}" && "${RPE_CPU_SLICE_OWNER:-}" != "$self" ]]; then
+		ci_warn_tag cpu "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS set in the environment; leaving CPU budget to you"
+		return 0
+	fi
+
+	local budget
+	if ! budget="$(rpe_cpu_budget)"; then
+		ci_warn "could not determine CPU count; skipping CPU semaphore"
+		return 0
+	fi
+
+	if ! mkdir -p "$RPE_CPU_SEM_DIR/claims" 2>/dev/null; then
+		ci_warn "could not create claim dir '$RPE_CPU_SEM_DIR'; skipping CPU semaphore"
+		return 0
+	fi
+
+	if ! rpe_cpu_sem_lock; then
+		ci_warn "could not acquire CPU semaphore lock; skipping CPU semaphore"
+		return 0
+	fi
+
+	rpe_cpu_reap
+
+	local claims="$RPE_CPU_SEM_DIR/claims"
+	local mine="$claims/$self.claim"
+
+	# Publish a provisional claim *before* sizing, then count. Registering first
+	# means that of two claimers racing the lock, whichever takes it second is
+	# guaranteed to see the other — closing the window where both size against
+	# an empty dir.
+	#
+	# This does not fix a burst of runs launched together, and cannot: a run
+	# that is genuinely first *is* alone, so it correctly takes the whole
+	# budget and only learns otherwise when the others arrive. Measured with 8
+	# concurrent claimers on a 16-CPU budget, arrivals staggered by process
+	# startup, slices were 16/8/5/5/... — each correct when taken. The
+	# per-job re-claim in ci-local.sh is what converges them (to ~5 each on the
+	# next boundary); this ordering only removes the lock-level race.
+	printf 'pid=%s slice=? tag=%s started=%s\n' \
+		"$self" "$tag" "$(date +%s 2>/dev/null)" >"$mine" 2>/dev/null
+
+	local others=0 f
+	for f in "$claims"/*; do
+		[[ -f "$f" ]] || continue
+		[[ "$f" != "$mine" ]] || continue
+		others=$((others + 1))
+	done
+
+	local slice=$((budget / (others + 1)))
+	((slice >= RPE_CPU_MIN_SLICE)) || slice="$RPE_CPU_MIN_SLICE"
+
+	printf 'pid=%s slice=%s tag=%s started=%s\n' \
+		"$self" "$slice" "$tag" "$(date +%s 2>/dev/null)" >"$mine" 2>/dev/null
+
+	rpe_cpu_sem_unlock
+
+	# Self-arm cleanup so a caller cannot leak a claim by forgetting to release.
+	# A leaked claim is not harmless: it shrinks every other run's slice until
+	# the TTL expires.
+	#
+	# Chain onto any existing EXIT trap rather than skipping when one is present.
+	# Subshells *inherit* the parent's EXIT trap, so "a trap exists" does not
+	# mean "this caller handles our claim" — a script with an unrelated cleanup
+	# trap (a temp-dir reaper, say) would silently never release. Preserving the
+	# previous handler also means we never clobber a caller's own cleanup.
+	if [[ "${RPE_CPU_TRAP_ARMED:-}" != "$self" ]]; then
+		# Preserve any handler already installed (a caller's temp-dir cleanup,
+		# typically) by wrapping it in a function we call after releasing.
+		#
+		# The handler text must be recovered with `eval` on the *whole* line
+		# `trap -p` prints, which is quoted exactly so it can be re-executed.
+		# Splicing the body into a new string instead — `trap "release; $body"`
+		# or `fn() { $body; }` — breaks on the common `trap 'rm -rf "$tmp"'
+		# shape, where the surviving quotes make the body parse as a command
+		# *name*. Here the re-`trap` runs inside a redefinition of
+		# rpe_cpu_release, so the old handler lands in a function body intact.
+		local prev
+		prev="$(trap -p EXIT)"
+		if [[ -n "$prev" ]]; then
+			rpe_cpu_prev_exit_trap() { :; }
+			# Temporarily alias `trap` so re-running the printed line captures
+			# the handler instead of reinstalling it.
+			trap() {
+				# "$3" is the quoted body from `trap -- '<body>' EXIT`.
+				eval "rpe_cpu_prev_exit_trap() { $2; }"
+			}
+			eval "$prev" 2>/dev/null
+			unset -f trap
+			trap 'rpe_cpu_release; rpe_cpu_prev_exit_trap' EXIT HUP INT TERM
+		else
+			trap 'rpe_cpu_release' EXIT HUP INT TERM
+		fi
+		RPE_CPU_TRAP_ARMED="$self"
+	fi
+
+	export CARGO_BUILD_JOBS="$slice"
+	# libtest reads this; without it `cargo test` runs at available_parallelism()
+	# — every core — no matter what CARGO_BUILD_JOBS says. This is the export
+	# that actually keeps cores free during the test phase.
+	export RUST_TEST_THREADS="$slice"
+	# Exported so a re-claim in this process can tell our own value apart from a
+	# user-set override. Children inherit a PID that no longer matches theirs,
+	# so they correctly treat the inherited slice as authoritative and leave it.
+	export RPE_CPU_SLICE="$slice"
+	export RPE_CPU_SLICE_OWNER="$self"
+
+	# Announce only when the allocation changes. rpe_cpu_claim runs once at
+	# startup and again at every job boundary, so an unconditional message
+	# would repeat the same line a dozen times in one run.
+	if [[ "${RPE_CPU_ANNOUNCED:-}" != "$slice:$others" ]]; then
+		if ((others > 0)); then
+			ci_warn_tag cpu "sharing $budget CPUs with $others other run(s): $slice each (reserving ${RPE_CPU_USER_RESERVE} for you)"
+		else
+			ci_warn_tag cpu "claimed $slice of $budget CPUs (reserving ${RPE_CPU_USER_RESERVE} for you)"
+		fi
+		RPE_CPU_ANNOUNCED="$slice:$others"
+	fi
+}
+
+# rpe_cpu_release: drop this process's claim. Safe to call when none is held.
+rpe_cpu_release() {
+	[[ -n "${RPE_CPU_SEM_DIR:-}" ]] || return 0
+	rm -f "$RPE_CPU_SEM_DIR/claims/$RPE_SELF_PID.claim" 2>/dev/null
+	return 0
 }
 
 ci_run() {
