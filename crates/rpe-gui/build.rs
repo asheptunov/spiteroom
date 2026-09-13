@@ -29,7 +29,7 @@ fn run_git(args: &[&str]) -> Option<String> {
 fn main() {
     println!("cargo:rerun-if-env-changed=RPE_ALLOW_UNKNOWN_GIT_SHA");
 
-    let sha = run_git(&["rev-parse", "--short", "HEAD"]);
+    let sha = run_git(&["rev-parse", "HEAD"]);
 
     if sha.is_some() {
         for path in rerun_paths() {
@@ -37,7 +37,7 @@ fn main() {
         }
     } else {
         println!(
-            "cargo:warning=RPE_GIT_SHA could not be determined: `git rev-parse --short HEAD` failed (not a git checkout, or git is unavailable)"
+            "cargo:warning=RPE_GIT_SHA could not be determined: `git rev-parse HEAD` failed (not a git checkout, or git is unavailable)"
         );
 
         let is_release = std::env::var("PROFILE").as_deref() == Ok("release");

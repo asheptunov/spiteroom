@@ -17,6 +17,7 @@ impl RpeApp {
 
         self.top_bar(ui);
         self.update_toast_ui(&ctx);
+        self.support_flow.panic_recovery.ui(&ctx, &mut self.status);
 
         match self.session.module() {
             Module::Library => self.library_view(ui, &ctx),

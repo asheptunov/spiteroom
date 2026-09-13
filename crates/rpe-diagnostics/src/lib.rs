@@ -601,6 +601,12 @@ struct Redactor {
     image_filename: Regex,
 }
 
+/// Apply the same privacy filtering used by diagnostic bundle previews to a
+/// bounded piece of text that will be shown before submission.
+pub fn redact_text(input: &str, context: &RedactionContext) -> String {
+    Redactor::new(context).redact(input)
+}
+
 impl Redactor {
     fn new(context: &RedactionContext) -> Self {
         Self {

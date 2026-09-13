@@ -12,6 +12,7 @@ flow, algorithms) — not every function. For task tracking see
 | [render-pipeline.md](render-pipeline.md) | How a RAW mosaic becomes a viewable sRGB image: stages, data structures, algorithms. |
 | [../docs/architecture-budgets.md](../docs/architecture-budgets.md) | Size/coupling budgets that keep files and types small, and the plan to pay off existing debt. |
 | [../docs/CATALOG-COMPAT.md](../docs/CATALOG-COMPAT.md) | Catalog schema versioning, backups, integrity checks, and recovery. |
+| [../docs/PANIC_RECOVERY.md](../docs/PANIC_RECOVERY.md) | Consented next-launch Rust panic reporting and the packaged Windows QA recipe. |
 | [../docs/RELEASE_NOTES.md](../docs/RELEASE_NOTES.md) | Release-note audience, style, structure, platform language, and semantic review. |
 | [../docs/RELEASING.md](../docs/RELEASING.md) | How app versions, changelog entries, and release artifacts are produced. |
 

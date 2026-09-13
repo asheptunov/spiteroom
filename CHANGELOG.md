@@ -8,6 +8,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- Compatibility: Review and send a crash report after RawPhotoEditor closes unexpectedly.
 - Develop: Added optional CoreML AI denoise with an Amount control and CLI parity.
 - Develop: Preview a mask’s before state while masking, omitting only the active mask so global edits and other masks remain visible.
 - Develop: Right-click photos in the filmstrip to copy, reveal, export, or delete one photo or the current selection.

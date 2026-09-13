@@ -19,11 +19,11 @@ rpe-core.workspace = true
 rpe-catalog.workspace = true
 rpe-update.workspace = true
 rpe-diagnostics.workspace = true
+rpe-intake.workspace = true
 # AI subject masks (#176): inference + model fetch on a worker thread.
 rpe-ai.workspace = true
 ureq.workspace = true
 open.workspace = true
-anyhow.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 chrono.workspace = true

@@ -43,6 +43,8 @@ mod logging;
 mod mask_geometry;
 mod mask_types;
 mod overlays;
+mod panic_recovery;
+mod panic_worker;
 mod platform;
 mod preview_state;
 mod settings;
@@ -133,6 +135,9 @@ pub fn run() -> eframe::Result<()> {
     }
 
     logging::init(app_paths::logs_dir());
+    if std::env::args().any(|argument| argument == "--test-panic") {
+        panic!("controlled packaged-app panic for recovery testing");
+    }
     platform::prepare();
     // Bound the thumbnail cache once, at launch, on a background thread. Never
     // mid-session: a sweep then could delete an entry the grid is about to ask
@@ -157,7 +162,9 @@ pub fn run() -> eframe::Result<()> {
     let state = match Catalog::open_with_report(&catalog_path) {
         Ok((catalog, report)) => {
             logging::log_line(format!("opened catalog: {}", catalog_path.display()));
-            RpeAppState::Open(Box::new(RpeApp::new_with_report(catalog, report)))
+            RpeAppState::Open(Box::new(
+                RpeApp::new_with_report(catalog, report).enable_panic_recovery(),
+            ))
         }
         Err(e) => {
             logging::log_line(format!(
@@ -204,7 +211,8 @@ impl eframe::App for RpeAppState {
             RpeAppState::Recovery(screen) => match screen.ui(ui) {
                 RecoveryOutcome::None => {}
                 RecoveryOutcome::Recovered(catalog) => {
-                    *self = RpeAppState::Open(Box::new(RpeApp::new(catalog)));
+                    *self =
+                        RpeAppState::Open(Box::new(RpeApp::new(catalog).enable_panic_recovery()));
                 }
                 // Same shutdown path as the OS close button / quit shortcut,
                 // rather than a raw process exit from inside a paint callback.
@@ -353,6 +361,14 @@ mod smoke_sort_group;
 #[cfg(test)]
 #[path = "diagnostics_ui_tests.rs"]
 mod diagnostics_ui_tests;
+
+#[cfg(test)]
+#[path = "panic_recovery_ui_tests.rs"]
+mod panic_recovery_ui_tests;
+
+#[cfg(test)]
+#[path = "panic_worker_tests.rs"]
+mod panic_worker_tests;
 
 pub(crate) use self::app_helpers::*;
 pub(crate) use self::app_types::*;

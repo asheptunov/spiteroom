@@ -7,6 +7,8 @@
 
 mod client;
 mod contract;
+mod panic_capture;
+mod panic_store;
 mod spool;
 mod transport;
 
@@ -20,7 +22,14 @@ pub use contract::{
     DisclosurePreference, FeatureRequest, MediaType, NativeCrashReport, PanicReport, Payload,
     PerformanceReport, Platform, Receipt, ReceiptStatus, RouteClass, SecurityReport, Submission,
     SubmissionId, SubmissionKind, SupportRequest, TelemetryBatch, TelemetryEvent, UtcTimestamp,
-    ValidationCode, ValidationError,
+    ValidationCode, ValidationError, MAX_LONG_TEXT_BYTES,
+};
+pub use panic_capture::{
+    current_architecture, current_platform, write_panic_capture, PanicCapture,
+};
+pub use panic_store::{
+    PanicLog, PanicRecoveryPolicy, PanicRecoverySnapshot, PanicRecoveryStore, PanicStoreError,
+    QueuedPanic,
 };
 pub use spool::{
     CorruptEntry, QueueEntry, QueueEntryStatus, QueueState, SpoolError, SpoolPolicy, SpoolStore,
