@@ -71,6 +71,13 @@ expect_eq "slice: solo run takes the whole budget when uncapped" "$got" "16"
 got="$(in_sem "$semdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=99; rpe_cpu_claim solo >/dev/null 2>&1; echo "$RUST_TEST_THREADS"')"
 expect_eq "slice: caps test threads too, not just build jobs" "$got" "16"
 
+# rayon's global pool is a third, independent dimension: RUST_TEST_THREADS caps
+# how many tests run at once, not threads spawned inside one. rpe-core uses
+# rayon in denoise/geometry/render with no pool config, so it would otherwise
+# size itself from available_parallelism() -- one test measured at 1781% CPU.
+got="$(in_sem "$semdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=99; rpe_cpu_claim solo >/dev/null 2>&1; echo "$RAYON_NUM_THREADS"')"
+expect_eq "slice: caps rayon's global pool too" "$got" "16"
+
 # Three live foreign claims: the budget is split four ways.
 semdir="$tmp/s2"
 mkdir -p "$semdir/claims"
