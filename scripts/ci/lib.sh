@@ -474,6 +474,16 @@ rpe_cpu_claim() {
 	# — every core — no matter what CARGO_BUILD_JOBS says. This is the export
 	# that actually keeps cores free during the test phase.
 	export RUST_TEST_THREADS="$slice"
+
+	# rayon's global pool, which neither of the above reaches.
+	#
+	# RUST_TEST_THREADS caps how many *tests* run concurrently; it says nothing
+	# about threads a single test spawns. rpe-core uses rayon in denoise,
+	# geometry and render, and rayon sizes its global pool from
+	# available_parallelism() — every core. Measured with a slice of 2: the
+	# `decode_formats` harness alone drew 1781 % CPU, roughly 17.8 of 20 cores,
+	# from one test process. This is the export that bounds it.
+	export RAYON_NUM_THREADS="$slice"
 	# Exported so a re-claim in this process can tell our own value apart from a
 	# user-set override. Children inherit a PID that no longer matches theirs,
 	# so they correctly treat the inherited slice as authoritative and leave it.
