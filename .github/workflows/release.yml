@@ -87,7 +87,17 @@ jobs:
         run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
       - name: Install WiX Toolset
-        run: dotnet tool install --global wix --version 7.0.0
+        shell: pwsh
+        # WiX 4+ ships extensions as separate packages: `dotnet tool install
+        # wix` provides only the core tool, so the `-ext` below resolves to
+        # nothing and `wix build` fails with WIX0144 (#444). The extension must
+        # be added explicitly, at the same version as the toolset.
+        run: |
+          $wix = (Get-Content scripts/ci/tool-versions.env |
+            Select-String '^WIX_VERSION=(.+)$').Matches.Groups[1].Value
+          dotnet tool install --global wix --version $wix
+          wix extension add -g "WixToolset.UI.wixext/$wix"
+          wix extension list -g
       - name: Build GUI
         run: cargo build -p rpe-gui --release
       - name: Verify embedded git SHA
