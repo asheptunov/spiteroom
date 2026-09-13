@@ -102,25 +102,37 @@ outside the repo, so they span worktrees *and* separate clones.
 | Env var | Default | Meaning |
 | --- | --- | --- |
 | `RPE_CPU_USER_RESERVE` | `4` | CPUs never claimable by builds, in total |
-| `RPE_CPU_MAX_SLICE` | `8` | Ceiling for *one* run — **raise for faster solo runs, lower for a quieter machine** |
+| `RPE_CPU_MAX_SLICE` | `2` | Ceiling for *one* run — **raise for faster solo runs on a machine you aren't using** |
 | `RPE_CPU_MIN_SLICE` | `2` | Floor per run, so a late arrival is never starved |
 | `RPE_CPU_SEM` | `1` | `0` disables the semaphore entirely |
 | `RPE_CPU_SEM_DIR` | `~/.cache/rpe-cpu-sem` | Where claims live |
 | `RPE_CPU_CLAIM_TTL` | `14400` | Seconds before a claim with a recycled PID is reaped |
 
-On a 20-thread machine with the defaults: one run gets 8 (leaving 12 free), two
-get 8 each, four get 4 each, and past eight runs everyone sits at the floor of 2.
-An explicit `CARGO_BUILD_JOBS` in your own shell is respected and disables the
-claim.
+With the defaults every run gets 2, until eight runs are live and the budget
+starts dividing below the ceiling. An explicit `CARGO_BUILD_JOBS` in your own
+shell is respected and disables the claim.
 
 **The reserve alone is not enough, which is why there are two knobs.** The
 reserve bounds the *total*, so without a per-run ceiling a lone run correctly
-claims the entire budget — 16 threads of compilation *and* 16 libtest threads on
-this machine, which pegs 16 of 20 logical processors for the length of the run.
-Everything runs at `BelowNormal`, so the desktop stays responsive, but "responsive"
-is not "idle". `RPE_CPU_MAX_SLICE` is what keeps cores visibly free. Two
-concurrent runs still fill the budget exactly (8 + 8 = 16), so the ceiling costs
-nothing as soon as a second run exists.
+claims the entire budget, and on this machine that pegged every logical
+processor. Everything runs at `BelowNormal`, so the desktop stays responsive,
+but "responsive" is not "idle".
+
+**The slice counts processes, not threads — which is why the default is low.**
+Measured on this workspace, each `rustc` carries about **7 threads** of its own,
+and cargo runs `slice` of them concurrently, plus linkers. Actual load is
+therefore roughly `7 x slice`:
+
+| `RPE_CPU_MAX_SLICE` | rustc procs | approx. threads | Effect on 20 CPUs |
+| --- | --- | --- | --- |
+| 16 | 16 | ~112 | every core pegged; the machine freezes |
+| 8 | 8 | ~56 | high utilization, still heavy |
+| **2** (default) | 2 | ~14 | cores genuinely left idle |
+
+Capping `-Ccodegen-units` was tried as a way to shrink rustc's own thread pool
+and measured to make no difference (default/8/2 gave 7/10/10 peak threads), so
+the process count is the only effective lever. Verified by pinning a live run to
+two cores: total CPU fell to under 10 % with 18 of 20 cores idle.
 
 **Known limitation — claim-time sizing, not live rebalancing.** A run sizes its
 slice when it claims, and `ci-local.sh` re-claims at each job boundary. A run
