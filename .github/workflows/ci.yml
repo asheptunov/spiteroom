@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
-        run: rustup toolchain install stable --component rustfmt,clippy --profile minimal
+        run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - name: System deps (egui/eframe build)
         run: |
           sudo apt-get update
@@ -47,7 +47,7 @@ jobs:
         with:
           fetch-depth: 0 # the ratchet reads arch-budget.toml at the merge base
       - name: Install Rust
-        run: rustup toolchain install stable --component rustfmt,clippy --profile minimal
+        run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: tools/arch-budget
@@ -66,7 +66,7 @@ jobs:
         with:
           fetch-depth: 0 # diff-cover needs history to compare against base
       - name: Install Rust
-        run: rustup toolchain install stable --component llvm-tools-preview --profile minimal
+        run: rustup toolchain install --profile minimal --component llvm-tools-preview # toolchain from rust-toolchain.toml (#440)
       - name: System deps (egui/eframe build)
         run: |
           sudo apt-get update
@@ -126,7 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
       - name: Cache test fixtures
         uses: actions/cache@v6
@@ -149,7 +149,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
       - name: Cache test fixtures
         uses: actions/cache@v6
@@ -190,7 +190,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
       - name: Validate committed transcripts
         run: bash scripts/ci/jobs/transcripts.sh

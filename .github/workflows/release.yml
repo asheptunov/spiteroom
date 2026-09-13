@@ -27,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install Rust
-        run: rustup toolchain install stable --component rustfmt,clippy --profile minimal
+        run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - name: System deps (egui/eframe build)
         run: |
           sudo apt-get update
@@ -84,7 +84,7 @@ jobs:
           python scripts/release_metadata.py --version $version
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
       - name: Install WiX Toolset
         run: dotnet tool install --global wix --version 7.0.0
@@ -145,7 +145,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
           rustup target add aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       # macOS releases are arm64-only. `ort` (ONNX Runtime) dropped its
