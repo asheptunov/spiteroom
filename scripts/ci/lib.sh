@@ -185,6 +185,16 @@ rpe_require_free_space() {
 # falls through unthrottled rather than blocking a build. RPE_CPU_SEM=0 opts out.
 RPE_CPU_USER_RESERVE="${RPE_CPU_USER_RESERVE:-4}"
 RPE_CPU_MIN_SLICE="${RPE_CPU_MIN_SLICE:-2}"
+# Ceiling for a *single* run, independent of how idle the machine looks.
+#
+# The reserve alone is not enough. It bounds the total, so a lone run legitimately
+# claims the entire budget — on a 20-thread box that is 16 cores of compilation
+# and 16 test threads, which reads as a pegged machine even though 4 cores are
+# held back and everything runs at BelowNormal. The reserve protects
+# responsiveness; this protects visible headroom. Two concurrent runs still fit
+# the budget exactly (8 + 8 = 16), so the cap costs nothing once a second run
+# shows up — it only stops one run from behaving like the old unthrottled build.
+RPE_CPU_MAX_SLICE="${RPE_CPU_MAX_SLICE:-8}"
 RPE_CPU_SEM_DIR="${RPE_CPU_SEM_DIR:-$HOME/.cache/rpe-cpu-sem}"
 # Stale-claim age (seconds). A claim older than this whose PID is gone is
 # reaped. Generous: a legitimate full run can exceed an hour.
@@ -398,6 +408,9 @@ rpe_cpu_claim() {
 	done
 
 	local slice=$((budget / (others + 1)))
+	# Ceiling before floor: MIN_SLICE must win outright under saturation, so a
+	# MAX below MIN cannot starve a run below the floor.
+	((slice <= RPE_CPU_MAX_SLICE)) || slice="$RPE_CPU_MAX_SLICE"
 	((slice >= RPE_CPU_MIN_SLICE)) || slice="$RPE_CPU_MIN_SLICE"
 
 	printf 'pid=%s slice=%s tag=%s started=%s\n' \
@@ -461,6 +474,9 @@ rpe_cpu_claim() {
 	if [[ "${RPE_CPU_ANNOUNCED:-}" != "$slice:$others" ]]; then
 		if ((others > 0)); then
 			ci_warn_tag cpu "sharing $budget CPUs with $others other run(s): $slice each (reserving ${RPE_CPU_USER_RESERVE} for you)"
+		elif ((slice < budget)); then
+			# Say why the slice is under budget, or "8 of 16" reads as a bug.
+			ci_warn_tag cpu "claimed $slice of $budget CPUs (per-run cap RPE_CPU_MAX_SLICE=$RPE_CPU_MAX_SLICE; raise it for a faster solo run)"
 		else
 			ci_warn_tag cpu "claimed $slice of $budget CPUs (reserving ${RPE_CPU_USER_RESERVE} for you)"
 		fi

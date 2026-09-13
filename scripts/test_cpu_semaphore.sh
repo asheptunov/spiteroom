@@ -63,12 +63,12 @@ in_sem "$tmp/l6" "! rpe_pid_alive $live_pid" || fail "pid_alive: reaped child re
 
 semdir="$tmp/s1"
 mkdir -p "$semdir/claims"
-got="$(in_sem "$semdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2; rpe_cpu_claim solo >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
-expect_eq "slice: solo run takes the whole budget" "$got" "16"
+got="$(in_sem "$semdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=99; rpe_cpu_claim solo >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
+expect_eq "slice: solo run takes the whole budget when uncapped" "$got" "16"
 
 # RUST_TEST_THREADS is the export that actually bounds the test phase;
 # CARGO_BUILD_JOBS alone leaves libtest at available_parallelism().
-got="$(in_sem "$semdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2; rpe_cpu_claim solo >/dev/null 2>&1; echo "$RUST_TEST_THREADS"')"
+got="$(in_sem "$semdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=99; rpe_cpu_claim solo >/dev/null 2>&1; echo "$RUST_TEST_THREADS"')"
 expect_eq "slice: caps test threads too, not just build jobs" "$got" "16"
 
 # Three live foreign claims: the budget is split four ways.
@@ -82,7 +82,7 @@ done
 for p in $held; do
 	printf 'pid=%s slice=4 tag=fake started=%s\n' "$p" "$(date +%s)" >"$semdir/claims/$p.claim"
 done
-got="$(in_sem "$semdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2; rpe_cpu_claim shared >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
+got="$(in_sem "$semdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=99; rpe_cpu_claim shared >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
 expect_eq "slice: budget split across 4 live runs" "$got" "4"
 
 # Saturation proceeds at the floor rather than queueing or returning 0.
@@ -99,12 +99,51 @@ for p in $sat_held; do
 	printf 'pid=%s slice=2 tag=fake started=%s\n' "$p" "$(date +%s)" >"$satdir/claims/$p.claim"
 done
 # 16 CPUs over 10 runs divides to 1, below the floor.
-got="$(in_sem "$satdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2; rpe_cpu_claim saturated >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
+got="$(in_sem "$satdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=99; rpe_cpu_claim saturated >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
 expect_eq "slice: floored at MIN_SLICE under saturation" "$got" "2"
 for p in $sat_held; do
 	kill "$p" 2>/dev/null
 	wait "$p" 2>/dev/null
 done
+
+# --- per-run ceiling ------------------------------------------------------
+# The reserve bounds the *total*, so without a ceiling a lone run claims the
+# entire budget and saturates the machine -- the reserve only keeps it
+# responsive, not idle. RPE_CPU_MAX_SLICE bounds a single run regardless.
+
+capdir="$tmp/m1"
+mkdir -p "$capdir/claims"
+got="$(in_sem "$capdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=8; rpe_cpu_claim capped >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
+expect_eq "cap: a solo run is held to MAX_SLICE, not the whole budget" "$got" "8"
+
+# The ceiling must bound the test phase too -- that is the half that saturated
+# the machine in the first place.
+got="$(in_sem "$capdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=8; rpe_cpu_claim capped >/dev/null 2>&1; echo "$RUST_TEST_THREADS"')"
+expect_eq "cap: ceiling applies to test threads too" "$got" "8"
+
+# Sharing already divides below the ceiling, so it must not interfere.
+capdir="$tmp/m2"
+mkdir -p "$capdir/claims"
+cap_held=""
+for _ in 1 2 3; do
+	sleep 30 &
+	cap_held="$cap_held $!"
+done
+for p in $cap_held; do
+	printf 'pid=%s slice=4 tag=fake started=%s\n' "$p" "$(date +%s)" >"$capdir/claims/$p.claim"
+done
+got="$(in_sem "$capdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=8; rpe_cpu_claim capped-shared >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
+expect_eq "cap: division below the ceiling is unaffected" "$got" "4"
+for p in $cap_held; do
+	kill "$p" 2>/dev/null
+	wait "$p" 2>/dev/null
+done
+
+# The floor outranks the ceiling: a MAX below MIN must not starve a run.
+capdir="$tmp/m3"
+mkdir -p "$capdir/claims"
+got="$(in_sem "$capdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=1; rpe_cpu_claim tiny >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
+expect_eq "cap: MIN_SLICE wins when MAX is set below it" "$got" "2"
 
 for p in $held; do
 	kill "$p" 2>/dev/null
@@ -119,7 +158,7 @@ mkdir -p "$reapdir/claims"
 for p in 900001 900002 900003; do
 	printf 'pid=%s slice=4 tag=fake started=%s\n' "$p" "$(date +%s)" >"$reapdir/claims/$p.claim"
 done
-got="$(in_sem "$reapdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2; rpe_cpu_claim after-reap >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
+got="$(in_sem "$reapdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=99; rpe_cpu_claim after-reap >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
 expect_eq "reap: dead claims release their share" "$got" "16"
 got="$(ls "$reapdir/claims" 2>/dev/null | wc -l | tr -d ' ')"
 expect_eq "reap: stale claim files are deleted" "$got" "0"
@@ -176,7 +215,7 @@ expect_eq "opt-out: RPE_CPU_SEM=0 sets nothing" "$got" "unset"
 # A run must be able to re-divide its own slice at each job boundary; the
 # override guard keys on the owning PID so it doesn't mistake our own export
 # for a user's.
-got="$(in_sem "$tmp/o3" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4; rpe_cpu_claim a >/dev/null 2>&1; rpe_cpu_claim b >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
+got="$(in_sem "$tmp/o3" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MAX_SLICE=99; rpe_cpu_claim a >/dev/null 2>&1; rpe_cpu_claim b >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
 expect_eq "re-claim: same process re-divides its own slice" "$got" "16"
 
 # An undeterminable CPU count must warn and fall through, never block a build.
@@ -208,7 +247,7 @@ expect_eq "concurrency: no claims leaked by 8 racing runs" "$got" "0"
 semdir="$tmp/r2"
 mkdir -p "$semdir/claims" "$semdir/lock.d"
 echo "999999" >"$semdir/lock.d/owner"
-got="$(in_sem "$semdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4; rpe_cpu_claim orphan >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
+got="$(in_sem "$semdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MAX_SLICE=99; rpe_cpu_claim orphan >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
 expect_eq "lock: stale lock from a dead owner is broken" "$got" "16"
 
 if ((failures > 0)); then
