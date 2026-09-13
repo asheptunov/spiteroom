@@ -89,15 +89,18 @@ jobs:
       - name: Install WiX Toolset
         shell: pwsh
         # WiX 4+ ships extensions as separate packages: `dotnet tool install
-        # wix` provides only the core tool, so the `-ext` below resolves to
-        # nothing and `wix build` fails with WIX0144 (#444). The extension must
+        # wix` provides only the core tool, so the `-ext` in `Build MSI` below
+        # resolves to nothing and fails with WIX0144 (#444). The extension must
         # be added explicitly, at the same version as the toolset.
+        #
+        # `-acceptEula wix7` is required on *every* `wix` invocation, not just
+        # `wix build` — without it v7 refuses to run with WIX7015 (OSMF EULA).
         run: |
           $wix = (Get-Content scripts/ci/tool-versions.env |
             Select-String '^WIX_VERSION=(.+)$').Matches.Groups[1].Value
           dotnet tool install --global wix --version $wix
-          wix extension add -g "WixToolset.UI.wixext/$wix"
-          wix extension list -g
+          wix extension add -acceptEula wix7 -g "WixToolset.UI.wixext/$wix"
+          wix extension list -acceptEula wix7 -g
       - name: Build GUI
         run: cargo build -p rpe-gui --release
       - name: Verify embedded git SHA
