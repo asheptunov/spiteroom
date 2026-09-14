@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "changelog",
+    "id": "0.3.0",
+    "sha256": "9e2d54c35178773c289925717fb966480533f574c5b3d3856d8f5717b9d92912"
+  },
+  "reviewed_entries": [
+    "0.3.0/added/1",
+    "0.3.0/added/2",
+    "0.3.0/added/3",
+    "0.3.0/added/4",
+    "0.3.0/added/5",
+    "0.3.0/added/6",
+    "0.3.0/added/7",
+    "0.3.0/added/8",
+    "0.3.0/changed/1",
+    "0.3.0/changed/2",
+    "0.3.0/changed/3",
+    "0.3.0/changed/4",
+    "0.3.0/fixed/1",
+    "0.3.0/fixed/2",
+    "0.3.0/fixed/3"
+  ],
+  "verdict": "pass",
+  "findings": []
+}
