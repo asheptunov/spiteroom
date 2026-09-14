@@ -75,7 +75,7 @@ fn file_menu_opens_diagnostics_preview_and_cancel_closes_it() {
 
     harness.get_by_label("Cancel").click();
     harness.run();
-    assert!(harness.state().diagnostics_dialog.is_none());
+    assert!(harness.state().support_flow.diagnostics_dialog.is_none());
 }
 
 #[test]
@@ -86,6 +86,7 @@ fn section_checkbox_controls_the_selected_bundle() {
 
     assert!(harness
         .state()
+        .support_flow
         .diagnostics_dialog
         .as_ref()
         .unwrap()
@@ -95,6 +96,7 @@ fn section_checkbox_controls_the_selected_bundle() {
     harness.run();
     assert!(!harness
         .state()
+        .support_flow
         .diagnostics_dialog
         .as_ref()
         .unwrap()
@@ -109,13 +111,14 @@ fn injected_local_export_writes_exact_selected_deterministic_bytes() {
     let expected_path = diagnostics::bundle_path(picked.clone());
     let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
     app.open_diagnostics_with_input(bundle_input());
-    app.diagnostics_save_path = Some(picked);
+    app.support_flow.diagnostics_save_path = Some(picked);
     let mut harness = diagnostics_harness(app);
 
     harness.get_by_label("settings.json").click();
     harness.run();
     let expected_selection = harness
         .state()
+        .support_flow
         .diagnostics_dialog
         .as_ref()
         .unwrap()
@@ -127,7 +130,7 @@ fn injected_local_export_writes_exact_selected_deterministic_bytes() {
     harness.get_by_label("Save locally…").click();
     harness.run();
 
-    assert!(harness.state().diagnostics_dialog.is_none());
+    assert!(harness.state().support_flow.diagnostics_dialog.is_none());
     assert_eq!(std::fs::read(expected_path).unwrap(), expected);
     assert!(!expected_selection.contains(&SectionName::Settings));
 }
@@ -139,12 +142,17 @@ fn local_export_failure_keeps_preview_recoverable() {
     std::fs::write(&blocker, b"file").unwrap();
     let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
     app.open_diagnostics_with_input(bundle_input());
-    app.diagnostics_save_path = Some(blocker.join("support"));
+    app.support_flow.diagnostics_save_path = Some(blocker.join("support"));
     let mut harness = diagnostics_harness(app);
 
     harness.get_by_label("Save locally…").click();
     harness.run();
-    let dialog = harness.state().diagnostics_dialog.as_ref().unwrap();
+    let dialog = harness
+        .state()
+        .support_flow
+        .diagnostics_dialog
+        .as_ref()
+        .unwrap();
     assert!(dialog
         .error
         .as_deref()

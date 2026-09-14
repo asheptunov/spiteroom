@@ -22,6 +22,36 @@ pub(crate) struct DiagnosticsDialog {
     pub(crate) error: Option<String>,
 }
 
+pub(crate) struct SupportFlow {
+    pub(crate) diagnostics_dialog: Option<DiagnosticsDialog>,
+    pub(crate) panic_recovery: crate::panic_recovery::PanicRecoveryFlow,
+    #[cfg(test)]
+    pub(crate) diagnostics_save_path: Option<PathBuf>,
+}
+
+impl SupportFlow {
+    pub(crate) fn disabled() -> Self {
+        Self {
+            diagnostics_dialog: None,
+            panic_recovery: crate::panic_recovery::PanicRecoveryFlow::disabled(),
+            #[cfg(test)]
+            diagnostics_save_path: None,
+        }
+    }
+
+    pub(crate) fn production() -> Self {
+        Self {
+            diagnostics_dialog: None,
+            panic_recovery: crate::panic_recovery::PanicRecoveryFlow::new(
+                crate::app_paths::data_dir(),
+                None,
+            ),
+            #[cfg(test)]
+            diagnostics_save_path: None,
+        }
+    }
+}
+
 impl DiagnosticsDialog {
     pub(crate) fn new(input: BundleInput) -> Result<Self, String> {
         let preview = BundleBuilder::default()
@@ -52,6 +82,32 @@ pub(crate) fn collect(settings: &Settings) -> BundleInput {
         std::env::var_os("USERPROFILE"),
         std::env::var_os("USER").or_else(|| std::env::var_os("USERNAME")),
     )
+}
+
+pub(crate) fn redaction_context() -> RedactionContext {
+    redaction_context_from(
+        std::env::var_os("HOME"),
+        std::env::var_os("USERPROFILE"),
+        std::env::var_os("USER").or_else(|| std::env::var_os("USERNAME")),
+    )
+}
+
+fn redaction_context_from(
+    home: Option<OsString>,
+    user_profile: Option<OsString>,
+    username: Option<OsString>,
+) -> RedactionContext {
+    RedactionContext {
+        home_directories: [home, user_profile]
+            .into_iter()
+            .flatten()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect(),
+        usernames: username
+            .into_iter()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect(),
+    }
 }
 
 fn collect_from(
@@ -94,17 +150,7 @@ fn collect_from(
             || Fact::omitted("no panic log is available"),
             |path| read_fact(path, "no panic log is available"),
         ),
-        redaction: RedactionContext {
-            home_directories: [home, user_profile]
-                .into_iter()
-                .flatten()
-                .map(|value| value.to_string_lossy().into_owned())
-                .collect(),
-            usernames: username
-                .into_iter()
-                .map(|value| value.to_string_lossy().into_owned())
-                .collect(),
-        },
+        redaction: redaction_context_from(home, user_profile, username),
     }
 }
 
@@ -113,10 +159,9 @@ fn newest_panic_log(logs_dir: &Path) -> Option<PathBuf> {
         .ok()?
         .filter_map(Result::ok)
         .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with("panic-") && name.ends_with(".log"))
+            entry.file_name().to_str().is_some_and(|name| {
+                name.starts_with("panic-") && (name.ends_with(".log") || name.ends_with(".json"))
+            })
         })
         .max_by_key(|entry| entry.file_name())
         .map(|entry| entry.path())

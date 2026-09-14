@@ -132,11 +132,8 @@ pub(crate) struct RpeApp {
     /// The last Select Subject failure, shown in the masking panel until the
     /// next attempt starts.
     pub(crate) subject_error: Option<String>,
-    /// Privacy preview for an explicitly user-initiated local diagnostic export.
-    pub(crate) diagnostics_dialog: Option<diagnostics::DiagnosticsDialog>,
-    /// Test-only replacement for the native diagnostics save picker.
-    #[cfg(test)]
-    pub(crate) diagnostics_save_path: Option<PathBuf>,
+    /// User-reviewed support exports and next-launch panic recovery.
+    pub(crate) support_flow: diagnostics::SupportFlow,
     /// In-memory snapshot of the catalog, kept in sync with edits. Ordered
     /// like [`Catalog::all_assets`] and indexed by id (see [`AssetSnapshot`]).
     pub(crate) assets: AssetSnapshot,
