@@ -6,11 +6,19 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+No user-facing changes yet.
+
+## 0.3.0 - 2026-09-14
+
+This macOS release is provided for Apple Silicon (arm64). Intel macOS support
+is not included because the ONNX Runtime dependency no longer provides an
+x86_64 macOS runtime. Windows x64 is provided separately.
+
 ### Added
 
-- Compatibility: Review and send a crash report after RawPhotoEditor closes unexpectedly.
-- Develop: Added optional CoreML AI denoise with an Amount control and CLI parity.
-- Develop: Preview a mask’s before state while masking, omitting only the active mask so global edits and other masks remain visible.
+- Compatibility: Review and send a crash report on Windows after RawPhotoEditor closes unexpectedly.
+- Develop: Reduce noise on macOS with an optional AI denoise control, adjustable by amount.
+- Develop: Preview a photo without the mask you are editing, while keeping global edits and your other masks visible.
 - Develop: Right-click photos in the filmstrip to copy, reveal, export, or delete one photo or the current selection.
 - Develop: Drag the filmstrip's top edge to resize it, showing larger or smaller photo thumbnails.
 - Develop: Keys 6 through 9 now assign red, yellow, green, and blue color labels, and a brief on-image note confirms the rating or label you just applied.

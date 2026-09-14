@@ -3976,7 +3976,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-ai"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ort",
  "sha2",
@@ -3987,7 +3987,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-catalog"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "rayon",
@@ -4003,7 +4003,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -4023,7 +4023,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "chrono",
@@ -4041,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-diagnostics"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crc32fast",
  "regex",
@@ -4054,7 +4054,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-gui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "eframe",
@@ -4080,7 +4080,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-intake"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "serde",
@@ -4095,7 +4095,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-update"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",

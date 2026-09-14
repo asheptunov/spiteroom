@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "id": "317",
-  "section": "Added",
-  "area": "Develop",
-  "surface": "app",
-  "platforms": ["macos"],
-  "summary": "Added optional CoreML AI denoise with an Amount control and CLI parity."
-}

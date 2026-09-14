@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "317",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "macos"
+  ],
+  "summary": "Reduce noise on macOS with an optional AI denoise control, adjustable by amount."
+}

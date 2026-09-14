@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "321",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Preview a photo without the mask you are editing, while keeping global edits and your other masks visible."
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "443",
+  "section": "Added",
+  "area": "Compatibility",
+  "surface": "app",
+  "platforms": [
+    "windows"
+  ],
+  "summary": "Review and send a crash report on Windows after RawPhotoEditor closes unexpectedly."
+}
