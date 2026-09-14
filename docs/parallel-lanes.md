@@ -20,12 +20,10 @@ store but have independent working trees, indexes, and branches.
   may not persist env vars between commands, so an exported var can be dropped on
   the next build. `.cargo/config.toml` is read by cargo on every invocation. It
   is gitignored (`/.cargo/`), so it never dirties the tree or leaks into the PR.
-- **The template also caps `jobs = 6`.** Two lanes building concurrently at the
-  default (all logical CPUs each) contend hard on a single machine; 6 keeps two
-  concurrent lanes at <=12 of this machine's 20 threads. This is separate from
-  `scripts/ci-local.sh`'s own background-priority throttle (see its
-  `RPE_CI_THROTTLE` env var) — the lane template's `jobs = 6` applies to any
-  `cargo` invocation in the lane, not just CI runs.
+- **The template also caps `jobs = 6`.** This is a *floor* for bare `cargo`
+  invocations in the lane, which no cross-lane coordination can reach. Runs
+  through `scripts/ci-local.sh` instead get a slice from the global CPU
+  semaphore (below), which overrides this via `CARGO_BUILD_JOBS`.
 - **The template repeats `rustc-wrapper = "sccache"`.** A lane's own
   `.cargo/config.toml` shadows the repo-root one *entirely* — cargo does not
   merge `[build]` tables across config files; the nearest file in the walk-up
@@ -79,12 +77,97 @@ build to them with PowerShell's `(Get-Process -Id <pid>).ProcessorAffinity =
 0xFF000` if you want a lane to stay off the P-cores entirely.
 
 Note: `CARGO_BUILD_JOBS` (an env var) always outranks `.cargo/config.toml`'s
-`jobs` (cargo resolves env before config). `scripts/ci-local.sh` exports
-`CARGO_BUILD_JOBS=6` for its own throttled runs unless it's already set in
-your shell — so if you raise or lower a lane's `jobs` past 6 for `cargo`
-invocations *outside* `ci-local.sh`, also set `CARGO_BUILD_JOBS` in the
-lane's shell to match, or `ci-local.sh` runs in that lane will silently fall
-back to 6.
+`jobs` (cargo resolves env before config), which is how the CPU semaphore below
+takes precedence over a lane's static `jobs`.
+
+## Global CPU budget (the semaphore)
+
+A per-lane `jobs` cap cannot keep the machine usable, for two reasons:
+
+- **It only caps compilation**, and only the process count at that — see the
+  three knobs below.
+- **It is per-run.** N concurrent lanes take N x the cap, while a lone run on an
+  idle machine is throttled for no reason.
+
+So `scripts/ci-local.sh` claims a slice from a semaphore shared by every run on
+the machine (`rpe_cpu_claim` in `scripts/ci/lib.sh`). The budget is derived from
+the host — `nproc` minus a reserve kept free for interactive work — so the same
+code is sensible on a laptop and a workstation. Claims live in
+`~/.cache/rpe-cpu-sem/`, outside the repo, so they span worktrees *and* separate
+clones.
+
+### Three independent parallelism knobs
+
+The slice is exported to all three. Each bounds a different dimension, and
+capping only some leaves the machine saturated — which is exactly how this was
+found:
+
+| Export | Bounds | If left unset |
+| --- | --- | --- |
+| `CARGO_BUILD_JOBS` | concurrent `rustc` **processes** | all cores |
+| `RUST_TEST_THREADS` | concurrent **tests** in a harness | `available_parallelism()` — all cores |
+| `RAYON_NUM_THREADS` | threads **inside** a single test | `available_parallelism()` — all cores |
+
+`rpe-core` uses rayon (`par_chunks_*` in `render.rs`, plus `denoise` and
+`geometry`) with no explicit pool configuration, so one test calling the render
+path sizes a pool across every core no matter what the other two say. Measured
+during a gate run correctly pinned to a slice of 2, the `decode_formats` harness
+alone drew **1781 % CPU — about 17.8 of 20 cores — from a single process**.
+Capping `RAYON_NUM_THREADS` takes that harness from 25 threads to 7, and the
+`pipeline` bench from 24 to 6 (both reproducible across trials).
+
+`RUST_TEST_THREADS` is *not* redundant with `RAYON_NUM_THREADS`: the first
+bounds how many tests run at once, the second how wide each one goes.
+
+**The `bench` job is deliberately exempt from the rayon cap.** It measures render
+throughput, so running it at 2 threads would record every timing as a 2-thread
+number — internally consistent, but not comparable to any past or hosted
+baseline. `scripts/ci/jobs/bench.sh` unsets `RAYON_NUM_THREADS` for that reason;
+it is the one job where saturating the machine is the point, and it is brief.
+Compilation and harness scheduling stay capped there, since neither affects a
+measured timing.
+
+| Env var | Default | Meaning |
+| --- | --- | --- |
+| `RPE_CPU_USER_RESERVE` | `4` | CPUs never claimable by builds, in total |
+| `RPE_CPU_MAX_SLICE` | `2` | Ceiling for *one* run — **raise for faster solo runs on a machine you aren't using** |
+| `RPE_CPU_MIN_SLICE` | `2` | Floor per run, so a late arrival is never starved |
+| `RPE_CPU_SEM` | `1` | `0` disables the semaphore entirely |
+| `RPE_CPU_SEM_DIR` | `~/.cache/rpe-cpu-sem` | Where claims live |
+| `RPE_CPU_CLAIM_TTL` | `14400` | Seconds before a claim with a recycled PID is reaped |
+
+With the defaults every run gets 2, until eight runs are live and the budget
+starts dividing below the ceiling. An explicit `CARGO_BUILD_JOBS` in your own
+shell is respected and disables the claim.
+
+**The reserve alone is not enough, which is why there are two knobs.** The
+reserve bounds the *total*, so without a per-run ceiling a lone run correctly
+claims the entire budget, and on this machine that pegged every logical
+processor. Everything runs at `BelowNormal`, so the desktop stays responsive,
+but "responsive" is not "idle".
+
+**The slice counts processes, not threads — which is why the default is low.**
+Measured on this workspace, each `rustc` carries about **7 threads** of its own,
+and cargo runs `slice` of them concurrently, plus linkers. Actual load is
+therefore roughly `7 x slice`:
+
+| `RPE_CPU_MAX_SLICE` | rustc procs | approx. threads | Effect on 20 CPUs |
+| --- | --- | --- | --- |
+| 16 | 16 | ~112 | every core pegged; the machine freezes |
+| 8 | 8 | ~56 | high utilization, still heavy |
+| **2** (default) | 2 | ~14 | cores genuinely left idle |
+
+Capping `-Ccodegen-units` was tried as a way to shrink rustc's own thread pool
+and measured to make no difference (default/8/2 gave 7/10/10 peak threads), so
+the process count is the only effective lever. Verified by pinning a live run to
+two cores: total CPU fell to under 10 % with 18 of 20 cores idle.
+
+**Known limitation — claim-time sizing, not live rebalancing.** A run sizes its
+slice when it claims, and `ci-local.sh` re-claims at each job boundary. A run
+that starts alone correctly takes the whole budget and only gives cores back at
+its next boundary, so the total can transiently exceed the budget when several
+runs start at once. Fixing that exactly needs a jobserver, which would still not
+cover libtest's threads; see issue #441.
 
 ## Tear down a lane (after the PR merges)
 

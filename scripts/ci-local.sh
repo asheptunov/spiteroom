@@ -68,6 +68,12 @@ rpe_throttle ${orig_args[@]+"${orig_args[@]}"}
 # check: it exits 3 (BLOCKED), same code as a missing prerequisite.
 rpe_require_free_space "ci-local" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET_GB))"
 
+# Claim a share of the machine's CPU budget, coordinated with any other run in
+# progress (see rpe_cpu_claim() in scripts/ci/lib.sh). The claim arms its own
+# EXIT/INT/TERM cleanup, so a Ctrl-C'd run doesn't leave a phantom claim
+# shrinking everyone else's slice until the TTL expires.
+rpe_cpu_claim "ci-local"
+
 run_job() {
 	local job="$1" status script
 	local -a args=()
@@ -94,6 +100,12 @@ run_job() {
 }
 
 for job in "${jobs[@]}"; do
+	# Re-divide at each job boundary: runs come and go over a full CI pass, so
+	# a slice claimed at startup goes stale. This is coarse by design — within
+	# a job we hold whatever we claimed, so the total can briefly exceed the
+	# budget when another run starts mid-job. Fixing that exactly would need a
+	# jobserver (and would still miss libtest's threads); see issue #441.
+	rpe_cpu_claim "ci-local:$job"
 	run_job "$job"
 done
 
