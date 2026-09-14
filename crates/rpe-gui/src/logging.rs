@@ -10,6 +10,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use chrono::Utc;
+use rpe_intake::{
+    current_architecture, current_platform, write_panic_capture, AppInfo, PanicCapture,
+};
+
 static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn init(log_dir: PathBuf) {
@@ -36,19 +41,28 @@ fn install_panic_hook() {
             .location()
             .map(|l| format!("{}:{}", l.file(), l.line()))
             .unwrap_or_else(|| "unknown location".into());
-        let body = format!(
-            "panic at {location}: {message}\n\nBacktrace:\n{}\n",
-            Backtrace::force_capture()
-        );
+        let backtrace = Backtrace::force_capture().to_string();
 
         if let Some(dir) = LOG_DIR.get() {
             let _ = fs::create_dir_all(dir);
-            let crash = dir.join(format!("panic-{}.log", timestamp()));
-            let _ = fs::write(&crash, &body);
-            append_line(
-                &dir.join("app.log"),
-                &format!("panic log written to {}", crash.display()),
+            let capture = PanicCapture::new(
+                Utc::now(),
+                AppInfo {
+                    version: env!("CARGO_PKG_VERSION").to_owned(),
+                    build_sha: env!("RPE_GIT_SHA").to_owned(),
+                },
+                current_platform(),
+                current_architecture(),
+                &message,
+                &location,
+                &backtrace,
             );
+            if let Ok(crash) = write_panic_capture(dir, &capture) {
+                append_line(
+                    &dir.join("app.log"),
+                    &format!("panic log written to {}", crash.display()),
+                );
+            }
         }
 
         #[cfg(debug_assertions)]

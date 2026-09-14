@@ -22,9 +22,7 @@ impl RpeApp {
             preview_state: PreviewState::new(FILMSTRIP_DEFAULT_HEIGHT),
             export_flow: ExportFlow::default(),
             subject: subject_select::SubjectSelector::default(),
-            diagnostics_dialog: None,
-            #[cfg(test)]
-            diagnostics_save_path: None,
+            support_flow: diagnostics::SupportFlow::disabled(),
 
             subject_error: None,
             assets: AssetSnapshot::default(),
@@ -52,6 +50,13 @@ impl RpeApp {
             format!("{} asset(s)", app.assets.len())
         };
         app
+    }
+
+    pub(crate) fn enable_panic_recovery(mut self) -> Self {
+        if cfg!(target_os = "windows") {
+            self.support_flow = diagnostics::SupportFlow::production();
+        }
+        self
     }
 
     /// Like [`RpeApp::new`], but surfaces an [`OpenReport`] from

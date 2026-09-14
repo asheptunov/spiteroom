@@ -171,21 +171,21 @@ impl RpeApp {
 
     pub(crate) fn open_diagnostics_with_input(&mut self, input: rpe_diagnostics::BundleInput) {
         match diagnostics::DiagnosticsDialog::new(input) {
-            Ok(dialog) => self.diagnostics_dialog = Some(dialog),
+            Ok(dialog) => self.support_flow.diagnostics_dialog = Some(dialog),
             Err(error) => self.status = format!("diagnostic preview failed: {error}"),
         }
     }
 
     fn diagnostics_destination(&mut self) -> Option<PathBuf> {
         #[cfg(test)]
-        if self.diagnostics_save_path.is_some() {
-            return self.diagnostics_save_path.take();
+        if self.support_flow.diagnostics_save_path.is_some() {
+            return self.support_flow.diagnostics_save_path.take();
         }
         platform::pick_diagnostics_bundle(diagnostics::DEFAULT_BUNDLE_NAME)
     }
 
     pub(crate) fn diagnostics_overlay_ui(&mut self, ctx: &egui::Context) {
-        let Some(mut dialog) = self.diagnostics_dialog.take() else {
+        let Some(mut dialog) = self.support_flow.diagnostics_dialog.take() else {
             return;
         };
         let mut keep_open = true;
@@ -294,7 +294,7 @@ impl RpeApp {
             }
         }
         if keep_open && !cancel {
-            self.diagnostics_dialog = Some(dialog);
+            self.support_flow.diagnostics_dialog = Some(dialog);
         }
     }
 

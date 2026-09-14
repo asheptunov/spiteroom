@@ -4056,7 +4056,6 @@ dependencies = [
 name = "rpe-gui"
 version = "0.2.0"
 dependencies = [
- "anyhow",
  "chrono",
  "eframe",
  "egui",
@@ -4069,6 +4068,7 @@ dependencies = [
  "rpe-catalog",
  "rpe-core",
  "rpe-diagnostics",
+ "rpe-intake",
  "rpe-update",
  "serde",
  "serde_json",
