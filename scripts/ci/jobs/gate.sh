@@ -19,6 +19,7 @@ run_or_fail gate "$PY" scripts/test_pr_gate.py
 branch="$(git rev-parse --abbrev-ref HEAD)"
 base="$(merge_base gate "$base_ref")"
 run_or_fail gate "$PY" scripts/test_release_notes.py
+run_or_fail gate "$PY" scripts/test_check_git_sha.py
 if [[ -n "$pr_body_file" ]]; then
 	body_path="$pr_body_file"
 	if [[ "$body_path" == .git/* && ! -d .git ]]; then
