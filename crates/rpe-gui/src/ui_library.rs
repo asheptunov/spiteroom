@@ -10,13 +10,12 @@ impl RpeApp {
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top_bar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                // The head mark plus a text wordmark. The artwork's own
+                // The eye band plus a text wordmark. The artwork's own
                 // lettering is unreadable at this size, so the name is drawn as
-                // text and the art carries the character. egui caches textures
-                // by name, so this re-uses one upload across frames.
-                let mark = branding::texture(ui.ctx(), "brand_mark", branding::ICON_PNG);
-                let size = ui.text_style_height(&egui::TextStyle::Heading) * 1.5;
-                branding::art_on_plate(ui, &mark, egui::vec2(size, size));
+                // text and the art carries the character. The band is capped at
+                // the wordmark's own height so the mark never sets the bar's.
+                let height = ui.text_style_height(&egui::TextStyle::Heading);
+                branding::eye_band(ui, height);
                 ui.heading(branding::APP_NAME);
                 ui.separator();
 

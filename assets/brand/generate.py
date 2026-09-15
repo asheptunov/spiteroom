@@ -142,6 +142,53 @@ def trimmed(image: Image.Image) -> Image.Image:
     return image.crop((left, top, right + 1, bottom + 1))
 
 
+# The top bar is a thin horizontal strip: a whole square head there forces the
+# bar taller than the menus need. A slice through the eyes reads at that aspect
+# instead -- the cat looking out over the workspace rather than sitting in it.
+#
+# The eyes are found rather than hard-coded, so a re-exported source (which
+# would shift every pixel coordinate) still crops correctly: they are the only
+# strongly saturated gold in otherwise white-and-sepia line art.
+EYE_SATURATION = 0.55
+EYE_MIN_RED = 150
+EYE_MAX_BLUE = 120
+
+# Band height as a multiple of the eyes' own vertical extent. Enough brow and
+# muzzle to read as a face, not so much that the ears creep in.
+EYE_BAND_HEIGHT = 2.2
+
+
+def _eye_rows(image: Image.Image) -> tuple[int, int]:
+    """Top and bottom row of the cat's eyes."""
+    rgba = np.array(image).astype(int)
+    rgb = rgba[:, :, :3]
+    brightest = rgb.max(axis=2)
+    saturation = np.where(brightest > 0, (brightest - rgb.min(axis=2)) / np.maximum(brightest, 1), 0)
+    gold = (
+        (saturation > EYE_SATURATION)
+        & (rgba[:, :, 0] > EYE_MIN_RED)
+        & (rgba[:, :, 2] < EYE_MAX_BLUE)
+        & (rgba[:, :, 3] > 0)
+    )
+    rows = np.flatnonzero(gold.any(axis=1))
+    if rows.size == 0:  # pragma: no cover - would mean the art lost its eyes
+        raise SystemExit("could not find the eyes in the source artwork")
+    return int(rows[0]), int(rows[-1])
+
+
+def eye_band(image: Image.Image) -> Image.Image:
+    """Crop a wide horizontal slice centred on the eyes."""
+    top_eye, bottom_eye = _eye_rows(image)
+    centre = (top_eye + bottom_eye) // 2
+    half = int((bottom_eye - top_eye) * EYE_BAND_HEIGHT / 2)
+    band = image.crop((0, max(0, centre - half), image.width, min(image.height, centre + half)))
+
+    opaque = np.array(band.getchannel("A")) > 0
+    cols = np.flatnonzero(opaque.any(axis=0))
+    rows = np.flatnonzero(opaque.any(axis=1))
+    return band.crop((int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1))
+
+
 def fit(image: Image.Image, size: tuple[int, int], pad: int = 0) -> Image.Image:
     """Contain `image` inside `size` on a transparent canvas, centred."""
     box_w, box_h = size[0] - 2 * pad, size[1] - 2 * pad
@@ -202,6 +249,9 @@ def main() -> int:
     # The canvas tracks the artwork's own near-square aspect -- a wide 16:9 box
     # would letterbox it into a strip of dead space.
     fit(head_logo, (880, 700), pad=24).save(HERE / "splash.png")
+
+    # Top bar: the eye slice, so the bar stays as short as its menus.
+    eye_band(head_plain).save(HERE / "eyes.png")
 
     # In-app marks used by the GUI at small sizes.
     square_icon(head_plain, 512).save(HERE / "icon-512.png")

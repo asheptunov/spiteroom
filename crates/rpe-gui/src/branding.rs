@@ -17,9 +17,14 @@ pub const SPLASH_PNG: &[u8] = include_bytes!("../../../assets/brand/splash.png")
 /// The fuller pose used in About, which carries the artist's credit mark.
 pub const ABOUT_PNG: &[u8] = include_bytes!("../../../assets/brand/about.png");
 
-/// Square mark for the window icon, and for the top bar, where the wordmark
-/// variant would be far too small to read.
+/// Square mark for the window icon, where the platform demands a square.
 pub const ICON_PNG: &[u8] = include_bytes!("../../../assets/brand/icon-256.png");
+
+/// A wide slice through the cat's eyes, for the top bar.
+///
+/// The bar is a thin strip, so a square head would set its height. This reads
+/// at the bar's own aspect instead, and looks out over the workspace.
+pub const EYES_PNG: &[u8] = include_bytes!("../../../assets/brand/eyes.png");
 
 /// Credit for the artwork, shown wherever the art is.
 pub const ARTWORK_CREDIT: &str = "Artwork by Cynthia Liu";
@@ -53,13 +58,46 @@ pub const ART_PLATE: egui::Color32 = egui::Color32::from_rgb(0xF2, 0xF0, 0xEB);
 
 /// Draw bundled artwork on the light plate, rounded to match egui's frames.
 pub fn art_on_plate(ui: &mut egui::Ui, texture: &egui::TextureHandle, size: egui::Vec2) {
+    plated_art(ui, texture, size, 8);
+}
+
+/// `art_on_plate` with an explicit plate margin, for the top bar, where every
+/// pixel of margin is a pixel of bar height.
+fn plated_art(ui: &mut egui::Ui, texture: &egui::TextureHandle, size: egui::Vec2, margin: i8) {
     egui::Frame::new()
         .fill(ART_PLATE)
         .corner_radius(6)
-        .inner_margin(8)
+        .inner_margin(margin)
         .show(ui, |ui| {
             ui.add(egui::Image::new(texture).fit_to_exact_size(size));
         });
+}
+
+/// Height of the top bar's eye band, as a multiple of the wordmark's text.
+///
+/// The bar's height comes from its tallest item. A menu button is the text
+/// plus its own button padding, which is the headroom the band spends: below
+/// this the eyes are too small to read as eyes, above it the bar grows.
+const EYE_BAND_SCALE: f32 = 1.35;
+
+/// The band is already a tight crop, so it needs only enough plate to keep the
+/// art off the rounded corners -- and plate is bar height.
+const EYE_BAND_MARGIN: i8 = 2;
+
+/// Draw the eye band in a top bar, sized from the wordmark beside it.
+///
+/// The band grows sideways rather than down, so the cat reads at a glance
+/// without the mark setting the bar's height.
+pub fn eye_band(ui: &mut egui::Ui, text_height: f32) {
+    let art = texture(ui.ctx(), "brand_eyes", EYES_PNG);
+    let aspect = art.size()[0] as f32 / art.size()[1] as f32;
+    let height = text_height * EYE_BAND_SCALE;
+    plated_art(
+        ui,
+        &art,
+        egui::vec2(height * aspect, height),
+        EYE_BAND_MARGIN,
+    );
 }
 
 /// Draw the wordmark masthead at `width`, preserving the art's aspect.
@@ -101,6 +139,7 @@ mod tests {
             ("splash", SPLASH_PNG),
             ("about", ABOUT_PNG),
             ("icon", ICON_PNG),
+            ("eyes", EYES_PNG),
         ] {
             let (rgba, [w, h]) = decode(png);
             assert!(w > 0 && h > 0, "{name} has an empty canvas");
@@ -113,6 +152,17 @@ mod tests {
     fn icon_is_square() {
         let icon = window_icon();
         assert_eq!(icon.width, icon.height);
+    }
+
+    /// The top bar's whole point: a wide slice, not a square mark that would
+    /// force the bar taller than its menus need.
+    #[test]
+    fn eye_band_is_a_wide_strip() {
+        let (_, [width, height]) = decode(EYES_PNG);
+        assert!(
+            width >= height * 2,
+            "the eye band should be at least 2:1, got {width}x{height}"
+        );
     }
 
     /// The art is keyed to transparency, not left on a white block that would
