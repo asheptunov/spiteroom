@@ -6,7 +6,9 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Changed
+
+- Updates: Install a new version directly from the update notice, which is now legible on light and dark themes.
 
 ## 0.3.0 - 2026-09-14
 

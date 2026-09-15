@@ -116,7 +116,13 @@ fn check_now_reports_up_to_date() {
     assert!(harness.state().update_flow.state.last_check.is_some());
     harness.run();
     assert!(harness
-        .query_by_label("RawPhotoEditor is up to date.")
+        .query_by_label(
+            format!(
+                "RawPhotoEditor v{} is up to date.",
+                rpe_update::Version::current()
+            )
+            .as_str(),
+        )
         .is_some());
 }
 
@@ -416,9 +422,13 @@ fn update_toast_ui_renders_for_an_undismissed_available_outcome() {
     );
     harness.run();
 
-    assert!(harness
-        .query_by_label("Update available: v999.0.0")
-        .is_some());
+    // The notice headlines the fact, names the version on its own line, and
+    // carries the same primary action as the Updates tab, so an update never
+    // requires a detour through Settings.
+    assert!(harness.query_by_label("Update available").is_some());
+    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_some());
+    assert!(harness.query_by_label("Install update").is_some());
+    assert!(harness.query_by_label("View release page").is_some());
 }
 
 #[test]
@@ -449,9 +459,7 @@ fn update_toast_ui_stays_hidden_once_that_version_is_dismissed() {
     );
     harness.run();
 
-    assert!(harness
-        .query_by_label("Update available: v999.0.0")
-        .is_none());
+    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_none());
 }
 
 #[test]
@@ -477,9 +485,156 @@ fn update_toast_ui_notifies_again_for_a_newer_version_than_the_dismissed_one() {
     );
     harness.run();
 
-    assert!(harness
-        .query_by_label("Update available: v999.1.0")
-        .is_some());
+    assert!(harness.query_by_label("RawPhotoEditor v999.1.0").is_some());
+}
+
+/// An install started from the toast must keep the toast on screen even if
+/// that version was dismissed: the toast is the only surface rendering the
+/// download, and `pump_update_install` still hands off to the OS installer and
+/// closes the app when it lands. Dismissing mid-download would otherwise make
+/// the app exit into an installer the user thought they had declined.
+#[test]
+fn update_toast_ui_stays_up_while_an_install_is_in_flight() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut app, _ids) = app_with_photos(1);
+    let version = rpe_update::Version::parse_tag("v999.0.0").unwrap();
+    app.update_flow.last_check = Some(UpdateCheckOutcome::Available {
+        version,
+        release: rpe_update::Release {
+            tag_name: "v999.0.0".into(),
+            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            body: String::new(),
+            assets: vec![],
+        },
+    });
+    // Dismissed *and* downloading: the in-flight install wins.
+    app.update_flow.state.skipped_version = Some(version.to_string());
+    let (installer, _worker) = update_install::hand_driven();
+    app.update_flow.installer = installer;
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        |ui, app: &mut RpeApp| {
+            let ctx = ui.ctx().clone();
+            app.update_toast_ui(&ctx);
+        },
+        app,
+    );
+    // `run` refuses to settle while the download spinner keeps requesting
+    // repaints — which is itself the evidence the notice stayed up.
+    harness.run_steps(2);
+
+    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_some());
+}
+
+/// The File -> Check for updates path must raise the toast, not just the status
+/// bar. It shares `start_update_check`/`pump_update_check` with the Settings
+/// tab, so the outcome lands in the same `last_check` the toast reads — this
+/// pins that, because the status-bar line alone looks like a working notice
+/// and would hide a broken toast.
+#[test]
+fn a_manual_check_raises_the_toast_and_not_only_the_status_bar() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut app, _ids) = app_with_photos(1);
+    app.update_flow.state.skipped_version = None;
+
+    let (checker, tx) = update_check::hand_driven();
+    app.update_flow.checker = checker;
+    tx.send(UpdateCheckOutcome::Available {
+        version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
+        release: rpe_update::Release {
+            tag_name: "v999.0.0".into(),
+            html_url: "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v999.0.0".into(),
+            body: String::new(),
+            assets: vec![],
+        },
+    })
+    .unwrap();
+    app.pump_update_check();
+
+    // The status bar reports it...
+    assert!(app.status.contains("Update available: v999.0.0"));
+
+    // ...and so does the toast, with its actions.
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        |ui, app: &mut RpeApp| {
+            let ctx = ui.ctx().clone();
+            app.update_toast_ui(&ctx);
+        },
+        app,
+    );
+    harness.run();
+    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_some());
+    assert!(harness.query_by_label("Install update").is_some());
+}
+
+/// An explicit check clears a previous dismissal, so a user who skipped a
+/// version once and later asks again gets the notice back rather than a
+/// status-bar line with no way to act on it. A silent auto-check must not
+/// clear it — that is the nag the dismissal exists to stop.
+///
+/// Drives `start_update_check` with no feed reachable: the clearing happens
+/// before the worker is spawned, so the check's own outcome is irrelevant
+/// here. `state.save()` writes the real `update_state.json`, so this asserts
+/// on the in-memory field the toast actually reads.
+#[test]
+fn an_explicit_check_clears_a_previous_dismissal_but_a_silent_one_does_not() {
+    let (mut app, _ids) = app_with_photos(1);
+    let ctx = egui::Context::default();
+
+    app.update_flow.state.skipped_version = Some("999.0.0".into());
+    app.start_update_check(&ctx, true);
+    assert_eq!(
+        app.update_flow.state.skipped_version.as_deref(),
+        Some("999.0.0"),
+        "a silent auto-check leaves the dismissal alone"
+    );
+
+    // Let the silent check finish so the `is_busy` guard doesn't swallow the
+    // manual one below.
+    app.update_flow.checker = update_check::UpdateChecker::default();
+
+    app.start_update_check(&ctx, false);
+    assert_eq!(
+        app.update_flow.state.skipped_version, None,
+        "an explicit check re-asks the question, so it clears the skip"
+    );
+}
+
+/// The Settings Updates tab and the toast render the same shared installer, so
+/// only one of them may be on screen at a time — otherwise a download shows two
+/// spinners counting the same bytes. The tab is the more specific surface and
+/// wins.
+#[test]
+fn update_toast_ui_stands_down_while_the_updates_tab_is_open() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut app, _ids) = app_with_photos(1);
+    app.update_flow.state.skipped_version = None;
+    app.update_flow.last_check = Some(UpdateCheckOutcome::Available {
+        version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
+        release: rpe_update::Release {
+            tag_name: "v999.0.0".into(),
+            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            body: String::new(),
+            assets: vec![],
+        },
+    });
+    app.open_settings_overlay();
+    app.overlays.settings.as_mut().unwrap().tab = SettingsTab::Updates;
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        |ui, app: &mut RpeApp| {
+            let ctx = ui.ctx().clone();
+            app.update_toast_ui(&ctx);
+        },
+        app,
+    );
+    harness.run();
+
+    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_none());
+
+    // A different tab does not suppress it — only the tab that renders the
+    // same notice does.
+    harness.state_mut().overlays.settings.as_mut().unwrap().tab = SettingsTab::Keybindings;
+    harness.run();
+    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_some());
 }
 
 // --- #393: the `4958a84` sync invariant -------------------------------------
