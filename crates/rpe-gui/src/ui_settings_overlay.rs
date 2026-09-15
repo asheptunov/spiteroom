@@ -6,6 +6,8 @@
 
 use super::*;
 
+use crate::{ui_update_notice, update_notice};
+
 impl RpeApp {
     pub(crate) fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
         // Same borrow split as the import and export overlays: the window body
@@ -200,61 +202,73 @@ impl RpeApp {
                             }
                         });
                         match update_state.last_check.as_deref() {
-                            Some(when) => ui.label(format!("Last checked: {when}")),
-                            None => ui.label("Last checked: never"),
+                            Some(when) => ui.label(
+                                egui::RichText::new(format!("Last checked: {when}")).weak(),
+                            ),
+                            None => ui.label(egui::RichText::new("Last checked: never").weak()),
                         };
                         if let Some(outcome) = &*last_check {
-                            ui.add_space(4.0);
+                            ui.add_space(8.0);
                             match outcome {
                                 UpdateCheckOutcome::UpToDate => {
-                                    ui.label(format!("{} is up to date.", branding::APP_NAME));
+                                    ui.label(format!(
+                                        "{} v{} is up to date.",
+                                        branding::APP_NAME,
+                                        rpe_update::Version::current()
+                                    ));
                                 }
                                 UpdateCheckOutcome::Available { version, release } => {
-                                    ui.colored_label(
-                                        egui::Color32::LIGHT_GREEN,
-                                        format!("Update available: v{version}"),
-                                    );
-                                    if let Some(summary) = &*last_notes_summary {
-                                        ui.label(summary);
-                                    }
-                                    ui.horizontal(|ui| {
-                                        // One-click install is implemented on
-                                        // Windows (#183) and macOS (#184). On
-                                        // other platforms we still offer the
-                                        // manual path via the release page, so
-                                        // the button is present but disabled
-                                        // with a reason.
-                                        let can_install =
-                                            update_install::install_supported()
-                                                && !installer.is_busy();
-                                        let install_btn = ui.add_enabled(
-                                            can_install,
-                                            egui::Button::new("Install update"),
-                                        );
-                                        let install_btn = if update_install::install_supported() {
-                                            install_btn.on_hover_text(
-                                                "Download, verify, and install the update, then restart",
-                                            )
-                                        } else {
-                                            install_btn.on_disabled_hover_text(
-                                                "One-click install isn't available on this \
-                                                 platform yet — use the release page",
-                                            )
-                                        };
-                                        if install_btn.clicked() {
-                                            install_update = Some(release.clone());
-                                        }
-                                        if ui.button("View release page").clicked() {
-                                            if let Err(e) = platform::open_url(&release.html_url) {
-                                                overlay.error = Some(e);
+                                    // The result is a callout, not another line
+                                    // of settings prose: a framed group with a
+                                    // headline, the version, and the actions,
+                                    // so the one part of this tab that asks for
+                                    // a decision reads as one block.
+                                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                                        ui.vertical(|ui| {
+                                            ui.colored_label(
+                                                update_notice::accent(ui.visuals()),
+                                                egui::RichText::new(format!(
+                                                    "Update available: v{version}"
+                                                ))
+                                                .strong(),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "You have v{}.",
+                                                    rpe_update::Version::current()
+                                                ))
+                                                .weak(),
+                                            );
+                                            if let Some(summary) = &*last_notes_summary {
+                                                ui.add_space(4.0);
+                                                ui.label(summary);
                                             }
-                                        }
+                                            ui.add_space(8.0);
+                                            ui.horizontal(|ui| {
+                                                let (install, release_page) =
+                                                    ui_update_notice::update_actions(
+                                                        ui,
+                                                        installer.is_busy(),
+                                                        "settings_updates",
+                                                    );
+                                                if install {
+                                                    install_update = Some(release.clone());
+                                                }
+                                                if release_page {
+                                                    if let Err(e) =
+                                                        platform::open_url(&release.html_url)
+                                                    {
+                                                        overlay.error = Some(e);
+                                                    }
+                                                }
+                                            });
+                                            installer.render_status(ui);
+                                        });
                                     });
-                                    installer.render_status(ui);
                                 }
                                 UpdateCheckOutcome::Failed(e) => {
                                     ui.colored_label(
-                                        egui::Color32::LIGHT_RED,
+                                        ui.visuals().error_fg_color,
                                         format!("Check failed: {e}"),
                                     );
                                 }

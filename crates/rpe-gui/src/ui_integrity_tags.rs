@@ -264,6 +264,13 @@ impl RpeApp {
         self.update_flow.check_silent = silent;
         if !silent {
             self.status = "Checking for updates…".into();
+            // An explicit "check for updates" re-asks the question the
+            // dismissal answered, so it clears the skip: otherwise the check
+            // finds the update, reports it in the status bar, and the notice
+            // stays suppressed — which reads as a broken notice rather than as
+            // a dismissal the user made once and forgot.
+            self.update_flow.state.skipped_version = None;
+            let _ = self.update_flow.state.save();
         }
         let feed = self.update_flow.feed();
         self.update_flow

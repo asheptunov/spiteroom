@@ -195,6 +195,21 @@ fn install_asset(
     }
 }
 
+/// An [`UpdateInstaller`] that reports busy, with a hand-driven worker end —
+/// so tests can render the in-flight UI without a thread or a network call.
+/// Mirrors [`update_check::hand_driven`].
+///
+/// [`update_check::hand_driven`]: crate::update_check::hand_driven
+#[cfg(test)]
+pub(crate) fn hand_driven() -> (UpdateInstaller, std::sync::mpsc::Sender<InstallOutcome>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let installer = UpdateInstaller {
+        in_flight: Some(rx),
+        progress: Arc::new(Mutex::new(None)),
+    };
+    (installer, tx)
+}
+
 #[cfg(test)]
 #[path = "update_install_tests.rs"]
 mod tests;

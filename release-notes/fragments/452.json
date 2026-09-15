@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "452",
+  "section": "Changed",
+  "area": "Updates",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Install a new version directly from the update notice, which is now legible on light and dark themes."
+}

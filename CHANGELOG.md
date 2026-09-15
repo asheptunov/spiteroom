@@ -13,6 +13,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Changed
 
 - Installation: The app is now called Spiteroom, and your existing catalog and settings move to it automatically the first time you open it.
+- Updates: Install a new version directly from the update notice, which is now legible on light and dark themes.
 
 ## 0.3.0 - 2026-09-14
 
