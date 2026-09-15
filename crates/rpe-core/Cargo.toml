@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Engine core for RawPhotoEditor: RAW decode, metadata, edit model, render pipeline."
+description = "Engine core for Spiteroom: RAW decode, metadata, edit model, render pipeline."
 
 [dependencies]
 rawler.workspace = true

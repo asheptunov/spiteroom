@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Catalog, persistence, import, culling and querying for RawPhotoEditor."
+description = "Catalog, persistence, import, culling and querying for Spiteroom."
 
 [dependencies]
 rpe-core.workspace = true

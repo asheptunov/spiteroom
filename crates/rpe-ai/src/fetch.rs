@@ -70,7 +70,7 @@ pub fn fetch_model(
         })?;
         let response = agent
             .get(spec.url)
-            .header("User-Agent", "raw-photo-editor-ai-model-fetch")
+            .header("User-Agent", "spiteroom-ai-model-fetch")
             .call()
             .map_err(|e| FetchError::Download {
                 name: spec.name.to_string(),

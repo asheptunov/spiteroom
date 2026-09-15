@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "453-about",
+  "section": "Added",
+  "area": "Updates",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Check which version you are running, and see the app's cat artwork and its artist credit, in the new About Spiteroom window."
+}

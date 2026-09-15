@@ -77,18 +77,18 @@ run_bundle() {
 # --- a single-slice binary is named for that slice -------------------------
 run_bundle arm64 arm64
 expect_status "arm64 build succeeds" 0
-[[ -f "$OUT_DIR/RawPhotoEditor-9.9.9-arm64.dmg" ]] ||
+[[ -f "$OUT_DIR/Spiteroom-9.9.9-arm64.dmg" ]] ||
 	fail "arm64 binary must produce -arm64.dmg, got: $(ls "$OUT_DIR" 2>&1)"
 
 run_bundle x86_64 x86_64
 expect_status "x86_64 build succeeds" 0
-[[ -f "$OUT_DIR/RawPhotoEditor-9.9.9-x86_64.dmg" ]] ||
+[[ -f "$OUT_DIR/Spiteroom-9.9.9-x86_64.dmg" ]] ||
 	fail "x86_64 binary must produce -x86_64.dmg, got: $(ls "$OUT_DIR" 2>&1)"
 
 # --- a fat binary keeps the "universal" name -------------------------------
 run_bundle fat "x86_64 arm64"
 expect_status "fat build succeeds" 0
-[[ -f "$OUT_DIR/RawPhotoEditor-9.9.9-universal.dmg" ]] ||
+[[ -f "$OUT_DIR/Spiteroom-9.9.9-universal.dmg" ]] ||
 	fail "multi-slice binary must produce -universal.dmg, got: $(ls "$OUT_DIR" 2>&1)"
 
 # --- an unreadable binary fails before any bundling work -------------------
@@ -102,7 +102,7 @@ expect_contains "unreadable binary explains itself" "$LAST_OUTPUT" "lipo could n
 	fail "must not create the out-dir for a binary lipo cannot read: $(ls -a "$OUT_DIR" 2>&1)"
 
 # lipo exiting 0 with no architectures is not a real lipo, but the guard is
-# cheap and an empty suffix would silently ship "RawPhotoEditor-9.9.9-.dmg".
+# cheap and an empty suffix would silently ship "Spiteroom-9.9.9-.dmg".
 run_bundle noarchs "" 0
 expect_status "empty arch list is a usage error" 2
 expect_contains "empty arch list explains itself" "$LAST_OUTPUT" "no architectures"

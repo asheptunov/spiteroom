@@ -6,7 +6,7 @@
 use rpe_update::test_support::{http_ok_json, serve_once};
 use rpe_update::{Channel, GitLabReleaseFeed, ReleaseFeed, UpdateError};
 
-const RELEASES_BODY: &str = r#"[{"tag_name":"v3.1.4","description":"notes","assets":{"links":[{"id":1,"name":"RawPhotoEditor-3.1.4-x64.msi","url":"https://example.invalid/a","direct_asset_url":"https://example.invalid/a.msi","link_type":"other"},{"id":2,"name":"RawPhotoEditor-3.1.4.dmg","url":"https://example.invalid/b","direct_asset_url":"https://example.invalid/a.dmg","link_type":"other"}]}}]"#;
+const RELEASES_BODY: &str = r#"[{"tag_name":"v3.1.4","description":"notes","assets":{"links":[{"id":1,"name":"Spiteroom-3.1.4-x64.msi","url":"https://example.invalid/a","direct_asset_url":"https://example.invalid/a.msi","link_type":"other"},{"id":2,"name":"Spiteroom-3.1.4.dmg","url":"https://example.invalid/b","direct_asset_url":"https://example.invalid/a.dmg","link_type":"other"}]}}]"#;
 
 #[test]
 fn fetches_and_parses_a_real_response_over_http() {

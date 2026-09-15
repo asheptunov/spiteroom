@@ -13,7 +13,7 @@
 //! gh release download v0.1.0 --repo asheptunov/raw-photo-editor \
 //!     --dir /tmp/rpe-v0.1.0 --clobber
 //! cargo run -p rpe-update --example verify_download -- \
-//!     /tmp/rpe-v0.1.0 RawPhotoEditor-0.1.0-x64.msi
+//!     /tmp/rpe-v0.1.0 Spiteroom-0.1.0-x64.msi
 //! ```
 
 use std::io::{BufRead, BufReader, Write};

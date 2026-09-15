@@ -90,7 +90,7 @@ impl ReleaseFeed for GitLabReleaseFeed {
         let response = self
             .agent
             .get(&url)
-            .header("User-Agent", "raw-photo-editor-update-check")
+            .header("User-Agent", "spiteroom-update-check")
             .call()
             .map_err(map_transport_error)?;
 
@@ -217,6 +217,8 @@ mod tests {
             release.html_url,
             "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v0.1.0"
         );
+        // The captured v0.1.0 body predates the Spiteroom rename; assert what
+        // the real response actually contains.
         assert!(release.body.contains("RawPhotoEditor 0.1.0"));
         assert_eq!(release.assets.len(), 3);
         assert!(release.assets.iter().any(|a| a.name.ends_with(".msi")));

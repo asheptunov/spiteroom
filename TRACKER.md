@@ -1,4 +1,4 @@
-# RawPhotoEditor — Roadmap
+# Spiteroom — Roadmap
 
 A performance-oriented camera RAW editor (Lightroom-like: catalog + develop),
 with the engine fully decoupled from the view. This file is the **high-level

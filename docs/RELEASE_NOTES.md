@@ -1,6 +1,6 @@
 # Release-note standard
 
-RawPhotoEditor release notes are a curated product summary for photographers
+Spiteroom release notes are a curated product summary for photographers
 using the installed application. They are not a merge log, implementation
 record, test transcript, or roadmap.
 

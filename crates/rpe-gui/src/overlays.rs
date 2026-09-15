@@ -74,4 +74,7 @@ pub struct Overlays {
     pub delete_prompt: Option<DeletePrompt>,
     /// A pending "Remove folder from catalog" confirmation.
     pub hide_folder_prompt: Option<HideFolderPrompt>,
+    /// Whether the About window is open. Carries no state of its own -- it
+    /// renders the bundled artwork plus the build's version.
+    pub about: bool,
 }

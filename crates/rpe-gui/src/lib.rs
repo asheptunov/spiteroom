@@ -1,4 +1,4 @@
-//! `rpe-gui` — native GUI for RawPhotoEditor.
+//! `rpe-gui` — native GUI for Spiteroom.
 //!
 //! It's a thin view over the headless engine: a [`Session`] owns the catalog and
 //! the current module; this file only renders state and forwards user actions
@@ -24,6 +24,7 @@ mod app_new;
 mod app_paths;
 mod app_types;
 mod app_version;
+mod branding;
 mod clip_overlay;
 mod color_wheel;
 mod crop;
@@ -56,6 +57,7 @@ mod textures;
 mod thumb_cache;
 mod thumb_pool;
 mod thumbs;
+mod ui_about;
 mod ui_crop;
 mod ui_crop_interact;
 mod ui_develop_controls;
@@ -136,7 +138,15 @@ pub fn run() -> eframe::Result<()> {
         return Ok(());
     }
 
+    // Before logging: `logging::init` creates the data directory, which would
+    // make the migration's "only if the new location does not exist yet" guard
+    // fail and leave a pre-rename catalog stranded. Report once a sink exists.
+    let migration = app_paths::migrate_legacy_app_dir();
+
     logging::init(app_paths::logs_dir());
+    if let Some(line) = migration {
+        logging::log_line(line);
+    }
     if std::env::args().any(|argument| argument == "--test-panic") {
         panic!("controlled packaged-app panic for recovery testing");
     }
@@ -182,12 +192,13 @@ pub fn run() -> eframe::Result<()> {
         renderer: platform::renderer(),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
-            .with_title("RawPhotoEditor"),
+            .with_title(branding::APP_NAME)
+            .with_icon(branding::window_icon()),
         ..Default::default()
     };
 
     eframe::run_native(
-        "RawPhotoEditor",
+        branding::APP_NAME,
         options,
         Box::new(move |cc| {
             // Ctrl+= / Ctrl+- zoom the develop *image*, not the whole UI —
@@ -254,7 +265,9 @@ impl RecoveryScreen {
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui) -> RecoveryOutcome {
         let mut outcome = RecoveryOutcome::None;
         ui.vertical_centered(|ui| {
-            ui.add_space(40.0);
+            ui.add_space(24.0);
+            branding::masthead(ui, 280.0);
+            ui.add_space(16.0);
             ui.heading("Catalog couldn't be opened");
             ui.label(format!("Path: {}", self.catalog_path.display()));
             ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
@@ -317,6 +330,9 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "smoke_branding.rs"]
+mod smoke_branding;
 #[cfg(test)]
 #[path = "smoke_crop.rs"]
 mod smoke_crop;

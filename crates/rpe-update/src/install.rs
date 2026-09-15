@@ -28,7 +28,7 @@
 //! ## Relaunch story
 //!
 //! On Windows we deliberately do **not** ship a "wait then relaunch" helper:
-//! the MSI's `MajorUpgrade` (see `wix/RawPhotoEditor.wxs`) removes the old
+//! the MSI's `MajorUpgrade` (see `wix/Spiteroom.wxs`) removes the old
 //! product and installs the new one, so a helper spawned from the *old*
 //! install would race its own uninstall; the Start Menu / desktop shortcut the
 //! MSI (re)creates is the race-free entry point.
@@ -102,7 +102,7 @@ impl InstallCommand {
 
     /// Builds the macOS bundle-swap command: `/bin/sh <swap-script>`, where the
     /// script (written next to `dmg`) waits for `app_pid` to exit, then
-    /// replaces `target_bundle` with the `RawPhotoEditor.app` inside `dmg` and
+    /// replaces `target_bundle` with the `Spiteroom.app` inside `dmg` and
     /// relaunches it. See [`crate::macos_swap`] for the swap's safety model.
     ///
     /// Writing the script is the only side effect; nothing is spawned until
@@ -143,7 +143,7 @@ impl InstallCommand {
             Platform::MacOs => {
                 let bundle = macos_swap::running_bundle_path().ok_or_else(|| {
                     UpdateError::Unsupported(
-                        "one-click update needs an installed RawPhotoEditor.app; this build \
+                        "one-click update needs an installed Spiteroom.app; this build \
                          isn't running from a bundle"
                             .to_string(),
                     )
@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn windows_builds_passive_msiexec_command() {
-        let msi = Path::new(r"C:\Users\me\AppData\Local\Temp\rpe\RawPhotoEditor-9.9.9-x64.msi");
+        let msi = Path::new(r"C:\Users\me\AppData\Local\Temp\rpe\Spiteroom-9.9.9-x64.msi");
         let cmd = InstallCommand::for_platform(Platform::WindowsX64, msi).unwrap();
 
         assert_eq!(cmd.program, OsString::from("msiexec"));
@@ -201,7 +201,7 @@ mod tests {
         // A path with spaces must reach msiexec as a single argument, not be
         // split — Command::args does no shell tokenization, so this holds as
         // long as we pass the path as one OsString (which we do).
-        let msi = Path::new(r"C:\Program Files\rpe temp\RawPhotoEditor 1.0.msi");
+        let msi = Path::new(r"C:\Program Files\rpe temp\Spiteroom 1.0.msi");
         let cmd = InstallCommand::for_platform(Platform::WindowsX64, msi).unwrap();
         assert_eq!(cmd.args[1], msi.as_os_str().to_os_string());
     }
@@ -210,7 +210,7 @@ mod tests {
     fn for_platform_macos_defers_to_current_platform() {
         // for_platform can't build the macOS command (no bundle path); it must
         // send callers to for_current_platform rather than silently no-op.
-        let dmg = Path::new("/tmp/RawPhotoEditor-9.9.9-universal.dmg");
+        let dmg = Path::new("/tmp/Spiteroom-9.9.9-universal.dmg");
         let err = InstallCommand::for_platform(Platform::MacOs, dmg).unwrap_err();
         assert!(matches!(err, UpdateError::Unsupported(_)));
     }
@@ -218,9 +218,9 @@ mod tests {
     #[test]
     fn macos_swap_builds_a_bin_sh_command_over_the_written_script() {
         let dir = tempfile::tempdir().unwrap();
-        let dmg = dir.path().join("RawPhotoEditor-9.9.9-universal.dmg");
+        let dmg = dir.path().join("Spiteroom-9.9.9-universal.dmg");
         std::fs::write(&dmg, b"not a real dmg").unwrap();
-        let bundle = Path::new("/Applications/RawPhotoEditor.app");
+        let bundle = Path::new("/Applications/Spiteroom.app");
 
         let cmd = InstallCommand::macos_swap(&dmg, bundle, 4321).unwrap();
         assert_eq!(cmd.program, OsString::from("/bin/sh"));
@@ -231,7 +231,7 @@ mod tests {
         assert!(script_path.exists());
         let body = std::fs::read_to_string(&script_path).unwrap();
         assert!(body.contains("app_pid=4321"));
-        assert!(body.contains("/Applications/RawPhotoEditor.app"));
+        assert!(body.contains("/Applications/Spiteroom.app"));
         assert_eq!(cmd.artifact, dmg);
     }
 

@@ -212,7 +212,8 @@ impl RpeApp {
                             match outcome {
                                 UpdateCheckOutcome::UpToDate => {
                                     ui.label(format!(
-                                        "RawPhotoEditor v{} is up to date.",
+                                        "{} v{} is up to date.",
+                                        branding::APP_NAME,
                                         rpe_update::Version::current()
                                     ));
                                 }

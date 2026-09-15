@@ -278,11 +278,11 @@ fn transport_error_is_download_failed() {
 #[test]
 fn fetch_sums_downloads_and_parses_checksums() {
     let body: &'static [u8] =
-        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  RawPhotoEditor-1.2.3-x64.msi\n";
+        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Spiteroom-1.2.3-x64.msi\n";
     let url = serve_body(body);
     let release = release_with_assets(vec![
         asset(
-            "RawPhotoEditor-1.2.3-x64.msi",
+            "Spiteroom-1.2.3-x64.msi",
             "https://example.invalid/msi".into(),
             10,
         ),
@@ -295,8 +295,7 @@ fn fetch_sums_downloads_and_parses_checksums() {
 
     let sums = fetch_sums(&ureq::Agent::new_with_defaults(), &release).unwrap();
     assert_eq!(
-        sums.expected_digest("RawPhotoEditor-1.2.3-x64.msi")
-            .unwrap(),
+        sums.expected_digest("Spiteroom-1.2.3-x64.msi").unwrap(),
         "a".repeat(64)
     );
 }
@@ -304,7 +303,7 @@ fn fetch_sums_downloads_and_parses_checksums() {
 #[test]
 fn fetch_sums_errors_when_release_has_no_sums_asset() {
     let release = release_with_assets(vec![asset(
-        "RawPhotoEditor-1.2.3-x64.msi",
+        "Spiteroom-1.2.3-x64.msi",
         "https://example.invalid/msi".into(),
         10,
     )]);

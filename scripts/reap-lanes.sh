@@ -81,11 +81,11 @@ top="$(cd "$top" 2>/dev/null && pwd -P)" || {
   exit 1
 }
 [[ -f "$REPO/AGENTS.md" ]] || {
-  echo "does not look like the RawPhotoEditor repository: $REPO" >&2
+  echo "does not look like the Spiteroom repository: $REPO" >&2
   exit 1
 }
 origin_url="$(git -C "$REPO" remote get-url origin 2>/dev/null)" || {
-  echo "RawPhotoEditor origin is missing or unreadable: $REPO" >&2
+  echo "Spiteroom origin is missing or unreadable: $REPO" >&2
   exit 1
 }
 case "$origin_url" in

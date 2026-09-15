@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the pinned SCUNet export for RawPhotoEditor's CoreML path.
+"""Prepare the pinned SCUNet export for Spiteroom's CoreML path.
 
 Model provenance
 ----------------

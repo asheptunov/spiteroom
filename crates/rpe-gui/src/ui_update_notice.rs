@@ -108,7 +108,7 @@ impl RpeApp {
                                 },
                             );
                         });
-                        ui.label(format!("RawPhotoEditor v{version}"));
+                        ui.label(format!("{} v{version}", branding::APP_NAME));
                         if let Some(summary) = &summary {
                             ui.add_space(2.0);
                             ui.label(egui::RichText::new(summary).weak());

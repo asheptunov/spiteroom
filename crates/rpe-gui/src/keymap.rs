@@ -1075,9 +1075,8 @@ impl Keymap {
     }
 
     pub fn to_config(&self) -> String {
-        let mut out = String::from(
-            "# RawPhotoEditor keybindings and mouse modifiers (binding-id = binding)\n",
-        );
+        let mut out =
+            String::from("# Spiteroom keybindings and mouse modifiers (binding-id = binding)\n");
         out.push_str(
             "# Edit from File > Settings > Keybindings, or by hand while the app is closed.\n",
         );

@@ -10,7 +10,12 @@ impl RpeApp {
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top_bar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("RawPhotoEditor");
+                // The eye band *is* the wordmark: a wide slit of the cat
+                // watching the workspace. The name is not repeated as text --
+                // the window title, the update status at the end of this bar,
+                // and About all still carry it. The band grows sideways, so it
+                // never sets the bar's height.
+                branding::eye_band(ui, ui.text_style_height(&egui::TextStyle::Heading));
                 ui.separator();
 
                 // File menu — export lives here (Lightroom-style), not inline
@@ -53,6 +58,10 @@ impl RpeApp {
                     }
                     if ui.button("Settings...").clicked() {
                         self.open_settings_overlay();
+                        ui.close();
+                    }
+                    if ui.button(format!("About {}", branding::APP_NAME)).clicked() {
+                        self.overlays.about = true;
                         ui.close();
                     }
                     if ui

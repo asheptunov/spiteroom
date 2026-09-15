@@ -1,4 +1,4 @@
-# RawPhotoEditor — documentation
+# Spiteroom — documentation
 
 A 10,000-ft view of how the editor is built. Start here, then drill into a
 specific area. These docs describe the **shape** of the system (components, data

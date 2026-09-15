@@ -1,6 +1,6 @@
 ```
 $ rpe --help
-RawPhotoEditor engine CLI
+Spiteroom engine CLI
 
 Usage: rpe[EXE] [OPTIONS] <COMMAND>
 

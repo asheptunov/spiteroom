@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile and validate RawPhotoEditor release notes.
+"""Compile and validate Spiteroom release notes.
 
 The deterministic half of the release-note pipeline owns structure, fragments,
 rendering, objective prose limits, and freshness of semantic reviews. The

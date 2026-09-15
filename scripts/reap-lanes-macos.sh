@@ -114,7 +114,7 @@ validate_repo() {
   }
   top="$(cd "$top" 2>/dev/null && pwd -P)" || return 1
   [[ "$top" == "$REPO" && -f "$REPO/AGENTS.md" ]] || {
-    echo "does not look like the RawPhotoEditor checkout root: $REPO" >&2
+    echo "does not look like the Spiteroom checkout root: $REPO" >&2
     return 1
   }
   first_worktree="$(git -C "$REPO" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | sed -n '1p')"

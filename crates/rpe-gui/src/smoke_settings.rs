@@ -118,7 +118,8 @@ fn check_now_reports_up_to_date() {
     assert!(harness
         .query_by_label(
             format!(
-                "RawPhotoEditor v{} is up to date.",
+                "{} v{} is up to date.",
+                branding::APP_NAME,
                 rpe_update::Version::current()
             )
             .as_str(),
@@ -144,7 +145,7 @@ fn updates_tab_renders_an_available_outcome_with_a_release_link() {
         html_url: "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v999.0.0".into(),
         body: "Notes: something changed.".into(),
         assets: vec![rpe_update::ReleaseAsset {
-            name: "RawPhotoEditor-999.0.0-x64.msi".into(),
+            name: "Spiteroom-999.0.0-x64.msi".into(),
             browser_download_url: "https://example.invalid/msi".into(),
             size: 1,
         }],
@@ -426,7 +427,9 @@ fn update_toast_ui_renders_for_an_undismissed_available_outcome() {
     // carries the same primary action as the Updates tab, so an update never
     // requires a detour through Settings.
     assert!(harness.query_by_label("Update available").is_some());
-    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_some());
+    assert!(harness
+        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .is_some());
     assert!(harness.query_by_label("Install update").is_some());
     assert!(harness.query_by_label("View release page").is_some());
 }
@@ -459,7 +462,9 @@ fn update_toast_ui_stays_hidden_once_that_version_is_dismissed() {
     );
     harness.run();
 
-    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_none());
+    assert!(harness
+        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .is_none());
 }
 
 #[test]
@@ -485,7 +490,9 @@ fn update_toast_ui_notifies_again_for_a_newer_version_than_the_dismissed_one() {
     );
     harness.run();
 
-    assert!(harness.query_by_label("RawPhotoEditor v999.1.0").is_some());
+    assert!(harness
+        .query_by_label(&format!("{} v999.1.0", branding::APP_NAME))
+        .is_some());
 }
 
 /// An install started from the toast must keep the toast on screen even if
@@ -522,7 +529,9 @@ fn update_toast_ui_stays_up_while_an_install_is_in_flight() {
     // repaints — which is itself the evidence the notice stayed up.
     harness.run_steps(2);
 
-    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_some());
+    assert!(harness
+        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .is_some());
 }
 
 /// The File -> Check for updates path must raise the toast, not just the status
@@ -562,7 +571,9 @@ fn a_manual_check_raises_the_toast_and_not_only_the_status_bar() {
         app,
     );
     harness.run();
-    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_some());
+    assert!(harness
+        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .is_some());
     assert!(harness.query_by_label("Install update").is_some());
 }
 
@@ -628,13 +639,17 @@ fn update_toast_ui_stands_down_while_the_updates_tab_is_open() {
     );
     harness.run();
 
-    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_none());
+    assert!(harness
+        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .is_none());
 
     // A different tab does not suppress it — only the tab that renders the
     // same notice does.
     harness.state_mut().overlays.settings.as_mut().unwrap().tab = SettingsTab::Keybindings;
     harness.run();
-    assert!(harness.query_by_label("RawPhotoEditor v999.0.0").is_some());
+    assert!(harness
+        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .is_some());
 }
 
 // --- #393: the `4958a84` sync invariant -------------------------------------

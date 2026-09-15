@@ -40,7 +40,7 @@ fn submission(id: SubmissionId) -> Submission {
             diagnostic_attachment: false,
         },
         Payload::PanicReport(PanicReport {
-            summary: "RawPhotoEditor panic".into(),
+            summary: "Spiteroom panic".into(),
             panic_message: "controlled panic".into(),
             backtrace_attached: false,
         }),

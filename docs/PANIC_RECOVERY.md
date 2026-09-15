@@ -1,6 +1,6 @@
 # Panic recovery
 
-RawPhotoEditor writes a bounded structured panic log when Rust unwinds through
+Spiteroom writes a bounded structured panic log when Rust unwinds through
 the installed GUI. On the next successful launch, the app discovers pending
 logs on a background worker and shows a small non-modal notice. Nothing is sent
 until the user opens Review, sees the exact outgoing fields, and chooses
@@ -46,25 +46,25 @@ hardware is available.
      -d ProductVersion=0.2.0 `
      -d SourceExe=$sourceExe `
      -ext WixToolset.UI.wixext `
-     -out "target\wix\RawPhotoEditor-0.2.0-panic-qa-x64.msi" `
-     "wix\RawPhotoEditor.wxs"
+     -out "target\wix\Spiteroom-0.2.0-panic-qa-x64.msi" `
+     "wix\Spiteroom.wxs"
    Remove-Item Env:RPE_INTAKE_ENDPOINT
    ```
 
 3. Install the MSI. Trigger the controlled panic from PowerShell:
 
    ```powershell
-   & "$env:ProgramFiles\RawPhotoEditor\rpe-gui.exe" --test-panic
+   & "$env:ProgramFiles\Spiteroom\rpe-gui.exe" --test-panic
    ```
 
-4. Launch RawPhotoEditor normally. Confirm editing starts and the recovery
+4. Launch Spiteroom normally. Confirm editing starts and the recovery
    notice appears without blocking the Library. Open Review and confirm it shows
    a 40-character build SHA, Windows, x86_64, the controlled panic message and
    location. Send, refresh the general operator inbox, and confirm one
    `panic_report` appears with the reviewed values and no attachments.
 5. For offline recovery, trigger another controlled panic, stop Intake, relaunch,
    review and send, and close the app after it says the report is saved locally.
-   Restart Intake and RawPhotoEditor. Confirm the report arrives once and the
+   Restart Intake and Spiteroom. Confirm the report arrives once and the
    recovery prompt does not return.
 6. Trigger two more controlled panics. Use Dismiss for one and Delete for the
    other. Relaunch after each action and confirm neither report reaches Intake

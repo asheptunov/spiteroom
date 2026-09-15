@@ -1,11 +1,11 @@
 ---
 name: release-rpe
-description: Create or complete a RawPhotoEditor release — build and upload this platform's installer to a GitHub Release, then finalize (undraft) and mirror it to the public GitLab spiteroom-releases feed. Use for "cut a release", "release vX.Y.Z", "add the Mac/Windows build to the release", "publish the release", or "mirror the release to GitLab". Windows and macOS.
+description: Create or complete a Spiteroom release — build and upload this platform's installer to a GitHub Release, then finalize (undraft) and mirror it to the public GitLab spiteroom-releases feed. Use for "cut a release", "release vX.Y.Z", "add the Mac/Windows build to the release", "publish the release", or "mirror the release to GitLab". Windows and macOS.
 ---
 
-# Release RawPhotoEditor
+# Release Spiteroom
 
-A RawPhotoEditor release is **two installers built on two different machines**,
+A Spiteroom release is **two installers built on two different machines**,
 published to **two hosts**. No single machine can produce a complete release:
 the MSI needs Windows + WiX, the DMG needs macOS + Xcode tools. Hosted Actions
 would do both, but it is **disabled** (see `docs/ci-status.md`), so releases are
@@ -64,7 +64,7 @@ costs a full build cycle. Do not reinstate Intel without first confirming that
 that reality as of #430: the workflow builds `aarch64-apple-darwin` only, and
 the bundle script derives the DMG's arch suffix from `lipo -archs` on the binary
 it is handed. Building arm64 therefore yields
-`RawPhotoEditor-$version-arm64.dmg` directly — **no rename step**, unlike the
+`Spiteroom-$version-arm64.dmg` directly — **no rename step**, unlike the
 v0.2.0 release, which predates the fix.
 
 The suffix is cosmetic to the update client: `rpe_update`'s `select_asset`
@@ -173,7 +173,7 @@ Create it as a **draft** — it must not go public until both installers are on 
 ```bash
 gh release create "v$version" \
   --repo asheptunov/raw-photo-editor \
-  --title "RawPhotoEditor $version" \
+  --title "Spiteroom $version" \
   --notes-file release-notes.md \
   --draft \
   "$artifacts/<artifact>" "$artifacts/SHA256SUMS"
@@ -251,8 +251,8 @@ glab release create "v$version" \
   --ref main \
   --name "v$version" \
   -F "$mirror_dir/release-notes.md" \
-  "$mirror_dir"/RawPhotoEditor-*.msi \
-  "$mirror_dir"/RawPhotoEditor-*.dmg \
+  "$mirror_dir"/Spiteroom-*.msi \
+  "$mirror_dir"/Spiteroom-*.dmg \
   "$mirror_dir/SHA256SUMS"
 ```
 
@@ -296,7 +296,7 @@ whole chain the way a user does.
 
 ## Build: Windows (MSI)
 
-Produces `RawPhotoEditor-X.Y.Z-x64.msi`. Needs WiX Toolset 7.
+Produces `Spiteroom-X.Y.Z-x64.msi`. Needs WiX Toolset 7.
 
 ```powershell
 $version = "X.Y.Z"
@@ -314,8 +314,8 @@ New-Item -ItemType Directory -Force target\wix | Out-Null
   -d ProductVersion=$version `
   -d SourceExe=$sourceExe `
   -ext WixToolset.UI.wixext `
-  -out "target\wix\RawPhotoEditor-$version-x64.msi" `
-  "wix\RawPhotoEditor.wxs"
+  -out "target\wix\Spiteroom-$version-x64.msi" `
+  "wix\Spiteroom.wxs"
 ```
 
 **Smoke-test before uploading** — install over the previous version from an
@@ -323,20 +323,20 @@ elevated shell, confirm Windows Installed apps shows the new version, launch it,
 then confirm user data survived:
 
 ```powershell
-$msi = (Resolve-Path "target\wix\RawPhotoEditor-$version-x64.msi").Path
+$msi = (Resolve-Path "target\wix\Spiteroom-$version-x64.msi").Path
 Start-Process msiexec.exe -ArgumentList @("/i", $msi) -Wait
 ```
 
 Data that **must** be untouched by the `MajorUpgrade`:
-`%LOCALAPPDATA%\RawPhotoEditor\catalog.rpedb` and
-`%APPDATA%\RawPhotoEditor\keybindings.txt` (hash them before and after).
+`%LOCALAPPDATA%\Spiteroom\catalog.rpedb` and
+`%APPDATA%\Spiteroom\keybindings.txt` (hash them before and after).
 
 The MSI is unsigned; an unknown-publisher warning on first launch is expected
 and documented, not a packaging failure.
 
 ## Build: macOS (DMG, arm64)
 
-Produces `RawPhotoEditor-X.Y.Z-arm64.dmg`. Needs Xcode command-line tools.
+Produces `Spiteroom-X.Y.Z-arm64.dmg`. Needs Xcode command-line tools.
 **arm64 only** — see "macOS is arm64-only".
 
 ```bash
@@ -354,18 +354,18 @@ lipo -archs "$binary"                        # expect: arm64
 python3 scripts/check_git_sha.py "$binary"   # must match the tag's short SHA
 
 # Names the DMG from `lipo -archs` on the binary, so an arm64 build yields
-# RawPhotoEditor-$version-arm64.dmg.
+# Spiteroom-$version-arm64.dmg.
 bash scripts/make_macos_bundle.sh \
   --version "$version" --binary "$binary" --out-dir target/macos
 
-test -f "target/macos/RawPhotoEditor-$version-arm64.dmg"
+test -f "target/macos/Spiteroom-$version-arm64.dmg"
 ```
 
 Verify the bundle and image:
 
 ```bash
-app="target/macos/dmg-stage/RawPhotoEditor.app"
-dmg="target/macos/RawPhotoEditor-$version-arm64.dmg"
+app="target/macos/dmg-stage/Spiteroom.app"
+dmg="target/macos/Spiteroom-$version-arm64.dmg"
 
 plutil -lint "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"  # = $version
@@ -379,18 +379,18 @@ launch, confirm version, then clean up:
 ```bash
 mount_dir="$(mktemp -d)"
 hdiutil attach "$dmg" -mountpoint "$mount_dir"
-test -d "$mount_dir/RawPhotoEditor.app" && test -L "$mount_dir/Applications"
+test -d "$mount_dir/Spiteroom.app" && test -L "$mount_dir/Applications"
 
-test_app="$HOME/Applications/RawPhotoEditor-test-$version.app"
-ditto "$mount_dir/RawPhotoEditor.app" "$test_app"
+test_app="$HOME/Applications/Spiteroom-test-$version.app"
+ditto "$mount_dir/Spiteroom.app" "$test_app"
 codesign --verify --strict "$test_app"
 open "$test_app"
 # confirm: launches, responsive, About reports $version,
-# ~/Library/Application Support/RawPhotoEditor/ intact
+# ~/Library/Application Support/Spiteroom/ intact
 
-osascript -e 'tell application "RawPhotoEditor" to quit' || true
+osascript -e 'tell application "Spiteroom" to quit' || true
 hdiutil detach "$mount_dir" && rmdir "$mount_dir"
-mv "$test_app" "$HOME/.Trash/RawPhotoEditor-test-$version-$(date +%s).app"
+mv "$test_app" "$HOME/.Trash/Spiteroom-test-$version-$(date +%s).app"
 ```
 
 The app is ad-hoc signed and not notarized, so a *drag-installed* copy from a

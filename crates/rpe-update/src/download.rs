@@ -48,7 +48,7 @@ pub fn fetch_sums(agent: &ureq::Agent, release: &Release) -> Result<Sums> {
 
     let body = agent
         .get(&sums_asset.browser_download_url)
-        .header("User-Agent", "raw-photo-editor-update-check")
+        .header("User-Agent", "spiteroom-update-check")
         .call()
         .map_err(|e| UpdateError::DownloadFailed {
             name: SUMS_ASSET_NAME.to_string(),
@@ -111,7 +111,7 @@ pub fn download_verified(
     let result = (|| -> Result<()> {
         let response = agent
             .get(&asset.browser_download_url)
-            .header("User-Agent", "raw-photo-editor-update-check")
+            .header("User-Agent", "spiteroom-update-check")
             .call()
             .map_err(|e| UpdateError::DownloadFailed {
                 name: asset.name.clone(),

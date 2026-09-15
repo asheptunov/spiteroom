@@ -63,6 +63,9 @@ impl Sums {
 mod tests {
     use super::*;
 
+    // Verbatim from the published v0.1.0 SHA256SUMS: these are the names that
+    // release actually shipped, kept as-is through the Spiteroom rename so the
+    // parser stays proven against a real historical file.
     const REAL_V0_1_0: &str = "\
 b56712c1da72de372c544b051701c7ac52ecfb1b0dd17dfbe52879fb173a612a  RawPhotoEditor-0.1.0-x64.msi
 cb7342542273a87069fa08bd3354ac4d4b9823bb15bc4ae4835bf30052f9cf32  RawPhotoEditor-0.1.0-universal.dmg
