@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "453",
+  "section": "Changed",
+  "area": "Installation",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "The app is now called Spiteroom, and your existing catalog and settings move to it automatically the first time you open it."
+}

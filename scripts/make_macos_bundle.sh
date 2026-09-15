@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Assemble RawPhotoEditor.app from an rpe-gui binary, ad-hoc sign it, and wrap
+# Assemble Spiteroom.app from an rpe-gui binary, ad-hoc sign it, and wrap
 # it in a drag-to-/Applications DMG.
 #
 # Usage:
@@ -8,8 +8,8 @@
 #     --binary <path-to-rpe-gui> --out-dir <dir>
 #
 # Produces:
-#   <out-dir>/RawPhotoEditor.app          (staged, signed)
-#   <out-dir>/RawPhotoEditor-X.Y.Z-<arch>.dmg
+#   <out-dir>/Spiteroom.app          (staged, signed)
+#   <out-dir>/Spiteroom-X.Y.Z-<arch>.dmg
 #
 # The <arch> suffix is derived from the binary via `lipo -archs`: a single-slice
 # binary is named for its own arch ("arm64", "x86_64"); a fat binary with more
@@ -102,8 +102,8 @@ stage="$out_dir/dmg-stage"
 rm -rf "$stage"
 mkdir -p "$stage"
 
-app="$stage/RawPhotoEditor.app"
-mkdir -p "$app/Contents/MacOS"
+app="$stage/Spiteroom.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 sed "s/__PRODUCT_VERSION__/$version/g" "$plist_template" >"$app/Contents/Info.plist"
 
@@ -117,6 +117,15 @@ fi
 # silently fail to launch.
 install -m 0755 "$binary" "$app/Contents/MacOS/rpe-gui"
 
+# The icon Info.plist's CFBundleIconFile names. Without it the app shows the
+# generic blank-document icon in Finder and the Dock.
+icon="$script_dir/../assets/brand/Spiteroom.icns"
+if [[ ! -f "$icon" ]]; then
+	echo "brand icon not found: $icon" >&2
+	exit 2
+fi
+install -m 0644 "$icon" "$app/Contents/Resources/Spiteroom.icns"
+
 # Sign LAST: any modification to the bundle after signing invalidates it. Not
 # --deep: the bundle has exactly one Mach-O, so ad-hoc signing the bundle root
 # is sufficient.
@@ -125,14 +134,14 @@ codesign --verify --strict --verbose=2 "$app"
 
 ln -sf /Applications "$stage/Applications"
 
-dmg="$out_dir/RawPhotoEditor-$version-$arch_suffix.dmg"
+dmg="$out_dir/Spiteroom-$version-$arch_suffix.dmg"
 rm -f "$dmg"
 
 # hdiutil create intermittently reports "Resource busy" on GitHub runners; retry.
 attempt=1
 max_attempts=3
 until hdiutil create \
-	-volname RawPhotoEditor \
+	-volname Spiteroom \
 	-srcfolder "$stage" \
 	-ov \
 	-format UDZO \

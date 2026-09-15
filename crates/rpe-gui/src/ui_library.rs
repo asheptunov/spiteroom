@@ -10,7 +10,14 @@ impl RpeApp {
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top_bar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("RawPhotoEditor");
+                // The head mark plus a text wordmark. The artwork's own
+                // lettering is unreadable at this size, so the name is drawn as
+                // text and the art carries the character. egui caches textures
+                // by name, so this re-uses one upload across frames.
+                let mark = branding::texture(ui.ctx(), "brand_mark", branding::ICON_PNG);
+                let size = ui.text_style_height(&egui::TextStyle::Heading) * 1.5;
+                branding::art_on_plate(ui, &mark, egui::vec2(size, size));
+                ui.heading(branding::APP_NAME);
                 ui.separator();
 
                 // File menu — export lives here (Lightroom-style), not inline
@@ -53,6 +60,10 @@ impl RpeApp {
                     }
                     if ui.button("Settings...").clicked() {
                         self.open_settings_overlay();
+                        ui.close();
+                    }
+                    if ui.button(format!("About {}", branding::APP_NAME)).clicked() {
+                        self.overlays.about = true;
                         ui.close();
                     }
                     if ui

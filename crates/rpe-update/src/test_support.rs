@@ -57,7 +57,7 @@ pub fn sample_release(tag: &str) -> Release {
         html_url: format!("https://github.com/asheptunov/raw-photo-editor/releases/tag/{tag}"),
         body: "release notes".into(),
         assets: vec![ReleaseAsset {
-            name: "RawPhotoEditor-x64.msi".into(),
+            name: "Spiteroom-x64.msi".into(),
             browser_download_url: "https://example.invalid/asset.msi".into(),
             size: 1,
         }],

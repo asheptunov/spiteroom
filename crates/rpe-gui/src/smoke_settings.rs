@@ -115,9 +115,7 @@ fn check_now_reports_up_to_date() {
     ));
     assert!(harness.state().update_flow.state.last_check.is_some());
     harness.run();
-    assert!(harness
-        .query_by_label("RawPhotoEditor is up to date.")
-        .is_some());
+    assert!(harness.query_by_label("Spiteroom is up to date.").is_some());
 }
 
 /// Drives the Updates tab's `Available` rendering directly through the
@@ -138,7 +136,7 @@ fn updates_tab_renders_an_available_outcome_with_a_release_link() {
         html_url: "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v999.0.0".into(),
         body: "Notes: something changed.".into(),
         assets: vec![rpe_update::ReleaseAsset {
-            name: "RawPhotoEditor-999.0.0-x64.msi".into(),
+            name: "Spiteroom-999.0.0-x64.msi".into(),
             browser_download_url: "https://example.invalid/msi".into(),
             size: 1,
         }],

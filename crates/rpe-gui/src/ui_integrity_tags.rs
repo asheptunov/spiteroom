@@ -302,7 +302,7 @@ impl RpeApp {
             return;
         }
         self.status = match &outcome {
-            UpdateCheckOutcome::UpToDate => "RawPhotoEditor is up to date".to_string(),
+            UpdateCheckOutcome::UpToDate => format!("{} is up to date", branding::APP_NAME),
             UpdateCheckOutcome::Available { version, .. } => {
                 format!("Update available: v{version}")
             }

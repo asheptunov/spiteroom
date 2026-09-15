@@ -11,7 +11,10 @@ use rpe_diagnostics::{
 
 use crate::settings::Settings;
 
-pub(crate) const DEFAULT_BUNDLE_NAME: &str = "raw-photo-editor.spiteroom-diagnostics.zip";
+/// The filename offered in the save dialog. Must end with [`BUNDLE_SUFFIX`],
+/// or [`bundle_path`] appends a second copy of it.
+pub(crate) const DEFAULT_BUNDLE_NAME: &str = "support.spiteroom-diagnostics.zip";
+/// Matched when reopening a bundle, so it must stay stable.
 const BUNDLE_SUFFIX: &str = ".spiteroom-diagnostics.zip";
 
 #[derive(Clone, Debug)]
@@ -187,6 +190,32 @@ pub(crate) fn bundle_path(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The save dialog's default name must already carry the suffix, or
+    /// `bundle_path` appends a second copy and the user is offered
+    /// `...-diagnostics.zip.spiteroom-diagnostics.zip`. The Spiteroom rename
+    /// broke exactly this by dropping the name's stem.
+    #[test]
+    fn default_bundle_name_is_not_double_suffixed() {
+        assert!(
+            DEFAULT_BUNDLE_NAME.ends_with(BUNDLE_SUFFIX),
+            "{DEFAULT_BUNDLE_NAME} must end with {BUNDLE_SUFFIX}"
+        );
+        let path = bundle_path(PathBuf::from(DEFAULT_BUNDLE_NAME));
+        assert_eq!(
+            path,
+            PathBuf::from(DEFAULT_BUNDLE_NAME),
+            "an already-suffixed name must pass through unchanged"
+        );
+    }
+
+    /// A name the user typed without the suffix still gets exactly one.
+    #[test]
+    fn bundle_path_appends_a_missing_suffix_once() {
+        let path = bundle_path(PathBuf::from("my-report"));
+        assert_eq!(path, PathBuf::from(format!("my-report{BUNDLE_SUFFIX}")));
+        assert_eq!(bundle_path(path.clone()), path, "appending is idempotent");
+    }
 
     #[test]
     fn collection_uses_only_allowlisted_settings_and_newest_panic() {

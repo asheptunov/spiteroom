@@ -86,7 +86,7 @@ impl ReleaseFeed for GitHubReleaseFeed {
             .agent
             .get(&url)
             // GitHub's REST API requires a User-Agent on every request.
-            .header("User-Agent", "raw-photo-editor-update-check")
+            .header("User-Agent", "spiteroom-update-check")
             .header("Accept", "application/vnd.github+json")
             .call()
             .map_err(map_transport_error)?;

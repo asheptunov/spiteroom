@@ -64,7 +64,7 @@ fn reviewed_panic_reaches_loopback_and_is_acknowledged_after_receipt() {
             diagnostic_attachment: false,
         },
         Payload::PanicReport(PanicReport {
-            summary: "RawPhotoEditor panic".into(),
+            summary: "Spiteroom panic".into(),
             panic_message: "controlled panic".into(),
             backtrace_attached: false,
         }),

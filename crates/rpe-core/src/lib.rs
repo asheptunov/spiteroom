@@ -1,6 +1,6 @@
 //! # rpe-core
 //!
-//! The engine core for RawPhotoEditor — fully decoupled from any view. It owns:
+//! The engine core for Spiteroom — fully decoupled from any view. It owns:
 //!   * RAW decoding ([`raw`]) and a view-agnostic [`metadata`] model,
 //!   * the non-destructive [`develop`] edit model, and
 //!   * the [`render`] pipeline seam (currently a shell).

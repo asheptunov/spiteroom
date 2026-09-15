@@ -1,6 +1,6 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <?define Manufacturer = "RawPhotoEditor" ?>
-  <?define ProductName = "RawPhotoEditor" ?>
+  <?define Manufacturer = "Spiteroom" ?>
+  <?define ProductName = "Spiteroom" ?>
 
   <Package
     Name="$(var.ProductName)"
@@ -8,48 +8,50 @@
     Version="$(var.ProductVersion)"
     Manufacturer="$(var.Manufacturer)"
     UpgradeCode="{9F852E2B-0F46-4D28-A4D4-109A7C639693}">
-    <SummaryInformation Description="RawPhotoEditor Windows installer" Manufacturer="$(var.Manufacturer)" />
+    <SummaryInformation Description="Spiteroom Windows installer" Manufacturer="$(var.Manufacturer)" />
 
     <MajorUpgrade
       AllowSameVersionUpgrades="yes"
-      DowngradeErrorMessage="A newer version of RawPhotoEditor is already installed." />
+      DowngradeErrorMessage="A newer version of Spiteroom is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <Property Id="ARPPRODUCTICON" Value="RawPhotoEditorIcon" />
-    <Icon Id="RawPhotoEditorIcon" SourceFile="$(var.SourceExe)" />
+    <Property Id="ARPPRODUCTICON" Value="SpiteroomIcon" />
+    <!-- The brand mark, so Add/Remove Programs and the shell show the cat
+         rather than the bare executable's default icon. -->
+    <Icon Id="SpiteroomIcon" SourceFile="assetsrand\spiteroom.ico" />
 
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="wix\License.rtf" />
 
-    <Feature Id="MainFeature" Title="RawPhotoEditor" Level="1">
+    <Feature Id="MainFeature" Title="Spiteroom" Level="1">
       <ComponentGroupRef Id="ApplicationComponents" />
     </Feature>
   </Package>
 
   <Fragment>
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="RawPhotoEditor" />
+      <Directory Id="INSTALLFOLDER" Name="Spiteroom" />
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="ApplicationProgramsFolder" Name="RawPhotoEditor" />
+      <Directory Id="ApplicationProgramsFolder" Name="Spiteroom" />
     </StandardDirectory>
   </Fragment>
 
   <Fragment>
     <ComponentGroup Id="ApplicationComponents" Directory="INSTALLFOLDER">
       <Component Id="GuiExecutable" Guid="{19F99F57-2BBD-4D51-A040-F1BFCE190F22}" Bitness="always64">
-        <File Id="RawPhotoEditorExe" Source="$(var.SourceExe)" KeyPath="yes" />
+        <File Id="SpiteroomExe" Source="$(var.SourceExe)" KeyPath="yes" />
         <Shortcut
           Id="StartMenuShortcut"
           Directory="ApplicationProgramsFolder"
-          Name="RawPhotoEditor"
-          Description="Launch RawPhotoEditor"
-          Target="[#RawPhotoEditorExe]"
+          Name="Spiteroom"
+          Description="Launch Spiteroom"
+          Target="[#SpiteroomExe]"
           WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveStartMenuFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
         <RegistryValue
           Root="HKLM"
-          Key="Software\RawPhotoEditor\RawPhotoEditor"
+          Key="Software\Spiteroom\Spiteroom"
           Name="installed"
           Type="integer"
           Value="1" />

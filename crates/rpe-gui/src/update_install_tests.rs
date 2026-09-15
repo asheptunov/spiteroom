@@ -96,7 +96,7 @@ fn install_is_supported_on_macos() {
 #[test]
 fn install_asset_downloads_and_verifies() {
     let msi_bytes = b"pretend this is an MSI".to_vec();
-    let msi_name = "RawPhotoEditor-9.9.9-x64.msi";
+    let msi_name = "Spiteroom-9.9.9-x64.msi";
     let digest = hex(Sha256::digest(&msi_bytes));
     let sums_body = format!("{digest}  {msi_name}\n").into_bytes();
     let base = serve_files(vec![
@@ -129,7 +129,7 @@ fn install_asset_downloads_and_verifies() {
 #[test]
 fn install_asset_fails_on_checksum_mismatch() {
     let msi_bytes = b"the real bytes".to_vec();
-    let msi_name = "RawPhotoEditor-9.9.9-x64.msi";
+    let msi_name = "Spiteroom-9.9.9-x64.msi";
     let wrong_digest = "0".repeat(64);
     let sums_body = format!("{wrong_digest}  {msi_name}\n").into_bytes();
     let base = serve_files(vec![

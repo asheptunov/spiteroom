@@ -1,6 +1,6 @@
 //! # rpe-update
 //!
-//! Update-check domain logic for RawPhotoEditor: given a [`Channel`], fetch
+//! Update-check domain logic for Spiteroom: given a [`Channel`], fetch
 //! the latest release from a [`ReleaseFeed`], compare its [`Version`] against
 //! the running build (`CARGO_PKG_VERSION`), and pick the right platform
 //! [`asset::Platform`] artifact. Headlessly testable, no GUI dependency — the

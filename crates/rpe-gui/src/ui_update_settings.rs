@@ -48,7 +48,10 @@ impl RpeApp {
             return;
         }
 
-        self.status = "Update installer launched — closing RawPhotoEditor…".into();
+        self.status = format!(
+            "Update installer launched — closing {}…",
+            branding::APP_NAME
+        );
         logging::log_line(format!(
             "handed off to installer {}; exiting for update",
             path.display()

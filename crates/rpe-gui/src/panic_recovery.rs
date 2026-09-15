@@ -43,7 +43,7 @@ impl PanicReview {
         let location = rpe_diagnostics::redact_text(&capture.location, redaction);
         let message = rpe_diagnostics::redact_text(&capture.panic_message, redaction);
         let summary = bounded_text(
-            &format!("RawPhotoEditor panic at {location}"),
+            &format!("{} panic at {location}", crate::branding::APP_NAME),
             MAX_LONG_TEXT_BYTES,
         );
         let panic_message = bounded_text(
@@ -202,7 +202,7 @@ impl PanicRecoveryFlow {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_max_width(320.0);
-                    ui.heading("RawPhotoEditor closed unexpectedly");
+                    ui.heading(format!("{} closed unexpectedly", crate::branding::APP_NAME));
                     ui.label("A crash report is available. Nothing has been sent.");
                     ui.horizontal(|ui| {
                         review = ui.button("Review…").clicked();

@@ -184,7 +184,7 @@ fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
 }
 
 /// Software tag written into extracted DNGs.
-pub const DNG_SOFTWARE: &str = "raw-photo-editor";
+pub const DNG_SOFTWARE: &str = "Spiteroom";
 
 /// Extract one frame of a multi-frame roll (burst) file into a **standalone,
 /// single-frame DNG** at `dst`, then verify the DNG is faithful — it must

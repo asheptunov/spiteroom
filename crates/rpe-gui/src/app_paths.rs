@@ -1,11 +1,22 @@
-//! Per-user filesystem locations for RawPhotoEditor GUI state.
+//! Per-user filesystem locations for Spiteroom GUI state.
+//!
+//! These directories are named for the product, not the crates. Builds before
+//! the rename stored everything under the old working name, so
+//! [`migrate_legacy_dir`] moves such a directory across on first launch --
+//! otherwise an upgrade would silently present an empty catalog.
 
-use std::{ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, path::Path, path::PathBuf};
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-const APP_DIR: &str = "RawPhotoEditor";
+const APP_DIR: &str = "Spiteroom";
 #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-const UNIX_APP_DIR: &str = "raw-photo-editor";
+const UNIX_APP_DIR: &str = "spiteroom";
+
+/// Pre-rename directory names, checked only to migrate away from them.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+const LEGACY_APP_DIR: &str = "RawPhotoEditor";
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+const LEGACY_UNIX_APP_DIR: &str = "raw-photo-editor";
 
 pub fn data_dir() -> PathBuf {
     data_dir_from(
@@ -70,6 +81,94 @@ pub fn data_dir_from(
     PathBuf::from(".")
 }
 
+/// The pre-rename data directory for the same inputs, or `None` on platforms
+/// where no old location applies.
+#[allow(unused_variables)]
+pub fn legacy_data_dir_from(
+    local_app_data: Option<OsString>,
+    xdg_data_home: Option<OsString>,
+    home: Option<OsString>,
+) -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        local_app_data.map(|base| PathBuf::from(base).join(LEGACY_APP_DIR))
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        home.map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join(LEGACY_APP_DIR)
+        })
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        if let Some(base) = xdg_data_home {
+            Some(PathBuf::from(base).join(LEGACY_UNIX_APP_DIR))
+        } else {
+            home.map(|home| {
+                PathBuf::from(home)
+                    .join(".local")
+                    .join("share")
+                    .join(LEGACY_UNIX_APP_DIR)
+            })
+        }
+    }
+}
+
+/// Move a pre-rename directory to its new home, once.
+///
+/// Deliberately conservative: it acts only when the old directory exists and
+/// the new one does not, so it can never merge two states or overwrite current
+/// data. A failed rename is reported to the caller rather than being fatal --
+/// the app still starts, just with a fresh catalog, which beats refusing to
+/// launch. Returns whether anything moved.
+pub fn migrate_legacy_dir(legacy: &Path, current: &Path) -> std::io::Result<bool> {
+    if !legacy.is_dir() || current.exists() {
+        return Ok(false);
+    }
+    if let Some(parent) = current.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(legacy, current)?;
+    Ok(true)
+}
+
+/// Move pre-rename per-user state to the current directory, once.
+///
+/// **Must run before anything creates the current directory** -- including
+/// logging, which would otherwise make `current` exist and turn this into a
+/// no-op, stranding the user's catalog under the old name. That is why this
+/// returns its outcome instead of logging: the caller runs it first and
+/// reports afterwards, once a log sink exists.
+///
+/// Best effort by design: a failure is reported and ignored, because starting
+/// with an empty catalog beats refusing to launch. See [`migrate_legacy_dir`]
+/// for why it cannot clobber live data.
+pub fn migrate_legacy_app_dir() -> Option<String> {
+    let legacy = legacy_data_dir_from(
+        std::env::var_os("LOCALAPPDATA"),
+        std::env::var_os("XDG_DATA_HOME"),
+        std::env::var_os("HOME"),
+    )?;
+    let current = data_dir();
+    match migrate_legacy_dir(&legacy, &current) {
+        Ok(true) => Some(format!(
+            "migrated existing data from {} to {}",
+            legacy.display(),
+            current.display()
+        )),
+        Ok(false) => None,
+        Err(e) => Some(format!(
+            "could not migrate existing data from {}: {e}",
+            legacy.display()
+        )),
+    }
+}
+
 #[allow(unused_variables)]
 pub fn config_dir_from(
     app_data: Option<OsString>,
@@ -98,7 +197,7 @@ pub fn config_dir_from(
     }
 }
 
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -110,10 +209,7 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(
-            path,
-            PathBuf::from(r"C:\Users\me\AppData\Local\RawPhotoEditor")
-        );
+        assert_eq!(path, PathBuf::from(r"C:\Users\me\AppData\Local\Spiteroom"));
     }
 
     #[cfg(target_os = "windows")]
@@ -126,7 +222,78 @@ mod tests {
         );
         assert_eq!(
             path,
-            Some(PathBuf::from(r"C:\Users\me\AppData\Roaming\RawPhotoEditor"))
+            Some(PathBuf::from(r"C:\Users\me\AppData\Roaming\Spiteroom"))
         );
+    }
+
+    /// The whole point of the rename: no user-visible path says the old name.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn current_paths_do_not_mention_the_internal_name() {
+        let data = data_dir_from(
+            Some(OsString::from(r"C:\Users\me\AppData\Local")),
+            None,
+            None,
+        );
+        assert!(!data.to_string_lossy().contains("RawPhotoEditor"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn legacy_dir_is_the_pre_rename_location() {
+        let legacy = legacy_data_dir_from(
+            Some(OsString::from(r"C:\Users\me\AppData\Local")),
+            None,
+            None,
+        );
+        assert_eq!(
+            legacy,
+            Some(PathBuf::from(r"C:\Users\me\AppData\Local\RawPhotoEditor"))
+        );
+    }
+
+    #[test]
+    fn migration_moves_an_existing_legacy_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join("RawPhotoEditor");
+        let current = tmp.path().join("Spiteroom");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("catalog.rpedb"), b"catalog").unwrap();
+
+        assert!(migrate_legacy_dir(&legacy, &current).unwrap());
+        assert!(!legacy.exists());
+        assert_eq!(
+            std::fs::read(current.join("catalog.rpedb")).unwrap(),
+            b"catalog"
+        );
+    }
+
+    /// Never merge or clobber: an existing current directory wins outright.
+    #[test]
+    fn migration_leaves_current_data_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join("RawPhotoEditor");
+        let current = tmp.path().join("Spiteroom");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("catalog.rpedb"), b"old").unwrap();
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::write(current.join("catalog.rpedb"), b"new").unwrap();
+
+        assert!(!migrate_legacy_dir(&legacy, &current).unwrap());
+        assert_eq!(
+            std::fs::read(current.join("catalog.rpedb")).unwrap(),
+            b"new"
+        );
+        assert!(legacy.exists(), "legacy data should be left for the user");
+    }
+
+    #[test]
+    fn migration_is_a_no_op_without_legacy_data() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join("RawPhotoEditor");
+        let current = tmp.path().join("Spiteroom");
+
+        assert!(!migrate_legacy_dir(&legacy, &current).unwrap());
+        assert!(!current.exists());
     }
 }

@@ -40,8 +40,11 @@ impl Platform {
 
 /// Picks the release asset matching `platform` from a release's asset list,
 /// by file extension (`.msi` on Windows, `.dmg` on macOS — see
-/// `.github/workflows/release.yml`'s `raw-photo-editor-windows-msi` /
-/// `raw-photo-editor-macos-dmg` artifacts).
+/// `.github/workflows/release.yml`'s `spiteroom-windows-msi` /
+/// `spiteroom-macos-dmg` artifacts).
+///
+/// Matching on extension rather than filename is what let the product rename
+/// ship without breaking in-place updates for already-installed copies.
 ///
 /// Returns `None` if no asset has a matching extension, e.g. a release
 /// missing that platform's artifact.
@@ -69,26 +72,26 @@ mod tests {
     #[test]
     fn selects_msi_on_windows() {
         let assets = vec![
-            asset("RawPhotoEditor-1.0.0-x64.msi"),
-            asset("RawPhotoEditor-1.0.0.dmg"),
+            asset("Spiteroom-1.0.0-x64.msi"),
+            asset("Spiteroom-1.0.0.dmg"),
         ];
         let picked = select_asset(&assets, Platform::WindowsX64).unwrap();
-        assert_eq!(picked.name, "RawPhotoEditor-1.0.0-x64.msi");
+        assert_eq!(picked.name, "Spiteroom-1.0.0-x64.msi");
     }
 
     #[test]
     fn selects_dmg_on_macos() {
         let assets = vec![
-            asset("RawPhotoEditor-1.0.0-x64.msi"),
-            asset("RawPhotoEditor-1.0.0.dmg"),
+            asset("Spiteroom-1.0.0-x64.msi"),
+            asset("Spiteroom-1.0.0.dmg"),
         ];
         let picked = select_asset(&assets, Platform::MacOs).unwrap();
-        assert_eq!(picked.name, "RawPhotoEditor-1.0.0.dmg");
+        assert_eq!(picked.name, "Spiteroom-1.0.0.dmg");
     }
 
     #[test]
     fn no_matching_asset_returns_none() {
-        let assets = vec![asset("RawPhotoEditor-1.0.0-x64.msi")];
+        let assets = vec![asset("Spiteroom-1.0.0-x64.msi")];
         assert!(select_asset(&assets, Platform::MacOs).is_none());
     }
 
@@ -99,15 +102,15 @@ mod tests {
 
     #[test]
     fn extension_match_is_case_insensitive() {
-        let assets = vec![asset("RawPhotoEditor-1.0.0.DMG")];
+        let assets = vec![asset("Spiteroom-1.0.0.DMG")];
         assert!(select_asset(&assets, Platform::MacOs).is_some());
     }
 
     #[test]
     fn ignores_asset_with_no_extension() {
-        let assets = vec![asset("SHA256SUMS"), asset("RawPhotoEditor-1.0.0.dmg")];
+        let assets = vec![asset("SHA256SUMS"), asset("Spiteroom-1.0.0.dmg")];
         let picked = select_asset(&assets, Platform::MacOs).unwrap();
-        assert_eq!(picked.name, "RawPhotoEditor-1.0.0.dmg");
+        assert_eq!(picked.name, "Spiteroom-1.0.0.dmg");
     }
 
     #[test]

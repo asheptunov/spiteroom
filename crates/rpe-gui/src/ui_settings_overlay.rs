@@ -207,7 +207,7 @@ impl RpeApp {
                             ui.add_space(4.0);
                             match outcome {
                                 UpdateCheckOutcome::UpToDate => {
-                                    ui.label("RawPhotoEditor is up to date.");
+                                    ui.label(format!("{} is up to date.", branding::APP_NAME));
                                 }
                                 UpdateCheckOutcome::Available { version, release } => {
                                     ui.colored_label(

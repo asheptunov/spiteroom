@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Preflight and verification for a RawPhotoEditor release.
+# Preflight and verification for a Spiteroom release.
 #
 # Usage:
 #   release-check.sh --version X.Y.Z [--verify-mirror]
@@ -92,7 +92,7 @@ fail() {
 }
 section() { printf '\n== %s\n' "$*"; }
 
-printf 'RawPhotoEditor release check — %s\n' "$tag"
+printf 'Spiteroom release check — %s\n' "$tag"
 
 # ---------------------------------------------------------------- tools/auth
 section "Tooling and authentication"

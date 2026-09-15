@@ -1,4 +1,4 @@
-//! `rpe` — command-line driver for the RawPhotoEditor engine.
+//! `rpe` — command-line driver for the Spiteroom engine.
 //!
 //! This is intentionally a thin shell over `rpe-core` + `rpe-catalog`: it's our
 //! headless test surface and the reference "view" until a GUI exists. Every
@@ -20,7 +20,7 @@ use rpe_core::{
 };
 
 #[derive(Parser)]
-#[command(name = "rpe", version, about = "RawPhotoEditor engine CLI")]
+#[command(name = "rpe", version, about = "Spiteroom engine CLI")]
 struct Cli {
     /// Path to the catalog database.
     #[arg(long, global = true, default_value = "catalog.rpedb")]

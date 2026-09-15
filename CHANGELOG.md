@@ -1,12 +1,18 @@
 # Changelog
 
-All notable user-facing changes to RawPhotoEditor are recorded here. The
+All notable user-facing changes to Spiteroom are recorded here. The
 format follows the spirit of Keep a Changelog, and release versions follow
 SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Added
+
+- Updates: Check which version you are running, and see the app's cat artwork and its artist credit, in the new About Spiteroom window.
+
+### Changed
+
+- Installation: The app is now called Spiteroom, and your existing catalog and settings move to it automatically the first time you open it.
 
 ## 0.3.0 - 2026-09-14
 

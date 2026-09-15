@@ -1,9 +1,9 @@
-# Releasing RawPhotoEditor
+# Releasing Spiteroom
 
 This project ships user-facing builds from SemVer tags named `vX.Y.Z`. Build
 artifacts are packaged as a GitHub Release (two installers for `rpe-gui`: a
 Windows MSI, built with WiX Toolset 7 via `wix build`, and a macOS DMG — an
-Apple Silicon (arm64) `RawPhotoEditor.app` you drag to `/Applications`,
+Apple Silicon (arm64) `Spiteroom.app` you drag to `/Applications`,
 assembled by `scripts/make_macos_bundle.sh`).
 
 The **update feed and client downloads** are a separate, public mirror:
@@ -33,7 +33,7 @@ what installed clients actually see. See "Publish to the GitLab mirror" below.
   note the expected first-launch warnings in release notes. Windows shows an
   unknown-publisher warning; macOS Gatekeeper blocks the app on first launch
   (open it with right-click → Open, or clear the quarantine attribute with
-  `xattr -dr com.apple.quarantine /Applications/RawPhotoEditor.app`).
+  `xattr -dr com.apple.quarantine /Applications/Spiteroom.app`).
 
 ## Changelog policy
 
@@ -81,15 +81,15 @@ New-Item -ItemType Directory -Force target\wix | Out-Null
   -d ProductVersion=$version `
   -d SourceExe=$sourceExe `
   -ext WixToolset.UI.wixext `
-  -out "target\wix\RawPhotoEditor-$version-x64.msi" `
-  "wix\RawPhotoEditor.wxs"
+  -out "target\wix\Spiteroom-$version-x64.msi" `
+  "wix\Spiteroom.wxs"
 ```
 
 Install and uninstall the generated MSI from an elevated shell. Resolve the MSI
 path first so PowerShell passes a normal absolute path to Windows Installer:
 
 ```powershell
-$msi = (Resolve-Path "target\wix\RawPhotoEditor-0.1.0-x64.msi").Path
+$msi = (Resolve-Path "target\wix\Spiteroom-0.1.0-x64.msi").Path
 Start-Process msiexec.exe -ArgumentList @("/i", $msi) -Wait
 Start-Process msiexec.exe -ArgumentList @("/x", $msi) -Wait
 ```
@@ -113,10 +113,10 @@ overridable via `RPE_UPDATE_FEED_BASE_URL`.
    ```powershell
    $rel = "target\stub-release"
    New-Item -ItemType Directory -Force $rel | Out-Null
-   Copy-Item "target\wix\RawPhotoEditor-0.2.0-x64.msi" $rel
+   Copy-Item "target\wix\Spiteroom-0.2.0-x64.msi" $rel
    # SHA256SUMS must use `shasum -a 256 --text` shape: `<hex><2 spaces><name>`
-   $h = (Get-FileHash "$rel\RawPhotoEditor-0.2.0-x64.msi" -Algorithm SHA256).Hash.ToLower()
-   "$h  RawPhotoEditor-0.2.0-x64.msi" | Set-Content -Encoding ascii "$rel\SHA256SUMS"
+   $h = (Get-FileHash "$rel\Spiteroom-0.2.0-x64.msi" -Algorithm SHA256).Hash.ToLower()
+   "$h  Spiteroom-0.2.0-x64.msi" | Set-Content -Encoding ascii "$rel\SHA256SUMS"
    ```
 
 2. **Install the lower version** (`msiexec /i` per above) so a real product is
@@ -136,8 +136,8 @@ overridable via `RPE_UPDATE_FEED_BASE_URL`.
    from the Start Menu and confirm the version is now 0.2.0.
 
 5. **Confirm data is preserved:** the catalog
-   (`%LOCALAPPDATA%\RawPhotoEditor\catalog.rpedb`), logs, roaming settings, and
-   keybindings (`%APPDATA%\RawPhotoEditor\`) are untouched by the
+   (`%LOCALAPPDATA%\Spiteroom\catalog.rpedb`), logs, roaming settings, and
+   keybindings (`%APPDATA%\Spiteroom\`) are untouched by the
    `MajorUpgrade` — see "Installed app data and upgrades" below.
 
 **Relaunch story:** the app does *not* auto-relaunch after the update. Because
@@ -157,7 +157,7 @@ x86_64 leg without first confirming that `ort` ships an x86_64 macOS runtime
 again. `.github/workflows/release.yml` builds `aarch64-apple-darwin` only, and
 `scripts/make_macos_bundle.sh` names the DMG for the arch its input binary
 actually contains (from `lipo -archs`), so a release DMG is
-`RawPhotoEditor-X.Y.Z-arm64.dmg` with no rename step.
+`Spiteroom-X.Y.Z-arm64.dmg` with no rename step.
 
 The suffix is cosmetic to installed clients: `rpe_update`'s `select_asset`
 (`crates/rpe-update/src/asset.rs`) matches release assets by file extension
@@ -175,26 +175,26 @@ bash scripts/make_macos_bundle.sh \
   --out-dir target/macos
 ```
 
-The script assembles `target/macos/dmg-stage/RawPhotoEditor.app` (ad-hoc
-signed), then produces `target/macos/RawPhotoEditor-$version-<arch>.dmg` and
+The script assembles `target/macos/dmg-stage/Spiteroom.app` (ad-hoc
+signed), then produces `target/macos/Spiteroom-$version-<arch>.dmg` and
 prints the path it wrote. The `cargo build --release` above is native, so
 `<arch>` is `arm64` on an Apple Silicon mac. Verify it:
 
 ```bash
-plutil -lint target/macos/dmg-stage/RawPhotoEditor.app/Contents/Info.plist
-codesign --verify --strict --verbose=2 target/macos/dmg-stage/RawPhotoEditor.app
+plutil -lint target/macos/dmg-stage/Spiteroom.app/Contents/Info.plist
+codesign --verify --strict --verbose=2 target/macos/dmg-stage/Spiteroom.app
 
-hdiutil attach "target/macos/RawPhotoEditor-$version-arm64.dmg"
-ls /Volumes/RawPhotoEditor                        # RawPhotoEditor.app, Applications
-open /Volumes/RawPhotoEditor/RawPhotoEditor.app   # GUI launches
-hdiutil detach /Volumes/RawPhotoEditor
+hdiutil attach "target/macos/Spiteroom-$version-arm64.dmg"
+ls /Volumes/Spiteroom                        # Spiteroom.app, Applications
+open /Volumes/Spiteroom/Spiteroom.app   # GUI launches
+hdiutil detach /Volumes/Spiteroom
 ```
 
-Install by dragging `RawPhotoEditor.app` onto the `Applications` symlink in the
+Install by dragging `Spiteroom.app` onto the `Applications` symlink in the
 mounted volume. Because the app is ad-hoc signed and not notarized, macOS
 Gatekeeper blocks it on first launch: right-click the app → **Open**, or clear
 the quarantine attribute with
-`xattr -dr com.apple.quarantine /Applications/RawPhotoEditor.app`. Uninstall by
+`xattr -dr com.apple.quarantine /Applications/Spiteroom.app`. Uninstall by
 dragging the app to the Trash (see per-user data below for full cleanup).
 
 ### Testing the in-app one-click update (#184)
@@ -202,7 +202,7 @@ dragging the app to the Trash (see per-user data below for full cleanup).
 The Updates settings tab's **Install update** button downloads the DMG, verifies
 it against the release `SHA256SUMS`, then hands off to a small `/bin/sh` swap
 script and exits. The script waits for the app to quit, `hdiutil attach`es the
-DMG, stages the new `RawPhotoEditor.app` next to the installed one, swaps it in
+DMG, stages the new `Spiteroom.app` next to the installed one, swaps it in
 by rename, detaches, and relaunches the new version. Exercise it end-to-end
 with two DMGs of different versions and a stub feed — no GitHub round-trip,
 since the feed base URL and asset URLs are overridable via
@@ -217,13 +217,13 @@ since the feed base URL and asset URLs are overridable via
    ```bash
    rel="target/stub-release"
    mkdir -p "$rel"
-   cp "target/macos/RawPhotoEditor-0.2.0-arm64.dmg" "$rel/"
+   cp "target/macos/Spiteroom-0.2.0-arm64.dmg" "$rel/"
    # SHA256SUMS uses `shasum -a 256` shape: `<hex><2 spaces><name>`
-   ( cd "$rel" && shasum -a 256 RawPhotoEditor-0.2.0-arm64.dmg > SHA256SUMS )
+   ( cd "$rel" && shasum -a 256 Spiteroom-0.2.0-arm64.dmg > SHA256SUMS )
    ```
 
 2. **Install the lower version** by mounting its DMG and dragging
-   `RawPhotoEditor.app` to `/Applications` (or `~/Applications` — the swap
+   `Spiteroom.app` to `/Applications` (or `~/Applications` — the swap
    resolves the *running* bundle, so test a non-`/Applications` install too).
 
 3. **Serve the stub release** so the feed's `/releases/latest` returns the 0.2.0
@@ -241,7 +241,7 @@ since the feed base URL and asset URLs are overridable via
    Gatekeeper first-launch block** (see below).
 
 5. **Confirm data is preserved:** the per-user directory
-   `~/Library/Application Support/RawPhotoEditor/` (catalog `catalog.rpedb`,
+   `~/Library/Application Support/Spiteroom/` (catalog `catalog.rpedb`,
    `logs/`, keybindings) is untouched by the swap — the script only replaces the
    `.app` bundle, never the app-support folder. See "Installed app data and
    upgrades" below.
@@ -262,28 +262,28 @@ attached image by our script rather than by a quarantining agent, so the swapped
 bundle launches without the first-launch block. **Verified on macOS hardware
 (#184):** a stub-served 0.2.0 DMG downloaded by the app carried no
 `com.apple.quarantine`; after the swap, the installed
-`RawPhotoEditor.app` reported `CFBundleShortVersionString` 0.2.0, had **no
+`Spiteroom.app` reported `CFBundleShortVersionString` 0.2.0, had **no
 quarantine attribute** (so it relaunched without the first-launch block), and
 `codesign --verify --strict` still passed (the ad-hoc signature copied intact).
-`~/Library/Application Support/RawPhotoEditor/` was untouched — the swap only
+`~/Library/Application Support/Spiteroom/` was untouched — the swap only
 ever renames the `.app` bundle.
 
 ## Installed app data and upgrades
 
 The installed Windows GUI uses per-user writable locations:
 
-- Catalog and local app data: `%LOCALAPPDATA%\RawPhotoEditor\catalog.rpedb`
-- Logs and panic reports: `%LOCALAPPDATA%\RawPhotoEditor\logs\`
-- Keybindings and roaming settings: `%APPDATA%\RawPhotoEditor\keybindings.txt`
+- Catalog and local app data: `%LOCALAPPDATA%\Spiteroom\catalog.rpedb`
+- Logs and panic reports: `%LOCALAPPDATA%\Spiteroom\logs\`
+- Keybindings and roaming settings: `%APPDATA%\Spiteroom\keybindings.txt`
 
 The installed macOS GUI keeps all per-user state under one directory:
 
 - Catalog, logs, panic reports, and keybindings:
-  `~/Library/Application Support/RawPhotoEditor/` (catalog `catalog.rpedb`,
+  `~/Library/Application Support/Spiteroom/` (catalog `catalog.rpedb`,
   `logs/`, and keybindings).
 
-Uninstalling by dragging `RawPhotoEditor.app` to the Trash leaves that folder in
-place. Deleting `~/Library/Application Support/RawPhotoEditor/` is the full
+Uninstalling by dragging `Spiteroom.app` to the Trash leaves that folder in
+place. Deleting `~/Library/Application Support/Spiteroom/` is the full
 cleanup.
 
 The command-line catalog path remains available for development and explicit
@@ -303,12 +303,12 @@ Use the release workflow's manual dispatch before the first real tag release:
 1. Open the `Release` workflow in GitHub Actions.
 2. Run it with a SemVer version such as `0.1.0`; manual runs build artifacts
    without publishing a GitHub Release (the `publish` job is skipped).
-3. Confirm both the `raw-photo-editor-windows-msi` and
-   `raw-photo-editor-macos-dmg` artifacts are produced.
+3. Confirm both the `spiteroom-windows-msi` and
+   `spiteroom-macos-dmg` artifacts are produced.
 4. Windows: download the MSI, install it on a clean Windows machine or VM,
-   confirm RawPhotoEditor starts from the Start Menu and appears in Windows
+   confirm Spiteroom starts from the Start Menu and appears in Windows
    Installed apps, then uninstall it and confirm the app is removed.
-5. macOS: download the DMG, mount it, drag `RawPhotoEditor.app` to
+5. macOS: download the DMG, mount it, drag `Spiteroom.app` to
    `Applications`, launch it (right-click → Open on first launch), and confirm
    it runs on Apple Silicon; uninstall by moving it to the Trash. (Intel macOS
    is no longer supported — see "Local DMG testing" above.)
@@ -362,8 +362,8 @@ and Actions is billing-blocked anyway — see #216) — do it manually with
    ```powershell
    glab release create vX.Y.Z --repo asheptunov/spiteroom-releases --ref main `
      -F changelog-notes.md `
-     <dir>\RawPhotoEditor-X.Y.Z-x64.msi `
-     <dir>\RawPhotoEditor-X.Y.Z-arm64.dmg `
+     <dir>\Spiteroom-X.Y.Z-x64.msi `
+     <dir>\Spiteroom-X.Y.Z-arm64.dmg `
      <dir>\SHA256SUMS
    ```
 
@@ -378,7 +378,7 @@ and Actions is billing-blocked anyway — see #216) — do it manually with
    credentials in the checking shell):
 
    ```bash
-   curl -sIL "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/vX.Y.Z/downloads/RawPhotoEditor-X.Y.Z-x64.msi"
+   curl -sIL "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/vX.Y.Z/downloads/Spiteroom-X.Y.Z-x64.msi"
    ```
 
    Expect a `200` after following the redirect, with `Content-Length`

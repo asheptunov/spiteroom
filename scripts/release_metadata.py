@@ -71,7 +71,7 @@ def validate(root: Path, version: str | None) -> tuple[str, str]:
 
 
 def format_release_notes(version: str, body: str) -> str:
-    return f"RawPhotoEditor {version}\n\n{body}\n"
+    return f"Spiteroom {version}\n\n{body}\n"
 
 
 def main() -> int:

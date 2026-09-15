@@ -21,7 +21,7 @@ pub fn init(log_dir: PathBuf) {
     let _ = fs::create_dir_all(&log_dir);
     let _ = LOG_DIR.set(log_dir);
     install_panic_hook();
-    log_line("RawPhotoEditor starting");
+    log_line(format!("{} starting", crate::branding::APP_NAME));
 }
 
 pub fn log_line(message: impl AsRef<str>) {

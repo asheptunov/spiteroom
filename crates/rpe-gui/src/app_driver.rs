@@ -28,6 +28,7 @@ impl RpeApp {
         self.import_overlay_ui(&ctx);
         self.export_overlay(&ctx);
         self.settings_overlay_ui(&ctx);
+        self.about_overlay_ui(&ctx);
         self.integrity_overlay_ui(&ctx);
         self.diagnostics_overlay_ui(&ctx);
         self.manage_tags_overlay_ui(&ctx);

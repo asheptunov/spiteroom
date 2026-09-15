@@ -1,11 +1,11 @@
 ---
 name: run-rpe
-description: Build, launch, and drive RawPhotoEditor — the rpe-gui desktop app and the rpe CLI. Use to run/start/screenshot the GUI, or to import/list/develop/render RAW files through the CLI to confirm a change works in the real app (not just tests). Windows and macOS.
+description: Build, launch, and drive Spiteroom — the rpe-gui desktop app and the rpe CLI. Use to run/start/screenshot the GUI, or to import/list/develop/render RAW files through the CLI to confirm a change works in the real app (not just tests). Windows and macOS.
 ---
 
-# Run RawPhotoEditor
+# Run Spiteroom
 
-RawPhotoEditor is a Rust workspace: an **egui/eframe desktop GUI** (`rpe-gui`) and
+Spiteroom is a Rust workspace: an **egui/eframe desktop GUI** (`rpe-gui`) and
 a **CLI** (`rpe`) over the same headless engine (`rpe-core` decode/develop/render,
 `rpe-catalog` SQLite catalog). Two drivable surfaces:
 
@@ -125,7 +125,7 @@ the repo root:
 
 ```bash
 # Isolate config/data so the app opens fresh. On macOS the app reads $HOME
-# (app_paths.rs → $HOME/Library/Application Support/RawPhotoEditor), so a fresh
+# (app_paths.rs → $HOME/Library/Application Support/Spiteroom), so a fresh
 # HOME is the whole isolation knob. Override it only on the LAUNCH, not the build.
 ISO="$TMP/gui-home"; rm -rf "$ISO"; mkdir -p "$ISO"
 HOME="$ISO" ./.claude/skills/run-rpe/gui-shot.sh \
@@ -213,7 +213,7 @@ macOS-specific:
 - **No `.exe`.** Binaries are `target/debug/rpe-gui` and `target/debug/rpe`.
 - **Isolation is `HOME`, not `APPDATA`/`LOCALAPPDATA`.** On macOS both data and
   config resolve from `$HOME` (`app_paths.rs`: `$HOME/Library/Application
-  Support/RawPhotoEditor`), so one `HOME=<tmp>` override on the *launch* line
+  Support/Spiteroom`), so one `HOME=<tmp>` override on the *launch* line
   isolates the app. Don't override `HOME` for `cargo build` — it also relocates
   cargo/rustup and triggers a re-download.
 - **Screenshot uses ScreenCaptureKit, not `screencapture -l`.** On macOS 15
@@ -232,7 +232,7 @@ macOS-specific:
 - `rpe-cli.exe: No such file or directory` → use `rpe.exe` (see Gotchas).
 - `gui-shot.ps1` exits `3` (window never appeared) → the build is stale or the app
   crashed on launch; run `target/debug/rpe-gui.exe <catalog>` directly and read the
-  error. Logs also go under `<LOCALAPPDATA>/RawPhotoEditor/logs`.
+  error. Logs also go under `<LOCALAPPDATA>/Spiteroom/logs`.
 - Screenshot is all black / shows the wrong window → you edited the driver back to
   `CopyFromScreen` or dropped the `flags=2` full-content flag. Restore `PrintWindow`.
 - `unexpected argument '--min-stars'` (or similar) → check `rpe <cmd> --help`; the

@@ -101,7 +101,7 @@ impl SubmissionTransport for UreqTransport {
             .post(self.url(route))
             .header(
                 "User-Agent",
-                concat!("raw-photo-editor-intake/", env!("CARGO_PKG_VERSION")),
+                concat!("spiteroom-intake/", env!("CARGO_PKG_VERSION")),
             )
             .header("Content-Type", "application/json")
             .send(request_body)

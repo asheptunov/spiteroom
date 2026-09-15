@@ -1,6 +1,6 @@
 //! # rpe-ai
 //!
-//! AI mask inference for RawPhotoEditor (#176): ONNX subject segmentation via
+//! AI mask inference for Spiteroom (#176): ONNX subject segmentation via
 //! [`ort`] (ONNX Runtime). Fully decoupled from the engine — this crate turns
 //! an RGB image into a `[0,1]` coverage map; `rpe-core` bakes that map into a
 //! [`MaskGeometry::Raster`] component like any other mask geometry, so the

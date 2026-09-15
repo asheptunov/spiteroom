@@ -18,7 +18,7 @@
 #     --bin target/debug/rpe-gui --catalog <path.rpedb> --out <shot.png> [--wait-ms 4000]
 #
 # Isolation: the app persists window/session state under
-# $HOME/Library/Application Support/RawPhotoEditor (see app_paths.rs, macOS
+# $HOME/Library/Application Support/Spiteroom (see app_paths.rs, macOS
 # branch). Set HOME to a fresh dir for the LAUNCH so it opens on the Library grid
 # instead of restoring a stale session. Do NOT override HOME for `cargo build`.
 #

@@ -3,9 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.asheptunov.RawPhotoEditor</string>
+	<string>io.github.asheptunov.Spiteroom</string>
 	<key>CFBundleName</key>
-	<string>RawPhotoEditor</string>
+	<string>Spiteroom</string>
+	<key>CFBundleDisplayName</key>
+	<string>Spiteroom</string>
 	<key>CFBundleExecutable</key>
 	<string>rpe-gui</string>
 	<key>CFBundleShortVersionString</key>
@@ -14,6 +16,8 @@
 	<string>__PRODUCT_VERSION__</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>CFBundleIconFile</key>
+	<string>Spiteroom</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Update-check domain logic for RawPhotoEditor: release feed, version compare, asset selection."
+description = "Update-check domain logic for Spiteroom: release feed, version compare, asset selection."
 
 [dependencies]
 serde.workspace = true
