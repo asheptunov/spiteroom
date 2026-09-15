@@ -68,6 +68,25 @@ mod tests {
         }
     }
 
+    /// The default egui font ships a narrow glyph set, so a decorative
+    /// character renders as a blank box ("tofu") rather than failing loudly.
+    /// This has now been hit twice — the tag chips in `ui_update_settings`
+    /// carry the same note — so the notice's own literals are pinned here.
+    ///
+    /// egui's font data is not reachable from a unit test, so this asserts the
+    /// rule the renderer relies on: the notice uses ASCII only. Loading a font
+    /// with wider coverage is the way to lift it.
+    #[test]
+    fn the_notice_uses_only_glyphs_the_default_font_has() {
+        let source = include_str!("ui_update_notice.rs");
+        for literal in ["✕", "⬆", "✖", "→", "⚠"] {
+            assert!(
+                !source.contains(literal),
+                "{literal:?} has no glyph in egui's default font and renders as                  a blank box; use an ASCII equivalent"
+            );
+        }
+    }
+
     /// The two themes must not share one value — that is exactly the bug.
     #[test]
     fn accent_differs_between_themes() {

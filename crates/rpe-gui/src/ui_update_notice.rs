@@ -64,28 +64,35 @@ impl RpeApp {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     // A fixed width, not just a max: the title row right-aligns
-                    // the ✕ against the frame edge, which needs a width that
+                    // the close button against the frame edge, which needs a width that
                     // does not shrink to fit the content.
                     ui.set_width(300.0);
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.colored_label(
                                 update_notice::accent(ui.visuals()),
-                                egui::RichText::new("⬆ Update available").strong(),
+                                egui::RichText::new("Update available").strong(),
                             );
                             // Right-aligned close, so the title and the
                             // dismiss affordance sit at the frame's two edges
-                            // instead of the ✕ floating mid-line.
+                            // instead of the close button floating mid-line.
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
+                                    // Plain ASCII "x", not a multiplication-sign
+                                    // glyph: the default egui font has no glyph
+                                    // for those and renders a blank box (same
+                                    // idiom as the tag chips in
+                                    // `ui_update_settings`). Pinned by
+                                    // `update_notice`'s glyph test.
+                                    //
                                     // Disabled mid-install: dismissing cannot
                                     // stop a download that still ends in a
                                     // hand-off to the OS installer, so offering
                                     // it would imply a cancel that does not
                                     // exist.
                                     let close = ui
-                                        .add_enabled(!installing, egui::Button::new("✕").small());
+                                        .add_enabled(!installing, egui::Button::new("x").small());
                                     let close = if installing {
                                         close.on_disabled_hover_text(
                                             "The update is downloading — it will install when                                              it finishes",
