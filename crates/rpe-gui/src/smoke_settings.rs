@@ -116,7 +116,13 @@ fn check_now_reports_up_to_date() {
     assert!(harness.state().update_flow.state.last_check.is_some());
     harness.run();
     assert!(harness
-        .query_by_label("RawPhotoEditor is up to date.")
+        .query_by_label(
+            format!(
+                "RawPhotoEditor {} is up to date.",
+                env!("CARGO_PKG_VERSION")
+            )
+            .as_str(),
+        )
         .is_some());
 }
 
@@ -416,9 +422,13 @@ fn update_toast_ui_renders_for_an_undismissed_available_outcome() {
     );
     harness.run();
 
-    assert!(harness
-        .query_by_label("Update available: v999.0.0")
-        .is_some());
+    // The notice headlines the fact, names the version on its own line, and
+    // carries the same primary action as the Updates tab, so an update never
+    // requires a detour through Settings.
+    assert!(harness.query_by_label("⬆ Update available").is_some());
+    assert!(harness.query_by_label("RawPhotoEditor 999.0.0").is_some());
+    assert!(harness.query_by_label("Install update").is_some());
+    assert!(harness.query_by_label("View release page").is_some());
 }
 
 #[test]
@@ -449,9 +459,7 @@ fn update_toast_ui_stays_hidden_once_that_version_is_dismissed() {
     );
     harness.run();
 
-    assert!(harness
-        .query_by_label("Update available: v999.0.0")
-        .is_none());
+    assert!(harness.query_by_label("RawPhotoEditor 999.0.0").is_none());
 }
 
 #[test]
@@ -477,9 +485,7 @@ fn update_toast_ui_notifies_again_for_a_newer_version_than_the_dismissed_one() {
     );
     harness.run();
 
-    assert!(harness
-        .query_by_label("Update available: v999.1.0")
-        .is_some());
+    assert!(harness.query_by_label("RawPhotoEditor 999.1.0").is_some());
 }
 
 // --- #393: the `4958a84` sync invariant -------------------------------------

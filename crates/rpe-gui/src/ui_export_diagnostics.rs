@@ -1,4 +1,4 @@
-//! `impl RpeApp` methods for export, diagnostics and update-toast overlays.
+//! `impl RpeApp` methods for the export and diagnostics overlays.
 //!
 //! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
 //! privacy, split out only to keep any one file and `impl` block under the
@@ -303,51 +303,5 @@ impl RpeApp {
             &self.settings_flow.keymap,
             &self.settings_flow.settings,
         ));
-    }
-
-    /// Passive, non-modal "update available" notice (#181's acceptance
-    /// criterion: never a modal on launch). Shown top-right whenever the last
-    /// finished check found a newer release that hasn't been dismissed —
-    /// whether that check was the silent startup auto-check or a manual one,
-    /// so a manual "Check now" that finds an update also gets the same
-    /// link-out affordance instead of only living in the Updates tab.
-    pub(crate) fn update_toast_ui(&mut self, ctx: &egui::Context) {
-        let Some(UpdateCheckOutcome::Available { version, release }) = &self.update_flow.last_check
-        else {
-            return;
-        };
-        if settings::is_dismissed(version, self.update_flow.state.skipped_version.as_deref()) {
-            return;
-        }
-        let version = *version;
-        let html_url = release.html_url.clone();
-
-        let mut open_release_page = false;
-        let mut dismiss = false;
-        egui::Area::new(egui::Id::new("update_toast"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 12.0))
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(280.0);
-                    ui.horizontal(|ui| {
-                        ui.label(format!("Update available: v{version}"));
-                        if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
-                            dismiss = true;
-                        }
-                    });
-                    if ui.button("View release on GitHub").clicked() {
-                        open_release_page = true;
-                    }
-                });
-            });
-
-        if open_release_page {
-            if let Err(e) = platform::open_url(&html_url) {
-                self.status = format!("Couldn't open release page: {e}");
-            }
-        }
-        if dismiss {
-            self.dismiss_update(&version);
-        }
     }
 }
