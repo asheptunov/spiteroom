@@ -212,8 +212,8 @@ impl RpeApp {
                             match outcome {
                                 UpdateCheckOutcome::UpToDate => {
                                     ui.label(format!(
-                                        "RawPhotoEditor {} is up to date.",
-                                        env!("CARGO_PKG_VERSION")
+                                        "RawPhotoEditor v{} is up to date.",
+                                        rpe_update::Version::current()
                                     ));
                                 }
                                 UpdateCheckOutcome::Available { version, release } => {
@@ -233,8 +233,8 @@ impl RpeApp {
                                             );
                                             ui.label(
                                                 egui::RichText::new(format!(
-                                                    "You have {}.",
-                                                    env!("CARGO_PKG_VERSION")
+                                                    "You have v{}.",
+                                                    rpe_update::Version::current()
                                                 ))
                                                 .weak(),
                                             );
