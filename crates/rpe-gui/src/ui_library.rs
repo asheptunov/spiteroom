@@ -10,13 +10,12 @@ impl RpeApp {
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top_bar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                // The eye band plus a text wordmark. The artwork's own
-                // lettering is unreadable at this size, so the name is drawn as
-                // text and the art carries the character. The band is capped at
-                // the wordmark's own height so the mark never sets the bar's.
-                let height = ui.text_style_height(&egui::TextStyle::Heading);
-                branding::eye_band(ui, height);
-                ui.heading(branding::APP_NAME);
+                // The eye band *is* the wordmark: a wide slit of the cat
+                // watching the workspace. The name is not repeated as text --
+                // the window title, the update status at the end of this bar,
+                // and About all still carry it. The band grows sideways, so it
+                // never sets the bar's height.
+                branding::eye_band(ui, ui.text_style_height(&egui::TextStyle::Heading));
                 ui.separator();
 
                 // File menu — export lives here (Lightroom-style), not inline

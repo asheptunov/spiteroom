@@ -73,20 +73,23 @@ fn plated_art(ui: &mut egui::Ui, texture: &egui::TextureHandle, size: egui::Vec2
         });
 }
 
-/// Height of the top bar's eye band, as a multiple of the wordmark's text.
+/// Height of the top bar's eye band, as a multiple of the bar's text height.
 ///
-/// The bar's height comes from its tallest item. A menu button is the text
-/// plus its own button padding, which is the headroom the band spends: below
-/// this the eyes are too small to read as eyes, above it the bar grows.
-const EYE_BAND_SCALE: f32 = 1.35;
+/// The bar's height comes from its tallest item, so past roughly 1.35 -- the
+/// headroom a menu button's own padding leaves -- the band starts setting it.
+/// This sits a little over that: the extra few pixels of bar buy a visibly
+/// bigger stare, and the bar is still shorter than it was with a square mark.
+const EYE_BAND_SCALE: f32 = 1.5;
 
 /// The band is already a tight crop, so it needs only enough plate to keep the
 /// art off the rounded corners -- and plate is bar height.
 const EYE_BAND_MARGIN: i8 = 2;
 
-/// Draw the eye band in a top bar, sized from the wordmark beside it.
+/// Draw the eye band in a top bar, sized from the bar's text height.
 ///
-/// The band grows sideways rather than down, so the cat reads at a glance
+/// The band is the wordmark here -- it stands in for the name, which the
+/// window title, the update status on this same bar, and About all still
+/// spell out. It grows sideways rather than down, so the cat is prominent
 /// without the mark setting the bar's height.
 pub fn eye_band(ui: &mut egui::Ui, text_height: f32) {
     let art = texture(ui.ctx(), "brand_eyes", EYES_PNG);
@@ -160,8 +163,8 @@ mod tests {
     fn eye_band_is_a_wide_strip() {
         let (_, [width, height]) = decode(EYES_PNG);
         assert!(
-            width >= height * 2,
-            "the eye band should be at least 2:1, got {width}x{height}"
+            width >= height * 4,
+            "the eye band should be a wide slit, got {width}x{height}"
         );
     }
 

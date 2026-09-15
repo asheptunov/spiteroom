@@ -153,9 +153,12 @@ EYE_SATURATION = 0.55
 EYE_MIN_RED = 150
 EYE_MAX_BLUE = 120
 
-# Band height as a multiple of the eyes' own vertical extent. Enough brow and
-# muzzle to read as a face, not so much that the ears creep in.
-EYE_BAND_HEIGHT = 2.2
+# Band height as a multiple of the eyes' own vertical extent. The crop is
+# vertical only -- the full width is kept -- so a shorter band is a *wider*
+# one, and this is the knob for how prominent the mark is in the top bar. Just
+# over 1.0 keeps both eyes whole while cutting the brow and muzzle that would
+# otherwise set a minimum height.
+EYE_BAND_HEIGHT = 1.3
 
 
 def _eye_rows(image: Image.Image) -> tuple[int, int]:
