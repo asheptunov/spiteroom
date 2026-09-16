@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "Switching between Library and Develop now uses large, clearly labeled tabs in their own band, so the modules are easier to see and click."
+  "summary": "Switching between Library and Develop now uses larger tabs in their own row, making them easier to see and click."
 }
