@@ -105,25 +105,6 @@ impl RpeApp {
                         ui.close();
                     }
                 });
-                ui.separator();
-
-                let module = self.session.module();
-                if ui
-                    .selectable_label(module == Module::Library, "Library")
-                    .clicked()
-                {
-                    self.session.enter_module(Module::Library);
-                }
-                let has_active = self.session.active_id().is_some();
-                ui.add_enabled_ui(has_active, |ui| {
-                    if ui
-                        .selectable_label(module == Module::Develop, "Develop")
-                        .clicked()
-                    {
-                        self.session.enter_module(Module::Develop);
-                    }
-                });
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Active background work renders through the shared task
                     // strip (#60); the plain status line sits beside it.
@@ -158,7 +139,30 @@ impl RpeApp {
                     ui.label(&self.status);
                 });
             });
+
+            // The module switcher gets its own band below the menu strip
+            // (#410): it is the app's primary navigation, so it must not share
+            // the menu's visual weight or its hit-target scale.
+            ui.separator();
+            self.module_switcher_band(ui);
         });
+    }
+
+    /// The Library / Develop band (#410). Thin wrapper that hands the session's
+    /// state to the stateless widget and applies whatever it returns, so module
+    /// switching stays a single call site.
+    fn module_switcher_band(&mut self, ui: &mut egui::Ui) {
+        let active = self.session.module();
+        let has_photo = self.session.active_id().is_some();
+        let selected = module_switcher::switcher_ui(ui, active, |module| match module {
+            // Develop needs something to develop; Library is always reachable,
+            // including as the way back out of an empty Develop.
+            Module::Develop => has_photo,
+            Module::Library => true,
+        });
+        if let Some(module) = selected {
+            self.session.enter_module(module);
+        }
     }
 
     /// Library-side per-photo metadata panel (#299): shows the active photo's
