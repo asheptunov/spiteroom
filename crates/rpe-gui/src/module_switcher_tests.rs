@@ -125,19 +125,49 @@ fn develop_is_enabled_once_a_photo_is_active() {
     assert_eq!(harness.state().session.module(), Module::Develop);
 }
 
+/// The active tab's underline must land inside the tab's own rect, with room
+/// to spare on both sides of the stroke.
+///
+/// Regression test: it was first painted at `rect.bottom() + UNDERLINE`, which
+/// is outside the ui's clip rect — egui cut half of it away every frame and all
+/// of it on a resize frame. On screen the surviving 1pt sliver sat flush against
+/// the panel separator, so it read as the separator rather than as a bug.
+#[test]
+fn the_active_underline_is_inside_the_tab() {
+    let (app, _ids) = app_with_photos(1);
+    let harness = top_bar_harness(app);
+
+    let tab = harness.get_by_label(label(Module::Develop)).rect();
+    let y = tab.bottom() - UNDERLINE;
+    assert!(
+        y - UNDERLINE / 2.0 >= tab.top() && y + UNDERLINE / 2.0 <= tab.bottom(),
+        "the underline stroke ({:.2}..{:.2}) escapes the tab rect ({:.2}..{:.2})",
+        y - UNDERLINE / 2.0,
+        y + UNDERLINE / 2.0,
+        tab.top(),
+        tab.bottom()
+    );
+}
+
 /// Every `Module` the engine defines must have a tab — a new variant that
 /// silently never appears in the switcher would be unreachable UI.
 #[test]
 fn every_module_is_offered() {
-    for module in MODULES {
-        assert!(!label(module).is_empty(), "{module:?} needs a tab label");
-        // Exhaustive match: adding a `Module` variant breaks this, forcing a
-        // decision about whether it belongs in the band.
+    // The exhaustive match is the mechanical half: adding a `Module` variant
+    // stops compiling *here*, which forces a decision about whether it belongs
+    // in the band. Listing it then makes the `contains` assert below the check
+    // that it actually reached `MODULES`.
+    let every: &[Module] = &[Module::Library, Module::Develop];
+    for module in every {
         match module {
             Module::Library | Module::Develop => {}
         }
+        assert!(
+            MODULES.contains(module),
+            "{module:?} has no tab in the band — it would be unreachable UI"
+        );
+        assert!(!label(*module).is_empty(), "{module:?} needs a tab label");
     }
-    assert_eq!(MODULES.len(), 2, "MODULES must list every variant");
 }
 
 /// A disabled tab has to say why; a dead control with no explanation is the

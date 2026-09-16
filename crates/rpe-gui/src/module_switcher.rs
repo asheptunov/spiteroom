@@ -17,8 +17,9 @@ use crate::Module;
 ///
 /// Not derived from `Module` itself — the engine's enum orders variants for
 /// its own reasons, while this is a presentation decision that belongs to the
-/// view. Adding a variant makes this list fail to compile in
-/// [`tests::every_module_is_offered`], which is the point.
+/// view. The cost of that choice is that a new `Module` variant does not
+/// *fail to compile* here; `tests::every_module_is_offered` matches over the
+/// variants exhaustively so one added without a tab fails that test instead.
 pub const MODULES: [Module; 2] = [Module::Library, Module::Develop];
 
 /// The tab label a user reads for a module.
@@ -47,10 +48,10 @@ const LABEL_SCALE: f32 = 1.25;
 /// the band even and every target comfortable.
 const MIN_TAB_WIDTH: f32 = 7.0;
 
-/// Padding inside a tab, in units of body text height: horizontal, vertical.
+/// Padding above and below a tab's label, in units of body text height.
 /// Generous by egui's defaults — this is the acceptance criterion about hit
 /// targets being comfortable at the default UI scale.
-const TAB_PADDING: egui::Vec2 = egui::vec2(1.1, 0.45);
+const TAB_PADDING_Y: f32 = 0.45;
 
 /// Thickness of the active tab's underline, in points at default scale.
 const UNDERLINE: f32 = 2.0;
@@ -71,7 +72,7 @@ pub fn switcher_ui(
 
     ui.horizontal(|ui| {
         let tabs = MODULES.len() as f32;
-        let tab_width = (unit * MIN_TAB_WIDTH).max(unit * LABEL_SCALE * 5.0);
+        let tab_width = unit * MIN_TAB_WIDTH;
         // Centred, the way a module picker reads as chrome for the whole
         // window rather than as something belonging to the left sidebar.
         let spacing = ui.spacing().item_spacing.x;
@@ -105,20 +106,27 @@ fn tab_ui(
     let text = egui::RichText::new(label(module))
         .size(unit * LABEL_SCALE)
         .strong();
+    // The underline is drawn inside the tab's own rect, so the height has to
+    // carry it: anything painted past `min_rect` is outside the ui's clip
+    // rect and gets cut away, which is not obvious on screen because the
+    // surviving sliver looks like the panel's separator.
     let button = egui::Button::new(text)
         .min_size(egui::vec2(
             width,
-            unit * LABEL_SCALE + unit * TAB_PADDING.y * 2.0,
+            unit * LABEL_SCALE + unit * TAB_PADDING_Y * 2.0 + UNDERLINE * 2.0,
         ))
         // The active tab is filled and the rest are flat, so which module is
         // live is unambiguous without reading the labels.
         .frame(is_active);
 
     let response = ui.add_enabled(is_enabled, button);
-    let response = if is_enabled {
+    let reason = disabled_reason(module);
+    // An empty reason would still open a blank tooltip box — egui's
+    // `on_disabled_hover_text` has no early-out for empty text.
+    let response = if is_enabled || reason.is_empty() {
         response
     } else {
-        response.on_disabled_hover_text(disabled_reason(module))
+        response.on_disabled_hover_text(reason)
     };
 
     if is_active {
@@ -132,9 +140,10 @@ fn tab_ui(
 /// differences that a fill alone would not carry.
 fn underline(ui: &mut egui::Ui, response: &egui::Response) {
     let rect = response.rect;
-    // Just *below* the button's own rect, not inside it: painted within, the
-    // frame fill covers it and the accent never reads.
-    let y = rect.bottom() + UNDERLINE;
+    // Inside the tab's rect, in the space its height reserves for this.
+    // Painting below `rect.bottom()` puts the line outside the ui's clip rect,
+    // which silently cuts it in half (and away entirely on a resize frame).
+    let y = rect.bottom() - UNDERLINE;
     ui.painter().hline(
         rect.x_range(),
         y,
