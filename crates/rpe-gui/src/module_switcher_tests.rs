@@ -176,3 +176,29 @@ fn every_module_is_offered() {
 fn unavailable_modules_explain_themselves() {
     assert!(!disabled_reason(Module::Develop).is_empty());
 }
+
+/// The band must survive a narrow window: the centring indent is clamped at
+/// zero, so the tabs stay on-screen and keep their full size rather than
+/// being pushed off the left edge or squeezed.
+#[test]
+fn the_band_survives_a_narrow_window() {
+    let (app, _ids) = app_with_photos(1);
+    let mut harness =
+        egui_kittest::Harness::new_ui_state(|ui, app: &mut RpeApp| app.top_bar(ui), app);
+    harness.set_size(egui::vec2(420.0, 200.0));
+    harness.run();
+
+    for module in MODULES {
+        let rect = harness.get_by_label(label(module)).rect();
+        assert!(
+            rect.left() >= 0.0,
+            "{module:?} tab starts off-screen at {:.1}",
+            rect.left()
+        );
+        assert!(
+            rect.width() >= 90.0,
+            "{module:?} tab shrank to {:.1}pt in a narrow window",
+            rect.width()
+        );
+    }
+}
