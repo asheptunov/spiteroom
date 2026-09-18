@@ -62,15 +62,20 @@ TESTFILE_RE = re.compile(r"(^|/)(tests?/|.+_tests?\.rs$|.+_smoke\.rs$|.+\.trycmd
 VERIFY_HEADER_RE = re.compile(
     r"^#{1,6}\s*how (to (verify|reproduce)|tested).*$", re.IGNORECASE | re.MULTILINE
 )
-JUSTIFY_RE = re.compile(r"^\s*no-e2e:\s*\S+", re.IGNORECASE | re.MULTILINE)
+# `BULLET` lets the machine-read declarations below sit as list items. A PR body
+# that is all bullets (some contributors' local `gh` template requires exactly
+# that) would otherwise be read as declaring nothing at all, because these
+# patterns anchor to the start of the line.
+BULLET = r"^[ \t]*(?:[-*+][ \t]+)?"
+JUSTIFY_RE = re.compile(BULLET + r"no-e2e:\s*\S+", re.IGNORECASE | re.MULTILINE)
 RELEASE_IMPACT_RE = re.compile(
-    r"^\s*release-impact:\s*(note|none)"
+    BULLET + r"release-impact:\s*(note|none)"
     r"(?:\s*[-—]\s*(\S.*))?$",
     re.IGNORECASE | re.MULTILINE,
 )
 
 PLATFORM_IMPACT_RE = re.compile(
-    r"^\s*platform-impact:\s*(all|windows|macos|none)"
+    BULLET + r"platform-impact:\s*(all|windows|macos|none)"
     r"(?:\s*[-—]\s*(\S.*))?$",
     re.IGNORECASE | re.MULTILINE,
 )

@@ -262,6 +262,25 @@ check(
     pr_gate.VERIFY_HEADER_RE.search("## How it works\nprose\n") is None,
 )
 
+# The machine-read declarations must survive being written as list items, for
+# the same all-bullets PR template.
+check(
+    "bulleted release-impact is found",
+    pr_gate.RELEASE_IMPACT_RE.search("- release-impact: note\n") is not None,
+)
+check(
+    "bulleted platform-impact is found",
+    pr_gate.PLATFORM_IMPACT_RE.search("- platform-impact: all\n") is not None,
+)
+check(
+    "bulleted no-e2e is found",
+    pr_gate.JUSTIFY_RE.search("* no-e2e: pure refactor\n") is not None,
+)
+check(
+    "prose mentioning release-impact mid-line is still not a declaration",
+    pr_gate.RELEASE_IMPACT_RE.search("we set release-impact: note later\n") is None,
+)
+
 
 if FAILS:
     print("FAILED:")
