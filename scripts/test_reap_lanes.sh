@@ -110,6 +110,11 @@ new_fixture() {
   "$real_git" -C "$T_REPO" config user.email reaper-test@example.invalid
   "$real_git" -C "$T_REPO" config user.name 'Reaper Test'
   "$real_git" -C "$T_REPO" config core.autocrlf false
+  # This checkout sets core.hooksPath to an absolute path, which a fixture repo
+  # would otherwise inherit -- the commit-msg hook then rejects the fixture's
+  # own "initial" commit and every reaper test fails. The fixture is not the
+  # repo under test, so it gets no hooks at all.
+  "$real_git" -C "$T_REPO" config core.hooksPath "$T_REPO/.git/no-hooks"
   printf '# Agent Guidance\n' >"$T_REPO/AGENTS.md"
   printf 'fixture\n' >"$T_REPO/README.md"
   printf '/.cargo/\n' >"$T_REPO/.gitignore"

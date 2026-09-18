@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "454",
+  "section": "Changed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Switching between Library and Develop now uses larger tabs in their own row, making them easier to see and click."
+}

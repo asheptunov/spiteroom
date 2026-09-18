@@ -54,18 +54,28 @@ SRC_RE = re.compile(r"^(crates/[^/]+)/src/.+\.rs$")
 # `src/`, so without them a PR that only edits GUI tests reads as "changed source,
 # no tests" and demands a spurious `no-e2e:`.
 TESTFILE_RE = re.compile(r"(^|/)(tests?/|.+_tests?\.rs$|.+_smoke\.rs$|.+\.trycmd$)")
+# `How tested` is accepted alongside `How to verify` / `How to reproduce`: some
+# contributors' local `gh` wrappers enforce their own PR template, which allows
+# only `## What changed` / `## Why` / `## How tested`. This rule's intent is a
+# non-empty section of concrete verification steps, and that heading satisfies
+# it, so the two policies no longer have to be resolved by bypassing one.
 VERIFY_HEADER_RE = re.compile(
-    r"^#{1,6}\s*how to (verify|reproduce).*$", re.IGNORECASE | re.MULTILINE
+    r"^#{1,6}\s*how (to (verify|reproduce)|tested).*$", re.IGNORECASE | re.MULTILINE
 )
-JUSTIFY_RE = re.compile(r"^\s*no-e2e:\s*\S+", re.IGNORECASE | re.MULTILINE)
+# `BULLET` lets the machine-read declarations below sit as list items. A PR body
+# that is all bullets (some contributors' local `gh` template requires exactly
+# that) would otherwise be read as declaring nothing at all, because these
+# patterns anchor to the start of the line.
+BULLET = r"^[ \t]*(?:[-*+][ \t]+)?"
+JUSTIFY_RE = re.compile(BULLET + r"no-e2e:\s*\S+", re.IGNORECASE | re.MULTILINE)
 RELEASE_IMPACT_RE = re.compile(
-    r"^\s*release-impact:\s*(note|none)"
+    BULLET + r"release-impact:\s*(note|none)"
     r"(?:\s*[-—]\s*(\S.*))?$",
     re.IGNORECASE | re.MULTILINE,
 )
 
 PLATFORM_IMPACT_RE = re.compile(
-    r"^\s*platform-impact:\s*(all|windows|macos|none)"
+    BULLET + r"platform-impact:\s*(all|windows|macos|none)"
     r"(?:\s*[-—]\s*(\S.*))?$",
     re.IGNORECASE | re.MULTILINE,
 )

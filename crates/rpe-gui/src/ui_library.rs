@@ -9,15 +9,10 @@ use super::*;
 impl RpeApp {
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top_bar").show_inside(ui, |ui| {
+            // The menu strip is its own thin utility row: menus only, at menu
+            // weight. The brand, the primary navigation, and the status all
+            // live in the taller band below it.
             ui.horizontal(|ui| {
-                // The eye band *is* the wordmark: a wide slit of the cat
-                // watching the workspace. The name is not repeated as text --
-                // the window title, the update status at the end of this bar,
-                // and About all still carry it. The band grows sideways, so it
-                // never sets the bar's height.
-                branding::eye_band(ui, ui.text_style_height(&egui::TextStyle::Heading));
-                ui.separator();
-
                 // File menu — export lives here (Lightroom-style), not inline
                 // in the develop sidebar, so it can grow richer options.
                 let active = self.session.active_id();
@@ -105,24 +100,14 @@ impl RpeApp {
                         ui.close();
                     }
                 });
-                ui.separator();
+            });
 
-                let module = self.session.module();
-                if ui
-                    .selectable_label(module == Module::Library, "Library")
-                    .clicked()
-                {
-                    self.session.enter_module(Module::Library);
-                }
-                let has_active = self.session.active_id().is_some();
-                ui.add_enabled_ui(has_active, |ui| {
-                    if ui
-                        .selectable_label(module == Module::Develop, "Develop")
-                        .clicked()
-                    {
-                        self.session.enter_module(Module::Develop);
-                    }
-                });
+            // The tall band: the cat on the left, the module switcher centred,
+            // and status/background work on the right. One row carries the
+            // brand, the primary navigation, and what the app is doing.
+            ui.separator();
+            ui.horizontal(|ui| {
+                self.module_switcher_band(ui);
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Active background work renders through the shared task
@@ -159,6 +144,23 @@ impl RpeApp {
                 });
             });
         });
+    }
+
+    /// The Library / Develop band (#410). Thin wrapper that hands the session's
+    /// state to the stateless widget and applies whatever it returns, so module
+    /// switching stays a single call site.
+    fn module_switcher_band(&mut self, ui: &mut egui::Ui) {
+        let active = self.session.module();
+        let has_photo = self.session.active_id().is_some();
+        let selected = module_switcher::switcher_ui(ui, active, |module| match module {
+            // Develop needs something to develop; Library is always reachable,
+            // including as the way back out of an empty Develop.
+            Module::Develop => has_photo,
+            Module::Library => true,
+        });
+        if let Some(module) = selected {
+            self.session.enter_module(module);
+        }
     }
 
     /// Library-side per-photo metadata panel (#299): shows the active photo's

@@ -43,6 +43,7 @@ mod library_filter;
 mod logging;
 mod mask_geometry;
 mod mask_types;
+mod module_switcher;
 mod overlays;
 mod panic_recovery;
 mod panic_worker;
