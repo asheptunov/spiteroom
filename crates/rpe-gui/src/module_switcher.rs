@@ -7,11 +7,18 @@
 //! below the menu bar, its own type scale, and hit targets sized for a control
 //! a user reaches for constantly.
 //!
+//! That row is the app's masthead: the brand mark at its left edge, the tabs
+//! centred on the window, and the caller's status/background-work cluster
+//! pinned right. The menu strip above it is left as a thin utility row of
+//! menus only. The mark lives here rather than in the menu strip because this
+//! row is already tall enough to show it properly — up there it would have
+//! driven the strip's height for a mark nobody could read.
+//!
 //! The widget is deliberately generic over [`Module`] rather than hard-coding
 //! two tabs: `Module` is documented as growing (Map, Print, Export…), and the
 //! band should absorb a third entry without a redesign.
 
-use crate::Module;
+use crate::{branding, Module};
 
 /// Every module the switcher offers, in display order.
 ///
@@ -56,6 +63,13 @@ const TAB_PADDING_Y: f32 = 0.45;
 /// Thickness of the active tab's underline, in points at default scale.
 const UNDERLINE: f32 = 2.0;
 
+/// The eye band's height in this row, in units of body text height.
+///
+/// The band grows sideways, so this sets how much of the cat there is to see.
+/// The row is already tall enough for the tabs, so unlike in the old menu
+/// strip the mark can read properly without driving the bar's height.
+const MARK_SCALE: f32 = 2.0;
+
 /// Draw the switcher band and return the module a click selected, if any.
 ///
 /// `active` is the current module; `enabled` decides per module whether its tab
@@ -71,13 +85,22 @@ pub fn switcher_ui(
     let unit = ui.text_style_height(&egui::TextStyle::Body);
 
     ui.horizontal(|ui| {
+        // The band's full width, captured before the mark consumes any of it:
+        // the tabs centre on the *window*, not on the space the mark leaves.
+        // Centring on the remainder would push them right by half the mark.
+        let full_width = ui.available_width();
+
+        // The cat anchors the left of this row. It shares the band with the
+        // tabs rather than sitting up in the menu strip, so the brand, the
+        // primary navigation, and the status all read as one masthead.
+        branding::eye_band(ui, unit * MARK_SCALE);
+
         let tabs = MODULES.len() as f32;
         let tab_width = unit * MIN_TAB_WIDTH;
-        // Centred, the way a module picker reads as chrome for the whole
-        // window rather than as something belonging to the left sidebar.
         let spacing = ui.spacing().item_spacing.x;
         let band = tabs * tab_width + (tabs - 1.0) * spacing;
-        let indent = ((ui.available_width() - band) / 2.0).max(0.0);
+        let consumed = full_width - ui.available_width();
+        let indent = ((full_width - band) / 2.0 - consumed).max(0.0);
         ui.add_space(indent);
 
         for module in MODULES {

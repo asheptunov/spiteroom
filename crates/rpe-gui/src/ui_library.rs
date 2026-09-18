@@ -9,15 +9,10 @@ use super::*;
 impl RpeApp {
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top_bar").show_inside(ui, |ui| {
+            // The menu strip is its own thin utility row: menus only, at menu
+            // weight. The brand, the primary navigation, and the status all
+            // live in the taller band below it.
             ui.horizontal(|ui| {
-                // The eye band *is* the wordmark: a wide slit of the cat
-                // watching the workspace. The name is not repeated as text --
-                // the window title, the update status at the end of this bar,
-                // and About all still carry it. The band grows sideways, so it
-                // never sets the bar's height.
-                branding::eye_band(ui, ui.text_style_height(&egui::TextStyle::Heading));
-                ui.separator();
-
                 // File menu — export lives here (Lightroom-style), not inline
                 // in the develop sidebar, so it can grow richer options.
                 let active = self.session.active_id();
@@ -105,6 +100,15 @@ impl RpeApp {
                         ui.close();
                     }
                 });
+            });
+
+            // The tall band: the cat on the left, the module switcher centred,
+            // and status/background work on the right. One row carries the
+            // brand, the primary navigation, and what the app is doing.
+            ui.separator();
+            ui.horizontal(|ui| {
+                self.module_switcher_band(ui);
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Active background work renders through the shared task
                     // strip (#60); the plain status line sits beside it.
@@ -139,12 +143,6 @@ impl RpeApp {
                     ui.label(&self.status);
                 });
             });
-
-            // The module switcher gets its own band below the menu strip
-            // (#410): it is the app's primary navigation, so it must not share
-            // the menu's visual weight or its hit-target scale.
-            ui.separator();
-            self.module_switcher_band(ui);
         });
     }
 

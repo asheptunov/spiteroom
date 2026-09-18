@@ -93,6 +93,57 @@ fn the_band_sits_below_the_menu_strip() {
     }
 }
 
+/// The tabs centre on the *window*, not on the space left over after the mark.
+///
+/// The band draws the brand mark at its left edge, so centring on the remaining
+/// width would push the tabs right by half the mark — visibly off-centre in a
+/// row whose whole job is to read as a masthead. Allow a tolerance of one tab
+/// width's slack so this measures "centred", not exact pixels.
+#[test]
+fn the_tabs_centre_on_the_window_not_the_leftover_space() {
+    let (app, _ids) = app_with_photos(1);
+    let harness = top_bar_harness(app);
+
+    let first = harness.get_by_label(label(MODULES[0])).rect();
+    let last = harness
+        .get_by_label(label(MODULES[MODULES.len() - 1]))
+        .rect();
+    let tabs_centre = (first.left() + last.right()) / 2.0;
+    let window_centre = 1100.0 / 2.0;
+    assert!(
+        (tabs_centre - window_centre).abs() < 40.0,
+        "tabs centre at {tabs_centre:.1}, window centre is {window_centre:.1} — \
+         the mark pushed them off-centre"
+    );
+}
+
+/// The status line shares the band's row with the tabs, pinned right, so one
+/// row carries the brand, the navigation, and what the app is doing.
+#[test]
+fn the_status_shares_the_band_row() {
+    let (mut app, _ids) = app_with_photos(1);
+    app.status = "Spiteroom is up to date".into();
+    let harness = top_bar_harness(app);
+
+    let status = harness.get_by_label("Spiteroom is up to date").rect();
+    let tab = harness.get_by_label(label(Module::Library)).rect();
+    assert!(
+        status.left() > tab.right(),
+        "status ({:.1}) should sit right of the tabs ({:.1})",
+        status.left(),
+        tab.right()
+    );
+    // Same row: their vertical spans overlap rather than stacking.
+    assert!(
+        status.top() < tab.bottom() && tab.top() < status.bottom(),
+        "status ({:.1}..{:.1}) is not on the tabs' row ({:.1}..{:.1})",
+        status.top(),
+        status.bottom(),
+        tab.top(),
+        tab.bottom()
+    );
+}
+
 /// Acceptance criterion: a disabled Develop still reads clearly as disabled.
 /// With no active photo the tab must refuse the click rather than silently
 /// entering an empty module.
