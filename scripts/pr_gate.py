@@ -54,8 +54,13 @@ SRC_RE = re.compile(r"^(crates/[^/]+)/src/.+\.rs$")
 # `src/`, so without them a PR that only edits GUI tests reads as "changed source,
 # no tests" and demands a spurious `no-e2e:`.
 TESTFILE_RE = re.compile(r"(^|/)(tests?/|.+_tests?\.rs$|.+_smoke\.rs$|.+\.trycmd$)")
+# `How tested` is accepted alongside `How to verify` / `How to reproduce`: some
+# contributors' local `gh` wrappers enforce their own PR template, which allows
+# only `## What changed` / `## Why` / `## How tested`. This rule's intent is a
+# non-empty section of concrete verification steps, and that heading satisfies
+# it, so the two policies no longer have to be resolved by bypassing one.
 VERIFY_HEADER_RE = re.compile(
-    r"^#{1,6}\s*how to (verify|reproduce).*$", re.IGNORECASE | re.MULTILINE
+    r"^#{1,6}\s*how (to (verify|reproduce)|tested).*$", re.IGNORECASE | re.MULTILINE
 )
 JUSTIFY_RE = re.compile(r"^\s*no-e2e:\s*\S+", re.IGNORECASE | re.MULTILINE)
 RELEASE_IMPACT_RE = re.compile(

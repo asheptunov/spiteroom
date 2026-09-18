@@ -247,6 +247,21 @@ check("empty verify section detected", m is not None and not pr_gate.section_bod
 m = pr_gate.VERIFY_HEADER_RE.search(VERIFY)
 check("non-empty verify section", m is not None and pr_gate.section_body(VERIFY, m) == "run it")
 
+# `## How tested` is the heading some contributors' local `gh` PR-body policy
+# requires; it satisfies this rule the same way, so neither policy needs a bypass.
+TESTED = "## How tested\nrun it\n"
+m = pr_gate.VERIFY_HEADER_RE.search(TESTED)
+check("'How tested' satisfies the verify rule", m is not None and pr_gate.section_body(TESTED, m) == "run it")
+m = pr_gate.VERIFY_HEADER_RE.search("## How tested\n\n")
+check(
+    "empty 'How tested' section detected",
+    m is not None and not pr_gate.section_body("## How tested\n\n", m),
+)
+check(
+    "unrelated 'how' heading is not a verify section",
+    pr_gate.VERIFY_HEADER_RE.search("## How it works\nprose\n") is None,
+)
+
 
 if FAILS:
     print("FAILED:")
