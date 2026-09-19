@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use rpe_intake::{
     canonical_request_sha256, ReceiptStatus, RetryClass, RetryClassifier, RouteClass, Submission,
-    SubmissionTransport, TransportError, UreqTransport,
+    SubmissionTransport, TransportError, UreqTransport, DEFAULT_ENDPOINT,
 };
 use serde_json::json;
 
@@ -232,11 +232,17 @@ fn endpoint_validation_parses_authority_and_scheme_structurally() {
         "http://127.255.255.254:8080",
         "http://[::1]:8080",
         "http://LOCALHOST:8080/",
-        "https://intake.spiteroom.app",
+        "https://spiteroom-intake.shepta.dev",
     ] {
         assert!(
             UreqTransport::new(accepted, Duration::from_secs(1)).is_ok(),
             "expected endpoint to be accepted: {accepted}"
         );
     }
+}
+
+#[test]
+fn production_default_is_the_hosted_intake_endpoint() {
+    assert_eq!(DEFAULT_ENDPOINT, "https://spiteroom-intake.shepta.dev");
+    assert!(UreqTransport::production().is_ok());
 }

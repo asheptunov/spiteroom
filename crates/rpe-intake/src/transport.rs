@@ -7,7 +7,7 @@ use crate::contract::{ApiError, Receipt, RouteClass};
 
 pub const DEFAULT_ENDPOINT: &str = match option_env!("RPE_INTAKE_ENDPOINT") {
     Some(value) => value,
-    None => "https://intake.spiteroom.app",
+    None => "https://spiteroom-intake.shepta.dev",
 };
 
 pub fn resolve_endpoint(test_override: Option<&str>) -> String {
