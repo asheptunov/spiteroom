@@ -5,9 +5,11 @@ use url::{Host, Url};
 
 use crate::contract::{ApiError, Receipt, RouteClass};
 
+const HOSTED_ENDPOINT: &str = "https://spiteroom-intake.shepta.dev";
+
 pub const DEFAULT_ENDPOINT: &str = match option_env!("RPE_INTAKE_ENDPOINT") {
     Some(value) => value,
-    None => "https://spiteroom-intake.shepta.dev",
+    None => HOSTED_ENDPOINT,
 };
 
 pub fn resolve_endpoint(test_override: Option<&str>) -> String {
@@ -112,12 +114,23 @@ impl SubmissionTransport for UreqTransport {
             .read_to_vec()
             .map_err(|error| TransportError::InvalidResponse(error.to_string()))?;
         if (200..300).contains(&status) {
-            return Receipt::from_json(&body)
-                .map_err(|error| TransportError::InvalidResponse(error.to_string()));
+            return parse_success_response(&self.endpoint, &body);
         }
         let error = ApiError::from_json(&body).ok();
         Err(TransportError::Http { status, error })
     }
+}
+
+fn parse_success_response(endpoint: &str, body: &[u8]) -> Result<Receipt, TransportError> {
+    // Intake #33 corrected hosted receipt generation to UUID v7. Existing durable
+    // records retain their original UUID v4, so the official endpoint must accept
+    // those opaque IDs long enough for already-queued submissions to reconcile.
+    let parsed = if endpoint == HOSTED_ENDPOINT {
+        Receipt::from_hosted_json(body)
+    } else {
+        Receipt::from_json(body)
+    };
+    parsed.map_err(|error| TransportError::InvalidResponse(error.to_string()))
 }
 
 fn map_ureq_error(error: ureq::Error) -> TransportError {
@@ -154,5 +167,27 @@ fn validate_endpoint(endpoint: &Url) -> Result<(), TransportError> {
         Ok(())
     } else {
         Err(TransportError::InsecureEndpoint)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_success_response, HOSTED_ENDPOINT};
+    use crate::Receipt;
+
+    const LEGACY_RECEIPT: &[u8] = br#"{
+        "schema_version":"1",
+        "receipt_id":"2b0ee1c6-186b-41fc-82ef-b9ef3731f5e4",
+        "submission_id":"123e4567-e89b-42d3-a456-426614174000",
+        "received_at":"2026-09-22T22:06:25.014Z",
+        "canonical_request_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status":"duplicate"
+    }"#;
+
+    #[test]
+    fn official_host_reconciles_legacy_v4_receipts_without_relaxing_contract() {
+        assert!(Receipt::from_json(LEGACY_RECEIPT).is_err());
+        assert!(parse_success_response(HOSTED_ENDPOINT, LEGACY_RECEIPT).is_ok());
+        assert!(parse_success_response("http://127.0.0.1:8080", LEGACY_RECEIPT).is_err());
     }
 }
