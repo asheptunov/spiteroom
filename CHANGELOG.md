@@ -16,6 +16,10 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Switching between Library and Develop now uses larger tabs in their own row, making them easier to see and click.
 - Updates: Install a new version directly from the update notice, which is now legible on light and dark themes.
 
+### Fixed
+
+- Compatibility: Crash reports you review and send from an installed app now reach Spiteroom support.
+
 ## 0.3.0 - 2026-09-14
 
 This macOS release is provided for Apple Silicon (arm64). Intel macOS support

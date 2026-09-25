@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "455",
+  "section": "Fixed",
+  "area": "Compatibility",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Crash reports you review and send from an installed app now reach Spiteroom support."
+}

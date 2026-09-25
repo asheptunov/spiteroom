@@ -851,7 +851,22 @@ impl Receipt {
         Ok(receipt)
     }
 
+    pub(crate) fn from_hosted_json(bytes: &[u8]) -> Result<Self, ValidationError> {
+        let receipt: Self =
+            serde_json::from_slice(bytes).map_err(|error| invalid("$", error.to_string()))?;
+        receipt.validate_allowing_legacy_v4()?;
+        Ok(receipt)
+    }
+
     pub fn validate(&self) -> Result<(), ValidationError> {
+        self.validate_receipt(false)
+    }
+
+    fn validate_allowing_legacy_v4(&self) -> Result<(), ValidationError> {
+        self.validate_receipt(true)
+    }
+
+    fn validate_receipt(&self, allow_legacy_v4: bool) -> Result<(), ValidationError> {
         if self.schema_version != SCHEMA_VERSION {
             return Err(ValidationError::new(
                 ValidationCode::UnsupportedSchemaVersion,
@@ -861,7 +876,10 @@ impl Receipt {
         }
         let id = Uuid::parse_str(&self.receipt_id)
             .map_err(|_| invalid("$.receipt_id", "receipt ID must be a lowercase UUID v7"))?;
-        if id.get_version_num() != 7 || id.hyphenated().to_string() != self.receipt_id {
+        let version = id.get_version_num();
+        if (version != 7 && !(allow_legacy_v4 && version == 4))
+            || id.hyphenated().to_string() != self.receipt_id
+        {
             return Err(invalid(
                 "$.receipt_id",
                 "receipt ID must be a lowercase UUID v7",
