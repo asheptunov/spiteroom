@@ -215,7 +215,7 @@ jobs:
             --version "${{ steps.version.outputs.version }}" \
             --notes-out release-notes.md
       - name: Download build artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Generate SHA256SUMS
