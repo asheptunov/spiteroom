@@ -6,6 +6,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+No user-facing changes yet.
+
+## 0.4.0 - 2026-10-07
+
 ### Added
 
 - Updates: Check which version you are running, and see the app's cat artwork and its artist credit, in the new About Spiteroom window.
@@ -19,6 +23,12 @@ SemVer with `vX.Y.Z` Git tags.
 ### Fixed
 
 - Compatibility: Crash reports you review and send from an installed app now reach Spiteroom support.
+
+### Known limitations
+
+- Installation: macOS requires right-clicking the app and choosing Open on first launch.
+- Installation: Windows may show an unknown-publisher warning during installation.
+- Compatibility: macOS builds support Apple Silicon only.
 
 ## 0.3.0 - 2026-09-14
 
