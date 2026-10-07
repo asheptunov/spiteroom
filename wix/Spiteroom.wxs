@@ -18,7 +18,7 @@
     <Property Id="ARPPRODUCTICON" Value="SpiteroomIcon" />
     <!-- The brand mark, so Add/Remove Programs and the shell show the cat
          rather than the bare executable's default icon. -->
-    <Icon Id="SpiteroomIcon" SourceFile="assetsrand\spiteroom.ico" />
+    <Icon Id="SpiteroomIcon" SourceFile="assets\brand\spiteroom.ico" />
 
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="wix\License.rtf" />
