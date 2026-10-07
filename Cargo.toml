@@ -8,7 +8,7 @@ members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rp
 exclude = ["tools/arch-budget"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 authors = ["RawPhotoEditor"]
