@@ -200,6 +200,14 @@ jobs:
     if: github.event_name == 'push'
     steps:
       - uses: actions/checkout@v7
+      - name: Refuse to modify an already published release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --json isDraft > existing-release.json 2>/dev/null; then
+            python3 -c 'import json; assert json.load(open("existing-release.json"))["isDraft"], "Release is already published; do not rebuild or overwrite it"'
+          fi
       - name: Resolve release version
         id: version
         run: |
@@ -233,3 +241,4 @@ jobs:
             artifacts/spiteroom-macos-dmg/*.dmg
             artifacts/SHA256SUMS
           prerelease: false
+          draft: true

@@ -336,61 +336,19 @@ Use the release workflow's manual dispatch before the first real tag release:
 8. Confirm the GitHub Release contains both the Windows MSI and the macOS DMG
    plus the changelog notes.
 9. Smoke-test the published MSI on Windows and the DMG on macOS.
-10. Publish the same release to the GitLab mirror (below) — installed clients
-    never see a release that only exists on GitHub.
+10. Run **Publish release mirror** on main with the tag and both-platform QA
+    confirmation. It finalizes the draft and publishes the verified GitLab mirror.
+11. Confirm the website and an existing client see the same completed version.
 
 ## Publish to the GitLab mirror
 
-Every tagged release must also land on the public mirror
-(<https://gitlab.com/asheptunov/spiteroom-releases>), or installed clients'
-update checks won't see it. There is no hosted-CI automation for this yet
-(`GITLAB_TOKEN` secret + a mirror-publish job on `release.yml` is future work,
-and Actions is billing-blocked anyway — see #216) — do it manually with
-`glab` after the GitHub Release is confirmed:
-
-1. Get `glab` authenticated as a GitLab account with at least Developer role
-   on the mirror project (`glab auth status`; on Windows the binary may not
-   be on `PATH` — `%LOCALAPPDATA%\Programs\glab\glab.exe`).
-2. Download the release assets from the GitHub Release (`gh release download
-   vX.Y.Z --repo asheptunov/raw-photo-editor --dir <dir>`): the MSI, the DMG,
-   and `SHA256SUMS`.
-3. Create the GitLab release from a local checkout of the mirror repo,
-   attaching all three files. GitLab releases need a tag; the mirror is
-   releases-only, so tag its default branch (`main`) — the commit content is
-   irrelevant:
-
-   ```powershell
-   glab release create vX.Y.Z --repo asheptunov/spiteroom-releases --ref main `
-     -F changelog-notes.md `
-     <dir>\Spiteroom-X.Y.Z-x64.msi `
-     <dir>\Spiteroom-X.Y.Z-arm64.dmg `
-     <dir>\SHA256SUMS
-   ```
-
-   With `--repo`, this runs from any directory — a local clone of the mirror is
-   not required, so step 3's checkout is optional. Use the DMG's actual
-   filename; releases are arm64-only (see "Local DMG testing").
-
-   Use the same release notes as the GitHub Release (e.g. `gh release view
-   vX.Y.Z --repo asheptunov/raw-photo-editor --json body -q .body` as
-   `-F`'s input) so both hosts show identical notes.
-4. Verify the assets download unauthenticated (no ambient `glab`/`gh`
-   credentials in the checking shell):
-
-   ```bash
-   curl -sIL "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/vX.Y.Z/downloads/Spiteroom-X.Y.Z-x64.msi"
-   ```
-
-   Expect a `200` after following the redirect, with `Content-Length`
-   matching the original asset.
-5. Confirm the feed: `curl -s
-   "https://gitlab.com/api/v4/projects/84483823/releases?order_by=released_at&sort=desc&per_page=1"`
-   should return the new release (`rpe_update::GitLabReleaseFeed` requests
-   this same explicit ordering rather than relying on the API's default).
-
-`rpe_update::GitLabReleaseFeed` (the client's default feed) reads the
-mirror's `GET /api/v4/projects/84483823/releases` unauthenticated; there is
-nothing to configure client-side per release.
+The normal path is **Publish release mirror** on main after both-platform QA.
+See [the publisher runbook](RELEASE_MIRROR.md) for the production gate, isolated
+rehearsal, credentials, retries, and local manual recovery. It stages and verifies
+all canonical GitHub assets before advertising the complete GitLab release.
+Installed clients and the website read this same public feed; no client or site
+credentials are needed. A repeated run verifies an identical release without
+writes, and conflicting published data is never overwritten.
 
 ## Rollback
 
