@@ -14,6 +14,10 @@ get **zero** workflow runs by design — do not watch `gh pr checks` for them. T
 per-PR merge gate remains a green full `scripts/ci-local.sh` run, exactly as
 under DISABLED.
 
+`mirror-release.yml` is a small, explicit `workflow_dispatch` finalization job
+after installer QA (or an isolated rehearsal). It does not run on tags or PRs;
+see `docs/RELEASE_MIRROR.md`. This does not restore hosted per-PR CI.
+
 This assumes the owner has flipped Actions back on repo-wide (the manual step
 after #431). If a `v*` tag push produces no run whatsoever, that flip is missing
 and the real state is DISABLED — check Settings → Actions → General first.
