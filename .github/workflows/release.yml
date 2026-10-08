@@ -6,8 +6,24 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      operation:
+        description: "Build installers only, or finalize an existing reviewed release"
+        required: true
+        type: choice
+        default: build
+        options: [build, mirror]
+      mirror_target:
+        description: "Mirror mode only: rehearsal leaves production untouched"
+        required: true
+        type: choice
+        default: rehearsal
+        options: [rehearsal, production]
+      installers_tested:
+        description: "Production mirror only: both native installers passed first-launch QA"
+        type: boolean
+        default: false
       version:
-        description: "SemVer version to dry-run, without leading v"
+        description: "SemVer version to build or mirror, without leading v"
         required: true
         default: "0.1.0"
 
@@ -20,6 +36,7 @@ env:
 
 jobs:
   verify:
+    if: github.event_name == 'push' || inputs.operation != 'mirror'
     name: release gates
     runs-on: ubuntu-latest
     steps:
@@ -246,3 +263,78 @@ jobs:
             artifacts/SHA256SUMS
           prerelease: false
           draft: true
+
+  mirror:
+    name: Publish release mirror
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'mirror'
+    concurrency:
+      group: release-mirror-${{ inputs.mirror_target }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TAG: v${{ inputs.version }}
+      TARGET: ${{ inputs.mirror_target }}
+      INSTALLERS_TESTED: ${{ inputs.installers_tested }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      GITLAB_TOKEN: ${{ inputs.mirror_target == 'production' && secrets.GITLAB_TOKEN || secrets.GITLAB_QA_TOKEN }}
+      PROJECT: ${{ inputs.mirror_target == 'production' && '84483823' || vars.MIRROR_QA_PROJECT_ID }}
+    steps:
+      - name: Enforce production approval inputs
+        run: |
+          if [[ "$TARGET" == production && ( "$GITHUB_REF" != refs/heads/main || "$INSTALLERS_TESTED" != true ) ]]; then
+            echo '::error::Production requires main and confirmation that both installers passed QA.'
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify publisher and inputs
+        run: |
+          python3 scripts/test_mirror_release.py
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$PROJECT" =~ ^[0-9]+$ && -n "$GITLAB_TOKEN" ]]
+          if [[ "$TARGET" == rehearsal && "$PROJECT" == 84483823 ]]; then exit 1; fi
+      - name: Download canonical GitHub assets and notes
+        run: |
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > release.json
+          gh release download "$TAG" --repo "$GH_REPO" --dir assets
+      - name: Verify production credential without publishing
+        if: inputs.mirror_target == 'rehearsal'
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python3 - <<'PY'
+          import os
+          from mirror_release import GitLab
+          project = GitLab('84483823', os.environ['GITLAB_TOKEN'].strip()).api('GET', '')
+          assert project['permissions']['project_access']['access_level'] == 30
+          print('Production publisher credential verified: Developer access; no writes performed')
+          PY
+      - name: Rehearse interruption, retry, and identical repeat
+        if: inputs.mirror_target == 'rehearsal'
+        run: |
+          set +e
+          python3 scripts/mirror_release.py --tag "$TAG" --project "$PROJECT" --assets-dir assets --release-json release.json --allow-draft --interrupt-after 1
+          result=$?
+          set -e
+          # 0 means an earlier rehearsal already completed and was verified without writes.
+          [[ "$result" == 75 || "$result" == 0 ]]
+          python3 scripts/mirror_release.py --tag "$TAG" --project "$PROJECT" --assets-dir assets --release-json release.json --allow-draft
+          python3 scripts/mirror_release.py --tag "$TAG" --project "$PROJECT" --assets-dir assets --release-json release.json --allow-draft
+      - name: Stage and verify every production asset
+        if: inputs.mirror_target == 'production'
+        run: python3 scripts/mirror_release.py --tag "$TAG" --project "$PROJECT" --assets-dir assets --release-json release.json --allow-draft --stage-only
+      - name: Finalize reviewed GitHub release and publish complete mirror
+        if: inputs.mirror_target == 'production'
+        run: |
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > release.json
+          python3 scripts/mirror_release.py --tag "$TAG" --project "$PROJECT" --assets-dir assets --release-json release.json
+      - name: Report outcome
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          printf '### Release mirror: %s\n\nTarget: %s\n\nResult: %s\n\nSee docs/RELEASE_MIRROR.md for recovery.\n' "$TAG" "$TARGET" "$RESULT" >> "$GITHUB_STEP_SUMMARY"

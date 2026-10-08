@@ -2,7 +2,7 @@
 
 Tag builds in `release.yml` create a **draft** GitHub release. Smoke-test both
 the Windows x64 MSI and Apple Silicon DMG before advertising it to users.
-The `Publish release mirror` workflow is a separate, explicit finalization step;
+The `mirror` job in the `Release` workflow is a separate, explicit finalization step;
 tag builds and the build workflow's dry-run never publish to GitLab.
 
 ## Normal procedure
@@ -11,8 +11,8 @@ tag builds and the build workflow's dry-run never publish to GitLab.
    and `SHA256SUMS`. Never rebuild or replace an already published release.
 2. Download and install the actual MSI on Windows and DMG on Apple Silicon
    macOS. Confirm first launch on each platform. A checksum check is not QA.
-3. Run **Publish release mirror** on **main**, select `production`, enter the
-   existing tag, and confirm `installers_tested`. This authorizes finalization.
+3. Run **Release** with operation `mirror` on **main**, select `production`, enter its
+   version without the leading `v`, and confirm `installers_tested`. This authorizes finalization.
 4. Check the job and its summary. It downloads the canonical GitHub assets,
    validates names, sizes, hashes and notes, stages the files, and downloads
    each publicly to verify its checksum before creating the GitLab release.
@@ -29,7 +29,8 @@ The website and client continue reading project **84483823** without credentials
 
 ## Rehearsal and credentials
 
-Select `rehearsal` with an existing stable GitHub release (for example `v0.4.0`).
+In **Release**, select operation `mirror`, mirror target `rehearsal`, and the
+existing stable version without `v` (for example `0.4.0`).
 It targets the isolated public project **87409681**:
 https://gitlab.com/asheptunov/spiteroom-release-publisher-qa.
 It intentionally exits after staging one file, resumes publication, then repeats

@@ -6,7 +6,7 @@ description: Create or complete a Spiteroom release — build and upload this pl
 # Release Spiteroom
 
 The primary path is hosted tag builds → draft GitHub release → Windows and
-Apple Silicon installer QA → **Publish release mirror** on main. Follow
+Apple Silicon installer QA → **Release** with operation `mirror` on main. Follow
 `docs/RELEASE_MIRROR.md` for the gated finalization workflow and safe retries.
 Check `docs/ci-status.md` for current hosted availability; tag builds are enabled.
 
@@ -33,8 +33,8 @@ Release operations are **not feature work**. In any mode:
 - **Never publish to GitHub only.** Installed clients read the *GitLab* feed
   (the GitHub repo is private, so unauthenticated API/asset requests 404 —
   #216). A GitHub-only release is invisible to every existing user.
-- **Keep build and publication separate.** `Release` dispatch is a build dry-run;
-  `Publish release mirror` is the explicit finalization after both-platform QA.
+- **Keep build and publication separate.** `Release` with operation `build` is a build dry-run;
+  `Release` with operation `mirror` is the explicit finalization after both-platform QA.
 - **Do not fix unrelated defects inline.** File them; keep the release clean.
 - **Stay on the tag.** Build from a detached worktree at `vX.Y.Z`, never from a
   branch tip that may have moved.
@@ -218,7 +218,7 @@ This is the irreversible leg.
 
 ### 1. Stage, finalize, and mirror
 
-Use **Publish release mirror** on main with the reviewed tag and installer QA
+Use **Release** with operation `mirror` on main with the reviewed tag and installer QA
 confirmation. The workflow stages and publicly verifies every asset before
 undrafting GitHub and creating the complete GitLab release. Do not run `glab
 release create` with file arguments: it can advertise a release before all

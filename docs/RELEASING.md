@@ -336,13 +336,13 @@ Use the release workflow's manual dispatch before the first real tag release:
 8. Confirm the draft GitHub Release contains both the Windows MSI and the macOS DMG
    plus the changelog notes.
 9. Smoke-test the draft's MSI on Windows and the DMG on macOS.
-10. Run **Publish release mirror** on main with the tag and both-platform QA
+10. Run **Release** with operation `mirror` on main with the tag and both-platform QA
     confirmation. It finalizes the draft and publishes the verified GitLab mirror.
 11. Confirm the website and an existing client see the same completed version.
 
 ## Publish to the GitLab mirror
 
-The normal path is **Publish release mirror** on main after both-platform QA.
+The normal path is **Release** with operation `mirror` on main after both-platform QA.
 See [the publisher runbook](RELEASE_MIRROR.md) for the production gate, isolated
 rehearsal, credentials, retries, and local manual recovery. It stages and verifies
 all canonical GitHub assets before advertising the complete GitLab release.
