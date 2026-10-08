@@ -29,15 +29,21 @@ jobs:
   mirror:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    if: inputs.target == 'rehearsal' || (github.ref == 'refs/heads/main' && inputs.installers_tested)
     env:
       TAG: ${{ inputs.tag }}
       TARGET: ${{ inputs.target }}
+      INSTALLERS_TESTED: ${{ inputs.installers_tested }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
       GITLAB_TOKEN: ${{ inputs.target == 'production' && secrets.GITLAB_TOKEN || secrets.GITLAB_QA_TOKEN }}
       PROJECT: ${{ inputs.target == 'production' && '84483823' || vars.MIRROR_QA_PROJECT_ID }}
     steps:
+      - name: Enforce production approval inputs
+        run: |
+          if [[ "$TARGET" == production && ( "$GITHUB_REF" != refs/heads/main || "$INSTALLERS_TESTED" != true ) ]]; then
+            echo '::error::Production requires main and confirmation that both installers passed QA.'
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
