@@ -51,6 +51,18 @@ jobs:
         run: |
           gh api "repos/$GH_REPO/releases/tags/$TAG" > release.json
           gh release download "$TAG" --repo "$GH_REPO" --dir assets
+      - name: Verify production credential without publishing
+        if: inputs.target == 'rehearsal'
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python3 - <<'PY'
+          import os
+          from mirror_release import GitLab
+          project = GitLab('84483823', os.environ['GITLAB_TOKEN'].strip()).api('GET', '')
+          assert project['permissions']['project_access']['access_level'] == 30
+          print('Production publisher credential verified: Developer access; no writes performed')
+          PY
       - name: Rehearse interruption, retry, and identical repeat
         if: inputs.target == 'rehearsal'
         run: |

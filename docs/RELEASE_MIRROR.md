@@ -93,3 +93,12 @@ when hosted builds are unavailable. Use this publisher for its finalize leg.
 
 API references: [GitLab releases](https://docs.gitlab.com/api/releases/) and
 [generic packages](https://docs.gitlab.com/user/packages/generic_packages/).
+
+## Verification record
+
+On 2026-10-08, the nine HTTP-based publisher tests passed locally. A real
+rehearsal against project 87409681 used canonical GitHub v0.4.0 assets: an
+intentional interruption after the first upload left the release feed empty,
+retry published all three links, and repetition verified identical content
+without writes. All public downloads matched canonical SHA-256 hashes. The
+temporary local test token was revoked afterwards. Production was not published.

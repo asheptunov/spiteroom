@@ -204,9 +204,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "$TAG" --json isDraft > existing-release.json 2>/dev/null; then
-            python3 -c 'import json; assert json.load(open("existing-release.json"))["isDraft"], "Release is already published; do not rebuild or overwrite it"'
+          if gh api "repos/$GH_REPO/releases/tags/$TAG" > existing-release.json 2> release-query-error.txt; then
+            python3 -c 'import json; assert json.load(open("existing-release.json"))["draft"], "Release is already published; do not rebuild or overwrite it"'
+          elif ! grep -q '(HTTP 404)' release-query-error.txt; then
+            echo 'Cannot establish release state; refusing to publish.' >&2
+            exit 1
           fi
       - name: Resolve release version
         id: version

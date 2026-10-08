@@ -333,9 +333,9 @@ Use the release workflow's manual dispatch before the first real tag release:
    ```
 
 7. Watch the `Release` workflow.
-8. Confirm the GitHub Release contains both the Windows MSI and the macOS DMG
+8. Confirm the draft GitHub Release contains both the Windows MSI and the macOS DMG
    plus the changelog notes.
-9. Smoke-test the published MSI on Windows and the DMG on macOS.
+9. Smoke-test the draft's MSI on Windows and the DMG on macOS.
 10. Run **Publish release mirror** on main with the tag and both-platform QA
     confirmation. It finalizes the draft and publishes the verified GitLab mirror.
 11. Confirm the website and an existing client see the same completed version.
