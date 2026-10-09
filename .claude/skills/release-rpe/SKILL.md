@@ -5,22 +5,15 @@ description: Create or complete a Spiteroom release — build and upload this pl
 
 # Release Spiteroom
 
-A Spiteroom release is **two installers built on two different machines**,
-published to **two hosts**. No single machine can produce a complete release:
-the MSI needs Windows + WiX, the DMG needs macOS + Xcode tools. Hosted Actions
-would do both, but it is **disabled** (see `docs/ci-status.md`), so releases are
-built by hand on each platform.
+The primary path is hosted tag builds → draft GitHub release → Windows and
+Apple Silicon installer QA → **Release** with operation `mirror` on main. Follow
+`docs/RELEASE_MIRROR.md` for the gated finalization workflow and safe retries.
+Check `docs/ci-status.md` for current hosted availability; tag builds are enabled.
 
-This skill covers all three legs:
-
-| Mode | Where | What it does |
-| --- | --- | --- |
-| **create** | first platform | Builds this platform's installer, creates a **draft** GitHub Release with notes + `SHA256SUMS`, uploads. |
-| **join** | second platform | Builds this platform's installer, adds it to the **existing draft**, merges `SHA256SUMS`. |
-| **finalize** | either | Undrafts the GitHub Release, then mirrors notes + all assets to the public GitLab feed and verifies unauthenticated delivery. |
-
-Typical flow: `create` on machine A → `join` on machine B → `finalize` from
-either. `join` and `finalize` are usually run together on the second machine.
+The **create** and **join** modes below are the fallback when hosted builds are
+unavailable: build this platform's installer on its native OS and add it to a
+draft. **finalize** uses the same verified publisher as hosted CI. Never claim
+both-platform QA from one machine.
 
 **Read `docs/RELEASING.md` before acting.** It is the authoritative procedure;
 this skill is the executable form of it. Where they disagree, `RELEASING.md`
@@ -40,8 +33,8 @@ Release operations are **not feature work**. In any mode:
 - **Never publish to GitHub only.** Installed clients read the *GitLab* feed
   (the GitHub repo is private, so unauthenticated API/asset requests 404 —
   #216). A GitHub-only release is invisible to every existing user.
-- **Do not dispatch the `Release` workflow.** Hosted Actions is disabled; the
-  run will never start.
+- **Keep build and publication separate.** `Release` with operation `build` is a build dry-run;
+  `Release` with operation `mirror` is the explicit finalization after both-platform QA.
 - **Do not fix unrelated defects inline.** File them; keep the release clean.
 - **Stay on the tag.** Build from a detached worktree at `vX.Y.Z`, never from a
   branch tip that may have moved.
@@ -223,46 +216,18 @@ gh release upload "v$version" --repo asheptunov/raw-photo-editor \
 Only after both installers are on the draft and both have been smoke-tested.
 This is the irreversible leg.
 
-### 1. Undraft on GitHub
+### 1. Stage, finalize, and mirror
 
-```bash
-gh release edit "v$version" --repo asheptunov/raw-photo-editor --draft=false
-gh release view "v$version" --repo asheptunov/raw-photo-editor \
-  --json url,isDraft,isPrerelease,tagName,assets
-```
+Use **Release** with operation `mirror` on main with the reviewed tag and installer QA
+confirmation. The workflow stages and publicly verifies every asset before
+undrafting GitHub and creating the complete GitLab release. Do not run `glab
+release create` with file arguments: it can advertise a release before all
+uploads finish.
 
-Expect `isDraft: false`, `isPrerelease: false`, and exactly three assets.
-
-### 2. Mirror to GitLab
-
-Installed clients read **only** this feed. Download the published assets fresh
-(so the mirror gets exactly what GitHub serves), then create the mirror release
-with identical notes:
-
-```bash
-mirror_dir="$(mktemp -d)"
-gh release download "v$version" --repo asheptunov/raw-photo-editor --dir "$mirror_dir"
-gh release view "v$version" --repo asheptunov/raw-photo-editor --json body -q .body \
-  > "$mirror_dir/release-notes.md"
-( cd "$mirror_dir" && { shasum -a 256 --check SHA256SUMS 2>/dev/null || sha256sum -c SHA256SUMS; } )
-
-glab release create "v$version" \
-  --repo asheptunov/spiteroom-releases \
-  --ref main \
-  --name "v$version" \
-  -F "$mirror_dir/release-notes.md" \
-  "$mirror_dir"/Spiteroom-*.msi \
-  "$mirror_dir"/Spiteroom-*.dmg \
-  "$mirror_dir/SHA256SUMS"
-```
-
-`--repo` works from any directory — a local clone of the mirror is **not**
-needed (`docs/RELEASING.md` still describes cloning it; that step is optional).
-The mirror is releases-only, so `--ref main` just anchors the tag; the commit
-content is irrelevant.
-
-If the mirror release already exists, **do not clobber it** — inspect and
-reconcile.
+For a local fallback, follow the exact download → stage-only → undraft → publish
+commands in `docs/RELEASE_MIRROR.md`. Supply the project-scoped publisher token
+securely through `GITLAB_TOKEN`. Do not clobber an existing mirror: the publisher
+verifies an identical release as a no-op and rejects differences.
 
 ### 3. Verify public delivery
 
