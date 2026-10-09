@@ -15,6 +15,12 @@ impl RpeApp {
         self.handle_keys(&ctx);
         self.maybe_start_auto_check(&ctx);
 
+        if let Some(path) = self.session.catalog.path() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
+                "{} — Spiteroom",
+                path.file_stem().unwrap_or_default().to_string_lossy()
+            )));
+        }
         self.top_bar(ui);
         self.update_toast_ui(&ctx);
         self.support_flow.panic_recovery.ui(&ctx, &mut self.status);
@@ -35,6 +41,11 @@ impl RpeApp {
         self.delete_overlay_ui(&ctx);
         self.hide_folder_overlay_ui(&ctx);
         self.debug_overlay_ui(&ctx);
+        self.catalog_settings_ui(&ctx);
+        self.catalog_transition_ui(&ctx);
+        if let Err(e) = catalog_flow::save_library(self) {
+            self.status = format!("Library state could not be saved: {e}");
+        }
         self.pump_import();
         if let Some(outcome) = self.export_flow.exporter.poll() {
             self.status = outcome.summary();

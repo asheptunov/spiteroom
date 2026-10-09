@@ -93,6 +93,48 @@ pub fn pick_file() -> Option<PathBuf> {
         .pick_file()
 }
 
+/// Catalog dialogs use native Win32/Cocoa pickers on supported desktops.
+#[cfg(not(target_os = "linux"))]
+pub fn pick_catalog(create: bool) -> Option<PathBuf> {
+    let dialog = rfd::FileDialog::new()
+        .set_title(if create {
+            "New Catalog"
+        } else {
+            "Open Catalog"
+        })
+        .add_filter("Spiteroom catalog", &["rpedb"]);
+    if create {
+        dialog
+            .set_file_name("catalog.rpedb")
+            .save_file()
+            .map(catalog_extension)
+    } else {
+        dialog.pick_file()
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn pick_catalog(create: bool) -> Option<PathBuf> {
+    if create {
+        zenity_path(&[
+            "--file-selection",
+            "--save",
+            "--title=New Catalog",
+            "--filename=catalog.rpedb",
+        ])
+        .map(catalog_extension)
+    } else {
+        zenity_path(&["--file-selection", "--title=Open Catalog"])
+    }
+}
+
+fn catalog_extension(mut path: PathBuf) -> PathBuf {
+    if path.extension().is_none() {
+        path.set_extension("rpedb");
+    }
+    path
+}
+
 #[cfg(target_os = "linux")]
 pub fn pick_file() -> Option<PathBuf> {
     zenity_path(&["--file-selection", "--title=Find missing photo"])

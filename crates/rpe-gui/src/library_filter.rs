@@ -10,7 +10,7 @@ use rpe_catalog::{Asset, ColorLabel, Flag, FolderFilter, GroupBy, ImportFilter, 
 /// one section per variant; selecting a row in either section replaces
 /// whatever was active, so folder and import selections are mutually
 /// exclusive by construction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LibraryFilter {
     Folder(FolderFilter),
     Import(ImportFilter),
@@ -61,7 +61,7 @@ pub fn group_by_label(group_by: Option<GroupBy>) -> &'static str {
 /// Rating half of the Library filter bar: a star count read through a
 /// comparator — Lightroom's ≥ / = / ≤ filter modes — plus an explicit
 /// "unrated only" for finding photos that still need culling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RatingFilter {
     AtLeast(u8),
     Exactly(u8),
@@ -71,7 +71,7 @@ pub enum RatingFilter {
 
 /// How a star click in the filter bar reads. Mirrors Lightroom's comparator
 /// toggle, including its default of ≥ ("rated N or more").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum RatingOp {
     #[default]
     AtLeast,
@@ -117,7 +117,7 @@ impl RatingOp {
 /// Star/flag/label/tag criteria from the filter bar above the Library grid.
 /// Orthogonal to the sidebar's folder/import selection ([`LibraryFilter`]): a
 /// photo must match both, so "3+ stars in this folder" composes naturally.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct CullFilter {
     pub rating: Option<RatingFilter>,
     pub flag: Option<Flag>,
