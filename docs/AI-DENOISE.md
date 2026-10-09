@@ -1,37 +1,109 @@
-# AI denoise
+# AI denoise requirements
 
-AI denoise is opt-in. The Develop setting is persisted in the catalog, and
-the GUI and `rpe render` share the same full-resolution tiled plate path.
+Status: M1 is ready for implementation planning. M2 needs model and performance investigation before release acceptance is finalized. This document does not start implementation.
+Updated: 2026-10-09
+Audience: Spiteroom users, implementers, and testers evaluating desktop denoise.
 
-Set `RPE_AI_FDNCNN_MODEL` to a compiled Core ML FDnCNN model package before
-enabling the control:
+## Intent and current situation
 
-```sh
-export RPE_AI_FDNCNN_MODEL=/path/to/fdncnn_color.mlmodelc
-rpe render <asset-id>
-```
+A photographer using Sony A1 II RAW files reports that enabling Develop → Detail → Denoise leaves a zoomed image permanently blurry. Normally the quick, low-resolution preview is replaced by a full-resolution render. Waiting several minutes did not restore detail.
 
-The model must accept `image` (`1x3x256x256`) and `sigma` (`1x1x256x256`)
-inputs and return a three-channel residual. Tiles use a 32-pixel overlap and
-the residual is subtracted before the Amount blend. AI denoise is intentionally
-restricted to full-resolution renders; proxy/downsampled previews remain on
-the normal pipeline.
+Source inspection at commit `a2685d46d` identifies a failure path consistent with the report; no runtime reproduction or timing measurement has been performed. In [develop_preview.rs](../crates/rpe-gui/src/develop_preview.rs), downsampled previews skip AI inference. Full-resolution rendering requires a model configured by `RPE_AI_FDNCNN_MODEL`; model errors abort that render and leave the preview visible. [ui_develop_view.rs](../crates/rpe-gui/src/ui_develop_view.rs) displays the error only when no image texture is available, so the retained preview hides it. The worker also clears its in-flight indicator when a preview response arrives, before the final pass necessarily finishes.
 
-## Redistributable model option
+The [FDnCNN backend](../crates/rpe-ai/src/fdncnn.rs) supports only macOS through Core ML. The checkbox remains available on Windows. Amount zero still enters model preparation. This is a general rendering/availability defect, not evidence of a Sony decoding defect. Slow inference on a configured Mac remains a separate possibility requiring measurement.
 
-Qualcomm publishes a 2.12 MB grayscale DnCNN checkpoint under MIT terms. It is
-appropriate for this feature's lightweight fallback: the bridge detects the
-one-channel Core ML model and runs it independently for R, G, and B.
+## Scope and decisions
 
-Download the ONNX asset from the [Qualcomm DnCNN model card](https://huggingface.co/qualcomm/DnCNN),
-then convert it without adding the weights to this repository:
+The user agreed to:
 
-```sh
-python scripts/export_qualcomm_dncnn_coreml.py dncnn.onnx dncnn.mlpackage
-xcrun coremlcompiler compile dncnn.mlpackage .
-export RPE_AI_FDNCNN_MODEL=/path/to/dncnn.mlmodelc
-```
+- Preserve normal full-resolution viewing when AI fails and visibly explain the failure and its cause.
+- Deliver working denoise on Windows and macOS; Linux is outside this delivery.
+- Offer a one-time model download on first use, with offline operation afterward. Bundling the model in the installer is not required.
+- Require a clear improvement over manual noise reduction initially. Lightroom AI denoise parity is a later goal, not a release prerequisite.
 
-The color FDnCNN exporter remains available for higher-quality, user-supplied
-models. Record model provenance and retain the MIT notice when bundling the
-Qualcomm checkpoint in a release.
+The requirements below translate those outcomes into a testable experience. ONNX Runtime is the recommended direction because the project already uses it for AI masks. Model and acceleration-provider selection remain engineering choices subject to validation. CPU inference is a functional fallback when acceleration is unavailable; CPU speed must be measured rather than assumed equivalent to GPU speed.
+
+## User scenarios and required behavior
+
+| Starting state | Action or trigger | Observable result |
+| --- | --- | --- |
+| AI off | Open a RAW and zoom to 100% | Existing refinement and manual noise reduction work. AI remains off by default for new edits. |
+| AI unavailable or failed | Enable Denoise or load saved edits with AI enabled | Show the ordinary full-resolution render using saved manual noise reduction values. Persistent status beside Denoise explains that AI is not applied, why, and how to recover. |
+| Model missing, M2 | Enable Denoise | Offer Download with size information and Cancel. Declining preserves editing and does not cause repeated prompts on every frame. No shell setup is needed. |
+| Downloading | Cancel, lose connectivity, or exhaust disk space | Stop or fail visibly, retain editing, and offer a new download attempt. Never load partial or unverified models. |
+| Model ready | Enable Denoise | Make the ordinary full-resolution image available while processing; show preparation/processing status and real completed-work progress, then apply the finished result. |
+| Processing | Change exposure, Amount, zoom, or pan | Keep editing responsive. Changes that do not alter model input must not restart inference. Apply the latest settings when the result completes. |
+| Processing | Cancel, disable AI, change photo, or change catalog | Reject stale results. Cancel leaves ordinary rendering and a canceled status with Retry; disabling restores ordinary rendering. Switching cancels obsolete work. |
+| AI complete | Change Amount | Blend the cached result without rerunning inference. At zero, bypass inference and match rendering with Denoise off. |
+| Model installed | Restart offline and enable AI | Use the local model without network access. Recomputing the photo result after restart is allowed. |
+| Failure corrected | Choose Retry or Download | Make an explicit new attempt. Do not endlessly retry a known failure in the render loop. Clear failure status as recovery progresses. |
+
+The checkbox represents the requested edit; status represents whether AI is applied. Failure or cancellation must not silently rewrite saved edits. Manual Color/Luminance controls remain usable while AI is unavailable, pending, canceled, or failed. Preserve their values while a successful positive-Amount AI result replaces manual reduction. Undo/redo retains ordinary edit semantics.
+
+Distinguish missing model, download/verification failure, incompatible model, unavailable runtime, and inference failure where the underlying error permits. Show a plain-language reason and expandable diagnostic details. Do not invent a specific cause from a generic backend error. Status must remain visible alongside a successfully rendered image. Actual RAW decode/render failures retain their own error handling; AI fallback cannot repair an unreadable original.
+
+## Shared constraints
+
+- Never modify original RAW files. Download model files into local application storage; do not upload photos.
+- Keep inference and model lifecycle behavior testable outside the GUI. Reuse tiled processing and verified-download infrastructure where appropriate. A denoised result is full-resolution image data produced by inference before Amount blending.
+- Cache identity includes source identity, model version, and preprocessing inputs. Never reuse another asset's or catalog's result, or one invalidated by source/model changes. Active-photo in-memory caching is required; persistent denoised-image caching is deferred.
+- Package runtime dependencies and validate installers on both operating systems. A working development environment is insufficient. Verify model licensing and redistribution rights before selecting its download artifact.
+- Use the same model contract for GUI and `rpe render`. If requested AI cannot be applied, the CLI must fail clearly rather than silently export ordinary output as AI-denoised.
+- Bound memory and concurrent work. Check cancellation between tiles. A slow native inference call must not freeze the UI or prevent ordinary full-resolution rendering. This specification establishes no unmeasured completion-time promise.
+
+## Milestones and status
+
+| ID | User can now… | Prerequisites | Status / evidence |
+| --- | --- | --- | --- |
+| M1 | Edit a sharp image and understand an AI failure | None; no new backend/model required | Specified; not implemented, automatically verified, or human-accepted |
+| M2 | Download once and use useful AI denoise on Windows and macOS | M1; investigation below | Specified with measurement targets pending; not implemented, automatically verified, or human-accepted |
+
+### M1 — Recover full-resolution viewing
+
+**Outcome:** Unavailable AI no longer strands the photographer on a blurry preview. This delivery remains useful even without M2.
+
+**User test:**
+
+1. Open a Sony A1 II RAW in Develop and zoom to 100%; observe normal refinement.
+2. With no configured model, enable Denoise and try Amount 0, 50, and 100. Each view reaches ordinary full resolution. Positive amounts show an unavailable/missing-model reason; zero requires no model.
+3. Change exposure and manual noise reduction; verify updates. Disable AI, then undo/redo the edit.
+4. On macOS, repeat with an invalid model. Verify failure status remains visible alongside the fallback image and belongs to the correct photo.
+
+**Work and acceptance:** Separate AI failure from render failure, render with saved manual values on fallback, expose status/recovery, and correct premature completion indicators. GUI/worker regression tests cover preview success followed by AI failure and full-resolution fallback, zero Amount without model access, injected inference failure, and stale responses after photo/catalog changes. Compare fallback output to AI-off output for identical settings. Run human checks on Windows and macOS.
+
+**Boundary:** M1 may explain that this build lacks support or requires model configuration. Automatic model download, real inference progress, and the responsive processing experience arrive in M2. M1 must not require a valid model to demonstrate recovery.
+
+### M2 — Denoise without developer setup
+
+**Outcome:** On Windows and macOS, download a model through the app, denoise a RAW, adjust strength, and keep editing during processing. M1 recovery remains intact.
+
+**User test:**
+
+1. Install packaged builds on Windows and macOS without model configuration. Open an A1 II RAW, enable Denoise, and accept Download.
+2. Observe download/processing progress with an ordinary full-resolution image available. Pan, zoom, and change exposure. Cancel once, then retry to completion.
+3. Compare AI against manually tuned noise reduction at 100% and fit-to-window. Change Amount repeatedly without restarting inference.
+4. Restart offline and repeat. Test failed download, corrupt model, unavailable acceleration with CPU fallback, and inference failure.
+
+**Work and acceptance:** Deliver model installation, cross-platform inference, supported acceleration, CPU fallback, progress/cancellation, cache reuse, and GUI/CLI integration together. Use real-model integration tests plus deterministic fault injection. Validate packaging, image quality, runtime, and memory independently on each OS. CPU-only or stubbed tests do not establish acceptable accelerated performance.
+
+**Quality acceptance:** Before candidate evaluation, select and record representative low/high-ISO A1 II RAWs with fine texture, edges, smooth shadows, and highlights. Hold other edits constant and compare against documented manually tuned Color/Luminance settings, not only defaults. The user must judge AI a useful visible noise reduction improvement without unacceptable detail loss, color shifts, highlight damage, or tile seams. Record per-image outcomes and rejection reasons. Automated image checks support human acceptance; they do not prove Lightroom parity.
+
+## Investigation and unresolved acceptance targets
+
+These investigations are not standalone delivery milestones and do not block M1.
+
+| Question | User-visible consequence | Resolution before M2 release acceptance |
+| --- | --- | --- |
+| Which redistributable model fits the pipeline? | A model may execute but damage camera-linear RGB data. | Validate input color space/range, noise conditioning, output meaning (noise residual versus cleaned image), and representative quality. Do not assume the grayscale-per-channel fallback is sufficient. |
+| Which acceleration providers work in packaged builds? | Hardware support and speed vary. | Prototype using the existing runtime dependency on both OSes; record provider/runtime versions, supported hardware, and CPU recovery. |
+| What timing and memory targets are acceptable? | Eventual completion may still be impractical. | Measure named Windows/Mac hardware and obtain user acceptance of concrete targets; record them here before declaring M2 release-ready. |
+
+For performance measurements use release builds and the selected full-resolution RAWs. Record CPU/GPU/RAM, image dimensions, model/runtime versions, cold model-load time, inference time, time to ordinary full-resolution fallback, peak process memory, cancellation response, and cached Amount-change latency. Run three trials per condition and report each result. Model selection and performance targets remain unresolved engineering acceptance work, not implied user approval of a particular model or speed.
+
+The current macOS diagnostic setup remains available: set `RPE_AI_FDNCNN_MODEL` to a compiled Core ML model directory before launching. The existing [Qualcomm converter](../scripts/export_qualcomm_dncnn_coreml.py) exports a grayscale model; that does not establish the quality bar above. M2 removes manual setup for ordinary users.
+
+## Verification and tracking
+
+Follow [TESTING.md](TESTING.md), render parity requirements, and [AGENTS.md](../AGENTS.md). Implementation PRs require full local CI against `origin/main`; hosted PR checks are currently absent under the tag-only policy in [ci-status.md](ci-status.md). Inject configuration or use child-process environments in tests; never mutate process-global environment variables.
+
+Keep implementation, automated verification, and human acceptance distinct in the status table. Link implementation PRs, model provenance, benchmark records, and human comparison results as they become available. No application-test or performance evidence is claimed by this document. Writing or reviewing it does not start implementation.
