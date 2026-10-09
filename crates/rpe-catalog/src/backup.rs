@@ -75,11 +75,24 @@ impl BackupInfo {
 /// moments apart still sort deterministically instead of tying.
 const TIMESTAMP_FORMAT: &str = "%Y%m%d-%H%M%S%.6f";
 
-fn backups_dir(catalog_path: &Path) -> PathBuf {
-    catalog_path
+/// Backup directory. Standard `.rpedb` catalogs retain the legacy sibling
+/// directory; other extensions get a filename namespace to avoid stem collisions.
+pub fn backups_dir(catalog_path: &Path) -> PathBuf {
+    let directory = catalog_path
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join("backups")
+        .join("backups");
+    if catalog_path.extension().is_some_and(|e| e == "rpedb") {
+        return directory;
+    }
+    let identity: String = catalog_path
+        .file_name()
+        .unwrap_or_default()
+        .as_encoded_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    directory.join(format!("catalog-{identity}"))
 }
 
 fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
@@ -151,7 +164,8 @@ fn parse_backup_file(path: &Path) -> Option<BackupInfo> {
 /// unrelated files in the `backups/` directory (skips anything that doesn't
 /// match the naming scheme).
 pub fn list_backups(catalog_path: impl AsRef<Path>) -> Result<Vec<BackupInfo>> {
-    let dir = backups_dir(catalog_path.as_ref());
+    let catalog_path = catalog_path.as_ref();
+    let dir = backups_dir(catalog_path);
     let entries = match std::fs::read_dir(&dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -159,7 +173,15 @@ pub fn list_backups(catalog_path: impl AsRef<Path>) -> Result<Vec<BackupInfo>> {
     };
     let mut out = Vec::new();
     for entry in entries {
-        if let Some(info) = parse_backup_file(&entry?.path()) {
+        let path = entry?.path();
+        let owner = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.rsplitn(4, '-').nth(3));
+        if owner != Some(stem_or(catalog_path, "catalog")) {
+            continue;
+        }
+        if let Some(info) = parse_backup_file(&path) {
             out.push(info);
         }
     }
@@ -218,6 +240,7 @@ pub fn restore_backup(
 ) -> Result<PathBuf> {
     let catalog_path = catalog_path.as_ref();
     let backup_path = backup_path.as_ref();
+    crate::management::validate(backup_path)?;
 
     let ts = chrono::Local::now().format(TIMESTAMP_FORMAT);
     let stem = stem_or(catalog_path, "catalog");
@@ -226,17 +249,66 @@ pub fn restore_backup(
         .and_then(|s| s.to_str())
         .unwrap_or("rpedb");
     let aside = catalog_path.with_file_name(format!("{stem}.corrupt-{ts}.{ext}"));
-
-    if catalog_path.exists() {
-        std::fs::rename(catalog_path, &aside)?;
-        for suffix in ["-wal", "-shm"] {
-            let sidecar = sidecar_path(catalog_path, suffix);
-            if sidecar.exists() {
-                std::fs::rename(&sidecar, sidecar_path(&aside, suffix))?;
-            }
-        }
+    let staged = catalog_path.with_file_name(format!("{stem}.restore-{ts}.{ext}"));
+    // Complete the copy before touching the destination. A failed read/copy
+    // cannot leave the user with a partial database in place of their catalog.
+    if let Err(error) = std::fs::copy(backup_path, &staged) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error.into());
+    }
+    if let Err(error) = crate::management::validate(&staged) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error);
     }
 
-    std::fs::copy(backup_path, catalog_path)?;
+    replace_files(catalog_path, &staged, &aside)?;
+
     Ok(aside)
 }
+
+fn replace_files(catalog_path: &Path, staged: &Path, aside: &Path) -> Result<()> {
+    let mut preserved = false;
+    let mut moved_sidecars = Vec::new();
+    let replacement = (|| -> std::io::Result<()> {
+        if catalog_path.exists() {
+            std::fs::rename(catalog_path, aside)?;
+            preserved = true;
+            for suffix in ["-wal", "-shm"] {
+                let sidecar = sidecar_path(catalog_path, suffix);
+                if sidecar.exists() {
+                    std::fs::rename(&sidecar, sidecar_path(aside, suffix))?;
+                    moved_sidecars.push(suffix);
+                }
+            }
+        }
+        std::fs::rename(staged, catalog_path)
+    })();
+    if let Err(error) = replacement {
+        // Restore every component already moved, including a partial sidecar
+        // move. Keep the aside path in the error if rollback itself is blocked.
+        let rollback = (|| -> std::io::Result<()> {
+            if preserved {
+                std::fs::rename(aside, catalog_path)?;
+            }
+            for suffix in moved_sidecars {
+                let moved = sidecar_path(aside, suffix);
+                if moved.exists() {
+                    std::fs::rename(moved, sidecar_path(catalog_path, suffix))?;
+                }
+            }
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(staged);
+        return Err(std::io::Error::other(format!(
+            "restore failed: {error}; rollback: {rollback:?}; preserved database: {}",
+            aside.display()
+        ))
+        .into());
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "backup_restore_tests.rs"]
+mod backup_restore_tests;

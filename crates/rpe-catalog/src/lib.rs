@@ -9,6 +9,7 @@ pub mod backup;
 pub mod error;
 pub mod import;
 pub mod integrity;
+pub mod management;
 pub mod model;
 pub mod query;
 pub mod rescan;

@@ -15,8 +15,17 @@ impl RpeApp {
     pub(crate) fn new_with_settings_path(catalog: Catalog, settings_path: Option<PathBuf>) -> Self {
         let keymap_report = Keymap::load_report();
         let keymap_warning = keymap_report.warning.clone();
+        let preferences_path = settings_path
+            .as_ref()
+            .map(|p| p.with_file_name("catalogs.json"));
+        let preferences = catalog_flow::CatalogPreferences::load(preferences_path.as_deref());
         let mut app = RpeApp {
             session: Session::new(catalog),
+            catalog_flow: catalog_flow::CatalogFlow {
+                preferences_path,
+                preferences,
+                ..Default::default()
+            },
             images: ImageStore::default(),
             thumbs: ThumbStore::default(),
             preview_state: PreviewState::new(FILMSTRIP_DEFAULT_HEIGHT),
@@ -49,6 +58,7 @@ impl RpeApp {
         } else {
             format!("{} asset(s)", app.assets.len())
         };
+        catalog_flow::restore_library(&mut app);
         app
     }
 

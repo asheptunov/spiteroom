@@ -6,7 +6,9 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Added
+
+- Library: Create, open, and switch catalogs from the File menu, inspect their locations and backups, and reopen your last catalog automatically.
 
 ## 0.4.0 - 2026-10-07
 

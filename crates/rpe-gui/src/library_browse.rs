@@ -30,7 +30,7 @@ use crate::snapshot::AssetSnapshot;
 /// All fields are private. Reads go through the accessors below; writes go
 /// through the `set_*` / `toggle_*` mutators. See the module doc for why that
 /// asymmetry is the point rather than ceremony.
-#[derive(Debug)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LibraryBrowse {
     /// Folder or import currently selected in the Library sidebar; `None`
     /// means all photos.

@@ -17,6 +17,7 @@ impl RpeApp {
                 // in the develop sidebar, so it can grow richer options.
                 let active = self.session.active_id();
                 ui.menu_button("File", |ui| {
+                    self.catalog_menu(ui);
                     if ui
                         .button("Import…")
                         .on_hover_text("Scan a folder and choose which photos to import")
@@ -80,10 +81,6 @@ impl RpeApp {
                             Ok(info) => format!("backed up to {}", info.path.display()),
                             Err(e) => format!("backup failed: {e}"),
                         };
-                        ui.close();
-                    }
-                    if ui.button("Check Catalog Integrity…").clicked() {
-                        self.open_integrity_overlay();
                         ui.close();
                     }
                     ui.separator();

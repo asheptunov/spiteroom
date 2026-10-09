@@ -264,7 +264,7 @@ fn update_state_path() -> PathBuf {
 /// Unlike the keymap writer, no `.bak` is kept — settings/update-state are
 /// small, low-stakes, and regenerated from defaults on any read failure, so a
 /// backup copy isn't worth the extra I/O.
-fn write_replaceable(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_replaceable(path: &Path, text: &str) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("{} has no parent directory", path.display()))?;

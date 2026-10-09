@@ -108,10 +108,10 @@ pub const SCHEMA_VERSION: i32 = 7;
 
 /// A catalog database.
 pub struct Catalog {
-    conn: Connection,
+    pub(crate) conn: Connection,
     /// On-disk location, if any. `None` for [`Catalog::open_in_memory`]
     /// catalogs, which skip backups (there's nothing to back up).
-    path: Option<PathBuf>,
+    pub(crate) path: Option<PathBuf>,
 }
 
 /// What happened while opening a catalog: whether it was migrated, and
@@ -216,7 +216,7 @@ impl Catalog {
     /// (v0→v1, v1→v2, …) in one open, per `docs/CATALOG-COMPAT.md`. The
     /// mandatory pre-migration backup happens once, before the first step, for
     /// any on-disk catalog that already has an `assets` table.
-    fn init_schema(&self) -> Result<OpenReport> {
+    pub(crate) fn init_schema(&self) -> Result<OpenReport> {
         self.conn
             .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
         let version: i32 = self

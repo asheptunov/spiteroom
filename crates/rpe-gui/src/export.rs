@@ -91,14 +91,14 @@ impl ExportOutcome {
 /// Where the run is: `done` images finished of `total`, plus the phase of the
 /// one in flight.
 #[derive(Clone, Copy)]
-struct Progress {
+pub(crate) struct Progress {
     done: usize,
     total: usize,
     phase: ExportPhase,
 }
 
 /// A message from the export worker: progress ticks, then one final outcome.
-enum ExportMsg {
+pub(crate) enum ExportMsg {
     Progress(Progress),
     Finished(ExportOutcome),
 }
@@ -224,7 +224,7 @@ fn run_export(
 /// An Exporter with a hand-driven worker end, so tests control exactly when
 /// each phase/outcome arrives without spawning a thread or rendering a RAW.
 #[cfg(test)]
-fn hand_driven() -> (Exporter, mpsc::Sender<ExportMsg>) {
+pub(crate) fn hand_driven() -> (Exporter, mpsc::Sender<ExportMsg>) {
     let (tx, rx) = mpsc::channel();
     let exporter = Exporter {
         in_flight: Some(rx),

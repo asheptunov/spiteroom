@@ -25,6 +25,12 @@ mod app_paths;
 mod app_types;
 mod app_version;
 mod branding;
+mod catalog_flow;
+mod catalog_lifecycle;
+mod recovery_screen;
+use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
+#[cfg(test)]
+mod catalog_tests;
 mod clip_overlay;
 mod color_wheel;
 mod crop;
@@ -59,6 +65,7 @@ mod thumb_cache;
 mod thumb_pool;
 mod thumbs;
 mod ui_about;
+mod ui_catalog;
 mod ui_crop;
 mod ui_crop_interact;
 mod ui_develop_controls;
@@ -157,35 +164,26 @@ pub fn run() -> eframe::Result<()> {
     // for (#345 decision 8).
     thumb_pool::spawn_startup_trim();
 
-    let catalog_path = std::env::args()
-        .nth(1)
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(app_paths::catalog_path);
-
-    if let Err(e) = ensure_catalog_parent(&catalog_path) {
-        logging::log_line(format!(
-            "failed to create catalog directory for {}: {e}",
-            catalog_path.display()
-        ));
-        std::process::exit(1);
-    }
-
-    // A failed open no longer exits: the user gets a recovery screen (list
-    // backups, restore, retry) instead of the app silently vanishing.
-    let state = match Catalog::open_with_report(&catalog_path) {
+    let prefs = catalog_flow::CatalogPreferences::load(catalog_flow::preferences_path().as_deref());
+    let (catalog_path, create) = catalog_lifecycle::startup(
+        std::env::args().nth(1).map(PathBuf::from),
+        app_paths::catalog_path(),
+        &prefs,
+    );
+    let created = create && !catalog_path.exists();
+    let state = match catalog_lifecycle::open_path(&catalog_path, create) {
         Ok((catalog, report)) => {
-            logging::log_line(format!("opened catalog: {}", catalog_path.display()));
-            RpeAppState::Open(Box::new(
-                RpeApp::new_with_report(catalog, report).enable_panic_recovery(),
-            ))
+            let mut app = RpeApp::new_with_report(catalog, report).enable_panic_recovery();
+            catalog_lifecycle::remember(&mut app);
+            if created {
+                app.status =
+                    "Created a new catalog. File → Catalog Settings shows its location.".into();
+                app.catalog_flow.settings_open = true;
+                app.refresh_catalog_backups();
+            }
+            RpeAppState::Open(Box::new(app))
         }
-        Err(e) => {
-            logging::log_line(format!(
-                "failed to open catalog {}: {e}",
-                catalog_path.display()
-            ));
-            RpeAppState::Recovery(RecoveryScreen::new(catalog_path, e.to_string()))
-        }
+        Err(error) => RpeAppState::Recovery(RecoveryScreen::new(catalog_path, error)),
     };
 
     let options = eframe::NativeOptions {
@@ -227,101 +225,17 @@ impl eframe::App for RpeAppState {
                 RecoveryOutcome::Recovered(catalog) => {
                     *self =
                         RpeAppState::Open(Box::new(RpeApp::new(catalog).enable_panic_recovery()));
+                    if let RpeAppState::Open(app) = self {
+                        catalog_lifecycle::remember(app);
+                    }
                 }
                 // Same shutdown path as the OS close button / quit shortcut,
                 // rather than a raw process exit from inside a paint callback.
                 RecoveryOutcome::Quit => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
             },
         }
+        catalog_lifecycle::process_request(self);
     }
-}
-
-/// Shown in place of the normal app when the catalog fails to open. Lists
-/// known backups (read directly off disk — no open catalog is needed) and
-/// offers to restore one and retry.
-struct RecoveryScreen {
-    catalog_path: PathBuf,
-    error: String,
-    backups: Vec<BackupInfo>,
-    restore_error: Option<String>,
-}
-
-enum RecoveryOutcome {
-    None,
-    Recovered(Catalog),
-    Quit,
-}
-
-impl RecoveryScreen {
-    pub(crate) fn new(catalog_path: PathBuf, error: String) -> Self {
-        let backups = rpe_catalog::list_backups(&catalog_path).unwrap_or_default();
-        Self {
-            catalog_path,
-            error,
-            backups,
-            restore_error: None,
-        }
-    }
-
-    pub(crate) fn ui(&mut self, ui: &mut egui::Ui) -> RecoveryOutcome {
-        let mut outcome = RecoveryOutcome::None;
-        ui.vertical_centered(|ui| {
-            ui.add_space(24.0);
-            branding::masthead(ui, 280.0);
-            ui.add_space(16.0);
-            ui.heading("Catalog couldn't be opened");
-            ui.label(format!("Path: {}", self.catalog_path.display()));
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
-            ui.add_space(16.0);
-
-            if self.backups.is_empty() {
-                ui.label("No backups were found next to this catalog.");
-            } else {
-                ui.label("Restore from a backup (newest first):");
-                ui.add_space(8.0);
-                egui::ScrollArea::vertical()
-                    .max_height(300.0)
-                    .show(ui, |ui| {
-                        for backup in &self.backups {
-                            ui.horizontal(|ui| {
-                                ui.label(format!(
-                                    "{:<12} {}  {}",
-                                    backup.reason.as_str(),
-                                    backup.created_at_display(),
-                                    backup.path.display()
-                                ));
-                                if ui.button("Restore from this backup").clicked() {
-                                    match restore_and_reopen(&self.catalog_path, &backup.path) {
-                                        Ok(cat) => outcome = RecoveryOutcome::Recovered(cat),
-                                        Err(msg) => self.restore_error = Some(msg),
-                                    }
-                                }
-                            });
-                        }
-                    });
-            }
-
-            if let Some(err) = &self.restore_error {
-                ui.add_space(8.0);
-                ui.colored_label(egui::Color32::LIGHT_RED, err);
-            }
-
-            ui.add_space(16.0);
-            if ui.button("Quit").clicked() {
-                outcome = RecoveryOutcome::Quit;
-            }
-        });
-        outcome
-    }
-}
-
-/// Restore `catalog_path` from `backup_path` and reopen it, folding both
-/// steps' errors into one message for the recovery screen to display.
-fn restore_and_reopen(catalog_path: &Path, backup_path: &Path) -> Result<Catalog, String> {
-    rpe_catalog::restore_backup(catalog_path, backup_path)
-        .map_err(|e| format!("restore failed: {e}"))?;
-    Catalog::open(catalog_path)
-        .map_err(|e| format!("restored, but the catalog still won't open: {e}"))
 }
 
 fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {

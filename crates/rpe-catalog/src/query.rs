@@ -93,7 +93,7 @@ pub fn filter(assets: Vec<Asset>, f: &Filter) -> Vec<Asset> {
 }
 
 /// A folder selection used by catalog views.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FolderFilter {
     /// Assets whose parent folder is `path` or below it.
     Known(PathBuf),
@@ -117,7 +117,7 @@ impl FolderFilter {
 }
 
 /// An import selection used by catalog views, mirroring [`FolderFilter`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ImportFilter {
     /// Assets from one import run.
     Known(ImportId),
@@ -263,7 +263,7 @@ fn folder_depth(path: &Path) -> usize {
         .saturating_sub(1)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SortKey {
     CaptureTime,
     ImportTime,
@@ -299,7 +299,7 @@ impl SortKey {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SortOrder {
     Asc,
     Desc,
@@ -346,7 +346,7 @@ fn cmp_opt_f64(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GroupBy {
     Date,
     Rating,
