@@ -36,6 +36,7 @@ mod color_wheel;
 mod crop;
 mod crop_rotate;
 mod cull_toast;
+mod denoise_preview;
 mod develop_preview;
 mod develop_state;
 mod diagnostics;

@@ -260,6 +260,20 @@ impl RpeApp {
     /// Detail panel: AI denoise, sharpening, and manual noise reduction.
     /// Returns whether any control changed, for the caller to stage once.
     pub(crate) fn develop_detail_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
+        let denoise_status = self
+            .develop
+            .working_id
+            .and_then(|id| {
+                self.asset(id).map(|asset| {
+                    self.preview_state.preview().denoise_status_for(
+                        id,
+                        self.develop.working_version.unwrap_or(-1),
+                        &asset.path,
+                        self.develop.working(),
+                    )
+                })
+            })
+            .unwrap_or_default();
         // --- Detail (sharpening) ---
         // Lightroom's Detail panel, with its raw-file defaults pre-applied
         // (capture sharpening). Holding the mask-preview modifier (Alt) while
@@ -274,7 +288,7 @@ impl RpeApp {
             let response = ui.checkbox(&mut w.ai_denoise.enabled, "Denoise");
             edited |= response.changed();
             response.on_hover_text(
-                "Denoise — run the cached AI denoiser; manual Color/Luminance NR is disabled while on",
+                "Denoise — apply AI noise reduction when available; otherwise use manual Color/Luminance noise reduction",
             );
             ui.small("?").on_hover_text(
                 "AI Denoise runs once per photo in the background and blends the cached result",
@@ -288,6 +302,14 @@ impl RpeApp {
             d.ai_denoise.amount,
             fine,
         );
+        let denoise_status = if !crate::denoise_preview::requested(w) {
+            crate::denoise_preview::DenoiseStatus::Off
+        } else if edited {
+            crate::denoise_preview::DenoiseStatus::Pending
+        } else {
+            denoise_status
+        };
+        let retry_denoise = crate::denoise_preview::controls(ui, &denoise_status);
         edited |= slider(
             ui,
             "Amount",
@@ -329,17 +351,24 @@ impl RpeApp {
         self.preview_state
             .set_sharpen_mask_view(mask_gesture && masking_resp.is_pointer_button_down_on());
 
-        ui.add_enabled_ui(!w.ai_denoise.enabled, |ui| {
-            edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
-            edited |= slider(
-                ui,
-                "Luminance",
-                &mut w.luma_nr,
-                0.0..=100.0,
-                d.luma_nr,
-                fine,
-            );
-        });
+        ui.add_enabled_ui(
+            denoise_status != crate::denoise_preview::DenoiseStatus::Applied,
+            |ui| {
+                edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+                edited |= slider(
+                    ui,
+                    "Luminance",
+                    &mut w.luma_nr,
+                    0.0..=100.0,
+                    d.luma_nr,
+                    fine,
+                );
+            },
+        );
+
+        if retry_denoise {
+            self.preview_state.preview_mut().retry_denoise();
+        }
 
         edited
     }

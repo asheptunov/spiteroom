@@ -15,16 +15,14 @@ fn edit(exposure: f32) -> DevelopSettings {
 /// Install a fake worker so `update` doesn't spawn a thread; hand back the
 /// UI→worker request channel (to inspect what was sent) and the worker→UI
 /// response sender (to feed responses in).
-fn headless() -> (LivePreview, Receiver<Request>, Sender<Response>) {
+pub(super) fn headless() -> (LivePreview, Receiver<Request>, Sender<Response>) {
     let (req_tx, req_rx) = mpsc::channel::<Request>();
     let (resp_tx, resp_rx) = mpsc::channel::<Response>();
-    let lp = LivePreview {
-        worker: Some(Worker {
-            tx: req_tx,
-            rx: resp_rx,
-        }),
-        ..Default::default()
-    };
+    let mut lp = LivePreview::default();
+    lp.worker = Some(Worker {
+        tx: req_tx,
+        rx: resp_rx,
+    });
     (lp, req_rx, resp_tx)
 }
 
@@ -144,6 +142,8 @@ fn stale_responses_are_ignored() {
             generation: 2,
             result: Ok((img, hist, 1, None)),
             render_ms: 1.0,
+            finished: true,
+            denoise: DenoiseStatus::Off,
         })
         .unwrap();
     lp.poll(&ctx);
@@ -192,6 +192,8 @@ fn accepted_response_exposes_matching_scalar_mask_coverage() {
                 )),
             )),
             render_ms: 1.0,
+            finished: true,
+            denoise: DenoiseStatus::Off,
         })
         .unwrap();
 
@@ -238,6 +240,7 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
                 sharpen_mask: false,
                 mask_overlay: None,
                 cancel: cancel.clone(),
+                retry_ai: false,
             })
             .unwrap();
         prev = Some(cancel);
@@ -332,6 +335,7 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         sharpen_mask: false,
         mask_overlay,
         cancel: Arc::new(AtomicBool::new(false)),
+        retry_ai: false,
     };
 
     let (image, _, _, overlay) = render_pass(&renderer, &mut caches, &request(Some(0)), 16)
@@ -383,6 +387,8 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
             generation: 1,
             result: frame(),
             render_ms: 5.0,
+            finished: true,
+            denoise: DenoiseStatus::Off,
         })
         .unwrap();
     resp_tx
@@ -390,6 +396,8 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
             generation: 1,
             result: frame(),
             render_ms: 40.0,
+            finished: true,
+            denoise: DenoiseStatus::Off,
         })
         .unwrap();
 
@@ -517,6 +525,8 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
             generation: 1,
             result: Ok((img, hist, 4, None)),
             render_ms: 1.0,
+            finished: true,
+            denoise: DenoiseStatus::Off,
         })
         .unwrap();
     lp.poll(&ctx);
