@@ -21,6 +21,11 @@ fi
 artifact_dir="${RPE_CI_ARTIFACT_DIR:-$RPE_REPO_ROOT}"
 mkdir -p "$artifact_dir"
 fetch_fixtures test
+# Coverage must execute the real pinned model, rather than the optional-test skip.
+# A configured directory supports offline reruns; otherwise use lane-local storage.
+export RPE_DENOISE_MODELS_DIR="${RPE_DENOISE_MODELS_DIR:-$(python_path "$RPE_REPO_ROOT/.cargo/denoise-model")}"
+run_or_fail test cargo run -p rpe-ai --example install_denoise_model -- "$RPE_DENOISE_MODELS_DIR"
+export RPE_DENOISE_REQUIRE_MODEL=1
 # Match both path separators: cargo-llvm-cov emits backslash paths on native
 # Windows (`crates\rpe-gui\...`), so a `/`-only regex would fail to exclude the
 # binary crates there and diff-cover would (wrongly) score their changed lines.
