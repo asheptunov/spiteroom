@@ -10,6 +10,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Library: Create, open, and switch catalogs from the File menu, inspect their locations and backups, and reopen your last catalog automatically.
 
+### Fixed
+
+- Develop: Zoomed photos still reach full resolution when AI denoise fails, with a visible reason and usable manual noise reduction.
+
 ## 0.4.0 - 2026-10-07
 
 ### Added

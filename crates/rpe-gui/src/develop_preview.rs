@@ -27,8 +27,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
+use crate::denoise_preview::{requested as denoise_requested, DenoiseStatus};
 use egui::{Context, TextureHandle};
-use rpe_ai::fdncnn::{denoise_tiled, Fdncnn};
 use rpe_catalog::{AssetId, DevelopVersionId};
 use rpe_core::{
     decode, AiPlate, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage,
@@ -85,6 +85,7 @@ struct Request {
     /// Tripped by the UI when a newer edit supersedes this one, so an in-flight
     /// render abandons instead of finishing work nobody will show.
     cancel: Arc<AtomicBool>,
+    retry_ai: bool,
 }
 
 /// A finished render coming back from the worker. The histogram is computed on
@@ -98,6 +99,8 @@ struct Response {
     /// Wall-clock time of the render pass that produced this response (the
     /// settings-dependent tail only, not decode), for the debug overlay.
     render_ms: f32,
+    finished: bool,
+    denoise: DenoiseStatus,
 }
 
 /// The background render worker's UI-side handles.
@@ -151,7 +154,7 @@ pub struct LivePreview {
     requested: Option<RequestKey>,
     generation: u64,
     in_flight: bool,
-    error: Option<String>,
+    status: PreviewStatus,
     /// Cancel flag for the in-flight request; tripped when a newer edit supersedes.
     cancel: Option<Arc<AtomicBool>>,
     /// Duration of the most recently accepted render pass, for the debug
@@ -160,6 +163,21 @@ pub struct LivePreview {
     /// overwritten as responses drain in arrival order — that's intended, not
     /// a bug to "fix" by keeping the proxy timing around.
     last_render_ms: Option<f32>,
+}
+
+#[derive(Default)]
+struct PreviewStatus {
+    error: Option<String>,
+    denoise: DenoiseStatus,
+    retry_ai: bool,
+}
+
+impl Drop for LivePreview {
+    fn drop(&mut self) {
+        if let Some(cancel) = &self.cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 impl LivePreview {
@@ -216,6 +234,7 @@ impl LivePreview {
                 sharpen_mask,
                 mask_overlay,
                 cancel: cancel.clone(),
+                retry_ai: self.status.retry_ai,
             };
             if let Some(w) = &self.worker {
                 if w.tx.send(req).is_ok() {
@@ -225,7 +244,14 @@ impl LivePreview {
                     // Never show coverage from an older settings generation
                     // while the matching photo/coverage pair is in flight.
                     self.shown_mask_overlay = None;
-                    self.error = None;
+                    self.status = PreviewStatus {
+                        denoise: if denoise_requested(settings) {
+                            DenoiseStatus::Pending
+                        } else {
+                            DenoiseStatus::Off
+                        },
+                        ..Default::default()
+                    };
                 }
             }
         }
@@ -392,7 +418,39 @@ impl LivePreview {
 
     /// The last render error, if the most recent attempt failed.
     pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+        self.status.error.as_deref()
+    }
+
+    pub(crate) fn denoise_status_for(
+        &self,
+        id: AssetId,
+        version: DevelopVersionId,
+        path: &Path,
+        settings: &DevelopSettings,
+    ) -> DenoiseStatus {
+        if !denoise_requested(settings) {
+            return DenoiseStatus::Off;
+        }
+        match &self.requested {
+            Some(key)
+                if key.id == id
+                    && key.version == version
+                    && key.path == path
+                    && key.settings == *settings =>
+            {
+                self.status.denoise.clone()
+            }
+            _ => DenoiseStatus::Pending,
+        }
+    }
+
+    /// Retry preparation without changing saved edits or adding an undo entry.
+    pub(crate) fn retry_denoise(&mut self) {
+        self.requested = None;
+        self.status = PreviewStatus {
+            retry_ai: true,
+            ..Default::default()
+        };
     }
 
     /// Drain finished renders, uploading the newest non-stale one as a texture.
@@ -406,7 +464,8 @@ impl LivePreview {
             if resp.generation != self.generation {
                 continue; // superseded by a newer edit
             }
-            self.in_flight = false;
+            self.in_flight = !resp.finished;
+            self.status.denoise = resp.denoise;
             self.last_render_ms = Some(resp.render_ms);
             match resp.result {
                 Ok((img, hist, downsample, mask_overlay)) => {
@@ -434,7 +493,7 @@ impl LivePreview {
                         .map(|key| (key.id, key.version, key.path.clone()));
                     // `error` was already cleared when this request was sent.
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => self.status.error = Some(e),
             }
         }
     }
@@ -454,251 +513,16 @@ impl LivePreview {
     }
 }
 
-/// Per-asset worker caches: the decoded RAW (decode is the costly one-time step)
-/// and up to two demosaic heads — the proxy- and full-resolution
-/// [`WorkingImage`]s — reused across edits so a slider drag only re-runs the
-/// cheap tail. Heads are keyed by downsample; switching assets clears them.
-#[derive(Default)]
-struct Caches {
-    decoded: Option<(AssetId, DecodedRaw)>,
-    heads: Vec<(AssetId, usize, WorkingImage)>,
-    ai_model: Option<Fdncnn>,
-    ai_model_path: Option<PathBuf>,
-    ai_plate: Option<(AssetId, usize, AiPlate)>,
-}
-
-impl Caches {
-    /// Decode `id` if it isn't already cached; clears stale heads on a switch.
-    fn ensure_decoded(&mut self, id: AssetId, path: &Path) -> Result<(), String> {
-        if self.decoded.as_ref().map(|(i, _)| *i) != Some(id) {
-            let decoded = decode(path).map_err(|e| e.to_string())?;
-            self.decoded = Some((id, decoded));
-            self.heads.clear();
-            self.ai_plate = None;
-        }
-        Ok(())
-    }
-
-    fn decoded(&self) -> &DecodedRaw {
-        &self.decoded.as_ref().expect("decoded ensured").1
-    }
-}
-
-fn ensure_ai_plate(
-    caches: &mut Caches,
-    req: &Request,
-    ds: usize,
-    width: usize,
-    height: usize,
-    camera: &[[f32; 3]],
-) -> Result<Option<AiPlate>, String> {
-    if ds != 1 || !req.settings.ai_denoise.enabled {
-        return Ok(None);
-    }
-    let Some(path) = std::env::var_os("RPE_AI_FDNCNN_MODEL").map(PathBuf::from) else {
-        return Err("AI denoise is enabled, but RPE_AI_FDNCNN_MODEL is not set".to_string());
-    };
-    if let Some((id, cached_ds, plate)) = &caches.ai_plate {
-        if *id == req.id && *cached_ds == ds {
-            return Ok(Some(plate.clone()));
-        }
-    }
-    if caches.ai_model_path.as_deref() != Some(path.as_path()) {
-        caches.ai_model = Some(Fdncnn::load(&path).map_err(|e| e.to_string())?);
-        caches.ai_model_path = Some(path);
-    }
-    let model = caches
-        .ai_model
-        .as_mut()
-        .ok_or_else(|| "AI denoise model unavailable".to_string())?;
-    let plate_rgb = denoise_tiled(model, camera, width, height, 25.0, || {
-        req.cancel.load(Ordering::Relaxed)
-    })
-    .map_err(|e| e.to_string())?;
-    let quantized = plate_rgb
-        .into_iter()
-        .map(|p| {
-            [
-                (p[0].clamp(0.0, 1.0) * 65535.0).round() as u16,
-                (p[1].clamp(0.0, 1.0) * 65535.0).round() as u16,
-                (p[2].clamp(0.0, 1.0) * 65535.0).round() as u16,
-            ]
-        })
-        .collect();
-    let plate = AiPlate::new(width, height, quantized)
-        .ok_or_else(|| "invalid AI denoise plate".to_string())?;
-    caches.ai_plate = Some((req.id, ds, plate.clone()));
-    Ok(Some(plate))
-}
-
-/// Background render loop: decode (cached) → proxy pass → full pass, coalescing
-/// and cancelling superseded work.
-fn worker_loop(rx: Receiver<Request>, tx: Sender<Response>, ctx: Context) {
-    let renderer = CpuRenderer::default();
-    let mut caches = Caches::default();
-    let mut pending: Option<Request> = None;
-
-    loop {
-        let mut req = match pending.take() {
-            Some(r) => r,
-            None => match rx.recv() {
-                Ok(r) => r,
-                Err(_) => break, // UI gone
-            },
-        };
-        // Coalesce: skip ahead to the most recent queued request.
-        while let Ok(newer) = rx.try_recv() {
-            req = newer;
-        }
-
-        // Decode (cached). A decode failure is reported; then wait for the next.
-        if let Err(e) = caches.ensure_decoded(req.id, &req.path) {
-            let _ = tx.send(Response {
-                generation: req.generation,
-                result: Err(e),
-                render_ms: 0.0,
-            });
-            ctx.request_repaint();
-            continue;
-        }
-
-        // Target resolution: the view's explicit downsample (e.g. a zoomed-in
-        // pass) when it asked for one, else the full-quality cap. The proxy is a
-        // coarser pass shown first for instant feedback; when the target is
-        // already that coarse (small image / zoomed way out) there's no proxy.
-        let full_ds = match req.downsample {
-            Some(n) => n.max(1),
-            None => RenderParams::for_max_dim(caches.decoded(), PREVIEW_MAX_DIM).downsample,
-        };
-        let proxy_ds =
-            full_ds.max(RenderParams::for_max_dim(caches.decoded(), PROXY_MAX_DIM).downsample);
-
-        // Proxy pass: a fast, low-res render for instant feedback while dragging.
-        if proxy_ds != full_ds {
-            let started = Instant::now();
-            match render_pass(&renderer, &mut caches, &req, proxy_ds) {
-                Some(result) => {
-                    if tx
-                        .send(Response {
-                            generation: req.generation,
-                            result,
-                            render_ms: started.elapsed().as_secs_f32() * 1000.0,
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-                None => continue, // cancelled — a newer edit is already waiting
-            }
-
-            // If a newer edit already arrived, stay responsive: skip the full
-            // pass and go straight to it instead of refining stale pixels.
-            match rx.try_recv() {
-                Ok(newer) => {
-                    pending = Some(newer);
-                    continue;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => break,
-            }
-        }
-
-        // Full pass: the settled, full-quality render (or the only pass when the
-        // target was already coarse enough that no proxy was worthwhile).
-        let started = Instant::now();
-        match render_pass(&renderer, &mut caches, &req, full_ds) {
-            Some(result) => {
-                if tx
-                    .send(Response {
-                        generation: req.generation,
-                        result,
-                        render_ms: started.elapsed().as_secs_f32() * 1000.0,
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                ctx.request_repaint();
-            }
-            None => continue, // cancelled mid-render; loop back to the newer edit
-        }
-    }
-}
-
-/// Render a single pass at downsample `ds`: reuse (or build + cache) the
-/// demosaic head for that resolution, then run only the settings-dependent tail.
-/// Returns `None` if the request was cancelled mid-render. The decoded RAW must
-/// already be cached; the `Result` carries any render error. The returned
-/// `usize` echoes `ds` so the UI can recover full-resolution dimensions.
-fn render_pass(
-    renderer: &CpuRenderer,
-    caches: &mut Caches,
-    req: &Request,
-    ds: usize,
-) -> Option<RenderPassResult> {
-    let cancel = Some(req.cancel.as_ref());
-
-    // Build (and cache) the demosaic head for this resolution if we lack it.
-    if !caches
-        .heads
-        .iter()
-        .any(|(i, d, _)| *i == req.id && *d == ds)
-    {
-        let params = RenderParams {
-            downsample: ds,
-            ..Default::default()
-        };
-        let head = renderer.working_image(caches.decoded(), &params, cancel)?;
-        // Keep only the active asset's heads, capped at the two resolutions used.
-        caches.heads.retain(|(i, _, _)| *i == req.id);
-        if caches.heads.len() >= 2 {
-            caches.heads.remove(0);
-        }
-        caches.heads.push((req.id, ds, head));
-    }
-
-    let head_index = caches
-        .heads
-        .iter()
-        .position(|(i, d, _)| *i == req.id && *d == ds)
-        .expect("head just ensured");
-    let (width, height, camera) = {
-        let head = &caches.heads[head_index].2;
-        (head.width, head.height, head.camera_rgb().to_vec())
-    };
-    let plate = match ensure_ai_plate(caches, req, ds, width, height, &camera) {
-        Ok(plate) => plate,
-        Err(error) => return Some(Err(error)),
-    };
-    let head = &mut caches.heads[head_index].2;
-    renderer.set_ai_plate(head, plate);
-    let decoded = &caches.decoded.as_ref().expect("decoded ensured").1;
-    let image = if req.sharpen_mask {
-        renderer.render_sharpen_mask(head, decoded, &req.settings, cancel)?
-    } else {
-        renderer.render_working(head, decoded, &req.settings, cancel)?
-    };
-    let hist = image.histogram(HISTOGRAM_BINS);
-    let mask_overlay = if req.sharpen_mask {
-        None
-    } else if let Some(index) = req.mask_overlay {
-        match req.settings.masks.get(index) {
-            Some(mask) => Some((
-                index,
-                renderer.render_mask_coverage(head, decoded, &req.settings, mask, cancel)?,
-            )),
-            // The active mask may have been removed while a request was
-            // queued. The photo still lands; only the stale overlay is absent.
-            None => None,
-        }
-    } else {
-        None
-    };
-    Some(Ok((image, hist, ds, mask_overlay)))
-}
+#[path = "develop_preview_worker.rs"]
+mod worker;
+use worker::worker_loop;
+#[cfg(test)]
+use worker::{render_pass, Caches};
 
 #[cfg(test)]
 #[path = "develop_preview_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "develop_preview_denoise_tests.rs"]
+mod denoise_tests;
