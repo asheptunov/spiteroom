@@ -11,6 +11,7 @@
 pub mod calibration;
 pub mod color;
 mod denoise;
+pub mod denoise_color;
 pub mod develop;
 pub mod error;
 pub mod export;

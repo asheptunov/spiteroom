@@ -9,15 +9,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use rpe_ai::fdncnn::{denoise_tiled, Fdncnn};
+mod denoise_render;
 use rpe_catalog::{
     group, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, ImportFilter, QuerySpec,
     RelinkOptions, RelinkSearch, RelinkTarget, RollPolicy, SortKey, SortOrder,
 };
 use rpe_core::render::{Renderer, StageStatus};
-use rpe_core::{
-    AiPlate, CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance,
-};
+use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance};
 
 #[derive(Parser)]
 #[command(name = "rpe", version, about = "Spiteroom engine CLI")]
@@ -1096,44 +1094,13 @@ fn cmd_render(
         Some(d) => RenderParams::for_max_dim(&decoded, d),
         None => RenderParams::full(),
     };
-    let out = if a.develop.ai_denoise.enabled {
-        if params.downsample != 1 {
-            return Err(anyhow!(
-                "AI denoise requires full-resolution rendering; omit --max-dim"
-            ));
-        }
-        let model_path = std::env::var_os("RPE_AI_FDNCNN_MODEL")
-            .map(PathBuf::from)
-            .ok_or_else(|| anyhow!("AI denoise is enabled, but RPE_AI_FDNCNN_MODEL is not set"))?;
-        let mut model = Fdncnn::load(&model_path)
-            .map_err(|e| anyhow!("loading AI denoise model {}: {e}", model_path.display()))?;
-        let working = renderer
-            .working_image(&decoded, &params, None)
-            .ok_or_else(|| anyhow!("building full-resolution AI denoise head was cancelled"))?;
-        let plate_rgb = denoise_tiled(
-            &mut model,
-            working.camera_rgb(),
-            working.width,
-            working.height,
-            25.0,
-            || false,
-        )
-        .map_err(|e| anyhow!("AI denoise inference failed: {e}"))?;
-        let quantized = plate_rgb
-            .into_iter()
-            .map(|p| {
-                [
-                    (p[0].clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (p[1].clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (p[2].clamp(0.0, 1.0) * 65535.0).round() as u16,
-                ]
-            })
-            .collect();
-        let plate = AiPlate::new(working.width, working.height, quantized)
-            .ok_or_else(|| anyhow!("AI denoise produced an invalid plate"))?;
-        renderer.render_with_ai_plate(&decoded, &a.develop, &params, Some(plate))?
+    let mut effective = a.develop.clone();
+    effective.ai_denoise.enabled &= effective.ai_denoise.amount > 0.0;
+    let out = if effective.ai_denoise.enabled {
+        let plate = denoise_render::plate(&renderer, &decoded, &params)?;
+        renderer.render_with_ai_plate(&decoded, &effective, &params, Some(plate))?
     } else {
-        renderer.render(&decoded, &a.develop, &params)?
+        renderer.render(&decoded, &effective, &params)?
     };
 
     if let Some(path) = out_png {

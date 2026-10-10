@@ -436,12 +436,16 @@ impl WorkingImage {
 pub struct AiPlate {
     pub width: usize,
     pub height: usize,
-    pub rgb: Vec<[u16; 3]>,
+    pub rgb: std::sync::Arc<Vec<[u16; 3]>>,
 }
 
 impl AiPlate {
     pub fn new(width: usize, height: usize, rgb: Vec<[u16; 3]>) -> Option<Self> {
-        (rgb.len() == width.saturating_mul(height)).then_some(Self { width, height, rgb })
+        (rgb.len() == width.saturating_mul(height)).then_some(Self {
+            width,
+            height,
+            rgb: std::sync::Arc::new(rgb),
+        })
     }
 
     #[inline]

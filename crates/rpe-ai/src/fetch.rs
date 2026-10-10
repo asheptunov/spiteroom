@@ -58,9 +58,23 @@ pub fn fetch_model(
     agent: &ureq::Agent,
     spec: &ModelSpec,
     models_dir: &Path,
-    mut on_progress: impl FnMut(Progress),
+    on_progress: impl FnMut(Progress),
 ) -> Result<PathBuf, FetchError> {
-    let part_path = models_dir.join(format!("{}.part", spec.name));
+    fetch_model_cancellable(agent, spec, models_dir, on_progress, || false)
+}
+
+pub fn fetch_model_cancellable(
+    agent: &ureq::Agent,
+    spec: &ModelSpec,
+    models_dir: &Path,
+    mut on_progress: impl FnMut(Progress),
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<PathBuf, FetchError> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let part_path = models_dir.join(format!("{}.{}.{nonce}.part", spec.name, std::process::id()));
     let final_path = model_path(spec, models_dir);
 
     let result = (|| -> Result<(), FetchError> {
@@ -87,6 +101,12 @@ pub fn fetch_model(
         let mut buf = [0u8; CHUNK_SIZE];
 
         loop {
+            if cancelled() {
+                return Err(FetchError::Download {
+                    name: spec.name.into(),
+                    message: "download canceled".into(),
+                });
+            }
             let n = reader.read(&mut buf).map_err(|e| FetchError::Download {
                 name: spec.name.to_string(),
                 message: format!("connection interrupted: {e}"),
@@ -107,6 +127,13 @@ pub fn fetch_model(
             });
         }
         drop(file);
+
+        if cancelled() {
+            return Err(FetchError::Download {
+                name: spec.name.into(),
+                message: "download canceled".into(),
+            });
+        }
 
         let actual: String = hasher
             .finalize()
@@ -132,6 +159,36 @@ pub fn fetch_model(
         let _ = std::fs::remove_file(&part_path);
     }
     result.map(|()| final_path)
+}
+
+/// Revalidate installed bytes before inference; file presence alone is not integrity.
+pub fn verify_model(spec: &ModelSpec, dir: &Path) -> Result<PathBuf, FetchError> {
+    let path = model_path(spec, dir);
+    let mut file = File::open(&path).map_err(|e| FetchError::Download {
+        name: spec.name.into(),
+        message: e.to_string(),
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; CHUNK_SIZE];
+    loop {
+        let n = file.read(&mut buffer).map_err(|e| FetchError::Download {
+            name: spec.name.into(),
+            message: e.to_string(),
+        })?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    let actual = format!("{:x}", hasher.finalize());
+    if actual != spec.sha256 {
+        return Err(FetchError::ChecksumMismatch {
+            name: spec.name.into(),
+            expected: spec.sha256.into(),
+            actual,
+        });
+    }
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -244,5 +301,39 @@ mod tests {
         let err =
             fetch_model(&ureq::Agent::new_with_defaults(), &spec, dir.path(), |_| {}).unwrap_err();
         assert!(matches!(err, FetchError::Download { .. }));
+    }
+    #[test]
+    fn cancellation_removes_partial_download_and_preserves_installed_model() {
+        let body: &'static [u8] = b"replacement model";
+        let url = serve_body(body);
+        let dir = tempfile::tempdir().unwrap();
+        let spec = spec_for(body, &url, "model.onnx");
+        std::fs::write(dir.path().join(spec.name), b"previous").unwrap();
+        let cancel = std::cell::Cell::new(false);
+        assert!(fetch_model_cancellable(
+            &ureq::Agent::new_with_defaults(),
+            &spec,
+            dir.path(),
+            |_| cancel.set(true),
+            || cancel.get()
+        )
+        .is_err());
+        assert_eq!(
+            std::fs::read(dir.path().join(spec.name)).unwrap(),
+            b"previous"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+    #[test]
+    fn installed_model_is_rechecked_for_corruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = spec_for(b"verified", "http://unused.invalid", "model.onnx");
+        std::fs::write(dir.path().join(spec.name), b"verified").unwrap();
+        assert!(verify_model(&spec, dir.path()).is_ok());
+        std::fs::write(dir.path().join(spec.name), b"corrupt").unwrap();
+        assert!(matches!(
+            verify_model(&spec, dir.path()),
+            Err(FetchError::ChecksumMismatch { .. })
+        ));
     }
 }

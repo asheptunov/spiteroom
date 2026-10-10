@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the pinned SCUNet export for Spiteroom's CoreML path.
+"""Create a standalone SCUNet ONNX file for diagnostic conversion experiments.
 
 Model provenance
 ----------------
@@ -9,10 +9,12 @@ from cszn/SCUNet's published ``scunet_color_real_psnr.pth`` checkpoint.
 The model card records PyTorch 2.4, opset 17, and the upstream checkpoint
 provenance. This script changes no operators or weights: it fixes the dynamic
 image dimensions to 512 and embeds the external tensor sidecar in one ONNX
-file, both of which ONNX Runtime's CoreML execution provider requires.
+file. The application loads the original graph and external weights directly,
+with fixed dimensions supplied to ONNX Runtime; it does not use this output.
 
-Keep ``MODEL_REVISION``, the input digests, and ``rpe_ai::AI_DENOISE_MODEL`` in
-sync. The output digest and byte count printed here are the download pin.
+Keep ``MODEL_REVISION`` and the input digests aligned with
+``rpe_ai::denoise::{GRAPH, WEIGHTS}``. Output digests identify diagnostic files;
+they are not the application's download pins.
 """
 
 from __future__ import annotations

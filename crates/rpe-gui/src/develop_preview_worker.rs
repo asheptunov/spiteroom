@@ -11,16 +11,23 @@ pub(super) struct Caches {
     pub(super) decoded: Option<(AssetId, PathBuf, DecodedRaw)>,
     pub(super) heads: Vec<(AssetId, usize, WorkingImage)>,
     pub(super) ai: DenoiseCache,
+    pub(super) source_stamp: Option<(u64, Option<std::time::SystemTime>)>,
 }
 
 impl Caches {
     /// Decode `id` if it isn't already cached; clears stale heads on a switch.
     pub(super) fn ensure_decoded(&mut self, id: AssetId, path: &Path) -> Result<(), String> {
-        if self.decoded.as_ref().map(|(i, p, _)| (*i, p.as_path())) != Some((id, path)) {
+        let stamp = std::fs::metadata(path)
+            .ok()
+            .map(|m| (m.len(), m.modified().ok()));
+        if self.decoded.as_ref().map(|(i, p, _)| (*i, p.as_path())) != Some((id, path))
+            || stamp != self.source_stamp
+        {
+            self.ai.reset();
             let decoded = decode(path).map_err(|e| e.to_string())?;
             self.decoded = Some((id, path.to_path_buf(), decoded));
             self.heads.clear();
-            self.ai = DenoiseCache::default();
+            self.source_stamp = stamp;
         }
         Ok(())
     }
@@ -44,22 +51,41 @@ pub(super) fn worker_loop_cached(
 ) {
     let renderer = CpuRenderer::default();
     let mut pending: Option<Request> = None;
+    let mut latest: Option<Request> = None;
 
     loop {
+        if caches.ai.poll() {
+            if let Some(req) = &latest {
+                let _ = tx.send(Response {
+                    generation: req.generation,
+                    result: Err(String::new()),
+                    render_ms: 0.0,
+                    finished: true,
+                    denoise: caches.ai.status.clone(),
+                    status_only: true,
+                });
+                ctx.request_repaint();
+                if caches.ai.plate.is_some() {
+                    pending = latest.clone();
+                }
+            }
+        }
         let mut req = match pending.take() {
             Some(r) => r,
-            None => match rx.recv() {
+            None => match rx.recv_timeout(std::time::Duration::from_millis(100)) {
                 Ok(r) => r,
-                Err(_) => break, // UI gone
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if caches.ai.needs_head() {
+                        pending = latest.clone();
+                    }
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
             },
         };
         // Coalesce: skip ahead to the most recent queued request.
         while let Ok(newer) = rx.try_recv() {
             req = newer;
-        }
-
-        if req.retry_ai {
-            caches.ai = DenoiseCache::default();
         }
 
         // Decode (cached). A decode failure is reported; then wait for the next.
@@ -70,18 +96,35 @@ pub(super) fn worker_loop_cached(
                 render_ms: 0.0,
                 finished: true,
                 denoise: DenoiseStatus::Off,
+                status_only: false,
             });
             ctx.request_repaint();
             continue;
         }
 
+        if req.retry_ai {
+            caches.ai.retry(req.download_ai);
+        }
+        if req.cancel_ai {
+            caches.ai.cancel();
+        }
+        req.retry_ai = false;
+        req.download_ai = false;
+        req.cancel_ai = false;
+        latest = Some(req.clone());
+
         // Target resolution: the view's explicit downsample (e.g. a zoomed-in
         // pass) when it asked for one, else the full-quality cap. The proxy is a
         // coarser pass shown first for instant feedback; when the target is
         // already that coarse (small image / zoomed way out) there's no proxy.
-        let full_ds = match req.downsample {
-            Some(n) => n.max(1),
-            None => RenderParams::for_max_dim(caches.decoded(), PREVIEW_MAX_DIM).downsample,
+        caches.ai.state_for(denoise_requested(&req.settings));
+        let full_ds = if denoise_requested(&req.settings) && caches.ai.plate.is_some() {
+            1
+        } else {
+            match req.downsample {
+                Some(n) => n.max(1),
+                None => RenderParams::for_max_dim(caches.decoded(), PREVIEW_MAX_DIM).downsample,
+            }
         };
         let proxy_ds =
             full_ds.max(RenderParams::for_max_dim(caches.decoded(), PROXY_MAX_DIM).downsample);
@@ -98,6 +141,7 @@ pub(super) fn worker_loop_cached(
                             render_ms: started.elapsed().as_secs_f32() * 1000.0,
                             finished: false,
                             denoise: caches.ai.status.clone(),
+                            status_only: false,
                         })
                         .is_err()
                     {
@@ -132,6 +176,7 @@ pub(super) fn worker_loop_cached(
                         render_ms: started.elapsed().as_secs_f32() * 1000.0,
                         finished: true,
                         denoise: caches.ai.status.clone(),
+                        status_only: false,
                     })
                     .is_err()
                 {
@@ -140,6 +185,36 @@ pub(super) fn worker_loop_cached(
                 ctx.request_repaint();
             }
             None => continue, // cancelled mid-render; loop back to the newer edit
+        }
+        if denoise_requested(&req.settings)
+            && caches.ai.needs_head()
+            && !req.cancel.load(Ordering::Relaxed)
+        {
+            let params = RenderParams::full();
+            if !caches.heads.iter().any(|(_, ds, _)| *ds == 1) {
+                if let Some(head) =
+                    renderer.working_image(caches.decoded(), &params, Some(req.cancel.as_ref()))
+                {
+                    if caches.heads.len() >= 2 {
+                        caches.heads.remove(0);
+                    }
+                    caches.heads.push((req.id, 1, head));
+                }
+            }
+            if let Some((_, _, head)) = caches.heads.iter().find(|(_, ds, _)| *ds == 1) {
+                caches
+                    .ai
+                    .begin(head, &caches.decoded.as_ref().expect("decoded").2.metadata);
+                let _ = tx.send(Response {
+                    generation: req.generation,
+                    result: Err(String::new()),
+                    render_ms: 0.0,
+                    finished: true,
+                    denoise: caches.ai.status.clone(),
+                    status_only: true,
+                });
+                ctx.request_repaint();
+            }
         }
     }
 }
@@ -156,9 +231,19 @@ pub(super) fn render_pass(
     ds: usize,
 ) -> Option<RenderPassResult> {
     render_pass_with_ai(renderer, caches, req, ds, |ai, req, ds, head| {
-        ai.prepare(&req.settings, ds, head, || {
-            req.cancel.load(Ordering::Relaxed)
-        })
+        #[cfg(test)]
+        if ai.is_legacy() {
+            return ai.prepare(&req.settings, ds, head, || {
+                req.cancel.load(Ordering::Relaxed)
+            });
+        }
+        let _ = head;
+        ai.state_for(denoise_requested(&req.settings));
+        if ds == 1 && denoise_requested(&req.settings) {
+            ai.plate.clone()
+        } else {
+            None
+        }
     })
 }
 
@@ -199,7 +284,12 @@ pub(super) fn render_pass_with_ai(
     if req.cancel.load(Ordering::Relaxed) {
         return None;
     }
-    let settings = render_settings(&req.settings, &caches.ai.status);
+    let pass_status = if plate.is_none() && caches.ai.status == DenoiseStatus::Applied {
+        DenoiseStatus::Pending
+    } else {
+        caches.ai.status.clone()
+    };
+    let settings = render_settings(&req.settings, &pass_status);
     let head = &mut caches.heads[head_index].2;
     renderer.set_ai_plate(head, plate);
     let decoded = &caches.decoded.as_ref().expect("decoded ensured").2;

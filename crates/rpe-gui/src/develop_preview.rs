@@ -69,6 +69,7 @@ type RenderPassResult = Result<RenderPassOutput, String>;
 /// UI-side cache identity (see [`RequestKey`]/[`LivePreview::shown`]), which
 /// is reconstructed from the `RequestKey` in `self.requested` once the render
 /// lands, not from this struct.
+#[derive(Clone)]
 struct Request {
     generation: u64,
     id: AssetId,
@@ -86,6 +87,8 @@ struct Request {
     /// render abandons instead of finishing work nobody will show.
     cancel: Arc<AtomicBool>,
     retry_ai: bool,
+    download_ai: bool,
+    cancel_ai: bool,
 }
 
 /// A finished render coming back from the worker. The histogram is computed on
@@ -101,6 +104,7 @@ struct Response {
     render_ms: f32,
     finished: bool,
     denoise: DenoiseStatus,
+    status_only: bool,
 }
 
 /// The background render worker's UI-side handles.
@@ -170,6 +174,8 @@ struct PreviewStatus {
     error: Option<String>,
     denoise: DenoiseStatus,
     retry_ai: bool,
+    download_ai: bool,
+    cancel_ai: bool,
 }
 
 impl Drop for LivePreview {
@@ -235,6 +241,8 @@ impl LivePreview {
                 mask_overlay,
                 cancel: cancel.clone(),
                 retry_ai: self.status.retry_ai,
+                download_ai: self.status.download_ai,
+                cancel_ai: self.status.cancel_ai,
             };
             if let Some(w) = &self.worker {
                 if w.tx.send(req).is_ok() {
@@ -453,6 +461,15 @@ impl LivePreview {
         };
     }
 
+    pub(crate) fn download_denoise(&mut self) {
+        self.retry_denoise();
+        self.status.download_ai = true;
+    }
+    pub(crate) fn cancel_denoise(&mut self) {
+        self.requested = None;
+        self.status.cancel_ai = true;
+    }
+
     /// Drain finished renders, uploading the newest non-stale one as a texture.
     /// Both the proxy and full passes of the current generation land here; each
     /// replaces the previous texture, so the view refines proxy → full in place.
@@ -463,6 +480,10 @@ impl LivePreview {
         while let Ok(resp) = w.rx.try_recv() {
             if resp.generation != self.generation {
                 continue; // superseded by a newer edit
+            }
+            if resp.status_only {
+                self.status.denoise = resp.denoise;
+                continue;
             }
             self.in_flight = !resp.finished;
             self.status.denoise = resp.denoise;

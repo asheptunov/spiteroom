@@ -310,6 +310,19 @@ impl RpeApp {
             denoise_status
         };
         let retry_denoise = crate::denoise_preview::controls(ui, &denoise_status);
+        let download_denoise = matches!(
+            denoise_status,
+            crate::denoise_preview::DenoiseStatus::NeedsDownload
+                | crate::denoise_preview::DenoiseStatus::Unavailable(_)
+        ) && ui.button("Download denoise model").clicked();
+        let cancel_denoise = matches!(
+            denoise_status,
+            crate::denoise_preview::DenoiseStatus::NeedsDownload
+                | crate::denoise_preview::DenoiseStatus::Pending
+                | crate::denoise_preview::DenoiseStatus::Downloading { .. }
+                | crate::denoise_preview::DenoiseStatus::Loading
+                | crate::denoise_preview::DenoiseStatus::Processing { .. }
+        ) && ui.button("Cancel denoise").clicked();
         edited |= slider(
             ui,
             "Amount",
@@ -368,6 +381,12 @@ impl RpeApp {
 
         if retry_denoise {
             self.preview_state.preview_mut().retry_denoise();
+        }
+        if download_denoise {
+            self.preview_state.preview_mut().download_denoise();
+        }
+        if cancel_denoise {
+            self.preview_state.preview_mut().cancel_denoise();
         }
 
         edited

@@ -8,6 +8,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- Develop: Download the AI denoise model once, keep editing while photos are processed, and adjust denoise strength without rerunning it.
 - Library: Create, open, and switch catalogs from the File menu, inspect their locations and backups, and reopen your last catalog automatically.
 
 ### Fixed

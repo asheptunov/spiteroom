@@ -143,6 +143,7 @@ fn stale_responses_are_ignored() {
             result: Ok((img, hist, 1, None)),
             render_ms: 1.0,
             finished: true,
+            status_only: false,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();
@@ -193,6 +194,7 @@ fn accepted_response_exposes_matching_scalar_mask_coverage() {
             )),
             render_ms: 1.0,
             finished: true,
+            status_only: false,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();
@@ -241,6 +243,8 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
                 mask_overlay: None,
                 cancel: cancel.clone(),
                 retry_ai: false,
+                download_ai: false,
+                cancel_ai: false,
             })
             .unwrap();
         prev = Some(cancel);
@@ -336,6 +340,8 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         mask_overlay,
         cancel: Arc::new(AtomicBool::new(false)),
         retry_ai: false,
+        download_ai: false,
+        cancel_ai: false,
     };
 
     let (image, _, _, overlay) = render_pass(&renderer, &mut caches, &request(Some(0)), 16)
@@ -388,6 +394,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
             result: frame(),
             render_ms: 5.0,
             finished: true,
+            status_only: false,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();
@@ -397,6 +404,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
             result: frame(),
             render_ms: 40.0,
             finished: true,
+            status_only: false,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();
@@ -526,6 +534,7 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
             result: Ok((img, hist, 4, None)),
             render_ms: 1.0,
             finished: true,
+            status_only: false,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();
