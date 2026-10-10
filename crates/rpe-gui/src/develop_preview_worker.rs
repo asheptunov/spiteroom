@@ -39,8 +39,15 @@ impl Caches {
 
 /// Background render loop: decode (cached) → proxy pass → full pass, coalescing
 /// and cancelling superseded work.
-pub(super) fn worker_loop(rx: Receiver<Request>, tx: Sender<Response>, ctx: Context) {
-    worker_loop_cached(rx, tx, ctx, Caches::default());
+pub(super) fn worker_loop(
+    rx: Receiver<Request>,
+    tx: Sender<Response>,
+    ctx: Context,
+    gate: Arc<AtomicBool>,
+) {
+    let mut caches = Caches::default();
+    caches.ai.gate = gate;
+    worker_loop_cached(rx, tx, ctx, caches);
 }
 
 pub(super) fn worker_loop_cached(

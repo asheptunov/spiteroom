@@ -24,6 +24,34 @@ fn request(state: &mut RpeAppState, request: CatalogRequest) {
 }
 
 #[test]
+fn catalog_switch_and_comparison_preserve_the_same_native_inference_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = app(
+        &dir.path().join("first.rpedb"),
+        &dir.path().join("settings.json"),
+    );
+    let gate = develop_preview::denoise_gate(opened(&mut state).preview_state.preview());
+    assert!(std::sync::Arc::ptr_eq(
+        &gate,
+        &develop_preview::denoise_gate(opened(&mut state).preview_state.before_preview())
+    ));
+    gate.store(true, std::sync::atomic::Ordering::Release);
+    request(
+        &mut state,
+        CatalogRequest::New(dir.path().join("second.rpedb")),
+    );
+    let next = opened(&mut state);
+    assert!(std::sync::Arc::ptr_eq(
+        &gate,
+        &develop_preview::denoise_gate(next.preview_state.preview())
+    ));
+    assert!(std::sync::Arc::ptr_eq(
+        &gate,
+        &develop_preview::denoise_gate(next.preview_state.before_preview())
+    ));
+}
+
+#[test]
 fn startup_prefers_explicit_then_remembered_then_existing_default() {
     let dir = tempfile::tempdir().unwrap();
     let default = dir.path().join("default.rpedb");

@@ -176,6 +176,7 @@ struct PreviewStatus {
     retry_ai: bool,
     download_ai: bool,
     cancel_ai: bool,
+    ai_gate: Arc<AtomicBool>,
 }
 
 impl Drop for LivePreview {
@@ -253,6 +254,7 @@ impl LivePreview {
                     // while the matching photo/coverage pair is in flight.
                     self.shown_mask_overlay = None;
                     self.status = PreviewStatus {
+                        ai_gate: self.status.ai_gate.clone(),
                         denoise: if denoise_requested(settings) {
                             DenoiseStatus::Pending
                         } else {
@@ -457,6 +459,7 @@ impl LivePreview {
         self.requested = None;
         self.status = PreviewStatus {
             retry_ai: true,
+            ai_gate: self.status.ai_gate.clone(),
             ..Default::default()
         };
     }
@@ -526,12 +529,24 @@ impl LivePreview {
         let (req_tx, req_rx) = mpsc::channel::<Request>();
         let (resp_tx, resp_rx) = mpsc::channel::<Response>();
         let ctx = ctx.clone();
-        thread::spawn(move || worker_loop(req_rx, resp_tx, ctx));
+        let gate = self.status.ai_gate.clone();
+        thread::spawn(move || worker_loop(req_rx, resp_tx, ctx, gate));
         self.worker = Some(Worker {
             tx: req_tx,
             rx: resp_rx,
         });
     }
+}
+
+pub(crate) fn denoise_gate(preview: &LivePreview) -> Arc<AtomicBool> {
+    preview.status.ai_gate.clone()
+}
+pub(crate) fn set_denoise_gate(preview: &mut LivePreview, gate: Arc<AtomicBool>) {
+    debug_assert!(
+        preview.worker.is_none(),
+        "inject the gate before starting a worker"
+    );
+    preview.status.ai_gate = gate;
 }
 
 #[path = "develop_preview_worker.rs"]

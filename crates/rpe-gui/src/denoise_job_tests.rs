@@ -94,3 +94,24 @@ fn success_is_cached_and_worker_failure_is_visible_without_auto_retry() {
     cache.state_for(true);
     assert!(!cache.needs_head());
 }
+
+#[test]
+fn shared_native_permit_waits_without_allocating_another_photo_and_releases_on_drop() {
+    let (mut first, _first_dir) = cache();
+    let (mut second, _second_dir) = cache();
+    second.gate = first.gate.clone();
+    first.retry(true);
+    second.retry(true);
+    assert!(first.needs_head() && second.needs_head());
+    first.gate.store(true, Ordering::Release);
+    let permit = Permit(first.gate.clone());
+    assert!(!first.needs_head() && !second.needs_head());
+    first.cancel();
+    assert!(
+        !second.needs_head(),
+        "cancel must wait for the native call to return"
+    );
+    drop(permit);
+    assert!(second.needs_head());
+    assert_eq!(first.status, DenoiseStatus::Canceled);
+}

@@ -222,7 +222,8 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
     let ctx = Context::default();
     let (req_tx, req_rx) = mpsc::channel::<Request>();
     let (resp_tx, resp_rx) = mpsc::channel::<Response>();
-    let handle = thread::spawn(move || worker_loop(req_rx, resp_tx, ctx));
+    let handle =
+        thread::spawn(move || worker_loop(req_rx, resp_tx, ctx, Arc::new(AtomicBool::new(false))));
 
     // Fire a burst, superseding (cancelling) each previous request.
     const LAST: u64 = 6;

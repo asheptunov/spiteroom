@@ -71,6 +71,7 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
         return;
     }
     let settings_path = app.settings_flow.settings_path.clone();
+    let denoise_gate = develop_preview::denoise_gate(app.preview_state.preview());
     let is_new = matches!(request, CatalogRequest::New(_));
     match request {
         CatalogRequest::Open(path) | CatalogRequest::New(path) => {
@@ -86,6 +87,7 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
                 Ok((catalog, report)) => {
                     let mut next = RpeApp::new_with_settings_path(catalog, settings_path)
                         .enable_panic_recovery();
+                    reuse_denoise_gate(&mut next, denoise_gate);
                     if report.migrated_from.is_some() {
                         next.status =
                             "Catalog upgraded; its previous database was backed up.".into();
@@ -127,6 +129,7 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
                 Ok(catalog) => {
                     let mut next = RpeApp::new_with_settings_path(catalog, settings_path)
                         .enable_panic_recovery();
+                    reuse_denoise_gate(&mut next, denoise_gate);
                     next.status = format!(
                         "Catalog restored. Previous contents preserved at {}",
                         safety.path.display()
@@ -138,6 +141,7 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
                     Ok(catalog) => {
                         let mut next = RpeApp::new_with_settings_path(catalog, settings_path)
                             .enable_panic_recovery();
+                        reuse_denoise_gate(&mut next, denoise_gate);
                         next.status = format!(
                             "Restore failed; previous catalog reopened. {e}. Safety backup: {}",
                             safety.path.display()
@@ -157,4 +161,9 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
             }
         }
     }
+}
+
+fn reuse_denoise_gate(app: &mut RpeApp, gate: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    develop_preview::set_denoise_gate(app.preview_state.preview_mut(), gate.clone());
+    develop_preview::set_denoise_gate(app.preview_state.before_preview_mut(), gate);
 }

@@ -28,6 +28,12 @@ struct Job {
     cancel: Arc<AtomicBool>,
     obsolete: bool,
 }
+struct Permit(Arc<AtomicBool>);
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 impl Drop for Job {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -41,6 +47,7 @@ pub(super) struct DenoiseCache {
     dir: PathBuf,
     download: bool,
     model_stamp: Vec<(u64, Option<std::time::SystemTime>)>,
+    pub(crate) gate: Arc<AtomicBool>,
     #[cfg(test)]
     legacy: Option<legacy::LegacyCache>,
 }
@@ -53,6 +60,7 @@ impl Default for DenoiseCache {
             dir: denoise_store::models_dir(),
             download: false,
             model_stamp: Vec::new(),
+            gate: Arc::new(AtomicBool::new(false)),
             #[cfg(test)]
             legacy: None,
         }
@@ -88,6 +96,7 @@ impl DenoiseCache {
     }
     pub fn needs_head(&self) -> bool {
         self.job.is_none()
+            && !self.gate.load(Ordering::Acquire)
             && self.plate.is_none()
             && (denoise_store::present(&self.dir) || self.download)
             && matches!(self.status, DenoiseStatus::Pending | DenoiseStatus::Loading)
@@ -183,6 +192,14 @@ impl DenoiseCache {
             ));
             return;
         }
+        if self
+            .gate
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let permit = Permit(self.gate.clone());
         let input = head.camera_rgb().to_vec();
         let color = DenoiseColor::new(metadata);
         let dir = self.dir.clone();
@@ -197,6 +214,7 @@ impl DenoiseCache {
             obsolete: false,
         });
         thread::spawn(move || {
+            let _permit = permit;
             let send = |status| {
                 let _ = tx.send(Message::Phase(status));
             };
