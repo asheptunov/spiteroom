@@ -87,10 +87,13 @@ pub struct PreviewState {
 impl PreviewState {
     /// A fresh preview with the default filmstrip height.
     pub fn new(filmstrip_height: f32) -> Self {
-        Self {
+        let mut state = Self {
             filmstrip: FilmstripView::new(filmstrip_height),
             ..Self::default()
-        }
+        };
+        let gate = crate::develop_preview::denoise_gate(&state.preview);
+        crate::develop_preview::set_denoise_gate(&mut state.before_preview, gate);
+        state
     }
 
     // --- render lanes ---

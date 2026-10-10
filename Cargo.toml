@@ -56,7 +56,7 @@ base64 = "0.22"
 
 # AI mask inference (issue #176): ONNX Runtime via ort, sync API to match the
 # std::thread worker pattern; CoreML EP on macOS with CPU fallback everywhere.
-ort = { version = "2.0.0-rc.12", features = ["coreml"] }
+ort = { version = "2.0.0-rc.12", features = ["coreml", "directml"] }
 
 # Misc
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }

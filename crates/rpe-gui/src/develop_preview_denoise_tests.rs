@@ -22,6 +22,8 @@ fn request(s: DevelopSettings) -> Request {
         mask_overlay: None,
         cancel: Arc::new(AtomicBool::new(false)),
         retry_ai: false,
+        download_ai: false,
+        cancel_ai: false,
     }
 }
 
@@ -56,6 +58,67 @@ fn failure() -> DenoiseStatus {
         "Injected inference failure; choose Retry.",
         true,
     ))
+}
+
+#[test]
+fn real_model_worker_keeps_full_image_and_applies_latest_edits_when_configured() {
+    let Some(dir) = std::env::var_os("RPE_DENOISE_MODELS_DIR") else {
+        assert!(
+            std::env::var_os("RPE_DENOISE_REQUIRE_MODEL").is_none(),
+            "real denoise model path required"
+        );
+        return;
+    };
+    let download = std::env::var_os("RPE_DENOISE_TEST_DOWNLOAD").is_some();
+    let installed = tempfile::tempdir().unwrap();
+    let dir = if download {
+        installed.path().into()
+    } else {
+        PathBuf::from(dir)
+    };
+    let mut cached = caches(32, true);
+    cached.ai = DenoiseCache::in_dir(dir.clone());
+    let (tx, rx) = mpsc::channel();
+    let (results, responses) = mpsc::channel();
+    let ctx = Context::default();
+    let worker = thread::spawn(move || super::worker::worker_loop_cached(rx, results, ctx, cached));
+    let mut req = request(settings(50.0));
+    req.retry_ai = download;
+    req.download_ai = download;
+    tx.send(req.clone()).unwrap();
+    let first = responses.recv_timeout(Duration::from_secs(15)).unwrap();
+    assert!(first.finished && !first.status_only);
+    assert_eq!(first.result.as_ref().unwrap().0.width, 32);
+    assert_ne!(first.denoise, DenoiseStatus::Applied);
+    req.cancel.store(true, Ordering::Relaxed);
+    req.retry_ai = false;
+    req.download_ai = false;
+    req.cancel = Arc::new(AtomicBool::new(false));
+    req.generation = 2;
+    req.settings.exposure = 1.0;
+    req.settings.ai_denoise.amount = 25.0;
+    tx.send(req.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let applied = loop {
+        assert!(Instant::now() < deadline, "real worker did not finish AI");
+        let response = responses.recv_timeout(Duration::from_secs(15)).unwrap();
+        if response.generation == 2
+            && !response.status_only
+            && response.denoise == DenoiseStatus::Applied
+        {
+            break response;
+        }
+    };
+    assert!(applied.result.is_ok());
+    assert!(rpe_ai::denoise_store::verified(&dir).is_ok());
+    req.generation = 3;
+    req.settings.ai_denoise.amount = 75.0;
+    tx.send(req.clone()).unwrap();
+    let response = responses.recv_timeout(Duration::from_secs(15)).unwrap();
+    assert_eq!(response.generation, 3);
+    assert_eq!(response.denoise, DenoiseStatus::Applied);
+    drop(tx);
+    worker.join().unwrap();
 }
 
 #[test]
@@ -246,6 +309,7 @@ fn proxy_does_not_finish_request_and_failure_remains_visible_after_full_image() 
                 result: Ok((image, hist, downsample, None)),
                 render_ms: 1.0,
                 finished,
+                status_only: false,
                 denoise: failure(),
             })
             .unwrap();
@@ -323,6 +387,7 @@ fn old_photo_failure_and_results_do_not_leak_into_new_photo_or_catalog() {
             result: Err("old render".into()),
             render_ms: 1.0,
             finished: true,
+            status_only: false,
             denoise: failure(),
         })
         .unwrap();
@@ -342,6 +407,7 @@ fn old_photo_failure_and_results_do_not_leak_into_new_photo_or_catalog() {
             result: Err("late catalog render".into()),
             render_ms: 1.0,
             finished: true,
+            status_only: false,
             denoise: failure()
         })
         .is_err());
@@ -377,6 +443,7 @@ fn detail_panel_shows_reason_with_an_image_and_retry_preserves_edits() {
             result: Ok((image, hist, 1, None)),
             render_ms: 1.0,
             finished: true,
+            status_only: false,
             denoise: failure(),
         })
         .unwrap();

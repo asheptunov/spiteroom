@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "477",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Download the AI denoise model once, keep editing while photos are processed, and adjust denoise strength without rerunning it."
+}

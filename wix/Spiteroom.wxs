@@ -56,6 +56,9 @@
           Type="integer"
           Value="1" />
       </Component>
+      <Component Id="DirectMLRuntime" Guid="{F14AB48C-C166-44DC-BC91-EBBD25738D88}" Bitness="always64">
+        <File Id="DirectMLDll" Source="$(var.SourceRuntimeDir)\DirectML.dll" KeyPath="yes" />
+      </Component>
     </ComponentGroup>
   </Fragment>
 </Wix>

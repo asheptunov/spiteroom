@@ -1,8 +1,8 @@
 //! AI preparation is optional: failures must not prevent ordinary rendering.
-use std::path::PathBuf;
 
-use rpe_ai::fdncnn::{denoise_tiled, Fdncnn};
-use rpe_core::{AiPlate, DevelopSettings, WorkingImage};
+use rpe_core::DevelopSettings;
+
+pub(super) use crate::denoise_job::DenoiseCache;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum DenoiseStatus {
@@ -10,6 +10,18 @@ pub(crate) enum DenoiseStatus {
     Off,
     Pending,
     Applied,
+    NeedsDownload,
+    Downloading {
+        downloaded: u64,
+        total: u64,
+    },
+    Loading,
+    Processing {
+        completed: usize,
+        total: usize,
+        provider: String,
+    },
+    Canceled,
     Unavailable(DenoiseFailure),
 }
 
@@ -34,143 +46,6 @@ pub(crate) fn requested(settings: &DevelopSettings) -> bool {
     settings.ai_denoise.enabled && settings.ai_denoise.amount > 0.0
 }
 
-/// Model and result belong to the worker's current source, never the edit buffer.
-pub(super) struct DenoiseCache {
-    path: Option<PathBuf>,
-    supported: bool,
-    model: Option<Fdncnn>,
-    plate: Option<AiPlate>,
-    failure: Option<DenoiseFailure>,
-    pub status: DenoiseStatus,
-}
-
-impl Default for DenoiseCache {
-    fn default() -> Self {
-        Self::configured(
-            std::env::var_os("RPE_AI_FDNCNN_MODEL").map(PathBuf::from),
-            cfg!(target_os = "macos"),
-        )
-    }
-}
-
-impl DenoiseCache {
-    pub fn configured(path: Option<PathBuf>, supported: bool) -> Self {
-        Self {
-            path,
-            supported,
-            model: None,
-            plate: None,
-            failure: None,
-            status: DenoiseStatus::Off,
-        }
-    }
-
-    pub fn prepare(
-        &mut self,
-        settings: &DevelopSettings,
-        downsample: usize,
-        head: &WorkingImage,
-        mut cancelled: impl FnMut() -> bool,
-    ) -> Option<AiPlate> {
-        self.status = DenoiseStatus::Off;
-        if !requested(settings) {
-            return None;
-        }
-        if let Some(error) = &self.failure {
-            self.status = DenoiseStatus::Unavailable(error.clone());
-            return None;
-        }
-        let result = self.load_plate(downsample, head, &mut cancelled);
-        match result {
-            Ok(plate) => {
-                self.status = if plate.is_some() {
-                    DenoiseStatus::Applied
-                } else {
-                    DenoiseStatus::Pending
-                };
-                plate
-            }
-            Err(error) => {
-                // Superseding an edit cancels inference; that is not a model
-                // failure to retain for the next request on this photo.
-                if cancelled() {
-                    self.status = DenoiseStatus::Pending;
-                    return None;
-                }
-                self.failure = Some(error.clone());
-                self.status = DenoiseStatus::Unavailable(error);
-                None
-            }
-        }
-    }
-
-    fn load_plate(
-        &mut self,
-        downsample: usize,
-        head: &WorkingImage,
-        cancelled: impl FnMut() -> bool,
-    ) -> Result<Option<AiPlate>, DenoiseFailure> {
-        if !self.supported {
-            return Err(DenoiseFailure::new(
-                "AI denoise is unavailable in this build on this platform.",
-                "This build uses a macOS-only Core ML denoiser. Turn off Denoise to continue with manual noise reduction.",
-                false,
-            ));
-        }
-        let path = self.path.as_ref().ok_or_else(|| DenoiseFailure::new(
-            "The AI denoise model is not configured.",
-            "Configure RPE_AI_FDNCNN_MODEL with a compiled Core ML model before launching this build, or turn off Denoise.",
-            true,
-        ))?;
-        if downsample != 1 {
-            return Ok(None);
-        }
-        if let Some(plate) = &self.plate {
-            return Ok(Some(plate.clone()));
-        }
-        if self.model.is_none() {
-            self.model = Some(Fdncnn::load(path).map_err(|error| {
-                DenoiseFailure::new(
-                    "The AI denoise model could not be loaded.",
-                    format!(
-                        "{}: {error}. Check the compiled model and choose Retry.",
-                        path.display()
-                    ),
-                    true,
-                )
-            })?);
-        }
-        let pixels = denoise_tiled(
-            self.model.as_mut().expect("model loaded"),
-            head.camera_rgb(),
-            head.width,
-            head.height,
-            25.0,
-            cancelled,
-        )
-        .map_err(|error| {
-            DenoiseFailure::new(
-                "AI denoise processing failed.",
-                format!("{error}. Choose Retry or turn off Denoise."),
-                true,
-            )
-        })?;
-        let quantized = pixels
-            .into_iter()
-            .map(|p| p.map(|c| (c.clamp(0.0, 1.0) * 65535.0).round() as u16))
-            .collect();
-        let plate = AiPlate::new(head.width, head.height, quantized).ok_or_else(|| {
-            DenoiseFailure::new(
-                "AI denoise produced an invalid image.",
-                "Choose Retry or turn off Denoise.",
-                true,
-            )
-        })?;
-        self.plate = Some(plate.clone());
-        Ok(Some(plate))
-    }
-}
-
 /// Rendering without an applied plate must match the ordinary manual pipeline.
 pub(super) fn render_settings(
     settings: &DevelopSettings,
@@ -182,6 +57,26 @@ pub(super) fn render_settings(
 }
 
 pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
+    if *status != DenoiseStatus::Off {
+        ui.collapsing("Denoise model information", |ui| {
+            ui.label(
+                "SCUNet real-photo PSNR model, by Kai Zhang and contributors. Apache License 2.0.",
+            );
+            ui.hyperlink_to(
+                "Model source and provenance",
+                "https://huggingface.co/Heliosoph/scunet-onnx",
+            );
+            ui.collapsing("Model license", |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        ui.label(include_str!(
+                            "../../../assets/licenses/SCUNet-Apache-2.0.txt"
+                        ));
+                    });
+            });
+        });
+    }
     match status {
         DenoiseStatus::Unavailable(error) => {
             ui.colored_label(egui::Color32::YELLOW, "AI denoise not applied");
@@ -195,6 +90,37 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
         DenoiseStatus::Pending => {
             ui.small("AI denoise not applied yet; showing manual noise reduction.");
             false
+        }
+        DenoiseStatus::NeedsDownload => {
+            ui.label("Download the AI denoise model (77 MB) to use Denoise.");
+            ui.small("Photos stay on this computer. The model works offline after download.");
+            false
+        }
+        DenoiseStatus::Downloading { downloaded, total } => {
+            ui.add(
+                egui::ProgressBar::new(*downloaded as f32 / *total as f32)
+                    .text("Downloading denoise model"),
+            );
+            false
+        }
+        DenoiseStatus::Loading => {
+            ui.label("Preparing denoise model; showing manual noise reduction.");
+            false
+        }
+        DenoiseStatus::Processing {
+            completed,
+            total,
+            provider,
+        } => {
+            ui.add(
+                egui::ProgressBar::new(*completed as f32 / (*total).max(1) as f32)
+                    .text(format!("Denoise: {completed}/{total} tiles ({provider})")),
+            );
+            false
+        }
+        DenoiseStatus::Canceled => {
+            ui.label("Denoise canceled; showing manual noise reduction.");
+            ui.button("Retry denoise").clicked()
         }
         _ => false,
     }

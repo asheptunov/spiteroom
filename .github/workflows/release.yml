@@ -133,9 +133,12 @@ jobs:
           $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
           $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
           New-Item -ItemType Directory -Force "target\wix" | Out-Null
+          $runtimeDir = Join-Path $targetDir "release"
+          if (!(Test-Path (Join-Path $runtimeDir "DirectML.dll"))) { throw "Missing packaged DirectML runtime" }
           wix build -acceptEula wix7 -arch x64 `
             -d ProductVersion=$version `
             -d SourceExe=$sourceExe `
+            -d SourceRuntimeDir=$runtimeDir `
             -ext WixToolset.UI.wixext `
             -out "target\wix\Spiteroom-$version-x64.msi" `
             "wix\Spiteroom.wxs"

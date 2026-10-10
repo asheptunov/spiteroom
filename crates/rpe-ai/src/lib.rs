@@ -22,6 +22,9 @@
 //!
 //! [`MaskGeometry::Raster`]: https://docs.rs/rpe-core
 
+pub mod denoise;
+pub mod denoise_store;
+pub mod denoise_tiles;
 pub mod fdncnn;
 pub mod fetch;
 mod semantic;
