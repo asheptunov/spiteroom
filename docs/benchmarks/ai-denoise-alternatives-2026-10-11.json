@@ -1,0 +1,2942 @@
+{
+  "schema": 1,
+  "date_utc": "2026-10-11",
+  "scope": "Diagnostic investigation only; application model and backend unchanged.",
+  "machine": {
+    "os": "Windows 11 Pro",
+    "cpu": "Intel Core i5-13600KF",
+    "gpu": "NVIDIA RTX 3080 12 GiB",
+    "ram_gib": 32,
+    "nvidia_driver": "616.92",
+    "initial_whole_gpu_mib": 1697,
+    "initial_gpu_utilization_percent": 0
+  },
+  "measurement": {
+    "primary": "Three sequential fresh-session full-photo tiled processing trials. Native inference includes ORT host transfers; processing also includes tile preparation and float32 feather assembly.",
+    "excluded": [
+      "RAW decode",
+      "full RGB encoding",
+      "session creation",
+      "final develop render",
+      "GUI texture upload",
+      "diagnostic PNG/file writing"
+    ],
+    "raw_preparation": "Full sensor normalization and four-channel packing measured separately.",
+    "memory": "One-second samples across each entire diagnostic process including session creation, all trials and image writes; peaks include diagnostic buffers, not GUI memory. GPU values cover the whole device.",
+    "threads": {
+      "ort_intra_op": 2,
+      "ort_execution": "sequential",
+      "rust_rayon": "default"
+    }
+  },
+  "runtime_versions": {
+    "directml": "onnxruntime-directml 1.24.1",
+    "cuda": "onnxruntime-gpu 1.24.1",
+    "tensorrt_host": "onnxruntime 1.31.0",
+    "tensorrt_plugin": "0.4.2",
+    "tensorrt_rtx": "1.6",
+    "numpy_cuda": "2.5.4",
+    "numpy_other": "2.5.3",
+    "onnx": "1.23.2",
+    "onnxconverter_common": "1.16.0",
+    "pillow": "11.3.0",
+    "nvidia_cuda_runtime_cu12": "12.9.79",
+    "nvidia_cuda_nvrtc_cu12": "12.9.86",
+    "nvidia_cublas_cu12": "12.9.2.10",
+    "nvidia_cudnn_cu12": "9.27.0.42",
+    "nvidia_cufft_cu12": "11.4.1.4",
+    "nvidia_curand_cu12": "10.3.10.19",
+    "nvidia_nvjitlink_cu12": "12.9.86"
+  },
+  "provider_options": {
+    "cuda": {
+      "cudnn_conv_algo_search": "HEURISTIC",
+      "preload": "Explicit WinDLL loads of isolated cuDNN sublibraries after ORT preload_dlls; retain handles."
+    },
+    "trt": {
+      "enable_cuda_graph": 0,
+      "nv_persistent_context_memory": 1,
+      "nv_runtime_cache_path": "Condition-specific local cache; high-ISO SCUNet initial run predates persistent_context_memory=1 and used its default. Separate capture crop uses capture=1."
+    }
+  },
+  "packages": [
+    {
+      "name": "denoise-nafnet.dtmodel",
+      "url": "https://github.com/darktable-org/darktable-ai/releases/download/release-5.6.0/denoise-nafnet.dtmodel",
+      "bytes": 108413592,
+      "sha256": "4b5c0b9c2650956eaab9a3fc6ffe3e11d4dc4f55b246b7f3a0d2d72161b6980c",
+      "license": "Model card MIT; published SIDD width32 checkpoint"
+    },
+    {
+      "name": "rawdenoise-nind.dtmodel",
+      "url": "https://github.com/darktable-org/darktable-ai/releases/download/release-5.6.0/rawdenoise-nind.dtmodel",
+      "bytes": 57700134,
+      "sha256": "d71b5f1e727c85a359e6f74dca9e2016c9d8fc3e2f7ac3e9b347d80ceca969af",
+      "license": "Model card GPL-3.0; redistribution scope unresolved"
+    },
+    {
+      "name": "TensorRT-RTX-EP-ABI-v0.4.2-cu13.zip",
+      "url": "https://github.com/NVIDIA/TensorRT-RTX-EP-ABI/releases/download/v0.4.2/TensorRT-RTX-EP-ABI-v0.4.2-cu13.zip",
+      "bytes": 104668430,
+      "sha256": "1dbc8f927c63bb9d3b885f51f1e3786f78308a2de2a1965d42bbba03383d3b6a",
+      "plugin_commit": "afe88d1fb5fec4e8e1dc37d96097b737c8321c74",
+      "license": "Plugin Apache-2.0; NVIDIA runtime has separate terms"
+    }
+  ],
+  "inputs": [
+    {
+      "name": "DSC08132.ARW",
+      "iso": 5000,
+      "sha256": "96878506312338df279537e4176eec8a0815b8854d2e9b01a19ec2f2444a5e05",
+      "bytes": 105500672,
+      "metadata": {
+        "width": 8640,
+        "height": 5760,
+        "sensor_width": 8672,
+        "sensor_height": 5784,
+        "cfa": "RGGB",
+        "white": 15360,
+        "black": [
+          512.0,
+          512.0,
+          512.0,
+          512.0
+        ],
+        "wb": [
+          1.9296875,
+          1.0,
+          2.1035156,
+          1.0
+        ],
+        "crop": [
+          12,
+          12,
+          8640,
+          5760
+        ],
+        "camera_matrix": [
+          [
+            1.0058,
+            -0.4074,
+            -0.0932
+          ],
+          [
+            -0.4777,
+            1.2731,
+            0.2274
+          ],
+          [
+            -0.0544,
+            0.1282,
+            0.6102
+          ]
+        ]
+      }
+    },
+    {
+      "name": "DSC00121.ARW",
+      "iso": 125,
+      "sha256": "9a78a375b1902d26edc8dbb654f05118ffe566b269036e720d4ca67d4c6b387f",
+      "bytes": 54247424,
+      "metadata": {
+        "width": 8640,
+        "height": 5760,
+        "sensor_width": 8672,
+        "sensor_height": 5784,
+        "cfa": "RGGB",
+        "white": 15360,
+        "black": [
+          512.0,
+          512.0,
+          512.0,
+          512.0
+        ],
+        "wb": [
+          2.0742188,
+          1.0,
+          1.7558594,
+          1.0
+        ],
+        "crop": [
+          12,
+          12,
+          8640,
+          5760
+        ],
+        "camera_matrix": [
+          [
+            1.0058,
+            -0.4074,
+            -0.0932
+          ],
+          [
+            -0.4777,
+            1.2731,
+            0.2274
+          ],
+          [
+            -0.0544,
+            0.1282,
+            0.6102
+          ]
+        ]
+      }
+    }
+  ],
+  "graphs": [
+    {
+      "path": ".cargo/alternatives-2026-10-11/nafnet/denoise-nafnet/model.onnx",
+      "bytes": 117341957,
+      "sha256": "8b437280db2f9f0ef5c733fa0fec70fc10012a62d19dac24a25b80ec8c529230"
+    },
+    {
+      "path": ".cargo/alternatives-2026-10-11/denoise-nafnet-fp16.onnx",
+      "bytes": 59316310,
+      "sha256": "059f3e7d7248acc5d8afc6da9f0029e18d3a1a956562a9a0f59ba771d60f3ba6"
+    },
+    {
+      "path": ".cargo/alternatives-2026-10-11/rawnind/rawdenoise-nind/model_bayer.onnx",
+      "bytes": 31056425,
+      "sha256": "da27509dab6a2915da67e988acd86cf71f9d5bbc8d1aa0ed32933578a887b901"
+    },
+    {
+      "path": ".cargo/alternatives-2026-10-11/rawdenoise-nind-fp16.onnx",
+      "bytes": 15535396,
+      "sha256": "8b49398995139a321c4e3e54573ca6f354711ff900d24e1301214788fce749e8"
+    },
+    {
+      "path": ".cargo/benchmark-2026-10-10/scunet-fp16-fixed.onnx",
+      "bytes": 40307256,
+      "sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161"
+    }
+  ],
+  "full_photo_conditions": {
+    "nafnet-dml-high": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "059f3e7d7248acc5d8afc6da9f0029e18d3a1a956562a9a0f59ba771d60f3ba6",
+      "graph": ".cargo\\alternatives-2026-10-11\\denoise-nafnet-fp16.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 1.1139528999920003,
+          "input_preparation_seconds": 0.0003929000231437385,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 7.518405899987556,
+          "native_seconds": 5.483712600311264,
+          "first_tile_seconds": 0.06588370003737509,
+          "assembly_and_transfers_seconds": 2.0346932996762916,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06671142578125,
+          "max": 1.044921875,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.7430819000001065,
+          "input_preparation_seconds": 0.0003929000231437385,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 7.359789600013755,
+          "native_seconds": 5.496504599985201,
+          "first_tile_seconds": 0.06120260001625866,
+          "assembly_and_transfers_seconds": 1.8632850000285544,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06671142578125,
+          "max": 1.044921875,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.7522579999640584,
+          "input_preparation_seconds": 0.0003929000231437385,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 7.355081899964716,
+          "native_seconds": 5.482911599858198,
+          "first_tile_seconds": 0.06326579995220527,
+          "assembly_and_transfers_seconds": 1.872170300106518,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06671142578125,
+          "max": 1.044921875,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 7.359789600013755,
+      "peak_working_set_bytes": 2072780800,
+      "peak_private_bytes": 2780635136,
+      "peak_whole_gpu_mib": 2165,
+      "local_result": ".cargo/alternatives-2026-10-11/nafnet-dml-high/results.json"
+    },
+    "nafnet-dml-low": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "059f3e7d7248acc5d8afc6da9f0029e18d3a1a956562a9a0f59ba771d60f3ba6",
+      "graph": ".cargo\\alternatives-2026-10-11\\denoise-nafnet-fp16.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\low",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 1.0714145000092685,
+          "input_preparation_seconds": 0.0003236000193282962,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 7.502833100035787,
+          "native_seconds": 5.479982999910135,
+          "first_tile_seconds": 0.06668560003163293,
+          "assembly_and_transfers_seconds": 2.022850100125652,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.050147704780101776,
+          "max": 1.03125,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.7452827999950387,
+          "input_preparation_seconds": 0.0003236000193282962,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 7.356716400012374,
+          "native_seconds": 5.472199300129432,
+          "first_tile_seconds": 0.06284340005367994,
+          "assembly_and_transfers_seconds": 1.8845170998829417,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.050147704780101776,
+          "max": 1.03125,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.7504113999893889,
+          "input_preparation_seconds": 0.0003236000193282962,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 7.359794899995904,
+          "native_seconds": 5.477083399833646,
+          "first_tile_seconds": 0.060995400010142475,
+          "assembly_and_transfers_seconds": 1.8827115001622587,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.050147704780101776,
+          "max": 1.03125,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 7.359794899995904,
+      "peak_working_set_bytes": 2072322048,
+      "peak_private_bytes": 2778058752,
+      "peak_whole_gpu_mib": 2163,
+      "local_result": ".cargo/alternatives-2026-10-11/nafnet-dml-low/results.json"
+    },
+    "nafnet-fp32-dml-high": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "8b437280db2f9f0ef5c733fa0fec70fc10012a62d19dac24a25b80ec8c529230",
+      "graph": ".cargo\\alternatives-2026-10-11\\nafnet\\denoise-nafnet\\model.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.9025958999991417,
+          "input_preparation_seconds": 0.0003071000101044774,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 10.559844300034456,
+          "native_seconds": 8.547132899810094,
+          "first_tile_seconds": 0.10078699997393414,
+          "assembly_and_transfers_seconds": 2.0127114002243616,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06685993820428848,
+          "max": 1.0234380960464478,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.5894642999628559,
+          "input_preparation_seconds": 0.0003071000101044774,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 10.458346700004768,
+          "native_seconds": 8.572501800314058,
+          "first_tile_seconds": 0.10036849998869002,
+          "assembly_and_transfers_seconds": 1.88584489969071,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06685993820428848,
+          "max": 1.0234380960464478,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.5748060999903828,
+          "input_preparation_seconds": 0.0003071000101044774,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 10.468311800039373,
+          "native_seconds": 8.58831239992287,
+          "first_tile_seconds": 0.1007742999936454,
+          "assembly_and_transfers_seconds": 1.8799994001165032,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06685993820428848,
+          "max": 1.0234380960464478,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 10.468311800039373,
+      "peak_working_set_bytes": 2126557184,
+      "peak_private_bytes": 3900882944,
+      "peak_whole_gpu_mib": 2805,
+      "local_result": ".cargo/alternatives-2026-10-11/nafnet-fp32-dml-high/results.json"
+    },
+    "nafnet-fp32-dml-low": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "8b437280db2f9f0ef5c733fa0fec70fc10012a62d19dac24a25b80ec8c529230",
+      "graph": ".cargo\\alternatives-2026-10-11\\nafnet\\denoise-nafnet\\model.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\low",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.9141820999793708,
+          "input_preparation_seconds": 0.0003117000451311469,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 10.548975499987137,
+          "native_seconds": 8.554409000324085,
+          "first_tile_seconds": 0.10664210002869368,
+          "assembly_and_transfers_seconds": 1.9945664996630512,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.056206125766038895,
+          "max": 1.0310208797454834,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.5834618000080809,
+          "input_preparation_seconds": 0.0003117000451311469,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 10.445470200036652,
+          "native_seconds": 8.576832299935631,
+          "first_tile_seconds": 0.0996766000171192,
+          "assembly_and_transfers_seconds": 1.868637900101021,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.056206125766038895,
+          "max": 1.0310208797454834,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.576190099993255,
+          "input_preparation_seconds": 0.0003117000451311469,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 10.49009889998706,
+          "native_seconds": 8.611395000189077,
+          "first_tile_seconds": 0.10167090001050383,
+          "assembly_and_transfers_seconds": 1.8787038997979835,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.056206125766038895,
+          "max": 1.0310208797454834,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 10.49009889998706,
+      "peak_working_set_bytes": 2101379072,
+      "peak_private_bytes": 3495137280,
+      "peak_whole_gpu_mib": 2806,
+      "local_result": ".cargo/alternatives-2026-10-11/nafnet-fp32-dml-low/results.json"
+    },
+    "nafnet-trt-high": {
+      "runtime": "1.31.0",
+      "provider": "trt",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": ".cargo\\alternatives-2026-10-11\\cache-nafnet",
+      "compiled_context": "None",
+      "graph_sha256": "059f3e7d7248acc5d8afc6da9f0029e18d3a1a956562a9a0f59ba771d60f3ba6",
+      "graph": ".cargo\\alternatives-2026-10-11\\denoise-nafnet-fp16.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 6.270541799953207,
+          "input_preparation_seconds": 0.00042450003093108535,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 5.7341810000361875,
+          "native_seconds": 2.997400500054937,
+          "first_tile_seconds": 0.1344022999983281,
+          "assembly_and_transfers_seconds": 2.7367804999812506,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.0667724609375,
+          "max": 1.0458984375,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 7.199925699969754,
+          "input_preparation_seconds": 0.00042450003093108535,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 5.928626099950634,
+          "native_seconds": 3.1985090998350643,
+          "first_tile_seconds": 0.2506205000099726,
+          "assembly_and_transfers_seconds": 2.7301170001155697,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.0667724609375,
+          "max": 1.0458984375,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 7.439046900020912,
+          "input_preparation_seconds": 0.00042450003093108535,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 5.655947000021115,
+          "native_seconds": 3.0311424998217262,
+          "first_tile_seconds": 0.04217639996204525,
+          "assembly_and_transfers_seconds": 2.6248045001993887,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.0667724609375,
+          "max": 1.0458984375,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 5.7341810000361875,
+      "peak_working_set_bytes": 2116157440,
+      "peak_private_bytes": 2654654464,
+      "peak_whole_gpu_mib": 2802,
+      "local_result": ".cargo/alternatives-2026-10-11/nafnet-trt-high/results.json"
+    },
+    "nafnet-trt-low": {
+      "runtime": "1.31.0",
+      "provider": "trt",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": ".cargo\\alternatives-2026-10-11\\cache-nafnet",
+      "compiled_context": "None",
+      "graph_sha256": "059f3e7d7248acc5d8afc6da9f0029e18d3a1a956562a9a0f59ba771d60f3ba6",
+      "graph": ".cargo\\alternatives-2026-10-11\\denoise-nafnet-fp16.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\low",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 6.535494899959303,
+          "input_preparation_seconds": 0.00045059999683871865,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 5.670342200028244,
+          "native_seconds": 2.827055100002326,
+          "first_tile_seconds": 0.08506840001791716,
+          "assembly_and_transfers_seconds": 2.8432871000259183,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.05030554160475731,
+          "max": 1.03125,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 7.385163599974476,
+          "input_preparation_seconds": 0.00045059999683871865,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 5.538187099969946,
+          "native_seconds": 3.061590399942361,
+          "first_tile_seconds": 0.36830660002306104,
+          "assembly_and_transfers_seconds": 2.476596700027585,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.05030554160475731,
+          "max": 1.03125,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 7.216639699996449,
+          "input_preparation_seconds": 0.00045059999683871865,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 5.389899500005413,
+          "native_seconds": 2.918568800028879,
+          "first_tile_seconds": 0.21317410003393888,
+          "assembly_and_transfers_seconds": 2.4713306999765337,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 117,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.05030554160475731,
+          "max": 1.03125,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 5.538187099969946,
+      "peak_working_set_bytes": 3004227584,
+      "peak_private_bytes": 3651162112,
+      "peak_whole_gpu_mib": 2346,
+      "local_result": ".cargo/alternatives-2026-10-11/nafnet-trt-low/results.json"
+    },
+    "rawnind-dml-high": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": true,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "da27509dab6a2915da67e988acd86cf71f9d5bbc8d1aa0ed32933578a887b901",
+      "graph": ".cargo\\alternatives-2026-10-11\\rawnind\\rawdenoise-nind\\model_bayer.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.5169602999812923,
+          "input_preparation_seconds": 0.2555500000016764,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 1.9643984999856912,
+          "native_seconds": 0.42096800002036616,
+          "first_tile_seconds": 0.018209400004707277,
+          "assembly_and_transfers_seconds": 1.543430499965325,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.008551852777600288,
+          "max": 1.2528159618377686,
+          "gain_range": [
+            1.1027077042472881e-06,
+            1.1494253213365758e-06
+          ]
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.07751829997869208,
+          "input_preparation_seconds": 0.2555500000016764,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 2.2496901000267826,
+          "native_seconds": 0.7006663000793196,
+          "first_tile_seconds": 0.02680240001063794,
+          "assembly_and_transfers_seconds": 1.549023799947463,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.008551852777600288,
+          "max": 1.2528159618377686,
+          "gain_range": [
+            1.1027077042472881e-06,
+            1.1494253213365758e-06
+          ]
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.07803859998239204,
+          "input_preparation_seconds": 0.2555500000016764,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 2.3855043000075966,
+          "native_seconds": 0.8515446001547389,
+          "first_tile_seconds": 0.029527499980758876,
+          "assembly_and_transfers_seconds": 1.5339596998528577,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.008551852777600288,
+          "max": 1.2528159618377686,
+          "gain_range": [
+            1.1027077042472881e-06,
+            1.1494253213365758e-06
+          ]
+        }
+      ],
+      "median_processing_seconds": 2.2496901000267826,
+      "peak_working_set_bytes": 3935100928,
+      "peak_private_bytes": 5312200704,
+      "peak_whole_gpu_mib": 1977,
+      "local_result": ".cargo/alternatives-2026-10-11/rawnind-dml-high/results.json"
+    },
+    "rawnind-dml-low": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": true,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "da27509dab6a2915da67e988acd86cf71f9d5bbc8d1aa0ed32933578a887b901",
+      "graph": ".cargo\\alternatives-2026-10-11\\rawnind\\rawdenoise-nind\\model_bayer.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\low",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.52253059996292,
+          "input_preparation_seconds": 0.2522681000409648,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 1.9575565999839455,
+          "native_seconds": 0.41680400003679097,
+          "first_tile_seconds": 0.01870499999495223,
+          "assembly_and_transfers_seconds": 1.5407525999471545,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.03954580798745155,
+          "max": 1.2798153162002563,
+          "gain_range": [
+            1.1109067082574584e-06,
+            1.156449723535942e-06
+          ]
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.07700390001991764,
+          "input_preparation_seconds": 0.2522681000409648,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 2.244900299992878,
+          "native_seconds": 0.6802243000129238,
+          "first_tile_seconds": 0.026020499994046986,
+          "assembly_and_transfers_seconds": 1.5646759999799542,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.03954580798745155,
+          "max": 1.2798153162002563,
+          "gain_range": [
+            1.1109067082574584e-06,
+            1.156449723535942e-06
+          ]
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.07552270003361627,
+          "input_preparation_seconds": 0.2522681000409648,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 2.408311799983494,
+          "native_seconds": 0.8357093998347409,
+          "first_tile_seconds": 0.029948299983516335,
+          "assembly_and_transfers_seconds": 1.572602400148753,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.03954580798745155,
+          "max": 1.2798153162002563,
+          "gain_range": [
+            1.1109067082574584e-06,
+            1.156449723535942e-06
+          ]
+        }
+      ],
+      "median_processing_seconds": 2.244900299992878,
+      "peak_working_set_bytes": 4067201024,
+      "peak_private_bytes": 5310840832,
+      "peak_whole_gpu_mib": 1978,
+      "local_result": ".cargo/alternatives-2026-10-11/rawnind-dml-low/results.json"
+    },
+    "rawnind-trt-high": {
+      "runtime": "1.31.0",
+      "provider": "trt",
+      "raw": true,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": ".cargo\\alternatives-2026-10-11\\cache-rawnind-fp32",
+      "compiled_context": "None",
+      "graph_sha256": "da27509dab6a2915da67e988acd86cf71f9d5bbc8d1aa0ed32933578a887b901",
+      "graph": ".cargo\\alternatives-2026-10-11\\rawnind\\rawdenoise-nind\\model_bayer.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.6169416999910027,
+          "input_preparation_seconds": 0.31382009998196736,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 2.653636800008826,
+          "native_seconds": 0.4441359000047669,
+          "first_tile_seconds": 0.013701600022614002,
+          "assembly_and_transfers_seconds": 2.209500900004059,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.008550217375159264,
+          "max": 1.253236174583435,
+          "gain_range": [
+            1.1043702328970422e-06,
+            1.15115982152134e-06
+          ]
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.6484857000177726,
+          "input_preparation_seconds": 0.31382009998196736,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 2.3701744999852963,
+          "native_seconds": 0.4071100997389294,
+          "first_tile_seconds": 0.010985499946400523,
+          "assembly_and_transfers_seconds": 1.9630644002463669,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.008550217375159264,
+          "max": 1.253236174583435,
+          "gain_range": [
+            1.1043702328970422e-06,
+            1.15115982152134e-06
+          ]
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.4921125000109896,
+          "input_preparation_seconds": 0.31382009998196736,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 2.8283725999644957,
+          "native_seconds": 0.8040846998919733,
+          "first_tile_seconds": 0.015741100010927767,
+          "assembly_and_transfers_seconds": 2.0242879000725225,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.008550217375159264,
+          "max": 1.253236174583435,
+          "gain_range": [
+            1.1043702328970422e-06,
+            1.15115982152134e-06
+          ]
+        }
+      ],
+      "median_processing_seconds": 2.653636800008826,
+      "peak_working_set_bytes": 3534979072,
+      "peak_private_bytes": 4661395456,
+      "peak_whole_gpu_mib": 2024,
+      "local_result": ".cargo/alternatives-2026-10-11/rawnind-trt-high/results.json"
+    },
+    "rawnind-trt-low": {
+      "runtime": "1.31.0",
+      "provider": "trt",
+      "raw": true,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": ".cargo\\alternatives-2026-10-11\\cache-rawnind-fp32",
+      "compiled_context": "None",
+      "graph_sha256": "da27509dab6a2915da67e988acd86cf71f9d5bbc8d1aa0ed32933578a887b901",
+      "graph": ".cargo\\alternatives-2026-10-11\\rawnind\\rawdenoise-nind\\model_bayer.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\low",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.5633834999753162,
+          "input_preparation_seconds": 0.28730779996840283,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 2.3843186000012793,
+          "native_seconds": 0.4187493000063114,
+          "first_tile_seconds": 0.013248000002931803,
+          "assembly_and_transfers_seconds": 1.9655692999949679,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.039559461176395416,
+          "max": 1.280472755432129,
+          "gain_range": [
+            1.1125746595569303e-06,
+            1.158166614607335e-06
+          ]
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.515268599963747,
+          "input_preparation_seconds": 0.28730779996840283,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 2.508771200024057,
+          "native_seconds": 0.4245757000753656,
+          "first_tile_seconds": 0.010621200024615973,
+          "assembly_and_transfers_seconds": 2.0841954999486916,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.039559461176395416,
+          "max": 1.280472755432129,
+          "gain_range": [
+            1.1125746595569303e-06,
+            1.158166614607335e-06
+          ]
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.5055866000475362,
+          "input_preparation_seconds": 0.28730779996840283,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 2.849315499945078,
+          "native_seconds": 0.8149843999417499,
+          "first_tile_seconds": 0.014628799981437624,
+          "assembly_and_transfers_seconds": 2.034331100003328,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 54,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": -0.039559461176395416,
+          "max": 1.280472755432129,
+          "gain_range": [
+            1.1125746595569303e-06,
+            1.158166614607335e-06
+          ]
+        }
+      ],
+      "median_processing_seconds": 2.508771200024057,
+      "peak_working_set_bytes": 3633340416,
+      "peak_private_bytes": 4668264448,
+      "peak_whole_gpu_mib": 2010,
+      "local_result": ".cargo/alternatives-2026-10-11/rawnind-trt-low/results.json"
+    },
+    "scunet-cuda-high": {
+      "runtime": "1.24.1",
+      "provider": "cuda",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "graph": ".cargo\\benchmark-2026-10-10\\scunet-fp16-fixed.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.5304877999587916,
+          "input_preparation_seconds": 0.00033519999124109745,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 26.78472240001429,
+          "native_seconds": 24.759929300053045,
+          "first_tile_seconds": 0.573991000012029,
+          "assembly_and_transfers_seconds": 2.0247930999612436,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06159094348549843,
+          "max": 1.0166015625,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.4004101000027731,
+          "input_preparation_seconds": 0.00033519999124109745,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 26.437019400007557,
+          "native_seconds": 24.542326600523666,
+          "first_tile_seconds": 0.28568500000983477,
+          "assembly_and_transfers_seconds": 1.8946927994838916,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06159094348549843,
+          "max": 1.0166015625,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.39542799995979294,
+          "input_preparation_seconds": 0.00033519999124109745,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 26.59006269997917,
+          "native_seconds": 24.70566809992306,
+          "first_tile_seconds": 0.2942878000321798,
+          "assembly_and_transfers_seconds": 1.8843946000561118,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06159094348549843,
+          "max": 1.0166015625,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 26.59006269997917,
+      "peak_working_set_bytes": 2968416256,
+      "peak_private_bytes": 6999822336,
+      "peak_whole_gpu_mib": 4777,
+      "local_result": ".cargo/alternatives-2026-10-11/scunet-cuda-high/results.json"
+    },
+    "scunet-cuda-low": {
+      "runtime": "1.24.1",
+      "provider": "cuda",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "graph": ".cargo\\benchmark-2026-10-10\\scunet-fp16-fixed.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\low",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.52781810000306,
+          "input_preparation_seconds": 0.0003239000216126442,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 26.96459250000771,
+          "native_seconds": 24.937499400170054,
+          "first_tile_seconds": 0.582961400039494,
+          "assembly_and_transfers_seconds": 2.027093099837657,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.003955841064453125,
+          "max": 1.0107421875,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.41849339997861534,
+          "input_preparation_seconds": 0.0003239000216126442,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 26.509530499984976,
+          "native_seconds": 24.64300030010054,
+          "first_tile_seconds": 0.28825669997604564,
+          "assembly_and_transfers_seconds": 1.866530199884437,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.003955841064453125,
+          "max": 1.0107421875,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.4440510999993421,
+          "input_preparation_seconds": 0.0003239000216126442,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 26.577623900026083,
+          "native_seconds": 24.70046270050807,
+          "first_tile_seconds": 0.3053897999925539,
+          "assembly_and_transfers_seconds": 1.8771611995180137,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.003955841064453125,
+          "max": 1.0107421875,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 26.577623900026083,
+      "peak_working_set_bytes": 2967703552,
+      "peak_private_bytes": 7012765696,
+      "peak_whole_gpu_mib": 4785,
+      "local_result": ".cargo/alternatives-2026-10-11/scunet-cuda-low/results.json"
+    },
+    "scunet-dml-high": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "graph": ".cargo\\benchmark-2026-10-10\\scunet-fp16-fixed.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 1.0649503000313416,
+          "input_preparation_seconds": 0.00032439996721222997,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 74.99025239999173,
+          "native_seconds": 72.9257403005613,
+          "first_tile_seconds": 0.34888649999629706,
+          "assembly_and_transfers_seconds": 2.0645120994304307,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06157495081424713,
+          "max": 1.015625,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.6909183000097983,
+          "input_preparation_seconds": 0.00032439996721222997,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 75.43618680001236,
+          "native_seconds": 73.4877109004301,
+          "first_tile_seconds": 0.3378099999972619,
+          "assembly_and_transfers_seconds": 1.948475899582263,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06157495081424713,
+          "max": 1.015625,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.6801602999912575,
+          "input_preparation_seconds": 0.00032439996721222997,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 75.56199590000324,
+          "native_seconds": 73.61716789996717,
+          "first_tile_seconds": 0.33807009999873117,
+          "assembly_and_transfers_seconds": 1.9448280000360683,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06157495081424713,
+          "max": 1.015625,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 75.43618680001236,
+      "peak_working_set_bytes": 2109628416,
+      "peak_private_bytes": 7447973888,
+      "peak_whole_gpu_mib": 6533,
+      "local_result": ".cargo/alternatives-2026-10-11/scunet-dml-high/results.json"
+    },
+    "scunet-dml-low": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "graph": ".cargo\\benchmark-2026-10-10\\scunet-fp16-fixed.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\low",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 1.096086599980481,
+          "input_preparation_seconds": 0.0003288000007160008,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 75.62703969998984,
+          "native_seconds": 73.54069110058481,
+          "first_tile_seconds": 0.34557430003769696,
+          "assembly_and_transfers_seconds": 2.086348599405028,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.00409698486328125,
+          "max": 1.0110976696014404,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.6841079000150785,
+          "input_preparation_seconds": 0.0003288000007160008,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 75.65955749998102,
+          "native_seconds": 73.73099319974426,
+          "first_tile_seconds": 0.3425436999532394,
+          "assembly_and_transfers_seconds": 1.9285643002367578,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.00409698486328125,
+          "max": 1.0110976696014404,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.6890492999809794,
+          "input_preparation_seconds": 0.0003288000007160008,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 75.75381719996221,
+          "native_seconds": 73.78670439997222,
+          "first_tile_seconds": 0.33704420004505664,
+          "assembly_and_transfers_seconds": 1.967112799989991,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.00409698486328125,
+          "max": 1.0110976696014404,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 75.65955749998102,
+      "peak_working_set_bytes": 2262077440,
+      "peak_private_bytes": 7607861248,
+      "peak_whole_gpu_mib": 6533,
+      "local_result": ".cargo/alternatives-2026-10-11/scunet-dml-low/results.json"
+    },
+    "scunet-trt-high": {
+      "runtime": "1.31.0",
+      "provider": "trt",
+      "raw": false,
+      "crop": null,
+      "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "graph": ".cargo\\benchmark-2026-10-10\\scunet-fp16-fixed.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 22.92579549999209,
+          "input_preparation_seconds": 0.00034470000537112355,
+          "tiled_processing_seconds": 10.597920899977908,
+          "native_seconds": 8.01897740032291,
+          "first_tile_seconds": 0.5022467999951914,
+          "assembly_and_transfers_seconds": 2.578943499654997,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06145288050174713,
+          "max": 1.017578125,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 17.253212999959942,
+          "input_preparation_seconds": 0.00034470000537112355,
+          "tiled_processing_seconds": 9.607054899970535,
+          "native_seconds": 7.465536399336997,
+          "first_tile_seconds": 0.3006106999819167,
+          "assembly_and_transfers_seconds": 2.1415185006335378,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06145288050174713,
+          "max": 1.017578125,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 7.798569000035059,
+          "input_preparation_seconds": 0.00034470000537112355,
+          "tiled_processing_seconds": 9.899640899966471,
+          "native_seconds": 7.399238700047135,
+          "first_tile_seconds": 0.23373310000170022,
+          "assembly_and_transfers_seconds": 2.5004021999193355,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.06145288050174713,
+          "max": 1.017578125,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 9.899640899966471,
+      "peak_working_set_bytes": 4569018368,
+      "peak_private_bytes": 6849249280,
+      "peak_whole_gpu_mib": 2993,
+      "local_result": ".cargo/alternatives-2026-10-11/scunet-trt-high/results.json"
+    },
+    "scunet-trt-low": {
+      "runtime": "1.31.0",
+      "provider": "trt",
+      "raw": false,
+      "crop": null,
+      "cuda_graph": false,
+      "runtime_cache": ".cargo\\alternatives-2026-10-11\\cache-scunet",
+      "compiled_context": "None",
+      "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "graph": ".cargo\\benchmark-2026-10-10\\scunet-fp16-fixed.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\low",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 10.250170100014657,
+          "input_preparation_seconds": 0.0004072000156156719,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 10.786187699995935,
+          "native_seconds": 7.843047699832823,
+          "first_tile_seconds": 0.40387149999151006,
+          "assembly_and_transfers_seconds": 2.943140000163112,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.004009246826171875,
+          "max": 1.01171875,
+          "gain_range": null
+        },
+        {
+          "trial": 2,
+          "session_seconds": 11.270430199976545,
+          "input_preparation_seconds": 0.0004072000156156719,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 10.219521799997892,
+          "native_seconds": 7.522772999946028,
+          "first_tile_seconds": 0.043964300013612956,
+          "assembly_and_transfers_seconds": 2.6967488000518642,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.004009246826171875,
+          "max": 1.01171875,
+          "gain_range": null
+        },
+        {
+          "trial": 3,
+          "session_seconds": 8.797035600000527,
+          "input_preparation_seconds": 0.0004072000156156719,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 9.662994600017555,
+          "native_seconds": 7.465950400510337,
+          "first_tile_seconds": 0.0393723999732174,
+          "assembly_and_transfers_seconds": 2.197044199507218,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 260,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            5760,
+            8640,
+            3
+          ],
+          "min": 0.004009246826171875,
+          "max": 1.01171875,
+          "gain_range": null
+        }
+      ],
+      "median_processing_seconds": 10.219521799997892,
+      "peak_working_set_bytes": 2199810048,
+      "peak_private_bytes": 3400171520,
+      "peak_whole_gpu_mib": 3081,
+      "local_result": ".cargo/alternatives-2026-10-11/scunet-trt-low/results.json"
+    }
+  },
+  "crop_conditions": {
+    "nafnet-dml-crop": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": false,
+      "crop": [
+        3840,
+        2560,
+        1024,
+        1024
+      ],
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "059f3e7d7248acc5d8afc6da9f0029e18d3a1a956562a9a0f59ba771d60f3ba6",
+      "graph": ".cargo\\alternatives-2026-10-11\\denoise-nafnet-fp16.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 1.286844500049483,
+          "input_preparation_seconds": 0.0003340000403113663,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.26413520000642166,
+          "native_seconds": 0.21188610006356612,
+          "first_tile_seconds": 0.06707419996382669,
+          "assembly_and_transfers_seconds": 0.05224909994285554,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 4,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.05548095703125,
+          "max": 1.01953125,
+          "gain_range": null,
+          "operator_placement": {
+            "DmlExecutionProvider": 4
+          }
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.7428763000061736,
+          "input_preparation_seconds": 0.0003340000403113663,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.2492115999921225,
+          "native_seconds": 0.20036449987674132,
+          "first_tile_seconds": 0.06270819995552301,
+          "assembly_and_transfers_seconds": 0.04884710011538118,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 4,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.05548095703125,
+          "max": 1.01953125,
+          "gain_range": null,
+          "operator_placement": {
+            "DmlExecutionProvider": 4
+          }
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.7509892000234686,
+          "input_preparation_seconds": 0.0003340000403113663,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.24866819998715073,
+          "native_seconds": 0.19980259996373206,
+          "first_tile_seconds": 0.06217839999590069,
+          "assembly_and_transfers_seconds": 0.048865600023418665,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 4,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.05548095703125,
+          "max": 1.01953125,
+          "gain_range": null,
+          "operator_placement": {
+            "DmlExecutionProvider": 4
+          }
+        }
+      ],
+      "median_processing_seconds": 0.2492115999921225,
+      "peak_working_set_bytes": 576249856,
+      "peak_private_bytes": 1323773952,
+      "peak_whole_gpu_mib": 2162,
+      "local_result": ".cargo/alternatives-2026-10-11/nafnet-dml-crop/results.json"
+    },
+    "nafnet-fp32-dml-crop": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": false,
+      "crop": [
+        3840,
+        2560,
+        1024,
+        1024
+      ],
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "8b437280db2f9f0ef5c733fa0fec70fc10012a62d19dac24a25b80ec8c529230",
+      "graph": ".cargo\\alternatives-2026-10-11\\nafnet\\denoise-nafnet\\model.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 1.09172700002091,
+          "input_preparation_seconds": 0.0003299000090919435,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.3771873000077903,
+          "native_seconds": 0.32501030003186315,
+          "first_tile_seconds": 0.1060303000267595,
+          "assembly_and_transfers_seconds": 0.052176999975927174,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 4,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.055504634976387024,
+          "max": 1.019090175628662,
+          "gain_range": null,
+          "operator_placement": {
+            "DmlExecutionProvider": 4
+          }
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.5824029000359587,
+          "input_preparation_seconds": 0.0003299000090919435,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.3660643000039272,
+          "native_seconds": 0.31686100002843887,
+          "first_tile_seconds": 0.10023669997463003,
+          "assembly_and_transfers_seconds": 0.049203299975488335,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 4,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.055504634976387024,
+          "max": 1.019090175628662,
+          "gain_range": null,
+          "operator_placement": {
+            "DmlExecutionProvider": 4
+          }
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.5877906999667175,
+          "input_preparation_seconds": 0.0003299000090919435,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.3665196999791078,
+          "native_seconds": 0.3160085999406874,
+          "first_tile_seconds": 0.10034169995924458,
+          "assembly_and_transfers_seconds": 0.05051110003842041,
+          "input_side": 768,
+          "overlap": 64,
+          "tiles": 4,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.055504634976387024,
+          "max": 1.019090175628662,
+          "gain_range": null,
+          "operator_placement": {
+            "DmlExecutionProvider": 4
+          }
+        }
+      ],
+      "median_processing_seconds": 0.3665196999791078,
+      "peak_working_set_bytes": 548577280,
+      "peak_private_bytes": 2532962304,
+      "peak_whole_gpu_mib": 2805,
+      "local_result": ".cargo/alternatives-2026-10-11/nafnet-fp32-dml-crop/results.json"
+    },
+    "rawnind-cpu-crop": {
+      "runtime": "1.31.0",
+      "provider": "cpu",
+      "raw": true,
+      "crop": [
+        3840,
+        2560,
+        1024,
+        1024
+      ],
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "da27509dab6a2915da67e988acd86cf71f9d5bbc8d1aa0ed32933578a887b901",
+      "graph": ".cargo\\alternatives-2026-10-11\\rawnind\\rawdenoise-nind\\model_bayer.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.09706639999058098,
+          "input_preparation_seconds": 0.331061199947726,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.5264549999847077,
+          "native_seconds": 0.4850616000476293,
+          "first_tile_seconds": 0.4850616000476293,
+          "assembly_and_transfers_seconds": 0.04139339993707836,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 1,
+          "providers": [
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": -0.008425573818385601,
+          "max": 1.2409518957138062,
+          "gain_range": [
+            1.1248962416904913e-06,
+            1.1248962416904913e-06
+          ]
+        }
+      ],
+      "median_processing_seconds": 0.5264549999847077,
+      "peak_working_set_bytes": 606871552,
+      "peak_private_bytes": 1125564416,
+      "peak_whole_gpu_mib": 1560,
+      "local_result": ".cargo/alternatives-2026-10-11/rawnind-cpu-crop/results.json"
+    },
+    "rawnind-dml-crop": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": true,
+      "crop": [
+        3840,
+        2560,
+        1024,
+        1024
+      ],
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "da27509dab6a2915da67e988acd86cf71f9d5bbc8d1aa0ed32933578a887b901",
+      "graph": ".cargo\\alternatives-2026-10-11\\rawnind\\rawdenoise-nind\\model_bayer.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.7107601000461727,
+          "input_preparation_seconds": 0.260957199963741,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.04263349995017052,
+          "native_seconds": 0.019154799985699356,
+          "first_tile_seconds": 0.019154799985699356,
+          "assembly_and_transfers_seconds": 0.02347869996447116,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 1,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": -0.00842556543648243,
+          "max": 1.240951657295227,
+          "gain_range": [
+            1.124895956598565e-06,
+            1.124895956598565e-06
+          ],
+          "operator_placement": {
+            "DmlExecutionProvider": 1
+          }
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.07355909998295829,
+          "input_preparation_seconds": 0.260957199963741,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.03966150002088398,
+          "native_seconds": 0.01746500004082918,
+          "first_tile_seconds": 0.01746500004082918,
+          "assembly_and_transfers_seconds": 0.022196499980054796,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 1,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": -0.00842556543648243,
+          "max": 1.240951657295227,
+          "gain_range": [
+            1.124895956598565e-06,
+            1.124895956598565e-06
+          ],
+          "operator_placement": {
+            "DmlExecutionProvider": 1
+          }
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.07162050000624731,
+          "input_preparation_seconds": 0.260957199963741,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.03913660004036501,
+          "native_seconds": 0.01679989998228848,
+          "first_tile_seconds": 0.01679989998228848,
+          "assembly_and_transfers_seconds": 0.02233670005807653,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 1,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": -0.00842556543648243,
+          "max": 1.240951657295227,
+          "gain_range": [
+            1.124895956598565e-06,
+            1.124895956598565e-06
+          ],
+          "operator_placement": {
+            "DmlExecutionProvider": 1
+          }
+        }
+      ],
+      "median_processing_seconds": 0.03966150002088398,
+      "peak_working_set_bytes": 890892288,
+      "peak_private_bytes": 1593024512,
+      "peak_whole_gpu_mib": 1977,
+      "local_result": ".cargo/alternatives-2026-10-11/rawnind-dml-crop/results.json"
+    },
+    "rawnind-trt-fp32-crop": {
+      "runtime": "1.31.0",
+      "provider": "trt",
+      "raw": true,
+      "crop": [
+        3840,
+        2560,
+        1024,
+        1024
+      ],
+      "cuda_graph": false,
+      "runtime_cache": ".cargo\\alternatives-2026-10-11\\cache-rawnind-fp32",
+      "compiled_context": "None",
+      "graph_sha256": "da27509dab6a2915da67e988acd86cf71f9d5bbc8d1aa0ed32933578a887b901",
+      "graph": ".cargo\\alternatives-2026-10-11\\rawnind\\rawdenoise-nind\\model_bayer.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 5.353347199968994,
+          "input_preparation_seconds": 0.28721300000324845,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.04160240001510829,
+          "native_seconds": 0.013482699985615909,
+          "first_tile_seconds": 0.013482699985615909,
+          "assembly_and_transfers_seconds": 0.028119700029492378,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 1,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": -0.00845519918948412,
+          "max": 1.2413865327835083,
+          "gain_range": [
+            1.126570032836863e-06,
+            1.126570032836863e-06
+          ],
+          "operator_placement": {
+            "NvTensorRTRTXExecutionProvider": 1
+          }
+        },
+        {
+          "trial": 2,
+          "session_seconds": 3.8532640999765135,
+          "input_preparation_seconds": 0.28721300000324845,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.10565759998280555,
+          "native_seconds": 0.06883229996310547,
+          "first_tile_seconds": 0.06883229996310547,
+          "assembly_and_transfers_seconds": 0.03682530001970008,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 1,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": -0.00845519918948412,
+          "max": 1.2413865327835083,
+          "gain_range": [
+            1.126570032836863e-06,
+            1.126570032836863e-06
+          ],
+          "operator_placement": {
+            "NvTensorRTRTXExecutionProvider": 1
+          }
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.6435648000333458,
+          "input_preparation_seconds": 0.28721300000324845,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.16916600003605708,
+          "native_seconds": 0.13523050001822412,
+          "first_tile_seconds": 0.13523050001822412,
+          "assembly_and_transfers_seconds": 0.033935500017832965,
+          "input_side": 512,
+          "overlap": 32,
+          "tiles": 1,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": -0.00845519918948412,
+          "max": 1.2413865327835083,
+          "gain_range": [
+            1.126570032836863e-06,
+            1.126570032836863e-06
+          ],
+          "operator_placement": {
+            "NvTensorRTRTXExecutionProvider": 1
+          }
+        }
+      ],
+      "median_processing_seconds": 0.10565759998280555,
+      "peak_working_set_bytes": 2577960960,
+      "peak_private_bytes": 4134711296,
+      "peak_whole_gpu_mib": 2402,
+      "local_result": ".cargo/alternatives-2026-10-11/rawnind-trt-fp32-crop/results.json"
+    },
+    "scunet-cuda-crop-preloaded": {
+      "runtime": "1.24.1",
+      "provider": "cuda",
+      "raw": false,
+      "crop": [
+        3840,
+        2560,
+        1024,
+        1024
+      ],
+      "cuda_graph": false,
+      "runtime_cache": "None",
+      "compiled_context": "None",
+      "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "graph": ".cargo\\benchmark-2026-10-10\\scunet-fp16-fixed.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 0.5415005999966525,
+          "input_preparation_seconds": 0.0003329000319354236,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 1.4431711999932304,
+          "native_seconds": 1.38783469988266,
+          "first_tile_seconds": 0.6164823999861255,
+          "assembly_and_transfers_seconds": 0.05533650011057034,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.0628662109375,
+          "max": 1.0166015625,
+          "gain_range": null,
+          "operator_placement": {
+            "CUDAExecutionProvider": 13869,
+            "CPUExecutionProvider": 630
+          }
+        },
+        {
+          "trial": 2,
+          "session_seconds": 0.39957999996840954,
+          "input_preparation_seconds": 0.0003329000319354236,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 1.1298377999919467,
+          "native_seconds": 1.0793773998739198,
+          "first_tile_seconds": 0.30876200000056997,
+          "assembly_and_transfers_seconds": 0.05046040011802688,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.0628662109375,
+          "max": 1.0166015625,
+          "gain_range": null,
+          "operator_placement": {
+            "CUDAExecutionProvider": 13869,
+            "CPUExecutionProvider": 630
+          }
+        },
+        {
+          "trial": 3,
+          "session_seconds": 0.39870439999504015,
+          "input_preparation_seconds": 0.0003329000319354236,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 1.119412200001534,
+          "native_seconds": 1.0697425999096595,
+          "first_tile_seconds": 0.3035546999890357,
+          "assembly_and_transfers_seconds": 0.0496696000918746,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.0628662109375,
+          "max": 1.0166015625,
+          "gain_range": null,
+          "operator_placement": {
+            "CUDAExecutionProvider": 13869,
+            "CPUExecutionProvider": 630
+          }
+        }
+      ],
+      "median_processing_seconds": 1.1298377999919467,
+      "peak_working_set_bytes": 1487937536,
+      "peak_private_bytes": 6307385344,
+      "peak_whole_gpu_mib": 4784,
+      "local_result": ".cargo/alternatives-2026-10-11/scunet-cuda-crop-preloaded/results.json"
+    },
+    "scunet-dml-crop": {
+      "runtime": "1.24.1",
+      "provider": "dml",
+      "raw": false,
+      "crop": [
+        3840,
+        2560,
+        1024,
+        1024
+      ],
+      "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "graph": ".cargo\\benchmark-2026-10-10\\scunet-fp16-fixed.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 1.5665335999801755,
+          "input_preparation_seconds": 0.00040820002323016524,
+          "tiled_processing_seconds": 2.7692776000476442,
+          "native_seconds": 2.6980625000433065,
+          "first_tile_seconds": 0.4342161999666132,
+          "assembly_and_transfers_seconds": 0.07121510000433773,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.06280517578125,
+          "max": 1.0166015625,
+          "gain_range": null,
+          "operator_placement": {
+            "DmlExecutionProvider": 4419,
+            "CPUExecutionProvider": 630
+          }
+        },
+        {
+          "trial": 2,
+          "session_seconds": 1.0994228000054136,
+          "input_preparation_seconds": 0.00040820002323016524,
+          "tiled_processing_seconds": 2.680131100001745,
+          "native_seconds": 2.6066761999973096,
+          "first_tile_seconds": 0.3410171000286937,
+          "assembly_and_transfers_seconds": 0.07345490000443533,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.06280517578125,
+          "max": 1.0166015625,
+          "gain_range": null,
+          "operator_placement": {
+            "DmlExecutionProvider": 4419,
+            "CPUExecutionProvider": 630
+          }
+        },
+        {
+          "trial": 3,
+          "session_seconds": 1.1114611000521109,
+          "input_preparation_seconds": 0.00040820002323016524,
+          "tiled_processing_seconds": 2.698145599977579,
+          "native_seconds": 2.62382570002228,
+          "first_tile_seconds": 0.35235920001287013,
+          "assembly_and_transfers_seconds": 0.07431989995529875,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.06280517578125,
+          "max": 1.0166015625,
+          "gain_range": null,
+          "operator_placement": {
+            "DmlExecutionProvider": 4419,
+            "CPUExecutionProvider": 630
+          }
+        }
+      ],
+      "median_processing_seconds": 2.698145599977579,
+      "local_result": ".cargo/alternatives-2026-10-11/scunet-dml-crop/results.json"
+    },
+    "scunet-trt-capture-crop": {
+      "runtime": "1.31.0",
+      "provider": "trt",
+      "raw": false,
+      "crop": [
+        3840,
+        2560,
+        1024,
+        1024
+      ],
+      "cuda_graph": true,
+      "runtime_cache": ".cargo\\alternatives-2026-10-11\\cache-scunet-capture",
+      "compiled_context": "None",
+      "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "graph": ".cargo\\benchmark-2026-10-10\\scunet-fp16-fixed.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 12.801507399999537,
+          "input_preparation_seconds": 0.0003257999778725207,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.6092425999813713,
+          "native_seconds": 0.5556005999678746,
+          "first_tile_seconds": 0.32607350003672764,
+          "assembly_and_transfers_seconds": 0.05364200001349673,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.06298828125,
+          "max": 1.0185546875,
+          "gain_range": null,
+          "operator_placement": {
+            "NvTensorRTRTXExecutionProvider": 9
+          }
+        },
+        {
+          "trial": 2,
+          "session_seconds": 14.353268400009256,
+          "input_preparation_seconds": 0.0003257999778725207,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.5693739000125788,
+          "native_seconds": 0.5144006001064554,
+          "first_tile_seconds": 0.28701160004129633,
+          "assembly_and_transfers_seconds": 0.05497329990612343,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.06298828125,
+          "max": 1.0185546875,
+          "gain_range": null,
+          "operator_placement": {
+            "NvTensorRTRTXExecutionProvider": 9
+          }
+        },
+        {
+          "trial": 3,
+          "session_seconds": 6.897264599974733,
+          "input_preparation_seconds": 0.0003257999778725207,
+          "compilation_seconds": null,
+          "tiled_processing_seconds": 0.6383842000504956,
+          "native_seconds": 0.5776887998799793,
+          "first_tile_seconds": 0.3498966000042856,
+          "assembly_and_transfers_seconds": 0.06069540017051622,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.06298828125,
+          "max": 1.0185546875,
+          "gain_range": null,
+          "operator_placement": {
+            "NvTensorRTRTXExecutionProvider": 9
+          }
+        }
+      ],
+      "median_processing_seconds": 0.6092425999813713,
+      "peak_working_set_bytes": 3600822272,
+      "peak_private_bytes": 6288281600,
+      "peak_whole_gpu_mib": 2344,
+      "local_result": ".cargo/alternatives-2026-10-11/scunet-trt-capture-crop/results.json"
+    },
+    "scunet-trt-crop": {
+      "runtime": "1.31.0",
+      "provider": "trt",
+      "raw": false,
+      "crop": [
+        3840,
+        2560,
+        1024,
+        1024
+      ],
+      "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "graph": ".cargo\\benchmark-2026-10-10\\scunet-fp16-fixed.onnx",
+      "input": ".cargo\\alternatives-2026-10-11\\high",
+      "trials": [
+        {
+          "trial": 1,
+          "session_seconds": 21.987983099999838,
+          "input_preparation_seconds": 0.00033740000799298286,
+          "tiled_processing_seconds": 2.836607199977152,
+          "native_seconds": 2.767472299921792,
+          "first_tile_seconds": 2.43838720000349,
+          "assembly_and_transfers_seconds": 0.06913490005536005,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.06298828125,
+          "max": 1.0185546875,
+          "gain_range": null,
+          "operator_placement": {
+            "NvTensorRTRTXExecutionProvider": 9
+          }
+        },
+        {
+          "trial": 2,
+          "session_seconds": 13.845342100015841,
+          "input_preparation_seconds": 0.00033740000799298286,
+          "tiled_processing_seconds": 0.6597211000043899,
+          "native_seconds": 0.5859729000367224,
+          "first_tile_seconds": 0.344489999988582,
+          "assembly_and_transfers_seconds": 0.07374819996766746,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.06298828125,
+          "max": 1.0185546875,
+          "gain_range": null,
+          "operator_placement": {
+            "NvTensorRTRTXExecutionProvider": 9
+          }
+        },
+        {
+          "trial": 3,
+          "session_seconds": 13.424920000019483,
+          "input_preparation_seconds": 0.00033740000799298286,
+          "tiled_processing_seconds": 0.550834699999541,
+          "native_seconds": 0.4797981000156142,
+          "first_tile_seconds": 0.24356640002224594,
+          "assembly_and_transfers_seconds": 0.07103659998392686,
+          "input_side": 512,
+          "overlap": 64,
+          "tiles": 9,
+          "providers": [
+            "NvTensorRTRTXExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "output_shape": [
+            1024,
+            1024,
+            3
+          ],
+          "min": 0.06298828125,
+          "max": 1.0185546875,
+          "gain_range": null,
+          "operator_placement": {
+            "NvTensorRTRTXExecutionProvider": 9
+          }
+        }
+      ],
+      "median_processing_seconds": 0.6597211000043899,
+      "local_result": ".cargo/alternatives-2026-10-11/scunet-trt-crop/results.json"
+    }
+  },
+  "engine_bridge": {
+    "engine-scunet-original-high": [
+      {
+        "working_image_seconds": 0.231511
+      },
+      {
+        "trial": 1.0,
+        "model_load_seconds": 16.9763899,
+        "native_seconds": 7.907747599878348,
+        "engine_processing_seconds": 17.2422288
+      },
+      {
+        "trial": 2.0,
+        "model_load_seconds": 13.7196639,
+        "native_seconds": 7.83635300048627,
+        "engine_processing_seconds": 17.2673932
+      },
+      {
+        "trial": 3.0,
+        "model_load_seconds": 13.7688254,
+        "native_seconds": 7.813144499610644,
+        "engine_processing_seconds": 17.2004683
+      },
+      {
+        "amount": 0.0,
+        "render_seconds": 0.7004223
+      },
+      {
+        "amount": 50.0,
+        "render_seconds": 0.3793817
+      },
+      {
+        "amount": 100.0,
+        "render_seconds": 0.3542126
+      }
+    ],
+    "engine-scunet-original-low": [
+      {
+        "working_image_seconds": 0.188387
+      },
+      {
+        "trial": 1.0,
+        "model_load_seconds": 14.4623967,
+        "native_seconds": 7.811268999939784,
+        "engine_processing_seconds": 17.276602
+      },
+      {
+        "trial": 2.0,
+        "model_load_seconds": 13.5503003,
+        "native_seconds": 7.743845799937844,
+        "engine_processing_seconds": 17.3014895
+      },
+      {
+        "trial": 3.0,
+        "model_load_seconds": 13.4547637,
+        "native_seconds": 7.847058800281957,
+        "engine_processing_seconds": 17.145703
+      },
+      {
+        "amount": 0.0,
+        "render_seconds": 0.6723339
+      },
+      {
+        "amount": 50.0,
+        "render_seconds": 0.3445101
+      },
+      {
+        "amount": 100.0,
+        "render_seconds": 0.3377591
+      }
+    ],
+    "engine-scunet-profile-high": [
+      {
+        "working_image_seconds": 0.1903438
+      },
+      {
+        "trial": 1.0,
+        "model_load_seconds": 13.1962094,
+        "native_seconds": 7.804189600050449,
+        "engine_processing_seconds": 17.0865186,
+        "bridge_overhead_seconds": 1.0165813999495477,
+        "engine_preparation_assembly_seconds": 8.265747600000005
+      },
+      {
+        "trial": 2.0,
+        "model_load_seconds": 13.2441688,
+        "native_seconds": 7.758221100899391,
+        "engine_processing_seconds": 17.0684993,
+        "bridge_overhead_seconds": 1.0362040991006083,
+        "engine_preparation_assembly_seconds": 8.2740741
+      },
+      {
+        "trial": 3.0,
+        "model_load_seconds": 13.4171793,
+        "native_seconds": 7.714836800354533,
+        "engine_processing_seconds": 16.9640031,
+        "bridge_overhead_seconds": 1.0238682996454642,
+        "engine_preparation_assembly_seconds": 8.225298000000002
+      },
+      {
+        "amount": 0.0,
+        "render_seconds": 0.6601756
+      },
+      {
+        "amount": 50.0,
+        "render_seconds": 0.3376852
+      },
+      {
+        "amount": 100.0,
+        "render_seconds": 0.340373
+      }
+    ]
+  },
+  "develop_import": {
+    "quality-rawnind-high": [
+      {
+        "working_image_seconds": 0.1925709
+      },
+      {
+        "decode_and_import_seconds": 0.9885961
+      },
+      {
+        "amount": 0.0,
+        "render_seconds": 0.6797794
+      },
+      {
+        "amount": 50.0,
+        "render_seconds": 0.3409394
+      },
+      {
+        "amount": 100.0,
+        "render_seconds": 0.334304
+      }
+    ],
+    "quality-rawnind-low": [
+      {
+        "working_image_seconds": 0.1896058
+      },
+      {
+        "decode_and_import_seconds": 0.9850524
+      },
+      {
+        "amount": 0.0,
+        "render_seconds": 0.6602564
+      },
+      {
+        "amount": 50.0,
+        "render_seconds": 0.338937
+      },
+      {
+        "amount": 100.0,
+        "render_seconds": 0.336826
+      }
+    ],
+    "quality-nafnet-high": [
+      {
+        "working_image_seconds": 0.19083
+      },
+      {
+        "decode_and_import_seconds": 4.9501428
+      },
+      {
+        "amount": 0.0,
+        "render_seconds": 0.6516857
+      },
+      {
+        "amount": 50.0,
+        "render_seconds": 0.3438703
+      },
+      {
+        "amount": 100.0,
+        "render_seconds": 0.3388345
+      }
+    ],
+    "quality-nafnet-low": [
+      {
+        "working_image_seconds": 0.1869461
+      },
+      {
+        "decode_and_import_seconds": 4.9426461
+      },
+      {
+        "amount": 0.0,
+        "render_seconds": 0.6495007
+      },
+      {
+        "amount": 50.0,
+        "render_seconds": 0.3360626
+      },
+      {
+        "amount": 100.0,
+        "render_seconds": 0.3369973
+      }
+    ]
+  },
+  "image_error_checks": {
+    "previous_crop_checks": [
+      {
+        "raw_cpu_vs_trt_crop_max_code": 1.0,
+        "mae_code": 0.009564399719238281
+      },
+      {
+        "scunet_dml_vs_trt_crop_max_code": 2.0,
+        "mae_code": 0.09808508306741714
+      }
+    ],
+    "extra_crop_checks": {
+      "scunet-cuda-vs-dml": {
+        "maximum_code_error": 1.0,
+        "mean_absolute_code_error": 0.05785910412669182
+      },
+      "nafnet-dml-vs-trt": {
+        "maximum_code_error": 28.0,
+        "mean_absolute_code_error": 0.014241854660212994
+      },
+      "rawnind-dml-vs-cpu": {
+        "maximum_code_error": 1.0,
+        "mean_absolute_code_error": 1.1126200661237817e-05
+      }
+    },
+    "nafnet_fp32_reference": {
+      "fp16_dml": {
+        "max_code_error": 1,
+        "mae_code_error": 0.01582654317220052,
+        "pixels_over_3_codes": 0
+      },
+      "fp16_trt": {
+        "max_code_error": 28,
+        "mae_code_error": 0.01774438222249349,
+        "pixels_over_3_codes": 187
+      }
+    },
+    "units": "Absolute errors in saved 8-bit sRGB codes; crop at 3840,2560,1024,1024; no alignment or scaling."
+  },
+  "rejected_paths": [
+    {
+      "path": "RawNIND experimental FP16",
+      "result": "Nonfinite output on DirectML and TensorRT RTX; original FP32 retained. Overflow operator not identified."
+    },
+    {
+      "path": "SCUNet compiled TensorRT contexts",
+      "result": "Context loads crashed isolated native process with 0xC0000005, including independently compiled capture-disabled context."
+    },
+    {
+      "path": "NAFNet TensorRT FP16 equivalence",
+      "result": "Maximum 28/255 error from original DirectML FP32 near beak highlight; 187 pixels >3/255. Not validated substitute."
+    },
+    {
+      "path": "Initial CUDA setup",
+      "result": "CUDNN_STATUS_SUBLIBRARY_LOADING_FAILED before first Conv; fixed isolated cuDNN sublibrary preloading and completed CUDA trials."
+    }
+  ],
+  "quality": {
+    "engine_renders": "Both full photos, RawNIND original FP32 and NAFNet original FP32 on DirectML, Amount 50/100 with default edits. Manual baseline Color 60 / Luminance 35. M2 SCUNet baseline from 2026-10-10 evaluation.",
+    "local_outputs": "quality-rawnind-high/low and quality-nafnet-high/low under local investigation folder; images not committed.",
+    "screen": "Fit views, source-scale detail and background tile boundaries; changed RawNIND feather/edge rendering with colored fine patterns in low-ISO feathers, and softer NAFNet feathers. RawNIND low-ISO texture requires quality review. No obvious large seams or broad color shifts in inspected views; limited engineering screen.",
+    "photographer_acceptance": "pending"
+  },
+  "verification": {
+    "real_model_gui_test": "Existing full-image/latest-edit GUI worker test passed on idle GPU in 1.98 seconds; regression check only, not GUI speed/quality acceptance."
+  },
+  "outstanding": [
+    "Installed-GUI completed texture timing",
+    "Native session retention and cold start",
+    "Live cancellation and edit responsiveness",
+    "GUI memory and full CPU fallback",
+    "macOS performance and packaging",
+    "Photographer image-quality acceptance",
+    "Weight/runtime redistribution decision"
+  ]
+}
