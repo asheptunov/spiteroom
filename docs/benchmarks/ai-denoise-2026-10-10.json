@@ -1,0 +1,678 @@
+{
+  "schema_version": 1,
+  "recorded_local_date": "2026-10-10",
+  "timezone": "America/Chicago",
+  "environment": {
+    "recorded_utc": "2026-10-11T00:03:59.6808891Z",
+    "os": {
+      "Caption": "Microsoft Windows 11 Pro",
+      "Version": "10.0.26200",
+      "BuildNumber": "26200"
+    },
+    "thread_limit": 2,
+    "gpu": "NVIDIA GeForce RTX 3080, 616.92, 12288 MiB",
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13600KF",
+    "rustc": "rustc 1.96.1 (31fca3adb 2026-06-26)",
+    "ram_bytes": 34178834432,
+    "base_commit": "343ea6678231fbe120bbc214bbe30f8b594a1308"
+  },
+  "conditions": {
+    "high-full-original": {
+      "raw_decode_seconds": 0.1267064,
+      "ordinary_full_resolution_seconds": 3.7932695,
+      "provider": "DirectML",
+      "dimensions": "8640x5760",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 101.60327020000005,
+          "preparation_assembly_seconds": 9.142486999999946,
+          "model_load_seconds": 1.0748661,
+          "inference_seconds": 110.7457572,
+          "cached_amount_50_seconds": 1.7269749,
+          "cached_amount_100_seconds": 1.7090021
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 102.59615060000002,
+          "preparation_assembly_seconds": 9.153216499999985,
+          "model_load_seconds": 0.9315619,
+          "inference_seconds": 111.7493671,
+          "cached_amount_50_seconds": 1.733076,
+          "cached_amount_100_seconds": 1.7226898
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 102.5401135,
+          "preparation_assembly_seconds": 9.034909099999993,
+          "model_load_seconds": 0.939167,
+          "inference_seconds": 111.5750226,
+          "cached_amount_50_seconds": 1.7184699,
+          "cached_amount_100_seconds": 1.7170223999999998
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 102.5401135,
+        "preparation_assembly_seconds": 9.142486999999946,
+        "model_load_seconds": 0.939167,
+        "inference_seconds": 111.5750226,
+        "cached_amount_50_seconds": 1.7269749,
+        "cached_amount_100_seconds": 1.7170223999999998
+      }
+    },
+    "high-full-fp16": {
+      "raw_decode_seconds": 0.1324872,
+      "ordinary_full_resolution_seconds": 3.8268367,
+      "provider": "DirectML",
+      "dimensions": "8640x5760",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 74.50710129999999,
+          "preparation_assembly_seconds": 9.182680200000007,
+          "model_load_seconds": 1.0612481,
+          "inference_seconds": 83.6897815,
+          "cached_amount_50_seconds": 1.7247428999999999,
+          "cached_amount_100_seconds": 1.7078493
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 74.5940038,
+          "preparation_assembly_seconds": 9.190950200000003,
+          "model_load_seconds": 0.972894,
+          "inference_seconds": 83.784954,
+          "cached_amount_50_seconds": 1.7166926,
+          "cached_amount_100_seconds": 1.7078029
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 74.62005659999997,
+          "preparation_assembly_seconds": 9.168918200000036,
+          "model_load_seconds": 0.9783224,
+          "inference_seconds": 83.7889748,
+          "cached_amount_50_seconds": 1.7783883,
+          "cached_amount_100_seconds": 1.7153019999999999
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 74.5940038,
+        "preparation_assembly_seconds": 9.182680200000007,
+        "model_load_seconds": 0.9783224,
+        "inference_seconds": 83.784954,
+        "cached_amount_50_seconds": 1.7247428999999999,
+        "cached_amount_100_seconds": 1.7078493
+      }
+    },
+    "low-full-original": {
+      "raw_decode_seconds": 0.1568695,
+      "ordinary_full_resolution_seconds": 3.7720898,
+      "provider": "DirectML",
+      "dimensions": "8640x5760",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 101.95287090000002,
+          "preparation_assembly_seconds": 9.216817399999982,
+          "model_load_seconds": 1.0115482,
+          "inference_seconds": 111.1696883,
+          "cached_amount_50_seconds": 1.7270617000000001,
+          "cached_amount_100_seconds": 1.7384069
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 102.73889330000004,
+          "preparation_assembly_seconds": 9.218785099999963,
+          "model_load_seconds": 0.9383934,
+          "inference_seconds": 111.9576784,
+          "cached_amount_50_seconds": 1.7349912,
+          "cached_amount_100_seconds": 1.7251471999999999
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 102.6937563,
+          "preparation_assembly_seconds": 9.232393099999996,
+          "model_load_seconds": 0.9356618,
+          "inference_seconds": 111.9261494,
+          "cached_amount_50_seconds": 1.7342476,
+          "cached_amount_100_seconds": 1.7239498
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 102.6937563,
+        "preparation_assembly_seconds": 9.218785099999963,
+        "model_load_seconds": 0.9383934,
+        "inference_seconds": 111.9261494,
+        "cached_amount_50_seconds": 1.7342476,
+        "cached_amount_100_seconds": 1.7251471999999999
+      }
+    },
+    "low-full-fp16": {
+      "raw_decode_seconds": 0.1596882,
+      "ordinary_full_resolution_seconds": 3.761708,
+      "provider": "DirectML",
+      "dimensions": "8640x5760",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 74.41210020000004,
+          "preparation_assembly_seconds": 9.057295099999962,
+          "model_load_seconds": 1.1131341,
+          "inference_seconds": 83.4693953,
+          "cached_amount_50_seconds": 1.7202009999999999,
+          "cached_amount_100_seconds": 1.7301077999999999
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 75.01857100000002,
+          "preparation_assembly_seconds": 9.08765019999997,
+          "model_load_seconds": 0.9734252,
+          "inference_seconds": 84.1062212,
+          "cached_amount_50_seconds": 2.5599304,
+          "cached_amount_100_seconds": 2.7785061
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 76.47355560000005,
+          "preparation_assembly_seconds": 9.63986009999995,
+          "model_load_seconds": 1.2040356,
+          "inference_seconds": 86.1134157,
+          "cached_amount_50_seconds": 1.9742336,
+          "cached_amount_100_seconds": 2.0723844
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 75.01857100000002,
+        "preparation_assembly_seconds": 9.08765019999997,
+        "model_load_seconds": 1.1131341,
+        "inference_seconds": 84.1062212,
+        "cached_amount_50_seconds": 1.9742336,
+        "cached_amount_100_seconds": 2.0723844
+      }
+    },
+    "high-crop-original-profile": {
+      "raw_decode_seconds": 0.2053799,
+      "ordinary_full_resolution_seconds": 0.3575617,
+      "provider": "DirectML",
+      "dimensions": "512x512",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 0.6217286,
+          "preparation_assembly_seconds": 0.036064399999999996,
+          "model_load_seconds": 2.2505793,
+          "inference_seconds": 0.657793,
+          "cached_amount_50_seconds": 0.0096498,
+          "cached_amount_100_seconds": 0.0093972
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 0.5093672,
+          "preparation_assembly_seconds": 0.036222100000000035,
+          "model_load_seconds": 0.9205123,
+          "inference_seconds": 0.5455893,
+          "cached_amount_50_seconds": 0.0095231,
+          "cached_amount_100_seconds": 0.009278
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 0.5090926,
+          "preparation_assembly_seconds": 0.037347200000000025,
+          "model_load_seconds": 0.9322272,
+          "inference_seconds": 0.5464398,
+          "cached_amount_50_seconds": 0.0098925,
+          "cached_amount_100_seconds": 0.0093216
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 0.5093672,
+        "preparation_assembly_seconds": 0.036222100000000035,
+        "model_load_seconds": 0.9322272,
+        "inference_seconds": 0.5464398,
+        "cached_amount_50_seconds": 0.0096498,
+        "cached_amount_100_seconds": 0.0093216
+      }
+    },
+    "high-crop-fp32": {
+      "raw_decode_seconds": 0.1247738,
+      "ordinary_full_resolution_seconds": 0.3462144,
+      "provider": "DirectML",
+      "dimensions": "512x512",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 0.5112427,
+          "preparation_assembly_seconds": 0.036973399999999934,
+          "model_load_seconds": 0.953226,
+          "inference_seconds": 0.5482161,
+          "cached_amount_50_seconds": 0.0100891,
+          "cached_amount_100_seconds": 0.0103741
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 0.5062946,
+          "preparation_assembly_seconds": 0.038510799999999956,
+          "model_load_seconds": 0.8799161,
+          "inference_seconds": 0.5448054,
+          "cached_amount_50_seconds": 0.0092854,
+          "cached_amount_100_seconds": 0.010221
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 0.5077742,
+          "preparation_assembly_seconds": 0.036707500000000004,
+          "model_load_seconds": 0.863517,
+          "inference_seconds": 0.5444817,
+          "cached_amount_50_seconds": 0.0092036,
+          "cached_amount_100_seconds": 0.0094146
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 0.5077742,
+        "preparation_assembly_seconds": 0.036973399999999934,
+        "model_load_seconds": 0.8799161,
+        "inference_seconds": 0.5448054,
+        "cached_amount_50_seconds": 0.0092854,
+        "cached_amount_100_seconds": 0.010221
+      }
+    },
+    "high-crop-fp16": {
+      "raw_decode_seconds": 0.1283602,
+      "ordinary_full_resolution_seconds": 0.346301,
+      "provider": "DirectML",
+      "dimensions": "512x512",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 0.4191454,
+          "preparation_assembly_seconds": 0.0346668,
+          "model_load_seconds": 1.3620919,
+          "inference_seconds": 0.4538122,
+          "cached_amount_50_seconds": 0.0091657,
+          "cached_amount_100_seconds": 0.009374
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 0.3346451,
+          "preparation_assembly_seconds": 0.03898520000000005,
+          "model_load_seconds": 0.9567093,
+          "inference_seconds": 0.3736303,
+          "cached_amount_50_seconds": 0.009632,
+          "cached_amount_100_seconds": 0.0092376
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 0.335983,
+          "preparation_assembly_seconds": 0.036048000000000024,
+          "model_load_seconds": 0.9758317,
+          "inference_seconds": 0.372031,
+          "cached_amount_50_seconds": 0.0102409,
+          "cached_amount_100_seconds": 0.0098431
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 0.335983,
+        "preparation_assembly_seconds": 0.036048000000000024,
+        "model_load_seconds": 0.9758317,
+        "inference_seconds": 0.3736303,
+        "cached_amount_50_seconds": 0.009632,
+        "cached_amount_100_seconds": 0.009374
+      }
+    },
+    "low-crop-original": {
+      "raw_decode_seconds": 0.1977327,
+      "ordinary_full_resolution_seconds": 0.3517396,
+      "provider": "DirectML",
+      "dimensions": "512x512",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 0.5040155,
+          "preparation_assembly_seconds": 0.03472760000000008,
+          "model_load_seconds": 0.9994032,
+          "inference_seconds": 0.5387431,
+          "cached_amount_50_seconds": 0.0093259,
+          "cached_amount_100_seconds": 0.0095457
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 0.5107571,
+          "preparation_assembly_seconds": 0.03738280000000005,
+          "model_load_seconds": 0.9133541,
+          "inference_seconds": 0.5481399,
+          "cached_amount_50_seconds": 0.0093192,
+          "cached_amount_100_seconds": 0.009312
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 0.5051569,
+          "preparation_assembly_seconds": 0.033349799999999985,
+          "model_load_seconds": 0.9115776,
+          "inference_seconds": 0.5385067,
+          "cached_amount_50_seconds": 0.0099114,
+          "cached_amount_100_seconds": 0.0096014
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 0.5051569,
+        "preparation_assembly_seconds": 0.03472760000000008,
+        "model_load_seconds": 0.9133541,
+        "inference_seconds": 0.5387431,
+        "cached_amount_50_seconds": 0.0093259,
+        "cached_amount_100_seconds": 0.0095457
+      }
+    },
+    "low-crop-fp16": {
+      "raw_decode_seconds": 0.1601158,
+      "ordinary_full_resolution_seconds": 0.3600131,
+      "provider": "DirectML",
+      "dimensions": "512x512",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 0.3428046,
+          "preparation_assembly_seconds": 0.03388369999999996,
+          "model_load_seconds": 1.0422288,
+          "inference_seconds": 0.3766883,
+          "cached_amount_50_seconds": 0.0096299,
+          "cached_amount_100_seconds": 0.0094235
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 0.3370711,
+          "preparation_assembly_seconds": 0.034467899999999996,
+          "model_load_seconds": 0.9457872,
+          "inference_seconds": 0.371539,
+          "cached_amount_50_seconds": 0.0100794,
+          "cached_amount_100_seconds": 0.0092622
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 0.332397,
+          "preparation_assembly_seconds": 0.03585749999999999,
+          "model_load_seconds": 0.9631482,
+          "inference_seconds": 0.3682545,
+          "cached_amount_50_seconds": 0.0093775,
+          "cached_amount_100_seconds": 0.0093089
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 0.3370711,
+        "preparation_assembly_seconds": 0.034467899999999996,
+        "model_load_seconds": 0.9631482,
+        "inference_seconds": 0.371539,
+        "cached_amount_50_seconds": 0.0096299,
+        "cached_amount_100_seconds": 0.0093089
+      }
+    },
+    "fp32-cpu-check": {
+      "raw_decode_seconds": 0.1358651,
+      "ordinary_full_resolution_seconds": 0.3469418,
+      "provider": "CPU",
+      "dimensions": "512x512",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 8.2182492,
+          "preparation_assembly_seconds": 0.042977299999998664,
+          "model_load_seconds": 0.4532769,
+          "inference_seconds": 8.2612265,
+          "cached_amount_50_seconds": 0.0130503,
+          "cached_amount_100_seconds": 0.0162731
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 8.3469742,
+          "preparation_assembly_seconds": 0.039764500000000425,
+          "model_load_seconds": 0.4405573,
+          "inference_seconds": 8.3867387,
+          "cached_amount_50_seconds": 0.0131051,
+          "cached_amount_100_seconds": 0.0145561
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 9.0634238,
+          "preparation_assembly_seconds": 0.041878499999999264,
+          "model_load_seconds": 0.420896,
+          "inference_seconds": 9.1053023,
+          "cached_amount_50_seconds": 0.0099348,
+          "cached_amount_100_seconds": 0.0101387
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 8.3469742,
+        "preparation_assembly_seconds": 0.041878499999999264,
+        "model_load_seconds": 0.4405573,
+        "inference_seconds": 8.3867387,
+        "cached_amount_50_seconds": 0.0130503,
+        "cached_amount_100_seconds": 0.0145561
+      }
+    },
+    "fp16-cpu-check": {
+      "raw_decode_seconds": 0.1269263,
+      "ordinary_full_resolution_seconds": 0.3445023,
+      "provider": "CPU",
+      "dimensions": "512x512",
+      "trials": [
+        {
+          "trial": 1,
+          "native_inference_seconds": 8.0032174,
+          "preparation_assembly_seconds": 0.03311919999999979,
+          "model_load_seconds": 0.5936288,
+          "inference_seconds": 8.0363366,
+          "cached_amount_50_seconds": 0.0093827,
+          "cached_amount_100_seconds": 0.0092594
+        },
+        {
+          "trial": 2,
+          "native_inference_seconds": 8.0898625,
+          "preparation_assembly_seconds": 0.03446579999999955,
+          "model_load_seconds": 0.5656082,
+          "inference_seconds": 8.1243283,
+          "cached_amount_50_seconds": 0.0095422,
+          "cached_amount_100_seconds": 0.0094717
+        },
+        {
+          "trial": 3,
+          "native_inference_seconds": 8.0101345,
+          "preparation_assembly_seconds": 0.033820900000000265,
+          "model_load_seconds": 0.5994153,
+          "inference_seconds": 8.0439554,
+          "cached_amount_50_seconds": 0.0094702,
+          "cached_amount_100_seconds": 0.0092601
+        }
+      ],
+      "medians": {
+        "native_inference_seconds": 8.0101345,
+        "preparation_assembly_seconds": 0.033820900000000265,
+        "model_load_seconds": 0.5936288,
+        "inference_seconds": 8.0439554,
+        "cached_amount_50_seconds": 0.0094702,
+        "cached_amount_100_seconds": 0.0092601
+      }
+    }
+  },
+  "model_artifacts": {
+    "original_graph": {
+      "sha256": "231be201ab413dbc999d7951caa9844846b93a12a40a41e037d6b5888ed4e88c",
+      "bytes": 3798678
+    },
+    "original_data": {
+      "sha256": "98825ea1210b641c71e5f052f582c70c49fd44b35387ebe2c034268c17df3feb",
+      "bytes": 73138176
+    },
+    "fixed_fp32": {
+      "sha256": "fffc913a82615554389d6c5d995c1ce5b60a6d84a2106c5c8edb86b44a83b2ba",
+      "bytes": 76890514
+    },
+    "fixed_fp16": {
+      "sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+      "bytes": 40307256
+    },
+    "measured_executable": {
+      "sha256": "a5c413280f56101cf3ebbcce62632c6b871ef952f2e5578b19989a0c6ae31a6d",
+      "bytes": 26438144
+    }
+  },
+  "memory": {
+    "high-full-original": {
+      "samples": 66,
+      "sample_interval_seconds": 5,
+      "sampled_working_set_peak_bytes": 2144407552,
+      "process_peak_working_set_bytes": 2543828992,
+      "private_bytes_peak": 12455571456,
+      "whole_device_memory_peak_mib": 11650.0,
+      "device_temperature_peak_c": 84.0
+    },
+    "high-full-fp16": {
+      "samples": 53,
+      "sample_interval_seconds": 5,
+      "sampled_working_set_peak_bytes": 2342531072,
+      "process_peak_working_set_bytes": 2545053696,
+      "private_bytes_peak": 7601917952,
+      "whole_device_memory_peak_mib": 6844.0,
+      "device_temperature_peak_c": 85.0
+    },
+    "low-full-original": {
+      "samples": 68,
+      "sample_interval_seconds": 5,
+      "sampled_working_set_peak_bytes": 2144899072,
+      "process_peak_working_set_bytes": 2543411200,
+      "private_bytes_peak": 12463734784,
+      "whole_device_memory_peak_mib": 11634.0,
+      "device_temperature_peak_c": 84.0
+    },
+    "low-full-fp16": {
+      "samples": 54,
+      "sample_interval_seconds": 5,
+      "sampled_working_set_peak_bytes": 2379456512,
+      "process_peak_working_set_bytes": 2557837312,
+      "private_bytes_peak": 7800479744,
+      "whole_device_memory_peak_mib": 7354.0,
+      "device_temperature_peak_c": 84.0
+    }
+  },
+  "image_differences": [
+    {
+      "photo": "high",
+      "amount": 50,
+      "dimensions": [
+        8640,
+        5760
+      ],
+      "mean_absolute_rgb_8bit_levels": 0.08231482821073388,
+      "max_absolute_rgb_8bit_levels": 2,
+      "p99_absolute_rgb_8bit_levels": 1,
+      "percent_rgb_channels_changed": 7.64490298675412,
+      "mean_signed_rgb_8bit_levels": [
+        0.0012446952160493827,
+        -0.010015894257973251,
+        -0.0033413507908950616
+      ],
+      "worst_pixel_xy": [
+        3,
+        0
+      ]
+    },
+    {
+      "photo": "high",
+      "amount": 100,
+      "dimensions": [
+        8640,
+        5760
+      ],
+      "mean_absolute_rgb_8bit_levels": 0.37393535263417355,
+      "max_absolute_rgb_8bit_levels": 3,
+      "p99_absolute_rgb_8bit_levels": 2,
+      "percent_rgb_channels_changed": 30.750342265732165,
+      "mean_signed_rgb_8bit_levels": [
+        -0.0077451051311728395,
+        -0.029992444701646092,
+        -0.016082155832047324
+      ],
+      "worst_pixel_xy": [
+        4712,
+        106
+      ]
+    },
+    {
+      "photo": "low",
+      "amount": 50,
+      "dimensions": [
+        8640,
+        5760
+      ],
+      "mean_absolute_rgb_8bit_levels": 0.1032974523641118,
+      "max_absolute_rgb_8bit_levels": 2,
+      "p99_absolute_rgb_8bit_levels": 2,
+      "percent_rgb_channels_changed": 9.068996350951641,
+      "mean_signed_rgb_8bit_levels": [
+        -0.0009390472286522634,
+        -0.008605324074074074,
+        -0.003731352880658436
+      ],
+      "worst_pixel_xy": [
+        2,
+        0
+      ]
+    },
+    {
+      "photo": "low",
+      "amount": 100,
+      "dimensions": [
+        8640,
+        5760
+      ],
+      "mean_absolute_rgb_8bit_levels": 0.32313832224151234,
+      "max_absolute_rgb_8bit_levels": 3,
+      "p99_absolute_rgb_8bit_levels": 2,
+      "percent_rgb_channels_changed": 26.711611984525028,
+      "mean_signed_rgb_8bit_levels": [
+        -0.027473415798611112,
+        -0.04293531378600823,
+        -0.031699821566358026
+      ],
+      "worst_pixel_xy": [
+        5980,
+        680
+      ]
+    }
+  ],
+  "profiles": {
+    "high-crop-original-profile": {
+      "providers": {
+        "CPUExecutionProvider": {
+          "executed_nodes": 70,
+          "summed_trace_duration_us": 435
+        },
+        "DmlExecutionProvider": {
+          "executed_nodes": 491,
+          "summed_trace_duration_us": 331232
+        }
+      },
+      "cpu_ops": {
+        "Reshape": 56,
+        "Sub": 14
+      }
+    },
+    "high-crop-fp16-profile": {
+      "providers": {
+        "CPUExecutionProvider": {
+          "executed_nodes": 70,
+          "summed_trace_duration_us": 467
+        },
+        "DmlExecutionProvider": {
+          "executed_nodes": 491,
+          "summed_trace_duration_us": 204227
+        }
+      },
+      "cpu_ops": {
+        "Reshape": 56,
+        "Sub": 14
+      }
+    }
+  },
+  "isolated_run_initial_gpu": {
+    "utilization_percent": 5,
+    "whole_device_memory_mib": 1915
+  }
+}
