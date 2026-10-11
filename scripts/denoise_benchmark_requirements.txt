@@ -1,0 +1,4 @@
+onnx==1.23.2
+onnxconverter-common==1.16.0
+numpy==2.5.3
+Pillow==11.3.0
