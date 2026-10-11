@@ -1,7 +1,7 @@
 # AI denoise requirements
 
-Status: M1 and M2 implementation merged in PRs #475 and #477. Full local M2 CI passed; macOS packaged testing and human quality/performance acceptance remain open. The initial FP32/FP16 investigation is complete in PR #479. Alternative-backend and model testing is the next planned step; application optimization is not started.
-Updated: 2026-10-10
+Status: M1 and M2 implementation merged in PRs #475 and #477. Full local M2 CI passed; macOS packaged testing and human quality/performance acceptance remain open. The initial FP32/FP16 investigation is complete in PR #479. Alternative-backend and model diagnostics have measured substantial speed improvements; candidate quality, installed-GUI acceptance, and M3 selection remain open. Application optimization is not started.
+Updated: 2026-10-11
 Audience: Spiteroom users, implementers, and testers evaluating desktop denoise.
 
 ## Intent and current situation
@@ -57,7 +57,7 @@ Distinguish missing model, download/verification failure, incompatible model, un
 | --- | --- | --- | --- |
 | M1 | Edit a sharp image and understand an AI failure | None; no new backend/model required | Implemented and automatically verified; PR #475 merged after user approval |
 | M2 | Download once and use useful AI denoise on Windows and macOS | M1; model and platform acceptance | Implementation merged in PR #477 (issue #476); full local CI and Windows real-model tests pass; macOS and human acceptance pending |
-| M3 | Finish accepted full-resolution denoise sooner | M2; performance investigation and agreed targets | Proposed; initial benchmarks complete, alternative testing next, implementation selection pending |
+| M3 | Finish accepted full-resolution denoise sooner | M2; candidate validation and agreed targets | Proposed; alternative diagnostic outcomes recorded, candidate selection and acceptance pending |
 
 ### M1 — Recover full-resolution viewing
 
@@ -136,11 +136,11 @@ The photographer considers roughly 84 seconds unacceptable and reports Lightroom
 
 FP16 remains a comparison condition, not the next shipping milestone. The gap requires roughly a sixfold improvement over its measured processing time. About nine seconds of preparation and assembly were measured with conservative CPU thread limits, so model speed alone may be insufficient; remeasure that work with normal application settings. Preserve M2 image quality, fallback, cancellation, progress, offline downloads, and cache behavior.
 
-### Next investigation — Compare more impactful alternatives
+### Investigation — Compare more impactful alternatives
 
-This is the next planned research step, not a delivery milestone or approval to change the application's model or default backend. Its output is a reproducible comparison that lets the photographer select a candidate for M3, or reject the candidates if none is fast enough at acceptable quality. This specification update records the test plan; it does not start the experiments.
+The photographer authorized these experiments after the initial FP16 comparison. Their measured outcomes are recorded in [AI-DENOISE-ALTERNATIVES.md](AI-DENOISE-ALTERNATIVES.md), with exact trials and provenance in its linked evidence file. This is an investigation, not a delivery milestone or approval to change the application's model or default backend. Its output lets the photographer select a candidate for M3, request a focused prototype, or reject candidates that are too slow or damage image quality.
 
-Test in this order, using crop screening before full-photo trials:
+The investigation uses this order, with crop screening before full-photo trials:
 
 1. **Current SCUNet on NVIDIA backends.** Compare DirectML against CUDA and TensorRT RTX where compatible, including FP32/FP16 as supported. Keeping the model fixed isolates the backend's effect. Confirm actual operator placement and measure transfers, initialization/compilation, warm inference, and memory. TensorRT RTX documents support for RTX 30-series GPUs; that does not prove this graph works or meets the target. Record unsupported operators, failures, runtime size, licensing, and recovery implications. See [ONNX Runtime CUDA](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html) and [TensorRT RTX](https://onnxruntime.ai/docs/execution-providers/TensorRTRTX-ExecutionProvider.html).
 2. **NAFNet width32.** Evaluate the published SIDD real-image denoising checkpoint as a lighter RGB-model candidate on the same photos. Validate its color/range contract, output meaning, export, and artifact provenance before timing. Published benchmark scores do not establish Sony A1 II quality or speed. Compare against both current SCUNet and experimental FP16, using a comparable backend where possible to separate model and backend effects. See the [official NAFNet models](https://github.com/megvii-research/NAFNet).
@@ -158,11 +158,19 @@ For every candidate record time to ordinary full-resolution display, total time 
 
 Quality comparisons must hold edits constant and include the current M2 output plus a documented manually tuned noise-reduction baseline. Inspect Amount 50 and 100 at 100% and fit-to-window: feathers/fine texture, edges, smooth shadows, highlights, color, and tile seams. Automated finite-output, shape, deterministic fault, and image-error checks support but do not replace photographer acceptance. Report regressions even when a candidate is faster.
 
+### Outcomes and proposed next step
+
+The Windows diagnostics show that the earlier roughly 84-second result is not a limit of this GPU. In the common tiled-processing harness, SCUNet FP16 took about 75.5 seconds on DirectML, 26.6 seconds on CUDA, and 10 seconds on TensorRT RTX. NAFNet width32 took 10.5 seconds in FP32 and 7.4 seconds in FP16 on DirectML; TensorRT FP16 took 5.5–5.7 seconds but showed a localized highlight discrepancy against FP32. RawNIND Bayer FP32 took about 2.25 seconds on existing DirectML and 2.5–2.7 seconds on TensorRT RTX. These figures exclude session creation, final develop rendering, and GUI texture upload. They do not establish the under-15-second GUI target.
+
+The existing engine tile loop with SCUNet TensorRT took about 17.2 seconds, including diagnostic bridge overhead, with approximately 7.8 seconds in native inference. A subsequent profile separated about 1.02 seconds of bridge work from 8.27 seconds of existing engine preparation/assembly. Profile that engine work and safe native-session reuse before selecting a backend-only implementation. Uncompiled TensorRT SCUNet worked, but loading its experimental ahead-of-time context caused a native access violation. RawNIND's experimental FP16 conversion produced nonfinite output on both backends; retain its validated FP32 graph for further evaluation.
+
+The proposed next step is a focused RawNIND FP32 quality and RAW-pipeline prototype on existing DirectML because it has the largest practical speed margin without extra NVIDIA runtime packages. Full-photo Amount 50/100 develop renders have been saved locally for comparison against current M2 and manual Color 60/Luminance 35. Engineering screening found altered fine-detail rendering and colored low-ISO feather patterns; photographer review must judge low-ISO texture, highlights, color, and tile seams. Connect packed Bayer input, gain correction, and camera-RGB output to existing AI progress, cancellation, plate, and fallback behavior, then measure completed GUI display. Resolve its GPL-3.0 scope before adopting or bundling it. Keep SCUNet TensorRT plus pipeline profiling as the comparison that preserves the current model, and NAFNet DirectML as a secondary option with a visible feather-detail tradeoff. This recommendation is not model selection or approval to ship it; installed-GUI performance, recovery, macOS, and photographer acceptance remain required.
+
 ### M3 — Finish a full-resolution denoise sooner
 
 **Outcome:** The photographer enables Denoise through Develop and gets an accepted full-resolution result sooner on named supported hardware while retaining ordinary editing during processing. Necessary profiling and benchmark tools belong to this delivery; they are not separate user milestones.
 
-**Prerequisites and status:** M2 implementation is merged. M3 is proposed and blocked on the investigation and agreement on numeric timing/memory targets. This specification is ready to guide the investigation, but M3 is not ready for implementation or release acceptance: the owner must settle the open limits after reviewing its results. Completing the investigation does not complete M3. No implementation candidate is selected. Under 15 seconds on the named RTX 3080 is the investigation target, not yet a release guarantee.
+**Prerequisites and status:** M2 implementation is merged. M3 is proposed and blocked on candidate selection, focused quality/integration validation, and agreement on numeric timing/memory targets. Alternative diagnostics provide evidence for that decision, but M3 is not ready for implementation or release acceptance: the owner must select the candidate and settle open limits after reviewing the results. Completing diagnostics does not complete M3. Under 15 seconds on the named RTX 3080 is the investigation target, not yet a release guarantee.
 
 **User test:** Install the candidate on the selected Windows and macOS hardware, open the named A1 II RAWs, enable Denoise, and compare completion time against the packaged M2 baseline. Pan, zoom, edit exposure, cancel/retry, and change Amount after completion. Verify visibly useful quality with no new seams or color/detail damage and no loss of M2 recovery behavior.
 
