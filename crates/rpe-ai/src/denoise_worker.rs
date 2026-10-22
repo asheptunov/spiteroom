@@ -2,7 +2,7 @@
 #[cfg(windows)]
 use std::io::Write;
 use std::{io::Read, path::Path};
-const MAGIC: &[u8; 8] = b"RPEDN001";
+const MAGIC: &[u8; 8] = b"RPEDN002";
 pub(crate) const VALUES: usize = 3 * 512 * 512;
 
 /// Returns `None` for ordinary app startup. Worker mode must run before UI/log setup.
@@ -56,7 +56,16 @@ fn serve(directory: &Path, graph: &Path) -> Result<(), String> {
         if values.iter().any(|v| !v.is_finite()) {
             return Err("nonfinite worker input".into());
         }
-        let prediction = native.infer(&mut values)?;
+        let prediction = match native.infer(&mut values) {
+            Ok(prediction) => {
+                write_ready(&mut sender, None)?;
+                prediction
+            }
+            Err(error) => {
+                write_ready(&mut sender, Some(&error))?;
+                return Err(error);
+            }
+        };
         for (slot, value) in bytes.chunks_exact_mut(4).zip(prediction) {
             slot.copy_from_slice(&value.to_le_bytes());
         }

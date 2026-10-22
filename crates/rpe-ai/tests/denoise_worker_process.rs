@@ -22,7 +22,7 @@ fn fixture(mode: &str) {
         out.flush().unwrap();
         return;
     }
-    out.write_all(b"RPEDN001\0\0\0\0").unwrap();
+    out.write_all(b"RPEDN002\0\0\0\0").unwrap();
     out.flush().unwrap();
     let mut input = std::io::stdin().lock();
     let mut bytes = vec![0; VALUES * 4];
@@ -37,6 +37,15 @@ fn fixture(mode: &str) {
         if mode == "nonfinite" {
             bytes[..4].copy_from_slice(&f32::NAN.to_le_bytes());
         }
+        if mode == "reported-error" {
+            let reason = b"accelerator allocation failed";
+            out.write_all(b"RPEDN002").unwrap();
+            out.write_all(&(reason.len() as u32).to_le_bytes()).unwrap();
+            out.write_all(reason).unwrap();
+            out.flush().unwrap();
+            return;
+        }
+        out.write_all(b"RPEDN002\0\0\0\0").unwrap();
         out.write_all(&bytes).unwrap();
         out.flush().unwrap();
     }
@@ -118,6 +127,13 @@ fn main() {
         let mut worker = Process::spawn(&mut command(mode), token()).unwrap();
         assert!(worker.infer(vec![0.1; VALUES]).is_err());
     }
+    let mut failed = Process::spawn(&mut command("reported-error"), token()).unwrap();
+    assert!(failed
+        .infer(vec![0.1; VALUES])
+        .unwrap_err()
+        .to_string()
+        .contains("accelerator allocation failed"));
+    drop(failed);
     assert!(Process::spawn(&mut command("bad-header"), token()).is_err());
     for mode in ["load-hang", "infer-hang"] {
         let cancel = token();

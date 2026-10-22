@@ -58,6 +58,7 @@ impl Process {
                         .write_all(&bytes)
                         .and_then(|_| input.flush())
                         .map_err(|e| e.to_string())?;
+                    read_ready(&mut output)?;
                     output
                         .read_exact(&mut bytes)
                         .map_err(|e| format!("worker stopped while processing a tile: {e}"))?;
@@ -101,7 +102,13 @@ impl Process {
                 return Err(failure("denoise canceled"));
             }
             match self.replies.recv_timeout(Duration::from_millis(50)) {
-                Ok(Reply::Failed(error)) => return Err(failure(error)),
+                Ok(Reply::Failed(error)) => {
+                    let status = self.child.try_wait().ok().flatten();
+                    return Err(failure(match status {
+                        Some(status) => format!("{error} ({status})"),
+                        None => error,
+                    }));
+                }
                 Ok(reply) => return Ok(reply),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return Err(failure("worker disconnected"))
