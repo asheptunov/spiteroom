@@ -1,7 +1,7 @@
 # AI denoise requirements
 
 Status: M1 and M2 implementation merged in PRs #475 and #477. The photographer has accepted SCUNet FP16 TensorRT RTX quality across six Sony A1 II images and authorized M3 implementation. Windows NVIDIA integration is in progress; packaged performance, recovery, memory, and macOS verification remain open. Diagnostic timing does not establish completed-GUI performance.
-Updated: 2026-10-21
+Updated: 2026-10-22
 Audience: Spiteroom users, implementers, and testers evaluating desktop denoise.
 
 ## Intent and current situation
@@ -234,3 +234,9 @@ Implementation and automated checks do not constitute completed M3 release accep
 The bounded implementation used the accepted graph through the actual isolated native worker. On the same RTX 3080 machine, three full-resolution 8640 x 5760 trials per condition gave a 10.24-second median for both the ISO 5000 robin and ISO 125 dove, versus 17.44 and 17.20 seconds for the original tile loop using that same worker. Every optimized AI-plate pixel matched the reference in all six optimized trials. The cache was capped at 128 MiB. See [all trial values and method limitations](benchmarks/ai-denoise-native-2026-10-22.json).
 
 One cold session initialization sample per photo took 15.07 and 14.98 seconds, separately from processing; RAW decode plus working-image preparation took about 0.32 seconds each. These are native release-benchmark measurements, excluding final develop rendering and GUI upload. They do not establish the under-15-second full-display target, whole-application peak memory, or macOS performance. Session reuse avoids initializing a new worker for each successfully processed photo; canceling or failing a worker requires initialization again.
+
+### Packaging and failure verification
+
+A local Windows MSI was built with WiX 7.0.0 and extracted without installation. Its payload contained the release GUI executable, DirectML DLL, and the exact accepted FP16 graph. The extracted GUI executable successfully ran the private native worker against the verified installed runtime and returned one complete finite tile. This checks installer contents and the native entry point; it does not establish installed-GUI timing or macOS packaging.
+
+The automated process harness checks independent inputs through a retained pipe connection, malformed startup/output, native exit, cancellation during startup and inference, and recovery with a new worker. Startup/inference cancellation must finish within three seconds in those tests. With the optional verified runtime installed beside the test configuration, it also runs the actual TensorRT worker and confirms that returning to the original input after a different tile gives identical output. Normal fixture-free tests need no NVIDIA runtime; native hardware evidence is reported separately.
