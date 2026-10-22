@@ -31,9 +31,9 @@ fn serve(directory: &Path, graph: &Path) -> Result<(), String> {
     let native = crate::rtx_store::verified(directory, graph)
         .and_then(|_| crate::rtx_native::Native::load(directory, graph));
     match &native {
-        Ok(_) => write_ready(&mut sender, None)?,
+        Ok(_) => write_status(&mut sender, None)?,
         Err(error) => {
-            write_ready(&mut sender, Some(error))?;
+            write_status(&mut sender, Some(error))?;
             return Err(error.clone());
         }
     }
@@ -58,11 +58,11 @@ fn serve(directory: &Path, graph: &Path) -> Result<(), String> {
         }
         let prediction = match native.infer(&mut values) {
             Ok(prediction) => {
-                write_ready(&mut sender, None)?;
+                write_status(&mut sender, None)?;
                 prediction
             }
             Err(error) => {
-                write_ready(&mut sender, Some(&error))?;
+                write_status(&mut sender, Some(&error))?;
                 return Err(error);
             }
         };
@@ -81,7 +81,7 @@ fn serve(_: &Path, _: &Path) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn write_ready(out: &mut impl Write, error: Option<&str>) -> Result<(), String> {
+fn write_status(out: &mut impl Write, error: Option<&str>) -> Result<(), String> {
     let bytes = error.unwrap_or("").as_bytes();
     let bytes = &bytes[..bytes.len().min(16384)];
     out.write_all(MAGIC)
@@ -91,11 +91,11 @@ fn write_ready(out: &mut impl Write, error: Option<&str>) -> Result<(), String> 
         .map_err(|e| e.to_string())
 }
 
-pub(crate) fn read_ready(input: &mut impl Read) -> Result<(), String> {
+pub(crate) fn read_status(input: &mut impl Read) -> Result<(), String> {
     let mut magic = [0u8; 8];
     input
         .read_exact(&mut magic)
-        .map_err(|e| format!("TensorRT worker stopped during initialization: {e}"))?;
+        .map_err(|e| format!("TensorRT worker stopped before its response: {e}"))?;
     if &magic != MAGIC {
         return Err("invalid denoise-worker handshake".into());
     }

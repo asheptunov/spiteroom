@@ -1,7 +1,7 @@
 //! A retained, console-free native worker with bounded requests and interruptible waits.
 use crate::{
     denoise::Backend,
-    denoise_worker::{read_ready, VALUES},
+    denoise_worker::{read_status, VALUES},
     AiError,
 };
 use std::{
@@ -47,7 +47,7 @@ impl Process {
         let (respond, replies) = mpsc::channel();
         let io = thread::spawn(move || {
             let result = (|| -> Result<(), String> {
-                read_ready(&mut output)?;
+                read_status(&mut output)?;
                 respond.send(Reply::Ready).map_err(|e| e.to_string())?;
                 let mut bytes = vec![0u8; VALUES * 4];
                 while let Ok(values) = pending.recv() {
@@ -58,7 +58,7 @@ impl Process {
                         .write_all(&bytes)
                         .and_then(|_| input.flush())
                         .map_err(|e| e.to_string())?;
-                    read_ready(&mut output)?;
+                    read_status(&mut output)?;
                     output
                         .read_exact(&mut bytes)
                         .map_err(|e| format!("worker stopped while processing a tile: {e}"))?;
