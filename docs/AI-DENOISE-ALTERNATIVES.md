@@ -1,5 +1,8 @@
 # Alternative denoise investigation
 
+> Historical investigation: the later six-photo comparison selected SCUNet FP16 TensorRT RTX. The RawNIND recommendation below is superseded. See [the current denoise specification](AI-DENOISE.md) for the photographer's acceptance and M3 implementation scope.
+
+
 Updated: 2026-10-11 UTC. Audience: Spiteroom photographers, implementers, and testers choosing the next denoise performance experiment.
 
 This investigation compares NVIDIA execution backends and lighter models on two full-resolution Sony A1 II RAWs. The application still uses the M2 SCUNet model and DirectML/Core ML backends. These are diagnostic results, not an implemented optimization or photographer acceptance.

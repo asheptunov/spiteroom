@@ -36,6 +36,7 @@ mod color_wheel;
 mod crop;
 mod crop_rotate;
 mod cull_toast;
+mod denoise_gate;
 mod denoise_job;
 mod denoise_preview;
 mod develop_preview;
@@ -143,6 +144,13 @@ use update_install::InstallOutcome;
 /// Start the GUI: parse args, open (or offer to recover) the catalog, and run
 /// the eframe event loop. The binary's `main` is a one-line call to this.
 pub fn run() -> eframe::Result<()> {
+    if let Some(result) = rpe_ai::denoise_worker::entry() {
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--print-keybindings") {
         print!("{}", Keymap::load().to_config());
         return Ok(());

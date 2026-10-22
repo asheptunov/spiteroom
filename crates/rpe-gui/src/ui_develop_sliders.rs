@@ -310,11 +310,12 @@ impl RpeApp {
             denoise_status
         };
         let retry_denoise = crate::denoise_preview::controls(ui, &denoise_status);
-        let download_denoise = matches!(
+        let mut download_denoise = matches!(
             denoise_status,
             crate::denoise_preview::DenoiseStatus::NeedsDownload
                 | crate::denoise_preview::DenoiseStatus::Unavailable(_)
         ) && ui.button("Download denoise model").clicked();
+        download_denoise |= crate::denoise_preview::acceleration_download(ui, &denoise_status);
         let cancel_denoise = matches!(
             denoise_status,
             crate::denoise_preview::DenoiseStatus::NeedsDownload

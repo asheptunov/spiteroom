@@ -4,6 +4,10 @@ use crate::{
     AiError,
 };
 
+#[path = "denoise_cached.rs"]
+mod cached;
+pub use cached::run as run_cached;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     pub completed: usize,

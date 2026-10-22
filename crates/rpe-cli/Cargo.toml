@@ -28,6 +28,7 @@ image = { workspace = true, features = ["png"] }
 trash = { version = "5.2.6", default-features = false, features = ["coinit_apartmentthreaded"] }
 
 [dev-dependencies]
+serde_json.workspace = true
 # Diagnostic denoise profiling only; app runtime and model pins are unchanged.
 ort.workspace = true
 assert_cmd = "2"

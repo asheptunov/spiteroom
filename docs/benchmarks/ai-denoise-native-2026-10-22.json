@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "date": "2026-10-22",
+  "hardware": {
+    "os": "Windows 11 Pro",
+    "cpu": "Intel Core i5-13600KF",
+    "gpu": "RTX 3080 12 GiB",
+    "ram_gib": 32,
+    "nvidia_driver": "616.92"
+  },
+  "runtime": {
+    "onnxruntime": "1.31.0",
+    "tensorrt_rtx_ep": "0.4.2",
+    "tensorrt_rtx": "1.6",
+    "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161"
+  },
+  "method": "Release benchmark_denoise_m3, sequential GPU trials; retained native child; reference loop before bounded loop. All output pixels compared at 16-bit AI-plate precision. No concurrent compilation during trials.",
+  "limitations": [
+    "One session startup sample per photo, not three cold trials.",
+    "Final develop rendering and GUI upload excluded.",
+    "Peak memory not sampled; 128 MiB is only the prepared-color cache cap.",
+    "Not an installed-application timing or macOS result."
+  ],
+  "photos": [
+    {
+      "dimensions": [
+        8640,
+        5760
+      ],
+      "excluded": [
+        "final develop render",
+        "GUI texture upload"
+      ],
+      "prepared_color_cache_cap_bytes": 134217728,
+      "provider": "TensorRT RTX",
+      "raw": "samples/DSC08132.ARW",
+      "raw_and_working_seconds": 0.318998,
+      "session_startup_seconds": 15.0667169,
+      "trials": [
+        {
+          "cached": false,
+          "changed_pixels": 0,
+          "processing_seconds": 18.5880216,
+          "trial": 1
+        },
+        {
+          "cached": false,
+          "changed_pixels": 0,
+          "processing_seconds": 17.4357895,
+          "trial": 2
+        },
+        {
+          "cached": false,
+          "changed_pixels": 0,
+          "processing_seconds": 17.0382334,
+          "trial": 3
+        },
+        {
+          "cached": true,
+          "changed_pixels": 0,
+          "processing_seconds": 10.2217799,
+          "trial": 1
+        },
+        {
+          "cached": true,
+          "changed_pixels": 0,
+          "processing_seconds": 10.3216848,
+          "trial": 2
+        },
+        {
+          "cached": true,
+          "changed_pixels": 0,
+          "processing_seconds": 10.2444368,
+          "trial": 3
+        }
+      ]
+    },
+    {
+      "dimensions": [
+        8640,
+        5760
+      ],
+      "excluded": [
+        "final develop render",
+        "GUI texture upload"
+      ],
+      "prepared_color_cache_cap_bytes": 134217728,
+      "provider": "TensorRT RTX",
+      "raw": "samples/DSC00121.ARW",
+      "raw_and_working_seconds": 0.3203676,
+      "session_startup_seconds": 14.978189,
+      "trials": [
+        {
+          "cached": false,
+          "changed_pixels": 0,
+          "processing_seconds": 18.6037238,
+          "trial": 1
+        },
+        {
+          "cached": false,
+          "changed_pixels": 0,
+          "processing_seconds": 17.0056235,
+          "trial": 2
+        },
+        {
+          "cached": false,
+          "changed_pixels": 0,
+          "processing_seconds": 17.2046112,
+          "trial": 3
+        },
+        {
+          "cached": true,
+          "changed_pixels": 0,
+          "processing_seconds": 10.2445366,
+          "trial": 1
+        },
+        {
+          "cached": true,
+          "changed_pixels": 0,
+          "processing_seconds": 10.2248857,
+          "trial": 2
+        },
+        {
+          "cached": true,
+          "changed_pixels": 0,
+          "processing_seconds": 10.2471271,
+          "trial": 3
+        }
+      ]
+    }
+  ]
+}

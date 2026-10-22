@@ -176,7 +176,7 @@ struct PreviewStatus {
     retry_ai: bool,
     download_ai: bool,
     cancel_ai: bool,
-    ai_gate: Arc<AtomicBool>,
+    ai_gate: Arc<crate::denoise_job::DenoiseGate>,
 }
 
 impl Drop for LivePreview {
@@ -538,10 +538,13 @@ impl LivePreview {
     }
 }
 
-pub(crate) fn denoise_gate(preview: &LivePreview) -> Arc<AtomicBool> {
+pub(crate) fn denoise_gate(preview: &LivePreview) -> Arc<crate::denoise_job::DenoiseGate> {
     preview.status.ai_gate.clone()
 }
-pub(crate) fn set_denoise_gate(preview: &mut LivePreview, gate: Arc<AtomicBool>) {
+pub(crate) fn set_denoise_gate(
+    preview: &mut LivePreview,
+    gate: Arc<crate::denoise_job::DenoiseGate>,
+) {
     debug_assert!(
         preview.worker.is_none(),
         "inject the gate before starting a worker"

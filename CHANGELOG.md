@@ -11,6 +11,10 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Download the AI denoise model once, keep editing while photos are processed, and adjust denoise strength without rerunning it.
 - Library: Create, open, and switch catalogs from the File menu, inspect their locations and backups, and reopen your last catalog automatically.
 
+### Changed
+
+- Develop: Denoise photos faster on supported NVIDIA GPUs after downloading optional acceleration.
+
 ### Fixed
 
 - Develop: Zoomed photos still reach full resolution when AI denoise fails, with a visible reason and usable manual noise reduction.

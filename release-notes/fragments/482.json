@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "482",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "windows"
+  ],
+  "summary": "Denoise photos faster on supported NVIDIA GPUs after downloading optional acceleration."
+}

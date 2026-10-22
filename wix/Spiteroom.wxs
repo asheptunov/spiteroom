@@ -59,6 +59,9 @@
       <Component Id="DirectMLRuntime" Guid="{F14AB48C-C166-44DC-BC91-EBBD25738D88}" Bitness="always64">
         <File Id="DirectMLDll" Source="$(var.SourceRuntimeDir)\DirectML.dll" KeyPath="yes" />
       </Component>
+      <Component Id="SCUNetFP16Graph" Guid="{937C5D4E-FBBA-418F-A17C-B42DE6E96A58}" Bitness="always64">
+        <File Id="SCUNetFP16Onnx" Source="$(var.SourceRuntimeDir)\scunet-fp16.onnx" KeyPath="yes" />
+      </Component>
     </ComponentGroup>
   </Fragment>
 </Wix>

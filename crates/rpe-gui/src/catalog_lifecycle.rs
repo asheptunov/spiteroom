@@ -163,7 +163,7 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
     }
 }
 
-fn reuse_denoise_gate(app: &mut RpeApp, gate: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+fn reuse_denoise_gate(app: &mut RpeApp, gate: std::sync::Arc<crate::denoise_job::DenoiseGate>) {
     develop_preview::set_denoise_gate(app.preview_state.preview_mut(), gate.clone());
     develop_preview::set_denoise_gate(app.preview_state.before_preview_mut(), gate);
 }

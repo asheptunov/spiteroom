@@ -347,6 +347,9 @@ enum DevelopAction {
 }
 
 fn main() -> Result<()> {
+    if let Some(result) = rpe_ai::denoise_worker::entry() {
+        return result.map_err(anyhow::Error::msg);
+    }
     let cli = Cli::parse();
     let cmd = cli.command;
 
