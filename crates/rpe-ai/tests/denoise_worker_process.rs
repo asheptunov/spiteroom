@@ -146,6 +146,8 @@ fn native_runtime_if_installed() {
     let bright = model.infer(vec![0.7; VALUES]).unwrap();
     assert_ne!(first, bright);
     assert_eq!(first, model.infer(vec![0.0; VALUES]).unwrap());
+    drop(model);
+    native_eof(dir);
     println!(
         "PASS: installed native TensorRT worker, verified runtime, retained-session independence"
     );
