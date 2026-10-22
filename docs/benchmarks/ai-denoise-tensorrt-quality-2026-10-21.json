@@ -1,0 +1,455 @@
+{
+  "runtime": "1.31.0",
+  "graph": "scunet-fp16.onnx",
+  "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+  "plugin_sha256": "9366f22b67962d0494db3b6b76757464695a30e9ea941a72ec6b542716ab6d37",
+  "providers": [
+    "NvTensorRTRTXExecutionProvider",
+    "CPUExecutionProvider"
+  ],
+  "options": {
+    "enable_cuda_graph": 0,
+    "nv_persistent_context_memory": 1
+  },
+  "session_creation_seconds": 6.492760199937038,
+  "photos": [
+    {
+      "name": "DSC04003",
+      "iso": 100,
+      "raw": "DSC04003.ARW",
+      "raw_sha256": "0b5f0a62c1b7278bd0584beca7ec85512c2c1291517edd454d9149285c137ded",
+      "tiles": 260,
+      "processing_seconds": 9.684919200022705,
+      "native_seconds": 7.637060600449331,
+      "tile_preparation_seconds": 0.5971773999044672,
+      "assembly_seconds": 0.9646562006091699,
+      "first_tile_seconds": 0.2848731999984011,
+      "outputs": [
+        {
+          "image": "images/DSC04003-ISO100-scunet-fp16-trt-amount50.png",
+          "source": "amount-50.png",
+          "model": "scunet-fp16-trt",
+          "amount": 50,
+          "iso": 100,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "38270b866aa98152ab485ac48125f9d225b9e88709ce2227d44dc2a77fe02d60",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        },
+        {
+          "image": "images/DSC04003-ISO100-scunet-fp16-trt-amount100.png",
+          "source": "amount-100.png",
+          "model": "scunet-fp16-trt",
+          "amount": 100,
+          "iso": 100,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "88c9ac9e93b64e7571054d147adf6f48dd42eed8095e2f42478ff315473dcc19",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        }
+      ],
+      "differences": [
+        {
+          "baseline": "scunet-fp16",
+          "amount": 50,
+          "mean_abs_255": 0.06350524316272291,
+          "max_abs_255": 2,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 50,
+          "mean_abs_255": 0.05353899418081276,
+          "max_abs_255": 2,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp16",
+          "amount": 100,
+          "mean_abs_255": 0.20866486893432784,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 100,
+          "mean_abs_255": 0.1881014231824417,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        }
+      ]
+    },
+    {
+      "name": "DSC00121",
+      "iso": 125,
+      "raw": "DSC00121.ARW",
+      "raw_sha256": "9a78a375b1902d26edc8dbb654f05118ffe566b269036e720d4ca67d4c6b387f",
+      "tiles": 260,
+      "processing_seconds": 9.703261599992402,
+      "native_seconds": 7.68645429960452,
+      "tile_preparation_seconds": 0.5767675000242889,
+      "assembly_seconds": 0.9542783986544237,
+      "first_tile_seconds": 0.2880458999425173,
+      "outputs": [
+        {
+          "image": "images/DSC00121-ISO125-scunet-fp16-trt-amount50.png",
+          "source": "amount-50.png",
+          "model": "scunet-fp16-trt",
+          "amount": 50,
+          "iso": 125,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "f7b8b5b89bdb1628546110a2a9572b043d9736f03d38aecc22a068e253ff14cd",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        },
+        {
+          "image": "images/DSC00121-ISO125-scunet-fp16-trt-amount100.png",
+          "source": "amount-100.png",
+          "model": "scunet-fp16-trt",
+          "amount": 100,
+          "iso": 125,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "b30a495fe9647144fecfc1d673d209fef3f7ccea7eb4bc47894b07ef77875a9c",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        }
+      ],
+      "differences": [
+        {
+          "baseline": "scunet-fp16",
+          "amount": 50,
+          "mean_abs_255": 0.15780205788108712,
+          "max_abs_255": 2,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 50,
+          "mean_abs_255": 0.13067473904749657,
+          "max_abs_255": 2,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp16",
+          "amount": 100,
+          "mean_abs_255": 0.42792465733239027,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 100,
+          "mean_abs_255": 0.3877370407878944,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        }
+      ]
+    },
+    {
+      "name": "DSC05473",
+      "iso": 500,
+      "raw": "DSC05473.ARW",
+      "raw_sha256": "6db2959172e2d5f134629c348d4e7256ca8e0c5f367a6955c954e842c13a8731",
+      "tiles": 260,
+      "processing_seconds": 9.788775200024247,
+      "native_seconds": 7.721418500179425,
+      "tile_preparation_seconds": 0.5989368996815756,
+      "assembly_seconds": 0.967093700543046,
+      "first_tile_seconds": 0.34600100002717227,
+      "outputs": [
+        {
+          "image": "images/DSC05473-ISO500-scunet-fp16-trt-amount50.png",
+          "source": "amount-50.png",
+          "model": "scunet-fp16-trt",
+          "amount": 50,
+          "iso": 500,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "7892a9f55f8d21260af6b0fad9f7ad928f4e83f3af518d7b1515ad7e6edbc476",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        },
+        {
+          "image": "images/DSC05473-ISO500-scunet-fp16-trt-amount100.png",
+          "source": "amount-100.png",
+          "model": "scunet-fp16-trt",
+          "amount": 100,
+          "iso": 500,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "ebcc5710712e5a8e304a0ece77cbf04523e80e0b3d3dbafa4fde20d2935e2a8c",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        }
+      ],
+      "differences": [
+        {
+          "baseline": "scunet-fp16",
+          "amount": 50,
+          "mean_abs_255": 0.15772206415037723,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 50,
+          "mean_abs_255": 0.13145590867198217,
+          "max_abs_255": 2,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp16",
+          "amount": 100,
+          "mean_abs_255": 0.5670735811042524,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 100,
+          "mean_abs_255": 0.5445139089827675,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        }
+      ]
+    },
+    {
+      "name": "DSC04386",
+      "iso": 1000,
+      "raw": "DSC04386.ARW",
+      "raw_sha256": "39aad05ce189e1460dcf74d158eab2d1acde61c91545968ddfad684a46f2d662",
+      "tiles": 260,
+      "processing_seconds": 10.743278500041924,
+      "native_seconds": 8.058003100566566,
+      "tile_preparation_seconds": 0.7095107996137813,
+      "assembly_seconds": 1.2325717009371147,
+      "first_tile_seconds": 0.24277620005887002,
+      "outputs": [
+        {
+          "image": "images/DSC04386-ISO1000-scunet-fp16-trt-amount50.png",
+          "source": "amount-50.png",
+          "model": "scunet-fp16-trt",
+          "amount": 50,
+          "iso": 1000,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "83f518dfbae4891749c8250805fd3dcc96ca4da6412e6dca624eb44ad7857e07",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        },
+        {
+          "image": "images/DSC04386-ISO1000-scunet-fp16-trt-amount100.png",
+          "source": "amount-100.png",
+          "model": "scunet-fp16-trt",
+          "amount": 100,
+          "iso": 1000,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "11741394527cddabef317c66dd1af5855bf5fdd062b4fd80622970c5e8074185",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        }
+      ],
+      "differences": [
+        {
+          "baseline": "scunet-fp16",
+          "amount": 50,
+          "mean_abs_255": 0.043007839291838136,
+          "max_abs_255": 2,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 50,
+          "mean_abs_255": 0.036113502282664606,
+          "max_abs_255": 2,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp16",
+          "amount": 100,
+          "mean_abs_255": 0.20296572922025033,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 100,
+          "mean_abs_255": 0.17708613977837792,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        }
+      ]
+    },
+    {
+      "name": "DSC08132",
+      "iso": 5000,
+      "raw": "DSC08132.ARW",
+      "raw_sha256": "96878506312338df279537e4176eec8a0815b8854d2e9b01a19ec2f2444a5e05",
+      "tiles": 260,
+      "processing_seconds": 10.43904399999883,
+      "native_seconds": 8.134745699120685,
+      "tile_preparation_seconds": 0.6551981997909024,
+      "assembly_seconds": 1.1218241004971787,
+      "first_tile_seconds": 0.3188895999919623,
+      "outputs": [
+        {
+          "image": "images/DSC08132-ISO5000-scunet-fp16-trt-amount50.png",
+          "source": "amount-50.png",
+          "model": "scunet-fp16-trt",
+          "amount": 50,
+          "iso": 5000,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "8f6ce0dc989f1a99872f698b0a27bad3d744427cb8552feb9807f8ab0359bfe9",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        },
+        {
+          "image": "images/DSC08132-ISO5000-scunet-fp16-trt-amount100.png",
+          "source": "amount-100.png",
+          "model": "scunet-fp16-trt",
+          "amount": 100,
+          "iso": 5000,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "f2a78d6f2ab8e5ec976000fd81416e442495668c1d987806da5a913ae06e983b",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        }
+      ],
+      "differences": [
+        {
+          "baseline": "scunet-fp16",
+          "amount": 50,
+          "mean_abs_255": 0.13165295594350138,
+          "max_abs_255": 2,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 50,
+          "mean_abs_255": 0.10844516916366598,
+          "max_abs_255": 2,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp16",
+          "amount": 100,
+          "mean_abs_255": 0.5057562599129801,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 100,
+          "mean_abs_255": 0.4535265962577161,
+          "max_abs_255": 3,
+          "pixels_over_3": 0,
+          "pixels_over_8": 0
+        }
+      ]
+    },
+    {
+      "name": "DSC05121",
+      "iso": 6400,
+      "raw": "DSC05121.ARW",
+      "raw_sha256": "04d214a89ebe63c75f833fd4e61edf73670334eff1814b99d28ace1c08f86a2d",
+      "tiles": 260,
+      "processing_seconds": 10.269019500003196,
+      "native_seconds": 8.06141729990486,
+      "tile_preparation_seconds": 0.6169487999286503,
+      "assembly_seconds": 1.045645400416106,
+      "first_tile_seconds": 0.2862029999960214,
+      "outputs": [
+        {
+          "image": "images/DSC05121-ISO6400-scunet-fp16-trt-amount50.png",
+          "source": "amount-50.png",
+          "model": "scunet-fp16-trt",
+          "amount": 50,
+          "iso": 6400,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "df42fd8ee4a761987fbd4b37872f88d00ea20863dc9a55745667d5f522e7d470",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        },
+        {
+          "image": "images/DSC05121-ISO6400-scunet-fp16-trt-amount100.png",
+          "source": "amount-100.png",
+          "model": "scunet-fp16-trt",
+          "amount": 100,
+          "iso": 6400,
+          "width": 8640,
+          "height": 5760,
+          "sha256": "3716137144956b5bb295b30f1f0a1c02235bd52fe1c3194344a323a5e34558fd",
+          "graph_sha256": "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161",
+          "runtime": "onnxruntime 1.31.0; TensorRT RTX EP 0.4.2 / RTX 1.6"
+        }
+      ],
+      "differences": [
+        {
+          "baseline": "scunet-fp16",
+          "amount": 50,
+          "mean_abs_255": 0.13937715674296983,
+          "max_abs_255": 8,
+          "pixels_over_3": 5,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 50,
+          "mean_abs_255": 0.11513152113340192,
+          "max_abs_255": 4,
+          "pixels_over_3": 1,
+          "pixels_over_8": 0
+        },
+        {
+          "baseline": "scunet-fp16",
+          "amount": 100,
+          "mean_abs_255": 0.4802164177704904,
+          "max_abs_255": 14,
+          "pixels_over_3": 14,
+          "pixels_over_8": 2
+        },
+        {
+          "baseline": "scunet-fp32",
+          "amount": 100,
+          "mean_abs_255": 0.42258941775977366,
+          "max_abs_255": 14,
+          "pixels_over_3": 9,
+          "pixels_over_8": 2
+        }
+      ]
+    }
+  ],
+  "reuse_first_tile_after_six_photos": {
+    "max_abs_float": 0.0,
+    "bit_identical": true
+  },
+  "median_reused_processing_seconds": 10.269019500003196,
+  "absolute_local_paths_removed": true
+}
