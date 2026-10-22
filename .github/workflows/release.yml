@@ -126,6 +126,12 @@ jobs:
           $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
           $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
           python scripts/check_git_sha.py $sourceExe
+      - name: Prepare accepted NVIDIA denoise graph
+        shell: pwsh
+        run: |
+          python -m pip install onnx==1.23.2 onnxconverter-common==1.16.0 numpy==2.5.3
+          $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
+          python scripts/prepare_denoise_bundle.py --source "$targetDir/denoise-source" --output "$targetDir/release/scunet-fp16.onnx"
       - name: Build MSI
         shell: pwsh
         run: |
@@ -135,6 +141,7 @@ jobs:
           New-Item -ItemType Directory -Force "target\wix" | Out-Null
           $runtimeDir = Join-Path $targetDir "release"
           if (!(Test-Path (Join-Path $runtimeDir "DirectML.dll"))) { throw "Missing packaged DirectML runtime" }
+          if (!(Test-Path (Join-Path $runtimeDir "scunet-fp16.onnx"))) { throw "Missing packaged SCUNet FP16 graph" }
           wix build -acceptEula wix7 -arch x64 `
             -d ProductVersion=$version `
             -d SourceExe=$sourceExe `

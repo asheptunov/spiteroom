@@ -1,9 +1,7 @@
 //! A photo-scoped inference job; ordinary rendering never waits for native inference.
+pub(crate) use crate::denoise_gate::DenoiseGate;
 use crate::denoise_preview::{DenoiseFailure, DenoiseStatus};
-use rpe_ai::{
-    denoise::{self, Model},
-    denoise_store, denoise_tiles, fetch,
-};
+use rpe_ai::denoise_store;
 use rpe_core::{denoise_color::DenoiseColor, AiPlate, ImageMetadata, WorkingImage};
 use std::{
     path::PathBuf,
@@ -28,7 +26,7 @@ struct Job {
     cancel: Arc<AtomicBool>,
     obsolete: bool,
 }
-struct Permit(Arc<AtomicBool>);
+struct Permit(Arc<DenoiseGate>);
 impl Drop for Permit {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
@@ -47,7 +45,7 @@ pub(super) struct DenoiseCache {
     dir: PathBuf,
     download: bool,
     model_stamp: Vec<(u64, Option<std::time::SystemTime>)>,
-    pub(crate) gate: Arc<AtomicBool>,
+    pub(crate) gate: Arc<DenoiseGate>,
     #[cfg(test)]
     legacy: Option<legacy::LegacyCache>,
 }
@@ -60,7 +58,7 @@ impl Default for DenoiseCache {
             dir: denoise_store::models_dir(),
             download: false,
             model_stamp: Vec::new(),
-            gate: Arc::new(AtomicBool::new(false)),
+            gate: Arc::new(DenoiseGate::default()),
             #[cfg(test)]
             legacy: None,
         }
@@ -200,6 +198,7 @@ impl DenoiseCache {
             return;
         }
         let permit = Permit(self.gate.clone());
+        let gate = self.gate.clone();
         let input = head.camera_rgb().to_vec();
         let color = DenoiseColor::new(metadata);
         let dir = self.dir.clone();
@@ -218,19 +217,12 @@ impl DenoiseCache {
             let send = |status| {
                 let _ = tx.send(Message::Phase(status));
             };
-            let result = run_job(&dir, download, &flag, &input, dims, color, send);
+            let result = run_job(&dir, download, flag, (&input, dims, color), &gate, send);
             let _ = tx.send(Message::Done(result));
         });
     }
     fn installed_stamp(&self) -> Vec<(u64, Option<std::time::SystemTime>)> {
-        [denoise::GRAPH, denoise::WEIGHTS]
-            .iter()
-            .filter_map(|s| {
-                std::fs::metadata(self.dir.join(s.name))
-                    .ok()
-                    .map(|m| (m.len(), m.modified().ok()))
-            })
-            .collect()
+        denoise_store::stamp(&self.dir)
     }
     #[cfg(test)]
     pub fn configured(path: Option<PathBuf>, supported: bool) -> Self {
@@ -262,99 +254,6 @@ impl DenoiseCache {
 #[path = "denoise_job_tests.rs"]
 mod tests;
 
-fn run_job(
-    dir: &std::path::Path,
-    download: bool,
-    cancel: &AtomicBool,
-    input: &[[f32; 3]],
-    dims: (usize, usize),
-    color: DenoiseColor,
-    send: impl Fn(DenoiseStatus),
-) -> Result<AiPlate, DenoiseFailure> {
-    let canceled = || cancel.load(Ordering::Relaxed);
-    if download {
-        let total = denoise::GRAPH.bytes + denoise::WEIGHTS.bytes;
-        let mut previous = 0;
-        for spec in [denoise::WEIGHTS, denoise::GRAPH] {
-            if canceled() {
-                return Err(DenoiseFailure::new(
-                    "Denoise canceled.",
-                    "Choose Retry.",
-                    true,
-                ));
-            }
-            if fetch::verify_model(&spec, dir).is_err() {
-                let agent: ureq::Agent = ureq::Agent::config_builder()
-                    .timeout_global(Some(std::time::Duration::from_secs(120)))
-                    .build()
-                    .into();
-                fetch::fetch_model_cancellable(
-                    &agent,
-                    &spec,
-                    dir,
-                    |p| {
-                        send(DenoiseStatus::Downloading {
-                            downloaded: previous + p.downloaded,
-                            total,
-                        })
-                    },
-                    canceled,
-                )
-                .map_err(|e| {
-                    DenoiseFailure::new(
-                        "The denoise model could not be downloaded or verified.",
-                        e.to_string(),
-                        true,
-                    )
-                })?;
-            }
-            previous += spec.bytes;
-        }
-    }
-    let path = denoise_store::verified(dir).map_err(|e| {
-        DenoiseFailure::new(
-            "The denoise model is missing or damaged.",
-            e.to_string(),
-            true,
-        )
-    })?;
-    if canceled() {
-        return Err(DenoiseFailure::new(
-            "Denoise canceled.",
-            "Choose Retry.",
-            true,
-        ));
-    }
-    send(DenoiseStatus::Loading);
-    let mut model = Model::load(&path, false).map_err(|e| {
-        DenoiseFailure::new(
-            "The denoise model or runtime could not be loaded.",
-            e.to_string(),
-            true,
-        )
-    })?;
-    let provider = model.provider.clone();
-    let pixels = denoise_tiles::run(
-        &mut model,
-        input,
-        dims,
-        |p| color.encode(p),
-        |s, p| color.decode(s, p),
-        canceled,
-        |p| {
-            send(DenoiseStatus::Processing {
-                completed: p.completed,
-                total: p.total,
-                provider: provider.clone(),
-            })
-        },
-    )
-    .map_err(|e| DenoiseFailure::new("AI denoise processing failed.", e.to_string(), true))?;
-    AiPlate::new(dims.0, dims.1, pixels).ok_or_else(|| {
-        DenoiseFailure::new(
-            "AI denoise produced an invalid image.",
-            "Choose Retry.",
-            true,
-        )
-    })
-}
+#[path = "denoise_job_worker.rs"]
+mod worker;
+use worker::run_job;

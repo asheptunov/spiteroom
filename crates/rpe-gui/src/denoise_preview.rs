@@ -92,8 +92,20 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
             false
         }
         DenoiseStatus::NeedsDownload => {
-            ui.label("Download the AI denoise model (77 MB) to use Denoise.");
+            let size = rpe_ai::denoise_store::download_bytes().div_ceil(1_000_000);
+            ui.label(format!(
+                "Download AI denoise files (up to {size} MB) to use Denoise."
+            ));
             ui.small("Photos stay on this computer. The model works offline after download.");
+            if rpe_ai::rtx_store::eligible() {
+                ui.small(
+                    "Includes NVIDIA acceleration. Downloading accepts the NVIDIA runtime terms.",
+                );
+                ui.hyperlink_to(
+                    "NVIDIA runtime terms",
+                    "https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html",
+                );
+            }
             false
         }
         DenoiseStatus::Downloading { downloaded, total } => {
@@ -124,4 +136,24 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
         }
         _ => false,
     }
+}
+
+pub(crate) fn acceleration_download(ui: &mut egui::Ui, denoise_status: &DenoiseStatus) -> bool {
+    if rpe_ai::rtx_store::eligible()
+        && !rpe_ai::rtx_store::present(&rpe_ai::denoise_store::models_dir())
+        && !matches!(
+            denoise_status,
+            DenoiseStatus::NeedsDownload | DenoiseStatus::Downloading { .. }
+        )
+    {
+        ui.small("Faster NVIDIA denoise needs a one-time runtime download (120 MB). Existing denoise remains available.");
+        ui.hyperlink_to(
+            "NVIDIA runtime terms",
+            "https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html",
+        );
+        return ui
+            .button("Agree and download NVIDIA acceleration")
+            .clicked();
+    }
+    false
 }

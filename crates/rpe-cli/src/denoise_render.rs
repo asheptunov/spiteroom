@@ -26,12 +26,12 @@ pub(super) fn plate(
         .working_image(raw, params, None)
         .ok_or_else(|| anyhow!("denoise head canceled"))?;
     let color = DenoiseColor::new(&raw.metadata);
-    let pixels = denoise_tiles::run(
+    let pixels = denoise_tiles::run_cached(
         &mut model,
         working.camera_rgb(),
         (working.width, working.height),
-        |p| color.encode(p),
-        |s, p| color.decode(s, p),
+        |p| color.prepare(p),
+        |s, prepared, p| color.decode_prepared(s, prepared, p),
         || false,
         |p| eprintln!("AI denoise: {}/{} tiles", p.completed, p.total),
     )?;

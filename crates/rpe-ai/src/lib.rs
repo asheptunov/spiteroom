@@ -23,10 +23,16 @@
 //! [`MaskGeometry::Raster`]: https://docs.rs/rpe-core
 
 pub mod denoise;
+pub mod denoise_process;
+pub mod denoise_session;
 pub mod denoise_store;
 pub mod denoise_tiles;
+pub mod denoise_worker;
 pub mod fdncnn;
 pub mod fetch;
+#[cfg(windows)]
+mod rtx_native;
+pub mod rtx_store;
 mod semantic;
 mod subject;
 

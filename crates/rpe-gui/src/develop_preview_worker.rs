@@ -43,7 +43,7 @@ pub(super) fn worker_loop(
     rx: Receiver<Request>,
     tx: Sender<Response>,
     ctx: Context,
-    gate: Arc<AtomicBool>,
+    gate: Arc<crate::denoise_job::DenoiseGate>,
 ) {
     let mut caches = Caches::default();
     caches.ai.gate = gate;

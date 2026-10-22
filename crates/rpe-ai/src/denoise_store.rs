@@ -30,6 +30,32 @@ pub fn models_dir_from(local: Option<OsString>, home: Option<OsString>, windows:
 pub fn present(dir: &Path) -> bool {
     [GRAPH, WEIGHTS].iter().all(|s| fetch::is_fetched(s, dir))
 }
+pub fn download_bytes() -> u64 {
+    GRAPH.bytes
+        + WEIGHTS.bytes
+        + if crate::rtx_store::eligible() {
+            crate::rtx_store::HOST.bytes + crate::rtx_store::PLUGIN.bytes
+        } else {
+            0
+        }
+}
+pub fn stamp(dir: &Path) -> Vec<(u64, Option<std::time::SystemTime>)> {
+    let mut paths: Vec<_> = [GRAPH, WEIGHTS].iter().map(|s| dir.join(s.name)).collect();
+    paths.extend(
+        crate::rtx_store::FILES
+            .iter()
+            .map(|s| crate::rtx_store::directory(dir).join(s.name)),
+    );
+    paths.extend(crate::rtx_store::bundled_graph());
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            std::fs::metadata(p)
+                .ok()
+                .map(|m| (m.len(), m.modified().ok()))
+        })
+        .collect()
+}
 pub fn verified(dir: &Path) -> Result<PathBuf, FetchError> {
     fetch::verify_model(&WEIGHTS, dir)?;
     fetch::verify_model(&GRAPH, dir)

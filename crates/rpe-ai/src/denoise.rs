@@ -1,7 +1,13 @@
 //! Pinned SCUNet real-photo model and cross-platform ONNX session.
 use crate::{AiError, ModelSpec};
 use ort::{ep, session::Session, value::Tensor};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 pub const SIDE: usize = 512;
 pub const GRAPH: ModelSpec = ModelSpec {
@@ -23,11 +29,51 @@ pub trait Backend {
 }
 
 pub struct Model {
-    session: Session,
+    runtime: Runtime,
     pub provider: String,
+}
+enum Runtime {
+    Native(Session),
+    Isolated(crate::denoise_process::Process),
 }
 impl Model {
     pub fn load(path: &Path, cpu_only: bool) -> Result<Self, AiError> {
+        Self::load_cancellable(path, cpu_only, true, Arc::new(AtomicBool::new(false)))
+    }
+    pub fn load_cancellable(
+        path: &Path,
+        cpu_only: bool,
+        allow_rtx: bool,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Self, AiError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(AiError::Inference("denoise canceled".into()));
+        }
+        if cfg!(windows) && !cpu_only && allow_rtx {
+            if let Some(dir) = path.parent().filter(|p| crate::rtx_store::present(p)) {
+                if let Some(graph) = crate::rtx_store::bundled_graph().filter(|p| p.is_file()) {
+                    let executable =
+                        std::env::current_exe().map_err(|e| AiError::Inference(e.to_string()))?;
+                    let mut command = std::process::Command::new(executable);
+                    command
+                        .arg("--rpe-denoise-worker")
+                        .arg(crate::rtx_store::directory(dir))
+                        .arg(graph);
+                    match crate::denoise_process::Process::spawn(&mut command, cancel.clone()) {
+                        Ok(process) => {
+                            return Ok(Self {
+                                runtime: Runtime::Isolated(process),
+                                provider: "TensorRT RTX".into(),
+                            })
+                        }
+                        Err(error) if cancel.load(Ordering::Relaxed) => return Err(error),
+                        Err(error) => eprintln!(
+                            "TensorRT RTX unavailable; trying the existing backend: {error}"
+                        ),
+                    }
+                }
+            }
+        }
         let accelerated = if cfg!(target_os = "windows") {
             Some(ep::DirectML::default().build().error_on_failure())
         } else if cfg!(target_os = "macos") {
@@ -45,7 +91,7 @@ impl Model {
             if let Some(provider) = accelerated {
                 if let Ok(session) = session(path, Some(provider)) {
                     return Ok(Self {
-                        session,
+                        runtime: Runtime::Native(session),
                         provider: if cfg!(target_os = "windows") {
                             "DirectML"
                         } else {
@@ -57,9 +103,17 @@ impl Model {
             }
         }
         Ok(Self {
-            session: session(path, None)?,
+            runtime: Runtime::Native(session(path, None)?),
             provider: "CPU".into(),
         })
+    }
+    pub fn is_isolated(&self) -> bool {
+        matches!(self.runtime, Runtime::Isolated(_))
+    }
+    pub fn set_cancel(&mut self, cancel: Arc<AtomicBool>) {
+        if let Runtime::Isolated(process) = &mut self.runtime {
+            process.set_cancel(cancel);
+        }
     }
 }
 fn session(
@@ -95,6 +149,9 @@ fn session(
 }
 impl Backend for Model {
     fn infer(&mut self, input: Vec<f32>) -> Result<Vec<f32>, AiError> {
+        if let Runtime::Isolated(process) = &mut self.runtime {
+            return process.infer(input);
+        }
         if input.len() != 3 * SIDE * SIDE || input.iter().any(|v| !v.is_finite()) {
             return Err(AiError::BadInput(
                 "denoise requires finite 512×512 RGB".into(),
@@ -102,10 +159,10 @@ impl Backend for Model {
         }
         let fail = |e: ort::Error| AiError::Inference(e.to_string());
         let tensor = Tensor::from_array(([1usize, 3, SIDE, SIDE], input)).map_err(fail)?;
-        let output = self
-            .session
-            .run(ort::inputs!["image" => tensor])
-            .map_err(fail)?;
+        let Runtime::Native(session) = &mut self.runtime else {
+            unreachable!()
+        };
+        let output = session.run(ort::inputs!["image" => tensor]).map_err(fail)?;
         let (shape, values) = output
             .get("denoised")
             .ok_or_else(|| AiError::Inference("model has no denoised output".into()))?

@@ -1,7 +1,7 @@
 # AI denoise requirements
 
-Status: M1 and M2 implementation merged in PRs #475 and #477. Full local M2 CI passed; macOS packaged testing and human quality/performance acceptance remain open. The initial FP32/FP16 investigation is complete in PR #479. Alternative-backend and model diagnostics have measured substantial speed improvements; candidate quality, installed-GUI acceptance, and M3 selection remain open. Application optimization is not started.
-Updated: 2026-10-11
+Status: M1 and M2 implementation merged in PRs #475 and #477. The photographer has accepted SCUNet FP16 TensorRT RTX quality across six Sony A1 II images and authorized M3 implementation. Windows NVIDIA integration is in progress; packaged performance, recovery, memory, and macOS verification remain open. Diagnostic timing does not establish completed-GUI performance.
+Updated: 2026-10-21
 Audience: Spiteroom users, implementers, and testers evaluating desktop denoise.
 
 ## Intent and current situation
@@ -22,6 +22,8 @@ The user agreed to:
 - Require a clear improvement over manual noise reduction initially. Lightroom AI denoise parity is a later goal, not a release prerequisite.
 
 The requirements below translate those outcomes into a testable experience. The M2 candidate uses ONNX Runtime with the pinned SCUNet color real-photo model. Model quality and packaged acceleration remain subject to acceptance on both platforms. CPU inference is a functional fallback when acceleration is unavailable; CPU speed must be measured rather than assumed equivalent to GPU speed.
+
+Following the six-image comparison, the selected M3 direction is the same SCUNet model in its tested FP16 conversion on TensorRT RTX for compatible Windows NVIDIA hardware. The photographer could not distinguish it from DirectML SCUNet FP16 or FP32. Retain DirectML/Core ML and CPU recovery for other hardware. NAFNet and RawNIND are not selected: the photographer preferred SCUNet's detail and observed softness, moiré, or artifacts in the alternatives. Manual color halos are separate backlog issue [#480](https://github.com/asheptunov/raw-photo-editor/issues/480).
 
 ## User scenarios and required behavior
 
@@ -57,7 +59,7 @@ Distinguish missing model, download/verification failure, incompatible model, un
 | --- | --- | --- | --- |
 | M1 | Edit a sharp image and understand an AI failure | None; no new backend/model required | Implemented and automatically verified; PR #475 merged after user approval |
 | M2 | Download once and use useful AI denoise on Windows and macOS | M1; model and platform acceptance | Implementation merged in PR #477 (issue #476); full local CI and Windows real-model tests pass; macOS and human acceptance pending |
-| M3 | Finish accepted full-resolution denoise sooner | M2; candidate validation and agreed targets | Proposed; alternative diagnostic outcomes recorded, candidate selection and acceptance pending |
+| M3 | Finish accepted full-resolution denoise sooner on compatible Windows NVIDIA hardware | M2; accepted SCUNet TensorRT quality | Implementation authorized and in progress; six-image visual acceptance complete; packaged timing, memory, recovery, and regression acceptance pending |
 
 ### M1 — Recover full-resolution viewing
 
@@ -105,6 +107,8 @@ The superseded macOS diagnostic setup used to require users to set `RPE_AI_FDNCN
 
 ## M2 merged implementation
 
+This section records the merged M2 baseline. M3 additions below supersede its Windows runtime selection and per-job session lifetime.
+
 Ordinary users enable Develop → Detail → Denoise and choose **Download denoise model**. The app shows the approximately 77 MB download size, progress, and Cancel. Downloaded files are verified before use; later sessions use them offline. The checkbox and Amount remain saved edits, while status states whether AI is actually applied. Cancel preserves those edits and requires Retry for another attempt.
 
 Windows stores the model in `%LOCALAPPDATA%/Spiteroom/models`; macOS uses `~/Library/Application Support/Spiteroom/models`. GUI and CLI share these locations. The CLI does not download implicitly: install through the app first, then use `rpe render <asset-id>` with saved positive-Amount AI settings. Missing or damaged models cause a clear CLI error. Amount zero uses ordinary rendering. Positive AI requires full-resolution CLI rendering.
@@ -134,7 +138,7 @@ The isolated investigation in merged [PR #479](https://github.com/asheptunov/raw
 
 The photographer considers roughly 84 seconds unacceptable and reports Lightroom denoising similarly sized photos on this machine in under 15 seconds. That Lightroom timing is user-reported, not a controlled measurement in this repository. Use **under 15 seconds to completed full-resolution AI display on this RTX 3080** as the provisional working target for the next investigation. Measure from enabling positive-Amount Denoise on an already opened photo with its model installed, including preparation, inference, assembly, final rendering, and texture upload. Record first-use model/runtime initialization separately and include it in a separately reported cold run; downloads are excluded. Diagnostic processing time alone cannot establish this GUI target. Final release limits still require owner agreement after evidence.
 
-FP16 remains a comparison condition, not the next shipping milestone. The gap requires roughly a sixfold improvement over its measured processing time. About nine seconds of preparation and assembly were measured with conservative CPU thread limits, so model speed alone may be insufficient; remeasure that work with normal application settings. Preserve M2 image quality, fallback, cancellation, progress, offline downloads, and cache behavior.
+This historical DirectML result did not select FP16 for shipment by itself. The later TensorRT and pipeline experiments below provide the selected M3 direction. Preserve M2 image quality, fallback, cancellation, progress, offline downloads, and cache behavior.
 
 ### Investigation — Compare more impactful alternatives
 
@@ -164,17 +168,34 @@ The Windows diagnostics show that the earlier roughly 84-second result is not a 
 
 The existing engine tile loop with SCUNet TensorRT took about 17.2 seconds, including diagnostic bridge overhead, with approximately 7.8 seconds in native inference. A subsequent profile separated about 1.02 seconds of bridge work from 8.27 seconds of existing engine preparation/assembly. Profile that engine work and safe native-session reuse before selecting a backend-only implementation. Uncompiled TensorRT SCUNet worked, but loading its experimental ahead-of-time context caused a native access violation. RawNIND's experimental FP16 conversion produced nonfinite output on both backends; retain its validated FP32 graph for further evaluation.
 
-The proposed next step is a focused RawNIND FP32 quality and RAW-pipeline prototype on existing DirectML because it has the largest practical speed margin without extra NVIDIA runtime packages. Full-photo Amount 50/100 develop renders have been saved locally for comparison against current M2 and manual Color 60/Luminance 35. Engineering screening found altered fine-detail rendering and colored low-ISO feather patterns; photographer review must judge low-ISO texture, highlights, color, and tile seams. Connect packed Bayer input, gain correction, and camera-RGB output to existing AI progress, cancellation, plate, and fallback behavior, then measure completed GUI display. Resolve its GPL-3.0 scope before adopting or bundling it. Keep SCUNet TensorRT plus pipeline profiling as the comparison that preserves the current model, and NAFNet DirectML as a secondary option with a visible feather-detail tradeoff. This recommendation is not model selection or approval to ship it; installed-GUI performance, recovery, macOS, and photographer acceptance remain required.
+The earlier RawNIND prototype recommendation is superseded by photographer review. Across ISO 100, 125, 500, 1000, 5000, and 6400, the photographer preferred SCUNet and found its FP16 and FP32 versions visually indistinguishable. NAFNet was softer, with feather moiré and square artifacts in its FP16 spiderweb render. RawNIND repeatedly showed compression-like texture and colored edge artifacts. The photographer subsequently reviewed TensorRT SCUNet on all six photos and found any differences imperceptible, accepting this candidate's visual quality.
+
+The accepted comparison set is identified below. The local gallery retains the Amount 50/100 outputs; these private photographs are not committed to the repository.
+
+| RAW identifier | ISO | Subject |
+| --- | ---: | --- |
+| DSC04003 | 100 | Additional low-ISO reference |
+| DSC00121 | 125 | Dove feathers |
+| DSC05473 | 500 | Starling feathers |
+| DSC04386 | 1000 | Ibis |
+| DSC08132 | 5000 | Robin |
+| DSC05121 | 6400 | Heron and spiderweb |
+
+The retained-session TensorRT quality harness processed all six complete images in 9.68–10.74 seconds, with finite output from all 1,560 tiles. Its first tile remained bit-identical after the six-photo sequence. At Amount 100, full-image differences from DirectML FP32 reached 3/255 for five photos; the ISO 6400 image had nine pixels above 3/255, with a maximum of 14/255. These sparse differences were included in the accepted visual comparison, rather than silently excluded.
+
+A native-inference prototype retaining the original engine's color math and integer tile blending reduced three-trial medians from 18.62 to 11.88 seconds on the ISO 5000 robin and 18.66 to 12.50 seconds on the ISO 125 dove. Every optimized 16-bit AI plate was bit-identical to the unchanged-engine result. The prototype cached source color calculations and used six CPU conversion workers, but added about 1.11 GiB of full-image cache. Session creation cost another 7.66 and 7.30 seconds. RAW loading, final develop rendering, and GUI texture upload were excluded. The production implementation must bound the cache and measure the actual installed application; these figures do not satisfy the full-display target.
 
 ### M3 — Finish a full-resolution denoise sooner
 
 **Outcome:** The photographer enables Denoise through Develop and gets an accepted full-resolution result sooner on named supported hardware while retaining ordinary editing during processing. Necessary profiling and benchmark tools belong to this delivery; they are not separate user milestones.
 
-**Prerequisites and status:** M2 implementation is merged. M3 is proposed and blocked on candidate selection, focused quality/integration validation, and agreement on numeric timing/memory targets. Alternative diagnostics provide evidence for that decision, but M3 is not ready for implementation or release acceptance: the owner must select the candidate and settle open limits after reviewing the results. Completing diagnostics does not complete M3. Under 15 seconds on the named RTX 3080 is the investigation target, not yet a release guarantee.
+**Prerequisites and status:** M2 is merged. The owner selected SCUNet FP16 TensorRT RTX, accepted its six-image visual comparison, and explicitly authorized implementation. Completing this investigation does not complete M3. Under 15 seconds from the request to completed AI display on the named RTX 3080 remains the provisional goal, not a release guarantee. Record first-use initialization and retained-session runs separately so startup cost is not hidden.
 
 **User test:** Install the candidate on the selected Windows and macOS hardware, open the named A1 II RAWs, enable Denoise, and compare completion time against the packaged M2 baseline. Pan, zoom, edit exposure, cancel/retry, and change Amount after completion. Verify visibly useful quality with no new seams or color/detail damage and no loss of M2 recovery behavior.
 
-**Acceptance:** Before implementation, record a concrete full-photo time target, minimum improvement over the isolated baseline, peak-memory ceiling, ordinary-display/Amount latency limits, and cancellation limit for each supported test machine. The Windows investigation uses the provisional under-15-second target above; final limits for each machine remain open until candidate evidence and user agreement. Merely being faster is not release acceptance. Select only evidence-backed optimizations, validate actual provider use and packaged dependencies, and repeat the three-trial protocol plus M2 regression and human quality checks. A platform without measurements remains unaccepted rather than inheriting another platform's result.
+**Implementation constraints:** Use a native worker isolated from the editor for the newer TensorRT runtime; the Python diagnostic bridge is not a production dependency. Retain a healthy session across photos without retaining another photo's pixels. Bound prepared color data to at most 128 MiB, including very wide images; do not adopt the full-image prototype cache. Preserve tile order, integer blending, clipping/highlight behavior, real completed-tile progress, and the shared one-job permit. Canceled or failed worker sessions must be discarded, stale jobs must never install a plate, and native crashes must leave the editor's ordinary full-resolution view available. Use verified, pinned artifacts and disclose download size and applicable runtime notices. Do not adopt the compiled-context path that crashed during investigation.
+
+**Acceptance:** Repeat three isolated trials against the packaged M2 baseline, reporting ordinary-display time, total AI-display time, cached Amount latency, cancellation latency, peak process/accelerator memory, and responsiveness. Exercise first-use download, offline restart, supported NVIDIA acceleration, unsupported hardware fallback, native-worker failure, cancellation/retry, and photo/catalog switching. Confirm GUI and CLI share model and color contracts. Production color-cache tests must preserve exact reference pixels and the 128 MiB cap; actual whole-application peak memory and final responsiveness ceilings require measured owner acceptance. The under-15-second goal includes startup and final GUI upload; a faster warm result alone does not complete M3. macOS retains its existing backend and requires regression/package verification; it inherits no Windows speed claim.
 
 ### Deferred proposal — See denoised zoom detail before the full photo finishes
 
@@ -184,8 +205,8 @@ Processing the visible region first could improve perceived wait time without re
 
 | Decision | Consequence | Resolution |
 | --- | --- | --- |
-| Numeric speed, memory, and responsiveness targets | Defines whether an optimization is practically useful | Use under 15 seconds as the provisional RTX 3080 investigation target; agree final limits after alternative testing, before M3 implementation selection and acceptance |
-| NVIDIA backend, NAFNet, RawNIND, or supporting pipeline changes | May change quality, hardware coverage, memory, or packaging | Select from measured comparisons; no candidate is preapproved |
+| Final packaged performance and memory acceptance | Defines whether the integrated optimization is practically useful | Implementation is authorized. Measure the provisional under-15-second total-display goal, startup, whole-app peak memory and responsiveness before claiming M3 acceptance; the prepared-color cache has a 128 MiB implementation limit |
+| Backend/model selection | Determines quality and hardware coverage | Resolved: the owner accepted SCUNet FP16 TensorRT RTX quality on all six photos. NAFNet and RawNIND are not selected; other hardware keeps M2 fallback |
 | Visible-region-first processing | Changes the meaning and display of partial progress | Optional later scope; requires a separate user-experience decision and does not block benchmarking |
 
 ## Verification and tracking
@@ -193,3 +214,23 @@ Processing the visible region first could improve perceived wait time without re
 Follow [TESTING.md](TESTING.md), render parity requirements, and [AGENTS.md](../AGENTS.md). Implementation PRs require full local CI against `origin/main`; hosted PR checks are currently absent under the tag-only policy in [ci-status.md](ci-status.md). Inject configuration or use child-process environments in tests; never mutate process-global environment variables.
 
 Keep implementation, automated verification, and human acceptance distinct in the status table. Link implementation PRs, model provenance, benchmark records, and human comparison results as they become available. See AI-DENOISE-EVALUATION.md for measured Windows results and the outstanding macOS and human acceptance work.
+
+## M3 implementation details (verification in progress)
+
+Tracked in [issue #481](https://github.com/asheptunov/raw-photo-editor/issues/481).
+
+The Windows MSI packages `scunet-fp16.onnx`, generated by `scripts/prepare_denoise_bundle.py` from the pinned M2 graph and weights. The build verifies SHA-256 `6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161` for its 40,307,256-byte output. Python and conversion tools run at build time only; installed application inference is native.
+
+On eligible Windows NVIDIA systems, first-time model installation offers up to 197 MB including the optional acceleration runtime and links its terms. Existing model users can separately agree to download approximately 120 MB of runtime archives. Declining leaves the existing denoiser available. Runtime files are installed under the shared models directory in `rtx-0.4.2`. `crates/rpe-ai/src/rtx_store.rs` pins archive and DLL sizes, SHA-256 hashes, and official download sources. The installer extracts only allowlisted files and vendor notices; the worker verifies every runtime DLL and graph before loading them. The selected stack is ONNX Runtime 1.31.0 and NVIDIA TensorRT RTX EP 0.4.2 with TensorRT RTX 1.6.
+
+The application launches its own executable with private worker arguments before normal GUI or CLI startup. A readiness handshake precedes fixed-size, little-endian float32 RGB tile exchanges over anonymous pipes. The child contains the newer runtime and any native crash. Startup failure tries the existing backend. Inference failure discards the session, reports ordinary-render fallback, and disables TensorRT for that model identity until its files change; Retry uses the existing backend. Cancellation polls every 50 ms and kills a blocked child. The parent rejects malformed or nonfinite output and never installs a partial plate.
+
+The shared GUI job gate retains a healthy session across photos. Its identity includes model, runtime, and bundled-graph file metadata. Photo changes cancel obsolete jobs while retaining the one-job permit; file changes and explicit downloads invalidate the session. Cancellation discards an interrupted worker without marking the runtime permanently failed. Completed AI photo pixels remain scoped to the active photo. The bounded tile loop prepares at most 128 MiB of color values, uses up to six conversion threads, and preserves original tile order and integer blending. macOS retains Core ML/CPU execution and uses the same bounded color loop; it receives no TensorRT runtime or graph.
+
+Implementation and automated checks do not constitute completed M3 release acceptance. Packaged Windows display timing, whole-application memory, responsiveness, and macOS package/regression evidence remain separate checks. Andriy must explicitly accept the measured results before M3 is marked complete.
+
+### Production tile-loop measurement, 2026-10-22
+
+The bounded implementation used the accepted graph through the actual isolated native worker. On the same RTX 3080 machine, three full-resolution 8640 x 5760 trials per condition gave a 10.24-second median for both the ISO 5000 robin and ISO 125 dove, versus 17.44 and 17.20 seconds for the original tile loop using that same worker. Every optimized AI-plate pixel matched the reference in all six optimized trials. The cache was capped at 128 MiB. See [all trial values and method limitations](benchmarks/ai-denoise-native-2026-10-22.json).
+
+One cold session initialization sample per photo took 15.07 and 14.98 seconds, separately from processing; RAW decode plus working-image preparation took about 0.32 seconds each. These are native release-benchmark measurements, excluding final develop rendering and GUI upload. They do not establish the under-15-second full-display target, whole-application peak memory, or macOS performance. Session reuse avoids initializing a new worker for each successfully processed photo; canceling or failing a worker requires initialization again.

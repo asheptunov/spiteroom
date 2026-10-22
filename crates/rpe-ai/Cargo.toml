@@ -17,9 +17,20 @@ sha2.workspace = true
 # Model download over HTTPS; ureq is the workspace's sync HTTP client.
 ureq.workspace = true
 thiserror.workspace = true
+rayon.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+ort-sys = { version = "2.0.0-rc.12", default-features = false, features = ["api-24"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "denoise_worker_process"
+path = "tests/denoise_worker_process.rs"
+harness = false
 
 [lints]
 workspace = true
