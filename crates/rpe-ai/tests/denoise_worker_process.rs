@@ -59,6 +59,54 @@ fn token() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(false))
 }
 
+// EOF is a normal worker shutdown: verify the real server completes its response
+// and exits cleanly, independently of the parent's forced-termination recovery.
+fn native_eof(models: &std::path::Path) {
+    use std::process::Stdio;
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .arg("--rpe-denoise-worker")
+        .arg(rpe_ai::rtx_store::directory(models))
+        .arg(rpe_ai::rtx_store::bundled_graph().unwrap())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command.spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    let writer = std::thread::spawn(move || input.write_all(&vec![0; VALUES * 4]));
+    let monitor = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                return child.wait().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let mut bytes = Vec::new();
+    output.read_to_end(&mut bytes).unwrap();
+    writer.join().unwrap().unwrap();
+    assert!(
+        monitor.join().unwrap().success(),
+        "native EOF shutdown failed"
+    );
+    assert_eq!(bytes.len(), 24 + VALUES * 4);
+    assert_eq!(&bytes[..24], b"RPEDN002\0\0\0\0RPEDN002\0\0\0\0");
+    assert!(bytes[24..]
+        .chunks_exact(4)
+        .all(|b| f32::from_le_bytes(b.try_into().unwrap()).is_finite()));
+}
+
 fn native_runtime_if_installed() {
     let Some(dir) = std::env::var_os("RPE_DENOISE_MODELS_DIR") else {
         return;
