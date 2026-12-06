@@ -3,35 +3,24 @@
 # Preflight and verification for a Spiteroom release.
 #
 # Usage:
-#   release-check.sh --version X.Y.Z [--verify-mirror]
+#   release-check.sh --version X.Y.Z
 #
 # Default (preflight): read-only. Checks auth, platform toolchain, repo
-# metadata, the tag, and reports current GitHub/GitLab release state. Run this
+# metadata, the tag, and reports current GitHub release state. Run this
 # BEFORE a build so a missing credential costs seconds, not a build cycle.
-#
-# --verify-mirror: additionally verifies the public GitLab mirror serves every
-# asset unauthenticated with sizes matching GitHub, and that the update feed
-# reports this version first. Run this AFTER finalizing.
 #
 # Exits 0 if all checks pass, 1 if any FAILed. Never mutates anything.
 set -uo pipefail
 
 GITHUB_REPO="asheptunov/spiteroom"
-GITLAB_REPO="asheptunov/spiteroom-releases"
-GITLAB_PROJECT_ID="84483823"
 
 version=""
-verify_mirror=0
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--version)
 		version="${2:-}"
 		shift 2
-		;;
-	--verify-mirror)
-		verify_mirror=1
-		shift
 		;;
 	-h | --help)
 		# Print the header comment block: skip the shebang, stop at the first
@@ -105,29 +94,6 @@ if command -v gh >/dev/null 2>&1; then
 	fi
 else
 	fail "gh not found on PATH"
-fi
-
-# glab is only strictly required to finalize, so a miss is a WARN at preflight
-# but a FAIL when we are actually verifying the mirror.
-glab_bin=""
-if command -v glab >/dev/null 2>&1; then
-	glab_bin="glab"
-elif [[ -x "${LOCALAPPDATA:-}/Programs/glab/glab.exe" ]]; then
-	glab_bin="$LOCALAPPDATA/Programs/glab/glab.exe"
-fi
-
-if [[ -n "$glab_bin" ]]; then
-	if "$glab_bin" auth status >/dev/null 2>&1; then
-		pass "glab authenticated ($glab_bin)"
-	else
-		fail "glab found but not authenticated (run: glab auth login) — required to mirror"
-	fi
-else
-	if [[ $verify_mirror -eq 1 ]]; then
-		fail "glab not found — required to publish the GitLab mirror"
-	else
-		warn "glab not found — needed only for 'finalize'. On Windows try %LOCALAPPDATA%\\Programs\\glab\\glab.exe"
-	fi
 fi
 
 case "$(uname -s)" in
@@ -212,9 +178,7 @@ section "GitHub release state"
 gh_json="$(gh release view "$tag" --repo "$GITHUB_REPO" \
 	--json isDraft,isPrerelease,url,assets 2>/dev/null)"
 
-gh_present=0
 if [[ -n "$gh_json" ]]; then
-	gh_present=1
 	# One interpreter, three fields, read positionally — a process spawn costs
 	# ~100ms on Windows, and this document was parsed three separate times
 	# before. `tr -d '\r'` is load-bearing: python's stdout is text-mode on
@@ -237,11 +201,11 @@ print(" ".join(a["name"] for a in d["assets"]))
 	if [[ "$is_draft" == "True" ]]; then
 		info "release exists as a DRAFT — use 'join' to add this platform, or 'finalize' to publish"
 	else
-		info "release is PUBLISHED — only 'finalize' (mirror leg) should touch it"
-		# A published release must not be flagged prerelease: GitLabReleaseFeed
+		info "release is PUBLISHED — preserve published assets"
+		# A published release must not be flagged prerelease: GitHubReleaseFeed
 		# skips prereleases, so installed clients would never see it.
 		if [[ "$is_prerelease" == "True" ]]; then
-			fail "release is marked PRERELEASE — clients skip prereleases; clear it before mirroring"
+			fail "release is marked PRERELEASE — clients skip prereleases; clear it before publishing"
 		else
 			pass "not a prerelease"
 		fi
@@ -258,62 +222,6 @@ print(" ".join(a["name"] for a in d["assets"]))
 	done
 else
 	info "no GitHub release for $tag yet — this is a 'create' run"
-fi
-
-# --------------------------------------------------------- gitlab state
-section "GitLab mirror state"
-
-mirror_json="$(curl -sf "https://gitlab.com/api/v4/projects/$GITLAB_PROJECT_ID/releases/$tag" 2>/dev/null)"
-if [[ -n "$mirror_json" ]]; then
-	mirror_assets="$(printf '%s' "$mirror_json" | "$python_bin" -c \
-		'import json,sys; print(" ".join(a["name"] for a in json.load(sys.stdin).get("assets",{}).get("links",[])))' | tr -d '\r')"
-	info "mirror already has $tag — assets: ${mirror_assets:-<none>}"
-	info "do NOT clobber an existing mirror release; reconcile instead"
-else
-	info "mirror does not have $tag yet"
-fi
-
-# --------------------------------------------------------- mirror verify
-if [[ $verify_mirror -eq 1 ]]; then
-	section "Public delivery verification (unauthenticated)"
-
-	if [[ $gh_present -eq 0 ]]; then
-		fail "cannot verify mirror: no GitHub release for $tag to compare against"
-	else
-		# Compare each GitHub asset against the mirror's public download URL.
-		# Fed by process substitution, NOT a pipe: `cmd | while` would put the
-		# loop in a subshell where `fail` could not set `failed`, which is why
-		# this needs no marker file. Names/sizes come from GitHub's actual asset
-		# list, so this never hardcodes an arch suffix.
-		while read -r name size; do
-			url="https://gitlab.com/$GITLAB_REPO/-/releases/$tag/downloads/$name"
-			# -I is load-bearing: HEAD only. Dropping it would download the
-			# full ~59MB MSI on every run. -L follows GitLab's redirect to
-			# object storage, so take the LAST status and Content-Length.
-			headers="$(curl -sIL "$url" 2>/dev/null)"
-			status="$(printf '%s' "$headers" | grep -ciE '^HTTP/[0-9.]+ 200')"
-			# HTTP headers are CRLF-terminated by protocol, hence this tr.
-			got="$(printf '%s' "$headers" | grep -iE '^content-length' | tail -1 |
-				tr -d '\r' | awk '{print $2}')"
-			if [[ "$status" -ge 1 && "$got" == "$size" ]]; then
-				pass "$name serves 200, $got bytes (matches GitHub)"
-			else
-				fail "$name — expected 200 and $size bytes, got status=${status:-none} length=${got:-none}"
-			fi
-		done < <(printf '%s' "$gh_json" | "$python_bin" -c \
-			'import json,sys; [print(a["name"], a["size"]) for a in json.load(sys.stdin)["assets"]]' |
-			tr -d '\r')
-
-		# The feed query the client actually makes (explicit ordering, not the
-		# API default) — rpe_update::GitLabReleaseFeed relies on this shape.
-		latest="$(curl -sf "https://gitlab.com/api/v4/projects/$GITLAB_PROJECT_ID/releases?order_by=released_at&sort=desc&per_page=1" 2>/dev/null |
-			"$python_bin" -c 'import json,sys; d=json.load(sys.stdin); print(d[0]["tag_name"] if d else "")' 2>/dev/null | tr -d '\r')"
-		if [[ "$latest" == "$tag" ]]; then
-			pass "update feed reports $tag as latest"
-		else
-			fail "update feed reports '${latest:-<empty>}' as latest, expected $tag"
-		fi
-	fi
 fi
 
 section "Result"

@@ -1,49 +1,11 @@
 ---
 name: release-rpe
-description: Create or complete a Spiteroom release — build and upload this platform's installer to a GitHub Release, then finalize (undraft) and mirror it to the public GitLab spiteroom-releases feed. Use for "cut a release", "release vX.Y.Z", "add the Mac/Windows build to the release", "publish the release", or "mirror the release to GitLab". Windows and macOS.
+description: Build, verify, and publish native Spiteroom installers to GitHub Releases.
 ---
 
 # Release Spiteroom
 
-The primary path is hosted tag builds → draft GitHub release → Windows and
-Apple Silicon installer QA → **Release** with operation `mirror` on main. Follow
-`docs/RELEASE_MIRROR.md` for the gated finalization workflow and safe retries.
-Check `docs/ci-status.md` for current hosted availability; tag builds are enabled.
-
-The **create** and **join** modes below are the fallback when hosted builds are
-unavailable: build this platform's installer on its native OS and add it to a
-draft. **finalize** uses the same verified publisher as hosted CI. Never claim
-both-platform QA from one machine.
-
-**Read `docs/RELEASING.md` before acting.** It is the authoritative procedure;
-this skill is the executable form of it. Where they disagree, `RELEASING.md`
-wins on policy and this skill wins on the mechanical arch/naming details noted
-under "macOS is arm64-only".
-
----
-
-## Ground rules
-
-Release operations are **not feature work**. In any mode:
-
-- **Never retag, move, or recreate a published tag.** If `vX.Y.Z` resolves to
-  an unexpected commit, stop and report.
-- **Never rebuild or replace an asset another platform already uploaded.**
-  Each platform owns exactly its own installer.
-- **Never publish to GitHub only.** Installed clients read the *GitLab* feed
-  (the GitHub repo is private, so unauthenticated API/asset requests 404 —
-  #216). A GitHub-only release is invisible to every existing user.
-- **Keep build and publication separate.** `Release` with operation `build` is a build dry-run;
-  `Release` with operation `mirror` is the explicit finalization after both-platform QA.
-- **Do not fix unrelated defects inline.** File them; keep the release clean.
-- **Stay on the tag.** Build from a detached worktree at `vX.Y.Z`, never from a
-  branch tip that may have moved.
-
-`finalize` is the irreversible step. Everything before it is a draft and can be
-discarded; once the release is public and mirrored, installed clients begin
-downloading it.
-
----
+Follow `docs/RELEASING.md`. Hosted tag builds produce a draft. When hosted builds are unavailable, create or join the draft from a detached worktree at the reviewed tag. Preserve published tags and assets. Verify both native installers before publishing.
 
 ## macOS is arm64-only (read before building macOS)
 
@@ -84,23 +46,7 @@ and reports what the release already contains, without changing anything:
 bash .claude/skills/release-rpe/release-check.sh --version X.Y.Z
 ```
 
-Exit codes: **0** all checks passed, **1** a check FAILed (resolve before
-continuing), **2** usage error (bad or missing `--version`). It names the
-specific problem rather than just failing — resolving findings here is much
-cheaper than discovering a missing `glab` token after a 20-minute build.
-
-What it checks:
-
-- `gh` and (for `finalize`) `glab` are installed and authenticated.
-- Platform toolchain: WiX 7 on Windows; Xcode CLT (`lipo`/`codesign`/`hdiutil`)
-  on macOS.
-- The workspace version in `Cargo.toml` equals `X.Y.Z`.
-- `release_notes.py check` and `release_metadata.py --version X.Y.Z` pass.
-- The tag `vX.Y.Z` exists, and prints the commit it resolves to.
-- Current GitHub release state (missing / draft / published) and its assets.
-- Current GitLab mirror state for that tag.
-
----
+The checker reports authentication, native build tools, tag and version agreement, release metadata, and GitHub assets.
 
 ## Mode: create
 
@@ -213,51 +159,7 @@ gh release upload "v$version" --repo asheptunov/spiteroom \
 
 ## Mode: finalize
 
-Only after both installers are on the draft and both have been smoke-tested.
-This is the irreversible leg.
-
-### 1. Stage, finalize, and mirror
-
-Use **Release** with operation `mirror` on main with the reviewed tag and installer QA
-confirmation. The workflow stages and publicly verifies every asset before
-undrafting GitHub and creating the complete GitLab release. Do not run `glab
-release create` with file arguments: it can advertise a release before all
-uploads finish.
-
-For a local fallback, follow the exact download → stage-only → undraft → publish
-commands in `docs/RELEASE_MIRROR.md`. Supply the project-scoped publisher token
-securely through `GITLAB_TOKEN`. Do not clobber an existing mirror: the publisher
-verifies an identical release as a no-op and rejects differences.
-
-### 3. Verify public delivery
-
-Use `curl` (it carries no `gh`/`glab` credentials, so this proves the
-*unauthenticated* path real clients use):
-
-```bash
-bash .claude/skills/release-rpe/release-check.sh --version "$version" --verify-mirror
-```
-
-That asserts every asset returns `200` with a `Content-Length` matching the
-GitHub original, and that the feed reports the new tag first. It derives the
-expected asset names from GitHub's actual asset list, so it stays correct
-regardless of arch suffix.
-
-To eyeball the feed directly — this is the same query, with the same explicit
-ordering, that `rpe_update::GitLabReleaseFeed` issues (project ID `84483823` is
-stable):
-
-```bash
-curl -s "https://gitlab.com/api/v4/projects/84483823/releases?order_by=released_at&sort=desc&per_page=1"
-```
-
-### 4. Confirm in-app
-
-On an installed copy of the previous version: **Settings → Updates → Check
-now** should offer the new version. This is the only check that exercises the
-whole chain the way a user does.
-
----
+Follow the tag release checklist in `docs/RELEASING.md` to verify checksums, smoke-test the Windows MSI and Apple Silicon DMG, publish the GitHub draft, and confirm public delivery.
 
 ## Build: Windows (MSI)
 
@@ -366,34 +268,4 @@ swapped bundle launches cleanly.
 
 ---
 
-## Overrides
-
-By default `finalize` targets the **latest** release. Honor explicit user
-overrides:
-
-- *"finalize v0.3.1"* → operate on that tag, not latest.
-- *"mirror only"* → skip the undraft; run only finalize step 2–3. Legitimate
-  when GitHub was published earlier and the mirror leg was missed.
-- *"don't mirror yet"* → stop after undrafting, and **say plainly** that the
-  release is invisible to installed clients until mirrored.
-
-Only `finalize` should ever act on an already-published release. If `create`
-or `join` finds the release already public, stop and report — uploading to a
-published release changes what users are actively downloading.
-
-## Teardown
-
-After the release is public, mirrored, and verified:
-
-```bash
-git worktree remove "$lane"
-rm -rf "$HOME/.cache/rpe-target-release-$version"   # optional, reclaims disk
-```
-
-## Rollback
-
-If a release is broken: mark the GitHub Release as prerelease or delete the bad
-asset, and **delete the mirror release** (`glab release delete vX.Y.Z --repo
-asheptunov/spiteroom-releases`) so `GitLabReleaseFeed` falls back to the
-previous one. Then cut a patch release. Never retag a published version on
-either host.
+For rollback, follow `docs/RELEASING.md`.

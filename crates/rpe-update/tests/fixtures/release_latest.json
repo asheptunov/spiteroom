@@ -1,5 +1,5 @@
 {
-  "_comment": "CONSTRUCTED fixture, not captured. As of this writing asheptunov/spiteroom has no stable (non-prerelease) release yet -- `gh api repos/asheptunov/spiteroom/releases/latest` returns 404, and the only release is the prerelease `test-fixtures` tag. This file is hand-built to match GitHub's documented Releases API schema (https://docs.github.com/en/rest/releases/releases#get-the-latest-release), using field shapes observed from a real `gh api repos/asheptunov/spiteroom/releases` call (id/url/uploader/asset shapes) but with fictional ids, urls and a released vX.Y.Z tag. Replace with a captured fixture once a real stable release exists. This key is not a real GitHub API field and is ignored by the parser (unknown fields are dropped).",
+  "_comment": "Synthetic response for the GitHub latest-release API. IDs and asset metadata are test values.",
   "url": "https://api.github.com/repos/asheptunov/spiteroom/releases/1",
   "html_url": "https://github.com/asheptunov/spiteroom/releases/tag/v0.2.0",
   "assets_url": "https://api.github.com/repos/asheptunov/spiteroom/releases/1/assets",

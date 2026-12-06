@@ -3,11 +3,8 @@
 //! `Sums::parse`). Exercises the same path a GUI update-download flow
 //! (#183/#184) will drive, without any of this crate's own test fakes.
 //!
-//! The `spiteroom` repo's releases are only reachable with GitHub
-//! auth, so this serves real, already-downloaded release bytes from a local
-//! directory over a throwaway HTTP server rather than hitting GitHub
-//! directly — the download/verify logic under test doesn't care where the
-//! bytes came from.
+//! A local HTTP server serves the downloaded assets so the verification can
+//! run repeatedly against identical bytes.
 //!
 //! ```text
 //! gh release download v0.1.0 --repo asheptunov/spiteroom \

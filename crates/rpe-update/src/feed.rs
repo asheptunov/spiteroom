@@ -1,7 +1,4 @@
-//! The [`ReleaseFeed`] trait: an abstract source of "what's the latest
-//! release" that the GitLab implementation ([`crate::gitlab`], the default),
-//! the GitHub implementation ([`crate::github`], kept for tests/dev override),
-//! and test fakes all implement.
+//! Release discovery shared by GitHub and test feeds.
 
 use crate::channel::Channel;
 use crate::error::Result;
@@ -24,7 +21,7 @@ pub struct Release {
     /// The raw tag name, e.g. `"v1.2.3"`.
     pub tag_name: String,
     /// The release's page on the feed's host, e.g.
-    /// `"https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v1.2.3"`.
+    /// `"https://github.com/asheptunov/spiteroom/releases/tag/v1.2.3"`.
     pub html_url: String,
     /// The release notes body (Markdown), empty if the release has none.
     pub body: String,
@@ -33,10 +30,6 @@ pub struct Release {
 
 /// An abstract source of release information for a [`Channel`].
 ///
-/// Exists so the GitLab- and GitHub-backed implementations and a test fake
-/// share one interface: production code and future channels (nightly, #185)
-/// depend on this trait, not on `GitLabReleaseFeed`/`GitHubReleaseFeed`
-/// directly.
 pub trait ReleaseFeed {
     /// Fetches the latest release for `channel`.
     ///
