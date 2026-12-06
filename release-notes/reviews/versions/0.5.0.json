@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "changelog",
+    "id": "0.5.0",
+    "sha256": "e510676c61102b1585f73d93f534e6c0e03839bd18858be44c27b026f2003832"
+  },
+  "reviewed_entries": [
+    "0.5.0/added/1",
+    "0.5.0/added/2",
+    "0.5.0/changed/1",
+    "0.5.0/changed/2",
+    "0.5.0/fixed/1",
+    "0.5.0/known-limitations/1",
+    "0.5.0/known-limitations/2",
+    "0.5.0/known-limitations/3"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

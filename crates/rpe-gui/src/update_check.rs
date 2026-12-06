@@ -165,7 +165,7 @@ pub struct UpdateFlow {
     /// a catalog reload or other early-frame work finishes.
     pub auto_check_started: bool,
     /// Release-feed endpoint override. `None` — the production default —
-    /// resolves the endpoint the way [`rpe_update::GitLabReleaseFeed::from_env`]
+    /// resolves the endpoint the way [`rpe_update::GitHubReleaseFeed::from_env`]
     /// does; tests set it to a local stub server so no test mutates process
     /// env (see `AGENTS.md`, "Test isolation").
     pub feed_base_url: Option<String>,
@@ -189,12 +189,10 @@ impl Default for UpdateFlow {
 impl UpdateFlow {
     /// The release feed to query, built from [`Self::feed_base_url`]. One code
     /// path for both the shipped binary and the tests.
-    pub fn feed(&self) -> rpe_update::GitLabReleaseFeed {
+    pub fn feed(&self) -> rpe_update::GitHubReleaseFeed {
         self.feed_base_url.as_deref().map_or_else(
-            rpe_update::GitLabReleaseFeed::from_env,
-            |base_url| {
-                rpe_update::GitLabReleaseFeed::new(base_url, rpe_update::gitlab::DEFAULT_PROJECT_ID)
-            },
+            || rpe_update::GitHubReleaseFeed::from_env("asheptunov", "spiteroom"),
+            |base_url| rpe_update::GitHubReleaseFeed::new(base_url, "asheptunov", "spiteroom"),
         )
     }
 }

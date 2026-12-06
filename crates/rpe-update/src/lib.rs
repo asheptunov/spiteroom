@@ -9,11 +9,7 @@
 //! Only the `Stable` channel has a working feed today; `Nightly` is a named
 //! placeholder (see [`Channel::is_implemented`]) until #185.
 //!
-//! [`GitLabReleaseFeed`] (the default feed, #216) queries the public
-//! `spiteroom-releases` GitLab mirror; [`GitHubReleaseFeed`] is kept for
-//! tests and local dev override but is no longer wired to any live client
-//! path, since the distribution repo is private and unauthenticated GitHub
-//! API/asset requests against it 404.
+//! [`GitHubReleaseFeed`] queries the public Spiteroom repository for stable releases.
 //!
 //! [`download_verified`] downloads a selected [`ReleaseAsset`] to a temp file
 //! and verifies its SHA-256 digest against the release's `SHA256SUMS` asset
