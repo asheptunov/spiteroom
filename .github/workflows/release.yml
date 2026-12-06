@@ -29,24 +29,29 @@ jobs:
           for version in $VERSIONS; do
             file="Spiteroom-$version-$suffix"
             gh release download "v$version" --repo "$GITHUB_REPOSITORY" --dir "$version" --pattern "$file" --pattern SHA256SUMS
-            (cd "$version"; awk -v file="$file" '$2 == file {print; n++} END {if (n != 1) exit 1}' SHA256SUMS > platform.sha256; if command -v sha256sum >/dev/null; then sha256sum -c platform.sha256; else shasum -a 256 -c platform.sha256; fi)
+            (cd "$version"; tr -d '\r' < SHA256SUMS | awk -v file="$file" '$2 == file {print; n++} END {if (n != 1) exit 1}' > platform.sha256; if command -v sha256sum >/dev/null; then sha256sum -c platform.sha256; else shasum -a 256 -c platform.sha256; fi)
           done
       - name: Install and launch both Windows versions in order
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          & C:/msys64/usr/bin/bash.exe -lc 'pacman -Sy --noconfirm --needed mingw-w64-x86_64-mesa'
+          if ($LASTEXITCODE -ne 0) { throw "Software OpenGL setup failed" }
+          $env:PATH = "C:/msys64/mingw64/bin;" + $env:PATH
+          $env:GALLIUM_DRIVER = 'llvmpipe'
           foreach ($version in $env:VERSIONS.Split(' ')) {
             $msi = (Resolve-Path "$version/Spiteroom-$version-x64.msi").Path
             $setup = Start-Process msiexec -ArgumentList @('/i', ('"' + $msi + '"'), '/qn', '/norestart') -Wait -PassThru
             if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
             $product = Get-ItemProperty 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' | Where-Object { $_.DisplayName -eq 'Spiteroom' }
             if ($product.DisplayVersion -ne $version) { throw "Unexpected installed version" }
+            Copy-Item C:/msys64/mingw64/bin/opengl32.dll "$env:ProgramFiles/Spiteroom/opengl32.dll" -Force
             $app = Start-Process "$env:ProgramFiles/Spiteroom/rpe-gui.exe" -PassThru
             $deadline = (Get-Date).AddSeconds(60)
             do {
               Start-Sleep 1
               $app.Refresh()
-              if ($app.HasExited) { throw "App exited during first launch" }
+              if ($app.HasExited) { throw "App exited during first launch with code $($app.ExitCode)" }
             } until (($app.MainWindowTitle -eq 'Spiteroom' -and $app.Responding) -or (Get-Date) -gt $deadline)
             if ($app.MainWindowTitle -ne 'Spiteroom' -or !$app.Responding) { throw "No responding Spiteroom window" }
             Write-Host "Verified installed $version opens a responding Spiteroom window"
@@ -83,10 +88,10 @@ jobs:
           let deadline = Date().addingTimeInterval(60)
           while !windowIsVisible() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
           guard windowIsVisible() else { exit(1) }
+          guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.path == path }), app.terminate() else { exit(1) }
+          let closeDeadline = Date().addingTimeInterval(15)
+          while !app.isTerminated && Date() < closeDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+          guard app.isTerminated else { exit(1) }
           SWIFT
             echo "Verified installed $version opens a Spiteroom window"
-            pid=$(pgrep -fx '/Applications/Spiteroom.app/Contents/MacOS/rpe-gui' | head -1)
-            kill -TERM "$pid"
-            for _ in {1..20}; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-            ! kill -0 "$pid" 2>/dev/null
           done
