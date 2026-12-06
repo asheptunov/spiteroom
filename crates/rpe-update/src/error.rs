@@ -19,7 +19,7 @@ pub enum UpdateError {
     #[error("update feed returned HTTP {status}: {message}")]
     Http { status: u16, message: String },
 
-    /// The server responded 403, GitHub's and GitLab's shared rate-limit
+    /// The server responded 403, GitHub's rate-limit
     /// signal. Split out from [`UpdateError::Http`] because it's the one
     /// failure mode worth telling the user about specifically ("try again in
     /// a bit") rather than treating as a generic feed error.
@@ -27,11 +27,7 @@ pub enum UpdateError {
     RateLimited,
 
     /// The feed was reachable and answered successfully, but has no release
-    /// published yet (an empty GitLab releases list). Deliberately distinct
-    /// from [`UpdateError::Malformed`]: this is an expected, valid state for
-    /// a freshly created release mirror, not a feed bug — callers should
-    /// treat it like [`crate::outcome::UpdateOutcome::UpToDate`] rather than
-    /// surfacing an error.
+    /// published yet.
     #[error("update feed has no release published yet")]
     NoRelease,
 

@@ -6,14 +6,7 @@ Windows MSI, built with WiX Toolset 7 via `wix build`, and a macOS DMG — an
 Apple Silicon (arm64) `Spiteroom.app` you drag to `/Applications`,
 assembled by `scripts/make_macos_bundle.sh`).
 
-The **update feed and client downloads** are a separate, public mirror:
-<https://gitlab.com/asheptunov/spiteroom-releases> (GitLab project ID
-`84483823`). `asheptunov/spiteroom` is private, so unauthenticated
-requests against its GitHub API/assets 404 (#216) — every installed client
-checks and downloads from the GitLab mirror instead, never GitHub. **Every
-release must be published to both places**: the GitHub Release is the
-canonical source artifact and packaging record; the GitLab mirror release is
-what installed clients actually see. See "Publish to the GitLab mirror" below.
+The website and app use public [GitHub Releases](https://github.com/asheptunov/spiteroom/releases). Older installations discover v0.5.0 through the frozen GitLab project 84483823. Keep its final release, packages, and checksums readable.
 
 ## Release policy
 
@@ -336,24 +329,9 @@ Use the release workflow's manual dispatch before the first real tag release:
 8. Confirm the draft GitHub Release contains both the Windows MSI and the macOS DMG
    plus the changelog notes.
 9. Smoke-test the draft's MSI on Windows and the DMG on macOS.
-10. Run **Release** with operation `mirror` on main with the tag and both-platform QA
-    confirmation. It finalizes the draft and publishes the verified GitLab mirror.
-11. Confirm the website and an existing client see the same completed version.
-
-## Publish to the GitLab mirror
-
-The normal path is **Release** with operation `mirror` on main after both-platform QA.
-See [the publisher runbook](RELEASE_MIRROR.md) for the production gate, isolated
-rehearsal, credentials, retries, and local manual recovery. It stages and verifies
-all canonical GitHub assets before advertising the complete GitLab release.
-Installed clients and the website read this same public feed; no client or site
-credentials are needed. A repeated run verifies an identical release without
-writes, and conflicting published data is never overwritten.
+10. Download all draft assets into an empty directory and verify both installer digests against `SHA256SUMS`. After both native installers pass first launch, publish the reviewed draft with `gh release edit vX.Y.Z --draft=false --latest`.
+11. Check the anonymous GitHub latest-release endpoint, both website download links, and the app update check.
 
 ## Rollback
 
-If a release is broken, mark the GitHub Release as a prerelease or delete the
-asset, then cut a patch release. On the GitLab mirror, delete the broken
-release (`glab release delete vX.Y.Z`) so `GitLabReleaseFeed` falls back to
-the previous one; do not retag a different commit with the same version on
-either host after the tag has been pushed.
+Mark a broken GitHub release as a prerelease and select the prior working stable version as latest. Publish a corrected patch under a fresh tag. Preserve the legacy bridge installers.
