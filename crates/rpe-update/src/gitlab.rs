@@ -1,6 +1,6 @@
 //! GitLab Releases implementation of [`ReleaseFeed`].
 //!
-//! The distribution repo (`asheptunov/raw-photo-editor`) is private on
+//! The distribution repo (`asheptunov/spiteroom`) is private on
 //! GitHub, and unauthenticated asset downloads/API calls against a private
 //! repo 404 (#216). Releases are published instead to a public
 //! releases-only mirror on GitLab

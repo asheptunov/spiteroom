@@ -54,7 +54,7 @@ pub fn http_ok_json(body: &str) -> String {
 pub fn sample_release(tag: &str) -> Release {
     Release {
         tag_name: tag.to_string(),
-        html_url: format!("https://github.com/asheptunov/raw-photo-editor/releases/tag/{tag}"),
+        html_url: format!("https://github.com/asheptunov/spiteroom/releases/tag/{tag}"),
         body: "release notes".into(),
         assets: vec![ReleaseAsset {
             name: "Spiteroom-x64.msi".into(),

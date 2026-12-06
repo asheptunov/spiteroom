@@ -3,14 +3,14 @@
 //! `Sums::parse`). Exercises the same path a GUI update-download flow
 //! (#183/#184) will drive, without any of this crate's own test fakes.
 //!
-//! The `raw-photo-editor` repo's releases are only reachable with GitHub
+//! The `spiteroom` repo's releases are only reachable with GitHub
 //! auth, so this serves real, already-downloaded release bytes from a local
 //! directory over a throwaway HTTP server rather than hitting GitHub
 //! directly — the download/verify logic under test doesn't care where the
 //! bytes came from.
 //!
 //! ```text
-//! gh release download v0.1.0 --repo asheptunov/raw-photo-editor \
+//! gh release download v0.1.0 --repo asheptunov/spiteroom \
 //!     --dir /tmp/rpe-v0.1.0 --clobber
 //! cargo run -p rpe-update --example verify_download -- \
 //!     /tmp/rpe-v0.1.0 Spiteroom-0.1.0-x64.msi

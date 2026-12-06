@@ -4,9 +4,9 @@
 Windows and macOS. We do not adopt `NSMenu`, a Win32 menu bar, or a hybrid.**
 
 This closes the question #409 asked and sequences the two issues that waited on
-it: [#408](https://github.com/asheptunov/RawPhotoEditor/issues/408) becomes the
+it: [#408](https://github.com/asheptunov/spiteroom/issues/408) becomes the
 implementation of canonical press-drag-release behavior *in our own widget*, and
-[#410](https://github.com/asheptunov/RawPhotoEditor/issues/410) is free to give
+[#410](https://github.com/asheptunov/spiteroom/issues/410) is free to give
 the module switcher its own band without waiting for the top strip to be vacated.
 
 ## Why not native

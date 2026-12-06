@@ -8,7 +8,7 @@ assembled by `scripts/make_macos_bundle.sh`).
 
 The **update feed and client downloads** are a separate, public mirror:
 <https://gitlab.com/asheptunov/spiteroom-releases> (GitLab project ID
-`84483823`). `asheptunov/raw-photo-editor` is private, so unauthenticated
+`84483823`). `asheptunov/spiteroom` is private, so unauthenticated
 requests against its GitHub API/assets 404 (#216) — every installed client
 checks and downloads from the GitLab mirror instead, never GitHub. **Every
 release must be published to both places**: the GitHub Release is the

@@ -27,7 +27,7 @@
 # extension also needs adding to FORMATS below if it's new.
 set -euo pipefail
 
-REPO="${GITHUB_REPOSITORY:-asheptunov/raw-photo-editor}"
+REPO="${GITHUB_REPOSITORY:-asheptunov/spiteroom}"
 RELEASE_TAG="test-fixtures"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST_DIR="$REPO_ROOT/samples"

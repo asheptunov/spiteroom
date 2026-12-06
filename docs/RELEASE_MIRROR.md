@@ -80,12 +80,12 @@ empty directory, fetch metadata, and run the same publisher with `GITLAB_TOKEN`
 supplied securely in the environment. No `glab` installation is needed:
 
 ```bash
-gh api repos/asheptunov/raw-photo-editor/releases/tags/vX.Y.Z > release.json
-gh release download vX.Y.Z --repo asheptunov/raw-photo-editor --dir assets
+gh api repos/asheptunov/spiteroom/releases/tags/vX.Y.Z > release.json
+gh release download vX.Y.Z --repo asheptunov/spiteroom --dir assets
 python scripts/mirror_release.py --tag vX.Y.Z --assets-dir assets --release-json release.json --allow-draft --stage-only
 # Only after both-platform QA and successful staging:
-gh release edit vX.Y.Z --repo asheptunov/raw-photo-editor --draft=false
-gh api repos/asheptunov/raw-photo-editor/releases/tags/vX.Y.Z > release.json
+gh release edit vX.Y.Z --repo asheptunov/spiteroom --draft=false
+gh api repos/asheptunov/spiteroom/releases/tags/vX.Y.Z > release.json
 python scripts/mirror_release.py --tag vX.Y.Z --assets-dir assets --release-json release.json
 ```
 

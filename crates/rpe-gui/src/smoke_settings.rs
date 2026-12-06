@@ -364,7 +364,7 @@ fn a_silent_auto_check_that_finds_an_update_still_surfaces_it() {
         version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
         release: rpe_update::Release {
             tag_name: "v999.0.0".into(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            html_url: "https://github.com/asheptunov/spiteroom/releases/tag/v999.0.0".into(),
             body: String::new(),
             assets: vec![],
         },
@@ -409,7 +409,7 @@ fn update_toast_ui_renders_for_an_undismissed_available_outcome() {
         version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
         release: rpe_update::Release {
             tag_name: "v999.0.0".into(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            html_url: "https://github.com/asheptunov/spiteroom/releases/tag/v999.0.0".into(),
             body: String::new(),
             assets: vec![],
         },
@@ -443,7 +443,7 @@ fn update_toast_ui_stays_hidden_once_that_version_is_dismissed() {
         version,
         release: rpe_update::Release {
             tag_name: "v999.0.0".into(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            html_url: "https://github.com/asheptunov/spiteroom/releases/tag/v999.0.0".into(),
             body: String::new(),
             assets: vec![],
         },
@@ -476,7 +476,7 @@ fn update_toast_ui_notifies_again_for_a_newer_version_than_the_dismissed_one() {
         version: rpe_update::Version::parse_tag("v999.1.0").unwrap(),
         release: rpe_update::Release {
             tag_name: "v999.1.0".into(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.1.0".into(),
+            html_url: "https://github.com/asheptunov/spiteroom/releases/tag/v999.1.0".into(),
             body: String::new(),
             assets: vec![],
         },
@@ -509,7 +509,7 @@ fn update_toast_ui_stays_up_while_an_install_is_in_flight() {
         version,
         release: rpe_update::Release {
             tag_name: "v999.0.0".into(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            html_url: "https://github.com/asheptunov/spiteroom/releases/tag/v999.0.0".into(),
             body: String::new(),
             assets: vec![],
         },
@@ -623,7 +623,7 @@ fn update_toast_ui_stands_down_while_the_updates_tab_is_open() {
         version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
         release: rpe_update::Release {
             tag_name: "v999.0.0".into(),
-            html_url: "https://github.com/asheptunov/raw-photo-editor/releases/tag/v999.0.0".into(),
+            html_url: "https://github.com/asheptunov/spiteroom/releases/tag/v999.0.0".into(),
             body: String::new(),
             assets: vec![],
         },

@@ -124,7 +124,7 @@ new_fixture() {
   chmod +x "$T_REPO/scripts/reap-lanes.sh" "$T_REPO/scripts/reap-lanes-macos.sh"
   "$real_git" -C "$T_REPO" add .gitignore AGENTS.md README.md scripts
   "$real_git" -C "$T_REPO" commit -q -m initial
-  "$real_git" -C "$T_REPO" remote add origin git@github.com:asheptunov/raw-photo-editor.git
+  "$real_git" -C "$T_REPO" remote add origin git@github.com:asheptunov/spiteroom.git
   make_fakes
 }
 
@@ -185,6 +185,7 @@ set -e
 expect_status "multiple arguments" 2
 
 new_fixture dry-run
+"$real_git" -C "$T_REPO" remote set-url origin https://github.com/asheptunov/spiteroom.git
 add_worktree "$T_ROOT/worktrees/lane with spaces" feature/dry upstream
 add_pr 1 MERGED feature/dry "$WT_HEAD"
 mkdir -p "$T_CACHE/rpe-target-lane with spaces" "$T_CACHE/rpe-target-orphan"
@@ -408,7 +409,7 @@ expect_status "probe bootstrap failure blocks install" 1
 expect_absent "bootstrap failure cleans probe plist" "$T_HOME/Library/LaunchAgents/com.asheptunov.rpe-lane-cleanup.probe.bootstrap.plist"
 
 protected_root="$tmp/mac-protected/home"
-new_fixture mac-protected "$protected_root/Documents/raw-photo-editor"
+new_fixture mac-protected "$protected_root/Documents/spiteroom"
 T_HOME="$protected_root"
 unset TEST_PROBE_ID TEST_PROBE_BEHAVIOR
 run_manager install
