@@ -308,7 +308,8 @@ jobs:
           if [[ "$TARGET" == rehearsal && "$PROJECT" == 84483823 ]]; then exit 1; fi
       - name: Download canonical GitHub assets and notes
         run: |
-          gh api "repos/$GH_REPO/releases/tags/$TAG" > release.json
+          release_api=$(gh release view "$TAG" --repo "$GH_REPO" --json apiUrl --jq .apiUrl)
+          gh api "$release_api" > release.json
           gh release download "$TAG" --repo "$GH_REPO" --dir assets
       - name: Verify production credential without publishing
         if: inputs.mirror_target == 'rehearsal'
