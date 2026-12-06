@@ -559,11 +559,11 @@ pub(crate) fn settings_overlay_harness(mut app: RpeApp) -> egui_kittest::Harness
 // the worker plumbing itself is already covered end-to-end by
 // `update_check::tests`. One real click-through test (`check_now_reports_
 // up_to_date`, below) exercises the full path: click -> `start_update_
-// check` -> `GitLabReleaseFeed::from_env` -> real HTTP round-trip against
+// check` -> `GitHubReleaseFeed::from_env` -> real HTTP round-trip against
 // a throwaway local `TcpListener` (via `RPE_UPDATE_FEED_BASE_URL`, see
-// rpe-update::gitlab). The listener itself is
+// rpe-update::github). The listener itself is
 // `rpe_update::test_support`, shared with that crate's own
-// `tests/gitlab_feed.rs` rather than reimplemented here.
+// `tests/github_feed.rs` rather than reimplemented here.
 
 /// Processes a queued `Check now` click (which starts the background
 /// checker) and then runs `harness` until it finishes, or a generous cap
@@ -589,9 +589,7 @@ pub(crate) fn run_until_check_finishes(harness: &mut egui_kittest::Harness<'stat
 }
 
 pub(crate) fn release_json(tag: &str) -> String {
-    format!(
-        "[{{\"tag_name\":\"{tag}\",\"description\":\"Notes: something changed.\",\"assets\":{{\"links\":[]}}}}]"
-    )
+    format!(r#"{{"tag_name":"{tag}","body":"Notes: something changed.","assets":[]}}"#)
 }
 
 /// Only a drift guard now (#8): `library_view` renders sections via

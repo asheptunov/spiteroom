@@ -244,7 +244,7 @@ impl RpeApp {
         }
     }
 
-    /// Spawns a background check against the GitLab releases mirror feed for
+    /// Spawns a background check against the GitHub releases feed for
     /// `self.settings_flow.settings.channel` (File > Check for Updates, the Updates tab's
     /// "Check now" button, or the throttled startup auto-check). A no-op
     /// while one is already running. `silent` marks a startup auto-check
@@ -349,7 +349,7 @@ impl RpeApp {
         // Same repo/owner and feed base-URL override the check uses, so the
         // manual two-MSI QA (a stub feed via RPE_UPDATE_FEED_BASE_URL) drives
         // the download from the same server it served the release from.
-        let feed = rpe_update::GitHubReleaseFeed::from_env("asheptunov", "spiteroom");
+        let feed = self.update_flow.feed();
         let dest_dir = app_paths::data_dir().join("updates");
         if let Err(e) = std::fs::create_dir_all(&dest_dir) {
             self.status = format!("Update install failed: couldn't create download dir: {e}");

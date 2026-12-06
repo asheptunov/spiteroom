@@ -6,6 +6,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+No user-facing changes yet.
+
+## 0.5.0 - 2026-12-05
+
 ### Added
 
 - Develop: Download the AI denoise model once, keep editing while photos are processed, and adjust denoise strength without rerunning it.
@@ -14,10 +18,17 @@ SemVer with `vX.Y.Z` Git tags.
 ### Changed
 
 - Develop: Denoise photos faster on supported NVIDIA GPUs after downloading optional acceleration.
+- Updates: Check for new versions and download verified installers directly from GitHub.
 
 ### Fixed
 
 - Develop: Zoomed photos still reach full resolution when AI denoise fails, with a visible reason and usable manual noise reduction.
+
+### Known limitations
+
+- Installation: If macOS blocks the first launch, you can allow the app to open in System Settings under Privacy & Security.
+- Installation: Windows may show an unknown-publisher warning during installation.
+- Compatibility: macOS builds support Apple Silicon only.
 
 ## 0.4.0 - 2026-10-07
 

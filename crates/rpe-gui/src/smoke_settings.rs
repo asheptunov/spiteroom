@@ -142,7 +142,7 @@ fn updates_tab_renders_an_available_outcome_with_a_release_link() {
     harness.state_mut().update_flow.checker = checker;
     let release = rpe_update::Release {
         tag_name: "v999.0.0".into(),
-        html_url: "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v999.0.0".into(),
+        html_url: "https://github.com/asheptunov/spiteroom/releases/tag/v999.0.0".into(),
         body: "Notes: something changed.".into(),
         assets: vec![rpe_update::ReleaseAsset {
             name: "Spiteroom-999.0.0-x64.msi".into(),
@@ -551,7 +551,7 @@ fn a_manual_check_raises_the_toast_and_not_only_the_status_bar() {
         version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
         release: rpe_update::Release {
             tag_name: "v999.0.0".into(),
-            html_url: "https://gitlab.com/asheptunov/spiteroom-releases/-/releases/v999.0.0".into(),
+            html_url: "https://github.com/asheptunov/spiteroom/releases/tag/v999.0.0".into(),
             body: String::new(),
             assets: vec![],
         },
