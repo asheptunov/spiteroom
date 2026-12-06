@@ -43,7 +43,7 @@ CPU functionality is demonstrated on crops. Full-photo CPU completion time is un
 
 ## Isolated FP32/FP16 comparison — 2026-10-10
 
-The first performance investigation finds a useful Windows candidate: processing the same full-resolution photos with reduced floating-point precision took about 25% less time and substantially less GPU memory. This is an experimental model comparison; the application's installed model, download pins, and default backend have not changed. No numeric acceptance thresholds have been agreed. The project owner, the photographer evaluating these A1 II files, must agree to full-photo time, peak-memory, ordinary-display, cached-Amount, and cancellation limits before authorizing the proposed M3 performance implementation in [specification PR #478](https://github.com/asheptunov/raw-photo-editor/pull/478). This report supplies evidence for that decision; it does not authorize implementation.
+The first performance investigation finds a useful Windows candidate: processing the same full-resolution photos with reduced floating-point precision took about 25% less time and substantially less GPU memory. This is an experimental model comparison; the application's installed model, download pins, and default backend have not changed. No numeric acceptance thresholds have been agreed. The project owner, the photographer evaluating these A1 II files, must agree to full-photo time, peak-memory, ordinary-display, cached-Amount, and cancellation limits before authorizing the proposed M3 performance implementation in [specification PR #478](https://github.com/asheptunov/spiteroom/pull/478). This report supplies evidence for that decision; it does not authorize implementation.
 
 ### Conditions and timing definitions
 

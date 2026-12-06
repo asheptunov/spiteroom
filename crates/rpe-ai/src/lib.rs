@@ -212,7 +212,7 @@ pub const SUBJECT_MODEL: ModelSpec = ModelSpec {
 /// facade and a glass tower from sky and pavement. ~2.1 s CPU inference.
 pub const SEMANTIC_MODEL: ModelSpec = ModelSpec {
     name: "ade20k-resnet50-ppm.onnx",
-    // Hosted on a separate public repo, not this one — `raw-photo-editor` is
+    // Hosted on a separate public repo, not this one — `spiteroom` is
     // private and `fetch_model` is unauthenticated, so a release asset here
     // would 404 for end users. Mirrors SUBJECT_MODEL's off-repo hosting.
     url: "https://github.com/bryanw121/rpe-ai-models/releases/download/ai-models/ade20k-resnet50-ppm.onnx",

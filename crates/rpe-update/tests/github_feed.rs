@@ -14,7 +14,7 @@ const RELEASE_BODY: &str = r#"{"tag_name":"v3.1.4","draft":false,"prerelease":fa
 fn fetches_and_parses_a_real_response_over_http() {
     let body = http_ok_json(RELEASE_BODY);
     let base_url = serve_once(Box::leak(body.into_boxed_str()));
-    let feed = GitHubReleaseFeed::new(base_url, "asheptunov", "raw-photo-editor");
+    let feed = GitHubReleaseFeed::new(base_url, "asheptunov", "spiteroom");
 
     let release = feed
         .latest(Channel::Stable)
@@ -27,7 +27,7 @@ fn fetches_and_parses_a_real_response_over_http() {
 fn maps_403_response_to_rate_limited() {
     let response = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let base_url = serve_once(response);
-    let feed = GitHubReleaseFeed::new(base_url, "asheptunov", "raw-photo-editor");
+    let feed = GitHubReleaseFeed::new(base_url, "asheptunov", "spiteroom");
 
     let err = feed.latest(Channel::Stable).unwrap_err();
     assert!(matches!(err, UpdateError::RateLimited), "got {err:?}");
@@ -38,7 +38,7 @@ fn maps_500_response_to_http_error() {
     let response =
         "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let base_url = serve_once(response);
-    let feed = GitHubReleaseFeed::new(base_url, "asheptunov", "raw-photo-editor");
+    let feed = GitHubReleaseFeed::new(base_url, "asheptunov", "spiteroom");
 
     let err = feed.latest(Channel::Stable).unwrap_err();
     match err {
@@ -51,7 +51,7 @@ fn maps_500_response_to_http_error() {
 fn maps_malformed_body_to_malformed_error() {
     let body = http_ok_json("{ this is not valid json");
     let base_url = serve_once(Box::leak(body.into_boxed_str()));
-    let feed = GitHubReleaseFeed::new(base_url, "asheptunov", "raw-photo-editor");
+    let feed = GitHubReleaseFeed::new(base_url, "asheptunov", "spiteroom");
 
     let err = feed.latest(Channel::Stable).unwrap_err();
     assert!(matches!(err, UpdateError::Malformed(_)), "got {err:?}");
@@ -61,7 +61,7 @@ fn maps_malformed_body_to_malformed_error() {
 fn unreachable_server_maps_to_offline() {
     // Port 0 is never a valid connect target; ureq should fail at the
     // transport layer before any HTTP status line exists.
-    let feed = GitHubReleaseFeed::new("http://127.0.0.1:0", "asheptunov", "raw-photo-editor");
+    let feed = GitHubReleaseFeed::new("http://127.0.0.1:0", "asheptunov", "spiteroom");
 
     let err = feed.latest(Channel::Stable).unwrap_err();
     assert!(matches!(err, UpdateError::Offline(_)), "got {err:?}");
@@ -71,7 +71,7 @@ fn unreachable_server_maps_to_offline() {
 fn nightly_channel_is_rejected_without_a_network_call() {
     // No server started at all: if this reached the network it would hang
     // or error differently than Malformed.
-    let feed = GitHubReleaseFeed::new("http://127.0.0.1:0", "asheptunov", "raw-photo-editor");
+    let feed = GitHubReleaseFeed::new("http://127.0.0.1:0", "asheptunov", "spiteroom");
 
     let err = feed.latest(Channel::Nightly).unwrap_err();
     assert!(matches!(err, UpdateError::Malformed(_)), "got {err:?}");

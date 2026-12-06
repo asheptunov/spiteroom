@@ -619,7 +619,7 @@ fetch_fixtures() {
 		export GH_TOKEN
 	fi
 	[[ -n "${GH_TOKEN:-}" ]] || ci_block "$job" "fixture jobs need GH_TOKEN or an authenticated gh"
-	GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-asheptunov/raw-photo-editor}" \
+	GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-asheptunov/spiteroom}" \
 		bash "$RPE_REPO_ROOT/scripts/fetch-sample.sh" || ci_fail "$job" "fetch_fixtures"
 }
 

@@ -106,7 +106,7 @@ fn install_asset_downloads_and_verifies() {
     let rel = release(&base, msi_name, msi_bytes.len() as u64);
     let asset = rel.assets[0].clone();
     let dest = tempfile::tempdir().unwrap();
-    let feed = GitHubReleaseFeed::new(base, "asheptunov", "raw-photo-editor");
+    let feed = GitHubReleaseFeed::new(base, "asheptunov", "spiteroom");
     let progress = Arc::new(Mutex::new(None));
 
     let outcome = install_asset(
@@ -139,7 +139,7 @@ fn install_asset_fails_on_checksum_mismatch() {
     let rel = release(&base, msi_name, msi_bytes.len() as u64);
     let asset = rel.assets[0].clone();
     let dest = tempfile::tempdir().unwrap();
-    let feed = GitHubReleaseFeed::new(base, "asheptunov", "raw-photo-editor");
+    let feed = GitHubReleaseFeed::new(base, "asheptunov", "spiteroom");
 
     let outcome = install_asset(
         &feed,
@@ -161,7 +161,7 @@ fn install_asset_fails_when_release_has_no_sums() {
     rel.assets.retain(|a| a.name != SUMS_ASSET_NAME);
     let asset = rel.assets[0].clone();
     let dest = tempfile::tempdir().unwrap();
-    let feed = GitHubReleaseFeed::new(base, "asheptunov", "raw-photo-editor");
+    let feed = GitHubReleaseFeed::new(base, "asheptunov", "spiteroom");
 
     let outcome = install_asset(
         &feed,
@@ -189,7 +189,7 @@ fn run_install_fails_when_no_platform_asset() {
         }],
     };
     let dest = tempfile::tempdir().unwrap();
-    let feed = GitHubReleaseFeed::new("http://127.0.0.1:9", "asheptunov", "raw-photo-editor");
+    let feed = GitHubReleaseFeed::new("http://127.0.0.1:9", "asheptunov", "spiteroom");
     let outcome = run_install(
         &feed,
         &rel,

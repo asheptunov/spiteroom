@@ -89,8 +89,8 @@ origin_url="$(git -C "$REPO" remote get-url origin 2>/dev/null)" || {
   exit 1
 }
 case "$origin_url" in
-  git@github.com:asheptunov/raw-photo-editor|git@github.com:asheptunov/raw-photo-editor.git|\
-  https://github.com/asheptunov/raw-photo-editor|https://github.com/asheptunov/raw-photo-editor.git) ;;
+  git@github.com:asheptunov/spiteroom|git@github.com:asheptunov/spiteroom.git|\
+  https://github.com/asheptunov/spiteroom|https://github.com/asheptunov/spiteroom.git) ;;
   *) echo "refusing non-RPE origin: $origin_url" >&2; exit 1 ;;
 esac
 
@@ -268,7 +268,7 @@ fi
 # gh performs paginated JSON parsing. We still validate every TSV field so
 # malformed, truncated, or surprising provider output cannot authorize deletion.
 if ! gh api --paginate --method GET \
-  'repos/asheptunov/raw-photo-editor/pulls?state=all&per_page=100' \
+  'repos/asheptunov/spiteroom/pulls?state=all&per_page=100' \
   --jq '.[] | [.number, (if .state == "open" then "OPEN" elif .merged_at != null then "MERGED" else "CLOSED" end), .head.ref, .head.sha] | @tsv' \
   >"$PRS" 2>>"$LOG"; then
   log "FAIL: GitHub PR lookup failed; no cleanup performed"

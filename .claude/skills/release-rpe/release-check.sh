@@ -16,7 +16,7 @@
 # Exits 0 if all checks pass, 1 if any FAILed. Never mutates anything.
 set -uo pipefail
 
-GITHUB_REPO="asheptunov/raw-photo-editor"
+GITHUB_REPO="asheptunov/spiteroom"
 GITLAB_REPO="asheptunov/spiteroom-releases"
 GITLAB_PROJECT_ID="84483823"
 

@@ -165,7 +165,7 @@ Create it as a **draft** — it must not go public until both installers are on 
 
 ```bash
 gh release create "v$version" \
-  --repo asheptunov/raw-photo-editor \
+  --repo asheptunov/spiteroom \
   --title "Spiteroom $version" \
   --notes-file release-notes.md \
   --draft \
@@ -190,7 +190,7 @@ platform's installer.
    append this platform's line:
 
 ```bash
-gh release download "v$version" --repo asheptunov/raw-photo-editor --dir "$artifacts"
+gh release download "v$version" --repo asheptunov/spiteroom --dir "$artifacts"
 cd "$artifacts"
 # verify what the other platform uploaded is intact
 shasum -a 256 --check SHA256SUMS
@@ -203,7 +203,7 @@ shasum -a 256 --check SHA256SUMS      # both lines must pass
    `SHA256SUMS` only):
 
 ```bash
-gh release upload "v$version" --repo asheptunov/raw-photo-editor \
+gh release upload "v$version" --repo asheptunov/spiteroom \
   --clobber "$artifacts/<new-artifact>" "$artifacts/SHA256SUMS"
 ```
 

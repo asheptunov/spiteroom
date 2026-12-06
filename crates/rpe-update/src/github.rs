@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(release.tag_name, "v0.2.0");
         assert_eq!(
             release.html_url,
-            "https://github.com/asheptunov/raw-photo-editor/releases/tag/v0.2.0"
+            "https://github.com/asheptunov/spiteroom/releases/tag/v0.2.0"
         );
         assert!(release.body.contains("Example release notes"));
         assert_eq!(release.assets.len(), 2);
@@ -270,10 +270,10 @@ mod tests {
     #[test]
     fn latest_release_url_is_well_formed() {
         let feed =
-            GitHubReleaseFeed::new("https://api.github.com", "asheptunov", "raw-photo-editor");
+            GitHubReleaseFeed::new("https://api.github.com", "asheptunov", "spiteroom");
         assert_eq!(
             feed.latest_release_url(),
-            "https://api.github.com/repos/asheptunov/raw-photo-editor/releases/latest"
+            "https://api.github.com/repos/asheptunov/spiteroom/releases/latest"
         );
     }
 
@@ -281,7 +281,7 @@ mod tests {
     fn nightly_channel_is_rejected_before_any_request() {
         // Base URL points nowhere reachable; if this made a real request it
         // would hang/fail with a transport error instead of Malformed.
-        let feed = GitHubReleaseFeed::new("http://127.0.0.1:9", "asheptunov", "raw-photo-editor");
+        let feed = GitHubReleaseFeed::new("http://127.0.0.1:9", "asheptunov", "spiteroom");
         let err = feed.latest(Channel::Nightly).unwrap_err();
         assert!(matches!(err, UpdateError::Malformed(_)));
     }
