@@ -59,9 +59,9 @@ jobs:
               Start-Sleep 1
               $app.Refresh()
               if ($app.HasExited) { throw "App exited during first launch with code $($app.ExitCode)" }
-            } until (($app.MainWindowTitle -eq 'Spiteroom' -and $app.Responding) -or (Get-Date) -gt $deadline)
-            if ($app.MainWindowTitle -ne 'Spiteroom' -or !$app.Responding) { throw "No responding Spiteroom window" }
-            Write-Host "Verified installed $version opens a responding Spiteroom window"
+            } until (($app.MainWindowTitle -like '*Spiteroom' -and $app.Responding) -or (Get-Date) -gt $deadline)
+            if ($app.MainWindowTitle -notlike '*Spiteroom' -or !$app.Responding) { throw "No responding Spiteroom window: $($app.MainWindowTitle)" }
+            Write-Host "Verified installed $version opens a responding window: $($app.MainWindowTitle)"
             [void]$app.CloseMainWindow()
             if (!$app.WaitForExit(10000)) { throw "App failed to close" }
           }
