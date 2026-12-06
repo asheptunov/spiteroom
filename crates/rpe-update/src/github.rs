@@ -269,8 +269,7 @@ mod tests {
 
     #[test]
     fn latest_release_url_is_well_formed() {
-        let feed =
-            GitHubReleaseFeed::new("https://api.github.com", "asheptunov", "spiteroom");
+        let feed = GitHubReleaseFeed::new("https://api.github.com", "asheptunov", "spiteroom");
         assert_eq!(
             feed.latest_release_url(),
             "https://api.github.com/repos/asheptunov/spiteroom/releases/latest"
