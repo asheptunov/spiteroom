@@ -1,7 +1,15 @@
 name: Bridge installer checks
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      preflight:
+        description: Exercise the baseline installer on the native runner
+        type: boolean
+        default: false
 permissions:
   contents: read
+env:
+  VERSIONS: ${{ inputs.preflight && '0.4.0' || '0.4.0 0.5.0' }}
 jobs:
   verify:
     strategy:
@@ -18,16 +26,16 @@ jobs:
         run: |
           set -euo pipefail
           case "$RUNNER_OS" in Windows) suffix=x64.msi ;; macOS) suffix=arm64.dmg ;; esac
-          for version in 0.4.0 0.5.0; do
+          for version in $VERSIONS; do
             file="Spiteroom-$version-$suffix"
             gh release download "v$version" --repo "$GITHUB_REPOSITORY" --dir "$version" --pattern "$file" --pattern SHA256SUMS
-            (cd "$version"; awk -v file="$file" '$2 == file {print; n++} END {if (n != 1) exit 1}' SHA256SUMS > platform.sha256; shasum -a 256 -c platform.sha256)
+            (cd "$version"; awk -v file="$file" '$2 == file {print; n++} END {if (n != 1) exit 1}' SHA256SUMS > platform.sha256; if command -v sha256sum >/dev/null; then sha256sum -c platform.sha256; else shasum -a 256 -c platform.sha256; fi)
           done
       - name: Install and launch both Windows versions in order
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($version in @('0.4.0','0.5.0')) {
+          foreach ($version in $env:VERSIONS.Split(' ')) {
             $msi = (Resolve-Path "$version/Spiteroom-$version-x64.msi").Path
             $setup = Start-Process msiexec -ArgumentList @('/i', ('"' + $msi + '"'), '/qn', '/norestart') -Wait -PassThru
             if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
@@ -52,7 +60,7 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           mount=$(mktemp -d)
-          for version in 0.4.0 0.5.0; do
+          for version in $VERSIONS; do
             hdiutil attach "$version/Spiteroom-$version-arm64.dmg" -readonly -nobrowse -mountpoint "$mount"
             test -L "$mount/Applications"
             app=/Applications/Spiteroom.app
