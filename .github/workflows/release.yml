@@ -158,7 +158,7 @@ jobs:
 
   macos-dmg:
     name: macOS DMG
-    runs-on: macos-14
+    runs-on: macos-15
     needs: verify
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
@@ -192,7 +192,7 @@ jobs:
       # x86_64-apple-darwin binaries as of 2.0.0-rc.12, so that target no longer
       # links and no universal binary can be produced. Do not reinstate the
       # x86_64 leg and `lipo` step without first confirming that ort ships an
-      # x86_64 macOS runtime again. macos-14 runners are Apple Silicon, so
+      # x86_64 macOS runtime again. macos-15 runners are Apple Silicon, so
       # aarch64-apple-darwin is also the native target here.
       - name: Build arm64 GUI binary
         id: gui
