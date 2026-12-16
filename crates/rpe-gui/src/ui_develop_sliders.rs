@@ -9,7 +9,6 @@ use super::*;
 impl RpeApp {
     /// Live-render histogram with per-channel clip summary and sticky toggles.
     pub(crate) fn develop_histogram(&mut self, ui: &mut egui::Ui, id: AssetId) {
-        // --- Histogram (of the live render, so it reflects every edit) ---
         ui.horizontal(|ui| {
             ui.label("Histogram");
             ui.selectable_value(
@@ -64,7 +63,6 @@ impl RpeApp {
 
     /// Profile picker (Camera / Monochrome / Linear base look).
     pub(crate) fn develop_profile_controls(&mut self, ui: &mut egui::Ui) {
-        // --- Profile (the base look everything else sits on) ---
         let profile_label = |p: Profile| match p {
             Profile::Camera => "Camera default",
             Profile::Monochrome => "Monochrome (B&W)",
@@ -89,7 +87,6 @@ impl RpeApp {
 
     /// White balance: As-shot / Custom with Temp and Tint sliders.
     pub(crate) fn develop_wb_controls(&mut self, ui: &mut egui::Ui, id: AssetId, fine: bool) {
-        // --- White balance ---
         // The camera's as-shot WB as a Lightroom-scale (temperature, tint)
         // label, so the panel can show the numbers in As-shot mode and seed
         // Custom from them (#38). Uses `Calibration::default()` to match the
@@ -160,8 +157,9 @@ impl RpeApp {
     /// Tone/colour sliders (exposure, contrast, HSL-ish, colour grading).
     /// Returns whether any control changed, for the caller to stage once.
     pub(crate) fn develop_tone_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
-        // --- Tone / color sliders ---
-        // Defaults drive double-click-to-reset; every adjustment defaults to 0.
+        self.light_controls(ui, fine) | self.color_controls(ui, fine)
+    }
+    pub(crate) fn light_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
         let d = DevelopSettings::default();
         let w = self.develop.working_mut();
         let mut edited = false;
@@ -225,6 +223,12 @@ impl RpeApp {
             (clip_gesture && blacks_resp.is_pointer_button_down_on()) || exposure_dragging,
         );
         ui.separator();
+        edited
+    }
+    pub(crate) fn color_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
+        let w = self.develop.working_mut();
+        let d = DevelopSettings::default();
+        let mut edited = false;
         // Vibrance/Saturation span −100..+100 — −100 fully desaturates (the
         // standard Lightroom/Capture One convention), not a 0 floor.
         edited |= slider(

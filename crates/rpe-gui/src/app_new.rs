@@ -21,6 +21,7 @@ impl RpeApp {
         let preferences = catalog_flow::CatalogPreferences::load(preferences_path.as_deref());
         let mut app = RpeApp {
             session: Session::new(catalog),
+            review: Default::default(),
             catalog_flow: catalog_flow::CatalogFlow {
                 preferences_path,
                 preferences,

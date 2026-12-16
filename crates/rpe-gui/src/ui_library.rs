@@ -15,88 +15,7 @@ impl RpeApp {
             ui.horizontal(|ui| {
                 // File menu — export lives here (Lightroom-style), not inline
                 // in the develop sidebar, so it can grow richer options.
-                let active = self.session.active_id();
-                ui.menu_button("File", |ui| {
-                    self.catalog_menu(ui);
-                    if ui
-                        .button("Import…")
-                        .on_hover_text("Scan a folder and choose which photos to import")
-                        .clicked()
-                    {
-                        self.open_import_overlay();
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.export_targets().is_empty(),
-                            egui::Button::new("Export…"),
-                        )
-                        .on_hover_text(
-                            "Configure and export the selected photo(s) (or the active image)",
-                        )
-                        .clicked()
-                    {
-                        self.open_export_dialog();
-                        ui.close();
-                    }
-                    let can_delete = self.session.module() == Module::Library
-                        && (!self.session.selection().is_empty() || active.is_some());
-                    if ui
-                        .add_enabled(can_delete, egui::Button::new("Delete Photo(s)…"))
-                        .on_hover_text(
-                            "Remove the selected photo(s) from the catalog, or move their \
-                             files to the Trash (Delete/Backspace)",
-                        )
-                        .clicked()
-                    {
-                        self.open_delete_prompt();
-                        ui.close();
-                    }
-                    if ui.button("Settings...").clicked() {
-                        self.open_settings_overlay();
-                        ui.close();
-                    }
-                    if ui.button(format!("About {}", branding::APP_NAME)).clicked() {
-                        self.overlays.about = true;
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.update_flow.checker.is_busy(),
-                            egui::Button::new("Check for Updates"),
-                        )
-                        .on_hover_text("Check for a newer release")
-                        .clicked()
-                    {
-                        self.start_update_check(ui.ctx(), false);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui
-                        .button("Back Up Catalog Now")
-                        .on_hover_text("Take a manual backup into the catalog's backups/ folder")
-                        .clicked()
-                    {
-                        self.status = match self.session.catalog.backup(BackupReason::Manual) {
-                            Ok(info) => format!("backed up to {}", info.path.display()),
-                            Err(e) => format!("backup failed: {e}"),
-                        };
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui
-                        .button("Export Diagnostic Bundle…")
-                        .on_hover_text("Review and save privacy-redacted support diagnostics")
-                        .clicked()
-                    {
-                        self.open_diagnostics_overlay();
-                        ui.close();
-                    }
-                    if ui.button("Manage Tags…").clicked() {
-                        self.open_manage_tags_overlay();
-                        ui.close();
-                    }
-                });
+                self.file_menu(ui);
             });
 
             // The tall band: the cat on the left, the module switcher centred,
@@ -107,36 +26,7 @@ impl RpeApp {
                 self.module_switcher_band(ui);
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Active background work renders through the shared task
-                    // strip (#60); the plain status line sits beside it.
-                    let mut active = Vec::new();
-                    let mut import_task = None;
-                    if let Some((done, total)) = self.import_flow.importer.progress() {
-                        import_task = Some(active.len());
-                        active.push(TaskStatus {
-                            label: "Importing".into(),
-                            progress: Some((done, total)),
-                            cancelable: true,
-                        });
-                    }
-                    if self.export_flow.exporter.is_busy() {
-                        // Determinate, phase-labelled progress (#60): e.g.
-                        // "Exporting — Rendering" with the bar at that phase's
-                        // weight. Falls back to a bare "Exporting" spinner until
-                        // the first phase is reported.
-                        let label = match self.export_flow.exporter.phase_label() {
-                            Some(phase) => format!("Exporting — {phase}"),
-                            None => "Exporting".into(),
-                        };
-                        active.push(TaskStatus {
-                            label,
-                            progress: self.export_flow.exporter.progress(),
-                            cancelable: false,
-                        });
-                    }
-                    if tasks::tasks_ui(ui, &active) == import_task && import_task.is_some() {
-                        self.import_flow.importer.cancel();
-                    }
+                    self.tasks_strip(ui);
                     ui.label(&self.status);
                 });
             });
@@ -295,5 +185,135 @@ impl RpeApp {
                 }
             });
         });
+    }
+}
+
+impl RpeApp {
+    pub(crate) fn file_menu(&mut self, ui: &mut egui::Ui) {
+        let active = self.session.active_id();
+        ui.menu_button("File", |ui| {
+            if ui
+                .button(if v2::enabled(ui.ctx()) {
+                    "Use classic workspace"
+                } else {
+                    "Try Spiteroom 2.0"
+                })
+                .clicked()
+            {
+                self.review = Default::default();
+                v2::enable(ui.ctx(), !v2::enabled(ui.ctx()));
+                ui.close();
+            }
+            ui.separator();
+            self.catalog_menu(ui);
+            if ui
+                .button("Import…")
+                .on_hover_text("Scan a folder and choose which photos to import")
+                .clicked()
+            {
+                self.open_import_overlay();
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    !self.export_targets().is_empty(),
+                    egui::Button::new("Export…"),
+                )
+                .on_hover_text("Configure and export the selected photo(s) (or the active image)")
+                .clicked()
+            {
+                self.open_export_dialog();
+                ui.close();
+            }
+            let can_delete = self.session.module() == Module::Library
+                && (!self.session.selection().is_empty() || active.is_some());
+            if ui
+                .add_enabled(can_delete, egui::Button::new("Delete Photo(s)…"))
+                .on_hover_text(
+                    "Remove the selected photo(s) from the catalog, or move their \
+                             files to the Trash (Delete/Backspace)",
+                )
+                .clicked()
+            {
+                self.open_delete_prompt();
+                ui.close();
+            }
+            if ui.button("Settings...").clicked() {
+                self.open_settings_overlay();
+                ui.close();
+            }
+            if ui.button(format!("About {}", branding::APP_NAME)).clicked() {
+                self.overlays.about = true;
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    !self.update_flow.checker.is_busy(),
+                    egui::Button::new("Check for Updates"),
+                )
+                .on_hover_text("Check for a newer release")
+                .clicked()
+            {
+                self.start_update_check(ui.ctx(), false);
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .button("Back Up Catalog Now")
+                .on_hover_text("Take a manual backup into the catalog's backups/ folder")
+                .clicked()
+            {
+                self.status = match self.session.catalog.backup(BackupReason::Manual) {
+                    Ok(info) => format!("backed up to {}", info.path.display()),
+                    Err(e) => format!("backup failed: {e}"),
+                };
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .button("Export Diagnostic Bundle…")
+                .on_hover_text("Review and save privacy-redacted support diagnostics")
+                .clicked()
+            {
+                self.open_diagnostics_overlay();
+                ui.close();
+            }
+            if ui.button("Manage Tags…").clicked() {
+                self.open_manage_tags_overlay();
+                ui.close();
+            }
+        });
+    }
+    pub(crate) fn tasks_strip(&mut self, ui: &mut egui::Ui) {
+        // Active background work renders through the shared task
+        // strip (#60); the plain status line sits beside it.
+        let mut active = Vec::new();
+        let mut import_task = None;
+        if let Some((done, total)) = self.import_flow.importer.progress() {
+            import_task = Some(active.len());
+            active.push(TaskStatus {
+                label: "Importing".into(),
+                progress: Some((done, total)),
+                cancelable: true,
+            });
+        }
+        if self.export_flow.exporter.is_busy() {
+            // Determinate, phase-labelled progress (#60): e.g.
+            // "Exporting — Rendering" with the bar at that phase's
+            // weight. Falls back to a bare "Exporting" spinner until
+            // the first phase is reported.
+            let label = match self.export_flow.exporter.phase_label() {
+                Some(phase) => format!("Exporting — {phase}"),
+                None => "Exporting".into(),
+            };
+            active.push(TaskStatus {
+                label,
+                progress: self.export_flow.exporter.progress(),
+                cancelable: false,
+            });
+        }
+        if tasks::tasks_ui(ui, &active) == import_task && import_task.is_some() {
+            self.import_flow.importer.cancel();
+        }
     }
 }

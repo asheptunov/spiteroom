@@ -184,7 +184,7 @@ impl RpeApp {
             edit.handle_drag = None;
             edit.body_drag = None;
         }
-        if area.contains(resp.hover_pos().unwrap_or(area.min)) {
+        if resp.hover_pos().is_some_and(|p| area.contains(p)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
     }

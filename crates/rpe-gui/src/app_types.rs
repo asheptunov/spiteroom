@@ -113,6 +113,7 @@ pub(crate) enum VersionsView {
 
 pub(crate) struct RpeApp {
     pub(crate) session: Session,
+    pub(crate) review: v2_library::Review,
     pub(crate) catalog_flow: catalog_flow::CatalogFlow,
     pub(crate) images: ImageStore,
     /// Grid/filmstrip/import thumbnails: a decode pool plus a persistent disk

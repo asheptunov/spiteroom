@@ -77,7 +77,7 @@ impl RpeApp {
     }
 
     /// Header/cull block: metadata heading, rating, flag, colour label, tags.
-    fn develop_header_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
+    pub(crate) fn develop_header_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
         // --- header / cull ---
         if let Some(a) = self.asset(id) {
             ui.heading(truncate(&a.display_name(), 28));
@@ -169,7 +169,7 @@ impl RpeApp {
     }
 
     /// Before/after comparison controls (Single/Wipe/Split shells).
-    fn develop_compare_controls(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn develop_compare_controls(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         let comparison_enabled = self.tool_mode() == DevelopToolMode::Edit;
         ui.add_enabled_ui(comparison_enabled, |ui| {
@@ -229,7 +229,7 @@ impl RpeApp {
     }
 
     /// Crop workspace: enter/apply/cancel/reset, orientation, aspect ratio.
-    fn develop_crop_controls(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn develop_crop_controls(&mut self, ui: &mut egui::Ui) {
         // --- Crop workspace ---
         if self.tool_mode() == DevelopToolMode::Crop {
             ui.horizontal(|ui| {
@@ -243,7 +243,10 @@ impl RpeApp {
                         self.set_develop_tool_mode(DevelopToolMode::Edit);
                     }
                     if ui
-                        .button("Cancel")
+                        .add(
+                            egui::Button::new("Cancel")
+                                .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED)),
+                        )
                         .on_hover_text("Revert to the pre-crop-mode crop and exit")
                         .clicked()
                     {

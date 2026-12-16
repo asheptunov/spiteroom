@@ -93,6 +93,10 @@ mod ui_versions;
 mod update_check;
 mod update_install;
 mod update_notice;
+mod v2;
+mod v2_develop;
+mod v2_glass;
+mod v2_library;
 mod view_types;
 mod widgets_misc;
 mod widgets_sliders;
@@ -176,7 +180,10 @@ pub fn run() -> eframe::Result<()> {
 
     let prefs = catalog_flow::CatalogPreferences::load(catalog_flow::preferences_path().as_deref());
     let (catalog_path, create) = catalog_lifecycle::startup(
-        std::env::args().nth(1).map(PathBuf::from),
+        std::env::args()
+            .skip(1)
+            .find(|a| a != "--v2")
+            .map(PathBuf::from),
         app_paths::catalog_path(),
         &prefs,
     );
@@ -196,9 +203,10 @@ pub fn run() -> eframe::Result<()> {
         Err(error) => RpeAppState::Recovery(RecoveryScreen::new(catalog_path, error)),
     };
 
+    let gallery = std::env::args().any(|a| a == "--v2");
     let options = eframe::NativeOptions {
         // See `platform::renderer` for the cross-platform backend rationale.
-        renderer: platform::renderer(),
+        renderer: platform::renderer(gallery),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
             .with_title(branding::APP_NAME)
@@ -213,6 +221,7 @@ pub fn run() -> eframe::Result<()> {
             // Ctrl+= / Ctrl+- zoom the develop *image*, not the whole UI —
             // egui's built-in UI scaling would otherwise eat those keys.
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+            v2::enable(&cc.egui_ctx, gallery);
             Ok(Box::new(state))
         }),
     )

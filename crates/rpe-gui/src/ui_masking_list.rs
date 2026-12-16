@@ -77,6 +77,9 @@ impl RpeApp {
             self.toggle_mask_before_preview();
         }
 
+        self.mask_sections(ui, true, true);
+    }
+    pub(crate) fn mask_sections(&mut self, ui: &mut egui::Ui, list: bool, editor: bool) {
         // Select Subject needs the active photo's file to render for the
         // model; captured here so the row closures below stay borrow-simple.
         let subject_input = self
@@ -89,28 +92,33 @@ impl RpeApp {
         let count = self.develop.working().masks.len();
         let active = self.mask_edit().and_then(|e| e.active);
         let mut mask_action: Option<MaskAction> = None;
-        self.masking_mask_list(
-            ui,
-            count,
-            active,
-            &subject_input,
-            subject_busy,
-            &mut mask_action,
-        );
-
-        // --- active-mask editor ---
-        if let Some(idx) = active.filter(|&i| i < count) {
-            self.masking_active_mask_editor(
+        if list {
+            self.masking_mask_list(
                 ui,
-                idx,
+                count,
+                active,
                 &subject_input,
                 subject_busy,
                 &mut mask_action,
             );
-        } else {
-            ui.small("No mask yet — add a Brush, Linear, or Radial mask above.");
         }
-
+        if editor {
+            if let Some(idx) = active.filter(|&i| i < count) {
+                self.masking_active_mask_editor(
+                    ui,
+                    idx,
+                    &subject_input,
+                    subject_busy,
+                    &mut mask_action,
+                );
+            } else {
+                if !list {
+                    ui.small("Use the left panel to add a mask.");
+                } else {
+                    ui.small("No mask yet — add a Brush, Linear, or Radial mask above.");
+                }
+            }
+        }
         match mask_action {
             Some(MaskAction::Select(i)) => {
                 if let Some(edit) = self.mask_edit_mut() {

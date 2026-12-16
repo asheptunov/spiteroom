@@ -168,6 +168,7 @@ pub(crate) fn slider_with_response(
     // That's a pure function of the *current* cursor position, so it stays correct
     // even when egui re-runs a frame (a sizing pass would otherwise double-apply a
     // relative delta). Coarse drags keep the absolute mapping, incl. click-to-jump.
+    let float = crate::v2_develop::slider_start(ui);
     let resp = ui.add(
         egui::Slider::from_get_set(lo..=hi, |set| {
             if let Some(new_abs) = set {
@@ -193,6 +194,7 @@ pub(crate) fn slider_with_response(
             }
         }),
     );
+    crate::v2_develop::slider_end(ui, float, &resp);
     let resp = match slider_description(label) {
         Some(desc) => resp.on_hover_text(desc),
         None => resp,

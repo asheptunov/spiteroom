@@ -180,6 +180,9 @@ impl RpeApp {
     /// The next frame's [`Self::sync_working`] swaps the edit buffer, undo
     /// history, and crop mode over to the new photo.
     pub(crate) fn navigate(&mut self, delta: isize) {
+        if crate::v2_library::step(self, delta) {
+            return;
+        }
         if let Some(active) = self.session.active_id() {
             let visible = self.visible_asset_ids();
             if let Some(next) = neighbor(&visible, active, delta) {

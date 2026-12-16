@@ -6,7 +6,9 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Added
+
+- Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 
 ## 0.5.0 - 2026-12-05
 

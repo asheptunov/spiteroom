@@ -22,17 +22,17 @@ pub fn prepare() {
     prefer_x11_under_wsl();
 }
 
-/// The rendering backend to request from eframe.
-///
-/// We use **glow** (OpenGL) as a deliberate cross-platform default: it's
-/// proven on the Windows/macOS native paths and is far lighter on the X11
-/// connection than wgpu, which overflows it on WSLg during maximize (winit
-/// panics in `inner_size` with `MaximumRequestLengthExceeded`). If OpenGL ever
-/// proves flaky on a given Windows GPU/driver, wgpu (DX12/Vulkan) is the
-/// fallback — switch this to [`eframe::Renderer::Wgpu`] and enable the `wgpu`
-/// feature on `eframe` in Cargo.toml.
-pub fn renderer() -> eframe::Renderer {
-    eframe::Renderer::Glow
+/// V2 uses the native GPU backend on desktop. Preserve the X11 workaround on
+/// Linux, and allow recovery on machines with driver issues via RPE_GLOW=1.
+pub fn renderer(gallery: bool) -> eframe::Renderer {
+    if gallery
+        && cfg!(any(target_os = "windows", target_os = "macos"))
+        && std::env::var_os("RPE_GLOW").is_none()
+    {
+        eframe::Renderer::Wgpu
+    } else {
+        eframe::Renderer::Glow
+    }
 }
 
 // ---- WSL backend workaround --------------------------------------------

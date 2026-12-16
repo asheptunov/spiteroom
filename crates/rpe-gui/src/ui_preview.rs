@@ -15,8 +15,19 @@ impl RpeApp {
     /// pinch) zooms about the pointer. Crop mode instead pins the view to fit
     /// — its overlay maps the crop rect and handles onto the fitted rect —
     /// and owns the pointer.
+    #[cfg(test)]
     pub(crate) fn preview_image(
         &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        frame: PreviewFrame<'_>,
+    ) {
+        self.paint_photo(false, ui, ctx, frame);
+    }
+
+    pub(crate) fn paint_photo(
+        &mut self,
+        gallery: bool,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         frame: PreviewFrame<'_>,
@@ -36,7 +47,9 @@ impl RpeApp {
         // ordinary pan/click/zoom gesture set is theirs to supersede.
         let tool_owns_pointer = cropping || masking;
         let mut avail = ui.available_size();
-        avail.y = (avail.y - ZOOM_BAR_HEIGHT).max(0.0);
+        if !gallery {
+            avail.y = (avail.y - ZOOM_BAR_HEIGHT).max(0.0);
+        }
         let sense = if tool_owns_pointer {
             egui::Sense::hover()
         } else {
@@ -258,9 +271,21 @@ impl RpeApp {
         if cropping {
             self.crop_interact_and_paint(ui, ctx, img_rect, area);
         } else if masking && !mask_before {
+            let opacity = ui.opacity();
+            if gallery {
+                let alpha = crate::v2_develop::guide_opacity(self, ui, img_rect);
+                ui.multiply_opacity(alpha);
+                if alpha > 0. {
+                    crate::v2_develop::extend_guides(self, ui, img_rect, area);
+                }
+            }
             self.mask_interact_and_paint(ui, ctx, img_rect, area);
+            ui.set_opacity(opacity);
         }
 
+        if gallery {
+            return;
+        }
         ui.vertical_centered(|ui| {
             let label = if fitted {
                 format!("Fit · {percent:.0}%")

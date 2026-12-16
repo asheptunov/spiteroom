@@ -12,7 +12,13 @@ impl RpeApp {
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.sync_working();
-        self.handle_keys(&ctx);
+        let gallery = v2::enabled(&ctx);
+        if !(gallery
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && (ctx.any_popup_open() || v2_glass::escape(&ctx)))
+        {
+            self.handle_keys(&ctx);
+        }
         self.maybe_start_auto_check(&ctx);
 
         if let Some(path) = self.session.catalog.path() {
@@ -21,13 +27,19 @@ impl RpeApp {
                 path.file_stem().unwrap_or_default().to_string_lossy()
             )));
         }
-        self.top_bar(ui);
+        if !gallery {
+            self.top_bar(ui);
+        }
         self.update_toast_ui(&ctx);
         self.support_flow.panic_recovery.ui(&ctx, &mut self.status);
 
-        match self.session.module() {
-            Module::Library => self.library_view(ui, &ctx),
-            Module::Develop => self.develop_view(ui, &ctx),
+        if gallery {
+            v2::workspace(self, ui);
+        } else {
+            match self.session.module() {
+                Module::Library => self.library_view(ui, &ctx),
+                Module::Develop => self.develop_view(ui, &ctx),
+            }
         }
 
         // The modal overlays live at the top level, so they surface over whichever module is active.
@@ -141,6 +153,9 @@ impl RpeApp {
         let actions = ctx.input(|i| self.settings_flow.keymap.actions(context, i));
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         for action in actions {
+            if crate::v2_library::review_action(self, action) {
+                continue;
+            }
             match action {
                 Action::Undo => self.undo(),
                 Action::Redo => self.redo(),
