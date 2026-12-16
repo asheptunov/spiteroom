@@ -8,6 +8,7 @@ flow, algorithms) — not every function. For task tracking see
 
 | Doc | What it covers |
 | --- | --- |
+| [Spiteroom 2.0](v2/README.md) | Workspace design, performance findings, implementation order and [V1 carryover tracker](v2/parity.xlsx). |
 | [architecture.md](architecture.md) | Crate layout, the engine/view split, how a photo flows from disk to screen. |
 | [render-pipeline.md](render-pipeline.md) | How a RAW mosaic becomes a viewable sRGB image: stages, data structures, algorithms. |
 | [../docs/architecture-budgets.md](../docs/architecture-budgets.md) | Size/coupling budgets that keep files and types small, and the plan to pay off existing debt. |
