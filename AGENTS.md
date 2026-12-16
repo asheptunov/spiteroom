@@ -8,8 +8,9 @@ directly. Keep all shared guidance here — do not add substantive rules to
 Several agents may work this repo at once. Treat the working tree as shared:
 check `git status` first, preserve unrelated local changes, and don't touch
 files another agent is editing unless the task needs that exact area. All work
-happens on a dedicated branch in its own worktree, never in the main checkout,
-and ends in a PR unless the user asks for local-only work.
+happens on a dedicated branch in its own worktree, never in the main checkout.
+Follow the user's global guidance for commits, pushes, merges and releases.
+Apply the checks below and complete any required PR through merge.
 
 ## Start Here
 
@@ -215,8 +216,8 @@ run that will never exist is the exact waste this rule prevents.
 - **TAG-ONLY** (the current state) **or DISABLED:** no PR gets hosted runs, so
   the merge gate is a green **full** `scripts/ci-local.sh --pr-body-file
   .git/pr-body.md` run. State it in the PR body — `local-ci: full run green;
-  hosted Actions is tag-only (see docs/ci-status.md)` — and merge on the human's
-  QA. Do **not** poll `gh pr checks`/`gh run watch`. If a prerequisite genuinely
+  hosted Actions is tag-only (see docs/ci-status.md)`.
+  Do **not** poll `gh pr checks`/`gh run watch`. If a prerequisite genuinely
   BLOCKs the full run, name the blocked job and use the narrowest green result
   you can produce. Under TAG-ONLY, `ci.yml` and `pr-gate.yml` are
   `workflow_dispatch`-only; running one by hand is allowed but bills minutes, so

@@ -43,7 +43,7 @@ a green full run is the stand-in for green hosted CI. State it in the PR body:
 local-ci: full run green; hosted Actions is tag-only (see docs/ci-status.md)
 ```
 
-Then hand back / merge on the human's QA — do **not** loop on `gh pr checks`.
+Follow the user's global merge guidance. Do **not** loop on `gh pr checks`.
 If a local prerequisite genuinely BLOCKs the full run (missing `gh` auth,
 python3, or a pinned tool), name the exact blocked job and use the narrowest
 green result you *can* produce, per the outage convention in `AGENTS.md`.
@@ -77,9 +77,9 @@ just to get that one check. That end state — hosted Actions running *only*
 This blind spot is therefore permanent, not a gap awaiting a fix. `ci-local.sh`
 validates *branches*; it has never validated post-merge `main`. It has already
 cost twice — PR #217 landed a non-compiling `main`, and PR #192's merge dropped
-CHANGELOG content. **The only defence is the human serializing QA and merge**,
-so do not assume a green local run on your branch says anything about the state
-of `main` after you land.
+CHANGELOG content. Validate the combined changes against the latest origin/main.
+If main advances before delivery, integrate the new commits and rerun the
+checks before pushing or merging.
 
 The repo Actions toggle is all-or-nothing, which is why the tag-only state takes
 two things and not one: Actions on repo-wide, *and* `ci.yml` / `pr-gate.yml`
