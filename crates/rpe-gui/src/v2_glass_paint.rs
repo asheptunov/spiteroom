@@ -72,7 +72,7 @@ pub(super) fn lens(
     let intensity = alpha * (0.42 + 0.58 * strength);
     let white = |a| Color32::from_white_alpha(a).gamma_multiply(intensity);
     let ink = Color32::from_gray(245).gamma_multiply(alpha * (0.62 + 0.38 * strength));
-    let radius = 21.5 + 1.5 * strength;
+    let radius = 24.5 + 1.5 * strength;
     for (spread, a) in [(5., 10), (2., 22)] {
         p.circle_filled(
             c - light * (1. + strength * 2.),
@@ -99,7 +99,7 @@ pub(super) fn lens(
             c + vec2(0., 29.),
             egui::Align2::CENTER_TOP,
             label,
-            egui::FontId::proportional(12.),
+            egui::FontId::proportional(14.),
             ink,
         );
     }
@@ -107,8 +107,8 @@ pub(super) fn lens(
 }
 
 fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, label: &str) {
-    let s = Stroke::new(1.55, ink);
-    let at = |x, y| c + vec2(x, y);
+    let s = Stroke::new(1.8, ink);
+    let at = |x, y| c + vec2(x, y) * 1.15;
     let line = |a, b| p.line_segment([a, b], s);
     let box_at = |x, y, w, h| {
         p.rect_stroke(

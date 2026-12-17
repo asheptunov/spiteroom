@@ -1,0 +1,114 @@
+//! Logical points throughout. Winit supplies the scale of the current monitor.
+use egui::{
+    vec2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, Stroke, Style,
+    TextStyle, ThemePreference,
+};
+use std::sync::Arc;
+
+type Classic = (ThemePreference, Arc<Style>, f32);
+
+pub(super) fn switch(ctx: &Context, gallery: bool) {
+    let key = Id::new("classic appearance");
+    if gallery {
+        let old = ctx.options(|o| (o.theme_preference, o.dark_style.clone(), o.zoom_factor));
+        ctx.data_mut(|d| d.insert_temp(key, old));
+        let (fonts, heading) = fonts();
+        ctx.set_fonts(fonts);
+        ctx.set_theme(egui::Theme::Dark);
+        ctx.global_style_mut(|s| apply(s, heading));
+    } else if let Some((theme, style, zoom)) = ctx.data_mut(|d| d.remove_temp::<Classic>(key)) {
+        ctx.set_zoom_factor(zoom);
+        ctx.options_mut(|o| {
+            o.theme_preference = theme;
+            o.dark_style = style;
+        });
+        // Classic uses the bundled egui fonts.
+        ctx.set_fonts(FontDefinitions::default());
+    }
+}
+
+fn fonts() -> (FontDefinitions, FontFamily) {
+    let mut fonts = FontDefinitions::default();
+    let mut heading = FontFamily::Proportional;
+    let (regular, weight) = system_paths();
+    for (path, name) in [(regular, "system"), (weight, "semibold")] {
+        let Some(bytes) = path.and_then(|p| std::fs::read(p).ok()) else {
+            continue;
+        };
+        // Retain the bundled symbol and emoji fallback chain.
+        let mut family = fonts.families[&FontFamily::Proportional].clone();
+        family.insert(0, name.into());
+        if name == "semibold" {
+            heading = FontFamily::Name(name.into());
+        }
+        fonts
+            .font_data
+            .insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+        fonts.families.insert(heading.clone(), family);
+    }
+    (fonts, heading)
+}
+
+type Paths = (Option<std::path::PathBuf>, Option<std::path::PathBuf>);
+
+#[cfg(windows)]
+fn system_paths() -> Paths {
+    let dir = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "C:/Windows".into())
+        .join("Fonts");
+    (Some(dir.join("segoeui.ttf")), Some(dir.join("seguisb.ttf")))
+}
+
+#[cfg(target_os = "macos")]
+fn system_paths() -> Paths {
+    (Some("/System/Library/Fonts/SFNS.ttf".into()), None)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn system_paths() -> Paths {
+    (None, None)
+}
+
+fn apply(s: &mut Style, heading: FontFamily) {
+    use TextStyle::*;
+    s.text_styles.extend([
+        (Small, FontId::proportional(14.)),
+        (Body, FontId::proportional(16.)),
+        (Button, FontId::new(16., heading.clone())),
+        (Heading, FontId::new(21., heading)),
+        (Monospace, FontId::monospace(15.)),
+    ]);
+    s.drag_value_text_style = Body;
+    s.spacing.interact_size.y = 34.;
+    s.spacing.item_spacing = vec2(8., 6.);
+    s.spacing.button_padding = vec2(11., 5.);
+    s.spacing.slider_rail_height = 3.;
+    s.spacing.icon_width = 18.;
+    s.spacing.menu_margin = 9.into();
+    s.spacing.window_margin = 16.into();
+    let v = &mut s.visuals;
+    v.window_fill = Color32::from_rgba_unmultiplied(36, 36, 39, 248);
+    v.window_corner_radius = 22.into();
+    v.menu_corner_radius = 18.into();
+    v.window_stroke = Stroke::new(1., Color32::from_white_alpha(50));
+    v.weak_text_color = Some(Color32::from_gray(189));
+    v.selection.bg_fill = Color32::from_rgb(80, 83, 91);
+    v.selection.stroke = Stroke::new(1.5, Color32::WHITE);
+    let w = &mut v.widgets;
+    w.noninteractive.fg_stroke.color = Color32::from_gray(236);
+    w.noninteractive.bg_stroke = Stroke::new(1., Color32::from_white_alpha(32));
+    for (state, alpha) in [
+        (&mut w.inactive, 16),
+        (&mut w.hovered, 36),
+        (&mut w.active, 52),
+        (&mut w.open, 40),
+    ] {
+        state.corner_radius = 18.into();
+        state.weak_bg_fill = Color32::from_white_alpha(alpha);
+        state.fg_stroke.color = Color32::from_gray(247);
+        state.bg_stroke = Stroke::new(1., Color32::from_white_alpha(alpha));
+    }
+    w.hovered.bg_stroke = Stroke::new(1.5, Color32::from_white_alpha(150));
+    w.active.bg_stroke = Stroke::new(1.5, Color32::WHITE);
+}

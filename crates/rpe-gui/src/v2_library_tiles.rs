@@ -40,7 +40,7 @@ fn size(ui: &egui::Ui) -> (usize, egui::Vec2) {
     let width = (ui.available_width() - 12.).max(1.);
     let cols = (width / 194.).floor().max(1.) as usize;
     let cell = (width - ui.spacing().item_spacing.x * (cols - 1) as f32) / cols as f32;
-    (cols, vec2(cell, cell * 0.68 + 48.))
+    (cols, vec2(cell, cell * 0.68 + 62.))
 }
 
 pub(super) fn overviews(app: &mut RpeApp, ui: &mut egui::Ui, groups: &[Collection]) {
@@ -198,7 +198,7 @@ fn tile(
             StrokeKind::Inside,
         );
     }
-    let image = Rect::from_min_max(rect.min + vec2(7., 7.), rect.max - vec2(7., 44.));
+    let image = Rect::from_min_max(rect.min + vec2(7., 7.), rect.max - vec2(7., 57.));
     if let Some(tex) = tex {
         let fitted =
             Rect::from_center_size(image.center(), fit_size(tex.size_vec2(), image.size()));
@@ -214,36 +214,27 @@ fn tile(
             image.center(),
             Align2::CENTER_CENTER,
             if pending { "…" } else { "No preview" },
-            FontId::proportional(12.),
+            FontId::proportional(14.),
             Color32::LIGHT_GRAY,
         );
     }
-    let font = FontId::proportional(13.);
-    let text = paint.layout(
-        title.to_owned(),
-        font,
-        Color32::from_gray(224),
-        f32::INFINITY,
-    );
-    let text = if text.size().x > size.x - 22. {
-        paint.layout_no_wrap(
-            truncate(title, ((size.x - 22.) / 9.) as usize),
-            FontId::proportional(13.),
-            Color32::from_gray(224),
-        )
-    } else {
-        text
-    };
-    paint.galley(rect.left_bottom() + vec2(11., -40.), text, Color32::WHITE);
-    paint.text(
-        rect.left_bottom() + vec2(11., -6.),
-        Align2::LEFT_BOTTOM,
-        caption,
-        FontId::proportional(12.),
-        Color32::from_gray(173),
-    );
+    for (line, font_size, offset, color, reserve) in
+        [(title, 16., 52., 236, 22.), (caption, 14., 28., 187, 34.)]
+    {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            line.to_owned(),
+            FontId::proportional(font_size),
+            Color32::from_gray(color),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width((size.x - reserve).max(1.));
+        paint.galley(
+            rect.left_bottom() + vec2(11., -offset),
+            paint.layout_job(job),
+            Color32::WHITE,
+        );
+    }
     if collection.is_none() && label != ColorLabel::None {
-        paint.circle_filled(rect.right_bottom() - vec2(16., 13.), 4., label_color(label));
+        paint.circle_filled(rect.right_bottom() - vec2(16., 18.), 4., label_color(label));
     }
     response.widget_info(|| {
         egui::WidgetInfo::selected(
@@ -265,7 +256,7 @@ pub(super) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
     let mut scroll = ScrollArea::vertical()
         .id_salt("v2-nearby")
         .max_height(ui.available_height().min(610.));
-    let h = 162.;
+    let h = 178.;
     let active = app.session.active_id();
     let anchor = ui.id().with("strip-active");
     if ui.data(|d| d.get_temp::<AssetId>(anchor)) != active {

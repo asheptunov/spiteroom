@@ -27,10 +27,10 @@ pub(super) fn show(
         open,
     } = p;
     let (width, pivot, offset) = match side {
-        Side::Left => (275., Align2::LEFT_CENTER, vec2(-23., 0.)),
-        Side::Top => (340., Align2::CENTER_TOP, vec2(0., -23.)),
-        Side::Right => (330., Align2::RIGHT_CENTER, vec2(23., 0.)),
-        Side::Bottom => (470., Align2::CENTER_BOTTOM, vec2(0., 23.)),
+        Side::Left => (305., Align2::LEFT_CENTER, vec2(-23., 0.)),
+        Side::Top => (388., Align2::CENTER_TOP, vec2(0., -23.)),
+        Side::Right => (370., Align2::RIGHT_CENTER, vec2(23., 0.)),
+        Side::Bottom => (520., Align2::CENTER_BOTTOM, vec2(0., 23.)),
     };
     let bounds = outer.shrink(8.);
     let w = f32::min(width, bounds.width() - 32.).max(1.);
@@ -46,22 +46,7 @@ pub(super) fn show(
         .fade_in(false)
         .interactable(open);
     area.show(ctx, |ui| {
-        let style = ui.style_mut();
-        style.visuals = egui::Visuals::dark();
-        style.spacing.item_spacing = vec2(7., 7.);
-        style.spacing.button_padding = vec2(9., 5.);
-        style.spacing.interact_size.y = 27.;
-        style.visuals.override_text_color = Some(Color32::from_gray(233));
-        style.visuals.widgets.inactive.weak_bg_fill = Color32::from_white_alpha(13);
-        style.visuals.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(32);
-        style.visuals.widgets.hovered.bg_stroke = Stroke::new(1., Color32::from_white_alpha(75));
-        for v in [
-            &mut style.visuals.widgets.inactive,
-            &mut style.visuals.widgets.hovered,
-            &mut style.visuals.widgets.active,
-        ] {
-            v.corner_radius = 8.into();
-        }
+        ui.spacing_mut().interact_size.y = 40.;
         let bg = ui.painter().add(Shape::Noop);
         let painter = ui.painter().clone();
         if !open {
@@ -89,7 +74,7 @@ pub(super) fn show(
                 {
                     ui.set_opacity(0.);
                 }
-                ui.label(egui::RichText::new(label).strong().size(16.));
+                ui.label(egui::RichText::new(label).heading().strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Close").clicked() {
                         s.dismiss(side);

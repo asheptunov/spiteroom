@@ -10,6 +10,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 
+### Changed
+
+- Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
+
 ## 0.5.0 - 2026-12-05
 
 ### Added

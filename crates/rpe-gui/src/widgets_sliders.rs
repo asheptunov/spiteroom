@@ -169,39 +169,33 @@ pub(crate) fn slider_with_response(
     // even when egui re-runs a frame (a sizing pass would otherwise double-apply a
     // relative delta). Coarse drags keep the absolute mapping, incl. click-to-jump.
     let float = crate::v2_develop::slider_start(ui);
-    // Reserve a stable numeric slot as the sign and decimal places change.
-    let spacing = ui.spacing().interact_size.x;
-    if float.is_some() {
-        ui.spacing_mut().interact_size.x = 72.;
-    }
-    let resp = ui.add(
-        egui::Slider::from_get_set(lo..=hi, |set| {
-            if let Some(new_abs) = set {
-                *value = if fine {
-                    let (a0, v0) = *anchor.get_or_insert((new_abs, *value as f64));
-                    fine_adjust(v0 as f32, (new_abs - a0) as f32, &range)
-                } else {
-                    (new_abs as f32).clamp(lo as f32, hi as f32)
-                };
-            }
-            *value as f64
-        })
-        .text(label)
-        .logarithmic(logarithmic)
-        .custom_formatter(move |n, decimals| {
-            // Match egui's default formatting, but on bipolar sliders show an
-            // explicit '+' on positives (it already shows '-' on negatives).
-            let s = egui::emath::format_with_decimals_in_range(n, decimals);
-            if signed && !s.starts_with('-') && s.bytes().any(|b| b.is_ascii_digit() && b != b'0') {
-                format!("+{s}")
+    let slider = egui::Slider::from_get_set(lo..=hi, |set| {
+        if let Some(new_abs) = set {
+            *value = if fine {
+                let (a0, v0) = *anchor.get_or_insert((new_abs, *value as f64));
+                fine_adjust(v0 as f32, (new_abs - a0) as f32, &range)
             } else {
-                s
-            }
-        }),
-    );
-    if float.is_some() {
-        ui.spacing_mut().interact_size.x = spacing;
-    }
+                (new_abs as f32).clamp(lo as f32, hi as f32)
+            };
+        }
+        *value as f64
+    })
+    .logarithmic(logarithmic)
+    .custom_formatter(move |n, decimals| {
+        // Match egui's default formatting, but on bipolar sliders show an
+        // explicit '+' on positives (it already shows '-' on negatives).
+        let s = egui::emath::format_with_decimals_in_range(n, decimals);
+        if signed && !s.starts_with('-') && s.bytes().any(|b| b.is_ascii_digit() && b != b'0') {
+            format!("+{s}")
+        } else {
+            s
+        }
+    });
+    let resp = if float.is_some() {
+        crate::v2_develop::adjustment_row(ui, label, slider)
+    } else {
+        ui.add(slider.text(label))
+    };
     crate::v2_develop::slider_end(ui, float, &resp);
     let resp = match slider_description(label) {
         Some(desc) => resp.on_hover_text(desc),

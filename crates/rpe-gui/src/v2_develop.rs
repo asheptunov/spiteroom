@@ -201,23 +201,28 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui) {
     });
     ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE - 24.).max(80.);
     for title in ["Light", "Color", "Detail"] {
-        egui::CollapsingHeader::new(egui::RichText::new(title).strong().size(15.))
-            .id_salt(("adjustments", title))
-            .default_open(title == "Light")
-            .show_unindented(ui, |ui| {
-                let edited = match title {
-                    "Light" => app.light_controls(ui, fine),
-                    "Color" => {
-                        app.develop_profile_controls(ui);
-                        app.develop_wb_controls(ui, id, fine);
-                        app.color_controls(ui, fine)
-                    }
-                    _ => app.develop_detail_controls(ui, fine),
-                };
-                if edited {
-                    app.stage_working(DevelopAction::Auto);
+        egui::CollapsingHeader::new(
+            egui::RichText::new(title)
+                .text_style(egui::TextStyle::Button)
+                .strong()
+                .size(18.),
+        )
+        .id_salt(("adjustments", title))
+        .default_open(title == "Light")
+        .show_unindented(ui, |ui| {
+            let edited = match title {
+                "Light" => app.light_controls(ui, fine),
+                "Color" => {
+                    app.develop_profile_controls(ui);
+                    app.develop_wb_controls(ui, id, fine);
+                    app.color_controls(ui, fine)
                 }
-            });
+                _ => app.develop_detail_controls(ui, fine),
+            };
+            if edited {
+                app.stage_working(DevelopAction::Auto);
+            }
+        });
     }
 }
 
@@ -245,7 +250,10 @@ pub(crate) fn slider_start(ui: &mut Ui) -> Option<(Id, f32)> {
         ui.set_opacity(1.);
         let row = egui::Rect::from_min_size(
             ui.next_widget_position(),
-            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+            egui::vec2(
+                ui.available_width(),
+                ui.text_style_height(&egui::TextStyle::Body) + 26.,
+            ),
         )
         .expand2(egui::vec2(4., 3.));
         ui.painter()
@@ -258,6 +266,24 @@ pub(crate) fn slider_start(ui: &mut Ui) -> Option<(Id, f32)> {
         );
     }
     Some((id, old))
+}
+
+// Keep the numeric field on the rail and give long names their own line.
+pub(crate) fn adjustment_row(ui: &mut Ui, label: &str, slider: egui::Slider<'_>) -> egui::Response {
+    ui.scope(|ui| {
+        let spacing = ui.spacing_mut();
+        spacing.interact_size = egui::vec2(78., 26.);
+        spacing.item_spacing.y = 0.;
+        spacing.button_padding = egui::vec2(6., 1.);
+        ui.spacing_mut().slider_width = (ui.available_width() - 90.).max(48.);
+        let caption = ui.label(label);
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.bg_fill = Color32::from_gray(112);
+        widgets.hovered.bg_fill = Color32::from_gray(208);
+        widgets.active.bg_fill = Color32::WHITE;
+        ui.add(slider).labelled_by(caption.id)
+    })
+    .inner
 }
 
 pub(crate) fn slider_end(ui: &mut Ui, state: Option<(Id, f32)>, resp: &egui::Response) {

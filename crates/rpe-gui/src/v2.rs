@@ -2,21 +2,50 @@
 use super::*;
 use egui::{pos2, vec2, Color32, Id, Rect, Ui, UiBuilder};
 use v2_glass::Side;
+#[path = "v2_theme.rs"]
+mod theme;
 
 pub(crate) fn enabled(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp(Id::new("gallery")).unwrap_or(false))
 }
 
 pub(crate) fn enable(ctx: &egui::Context, value: bool) {
+    if value != enabled(ctx) {
+        theme::switch(ctx, value);
+    }
     ctx.data_mut(|d| d.insert_temp(Id::new("gallery"), value));
     v2_glass::close(ctx);
+}
+
+/// Session preference, independent of the scale supplied by each monitor.
+pub(crate) fn interface_size(ui: &mut Ui) {
+    ui.menu_button("Interface size", |ui| {
+        let current = ui.ctx().zoom_factor();
+        if let Some(scale) = ui.ctx().native_pixels_per_point() {
+            ui.weak(format!("Display scale  {:.0}%", scale * 100.));
+        }
+        ui.separator();
+        for (label, factor) in [
+            ("Default", 1.),
+            ("115%", 1.15),
+            ("130%", 1.3),
+            ("150%", 1.5),
+        ] {
+            if ui
+                .selectable_label((current - factor).abs() < 0.001, label)
+                .clicked()
+            {
+                ui.ctx().set_zoom_factor(factor);
+                ui.close();
+            }
+        }
+    });
 }
 
 pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(Color32::from_rgb(33, 33, 35)))
         .show_inside(ui, |ui| {
-            ui.style_mut().visuals = egui::Visuals::dark();
             let ctx = ui.ctx().clone();
             let photo = app.session.module() == Module::Develop;
             let full = photo && app.preview_state.filmstrip().fullscreen();
@@ -97,9 +126,9 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     );
     if back {
         let response = row
-            .add_sized([58., 36.], egui::Button::new("Back").frame(false))
+            .add_sized([78., 40.], egui::Button::new("Back").frame(false))
             .on_hover_text("Return to the previous view");
-        let c = response.rect.left_center() + vec2(4., 0.);
+        let c = response.rect.left_center() + vec2(7., 0.);
         row.painter().add(egui::Shape::line(
             vec![c + vec2(4., -5.), c + vec2(-1., 0.), c + vec2(4., 5.)],
             (1.5, Color32::LIGHT_GRAY),
@@ -117,9 +146,9 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     row.vertical_centered_justified(|ui| {
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
             if subtitle.is_empty() {
-                ui.add_space(8.);
+                ui.add_space(5.);
             }
-            ui.add(egui::Label::new(egui::RichText::new(&title).size(16.).strong()).truncate())
+            ui.add(egui::Label::new(egui::RichText::new(&title).heading().strong()).truncate())
                 .on_hover_text(&title);
             if !subtitle.is_empty() {
                 ui.add(egui::Label::new(egui::RichText::new(subtitle).small().weak()).truncate());
@@ -134,7 +163,7 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
             ))
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
-    utility.spacing_mut().interact_size.y = 28.;
+    utility.spacing_mut().interact_size.y = 38.;
     app.file_menu(&mut utility);
     app.tasks_strip(&mut utility);
     let key = Id::new("gallery status");

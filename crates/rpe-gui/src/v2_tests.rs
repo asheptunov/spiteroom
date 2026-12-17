@@ -12,6 +12,7 @@ fn gallery(mut app: RpeApp) -> Harness<'static, RpeApp> {
         },
         app,
     );
+    enable(&h.ctx, true);
     h.set_size(vec2(1280., 820.));
     h.run();
     h
@@ -72,6 +73,8 @@ fn back_restores_grid_and_preserves_edits() {
 fn file_menu_switches_workspace_without_replacing_the_catalog() {
     let (app, ids) = app_with_photos(2);
     let mut h = gallery(app);
+    enable(&h.ctx, false);
+    h.run();
     h.get_by_label("File").click();
     h.run();
     h.get_by_label("Try Spiteroom 2.0").click();
@@ -83,6 +86,24 @@ fn file_menu_switches_workspace_without_replacing_the_catalog() {
     h.run();
     assert!(!enabled(&h.ctx));
     assert_eq!(h.state().session.active_id(), Some(ids[0]));
+}
+
+#[test]
+fn larger_interface_keeps_photo_zoom_and_restores_classic_scale() {
+    let (app, _) = app_with_photos(2);
+    let mut h = gallery(app);
+    primary_clicks(&mut h, pos2(160., 125.), 2);
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label_contains("Interface size").click();
+    h.run();
+    h.get_by_label("130%").click();
+    h.run();
+    assert_eq!(h.ctx.zoom_factor(), 1.3);
+    assert!(h.state().preview_state.zoom().is_fit());
+    enable(&h.ctx, false);
+    h.run();
+    assert_eq!(h.ctx.zoom_factor(), 1.);
 }
 
 #[test]
@@ -193,8 +214,8 @@ fn real_lens_drags_shadows_without_moving_the_active_rail() {
     };
     let rect = rail(&h);
     assert!(rect.right() < 1280. && rect.left() > 800.);
-    let from = rect.left_center() + vec2(82., 0.);
-    let to = from + vec2(39., 0.);
+    let from = rect.center();
+    let to = from + vec2(rect.width() * 0.2, 0.);
     let press = |pos, pressed| egui::Event::PointerButton {
         pos,
         pressed,
@@ -216,4 +237,35 @@ fn real_lens_drags_shadows_without_moving_the_active_rail() {
     h.event(press(to, false));
     h.run_steps(3);
     assert_eq!(h.state().develop.history.undo.len(), 1);
+}
+
+#[test]
+fn gallery_uses_monitor_scale_once_and_restores_classic() {
+    let ctx = egui::Context::default();
+    ctx.set_theme(egui::Theme::Light);
+    let old = ctx.global_style();
+    enable(&ctx, true);
+    enable(&ctx, true);
+    for scale in [1., 1.25, 1.5, 2., 1.] {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&input.viewport_id)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let output = ctx.run_ui(input, |ui| {
+            let body = egui::TextStyle::Body.resolve(ui.style());
+            assert_eq!(body.size, 16.);
+            assert!(ui.heading("Library").rect.height() > ui.label("Photo").rect.height());
+            assert!(ui.button("Open photo").rect.height() >= 34.);
+            #[cfg(windows)]
+            if std::path::Path::new("C:/Windows/Fonts/segoeui.ttf").exists() {
+                ui.fonts(|f| assert_eq!(f.definitions().families[&body.family][0], "system"));
+            }
+        });
+        assert_eq!(output.pixels_per_point, scale);
+    }
+    enable(&ctx, false);
+    assert_eq!(ctx.theme(), egui::Theme::Light);
+    assert_eq!(ctx.global_style(), old);
 }

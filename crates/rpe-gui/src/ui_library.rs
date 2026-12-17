@@ -192,6 +192,11 @@ impl RpeApp {
     pub(crate) fn file_menu(&mut self, ui: &mut egui::Ui) {
         let active = self.session.active_id();
         ui.menu_button("File", |ui| {
+            if v2::enabled(ui.ctx()) {
+                ui.spacing_mut().interact_size.y = 30.;
+                ui.spacing_mut().item_spacing.y = 2.;
+                v2::interface_size(ui);
+            }
             if ui
                 .button(if v2::enabled(ui.ctx()) {
                     "Use classic workspace"
