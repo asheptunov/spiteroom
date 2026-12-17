@@ -14,7 +14,7 @@ impl RpeApp {
         self.version_picker_controls(ui);
 
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .selectable_label(self.versions_view == VersionsView::History, "History")
                 .clicked()
@@ -73,7 +73,7 @@ impl RpeApp {
             let is_primary = *is_primary;
             let is_active = self.develop.working_version == Some(version_id);
             let role = if is_primary { "Primary" } else { "Alternative" };
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if self.develop.version_rename.is_renaming(version_id) {
                     ui.add(
                         egui::TextEdit::singleline(
@@ -84,7 +84,10 @@ impl RpeApp {
                     if ui.button("Save").clicked() {
                         save_rename = Some(version_id);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui
+                        .add(egui::Button::new("Cancel").stroke((1., egui::Color32::LIGHT_RED)))
+                        .clicked()
+                    {
                         cancel_rename = Some(());
                     }
                 } else {
@@ -148,7 +151,7 @@ impl RpeApp {
     }
 
     fn snapshot_create_controls(&mut self, ui: &mut egui::Ui, source: SnapshotSource) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.snapshot_name_input)
                     .hint_text("Snapshot name"),
@@ -197,7 +200,7 @@ impl RpeApp {
             .collect();
         for (entry_id, label) in &rows {
             let entry_id = *entry_id;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .selectable_label(self.develop.selected_history == Some(entry_id), label)
                     .on_hover_text("Select this History state")
@@ -262,7 +265,7 @@ impl RpeApp {
             .collect();
         for (snapshot_id, name, timestamp) in &rows {
             let snapshot_id = *snapshot_id;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if self.develop.snapshot_rename.is_renaming(snapshot_id) {
                     ui.add(
                         egui::TextEdit::singleline(
@@ -273,7 +276,10 @@ impl RpeApp {
                     if ui.button("Save").clicked() {
                         self.rename_develop_snapshot(snapshot_id);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui
+                        .add(egui::Button::new("Cancel").stroke((1., egui::Color32::LIGHT_RED)))
+                        .clicked()
+                    {
                         self.develop.snapshot_rename.cancel();
                     }
                 } else {

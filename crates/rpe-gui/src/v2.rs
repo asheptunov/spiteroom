@@ -95,19 +95,24 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
             .max_rect(Rect::from_min_size(left, vec2(width, 38.)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
-    if back
-        && row
-            .add_sized([46., 36.], egui::Button::new("← Back").frame(false))
-            .on_hover_text("Return to the previous view")
-            .clicked()
-    {
-        if photo {
-            app.set_develop_tool_mode(DevelopToolMode::Edit);
-            app.session.enter_module(Module::Library);
-        } else {
-            v2_library::back(app, ui.ctx());
+    if back {
+        let response = row
+            .add_sized([58., 36.], egui::Button::new("Back").frame(false))
+            .on_hover_text("Return to the previous view");
+        let c = response.rect.left_center() + vec2(4., 0.);
+        row.painter().add(egui::Shape::line(
+            vec![c + vec2(4., -5.), c + vec2(-1., 0.), c + vec2(4., 5.)],
+            (1.5, Color32::LIGHT_GRAY),
+        ));
+        if response.clicked() {
+            if photo {
+                app.set_develop_tool_mode(DevelopToolMode::Edit);
+                app.session.enter_module(Module::Library);
+            } else {
+                v2_library::back(app, ui.ctx());
+            }
+            v2_glass::close(ui.ctx());
         }
-        v2_glass::close(ui.ctx());
     }
     row.vertical_centered_justified(|ui| {
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {

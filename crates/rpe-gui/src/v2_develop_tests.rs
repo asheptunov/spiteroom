@@ -4,7 +4,10 @@ use egui_kittest::{kittest::Queryable, Harness};
 
 type Editor = Harness<'static, RpeApp>;
 fn workspace() -> Editor {
-    let (app, _) = app_in_develop();
+    editor_for(app_in_develop().0)
+}
+
+fn editor_for(app: RpeApp) -> Editor {
     let mut h = Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
             ui.columns(3, |cols| {
@@ -27,6 +30,10 @@ fn click(h: &mut Editor, label: &str) {
 }
 
 fn raise(h: &mut Editor, label: &str) {
+    slide(h, label, egui::Modifiers::default());
+}
+
+fn slide(h: &mut Editor, label: &str, modifiers: egui::Modifiers) {
     let rail = h
         .get_by_role_and_label(egui::accesskit::Role::Slider, label)
         .rect();
@@ -36,7 +43,7 @@ fn raise(h: &mut Editor, label: &str) {
         pos,
         pressed,
         button: egui::PointerButton::Primary,
-        modifiers: Default::default(),
+        modifiers,
     };
     // The live preview can request continuous repaint while a pointer is down.
     for event in [
@@ -46,9 +53,11 @@ fn raise(h: &mut Editor, label: &str) {
         egui::Event::PointerMoved(to),
         press(to, false),
     ] {
+        h.input_mut().modifiers = modifiers;
         h.event(event);
         h.step();
     }
+    h.input_mut().modifiers = egui::Modifiers::default();
     h.run();
 }
 
@@ -147,4 +156,135 @@ fn edit_versions_use_independent_histories() {
     assert_eq!(h.state().develop.working().contrast, 0.);
     h.state_mut().select_version(primary.unwrap());
     assert_eq!(h.state().develop.working().contrast, old);
+}
+
+#[test]
+fn custom_white_balance_returns_to_as_shot() {
+    let mut h = workspace();
+    click(&mut h, "Color");
+    let initial = h.state().develop.working().white_balance;
+    assert_eq!(initial, WhiteBalance::AsShot);
+    click(&mut h, "Custom");
+    let WhiteBalance::Custom { temperature, tint } = h.state().develop.working().white_balance
+    else {
+        panic!("Custom white balance expected")
+    };
+    raise(&mut h, "Temp (K)");
+    raise(&mut h, "Tint");
+    let WhiteBalance::Custom {
+        temperature: changed,
+        tint: shift,
+    } = h.state().develop.working().white_balance
+    else {
+        panic!("Slider lost custom white balance")
+    };
+    assert_ne!(temperature, changed);
+    assert_ne!(tint, shift);
+    click(&mut h, "As shot");
+    assert_eq!(h.state().develop.working().white_balance, initial);
+}
+
+#[test]
+fn fine_drag_and_double_click_reset() {
+    let mut h = workspace();
+    slide(&mut h, "Shadows", egui::Modifiers::SHIFT);
+    let fine = h.state().develop.working().shadows;
+    assert!(fine > 0.);
+    let rail = h
+        .get_by_role_and_label(egui::accesskit::Role::Slider, "Shadows")
+        .rect();
+    primary_clicks(&mut h, rail.left_center() + egui::vec2(24., 0.), 2);
+    assert_eq!(h.state().develop.working().shadows, 0.);
+    raise(&mut h, "Shadows");
+    assert!(fine < h.state().develop.working().shadows * 0.5);
+}
+
+#[test]
+fn reset_preserves_edits_on_other_photo() {
+    let (app, ids) = crate::smoke_helpers::app_with_photos(2);
+    let mut h = editor_for(app);
+    raise(&mut h, "Blacks");
+    let first = h.state().develop.working().clone();
+    assert_ne!(first.blacks, 0.);
+    h.state_mut().session.set_active(ids[1]);
+    h.state_mut().sync_working();
+    h.run();
+    raise(&mut h, "Highlights");
+    assert_ne!(h.state().develop.working().highlights, 0.);
+    click(&mut h, "Reset adjustments");
+    assert_eq!(h.state().develop.working(), &DevelopSettings::default());
+    h.state_mut().session.set_active(ids[0]);
+    h.state_mut().sync_working();
+    assert_eq!(h.state().develop.working(), &first);
+}
+
+fn versions_editor() -> Editor {
+    let mut h = workspace();
+    h.set_size(egui::vec2(1100., 1800.));
+    h.run();
+    h
+}
+
+#[test]
+fn named_snapshot_restores_full_edit() {
+    let mut h = versions_editor();
+    raise(&mut h, "Shadows");
+    raise(&mut h, "Exposure");
+    let saved = h.state().develop.working().clone();
+    click(&mut h, "Versions");
+    click(&mut h, "Snapshots");
+    h.state_mut().snapshot_name_input = "Dusk".into();
+    click(&mut h, "Create snapshot");
+    click(&mut h, "Adjust");
+    raise(&mut h, "Whites");
+    assert_ne!(h.state().develop.working(), &saved);
+    click(&mut h, "Versions");
+    click(&mut h, "Snapshots");
+    click(&mut h, "Restore  (Dusk)");
+    assert_eq!(h.state().develop.working(), &saved);
+}
+
+#[test]
+fn restore_selected_history_and_preserve_alternative() {
+    let mut h = versions_editor();
+    let photo = h.state().session.active_id();
+    let primary = h.state().develop.working_version.unwrap();
+    raise(&mut h, "Highlights");
+    let previous = h.state().develop.working().clone();
+    let entry = &h.state().develop.develop_history[0];
+    let history_id = entry.id;
+    let time = chrono::DateTime::parse_from_rfc3339(&entry.created_at)
+        .unwrap()
+        .with_timezone(&chrono::Local);
+    let label = format!("{}  ·  {}", entry.label, time.format("%Y-%m-%d %H:%M:%S"));
+    raise(&mut h, "Contrast");
+    let current = h.state().develop.working().clone();
+    click(&mut h, "Versions");
+    click(&mut h, "Create version");
+    let alternative = h.state().develop.working_version.unwrap();
+    assert_ne!(alternative, primary);
+    h.state_mut().select_version(primary);
+    h.run();
+    click(&mut h, "History");
+    click(&mut h, &label);
+    assert_eq!(h.state().develop.selected_history, Some(history_id));
+    click(&mut h, &format!("Restore  ({label})"));
+    assert_eq!(h.state().session.active_id(), photo);
+    assert_eq!(h.state().develop.working(), &previous);
+    let name = h
+        .state()
+        .develop
+        .develop_versions
+        .iter()
+        .find(|v| v.id == alternative)
+        .unwrap()
+        .name
+        .clone();
+    click(&mut h, &name);
+    assert_eq!(h.state().develop.working_version, Some(alternative));
+    assert_eq!(h.state().develop.working(), &current);
+    click(&mut h, &format!("Delete  ({name})"));
+    assert_eq!(h.state().develop.working_version, Some(primary));
+    assert_eq!(h.state().develop.working(), &previous);
+    assert_eq!(h.state().develop.develop_versions.len(), 1);
 }

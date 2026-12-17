@@ -52,16 +52,50 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut Ui) {
     match side {
         Side::Top => {
             app.develop_histogram(ui, id);
-            if app.tool_mode() == DevelopToolMode::Edit {
-                app.develop_compare_controls(ui);
-            }
-            let zoom = app.preview_state.zoom();
-            if let Some(p) = zoom.percent() {
-                ui.small(if zoom.is_fit() {
-                    format!("Fit · {p:.0}%")
-                } else {
-                    format!("Zoom · {p:.0}%")
-                });
+            ui.horizontal_wrapped(|ui| {
+                if app.tool_mode() == DevelopToolMode::Edit {
+                    for (shell, label) in [
+                        (ComparisonShell::Single, "Single"),
+                        (ComparisonShell::Wipe, "Wipe"),
+                        (ComparisonShell::Split, "Split"),
+                    ] {
+                        if ui
+                            .selectable_label(app.comparison().shell == shell, label)
+                            .clicked()
+                        {
+                            app.set_comparison_shell(shell);
+                        }
+                    }
+                    if app.comparison().shell == ComparisonShell::Single {
+                        let label = if app.comparison().toggled_before {
+                            "Show after"
+                        } else {
+                            "Show before"
+                        };
+                        if ui.button(label).clicked() {
+                            app.toggle_before();
+                        }
+                    } else {
+                        app.preview_state.before_after_mut().toggled_before = false;
+                    }
+                }
+                let zoom = app.preview_state.zoom();
+                if let Some(p) = zoom.percent() {
+                    ui.label(format!("{p:.0}%"))
+                        .on_hover_text(if zoom.is_fit() {
+                            "Fit to window"
+                        } else {
+                            "Zoom level"
+                        });
+                }
+            });
+            if app.comparison().shell == ComparisonShell::Wipe {
+                ui.spacing_mut().slider_width = ui.available_width();
+                ui.add(
+                    egui::Slider::new(&mut app.preview_state.before_after_mut().wipe, 0.0..=1.0)
+                        .show_value(false),
+                )
+                .on_hover_text("Move comparison divider");
             }
         }
         Side::Right => {
@@ -165,7 +199,7 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui) {
             .keymap
             .gesture_active(MouseGesture::FineAdjust, i.modifiers)
     });
-    ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE).max(80.);
+    ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE - 24.).max(80.);
     for title in ["Light", "Color", "Detail"] {
         egui::CollapsingHeader::new(egui::RichText::new(title).strong().size(15.))
             .id_salt(("adjustments", title))

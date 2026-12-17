@@ -169,6 +169,11 @@ pub(crate) fn slider_with_response(
     // even when egui re-runs a frame (a sizing pass would otherwise double-apply a
     // relative delta). Coarse drags keep the absolute mapping, incl. click-to-jump.
     let float = crate::v2_develop::slider_start(ui);
+    // Reserve a stable numeric slot as the sign and decimal places change.
+    let spacing = ui.spacing().interact_size.x;
+    if float.is_some() {
+        ui.spacing_mut().interact_size.x = 72.;
+    }
     let resp = ui.add(
         egui::Slider::from_get_set(lo..=hi, |set| {
             if let Some(new_abs) = set {
@@ -194,6 +199,9 @@ pub(crate) fn slider_with_response(
             }
         }),
     );
+    if float.is_some() {
+        ui.spacing_mut().interact_size.x = spacing;
+    }
     crate::v2_develop::slider_end(ui, float, &resp);
     let resp = match slider_description(label) {
         Some(desc) => resp.on_hover_text(desc),

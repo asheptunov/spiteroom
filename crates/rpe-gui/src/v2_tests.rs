@@ -57,7 +57,7 @@ fn back_restores_grid_and_preserves_edits() {
     assert_eq!(h.state().asset(id).unwrap().cull.flag, Flag::Pick);
     h.step();
     assert_eq!(h.state().develop.working().shadows, 36.);
-    h.get_by_label("← Back").click();
+    h.get_by_label("Back").click();
     h.run();
     assert_eq!(h.state().session.module(), Module::Library);
     h.get_by_label("Library");
@@ -90,4 +90,130 @@ fn empty_library_offers_import() {
     let h = gallery(RpeApp::new(Catalog::open_in_memory().unwrap()));
     h.get_by_label("Your library is empty");
     h.get_by_label("Import photos…");
+}
+
+#[test]
+fn full_screen_and_original_hold_preserve_the_working_edit() {
+    let (app, _) = app_with_photos(2);
+    let mut h = gallery(app);
+    primary_clicks(&mut h, pos2(160., 125.), 2);
+    h.state_mut().develop.working_mut().shadows = 36.;
+    h.state_mut().stage_working(DevelopAction::Auto);
+    h.step();
+    h.key_press(egui::Key::F);
+    h.run();
+    assert!(h.state().preview_state.filmstrip().fullscreen());
+    h.key_down(egui::Key::Backslash);
+    h.step();
+    assert!(h.state().comparison().holding_before);
+    h.key_up(egui::Key::Backslash);
+    h.step();
+    assert_eq!(h.state().comparison().display(), DisplayImage::After);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().preview_state.filmstrip().fullscreen());
+    assert_eq!(h.state().develop.working().shadows, 36.);
+    h.get_by_label("Back");
+}
+
+#[test]
+fn zoom_pan_and_fit_on_the_inset_canvas() {
+    let (app, _) = app_with_photos(1);
+    let mut h = Harness::new_ui_state(
+        |ui, app: &mut RpeApp| {
+            let ctx = ui.ctx().clone();
+            app.handle_keys(&ctx);
+            let texture = ctx.load_texture(
+                "zoom source",
+                egui::ColorImage::filled([64, 64], Color32::GRAY),
+                egui::TextureOptions::default(),
+            );
+            let rect = v2_glass::inset(ui.max_rect(), true);
+            let mut inner = ui.new_child(UiBuilder::new().max_rect(rect));
+            inner.set_clip_rect(rect);
+            app.paint_photo(
+                true,
+                &mut inner,
+                &ctx,
+                PreviewFrame {
+                    full: vec2(4000., 3000.),
+                    after_tex: &texture,
+                    before_tex: None,
+                    compare: app.comparison(),
+                    clip_source: None,
+                    clip_generation: 0,
+                },
+            );
+        },
+        app,
+    );
+    h.set_size(vec2(1000., 800.));
+    h.run();
+    h.key_press(egui::Key::Space);
+    h.run();
+    let percent = |app: &RpeApp| app.preview_state.zoom().percent().unwrap();
+    assert_eq!(percent(h.state()), 100.);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Equals);
+    h.run();
+    assert!(percent(h.state()) > 100.);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Minus);
+    h.run();
+    assert_eq!(percent(h.state()), 100.);
+    for sign in [1., -1.] {
+        for _ in 0..10 {
+            crate::smoke_helpers::drag_pointer(
+                &mut h,
+                pos2(500., 400.),
+                pos2(500., 400.) + vec2(490., 390.) * sign,
+            );
+        }
+        let center = h.state().preview_state.zoom().center();
+        assert!((0.5 - center.x) * sign > 0.3 && (0.5 - center.y) * sign > 0.3);
+        assert!(!h.ctx.input(|i| i.pointer.any_down()));
+    }
+    h.key_press(egui::Key::Space);
+    h.run();
+    assert!(h.state().preview_state.zoom().is_fit());
+    assert_eq!(
+        h.state().preview_state.zoom().center(),
+        egui::Vec2::splat(0.5)
+    );
+}
+
+#[test]
+fn real_lens_drags_shadows_without_moving_the_active_rail() {
+    let (app, _) = app_with_photos(2);
+    let mut h = gallery(app);
+    primary_clicks(&mut h, pos2(160., 125.), 2);
+    h.event(egui::Event::PointerMoved(pos2(1225., 410.)));
+    h.run_steps(30);
+    let rail = |h: &Harness<'static, RpeApp>| {
+        h.get_by_role_and_label(egui::accesskit::Role::Slider, "Shadows")
+            .rect()
+    };
+    let rect = rail(&h);
+    assert!(rect.right() < 1280. && rect.left() > 800.);
+    let from = rect.left_center() + vec2(82., 0.);
+    let to = from + vec2(39., 0.);
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: Default::default(),
+    };
+    for event in [
+        egui::Event::PointerMoved(from),
+        press(from, true),
+        egui::Event::PointerMoved(from.lerp(to, 0.5)),
+        egui::Event::PointerMoved(to),
+    ] {
+        h.event(event);
+        h.step();
+    }
+    h.run_steps(3);
+    assert_eq!(rail(&h), rect);
+    assert!(h.state().develop.working().shadows > 0.);
+    h.event(press(to, false));
+    h.run_steps(3);
+    assert_eq!(h.state().develop.history.undo.len(), 1);
 }

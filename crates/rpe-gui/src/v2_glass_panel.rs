@@ -47,6 +47,7 @@ pub(super) fn show(
         .interactable(open);
     area.show(ctx, |ui| {
         let style = ui.style_mut();
+        style.visuals = egui::Visuals::dark();
         style.spacing.item_spacing = vec2(7., 7.);
         style.spacing.button_padding = vec2(9., 5.);
         style.spacing.interact_size.y = 27.;
@@ -65,6 +66,17 @@ pub(super) fn show(
         let painter = ui.painter().clone();
         if !open {
             ui.disable();
+        }
+        // Clip the emerging content to the moving edge, including reverse transitions.
+        let button = Rect::from_center_size(anchor, Vec2::splat(46.));
+        let expanding = |full: Rect| {
+            Rect::from_min_max(button.min.lerp(full.min, t), button.max.lerp(full.max, t))
+        };
+        if t < 1. {
+            let last = ctx
+                .data(|d| d.get_temp::<Rect>(id.with("bounds")))
+                .unwrap_or(button);
+            ui.set_clip_rect(ui.clip_rect().intersect(expanding(last).shrink(6.)));
         }
         ui.set_opacity(t * t);
         let response = egui::Frame::NONE.inner_margin(16).show(ui, |ui| {
@@ -101,16 +113,19 @@ pub(super) fn show(
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, true])
                     .id_salt(label)
-                    .show(ui, |ui| contents(side, ui));
+                    .max_height(ui.available_height())
+                    .show(ui, |ui| {
+                        contents(side, ui);
+                        ui.add_space(5.);
+                    });
             }
         });
         let floating = side == Side::Right
             && ctx.data_mut(|d| d.get_temp::<bool>(key().with("float")).unwrap_or(false));
         if !floating {
             let full = response.response.rect;
-            let button = Rect::from_center_size(anchor, Vec2::splat(46.));
-            let rect =
-                Rect::from_min_max(button.min.lerp(full.min, t), button.max.lerp(full.max, t));
+            ctx.data_mut(|d| d.insert_temp(id.with("bounds"), full));
+            let rect = expanding(full);
             let mut shapes = vec![];
             for (spread, alpha) in [(12., 6), (7., 9), (3., 16)] {
                 shapes.push(Shape::rect_filled(

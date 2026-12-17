@@ -15,7 +15,8 @@ impl RpeApp {
         let gallery = v2::enabled(&ctx);
         if !(gallery
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
-            && (ctx.any_popup_open() || v2_glass::escape(&ctx)))
+            && (ctx.any_popup_open()
+                || (!self.preview_state.filmstrip().fullscreen() && v2_glass::escape(&ctx))))
         {
             self.handle_keys(&ctx);
         }

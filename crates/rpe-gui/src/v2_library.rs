@@ -284,3 +284,7 @@ fn filters(app: &mut RpeApp, ui: &mut egui::Ui) {
         app.group_bar(ui);
     }
 }
+
+#[cfg(test)]
+#[path = "v2_library_tests.rs"]
+mod tests;
