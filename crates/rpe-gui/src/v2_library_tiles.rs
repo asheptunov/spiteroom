@@ -4,9 +4,8 @@ use egui::{vec2, Align2, Color32, FontId, Rect, ScrollArea, Stroke, StrokeKind};
 
 pub(super) struct Collection {
     pub(super) filter: ImportFilter,
-    cover: AssetId,
-    name: String,
-    count: usize,
+    pub(super) ids: Vec<AssetId>,
+    pub(super) name: String,
 }
 
 pub(super) fn collections(visible: &[&Asset], imports: &[ImportInfo]) -> Vec<Collection> {
@@ -25,13 +24,12 @@ pub(super) fn collections(visible: &[&Asset], imports: &[ImportInfo]) -> Vec<Col
                 .unwrap_or_else(|| "Earlier photos".into());
             groups.push(Collection {
                 filter,
-                cover: a.id,
+                ids: Vec::new(),
                 name,
-                count: 0,
             });
             groups.len() - 1
         });
-        groups[i].count += 1;
+        groups[i].ids.push(a.id);
     }
     groups
 }
@@ -45,25 +43,30 @@ fn size(ui: &egui::Ui) -> (usize, egui::Vec2) {
 
 pub(super) fn overviews(app: &mut RpeApp, ui: &mut egui::Ui, groups: &[Collection]) {
     let (cols, cell) = size(ui);
-    ScrollArea::vertical().id_salt("v2-imports").show_rows(
-        ui,
-        cell.y,
-        groups.len().div_ceil(cols),
-        |ui, range| {
-            for row in range {
+    let pad = padding(ui);
+    let stride = cell.y + ui.spacing().item_spacing.y;
+    let rows = groups.len().div_ceil(cols);
+    ScrollArea::vertical()
+        .id_salt("v2-imports")
+        .show_viewport(ui, |ui, viewport| {
+            ui.set_min_height(pad * 2. + stride * rows as f32);
+            let first = ((viewport.top() - pad) / stride).floor() as usize;
+            let last = ((viewport.bottom() - pad) / stride).ceil() as usize;
+            ui.add_space(pad + first as f32 * stride);
+            for row in first..last.min(rows) {
                 ui.horizontal(|ui| {
                     for group in groups.iter().skip(row * cols).take(cols) {
-                        let subtitle = format!("{} photos", group.count);
-                        if tile(app, ui, group.cover, cell, Some((&group.name, &subtitle)))
-                            .clicked()
-                        {
-                            app.set_library_filter(Some(LibraryFilter::Import(group.filter)));
-                        }
+                        let subtitle = format!("{} photos", group.ids.len());
+                        let response = ui
+                            .push_id(("collection", group.ids[0]), |ui| {
+                                tile(app, ui, group.ids[0], cell, Some((&group.name, &subtitle)))
+                            })
+                            .inner;
+                        select::collection(app, ui, groups, group, &response);
                     }
                 });
             }
-        },
-    );
+        });
 }
 
 enum Row<'a> {
@@ -76,7 +79,8 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
     let mut rows = Vec::new();
     let mut offsets = Vec::new();
     let gap = ui.spacing().item_spacing.y;
-    let mut y = 0.;
+    let pad = padding(ui);
+    let mut y = pad;
     for (key, ids) in sections {
         if app.browse.grouping().0.is_some() {
             offsets.push(y);
@@ -97,7 +101,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
         .id_salt("v2-gallery")
         .show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
-            ui.set_min_height(y);
+            ui.set_min_height(y + pad);
             let start = offsets
                 .partition_point(|&at| at <= viewport.top())
                 .saturating_sub(1);
@@ -117,9 +121,9 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                     |ui| match rows[i] {
                         Row::Header(key, count) => {
                             let caret = if app.browse.is_collapsed(key) {
-                                "▶"
+                                "+"
                             } else {
-                                "▼"
+                                "−"
                             };
                             if ui
                                 .selectable_label(
@@ -134,12 +138,13 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                         Row::Tiles(ids) => {
                             for &id in ids {
                                 let response = tile(app, ui, id, cell, None);
-                                if response.clicked() || response.double_clicked() {
+                                if response.clicked() {
+                                    let open = select::opens(ui, &response, id, false);
                                     app.on_thumb_click(
                                         ui,
                                         id,
                                         &dedup_section_order(sections),
-                                        response.double_clicked(),
+                                        open,
                                     );
                                 }
                             }
@@ -172,7 +177,7 @@ fn tile(
         flag_glyph(a.cull.flag)
     );
     let (title, caption) = collection.unwrap_or((&name, &summary));
-    let selected = collection.is_none() && app.session.is_selected(id);
+    let selected = app.session.is_selected(id);
     let key = ThumbKey::Asset(id, a.path.clone());
     let (tex, pending) = app.thumbs.lookup(key, true);
     let paint = ui.painter_at(rect);
@@ -202,6 +207,9 @@ fn tile(
     if let Some(tex) = tex {
         let fitted =
             Rect::from_center_size(image.center(), fit_size(tex.size_vec2(), image.size()));
+        if app.session.module() == Module::Library {
+            v2_glass::tile(ui, tex.id(), fitted);
+        }
         paint.image(
             tex.id(),
             fitted,
@@ -275,6 +283,13 @@ pub(super) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
             }
         }
     });
+}
+
+fn padding(ui: &egui::Ui) -> f32 {
+    ui.data(|d| {
+        d.get_temp(egui::Id::new("gallery padding"))
+            .unwrap_or_default()
+    })
 }
 
 #[cfg(test)]

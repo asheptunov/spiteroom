@@ -577,6 +577,7 @@ pub fn paint(
     crop: &Crop,
     bounds: egui::Rect,
     straightening: bool,
+    shade: bool,
 ) {
     let r = crop_screen_rect(img, crop);
     let dim = egui::Color32::from_black_alpha(120);
@@ -595,7 +596,7 @@ pub fn paint(
             egui::pos2(outer.right(), r.bottom()),
         ),
     ] {
-        if band.is_positive() {
+        if shade && band.is_positive() {
             painter.rect_filled(band, 0.0, dim);
         }
     }

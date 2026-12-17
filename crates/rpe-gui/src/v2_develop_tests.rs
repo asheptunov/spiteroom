@@ -13,6 +13,7 @@ fn editor_for(app: RpeApp) -> Editor {
             ui.columns(3, |cols| {
                 masks(app, &mut cols[0]);
                 panel(app, Side::Top, &mut cols[1]);
+                comparison_controls(app, &mut cols[1]);
                 panel(app, Side::Right, &mut cols[2]);
             });
             finish(app, ui.ctx());
@@ -80,6 +81,7 @@ fn one_shadow_drag_is_one_undoable_edit() {
 #[test]
 fn scopes_survive_editing_and_comparison() {
     let mut h = workspace();
+    click(&mut h, "Waveform");
     click(&mut h, "RGB");
     raise(&mut h, "Exposure");
     assert!(h.state().develop.working().exposure > 0.);

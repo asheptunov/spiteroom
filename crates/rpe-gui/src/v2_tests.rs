@@ -12,10 +12,46 @@ fn gallery(mut app: RpeApp) -> Harness<'static, RpeApp> {
         },
         app,
     );
+    // Match the eframe startup boundary. The built-in egui zoom would
+    // otherwise consume Command+Shift+Plus before the app keymap.
+    h.ctx.options_mut(|o| o.zoom_with_keyboard = false);
     enable(&h.ctx, true);
     h.set_size(vec2(1280., 820.));
     h.run();
     h
+}
+
+#[test]
+fn one_touch_opens_a_photo_while_one_mouse_click_selects() {
+    let (app, ids) = app_with_photos(4);
+    let mut h = gallery(app);
+    primary_clicks(&mut h, pos2(168., 160.), 1);
+    assert_eq!(h.state().session.module(), Module::Library);
+    let pos = pos2(370., 160.);
+    h.input_mut().events.push(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(0),
+            phase: if pressed {
+                egui::TouchPhase::Start
+            } else {
+                egui::TouchPhase::End
+            },
+            pos,
+            force: None,
+        });
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.step();
+    }
+    h.run();
+    assert_eq!(h.state().session.module(), Module::Develop);
+    assert_ne!(h.state().session.active_id(), Some(ids[0]));
 }
 
 #[test]
@@ -98,12 +134,62 @@ fn larger_interface_keeps_photo_zoom_and_restores_classic_scale() {
     h.get_by_label_contains("Interface size").click();
     h.run();
     h.get_by_label("130%").click();
-    h.run();
+    h.run_steps(14);
     assert_eq!(h.ctx.zoom_factor(), 1.3);
     assert!(h.state().preview_state.zoom().is_fit());
     enable(&h.ctx, false);
     h.run();
     assert_eq!(h.ctx.zoom_factor(), 1.);
+}
+
+#[test]
+fn side_buttons_restore_the_open_photo_and_branch_on_new_navigation() {
+    let (app, _) = app_with_photos(4);
+    let mut h = gallery(app);
+    primary_clicks(&mut h, pos2(165., 145.), 2);
+    let id = h.state().session.active_id();
+    let travel = |h: &mut Harness<'static, RpeApp>, button| {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: pos2(400., 400.),
+                button,
+                pressed,
+                modifiers: Default::default(),
+            });
+            h.step();
+        }
+        h.run_steps(12);
+    };
+    travel(&mut h, egui::PointerButton::Extra1);
+    assert_eq!(h.state().session.module(), Module::Library);
+    h.get_by_label("Forward");
+    travel(&mut h, egui::PointerButton::Extra2);
+    assert_eq!(h.state().session.module(), Module::Develop);
+    assert_eq!(h.state().session.active_id(), id);
+    travel(&mut h, egui::PointerButton::Extra1);
+    primary_clicks(&mut h, pos2(390., 145.), 2);
+    h.run_steps(12);
+    assert_ne!(h.state().session.active_id(), id);
+    assert!(!navigation::can_forward(h.state(), &h.ctx));
+}
+
+#[test]
+fn size_shortcuts_do_not_zoom_the_photo() {
+    let (app, _) = app_with_photos(1);
+    let mut h = gallery(app);
+    primary_clicks(&mut h, pos2(165., 145.), 2);
+    let mods = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    for key in [egui::Key::Plus, egui::Key::Equals, egui::Key::Minus] {
+        h.key_press_modifiers(mods, key);
+        h.run_steps(12);
+        assert!(h.state().preview_state.zoom().is_fit());
+    }
+    assert_eq!(h.ctx.zoom_factor(), 1.15);
+    for _ in 0..8 {
+        step_size(&h.ctx, true);
+        h.step();
+    }
+    assert_eq!(h.ctx.zoom_factor(), 2.);
 }
 
 #[test]

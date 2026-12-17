@@ -4,8 +4,26 @@ use std::time::Duration;
 
 #[path = "v2_glass_paint.rs"]
 mod paint;
+pub(crate) use paint::rim;
+#[path = "v2_frost.rs"]
+mod frost;
 #[path = "v2_glass_panel.rs"]
 mod panel;
+pub(crate) use frost::{option, outgoing, prepare, surface, tile, tiny, Tile};
+
+pub(crate) fn canvas_inset(ctx: &Context, outer: Rect, photo: bool) -> Rect {
+    let mut inner = inset(outer, photo);
+    let t = ctx.animate_bool_with_time(
+        key().with("headroom"),
+        photo && state(ctx).open(Side::Top),
+        0.19,
+    );
+    if photo {
+        let top = outer.top() + 108f32.min(outer.height() * 0.36);
+        inner.min.y += (top - inner.min.y).max(0.) * t;
+    }
+    inner
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Side {

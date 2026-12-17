@@ -50,54 +50,7 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut Ui) {
         return;
     }
     match side {
-        Side::Top => {
-            app.develop_histogram(ui, id);
-            ui.horizontal_wrapped(|ui| {
-                if app.tool_mode() == DevelopToolMode::Edit {
-                    for (shell, label) in [
-                        (ComparisonShell::Single, "Single"),
-                        (ComparisonShell::Wipe, "Wipe"),
-                        (ComparisonShell::Split, "Split"),
-                    ] {
-                        if ui
-                            .selectable_label(app.comparison().shell == shell, label)
-                            .clicked()
-                        {
-                            app.set_comparison_shell(shell);
-                        }
-                    }
-                    if app.comparison().shell == ComparisonShell::Single {
-                        let label = if app.comparison().toggled_before {
-                            "Show after"
-                        } else {
-                            "Show before"
-                        };
-                        if ui.button(label).clicked() {
-                            app.toggle_before();
-                        }
-                    } else {
-                        app.preview_state.before_after_mut().toggled_before = false;
-                    }
-                }
-                let zoom = app.preview_state.zoom();
-                if let Some(p) = zoom.percent() {
-                    ui.label(format!("{p:.0}%"))
-                        .on_hover_text(if zoom.is_fit() {
-                            "Fit to window"
-                        } else {
-                            "Zoom level"
-                        });
-                }
-            });
-            if app.comparison().shell == ComparisonShell::Wipe {
-                ui.spacing_mut().slider_width = ui.available_width();
-                ui.add(
-                    egui::Slider::new(&mut app.preview_state.before_after_mut().wipe, 0.0..=1.0)
-                        .show_value(false),
-                )
-                .on_hover_text("Move comparison divider");
-            }
-        }
+        Side::Top => crate::v2_scopes::show(ui, app),
         Side::Right => {
             let ctx = ui.ctx().clone();
             let key = drag_key();
@@ -119,23 +72,57 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut Ui) {
     }
 }
 
+pub(crate) fn comparison_controls(app: &mut RpeApp, ui: &mut Ui) {
+    if let Some(shell) = v2::segment(
+        ui,
+        ui.id().with("compare"),
+        app.comparison().shell,
+        &[
+            (ComparisonShell::Single, "Single"),
+            (ComparisonShell::Wipe, "Wipe"),
+            (ComparisonShell::Split, "Split"),
+        ],
+    ) {
+        app.set_comparison_shell(shell);
+        app.preview_state.before_after_mut().toggled_before = false;
+    }
+    if app.comparison().shell == ComparisonShell::Single {
+        if ui
+            .button(if app.comparison().toggled_before {
+                "Show after"
+            } else {
+                "Show before"
+            })
+            .clicked()
+        {
+            app.toggle_before();
+        }
+    } else if app.comparison().shell == ComparisonShell::Wipe {
+        ui.spacing_mut().slider_width = ui.available_width();
+        ui.add(
+            egui::Slider::new(&mut app.preview_state.before_after_mut().wipe, 0.0..=1.)
+                .show_value(false),
+        )
+        .on_hover_text("Move comparison divider");
+    }
+}
+
 fn editor(app: &mut RpeApp, id: AssetId, ui: &mut Ui) {
-    ui.horizontal_wrapped(|ui| {
-        for (mode, label) in [
+    if let Some(mode) = v2::segment(
+        ui,
+        ui.id().with("editor mode"),
+        app.tool_mode(),
+        &[
             (DevelopToolMode::Edit, "Adjust"),
             (DevelopToolMode::Crop, "Crop"),
             (DevelopToolMode::Mask, "Mask"),
             (DevelopToolMode::Versions, "Versions"),
-        ] {
-            if ui
-                .selectable_label(app.tool_mode() == mode, label)
-                .clicked()
-                && app.tool_mode() != mode
-            {
-                app.set_develop_tool_mode(mode);
-            }
+        ],
+    ) {
+        if app.tool_mode() != mode {
+            app.set_develop_tool_mode(mode);
         }
-    });
+    }
     ui.separator();
     match app.tool_mode() {
         DevelopToolMode::Crop => app.develop_crop_controls(ui),

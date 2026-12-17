@@ -2,11 +2,16 @@
 //! first collections: drill into one with the existing catalog filter.
 use super::*;
 use crate::v2_glass::{close, Side};
+#[path = "v2_library_filter.rs"]
+mod filter;
 #[path = "v2_library_review.rs"]
 mod review;
+#[path = "v2_library_select.rs"]
+mod select;
 #[path = "v2_library_tiles.rs"]
 mod tiles;
 pub(crate) use review::{review_action, step, Review};
+pub(crate) use select::{comparing, selected, source};
 
 const LABELS: [(ColorLabel, &str); 6] = [
     (ColorLabel::Red, "Red"),
@@ -18,6 +23,9 @@ const LABELS: [(ColorLabel, &str); 6] = [
 ];
 
 pub(crate) fn title(app: &RpeApp, _ctx: &egui::Context) -> (String, String, bool) {
+    if comparing(app) {
+        return ("Compare".into(), "Original previews".into(), true);
+    }
     let scope = app.browse.library_filter();
     let name = match scope {
         Some(LibraryFilter::Folder(rpe_catalog::FolderFilter::Known(path))) => path
@@ -65,6 +73,9 @@ fn import_name(info: &ImportInfo) -> String {
 }
 
 pub(crate) fn back(app: &mut RpeApp, _ctx: &egui::Context) {
+    if app.review.pair.take().is_some() {
+        return;
+    }
     if app.browse.library_filter().is_some() {
         app.set_library_filter(None);
     } else {
@@ -75,6 +86,13 @@ pub(crate) fn back(app: &mut RpeApp, _ctx: &egui::Context) {
 pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
     app.review.finish();
     app.thumbs.pump(ui.ctx());
+    if let Some(pair) = app.review.pair {
+        if pair.iter().all(|id| app.asset(*id).is_some()) {
+            select::compare(app, ui, pair);
+            return;
+        }
+        app.review.pair = None;
+    }
     if app.assets.is_empty() {
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * 0.5 - 38.).max(0.));
@@ -100,43 +118,47 @@ pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
     }
     if app.review.collections && app.browse.library_filter().is_none() {
         let collections = tiles::collections(&visible, &app.imports);
-        tiles::overviews(app, ui, &collections);
+        spill(ui, |ui| tiles::overviews(app, ui, &collections));
     } else {
         let sections = app.group_sections(&visible);
-        tiles::gallery(app, ui, &sections);
+        spill(ui, |ui| tiles::gallery(app, ui, &sections));
     }
 }
 
 pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
     match (app.session.module(), side) {
         (Module::Library, Side::Left) => {
-            ui.horizontal_wrapped(|ui| {
-                for (collections, label) in [(false, "Library"), (true, "Collections")] {
-                    if ui
-                        .selectable_label(
-                            app.review.collections == collections
-                                && app.browse.library_filter().is_none(),
-                            label,
-                        )
-                        .clicked()
-                    {
-                        app.set_library_filter(None);
-                        app.review.collections = collections;
-                        close(ui.ctx());
-                    }
-                }
-            });
+            if let Some(collections) = crate::v2::segment(
+                ui,
+                egui::Id::new("browse destination"),
+                app.review.collections,
+                &[(false, "Library"), (true, "Collections")],
+            ) {
+                app.set_library_filter(None);
+                app.review.collections = collections;
+                app.session.select([]);
+                app.review.anchor = None;
+                app.review.pair = None;
+                close(ui.ctx());
+            }
             ui.separator();
             if ui.button("Import photos…").clicked() {
                 app.open_import_overlay();
                 close(ui.ctx());
             }
             ui.separator();
+            let old = app.browse.library_filter().cloned();
             app.library_sidebar(ui);
+            if old.as_ref() != app.browse.library_filter() {
+                app.review.collections = false;
+                app.review.pair = None;
+                keep_visible(app);
+            }
         }
-        (Module::Library, Side::Top) => filters(app, ui),
+        (Module::Library, Side::Top) => filter::show(app, ui),
         (Module::Library, Side::Right) => properties(app, ui),
         (Module::Library, Side::Bottom) => {
+            select::actions(app, ui);
             let ids = app.selection_order();
             if ui
                 .add_enabled(
@@ -169,7 +191,8 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
 }
 
 fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
-    let n = app.session.selection_len();
+    let n = selected(app);
+    select::compare_button(app, ui);
     ui.label(format!("{n} selected"));
     ui.horizontal_wrapped(|ui| {
         if ui
@@ -214,74 +237,53 @@ fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
     }
 }
 
-fn toggle<T: PartialEq>(ui: &mut egui::Ui, value: &mut Option<T>, option: T, text: &str) {
-    let on = value.as_ref() == Some(&option);
-    if ui.selectable_label(on, text).clicked() {
-        *value = (!on).then_some(option);
+fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
+    let inner = ui.max_rect();
+    let outer = ui.clip_rect();
+    let rect = egui::Rect::from_min_max(
+        egui::pos2(inner.left(), outer.top()),
+        egui::pos2(inner.right(), outer.bottom()),
+    );
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let gap = (inner.top() - outer.top()).max(0.);
+    child.data_mut(|d| d.insert_temp(egui::Id::new("gallery padding"), gap));
+    draw(&mut child);
+    if gap < 1. {
+        return;
+    }
+    for y in [0., 1.] {
+        let mut mesh = egui::Mesh::default();
+        let points = if y == 0. {
+            [outer.top(), inner.top()]
+        } else {
+            [outer.bottom(), inner.bottom()]
+        };
+        for (at, color) in points.into_iter().zip([
+            egui::Color32::from_rgb(33, 33, 35),
+            egui::Color32::TRANSPARENT,
+        ]) {
+            for x in [inner.left(), inner.right()] {
+                mesh.colored_vertex(egui::pos2(x, at), color);
+            }
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(2, 1, 3);
+        ui.painter().add(mesh);
     }
 }
 
-fn filters(app: &mut RpeApp, ui: &mut egui::Ui) {
-    let mut filter = app.browse.cull_filter().clone();
-    let mut op = app.browse.rating_op();
-    ui.horizontal_wrapped(|ui| {
-        let stars = match filter.rating {
-            Some(RatingFilter::AtLeast(n) | RatingFilter::Exactly(n) | RatingFilter::AtMost(n)) => {
-                n
-            }
-            _ => 0,
-        };
-        if ui
-            .button(op.describe())
-            .on_hover_text("Change rating comparison")
-            .clicked()
-        {
-            op = op.cycle();
-            if stars > 0 {
-                filter.rating = Some(op.apply(stars));
-            }
-        }
-        for n in 1..=5 {
-            toggle(ui, &mut filter.rating, op.apply(n), &format!("{n}★"));
-        }
-        toggle(ui, &mut filter.rating, RatingFilter::Unrated, "Unrated");
-    });
-    ui.horizontal_wrapped(|ui| {
-        for (flag, label) in [
-            (Flag::Pick, "Picked"),
-            (Flag::Reject, "Rejected"),
-            (Flag::Unflagged, "Unflagged"),
-        ] {
-            toggle(ui, &mut filter.flag, flag, label);
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        for (label, text) in LABELS {
-            toggle(ui, &mut filter.label, label, text);
-        }
-    });
-    let tags = app.distinct_tags();
-    if !tags.is_empty() {
-        egui::ComboBox::from_id_salt("v2-tags")
-            .selected_text(filter.tag.as_deref().unwrap_or("All tags"))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut filter.tag, None, "All tags");
-                for tag in tags {
-                    toggle(ui, &mut filter.tag, tag.clone(), &tag);
-                }
-            });
-    }
-    if filter.is_active() && ui.button("Clear filters").clicked() {
-        filter = CullFilter::default();
-    }
-    app.browse.set_rating_op(op);
-    if filter != *app.browse.cull_filter() {
-        app.set_cull_filter(filter);
-    }
-    ui.separator();
-    app.sort_bar(ui);
-    if !app.review.collections || app.browse.library_filter().is_some() {
-        app.group_bar(ui);
+// A bulk action in a filtered view must never include hidden photos.
+fn keep_visible(app: &mut RpeApp) {
+    let visible: std::collections::HashSet<_> = app.visible_asset_ids().into_iter().collect();
+    let ids: Vec<_> = app
+        .session
+        .selection()
+        .iter()
+        .copied()
+        .filter(|id| visible.contains(id))
+        .collect();
+    if ids.len() != app.session.selection_len() {
+        app.session.select(ids);
     }
 }
 

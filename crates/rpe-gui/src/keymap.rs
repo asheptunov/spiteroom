@@ -24,7 +24,7 @@ const BACKUP_EXT: &str = "bak";
 /// A file's schema tells load which defaults the user has actually seen, so a
 /// default shipped after they saved can yield to their own binding instead of
 /// invalidating the whole file (#420).
-const CONFIG_SCHEMA: u32 = 2;
+const CONFIG_SCHEMA: u32 = 3;
 
 /// Key binding ids that were given a *default key* after a given schema,
 /// newest first. A file at schema `n` has never shown the user any id listed
@@ -34,15 +34,25 @@ const CONFIG_SCHEMA: u32 = 2;
 /// marker and counts as seen by every file. Ids that ship unbound never
 /// contend for a key, so they do not belong here — `develop.label-purple` and
 /// `develop.label-none` arrived with these but have no default.
-const BINDINGS_SINCE: &[(u32, &[&str])] = &[(
-    2,
-    &[
-        "develop.label-red",
-        "develop.label-yellow",
-        "develop.label-green",
-        "develop.label-blue",
-    ],
-)];
+const BINDINGS_SINCE: &[(u32, &[&str])] = &[
+    (
+        3,
+        &[
+            "app.interface-larger",
+            "app.interface-larger-alt",
+            "app.interface-smaller",
+        ],
+    ),
+    (
+        2,
+        &[
+            "develop.label-red",
+            "develop.label-yellow",
+            "develop.label-green",
+            "develop.label-blue",
+        ],
+    ),
+];
 
 const SCHEMA_KEY: &str = "schema";
 const CROP_TOGGLE_ZOOM_ID: &str = "crop.toggle-zoom";
@@ -80,6 +90,8 @@ pub enum Action {
     ToggleMaskMode,
     NavigatePrevious,
     NavigateNext,
+    InterfaceLarger,
+    InterfaceSmaller,
     ZoomIn,
     ZoomOut,
     ToggleZoom,
@@ -129,6 +141,8 @@ impl Action {
             Action::ToggleMaskMode => "Toggle masking".into(),
             Action::NavigatePrevious => "Previous photo".into(),
             Action::NavigateNext => "Next photo".into(),
+            Action::InterfaceLarger => "Increase interface size".into(),
+            Action::InterfaceSmaller => "Decrease interface size".into(),
             Action::ZoomIn => "Zoom in".into(),
             Action::ZoomOut => "Zoom out".into(),
             Action::ToggleZoom => "Toggle zoom".into(),
@@ -161,6 +175,8 @@ impl Action {
         match self {
             Action::Undo
             | Action::Redo
+            | Action::InterfaceLarger
+            | Action::InterfaceSmaller
             | Action::ToggleDebugOverlay
             | Action::OpenImport
             | Action::CheckForUpdates
@@ -205,6 +221,8 @@ impl fmt::Display for Action {
             Action::ToggleMaskMode => f.write_str("toggle-mask"),
             Action::NavigatePrevious => f.write_str("previous-photo"),
             Action::NavigateNext => f.write_str("next-photo"),
+            Action::InterfaceLarger => f.write_str("interface-larger"),
+            Action::InterfaceSmaller => f.write_str("interface-smaller"),
             Action::ZoomIn => f.write_str("zoom-in"),
             Action::ZoomOut => f.write_str("zoom-out"),
             Action::ToggleZoom => f.write_str("toggle-zoom"),
@@ -249,6 +267,8 @@ impl FromStr for Action {
             "toggle-mask" => return Ok(Action::ToggleMaskMode),
             "previous-photo" => return Ok(Action::NavigatePrevious),
             "next-photo" => return Ok(Action::NavigateNext),
+            "interface-larger" => return Ok(Action::InterfaceLarger),
+            "interface-smaller" => return Ok(Action::InterfaceSmaller),
             "zoom-in" => return Ok(Action::ZoomIn),
             "zoom-out" => return Ok(Action::ZoomOut),
             "toggle-zoom" => return Ok(Action::ToggleZoom),
@@ -538,6 +558,24 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         default: Some(Chord::command(Key::Y)),
     },
     KeyBindingDef {
+        id: "app.interface-larger",
+        context: InputContext::App,
+        action: Action::InterfaceLarger,
+        default: Some(Chord::command_shift(Key::Plus)),
+    },
+    KeyBindingDef {
+        id: "app.interface-larger-alt",
+        context: InputContext::App,
+        action: Action::InterfaceLarger,
+        default: Some(Chord::command_shift(Key::Equals)),
+    },
+    KeyBindingDef {
+        id: "app.interface-smaller",
+        context: InputContext::App,
+        action: Action::InterfaceSmaller,
+        default: Some(Chord::command_shift(Key::Minus)),
+    },
+    KeyBindingDef {
         id: "app.toggle-debug-overlay",
         context: InputContext::App,
         action: Action::ToggleDebugOverlay,
@@ -741,7 +779,7 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         id: "develop.zoom-in-alt",
         context: InputContext::Develop,
         action: Action::ZoomIn,
-        default: Some(Chord::command_shift(Key::Plus)),
+        default: Some(Chord::command(Key::Plus)),
     },
     KeyBindingDef {
         id: "develop.zoom-out",
@@ -813,7 +851,7 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         id: "crop.zoom-in-alt",
         context: InputContext::Crop,
         action: Action::ZoomIn,
-        default: Some(Chord::command_shift(Key::Plus)),
+        default: Some(Chord::command(Key::Plus)),
     },
     KeyBindingDef {
         id: "crop.zoom-out",

@@ -205,31 +205,39 @@ impl RpeApp {
                 // One menu for every AI selection (#236), rather than a button
                 // per target — the Add row is already wide, and this is the
                 // shape Lightroom's "Create Mask" list uses.
-                ui.menu_button("AI Select ⏷", |ui| {
-                    for ai in subject_select::AiTarget::ALL {
-                        if ui
-                            .add_enabled(!subject_busy, egui::Button::new(ai.label()))
-                            .on_hover_text(ai.tooltip())
-                            .clicked()
-                        {
-                            self.subject_error = None;
-                            self.subject.start(
-                                ui.ctx(),
-                                path.clone(),
-                                self.develop.working().clone(),
-                                subject_select::SubjectTarget {
-                                    asset: *id,
-                                    kind: subject_select::SubjectTargetKind::NewMask,
-                                    // A new mask's single component is the base; op is ignored.
-                                    op: CombineOp::Add,
-                                    ai,
-                                    anchor: self.develop.working().crop.unwrap_or_default(),
-                                },
-                            );
-                            ui.close();
+                ui.menu_button(
+                    if crate::v2::enabled(ui.ctx()) {
+                        "AI Select"
+                    } else {
+                        "AI Select ⏷"
+                    },
+                    |ui| {
+                        crate::v2::menu(ui);
+                        for ai in subject_select::AiTarget::ALL {
+                            if ui
+                                .add_enabled(!subject_busy, egui::Button::new(ai.label()))
+                                .on_hover_text(ai.tooltip())
+                                .clicked()
+                            {
+                                self.subject_error = None;
+                                self.subject.start(
+                                    ui.ctx(),
+                                    path.clone(),
+                                    self.develop.working().clone(),
+                                    subject_select::SubjectTarget {
+                                        asset: *id,
+                                        kind: subject_select::SubjectTargetKind::NewMask,
+                                        // A new mask's single component is the base; op is ignored.
+                                        op: CombineOp::Add,
+                                        ai,
+                                        anchor: self.develop.working().crop.unwrap_or_default(),
+                                    },
+                                );
+                                ui.close();
+                            }
                         }
-                    }
-                });
+                    },
+                );
             }
         });
 

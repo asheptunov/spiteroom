@@ -27,6 +27,7 @@ impl RpeApp {
         // calling `self.preview_state.zoom().pan`. Field-level borrows keep those disjoint,
         // exactly as they were when the payload was its own field — no clone
         // of `CropEdit` is needed to escape the borrow.
+        let gallery = crate::v2::enabled(ctx);
         let Some(edit) = self.canvas.crop_mut() else {
             return;
         };
@@ -102,6 +103,7 @@ impl RpeApp {
         // A pan drags the view, not the crop-edit state, so it's applied
         // outside `edit`'s borrow.
         let mut pan_delta = None;
+        let mut paint_rect = img_rect;
         if resp.dragged() {
             match edit.active {
                 Some(CropDrag::Resize { handle: h, shift_k }) => {
@@ -163,7 +165,16 @@ impl RpeApp {
                     } else {
                         shift_k
                     };
-                    edit.crop = crop::drag(edit.crop, h, dx, dy, k, aspect);
+                    if gallery && h == crop::Handle::Move {
+                        let old = edit.crop;
+                        edit.crop = crop::move_clamped(old, -dx, -dy, aspect);
+                        crate::ui_preview::framing::move_image(ctx, old, edit.crop);
+                        paint_rect = img_rect.translate(
+                            egui::vec2(old.x - edit.crop.x, old.y - edit.crop.y) * img_rect.size(),
+                        );
+                    } else {
+                        edit.crop = crop::drag(edit.crop, h, dx, dy, k, aspect);
+                    }
                 }
                 Some(CropDrag::Rotate { base, start_ptr }) => {
                     if let Some(p) = resp.interact_pointer_pos() {
@@ -251,7 +262,14 @@ impl RpeApp {
             edit.active,
             Some(CropDrag::Rotate { .. } | CropDrag::Ruler { .. })
         );
-        crop::paint(ui.painter(), img_rect, &edit.crop, bounds, straightening);
+        crop::paint(
+            ui.painter(),
+            paint_rect,
+            &edit.crop,
+            bounds,
+            straightening,
+            !gallery,
+        );
         if let Some(CropDrag::Ruler { start, current }) = edit.active {
             ui.painter().line_segment(
                 [start, current],
@@ -267,6 +285,9 @@ impl RpeApp {
             crop_rotate::paint_rotate_cursor(&painter, center, p);
         }
 
+        if gallery {
+            return;
+        }
         // Only advertise flip when the active ratio can actually flip; append
         // the live angle readout while straightened.
         let mut hint = String::from(

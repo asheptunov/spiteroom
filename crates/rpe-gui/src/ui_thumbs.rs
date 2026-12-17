@@ -34,17 +34,36 @@ impl RpeApp {
                     // Skip any folder living under a collapsed ancestor. Nested
                     // collapses are handled by checking every ancestor, not a
                     // single running prefix (descendants aren't contiguous).
-                    if let Some(path) = &folder.path {
-                        if path
+                    let visible = folder.path.as_ref().is_none_or(|path| {
+                        !path
                             .ancestors()
                             .skip(1)
                             .any(|a| self.settings_flow.settings.collapsed_folders.contains(a))
-                        {
-                            continue;
-                        }
+                    });
+                    let openness = if crate::v2::enabled(ui.ctx()) {
+                        ui.ctx().animate_bool_with_time(
+                            ui.id().with(("folder row", &folder.path)),
+                            visible,
+                            0.15,
+                        )
+                    } else {
+                        f32::from(visible)
+                    };
+                    if openness <= 0.0 {
+                        continue;
                     }
 
-                    ui.horizontal(|ui| {
+                    let row = ui.horizontal(|ui| {
+                        if openness < 1.0 {
+                            ui.disable();
+                            ui.multiply_opacity(openness);
+                            let mut clip = ui.clip_rect();
+                            clip.max.y = clip
+                                .max
+                                .y
+                                .min(ui.cursor().top() + openness * ui.spacing().interact_size.y);
+                            ui.set_clip_rect(clip);
+                        }
                         ui.add_space(folder.depth as f32 * 14.0);
 
                         // Collapse/expand triangle for parent folders; leaves get
@@ -60,13 +79,44 @@ impl RpeApp {
                                 .contains(&path);
                             let glyph = if collapsed { "▸" } else { "▾" };
                             let hint = if collapsed { "Expand" } else { "Collapse" };
-                            let toggled = ui
-                                .add_sized(
+                            let toggled = if crate::v2::enabled(ui.ctx()) {
+                                let response = ui.add_sized(
+                                    [FOLDER_TOGGLE_WIDTH, ui.spacing().interact_size.y],
+                                    egui::Button::new("").frame(false),
+                                );
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::Button,
+                                        ui.is_enabled(),
+                                        format!("{hint} {}", folder.label),
+                                    )
+                                });
+                                let angle = ui.ctx().animate_bool_with_time(
+                                    ui.id().with(("folder", &path)),
+                                    !collapsed,
+                                    0.15,
+                                ) * std::f32::consts::FRAC_PI_2;
+                                let rotation = egui::emath::Rot2::from_angle(angle);
+                                let c = response.rect.center();
+                                let points = [
+                                    egui::vec2(-2., -5.),
+                                    egui::vec2(3., 0.),
+                                    egui::vec2(-2., 5.),
+                                ]
+                                .map(|v| c + rotation * v);
+                                ui.painter().add(egui::Shape::line(
+                                    points.to_vec(),
+                                    (1.7, ui.visuals().text_color()),
+                                ));
+                                response.on_hover_text(hint).clicked()
+                            } else {
+                                ui.add_sized(
                                     [FOLDER_TOGGLE_WIDTH, ui.spacing().interact_size.y],
                                     egui::Button::new(glyph).frame(false),
                                 )
                                 .on_hover_text(hint)
-                                .clicked();
+                                .clicked()
+                            };
                             if toggled {
                                 self.toggle_folder_collapsed(path);
                             }
@@ -94,6 +144,7 @@ impl RpeApp {
                         let hide_label = folder.label.clone();
                         let missing_path = folder.path.clone().filter(|_| recovery_available);
                         response.context_menu(|ui| {
+                            v2::menu(ui);
                             if let Some(path) = &missing_path {
                                 if ui.button("Find missing folder...").clicked() {
                                     ui.close();
@@ -101,7 +152,7 @@ impl RpeApp {
                                 }
                             }
                             if ui
-                                .button("Remove from catalog...")
+                                .button(v2::destructive(ui, "Remove from catalog..."))
                                 .on_hover_text(
                                     "Hide this folder from the library; edits are kept and \
                                      files on disk are untouched",
@@ -113,6 +164,12 @@ impl RpeApp {
                             }
                         });
                     });
+                    if openness < 1.0 {
+                        ui.add_space(
+                            (openness - 1.0)
+                                * (row.response.rect.height() + ui.spacing().item_spacing.y),
+                        );
+                    }
                 }
             });
     }
@@ -128,6 +185,7 @@ impl RpeApp {
     /// so a multi-target reveal wouldn't mean anything; this matches the
     /// Library menu's existing asymmetry (#229).
     pub(crate) fn thumb_context_menu(&mut self, ui: &mut egui::Ui, id: AssetId) {
+        v2::menu(ui);
         let targets = self.context_menu_targets(id);
         if ui.button("Copy to folder...").clicked() {
             ui.close();
@@ -144,7 +202,7 @@ impl RpeApp {
             self.open_export_dialog_for(targets.clone());
         }
         ui.separator();
-        if ui.button("Delete...").clicked() {
+        if ui.button(v2::destructive(ui, "Delete...")).clicked() {
             ui.close();
             self.open_delete_prompt_for(targets);
         }

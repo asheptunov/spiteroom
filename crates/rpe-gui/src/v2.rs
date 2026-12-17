@@ -2,8 +2,33 @@
 use super::*;
 use egui::{pos2, vec2, Color32, Id, Rect, Ui, UiBuilder};
 use v2_glass::Side;
+#[path = "v2_controls.rs"]
+mod controls;
+#[path = "v2_navigation.rs"]
+mod navigation;
 #[path = "v2_theme.rs"]
 mod theme;
+pub(crate) use controls::{icon, menu, segment};
+pub(crate) fn destructive(ui: &Ui, label: &str) -> egui::RichText {
+    let text = egui::RichText::new(label);
+    if enabled(ui.ctx()) {
+        text.color(Color32::from_rgb(255, 132, 129))
+    } else {
+        text
+    }
+}
+const SIZES: [f32; 9] = [0.75, 0.85, 0.95, 1., 1.15, 1.3, 1.5, 1.75, 2.];
+pub(crate) fn step_size(ctx: &egui::Context, larger: bool) {
+    let now = ctx.zoom_factor();
+    let next = if larger {
+        SIZES.into_iter().find(|s| *s > now + 0.001)
+    } else {
+        SIZES.into_iter().rev().find(|s| *s < now - 0.001)
+    };
+    if let Some(size) = next {
+        ctx.set_zoom_factor(size);
+    }
+}
 
 pub(crate) fn enabled(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp(Id::new("gallery")).unwrap_or(false))
@@ -11,6 +36,7 @@ pub(crate) fn enabled(ctx: &egui::Context) -> bool {
 
 pub(crate) fn enable(ctx: &egui::Context, value: bool) {
     if value != enabled(ctx) {
+        navigation::reset(ctx);
         theme::switch(ctx, value);
     }
     ctx.data_mut(|d| d.insert_temp(Id::new("gallery"), value));
@@ -20,17 +46,23 @@ pub(crate) fn enable(ctx: &egui::Context, value: bool) {
 /// Session preference, independent of the scale supplied by each monitor.
 pub(crate) fn interface_size(ui: &mut Ui) {
     ui.menu_button("Interface size", |ui| {
+        menu(ui);
         let current = ui.ctx().zoom_factor();
         if let Some(scale) = ui.ctx().native_pixels_per_point() {
             ui.weak(format!("Display scale  {:.0}%", scale * 100.));
         }
         ui.separator();
-        for (label, factor) in [
-            ("Default", 1.),
-            ("115%", 1.15),
-            ("130%", 1.3),
-            ("150%", 1.5),
-        ] {
+        ui.small(if cfg!(target_os = "macos") {
+            "⌘ Shift + / −"
+        } else {
+            "Ctrl Shift + / −"
+        });
+        for factor in SIZES {
+            let label = if factor == 1. {
+                "Default".to_string()
+            } else {
+                format!("{:.0}%", factor * 100.)
+            };
             if ui
                 .selectable_label((current - factor).abs() < 0.001, label)
                 .clicked()
@@ -43,6 +75,7 @@ pub(crate) fn interface_size(ui: &mut Ui) {
 }
 
 pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
+    navigation::begin(app, ui.ctx());
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(Color32::from_rgb(33, 33, 35)))
         .show_inside(ui, |ui| {
@@ -53,7 +86,7 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
             let inner = if full {
                 outer
             } else {
-                v2_glass::inset(outer, photo)
+                v2_glass::canvas_inset(&ctx, outer, photo)
             };
             let masking = photo && v2_develop::masking(app);
             if !full {
@@ -61,16 +94,19 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
             }
             let mut content =
                 ui.new_child(UiBuilder::new().id_salt(("art", photo)).max_rect(inner));
-            content.set_clip_rect(inner.intersect(ui.clip_rect()));
+            content.set_clip_rect(outer.intersect(ui.clip_rect()));
+            let first = ctx.graphics_mut(|g| g.entry(ui.layer_id()).next_idx());
             if photo {
                 v2_develop::canvas(app, &mut content);
             } else {
                 v2_library::grid(app, &mut content);
             }
             if !full {
+                navigation::animate(app, ui, first, inner);
+                v2_glass::prepare(app, &ctx, photo);
                 header(app, ui, photo);
                 let labels = if !photo {
-                    ["Browse", "Filter", "Properties", "Review"]
+                    ["Browse", "Filter", "Properties", "Actions"]
                 } else if masking {
                     ["Masks", "Scopes", "Adjust", "Rate"]
                 } else {
@@ -124,37 +160,23 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
             .max_rect(Rect::from_min_size(left, vec2(width, 38.)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
-    if back {
-        let response = row
-            .add_sized([78., 40.], egui::Button::new("Back").frame(false))
-            .on_hover_text("Return to the previous view");
-        let c = response.rect.left_center() + vec2(7., 0.);
-        row.painter().add(egui::Shape::line(
-            vec![c + vec2(4., -5.), c + vec2(-1., 0.), c + vec2(4., 5.)],
-            (1.5, Color32::LIGHT_GRAY),
-        ));
-        if response.clicked() {
-            if photo {
-                app.set_develop_tool_mode(DevelopToolMode::Edit);
-                app.session.enter_module(Module::Library);
-            } else {
-                v2_library::back(app, ui.ctx());
-            }
-            v2_glass::close(ui.ctx());
-        }
+    if back && icon(&mut row, "Back", "prev").clicked() {
+        navigation::back(app, ui.ctx());
     }
-    row.vertical_centered_justified(|ui| {
-        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            if subtitle.is_empty() {
-                ui.add_space(5.);
-            }
+    if navigation::can_forward(app, ui.ctx()) && icon(&mut row, "Forward", "next").clicked() {
+        navigation::forward(app, ui.ctx());
+    }
+    if subtitle.is_empty() {
+        row.add(egui::Label::new(egui::RichText::new(&title).heading().strong()).truncate())
+            .on_hover_text(&title);
+    } else {
+        row.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
             ui.add(egui::Label::new(egui::RichText::new(&title).heading().strong()).truncate())
                 .on_hover_text(&title);
-            if !subtitle.is_empty() {
-                ui.add(egui::Label::new(egui::RichText::new(subtitle).small().weak()).truncate());
-            }
+            ui.add(egui::Label::new(egui::RichText::new(subtitle).small().weak()).truncate());
         });
-    });
+    }
     let mut utility = ui.new_child(
         UiBuilder::new()
             .max_rect(Rect::from_min_size(
@@ -164,7 +186,29 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     utility.spacing_mut().interact_size.y = 38.;
+    utility.spacing_mut().item_spacing.x = 5.;
     app.file_menu(&mut utility);
+    let add = icon(&mut utility, "Add", "plus");
+    egui::Popup::menu(&add).show(|ui| {
+        menu(ui);
+        if ui.button("Import photos…").clicked() {
+            app.open_import_overlay();
+            ui.close();
+        }
+        if ui.button("New catalog…").clicked() {
+            app.catalog_flow.request =
+                platform::pick_catalog(true).map(catalog_flow::CatalogRequest::New);
+            ui.close();
+        }
+    });
+    if photo && app.tool_mode() == DevelopToolMode::Edit {
+        let compare = icon(&mut utility, "Compare edits", "compare");
+        egui::Popup::menu(&compare).show(|ui| {
+            menu(ui);
+            ui.set_width(265.);
+            v2_develop::comparison_controls(app, ui);
+        });
+    }
     app.tasks_strip(&mut utility);
     let key = Id::new("gallery status");
     let now = ui.input(|i| i.time);
@@ -188,7 +232,7 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
 fn grid(ui: &Ui, active: bool) {
     let t = ui
         .ctx()
-        .animate_bool_with_time(Id::new("measuring"), active, 0.22);
+        .animate_bool_with_time(Id::new("measuring"), active, 0.42);
     if t <= 0. {
         return;
     }

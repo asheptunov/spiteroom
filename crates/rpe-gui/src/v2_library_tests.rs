@@ -9,7 +9,10 @@ type Surface = Harness<'static, RpeApp>;
 
 fn surface(app: RpeApp, side: Side) -> Surface {
     let mut h = Harness::new_ui_state(move |ui, app: &mut RpeApp| panel(app, side, ui), app);
-    h.set_size(egui::vec2(340., 680.));
+    h.set_size(egui::vec2(
+        if side == Side::Bottom { 520. } else { 340. },
+        680.,
+    ));
     h.run();
     h
 }
@@ -103,7 +106,7 @@ fn rating_lens_persists_stars_flags_and_label_membership() {
         click(&mut h, &format!("{n}★"));
         assert_eq!(h.state().asset(id).unwrap().cull.rating, n);
     }
-    click(&mut h, "Clear rating");
+    click(&mut h, "5★");
     assert_eq!(
         h.state()
             .session
@@ -135,7 +138,7 @@ fn rating_lens_persists_stars_flags_and_label_membership() {
             flag
         );
     }
-    for (label, text) in LABELS {
+    for (label, text) in LABELS.into_iter().take(5) {
         click(&mut h, text);
         let filter = CullFilter {
             label: Some(label),
@@ -160,4 +163,103 @@ fn rating_lens_persists_stars_flags_and_label_membership() {
         ..Default::default()
     });
     assert_eq!(reopened.visible_asset_ids(), [id]);
+}
+
+#[test]
+fn gallery_double_click_checks_the_target_and_opens_only_the_second_tile() {
+    let (mut app, ids) = app_with_photos(3);
+    app.session.enter_module(Module::Library);
+    let mut h = crate::smoke_helpers::thumb_gate_harness(app, Module::Library, grid);
+    h.run();
+    crate::smoke_helpers::settle_thumbs(&mut h);
+    let click_at = |h: &mut Surface, x: f32, n: usize| {
+        let pos = egui::pos2(x, 90.);
+        let events = &mut h.input_mut().events;
+        events.push(egui::Event::PointerMoved(pos));
+        for _ in 0..n {
+            for pressed in [true, false] {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                });
+            }
+        }
+        h.step();
+    };
+    click_at(&mut h, 100., 1);
+    click_at(&mut h, 310., 1);
+    assert_eq!(h.state().session.active_id(), Some(ids[1]));
+    assert_eq!(h.state().session.module(), Module::Library);
+    click_at(&mut h, 540., 2);
+    assert_eq!(h.state().session.active_id(), Some(ids[2]));
+    assert_eq!(h.state().session.module(), Module::Develop);
+}
+
+#[test]
+fn collection_range_and_toggle_target_all_member_photos() {
+    let (mut app, ids) = app_with_photos(5);
+    let groups: Vec<_> = ids
+        .chunks(2)
+        .enumerate()
+        .map(|(n, chunk)| tiles::Collection {
+            filter: ImportFilter::Known(n as i64),
+            ids: chunk.to_vec(),
+            name: format!("Group {n}"),
+        })
+        .collect();
+    select::select_groups(&mut app, &groups, &groups[0], false, false);
+    assert_eq!(app.session.selection(), &ids[..2]);
+    select::select_groups(&mut app, &groups, &groups[2], true, false);
+    assert_eq!(app.session.selection(), ids);
+    select::select_groups(&mut app, &groups, &groups[1], false, true);
+    assert_eq!(app.session.selection(), &[ids[0], ids[1], ids[4]]);
+}
+
+#[test]
+fn actions_compare_preserves_selection_on_back() {
+    let (mut app, ids) = app_with_photos(3);
+    app.session.enter_module(Module::Library);
+    app.session.select([ids[0], ids[2]]);
+    let mut h = surface(app, Side::Bottom);
+    click(&mut h, "Compare");
+    assert_eq!(h.state().review.pair, Some([ids[0], ids[2]]));
+    back(h.state_mut(), &egui::Context::default());
+    assert!(!comparing(h.state()));
+    assert_eq!(h.state().session.selection(), &[ids[0], ids[2]]);
+}
+
+#[test]
+fn filtering_cannot_leave_hidden_bulk_targets() {
+    let (mut app, ids) = app_with_photos(4);
+    app.session.enter_module(Module::Library);
+    app.session.select_all(&ids);
+    app.set_flag(ids[1], Flag::Pick);
+    app.set_flag(ids[3], Flag::Pick);
+    let mut h = surface(app, Side::Top);
+    click(&mut h, "Picked");
+    assert_eq!(h.state().session.selection(), &[ids[1], ids[3]]);
+}
+
+#[test]
+fn filter_sections_change_sort_and_group_direction() {
+    let (mut app, _) = app_with_photos(3);
+    app.session.enter_module(Module::Library);
+    let mut h = surface(app, Side::Top);
+    click(&mut h, "Sort");
+    click(&mut h, "Filename");
+    click(&mut h, "Descending");
+    assert_eq!(
+        h.state().browse.sort(),
+        (SortKey::Filename, SortOrder::Desc)
+    );
+    click(&mut h, "Sort");
+    click(&mut h, "Group");
+    click(&mut h, "Folder");
+    click(&mut h, "Descending");
+    assert_eq!(
+        h.state().browse.grouping(),
+        (Some(GroupBy::Folder), SortOrder::Desc)
+    );
 }

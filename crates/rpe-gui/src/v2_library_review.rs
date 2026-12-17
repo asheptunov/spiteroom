@@ -4,7 +4,9 @@ use super::*;
 
 #[derive(Default)]
 pub(crate) struct Review {
-    pub(super) collections: bool,
+    pub(crate) collections: bool,
+    pub(crate) pair: Option<[AssetId; 2]>,
+    pub(super) anchor: Option<ImportFilter>,
     queue: Vec<AssetId>,
     advance: bool,
     undo: Vec<(AssetId, Action)>,
@@ -148,61 +150,9 @@ pub(super) fn marks(app: &mut RpeApp, ui: &mut egui::Ui) {
     }
 }
 
-pub(super) fn evaluate(app: &mut RpeApp, ui: &mut egui::Ui) {
-    let Some(active) = app.session.active_id() else {
-        return;
-    };
-    let order = app.review.order(app);
-    ui.horizontal_wrapped(|ui| {
-        for (delta, label) in [(-1, "Previous"), (1, "Next")] {
-            let target = neighbor(&order, active, delta);
-            if ui
-                .add_enabled(target.is_some(), egui::Button::new(label))
-                .clicked()
-            {
-                if let Some(id) = target {
-                    app.session.select_single(id);
-                }
-            }
-        }
-        if let Some(i) = order.iter().position(|id| *id == active) {
-            ui.label(format!("{} of {}", i + 1, order.len()));
-        }
-        if app.review.queue.is_empty() {
-            if ui
-                .add_enabled(order.contains(&active), egui::Button::new("Start review"))
-                .clicked()
-            {
-                app.review.queue = order;
-                app.session.select_single(active);
-            }
-        } else if ui.button("Finish review").clicked() {
-            app.review.finish();
-        }
-    });
-    if app.session.selection_len() > 1 {
-        ui.label(format!(
-            "Apply to all {} selected photos",
-            app.session.selection_len()
-        ));
-    }
-    marks(app, ui);
-    if !app.review.queue.is_empty() {
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut app.review.advance, "Auto-advance");
-            if ui
-                .add_enabled(
-                    !app.review.undo.is_empty(),
-                    egui::Button::new("Undo decision"),
-                )
-                .clicked()
-            {
-                undo(app);
-            }
-        });
-    }
-}
+#[path = "v2_library_rate.rs"]
+mod rate;
+pub(super) use rate::evaluate;
 
 #[cfg(test)]
 mod tests {

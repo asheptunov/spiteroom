@@ -40,6 +40,26 @@ pub(crate) fn clip_indicator_color(channels: u8) -> egui::Color32 {
     )
 }
 
+pub(crate) fn clip_summary(hist: &RgbHistogram) -> ClipSummary {
+    // The histogram's own edge bins already tell us per-channel clip
+    // membership (bin 0 = clipped-low, bin `bins-1` = clipped-high) —
+    // cheaper than a second full-image scan just for the triangle
+    // color. This is an OR-across-pixels summary only ("does R clip
+    // anywhere"), not the per-pixel co-occurrence table the image
+    // overlay needs (see `ClipSummary`'s doc comment).
+    let last = hist.r.len().saturating_sub(1);
+    let clips = |bins: &[u32]| bins.first().copied().unwrap_or(0) > 0;
+    let clips_high = |bins: &[u32]| bins.get(last).copied().unwrap_or(0) > 0;
+    ClipSummary {
+        high_channels: (clips_high(&hist.r) as u8) << 2
+            | (clips_high(&hist.g) as u8) << 1
+            | (clips_high(&hist.b) as u8),
+        low_channels: (clips(&hist.r) as u8) << 2
+            | (clips(&hist.g) as u8) << 1
+            | (clips(&hist.b) as u8),
+    }
+}
+
 /// Draw the develop histogram with two passive corner clip-indicator triangles
 /// (bottom-left = shadow/low, top-right = highlight/high), colored by which
 /// channels clip anywhere (`summary`). The triangles don't toggle themselves,
@@ -51,8 +71,20 @@ pub(crate) fn draw_histogram(
     view: HistogramView,
     summary: ClipSummary,
 ) -> Option<ClipEnd> {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 96.0), egui::Sense::click());
+    draw_histogram_strip(ui, hist, view, summary, 96.)
+}
+
+pub(crate) fn draw_histogram_strip(
+    ui: &mut egui::Ui,
+    hist: &RgbHistogram,
+    view: HistogramView,
+    summary: ClipSummary,
+    height: f32,
+) -> Option<ClipEnd> {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click(),
+    );
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, egui::Color32::from_gray(20));
 

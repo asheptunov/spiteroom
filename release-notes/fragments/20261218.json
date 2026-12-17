@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "20261218",
+  "section": "Changed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform."
+}

@@ -13,6 +13,7 @@ impl RpeApp {
             ui.close();
         }
         ui.menu_button("Open Recent", |ui| {
+            v2::menu(ui);
             if self.catalog_flow.preferences.recent.is_empty() {
                 ui.weak("No recent catalogs");
             }

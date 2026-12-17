@@ -97,6 +97,7 @@ mod v2;
 mod v2_develop;
 mod v2_glass;
 mod v2_library;
+mod v2_scopes;
 mod view_types;
 mod widgets_misc;
 mod widgets_sliders;

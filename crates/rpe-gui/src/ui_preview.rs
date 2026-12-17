@@ -5,6 +5,11 @@
 //! architecture budgets.
 
 use super::*;
+#[path = "ui_preview_framing.rs"]
+pub(crate) mod framing;
+pub(crate) fn photo_rect(ctx: &egui::Context) -> Option<egui::Rect> {
+    ctx.data(|d| d.get_temp(egui::Id::new("gallery current photo")))
+}
 
 impl RpeApp {
     /// Draw the develop preview and the zoom readout strip beneath it. The
@@ -55,7 +60,17 @@ impl RpeApp {
         } else {
             egui::Sense::click_and_drag()
         };
-        let (area, resp) = ui.allocate_exact_size(avail, sense);
+        let (inner, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
+        let expand = gallery
+            && (cropping
+                || (!self.preview_state.zoom().is_fit()
+                    && compare.shell != ComparisonShell::Split));
+        let area = if expand {
+            ctx.content_rect().intersect(ui.clip_rect())
+        } else {
+            inner
+        };
+        let resp = ui.interact(area, ui.id().with("photo canvas"), sense);
 
         let ppp = ctx.pixels_per_point();
 
@@ -125,7 +140,18 @@ impl RpeApp {
         }
 
         let (img_rect, percent, fitted) = {
-            let rect = self.preview_state.zoom_mut().image_rect(area, full, ppp);
+            let viewport = if gallery
+                && !self.preview_state.zoom().is_fit()
+                && compare.shell != ComparisonShell::Split
+            {
+                ctx.content_rect()
+            } else {
+                inner
+            };
+            let rect = self
+                .preview_state
+                .zoom_mut()
+                .image_rect(viewport, full, ppp);
             (
                 rect,
                 self.preview_state.zoom().percent().unwrap_or(100.0),
@@ -133,6 +159,16 @@ impl RpeApp {
             )
         };
 
+        if gallery {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("gallery current photo"), img_rect));
+            if let Some(frame) = framing::paint(self, ui, inner, img_rect, after_tex) {
+                if frame.is_positive() {
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("gallery current photo"), frame));
+                    self.crop_interact_and_paint(ui, ctx, frame, area);
+                }
+                return;
+            }
+        }
         let mut image = egui::Image::new(SizedTexture::new(after_tex.id(), img_rect.size()));
         // A straighten angle previews live: the full-frame image is drawn
         // rotated on screen about the crop center — the same pivot and
@@ -315,3 +351,7 @@ impl RpeApp {
         (self.preview_state.filmstrip().height() - FILMSTRIP_METADATA_ROW_HEIGHT).max(1.0)
     }
 }
+
+#[cfg(test)]
+#[path = "ui_preview_qa.rs"]
+mod qa;

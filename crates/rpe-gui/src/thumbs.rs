@@ -87,6 +87,7 @@ pub struct ThumbStore {
     /// Uploaded textures. `None` records a decode that recovered nothing, so a
     /// file with no preview isn't re-requested every frame.
     textures: HashMap<ThumbKey, Option<TextureHandle>>,
+    pub(crate) samples: HashMap<egui::TextureId, crate::v2_glass::Tile>,
     pool: Option<Pool>,
     /// Keys handed to a worker and not yet answered.
     in_flight: HashSet<ThumbKey>,
@@ -182,6 +183,12 @@ impl ThumbStore {
                     &img.rgba,
                 )
             });
+            if let (Some(tex), Some(img)) = (&handle, image.as_ref()) {
+                self.samples.insert(
+                    tex.id(),
+                    crate::v2_glass::tiny(img.width as usize, img.height as usize, &img.rgba),
+                );
+            }
             self.textures.insert(key, handle);
         }
     }
@@ -247,6 +254,7 @@ impl ThumbStore {
     /// N-thumbnail decode.
     pub fn clear(&mut self) {
         self.textures.clear();
+        self.samples.clear();
         self.pending.clear();
         // `in_flight` is intentionally kept: those decodes are already running
         // and their results are still valid for the same key. Clearing it would

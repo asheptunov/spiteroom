@@ -153,6 +153,7 @@ impl RpeApp {
         let mut action = None;
         let mut ai_choice = None;
         let menu = ui.menu_button(label, |ui| {
+            crate::v2::menu(ui);
             ui.set_min_width(150.0);
             ui.label("Choose a mask component");
             ui.separator();

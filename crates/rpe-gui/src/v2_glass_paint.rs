@@ -7,7 +7,7 @@ fn falloff(distance: f32, radius: f32) -> f32 {
 }
 
 // Trace the actual rounded edge so light is confined to the material.
-pub(super) fn rim(out: &mut Vec<Shape>, rect: Rect, pointer: Pos2, alpha: f32) {
+pub(crate) fn rim(out: &mut Vec<Shape>, rect: Rect, pointer: Pos2, alpha: f32) {
     const R: f32 = 21.;
     let centers = rect.shrink(R);
     let mut prev: Option<Pos2> = None;
@@ -78,6 +78,19 @@ pub(super) fn lens(
             c - light * (1. + strength * 2.),
             radius + spread,
             Color32::from_black_alpha(a).gamma_multiply(intensity),
+        );
+    }
+    if let Some(bg) = frost::backdrop(
+        ui.ctx(),
+        Rect::from_center_size(c, Vec2::splat(radius * 2.)),
+        26,
+        intensity,
+    ) {
+        p.add(bg);
+        p.circle_filled(
+            c,
+            radius,
+            Color32::from_black_alpha(98).gamma_multiply(alpha),
         );
     }
     p.circle_filled(c, radius, white(21));

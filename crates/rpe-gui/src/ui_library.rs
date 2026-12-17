@@ -191,11 +191,11 @@ impl RpeApp {
 impl RpeApp {
     pub(crate) fn file_menu(&mut self, ui: &mut egui::Ui) {
         let active = self.session.active_id();
-        ui.menu_button("File", |ui| {
+        let items = |ui: &mut egui::Ui| {
             if v2::enabled(ui.ctx()) {
-                ui.spacing_mut().interact_size.y = 30.;
-                ui.spacing_mut().item_spacing.y = 2.;
+                v2::menu(ui);
                 v2::interface_size(ui);
+                v2_glass::option(ui);
             }
             if ui
                 .button(if v2::enabled(ui.ctx()) {
@@ -233,7 +233,10 @@ impl RpeApp {
             let can_delete = self.session.module() == Module::Library
                 && (!self.session.selection().is_empty() || active.is_some());
             if ui
-                .add_enabled(can_delete, egui::Button::new("Delete Photo(s)…"))
+                .add_enabled(
+                    can_delete,
+                    egui::Button::new(v2::destructive(ui, "Delete Photo(s)…")),
+                )
                 .on_hover_text(
                     "Remove the selected photo(s) from the catalog, or move their \
                              files to the Trash (Delete/Backspace)",
@@ -287,7 +290,17 @@ impl RpeApp {
                 self.open_manage_tags_overlay();
                 ui.close();
             }
-        });
+        };
+        if v2::enabled(ui.ctx()) {
+            let file = v2::icon(ui, "File", "menu");
+            egui::Popup::menu(&file).show(|ui| {
+                egui::ScrollArea::vertical()
+                    .max_height((ui.ctx().content_rect().height() - 85.).max(96.))
+                    .show(ui, items);
+            });
+        } else {
+            ui.menu_button("File", items);
+        }
     }
     pub(crate) fn tasks_strip(&mut self, ui: &mut egui::Ui) {
         // Active background work renders through the shared task

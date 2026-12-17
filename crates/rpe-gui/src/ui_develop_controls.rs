@@ -5,6 +5,8 @@
 //! architecture budgets.
 
 use super::*;
+#[path = "ui_crop_icons.rs"]
+mod icons;
 
 impl RpeApp {
     pub(crate) fn develop_controls(&mut self, ui: &mut egui::Ui, id: AssetId) {
@@ -280,14 +282,10 @@ impl RpeApp {
                 {
                     self.apply_orientation_delta(Orientation::Rotate90);
                 }
-                if ui
-                    .button("↔")
-                    .on_hover_text("Mirror horizontally")
-                    .clicked()
-                {
+                if icons::control(ui, "Mirror horizontally", None).clicked() {
                     self.apply_orientation_delta(Orientation::MirrorHorizontal);
                 }
-                if ui.button("↕").on_hover_text("Mirror vertically").clicked() {
+                if icons::control(ui, "Mirror vertically", None).clicked() {
                     self.apply_orientation_delta(Orientation::MirrorVertical);
                 }
             });
@@ -299,14 +297,21 @@ impl RpeApp {
                 let mut action = None;
                 ui.horizontal(|ui| {
                     ui.label("Aspect");
-                    if ui
-                        .selectable_label(locked, if locked { "🔒" } else { "🔓" })
-                        .on_hover_text(if locked {
-                            "Unlock — resize freely"
+                    if icons::control(
+                        ui,
+                        if locked {
+                            "Unlock aspect ratio"
                         } else {
-                            "Lock resizing to the selected ratio"
-                        })
-                        .clicked()
+                            "Lock aspect ratio"
+                        },
+                        Some(locked),
+                    )
+                    .on_hover_text(if locked {
+                        "Unlock — resize freely"
+                    } else {
+                        "Lock resizing to the selected ratio"
+                    })
+                    .clicked()
                     {
                         action = Some(RatioAction::ToggleLock);
                     }

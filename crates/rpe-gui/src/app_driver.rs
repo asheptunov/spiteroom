@@ -13,10 +13,13 @@ impl RpeApp {
         let ctx = ui.ctx().clone();
         self.sync_working();
         let gallery = v2::enabled(&ctx);
-        if !(gallery
-            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
-            && (ctx.any_popup_open()
-                || (!self.preview_state.filmstrip().fullscreen() && v2_glass::escape(&ctx))))
+        let modal = gallery
+            && (self.import_flow.overlay.is_some() || self.overlays.delete_prompt.is_some());
+        if !modal
+            && !(gallery
+                && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                && (ctx.any_popup_open()
+                    || (!self.preview_state.filmstrip().fullscreen() && v2_glass::escape(&ctx))))
         {
             self.handle_keys(&ctx);
         }
@@ -99,6 +102,11 @@ impl RpeApp {
         }
 
         for action in ctx.input(|i| self.settings_flow.keymap.actions(InputContext::App, i)) {
+            if matches!(action, Action::InterfaceLarger | Action::InterfaceSmaller)
+                && v2::enabled(ctx)
+            {
+                v2::step_size(ctx, action == Action::InterfaceLarger);
+            }
             if action == Action::ToggleDebugOverlay {
                 self.debug_overlay = !self.debug_overlay;
             }
@@ -217,7 +225,11 @@ impl RpeApp {
                 }
                 Action::MirrorVertical => self.apply_orientation_delta(Orientation::MirrorVertical),
                 // Dispatched above, unconditionally, before the Develop gate.
-                Action::ToggleDebugOverlay => {}
+                Action::InterfaceLarger if !v2::enabled(ctx) => {
+                    self.preview_state.zoom_mut().zoom_by(zoom::KEY_STEP, None)
+                }
+                Action::ToggleDebugOverlay | Action::InterfaceLarger | Action::InterfaceSmaller => {
+                }
                 Action::OpenImport => {}
                 Action::CheckForUpdates => {}
                 Action::SelectAll => {}

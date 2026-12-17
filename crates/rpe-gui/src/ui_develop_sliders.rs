@@ -29,23 +29,7 @@ impl RpeApp {
             .asset(id)
             .and_then(|a| self.preview_state.preview().histogram(id, version, &a.path));
         if let Some(hist) = hist {
-            // The histogram's own edge bins already tell us per-channel clip
-            // membership (bin 0 = clipped-low, bin `bins-1` = clipped-high) —
-            // cheaper than a second full-image scan just for the triangle
-            // color. This is an OR-across-pixels summary only ("does R clip
-            // anywhere"), not the per-pixel co-occurrence table the image
-            // overlay needs (see `ClipSummary`'s doc comment).
-            let last = hist.r.len().saturating_sub(1);
-            let clips = |bins: &[u32]| bins.first().copied().unwrap_or(0) > 0;
-            let clips_high = |bins: &[u32]| bins.get(last).copied().unwrap_or(0) > 0;
-            let summary = ClipSummary {
-                high_channels: (clips_high(&hist.r) as u8) << 2
-                    | (clips_high(&hist.g) as u8) << 1
-                    | (clips_high(&hist.b) as u8),
-                low_channels: (clips(&hist.r) as u8) << 2
-                    | (clips(&hist.g) as u8) << 1
-                    | (clips(&hist.b) as u8),
-            };
+            let summary = crate::widgets_thumbs::clip_summary(hist);
             if let Some(end) = draw_histogram(ui, hist, self.preview_state.hist_view(), summary) {
                 match end {
                     ClipEnd::High => self.preview_state.clip_mut().toggle_sticky_high(),

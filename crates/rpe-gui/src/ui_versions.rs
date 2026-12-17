@@ -5,6 +5,16 @@
 //! architecture budgets.
 
 use super::*;
+#[path = "ui_versions_thumbs.rs"]
+mod thumbs;
+
+fn action(ui: &mut egui::Ui, label: &str, glyph: &str) -> egui::Response {
+    if crate::v2::enabled(ui.ctx()) {
+        crate::v2::icon(ui, label, glyph)
+    } else {
+        ui.button(label)
+    }
+}
 
 impl RpeApp {
     /// The version picker (Primary + alternatives, #276) followed by the
@@ -14,21 +24,34 @@ impl RpeApp {
         self.version_picker_controls(ui);
 
         ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(self.versions_view == VersionsView::History, "History")
-                .clicked()
-            {
-                self.versions_view = VersionsView::History;
+        if crate::v2::enabled(ui.ctx()) {
+            if let Some(tab) = crate::v2::segment(
+                ui,
+                ui.id().with("versions tabs"),
+                self.versions_view,
+                &[
+                    (VersionsView::History, "History"),
+                    (VersionsView::Snapshots, "Snapshots"),
+                ],
+            ) {
+                self.versions_view = tab;
             }
-            if ui
-                .selectable_label(self.versions_view == VersionsView::Snapshots, "Snapshots")
-                .clicked()
-            {
-                self.versions_view = VersionsView::Snapshots;
-            }
-        });
-
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .selectable_label(self.versions_view == VersionsView::History, "History")
+                    .clicked()
+                {
+                    self.versions_view = VersionsView::History;
+                }
+                if ui
+                    .selectable_label(self.versions_view == VersionsView::Snapshots, "Snapshots")
+                    .clicked()
+                {
+                    self.versions_view = VersionsView::Snapshots;
+                }
+            });
+        }
         match self.versions_view {
             VersionsView::History => self.history_versions_controls(ui),
             VersionsView::Snapshots => self.snapshot_versions_controls(ui),
@@ -61,19 +84,34 @@ impl RpeApp {
                 (v.id, v.name.clone(), v.is_primary)
             })
             .collect();
-        ui.heading(active_name.as_deref().unwrap_or("Develop version"));
+        let gallery = crate::v2::enabled(ui.ctx());
+        let mut create = false;
+        if gallery {
+            ui.horizontal(|ui| {
+                ui.strong("Versions");
+                if action(ui, "Create version", "plus").clicked() {
+                    create = true;
+                }
+            });
+            ui.small("Each version keeps its own edits and snapshots.");
+        } else {
+            ui.heading(active_name.as_deref().unwrap_or("Develop version"));
+        }
 
         let mut select = None;
         let mut delete = None;
         let mut begin_rename = None;
         let mut save_rename = None;
         let mut cancel_rename = None;
-        for (version_id, name, is_primary) in &rows {
+        for (index, (version_id, name, is_primary)) in rows.iter().enumerate() {
             let version_id = *version_id;
             let is_primary = *is_primary;
             let is_active = self.develop.working_version == Some(version_id);
             let role = if is_primary { "Primary" } else { "Alternative" };
             ui.horizontal_wrapped(|ui| {
+                if gallery && thumbs::show(ui, self, index, false).clicked() && !is_active {
+                    select = Some(version_id);
+                }
                 if self.develop.version_rename.is_renaming(version_id) {
                     ui.add(
                         egui::TextEdit::singleline(
@@ -89,6 +127,29 @@ impl RpeApp {
                         .clicked()
                     {
                         cancel_rename = Some(());
+                    }
+                } else if gallery {
+                    ui.vertical(|ui| {
+                        ui.set_width((ui.available_width() - 84.).max(60.));
+                        if ui
+                            .add(egui::Button::selectable(is_active, name).truncate())
+                            .on_hover_text(name)
+                            .clicked()
+                            && !is_active
+                        {
+                            select = Some(version_id);
+                        }
+                        ui.small(if is_active {
+                            format!("{role} · Active")
+                        } else {
+                            role.to_owned()
+                        });
+                    });
+                    if action(ui, &format!("Rename  ({name})"), "pencil").clicked() {
+                        begin_rename = Some((version_id, name.clone()));
+                    }
+                    if !is_primary && action(ui, &format!("Delete  ({name})"), "trash").clicked() {
+                        delete = Some(version_id);
                     }
                 } else {
                     if ui
@@ -128,10 +189,12 @@ impl RpeApp {
             });
         }
 
-        if ui.button("Create version").clicked() {
+        if create || (!gallery && ui.button("Create version").clicked()) {
             self.create_version();
         }
-        ui.small(format!("{} version(s) total", rows.len()));
+        if !gallery {
+            ui.small(format!("{} version(s) total", rows.len()));
+        }
 
         if let Some(version_id) = select {
             self.select_version(version_id);
@@ -154,9 +217,10 @@ impl RpeApp {
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.snapshot_name_input)
+                    .desired_width((ui.available_width() - 54.).max(72.))
                     .hint_text("Snapshot name"),
             );
-            if ui.button("Create snapshot").clicked() {
+            if action(ui, "Create snapshot", "plus").clicked() {
                 self.create_develop_snapshot(source);
             }
         });
@@ -165,7 +229,7 @@ impl RpeApp {
     fn history_versions_controls(&mut self, ui: &mut egui::Ui) {
         self.snapshot_create_controls(ui, SnapshotSource::Current);
         let create_selected = self.develop.selected_history.is_some()
-            && ui.button("Create from selected History").clicked();
+            && ui.button("Save selected state as snapshot").clicked();
 
         let mut restore = None;
         // Only the per-row bits the loop actually needs are collected - not
@@ -208,8 +272,7 @@ impl RpeApp {
                 {
                     self.develop.selected_history = Some(entry_id);
                 }
-                if ui
-                    .button(format!("Restore  ({label})"))
+                if action(ui, &format!("Restore  ({label})"), "restore")
                     .on_hover_text("Restore this complete Develop state")
                     .clicked()
                 {
@@ -263,9 +326,17 @@ impl RpeApp {
                 (snapshot.id, snapshot.name.clone(), timestamp)
             })
             .collect();
-        for (snapshot_id, name, timestamp) in &rows {
+        for (index, (snapshot_id, name, timestamp)) in rows.iter().enumerate() {
             let snapshot_id = *snapshot_id;
             ui.horizontal_wrapped(|ui| {
+                let gallery = crate::v2::enabled(ui.ctx());
+                if gallery
+                    && thumbs::show(ui, self, index, true)
+                        .on_hover_text("Restore snapshot")
+                        .clicked()
+                {
+                    restore = Some(snapshot_id);
+                }
                 if self.develop.snapshot_rename.is_renaming(snapshot_id) {
                     ui.add(
                         egui::TextEdit::singleline(
@@ -283,16 +354,25 @@ impl RpeApp {
                         self.develop.snapshot_rename.cancel();
                     }
                 } else {
-                    ui.label(name);
-                    ui.small(timestamp);
-                    if ui.button(format!("Rename  ({name})")).clicked() {
+                    if gallery {
+                        ui.vertical(|ui| {
+                            ui.set_width((ui.available_width() - 123.).max(56.));
+                            ui.add(egui::Label::new(name).truncate())
+                                .on_hover_text(name);
+                            ui.small(timestamp);
+                        });
+                    } else {
+                        ui.label(name);
+                        ui.small(timestamp);
+                    }
+                    if action(ui, &format!("Rename  ({name})"), "pencil").clicked() {
                         begin_rename = Some((snapshot_id, name.clone()));
                     }
                 }
-                if ui.button(format!("Restore  ({name})")).clicked() {
+                if action(ui, &format!("Restore  ({name})"), "restore").clicked() {
                     restore = Some(snapshot_id);
                 }
-                if ui.button(format!("Delete  ({name})")).clicked() {
+                if action(ui, &format!("Delete  ({name})"), "trash").clicked() {
                     delete = Some(snapshot_id);
                 }
             });

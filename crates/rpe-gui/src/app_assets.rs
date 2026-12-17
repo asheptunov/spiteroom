@@ -272,45 +272,48 @@ impl RpeApp {
 
         let mut choice: Option<DeleteChoice> = None;
         let mut keep_open = true;
-        egui::Window::new("Delete photos")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut keep_open)
-            .show(ctx, |ui| {
-                ui.label(format!(
-                    "Delete {n} selected photo{}?",
-                    if n == 1 { "" } else { "s" }
-                ));
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(
-                        "“Remove from Catalog” leaves the file on disk. \
+        if v2::enabled(ctx) {
+            choice = ui_import_overlay::dialog::delete(ctx, n);
+        } else {
+            egui::Window::new("Delete photos")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .open(&mut keep_open)
+                .show(ctx, |ui| {
+                    ui.label(format!(
+                        "Delete {n} selected photo{}?",
+                        if n == 1 { "" } else { "s" }
+                    ));
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "“Remove from Catalog” leaves the file on disk. \
                          “Delete from Disk” moves the file to the Trash (recoverable). \
                          Roll frames that share a file only delete the file once the last \
                          frame is removed; files on an unavailable drive are skipped.",
-                    )
-                    .weak(),
-                );
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Remove from Catalog").clicked() {
-                        choice = Some(DeleteChoice::CatalogOnly);
-                    }
-                    if ui.button("Delete from Disk").clicked() {
-                        choice = Some(DeleteChoice::Disk);
-                    }
-                    if ui.button("Cancel").clicked() {
-                        choice = Some(DeleteChoice::Cancel);
-                    }
+                        )
+                        .weak(),
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Remove from Catalog").clicked() {
+                            choice = Some(DeleteChoice::CatalogOnly);
+                        }
+                        if ui.button("Delete from Disk").clicked() {
+                            choice = Some(DeleteChoice::Disk);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            choice = Some(DeleteChoice::Cancel);
+                        }
+                    });
                 });
-            });
 
-        // Esc or the window's close button cancels.
-        if !keep_open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            choice = choice.or(Some(DeleteChoice::Cancel));
+            // Esc or the window's close button cancels.
+            if !keep_open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                choice = choice.or(Some(DeleteChoice::Cancel));
+            }
         }
-
         if let Some(choice) = choice {
             let ids = self
                 .overlays
