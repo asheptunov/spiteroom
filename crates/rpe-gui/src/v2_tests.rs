@@ -350,6 +350,15 @@ fn gallery_uses_monitor_scale_once_and_restores_classic() {
             }
         });
         assert_eq!(output.pixels_per_point, scale);
+        #[cfg(windows)]
+        if std::path::Path::new("C:/Windows/Fonts/seguisb.ttf").exists() {
+            for role in [egui::TextStyle::Heading, egui::TextStyle::Button] {
+                assert_eq!(
+                    role.resolve(&ctx.global_style()).family,
+                    egui::FontFamily::Name("semibold".into())
+                );
+            }
+        }
     }
     enable(&ctx, false);
     assert_eq!(ctx.theme(), egui::Theme::Light);

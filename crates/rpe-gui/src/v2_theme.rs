@@ -15,7 +15,40 @@ pub(super) fn switch(ctx: &Context, gallery: bool) {
         let (fonts, heading) = fonts();
         ctx.set_fonts(fonts);
         ctx.set_theme(egui::Theme::Dark);
-        ctx.global_style_mut(|s| apply(s, heading));
+        // set_fonts takes effect at the start of the next pass. A modal
+        // opened in this pass still uses the previous font atlas.
+        ctx.global_style_mut(|s| apply(s, FontFamily::Proportional));
+        if heading != FontFamily::Proportional {
+            let pending = Id::new("gallery font pending");
+            let installed = pending.with("hook");
+            let register = ctx.data_mut(|d| {
+                d.insert_temp(pending, heading);
+                let first = d.get_temp::<bool>(installed).is_none();
+                d.insert_temp(installed, true);
+                first
+            });
+            if register {
+                ctx.on_end_pass(
+                    "gallery font handoff",
+                    Arc::new(move |ui| {
+                        let ctx = ui.ctx();
+                        if let Some(family) = ctx.data_mut(|d| d.remove_temp::<FontFamily>(pending))
+                        {
+                            if super::enabled(ctx) {
+                                ctx.global_style_mut(|s| {
+                                    for role in [TextStyle::Heading, TextStyle::Button] {
+                                        if let Some(font) = s.text_styles.get_mut(&role) {
+                                            font.family = family.clone();
+                                        }
+                                    }
+                                });
+                                ctx.request_repaint();
+                            }
+                        }
+                    }),
+                );
+            }
+        }
     } else if let Some((theme, style, zoom)) = ctx.data_mut(|d| d.remove_temp::<Classic>(key)) {
         ctx.set_zoom_factor(zoom);
         ctx.options_mut(|o| {
