@@ -1,5 +1,5 @@
 //! Session controls and a single finishing pass for egui widgets and transient layers.
-use crate::v2_glass::{frost, rim};
+use crate::v2_glass::{frost, rounded_rim};
 use egui::{Color32, Context, Id, LayerId, Order, Shape, Theme, ThemePreference, Ui};
 use std::sync::Arc;
 
@@ -22,33 +22,47 @@ pub(crate) fn instant(ctx: &Context) -> bool {
 pub(crate) fn appearance(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let theme = ctx.options(|o| o.theme_preference);
-    ui.label("Appearance");
-    ui.weak("Appearance, motion and interface size apply to this session.");
-    if let Some(next) = super::segment(
-        ui,
-        Id::new("scheme"),
-        theme,
-        &[
-            (ThemePreference::Dark, "Dark"),
-            (ThemePreference::Light, "Light"),
-            (ThemePreference::System, "Match system"),
-        ],
-    ) {
-        ctx.set_theme(next);
-        ctx.data_mut(|d| d.insert_temp(Id::new("scheme preference"), next));
+    let width = ui.available_width();
+    let select = |ui: &mut Ui| {
+        if let Some(next) = super::segment(
+            ui,
+            Id::new("scheme"),
+            theme,
+            &[
+                (ThemePreference::Dark, "Dark"),
+                (ThemePreference::Light, "Light"),
+                (ThemePreference::System, "Match system"),
+            ],
+        ) {
+            ctx.set_theme(next);
+            ctx.data_mut(|d| d.insert_temp(Id::new("scheme preference"), next));
+        }
+    };
+    if width < 410. {
+        ui.label("Appearance");
+        select(ui);
+    } else {
+        ui.horizontal(|ui| {
+            ui.label("Appearance");
+            ui.add_space((ui.available_width() - 296.).max(0.));
+            select(ui);
+        });
     }
     crate::v2_glass::option(ui);
     let mut low = !motion(&ctx);
-    if ui.checkbox(&mut low, "Reduce motion").changed() {
+    if super::toggle(ui, &mut low, "Reduce motion").changed() {
         ctx.data_mut(|d| d.insert_temp(Id::new("low motion"), low));
         for t in [Theme::Dark, Theme::Light] {
             ctx.style_mut_of(t, |s| s.animation_time = if low { 0. } else { 0.21 });
         }
     }
     let mut quick = instant(&ctx);
-    if ui
-        .checkbox(&mut quick, "Collapse unpinned panels immediately on exit")
-        .changed()
+    if super::toggle(
+        ui,
+        &mut quick,
+        "Collapse unpinned panels immediately on exit",
+    )
+    .changed()
     {
         ctx.data_mut(|d| d.insert_temp(Id::new("quick collapse"), quick));
     }
@@ -120,6 +134,7 @@ fn finish(ctx: &Context) {
     let mut old = ctx
         .data_mut(|d| d.remove_temp::<Layers>(key))
         .unwrap_or_default();
+    let ctx_file_anchor = ctx.data(|d| d.get_temp::<egui::Pos2>(Id::new("file center")));
     let mut next = Vec::new();
     let animate = motion(ctx);
     let blur = frost::enabled(ctx);
@@ -178,9 +193,18 @@ fn finish(ctx: &Context) {
                 }
                 rect.fill = glass_color(ctx, 215);
             }
+            let corners = rect.corner_radius;
             shapes.push(Shape::Rect(rect));
             if let Some(pos) = pointer.filter(|_| animate) {
-                rim(&mut shapes, bounds, pos, if panel { 0.85 } else { 0.65 });
+                if corners.nw == corners.sw && corners.se == corners.ne {
+                    rounded_rim(
+                        &mut shapes,
+                        bounds,
+                        pos,
+                        if panel { 0.85 } else { 0.65 },
+                        corners.nw as f32,
+                    );
+                }
             }
             ctx.graphics_mut(|g| {
                 g.entry(layer)
@@ -219,6 +243,9 @@ fn finish(ctx: &Context) {
                     list.mutate_shape(egui::layers::ShapeIdx(i), |s| fade(&mut s.shape, alpha));
                 }
             }
+            if layer.id == Id::new("gallery file") {
+                morph(ctx_file_anchor, alpha, list);
+            }
             saved
         });
         if alpha < 1. {
@@ -239,10 +266,16 @@ fn finish(ctx: &Context) {
             }
             ctx.graphics_mut(|g| {
                 let list = g.entry(LayerId::new(Order::Tooltip, key));
+                let first = list.next_idx();
                 for e in &s.shapes {
                     let mut shape = e.shape.clone();
                     fade(&mut shape, alpha);
                     list.add(e.clip_rect, shape);
+                }
+                if s.layer.id == Id::new("gallery file") {
+                    if let Some(anchor) = ctx_file_anchor {
+                        list.transform_range(first, list.next_idx(), scale(anchor, alpha));
+                    }
                 }
             });
             ctx.request_repaint();
@@ -308,6 +341,27 @@ fn safe(s: &Shape) -> bool {
         _ => true,
     }
 }
+fn scale(anchor: egui::Pos2, a: f32) -> egui::emath::TSTransform {
+    let t = 1. - (1. - a).powi(3) * 0.86;
+    egui::emath::TSTransform::new(anchor.to_vec2() * (1. - t), t)
+}
+fn morph(anchor: Option<egui::Pos2>, a: f32, list: &mut egui::layers::PaintList) {
+    if let Some(anchor) = anchor {
+        if a < 1. {
+            list.transform(scale(anchor, a));
+        }
+    }
+}
+#[test]
+fn fade_keeps_the_text_color_sentinel() {
+    let mut shape = Shape::rect_filled(egui::Rect::EVERYTHING, 0, Color32::PLACEHOLDER);
+    fade(&mut shape, 0.25);
+    assert!(matches!(shape,Shape::Rect(r) if r.fill==Color32::PLACEHOLDER));
+}
 fn fade(s: &mut Shape, a: f32) {
-    egui::epaint::shape_transform::adjust_colors(s, move |c| *c = c.gamma_multiply(a));
+    egui::epaint::shape_transform::adjust_colors(s, move |c| {
+        if *c != Color32::PLACEHOLDER {
+            *c = c.gamma_multiply(a)
+        }
+    });
 }

@@ -781,6 +781,9 @@ impl MaskComponent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(from = "MaskDe")]
 pub struct Mask {
+    /// Optional user label. Unnamed masks keep their original recipe bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub components: Vec<MaskComponent>,
     pub adjustments: LocalAdjustments,
     /// Apply to the *complement* of the combined coverage.
@@ -795,6 +798,7 @@ impl Mask {
     /// A mask with a single additive component of `geometry`.
     pub fn from_geometry(geometry: MaskGeometry) -> Self {
         Mask {
+            name: None,
             components: vec![MaskComponent::new(geometry)],
             adjustments: LocalAdjustments::default(),
             invert: false,
@@ -829,6 +833,8 @@ impl Mask {
 #[derive(Deserialize)]
 struct MaskDe {
     #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
     components: Vec<MaskComponent>,
     #[serde(default)]
     geometry: Option<MaskGeometry>,
@@ -848,6 +854,7 @@ impl From<MaskDe> for Mask {
             }
         }
         Mask {
+            name: d.name,
             components,
             adjustments: d.adjustments,
             invert: d.invert,

@@ -58,6 +58,25 @@ fn one_touch_opens_a_photo_while_one_mouse_click_selects() {
 }
 
 #[test]
+fn switches_use_the_shared_control() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for file in std::fs::read_dir(src).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|s| s != "rs") || path.ends_with("v2_controls.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for pattern in [concat!(".check", "box("), concat!("Check", "box::new(")] {
+            assert!(
+                !source.contains(pattern),
+                "Use v2::toggle in {}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn back_restores_grid_and_preserves_edits() {
     let (mut app, _) = app_with_photos(64);
     app.set_cull_filter(CullFilter {
@@ -160,7 +179,7 @@ fn larger_interface_keeps_photo_zoom_and_restores_classic_scale() {
     h.run();
     h.get_by_label("Settings").click();
     h.run();
-    h.get_by_label_contains("Interface size").click();
+    h.get_by_label("100%").click();
     h.run();
     h.get_by_label("130%").click();
     h.run_steps(14);

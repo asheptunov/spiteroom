@@ -80,20 +80,47 @@ pub(super) fn sections(ui: &mut Ui, tab: &mut SettingsTab) -> Ui {
     view
 }
 
-pub(super) fn about(ui: &mut Ui) {
+pub(super) fn clipping(ui: &mut Ui, flash: &mut bool) {
+    v2::toggle(ui, flash, "Flash Develop clipping overlay")
+        .on_hover_text("Pulse the warning for clipped highlights and shadows.");
+}
+
+pub(super) fn action(ui: &mut Ui, enabled: bool, name: &str) -> bool {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_enabled(enabled, egui::Button::new(name)).clicked()
+        })
+        .inner
+    })
+    .inner
+}
+
+pub(super) fn crash_reports(
+    ui: &mut Ui,
+    recovery: &mut crate::panic_recovery::PanicRecoveryFlow,
+    error: &mut Option<String>,
+) {
     ui.add_space(18.);
-    ui.heading(branding::APP_NAME);
-    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-    ui.add_space(10.);
-    let art = branding::texture(ui.ctx(), "brand_about", branding::ABOUT_PNG);
-    let w = ui.available_width().min(190.);
-    let h = w * art.size()[1] as f32 / art.size()[0] as f32;
-    branding::art_on_plate(ui, &art, vec2(w, h));
-    ui.small(branding::ARTWORK_CREDIT);
+    ui.heading("Crash reports");
+    let path = crate::app_paths::logs_dir();
+    ui.weak(path.display().to_string());
+    if action(ui, true, "Open crash report folder") {
+        if let Err(e) = std::fs::create_dir_all(&path).and_then(|()| open::that(&path)) {
+            *error = Some(format!("Could not open crash report folder. {e}"));
+        }
+    }
+    let ready = recovery.can_review();
+    if action(ui, ready, "Review crash reports…") {
+        recovery.review_next();
+    }
+    if !ready {
+        ui.weak("No crash reports awaiting review.");
+    }
 }
 
 pub(super) fn keyboard(ui: &mut Ui, overlay: &mut SettingsOverlay, binding_width: f32) {
-    let scroll_height = if v2::enabled(ui.ctx()) {
+    let gallery = v2::enabled(ui.ctx());
+    let scroll_height = if gallery {
         ui.available_height()
     } else {
         (ui.available_height() - 78.0).max(180.0)
@@ -104,8 +131,15 @@ pub(super) fn keyboard(ui: &mut Ui, overlay: &mut SettingsOverlay, binding_width
         .show(ui, |ui| {
             for context in overlay.contexts() {
                 ui.add_space(4.0);
-                ui.heading(context);
+                let heading = ui.heading(context);
                 ui.separator();
+                // The pinned heading covers the grid. Clip its hit targets too.
+                let clip = ui.clip_rect();
+                if gallery && heading.rect.top() < clip.top() {
+                    let mut body = clip;
+                    body.min.y += heading.rect.height() + 8.;
+                    ui.set_clip_rect(body);
+                }
                 egui::Grid::new(format!("settings_keybindings_{context}"))
                     .num_columns(5)
                     .striped(true)
@@ -157,6 +191,35 @@ pub(super) fn keyboard(ui: &mut Ui, overlay: &mut SettingsOverlay, binding_width
                             i += 1;
                         }
                     });
+                if gallery {
+                    ui.set_clip_rect(clip);
+                    let top = ui.clip_rect().top();
+                    let h = heading.rect.height() + 8.;
+                    let y = top.min(ui.cursor().top() - h);
+                    if y > heading.rect.top() {
+                        let bar = Rect::from_min_size(
+                            egui::pos2(ui.clip_rect().left(), y),
+                            vec2(ui.clip_rect().width(), h),
+                        );
+                        let p = ui.painter();
+                        p.rect_filled(
+                            bar,
+                            0,
+                            if v2::light(ui.ctx()) {
+                                Color32::from_rgb(230, 230, 228)
+                            } else {
+                                Color32::from_rgb(33, 33, 35)
+                            },
+                        );
+                        p.text(
+                            bar.left_center() + vec2(4., 0.),
+                            egui::Align2::LEFT_CENTER,
+                            context,
+                            egui::TextStyle::Heading.resolve(ui.style()),
+                            ui.visuals().strong_text_color(),
+                        );
+                    }
+                }
             }
         });
 }

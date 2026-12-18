@@ -218,12 +218,11 @@ impl RpeApp {
                             let available = section.contents.is_some();
                             let mut included = dialog.included.contains(&section.name);
                             ui.horizontal(|ui| {
-                                if ui
-                                    .add_enabled(
-                                        available,
-                                        egui::Checkbox::new(&mut included, section.archive_name),
-                                    )
-                                    .changed()
+                                let width=(ui.available_width()-136.).max(160.);
+                                if ui.add_enabled_ui(available,|ui|{
+                                    if crate::v2::enabled(ui.ctx()){ui.set_width(width);}
+                                    crate::v2::toggle(ui,&mut included,section.archive_name)
+                                }).inner.changed()
                                 {
                                     if included {
                                         dialog.included.insert(section.name);

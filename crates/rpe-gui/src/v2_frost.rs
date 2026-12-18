@@ -11,9 +11,12 @@ fn id() -> Id {
 }
 pub(crate) fn option(ui: &mut Ui) {
     let mut on = enabled(ui.ctx());
-    if ui.checkbox(&mut on, "Blur behind glass").changed() {
-        ui.data_mut(|d| d.insert_temp(id().with("enabled"), on));
+    if crate::v2::toggle(ui, &mut on, "Blur behind glass").changed() {
+        set_enabled(ui.ctx(), on);
     }
+}
+pub(crate) fn set_enabled(ctx: &Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(id().with("enabled"), on));
 }
 pub(crate) fn enabled(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(id().with("enabled")).unwrap_or(true))

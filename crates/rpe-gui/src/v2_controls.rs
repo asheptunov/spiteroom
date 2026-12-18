@@ -54,13 +54,15 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
         let intensity = (1. - pos.distance(c) / 170.).max(0.).powi(2);
         if intensity > 0.01 {
             let point = |i: i32| c + Vec2::angled(d.angle() + i as f32 * 0.088) * radius;
-            for i in -18..18 {
-                let a = (1. - ((i as f32 + 0.5) / 18.).abs()).powi(2) * intensity;
-                p.line_segment(
-                    [point(i), point(i + 1)],
-                    Stroke::new(1.6, Color32::from_white_alpha((205. * a) as u8)),
-                );
-            }
+            let peak = point(0);
+            p.add(Shape::line(
+                (-18..=18).map(point).collect(),
+                egui::epaint::PathStroke::new_uv(1.6, move |_, pt| {
+                    Color32::from_white_alpha(205).gamma_multiply(
+                        intensity * (1. - pt.distance(peak) / (radius * 1.42)).max(0.).powi(2),
+                    )
+                }),
+            ));
         }
     }
     let scale = if active { 0.93 } else { radius / 16. };
@@ -123,6 +125,36 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
             p.add(Shape::line(arc, stroke));
             line(&[(-6., -7.), (-6., -2.), (-1., -2.)]);
         }
+        "check" => line(&[(-7., 0.), (-2., 5.), (7., -6.)]),
+        "up" => line(&[(-6., 3.), (0., -3.), (6., 3.)]),
+        "down" => line(&[(-6., -3.), (0., 3.), (6., -3.)]),
+        "eye" => {
+            line(&[
+                (-9., 0.),
+                (-4., -5.),
+                (4., -5.),
+                (9., 0.),
+                (4., 5.),
+                (-4., 5.),
+                (-9., 0.),
+            ]);
+            p.circle_filled(c, 3., ink);
+        }
+        "invert" => {
+            p.circle_stroke(c, 8., stroke);
+            p.add(Shape::convex_polygon(
+                (0..=16)
+                    .map(|i| c + Vec2::angled((i as f32 / 16. - 0.5) * std::f32::consts::PI) * 7.)
+                    .collect(),
+                ink,
+                Stroke::NONE,
+            ));
+        }
+        "more" => {
+            for x in [-6., 0., 6.] {
+                p.circle_filled(pt(x, 0.), 1.5, ink);
+            }
+        }
         "compare" => {
             p.rect_stroke(
                 Rect::from_center_size(c, vec2(16., 12.)),
@@ -142,6 +174,69 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
         .on_hover_text(label)
 }
 
+pub(crate) fn toggle(
+    ui: &mut Ui,
+    checked: &mut bool,
+    label: impl Into<egui::WidgetText>,
+) -> Response {
+    let label = label.into();
+    if !super::enabled(ui.ctx()) {
+        return ui.checkbox(checked, label);
+    }
+    let caption = label.text().to_owned();
+    let width = ui.available_width().max(54.);
+    let galley = label.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Wrap),
+        width - 54.,
+        egui::TextStyle::Body,
+    );
+    let (rect, mut r) =
+        ui.allocate_exact_size(vec2(width, galley.size().y.max(34.)), egui::Sense::click());
+    if r.clicked() {
+        *checked = !*checked;
+        r.mark_changed();
+    }
+    r.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            ui.is_enabled(),
+            *checked,
+            caption.clone(),
+        )
+    });
+    let t = ui.ctx().animate_bool_with_time(
+        r.id,
+        *checked,
+        if super::motion(ui.ctx()) { 0.14 } else { 0. },
+    );
+    let p = ui.painter();
+    let ink = ui.visuals().text_color();
+    p.galley(
+        rect.left_center() - vec2(0., galley.size().y / 2.),
+        galley,
+        ink,
+    );
+    let rail = Rect::from_center_size(rect.right_center() - vec2(21., 0.), vec2(40., 23.));
+    p.rect_filled(
+        rail,
+        12,
+        if *checked {
+            Color32::from_rgb(42, 139, 124)
+        } else {
+            ink.gamma_multiply(0.26)
+        },
+    );
+    if r.has_focus() || r.hovered() {
+        p.rect_stroke(rail, 12, Stroke::new(1., ink), StrokeKind::Outside);
+    }
+    p.circle_filled(
+        rail.center() + vec2((t - 0.5) * 17., 0.),
+        8.5,
+        Color32::WHITE,
+    );
+    r
+}
 pub(crate) fn menu(ui: &mut Ui) {
     if !super::enabled(ui.ctx()) {
         return;
@@ -173,11 +268,25 @@ pub(crate) fn segment<T: Copy + PartialEq>(
     let mut target = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 3.;
-        for &(value, label) in choices {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let desired = choices
+            .iter()
+            .map(|(_, label)| {
+                ui.painter()
+                    .layout_no_wrap((*label).into(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+                    + 26.
+            })
+            .collect::<Vec<_>>();
+        let spare =
+            ((ui.available_width() + 3. - desired.iter().sum::<f32>()) / choices.len() as f32 - 3.)
+                .clamp(0., 36.);
+        for (&(value, label), width) in choices.iter().zip(desired) {
             let hover = ui.painter().add(Shape::Noop);
             let r = ui.add(
                 egui::Button::new(label)
-                    .min_size(vec2(0., 32.))
+                    .min_size(vec2(width + spare, 36.))
                     .frame(false),
             );
             let glow = ui.ctx().animate_bool_with_time(

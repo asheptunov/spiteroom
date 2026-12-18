@@ -122,10 +122,12 @@ impl PanicRecoveryFlow {
         }
     }
 
-    pub(crate) fn ui(&mut self, ctx: &egui::Context, app_status: &mut String) {
+    pub(crate) fn ui(&mut self, ctx: &egui::Context, app_status: &mut String, show_notice: bool) {
         self.ensure_started(ctx);
         self.poll(app_status);
-        self.notice_ui(ctx);
+        if show_notice && self.review.is_none() {
+            self.notice_ui(ctx);
+        }
         self.review_ui(ctx);
         if self.busy || self.queued > 0 {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
@@ -190,6 +192,16 @@ impl PanicRecoveryFlow {
         }
     }
 
+    pub(crate) fn can_review(&self) -> bool {
+        !self.pending.is_empty() && !self.busy
+    }
+
+    pub(crate) fn review_next(&mut self) {
+        if self.can_review() {
+            self.review = self.pending.first().cloned();
+        }
+    }
+
     fn notice_ui(&mut self, ctx: &egui::Context) {
         let Some(next) = self.pending.first().cloned() else {
             return;
@@ -248,6 +260,7 @@ impl PanicRecoveryFlow {
         let mut delete = false;
         let mut close = false;
         egui::Window::new("Review Crash Report")
+            .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(true)
             .default_width(680.0)
@@ -336,21 +349,6 @@ impl PanicRecoveryFlow {
             None => self.message = Some("Crash recovery worker is unavailable".into()),
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn hand_driven(
-        pending: Vec<PanicLog>,
-    ) -> (Self, std::sync::mpsc::Receiver<Command>) {
-        let (worker, commands, _events) = PanicWorker::hand_driven();
-        let redaction = rpe_diagnostics::RedactionContext::default();
-        let mut flow = Self::disabled();
-        flow.worker = Some(worker);
-        flow.pending = pending
-            .into_iter()
-            .map(|log| PanicReview::from_log(log, &redaction))
-            .collect();
-        (flow, commands)
-    }
 }
 
 fn metadata_row(ui: &mut egui::Ui, label: &str, value: &str) {
@@ -393,5 +391,26 @@ fn architecture_label(architecture: rpe_intake::Architecture) -> &'static str {
     match architecture {
         rpe_intake::Architecture::X86_64 => "x86_64",
         rpe_intake::Architecture::Aarch64 => "aarch64",
+    }
+}
+
+#[cfg(test)]
+mod test_support {
+    use super::*;
+
+    impl PanicRecoveryFlow {
+        pub(crate) fn hand_driven(
+            pending: Vec<PanicLog>,
+        ) -> (Self, std::sync::mpsc::Receiver<Command>) {
+            let (worker, commands, _events) = PanicWorker::hand_driven();
+            let redaction = rpe_diagnostics::RedactionContext::default();
+            let mut flow = Self::disabled();
+            flow.worker = Some(worker);
+            flow.pending = pending
+                .into_iter()
+                .map(|log| PanicReview::from_log(log, &redaction))
+                .collect();
+            (flow, commands)
+        }
     }
 }

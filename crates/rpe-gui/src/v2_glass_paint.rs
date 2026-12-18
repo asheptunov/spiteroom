@@ -8,7 +8,14 @@ fn falloff(distance: f32, radius: f32) -> f32 {
 
 // Trace the actual rounded edge so light is confined to the material.
 pub(crate) fn rim(out: &mut Vec<Shape>, rect: Rect, pointer: Pos2, alpha: f32) {
-    let radius = (rect.height().min(rect.width()) * 0.5 - 0.5).clamp(0., 21.);
+    rounded_rim(out, rect, pointer, alpha, 22.);
+}
+pub(crate) fn rounded_rim(out: &mut Vec<Shape>, rect: Rect, pointer: Pos2, alpha: f32, r: f32) {
+    let radius = (rect.height().min(rect.width()) * 0.5 - 0.5).clamp(0., r);
+    if radius < 1. || rect.distance_to_pos(pointer) > 170. {
+        return;
+    }
+    let mut path = Vec::new();
     let centers = rect.shrink(radius);
     let mut prev: Option<Pos2> = None;
     for (i, c) in [
@@ -28,20 +35,17 @@ pub(crate) fn rim(out: &mut Vec<Shape>, rect: Rect, pointer: Pos2, alpha: f32) {
                 let n = (point.distance(start) / 14.).ceil().max(1.) as usize;
                 for k in 0..n {
                     let a = start.lerp(point, k as f32 / n as f32);
-                    let b = start.lerp(point, (k + 1) as f32 / n as f32);
-                    let intensity = falloff(pointer.distance(a.lerp(b, 0.5)), 170.) * alpha;
-                    if intensity > 0.01 {
-                        out.push(Shape::line_segment(
-                            [a, b],
-                            Stroke::new(
-                                1.3,
-                                Color32::from_white_alpha(131).gamma_multiply(intensity),
-                            ),
-                        ));
-                    }
+                    path.push(a);
                 }
             }
             if i == 4 {
+                out.push(Shape::closed_line(
+                    path,
+                    egui::epaint::PathStroke::new_uv(1.35, move |_, p| {
+                        Color32::from_white_alpha(145)
+                            .gamma_multiply(alpha * falloff(pointer.distance(p), 170.))
+                    }),
+                ));
                 return;
             }
             prev = Some(point);
@@ -99,13 +103,14 @@ pub(super) fn lens(
     for (width, amount) in [(2.0, 29), (1.1, 105)] {
         let arc =
             |i: i32| c + Vec2::angled(light.angle() + i as f32 * 0.081) * (radius - width * 0.35);
-        for i in -17..17 {
-            let power = falloff((i as f32 + 0.5).abs(), 18.);
-            p.line_segment(
-                [arc(i), arc(i + 1)],
-                Stroke::new(width, white(amount).gamma_multiply(power)),
-            );
-        }
+        let peak = arc(0);
+        let tint = white(amount);
+        p.add(Shape::line(
+            (-17..=17).map(arc).collect(),
+            egui::epaint::PathStroke::new_uv(width, move |_, pt| {
+                tint.gamma_multiply(falloff(pt.distance(peak), radius * 1.28))
+            }),
+        ));
     }
     if focus {
         p.circle_stroke(c, radius + 3., Stroke::new(1.6, ink));

@@ -162,6 +162,9 @@ impl RpeApp {
     /// Stage a live preview state without touching SQLite. Explicit action
     /// classification is retained until the next successful settle.
     pub(crate) fn stage_working(&mut self, action: DevelopAction) {
+        if let Some(edit) = self.mask_edit_mut() {
+            edit.review.invalidate();
+        }
         if action != DevelopAction::Auto {
             self.develop.history.pending_action = action;
         }

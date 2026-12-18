@@ -84,6 +84,11 @@ impl AiTarget {
         AiTarget::Semantic(rpe_ai::SemanticTarget::Ground),
     ];
 
+    pub(crate) const GALLERY: [Self; 3] = [
+        Self::Subject,
+        Self::Background,
+        Self::Semantic(rpe_ai::SemanticTarget::Sky),
+    ];
     /// Menu label.
     pub fn label(self) -> &'static str {
         match self {

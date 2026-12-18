@@ -234,7 +234,7 @@ impl RpeApp {
         edited |= slider(ui, "Dehaze", &mut w.dehaze, -100.0..=100.0, d.dehaze, fine);
 
         ui.separator();
-        ui.label("Color Grading");
+        ui.strong("Color Grading");
         edited |= color_grading_controls(
             ui,
             &mut w.color_grade,
@@ -271,9 +271,11 @@ impl RpeApp {
         let w = self.develop.working_mut();
         let mut edited = false;
         ui.separator();
-        ui.label("Detail");
+        if !crate::v2::enabled(ui.ctx()) {
+            ui.label("Detail");
+        }
         ui.horizontal(|ui| {
-            let response = ui.checkbox(&mut w.ai_denoise.enabled, "Denoise");
+            let response = crate::v2::toggle(ui,&mut w.ai_denoise.enabled,"Denoise");
             edited |= response.changed();
             response.on_hover_text(
                 "Denoise — apply AI noise reduction when available; otherwise use manual Color/Luminance noise reduction",

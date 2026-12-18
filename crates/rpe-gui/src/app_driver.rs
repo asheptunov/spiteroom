@@ -11,6 +11,7 @@ use super::*;
 impl RpeApp {
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        crate::settings::appearance::sync(self, &ctx);
         self.sync_working();
         let gallery = v2::enabled(&ctx);
         if gallery {
@@ -46,7 +47,9 @@ impl RpeApp {
             self.top_bar(ui);
         }
         self.update_toast_ui(&ctx);
-        self.support_flow.panic_recovery.ui(&ctx, &mut self.status);
+        self.support_flow
+            .panic_recovery
+            .ui(&ctx, &mut self.status, !screen);
 
         if gallery {
             if !screen {

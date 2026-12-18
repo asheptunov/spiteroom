@@ -22,6 +22,7 @@ pub(crate) fn canvas(app: &mut RpeApp, ui: &mut Ui) {
     }
     app.preview_state.clip_mut().resolve(held);
     let area = ui.max_rect();
+    crate::ui_masking_list::prepare(app, ui.ctx());
     app.photo_surface(ui, &ctx, id, true);
     app.cull_toast_ui(&ctx, area);
 }
@@ -137,18 +138,23 @@ fn editor(app: &mut RpeApp, id: AssetId, ui: &mut Ui) {
                     i + 1,
                     mask_kind_label(&app.develop.working().masks[i])
                 ));
-                let label = if app.mask_before_preview_active() {
-                    "Show mask after"
-                } else {
-                    "Show mask before"
-                };
-                if ui.button(label).clicked() {
-                    app.toggle_mask_before_preview();
+                if !v2::enabled(ui.ctx()) {
+                    let label = if app.mask_before_preview_active() {
+                        "Show mask after"
+                    } else {
+                        "Show mask before"
+                    };
+                    if ui.button(label).clicked() {
+                        app.toggle_mask_before_preview();
+                    }
                 }
             }
             app.mask_sections(ui, false, true);
         }
-        DevelopToolMode::Versions => app.versions_controls(ui),
+        DevelopToolMode::Versions => {
+            ui.collapsing("Compare edits", |ui| comparison_controls(app, ui));
+            app.versions_controls(ui);
+        }
         DevelopToolMode::Edit => adjustments(app, id, ui),
     }
     ui.separator();
@@ -188,7 +194,7 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui) {
     });
     ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE - 24.).max(80.);
     for title in ["Light", "Color", "Detail"] {
-        egui::CollapsingHeader::new(
+        let section = egui::CollapsingHeader::new(
             egui::RichText::new(title)
                 .text_style(egui::TextStyle::Button)
                 .strong()
@@ -210,6 +216,43 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui) {
                 app.stage_working(DevelopAction::Auto);
             }
         });
+        if let Some(body) = section.body_response {
+            let header = section.header_response.rect;
+            let top = ui.clip_rect().top();
+            if header.top() < top && body.rect.bottom() > top {
+                let sticky = header.translate(egui::vec2(
+                    0.,
+                    (top.min(body.rect.bottom() - header.height())) - header.top(),
+                ));
+                let rect = egui::Rect::from_min_size(
+                    sticky.min,
+                    egui::vec2(ui.available_width(), sticky.height()),
+                );
+                ui.painter()
+                    .rect_filled(rect, 8, v2::glass_color(ui.ctx(), 255));
+                ui.painter().text(
+                    rect.left_center() + egui::vec2(12., 0.),
+                    egui::Align2::LEFT_CENTER,
+                    title,
+                    egui::FontId::proportional(18.),
+                    ui.visuals().strong_text_color(),
+                );
+                let r = ui.interact(
+                    rect,
+                    section.header_response.id.with("sticky"),
+                    egui::Sense::click(),
+                );
+                if r.clicked() {
+                    if let Some(mut state) = egui::collapsing_header::CollapsingState::load(
+                        ui.ctx(),
+                        section.header_response.id,
+                    ) {
+                        state.toggle(ui);
+                        state.store(ui.ctx());
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -242,9 +285,9 @@ pub(crate) fn slider_start(ui: &mut Ui) -> Option<(Id, f32)> {
                 ui.text_style_height(&egui::TextStyle::Body) + 26.,
             ),
         )
-        .expand2(egui::vec2(4., 3.));
+        .expand2(egui::vec2(10., 9.));
         ui.painter()
-            .rect_filled(row, 12, Color32::from_rgba_unmultiplied(32, 32, 36, 243));
+            .rect_filled(row, 12, v2::glass_color(ui.ctx(), 243));
         ui.painter().rect_stroke(
             row,
             12,
@@ -289,37 +332,23 @@ pub(crate) fn slider_end(ui: &mut Ui, state: Option<(Id, f32)>, resp: &egui::Res
     }
 }
 
-// The idle preview changes paint only. Keeping the mask interaction live lets
-// the next stroke start immediately without a separate reveal click.
-pub(crate) fn guide_opacity(app: &RpeApp, ui: &Ui, image: egui::Rect) -> f32 {
-    let ctx = ui.ctx();
-    let key = ui.id().with((
-        "guides",
-        app.develop.working_id,
-        app.develop.working_version,
-        app.active_mask_component(),
-    ));
-    let engaged = ui.rect_contains_pointer(image.expand(8.))
-        || ctx.input(|i| i.pointer.primary_down())
-        || ctx.memory(|m| m.focused().is_some());
-    let now = ctx.input(|i| i.time);
-    let remaining = ctx.data_mut(|d| {
-        if engaged {
-            d.remove::<f64>(key);
-            0.5
-        } else {
-            *d.get_temp_mut_or_insert_with(key, || now + 0.5) - now
-        }
-    });
-    if !engaged && remaining > 0. {
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+pub(crate) fn slider_active(ctx: &Context) -> bool {
+    ctx.input(|i| i.pointer.primary_down()) && ctx.data(|d| d.get_temp::<Id>(drag_key()).is_some())
+}
+pub(crate) fn guide_opacity(_: &RpeApp, ui: &Ui, _: egui::Rect) -> f32 {
+    if slider_active(ui.ctx()) {
+        0.
+    } else {
+        1.
     }
-    ctx.animate_bool_with_time(key.with("fade"), remaining > 0., 0.16)
 }
 
 /// The bright end ticks stay on the primary surface. Thin guide lines
 /// continue across the neutral matte, below all lens layers.
 pub(crate) fn extend_guides(app: &RpeApp, ui: &Ui, image: egui::Rect, area: egui::Rect) {
+    if slider_active(ui.ctx()) {
+        return;
+    }
     let Some((mi, ci)) = app.active_mask_component() else {
         return;
     };

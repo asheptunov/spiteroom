@@ -1,0 +1,161 @@
+//! Short-lived preview intent belongs to the current mask session. No change
+//! to the document, undo stack or selected layer is needed for a hover or peek.
+use super::*;
+use egui::{Color32, Context, Rect, TextureHandle, Ui};
+
+#[derive(Default)]
+pub(crate) struct MaskReview {
+    pub(crate) hover: Option<usize>,
+    pub(crate) held: Option<usize>,
+    pub(crate) pass: u64,
+    pub(crate) rename: Option<(usize, String)>,
+    pub(crate) rotation: Option<f32>,
+    proxy: Option<(usize, TextureHandle)>,
+    thumbnails: Vec<Option<TextureHandle>>,
+}
+impl MaskReview {
+    pub(crate) fn invalidate(&mut self) {
+        self.rename = None;
+        self.proxy = None;
+        self.thumbnails.clear();
+    }
+}
+
+pub(crate) fn prepare(app: &mut RpeApp, ctx: &Context) {
+    let Some(edit) = app.mask_edit_mut() else {
+        return;
+    };
+    let review = &mut edit.review;
+    if review.pass + 1 < ctx.cumulative_pass_nr() {
+        review.hover = None;
+        review.held = None;
+    }
+    if !ctx.input(|i| i.pointer.primary_down()) {
+        review.held = None;
+    }
+}
+
+pub(crate) fn display_index(edit: &MaskEdit) -> Option<usize> {
+    edit.review
+        .hover
+        .or(if edit.show_overlay { edit.active } else { None })
+}
+
+/// Cache a small geometry preview while the existing worker computes full
+/// pixel-aware coverage. Range and Auto Mask gates need the worker's pixels.
+fn coverage(mask: &Mask, size: egui::Vec2, view: Crop, limit: f32) -> RenderedMaskCoverage {
+    let scale = limit / size.max_elem().max(1.);
+    let width = (size.x * scale).round().max(1.) as usize;
+    let height = (size.y * scale).round().max(1.) as usize;
+    let (w, h) = oriented_from_view(size, view);
+    let mut coverage = rpe_core::coverage_in_frame(
+        mask,
+        width,
+        height,
+        (w.round() as usize, h.round() as usize),
+        view,
+    );
+    for value in &mut coverage {
+        *value *= mask.opacity;
+    }
+    RenderedMaskCoverage {
+        width,
+        height,
+        coverage,
+    }
+}
+
+pub(crate) fn paint_proxy(app: &mut RpeApp, ui: &Ui, idx: usize, image: Rect) {
+    let Some(edit) = app.mask_edit() else { return };
+    let tex = match &edit.review.proxy {
+        Some((i, t)) if *i == idx => t.clone(),
+        _ => {
+            let working = app.develop.working();
+            let Some(mask) = working.masks.get(idx) else {
+                return;
+            };
+            let proxy = coverage(mask, image.size(), working.crop.unwrap_or_default(), 192.);
+            let tex =
+                crate::textures::overlay(ui.ctx(), "mask-gesture", mask_overlay_image(&proxy));
+            if let Some(edit) = app.mask_edit_mut() {
+                edit.review.proxy = Some((idx, tex.clone()));
+            }
+            tex
+        }
+    };
+    egui::Image::new(SizedTexture::new(tex.id(), image.size())).paint_at(ui, image);
+}
+
+pub(super) fn thumbnail(app: &mut RpeApp, ui: &Ui, idx: usize, rect: Rect) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let Some(edit) = app.mask_edit() else { return };
+    let tex = match edit.review.thumbnails.get(idx).and_then(Option::as_ref) {
+        Some(t) => t.clone(),
+        None => {
+            let working = app.develop.working();
+            let size = crate::ui_preview::photo_rect(ui.ctx()).map_or(rect.size(), |r| r.size());
+            let image = coverage(
+                &working.masks[idx],
+                size,
+                working.crop.unwrap_or_default(),
+                68.,
+            );
+            let pixels = image
+                .coverage
+                .into_iter()
+                .map(|v| Color32::from_gray((v * 255.) as u8))
+                .collect();
+            let tex = crate::textures::overlay(
+                ui.ctx(),
+                "mask-thumbnail",
+                egui::ColorImage::new([image.width, image.height], pixels),
+            );
+            if let Some(edit) = app.mask_edit_mut() {
+                let cache = &mut edit.review.thumbnails;
+                if cache.len() <= idx {
+                    cache.resize(idx + 1, None);
+                }
+                cache[idx] = Some(tex.clone());
+            }
+            tex
+        }
+    };
+    let size = tex.size_vec2();
+    let fit = Rect::from_center_size(
+        rect.center(),
+        size * (rect.width() / size.x).min(rect.height() / size.y),
+    );
+    egui::Image::new(SizedTexture::new(tex.id(), fit.size()))
+        .corner_radius(3)
+        .paint_at(ui, fit);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_brush_keeps_previous_paint_while_extending() {
+        let (mut app, _) = crate::smoke_helpers::app_in_develop();
+        app.enter_mask_mode();
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500., 500.));
+        app.brush_begin(rect, rect.center());
+        let sample = |app: &RpeApp| {
+            coverage(
+                &app.develop.working().masks[0],
+                rect.size(),
+                Crop::default(),
+                192.,
+            )
+        };
+        let first = sample(&app);
+        let start = 96 * 192 + 96;
+        assert!(first.coverage[start] > 0.);
+        app.brush_extend(rect, rect.center() + egui::vec2(125., 0.));
+        let extended = sample(&app);
+        assert!(extended.coverage[start] > 0.);
+        assert!(extended.coverage[start + 48] > 0.);
+    }
+}

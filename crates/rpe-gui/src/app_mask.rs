@@ -45,6 +45,7 @@ impl RpeApp {
         let idx = self.develop.working().masks.len() - 1;
         if let Some(edit) = self.mask_edit_mut() {
             edit.active = Some(idx);
+            edit.preview_before = false;
             edit.active_component = 0;
             edit.overlay = None;
         }
@@ -186,8 +187,12 @@ impl RpeApp {
             }
             if let Some((asset, path)) = &subject_input {
                 ui.separator();
-                // Every AI Select entry (#236), not just Subject/Background.
-                for ai in subject_select::AiTarget::ALL {
+                let choices: &[_] = if v2::enabled(ui.ctx()) {
+                    &subject_select::AiTarget::GALLERY
+                } else {
+                    &subject_select::AiTarget::ALL
+                };
+                for &ai in choices {
                     if ui
                         .add_enabled(!subject_busy, egui::Button::new(ai.label()))
                         .on_hover_text(ai.tooltip())

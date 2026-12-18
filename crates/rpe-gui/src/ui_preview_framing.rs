@@ -66,13 +66,68 @@ pub(super) fn shadow(ui: &Ui, rect: Rect) {
     }
 }
 
+// Render a one-device-pixel coverage ramp around the rotated print and
+// progressively wider rings for its contact shadow. Keep sampling inside UV.
+fn edge(ui: &Ui, rect: Rect, angle: f32, pivot: egui::Pos2, texture: Option<egui::TextureId>) {
+    use egui::{epaint::Vertex, Color32, Mesh};
+    let mut mesh = Mesh::default();
+    let px = 1. / ui.ctx().pixels_per_point();
+    let steps: &[(f32, u8)] = if let Some(tex) = texture {
+        mesh.texture_id = tex;
+        &[(0., 155), (px, 0)]
+    } else {
+        &[(0., 82), (3., 58), (9., 22), (18., 0)]
+    };
+    let rot = egui::emath::Rot2::from_angle(angle);
+    for (i, &(dist, alpha)) in steps.iter().enumerate() {
+        let r = rect.expand(dist);
+        let corners = [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+        ];
+        for (j, p) in corners.iter().enumerate() {
+            let mut pos = pivot + rot * (*p - pivot);
+            let (uv, color) = if texture.is_some() {
+                (
+                    egui::pos2(
+                        if j == 0 || j == 3 { 0. } else { 1. },
+                        if j < 2 { 0. } else { 1. },
+                    ),
+                    if alpha == 0 {
+                        Color32::TRANSPARENT
+                    } else {
+                        Color32::from_gray(alpha)
+                    },
+                )
+            } else {
+                pos.y += 3.;
+                (egui::epaint::WHITE_UV, Color32::from_black_alpha(alpha))
+            };
+            mesh.vertices.push(Vertex { pos, uv, color });
+            if i > 0 {
+                let a = (i * 4 + j) as u32;
+                let b = (i * 4 + (j + 1) % 4) as u32;
+                mesh.indices
+                    .extend_from_slice(&[a - 4, b - 4, a, a, b - 4, b]);
+            }
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
 fn draw(ui: &mut Ui, frame: &Frame, crop: Crop, visible: Rect, margin: f32) {
     let rect = map_rect(frame.img, crop::crop_screen_rect(frame.img, &crop), visible);
     let image = egui::Image::new(SizedTexture::new(frame.tex.id(), rect.size())).rotate(
         crop.angle.to_radians(),
         egui::vec2(crop.x + crop.width / 2., crop.y + crop.height / 2.),
     );
-    shadow(ui, visible);
+    if margin >= 1. {
+        edge(ui, rect, crop.angle.to_radians(), visible.center(), None);
+    } else {
+        shadow(ui, visible);
+    }
     if margin > 0. {
         ui.scope(|ui| {
             let clip = ui.clip_rect();
@@ -84,6 +139,15 @@ fn draw(ui: &mut Ui, frame: &Frame, crop: Crop, visible: Rect, margin: f32) {
                 clip
             };
             ui.set_clip_rect(wipe(visible, footprint, margin).intersect(clip));
+            if crop.angle != 0. {
+                edge(
+                    ui,
+                    rect,
+                    crop.angle.to_radians(),
+                    visible.center(),
+                    Some(frame.tex.id()),
+                );
+            }
             image
                 .clone()
                 .tint(egui::Color32::from_gray(155))

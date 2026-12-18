@@ -105,6 +105,7 @@ impl Default for BrushParams {
 /// pick them up like any other edit; the mode is dropped when the active asset
 /// changes (masks are per-photo). `M` toggles it.
 pub(crate) struct MaskEdit {
+    pub(crate) review: crate::ui_masking_list::MaskReview,
     /// Index into `working.masks`, or `None` until the first mask is created
     /// (on the first paint stroke or the "+ Add" button).
     pub(crate) active: Option<usize>,

@@ -12,7 +12,7 @@ pub(crate) use material::{appearance, glass_color, instant, light, motion};
 mod navigation;
 #[path = "v2_theme.rs"]
 mod theme;
-pub(crate) use controls::{icon, menu, segment};
+pub(crate) use controls::{icon, menu, segment, toggle};
 pub(crate) fn field<'a>(text: &'a mut dyn egui::TextBuffer) -> egui::TextEdit<'a> {
     egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(11, 7))
 }
@@ -55,34 +55,41 @@ pub(crate) fn enable(ctx: &egui::Context, value: bool) {
     v2_glass::close(ctx);
 }
 
-/// Session preference, independent of the scale supplied by each monitor.
+/// Independent of each monitor's display scale.
 pub(crate) fn interface_size(ui: &mut Ui) {
-    ui.menu_button("Interface size", |ui| {
-        menu(ui);
-        let current = ui.ctx().zoom_factor();
-        if let Some(scale) = ui.ctx().native_pixels_per_point() {
-            ui.weak(format!("Display scale  {:.0}%", scale * 100.));
-        }
-        ui.separator();
-        ui.small(if cfg!(target_os = "macos") {
-            "⌘ Shift + / −"
-        } else {
-            "Ctrl Shift + / −"
+    ui.horizontal(|ui| {
+        let label = ui.label("Interface size");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let current = ui.ctx().zoom_factor();
+            ui.menu_button(format!("{:.0}%", current * 100.), |ui| {
+                menu(ui);
+                if let Some(scale) = ui.ctx().native_pixels_per_point() {
+                    ui.weak(format!("Display scale  {:.0}%", scale * 100.));
+                }
+                ui.separator();
+                ui.small(if cfg!(target_os = "macos") {
+                    "⌘ Shift + / −"
+                } else {
+                    "Ctrl Shift + / −"
+                });
+                for factor in SIZES {
+                    let choice = if factor == 1. {
+                        "100% (default)".to_owned()
+                    } else {
+                        format!("{:.0}%", factor * 100.)
+                    };
+                    if ui
+                        .selectable_label((current - factor).abs() < 0.001, choice)
+                        .clicked()
+                    {
+                        ui.ctx().set_zoom_factor(factor);
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .labelled_by(label.id);
         });
-        for factor in SIZES {
-            let label = if factor == 1. {
-                "Default".to_string()
-            } else {
-                format!("{:.0}%", factor * 100.)
-            };
-            if ui
-                .selectable_label((current - factor).abs() < 0.001, label)
-                .clicked()
-            {
-                ui.ctx().set_zoom_factor(factor);
-                ui.close();
-            }
-        }
     });
 }
 
@@ -176,12 +183,35 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
             .max_rect(Rect::from_min_size(left, vec2(width, 38.)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
-    if back && icon(&mut row, "Back", "prev").clicked() {
-        navigation::back(app, ui.ctx());
+    let forward = navigation::can_forward(app, ui.ctx());
+    let t = if motion(ui.ctx()) {
+        ui.ctx()
+            .animate_bool_with_time(Id::new("forward reveal"), forward, 0.16)
+    } else {
+        f32::from(forward)
+    };
+    if back || forward || t > 0. {
+        let navctx = ui.ctx().clone();
+        let mut at = |offset: f32, label: &str, glyph: &str, alpha: f32| {
+            let mut button = ui.new_child(
+                UiBuilder::new()
+                    .id_salt(label)
+                    .max_rect(Rect::from_min_size(left + vec2(offset, 3.), vec2(32., 32.))),
+            );
+            button.set_opacity(alpha);
+            if alpha < 0.6 {
+                button.disable();
+            }
+            icon(&mut button, label, glyph).clicked()
+        };
+        if back && at(10. * (1. - t), "Back", "prev", 1.) {
+            navigation::back(app, &navctx);
+        }
+        if t > 0. && at(if back { 10. + 31. * t } else { 10. }, "Forward", "next", t) && forward {
+            navigation::forward(app, ui.ctx());
+        }
     }
-    if navigation::can_forward(app, ui.ctx()) && icon(&mut row, "Forward", "next").clicked() {
-        navigation::forward(app, ui.ctx());
-    }
+    row.add_space(86.);
     if subtitle.is_empty() {
         row.add(egui::Label::new(egui::RichText::new(&title).heading().strong()).truncate())
             .on_hover_text(&title);
@@ -204,29 +234,6 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     utility.spacing_mut().interact_size.y = 38.;
     utility.spacing_mut().item_spacing.x = 5.;
     app.file_menu(&mut utility);
-    let add = icon(&mut utility, "Add", "plus");
-    egui::Popup::menu(&add).show(|ui| {
-        menu(ui);
-        if ui.button("Import photos…").clicked() {
-            app.open_import_overlay();
-            ui.close();
-        }
-        if ui.button("New catalog…").clicked() {
-            app.catalog_flow.request =
-                platform::pick_catalog(true).map(catalog_flow::CatalogRequest::New);
-            ui.close();
-        }
-    });
-    if photo && app.tool_mode() == DevelopToolMode::Edit {
-        let compare = icon(&mut utility, "Compare edits", "compare");
-        egui::Popup::menu(&compare)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                menu(ui);
-                ui.set_width(265.);
-                v2_develop::comparison_controls(app, ui);
-            });
-    }
     app.tasks_strip(&mut utility);
     let key = Id::new("gallery status");
     let now = ui.input(|i| i.time);

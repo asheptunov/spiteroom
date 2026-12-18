@@ -390,6 +390,7 @@ fn masks_default_empty_in_old_json() {
 #[test]
 fn mask_roundtrips_and_defaults_optional_fields() {
     let mask = Mask {
+        name: None,
         components: vec![MaskComponent::new(MaskGeometry::Brush {
             strokes: vec![BrushStroke {
                 points: vec![
@@ -509,6 +510,7 @@ fn masks_without_range_or_auto_mask_need_no_pixels() {
         auto_mask: false,
     };
     let mut mask = Mask {
+        name: None,
         components: vec![MaskComponent::new(MaskGeometry::Brush {
             strokes: vec![plain_stroke.clone()],
         })],
@@ -974,4 +976,18 @@ fn corrupt_raster_data_is_an_error_not_a_panic() {
             "corrupt raster payload must fail to deserialize: {bad}"
         );
     }
+}
+
+#[test]
+fn mask_name_is_optional_and_unnamed_recipe_bytes_are_stable() {
+    let mut mask = Mask::from_geometry(MaskGeometry::Brush { strokes: vec![] });
+    let original = serde_json::to_string(&mask).unwrap();
+    assert!(!original.contains("name"));
+    assert_eq!(serde_json::from_str::<Mask>(&original).unwrap(), mask);
+    mask.name = Some("Window".into());
+    let named = serde_json::to_string(&mask).unwrap();
+    let mut restored: Mask = serde_json::from_str(&named).unwrap();
+    assert_eq!(restored, mask);
+    restored.name = None;
+    assert_eq!(serde_json::to_string(&restored).unwrap(), original);
 }

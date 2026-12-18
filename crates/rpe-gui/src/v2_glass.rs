@@ -4,7 +4,7 @@ use std::time::Duration;
 
 #[path = "v2_glass_paint.rs"]
 mod paint;
-pub(crate) use paint::rim;
+pub(crate) use paint::{rim, rounded_rim};
 #[path = "v2_frost.rs"]
 pub(crate) mod frost;
 #[path = "v2_glass_panel.rs"]
@@ -46,7 +46,7 @@ pub(crate) fn inset(rect: Rect, photo: bool) -> Rect {
     rect.shrink2(
         vec2(
             (size.x * pad).clamp(68., 148.),
-            (size.y * pad).clamp(if photo { 110. } else { 78. }, 118.),
+            (size.y * pad).clamp(if photo { 142. } else { 78. }, 148.),
         )
         .min(size * 0.35),
     )

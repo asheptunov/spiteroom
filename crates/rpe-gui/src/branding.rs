@@ -155,6 +155,7 @@ mod tests {
     fn icon_is_square() {
         let icon = window_icon();
         assert_eq!(icon.width, icon.height);
+        assert!(icon.rgba.chunks_exact(4).all(|p| p[3] == 255));
     }
 
     /// The top bar's whole point: a wide slice, not a square mark that would

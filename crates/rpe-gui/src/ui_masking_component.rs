@@ -5,6 +5,7 @@
 //! architecture budgets.
 
 use super::*;
+use crate::v2::toggle;
 
 impl RpeApp {
     /// The active mask's editor: delete/invert/opacity, the component list and
@@ -28,16 +29,17 @@ impl RpeApp {
             let mut changed = false;
             let mut comp_action: Option<ComponentAction> = None;
 
-            ui.horizontal(|ui| {
-                if ui.button("Delete mask").clicked() {
-                    *mask_action = Some(MaskAction::Delete);
-                }
-                let m = &mut self.develop.working_mut().masks[idx];
-                changed |= ui
-                    .checkbox(&mut m.invert, "Invert")
-                    .on_hover_text("Adjust everywhere the mask does not cover")
-                    .changed();
-            });
+            if !crate::v2::enabled(ui.ctx()) {
+                ui.horizontal(|ui| {
+                    if ui.button("Delete mask").clicked() {
+                        *mask_action = Some(MaskAction::Delete);
+                    }
+                    let m = &mut self.develop.working_mut().masks[idx];
+                    changed |= toggle(ui, &mut m.invert, "Invert")
+                        .on_hover_text("Adjust everywhere the mask does not cover")
+                        .changed();
+                });
+            }
 
             changed |= slider(
                 ui,
@@ -139,12 +141,16 @@ impl RpeApp {
                     changed = true;
                 }
             }
-            changed |= ui
-                .checkbox(
+            if !crate::v2::enabled(ui.ctx())
+                || self.develop.working().masks[idx].components[ci].invert
+            {
+                changed |= toggle(
+                    ui,
                     &mut self.develop.working_mut().masks[idx].components[ci].invert,
                     "Invert this component",
                 )
                 .changed();
+            }
 
             let is_brush = matches!(
                 self.develop.working_mut().masks[idx].components[ci].geometry,
@@ -173,13 +179,12 @@ impl RpeApp {
                     bd.density,
                     fine,
                 );
-                ui.checkbox(&mut brush.erase, "Erase")
+                toggle(ui, &mut brush.erase, "Erase")
                     .on_hover_text("Subtract strokes from this component");
-                ui.checkbox(&mut brush.auto_mask, "Auto Mask")
-                    .on_hover_text(
-                        "Auto Mask — limit each dab to colors like the one under the brush \
+                toggle(ui, &mut brush.auto_mask, "Auto Mask").on_hover_text(
+                    "Auto Mask — limit each dab to colors like the one under the brush \
                          center, so strokes stop at edges",
-                    );
+                );
             } else {
                 ui.small("Drag the handles on the photo to position it.");
                 match &mut self.develop.working_mut().masks[idx].components[ci].geometry {
@@ -198,8 +203,12 @@ impl RpeApp {
             let mut has_range = self.develop.working().masks[idx].components[ci]
                 .range
                 .is_some();
-            if ui
-                .checkbox(&mut has_range, "Range")
+            let refine = if crate::v2::enabled(ui.ctx()) {
+                "Refine by luminance or color"
+            } else {
+                "Range"
+            };
+            if toggle(ui, &mut has_range, refine)
                 .on_hover_text("Keep coverage only where the pixel's luminance/color is in range")
                 .changed()
             {

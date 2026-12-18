@@ -652,6 +652,7 @@ fn two_disc_mask(op: CombineOp) -> Mask {
         anchor: None,
     };
     Mask {
+        name: None,
         components: vec![a, b],
         adjustments: LocalAdjustments::default(),
         invert: false,

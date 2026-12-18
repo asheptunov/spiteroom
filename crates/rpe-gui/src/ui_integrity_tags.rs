@@ -77,9 +77,10 @@ impl RpeApp {
         let mut rename_commit: Option<(String, String)> = None;
         let mut rename_cancel = false;
         let mut delete_request: Option<String> = None;
-        egui::Window::new("Manage tags")
+        let window = egui::Window::new("Manage tags")
             .collapsible(false)
-            .resizable(true)
+            .movable(false)
+            .resizable(false)
             .default_size(egui::vec2(420.0, 360.0))
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .open(&mut keep_open)
@@ -130,6 +131,13 @@ impl RpeApp {
                 });
             });
 
+        if v2::enabled(ctx) {
+            if let (Some(w), Some(p)) = (window, ctx.pointer_hover_pos()) {
+                let mut shapes = Vec::new();
+                v2_glass::rim(&mut shapes, w.response.rect, p, 1.);
+                ctx.layer_painter(w.response.layer_id).extend(shapes);
+            }
+        }
         if rename_cancel {
             if let Some(overlay) = &mut self.overlays.manage_tags {
                 overlay.renaming = None;

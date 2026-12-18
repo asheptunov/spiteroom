@@ -79,7 +79,7 @@ impl RpeApp {
 
             let mut options = |ui: &mut egui::Ui, ov: &mut ImportOverlay| {
                 let before = ov.recursive;
-                ui.checkbox(&mut ov.recursive, "Include subfolders");
+                crate::v2::toggle(ui, &mut ov.recursive, "Include subfolders");
                 if ov.recursive != before {
                     rescan = true;
                 }
@@ -120,7 +120,7 @@ impl RpeApp {
                     // nothing to split.
                     let can_extract = ov.rolls == RollPolicy::Unpack;
                     ui.add_enabled_ui(can_extract, |ui| {
-                        ui.checkbox(&mut ov.extract_frames, "Extract each frame to its own file")
+                        crate::v2::toggle(ui,&mut ov.extract_frames, "Extract each frame to its own file")
                             .on_hover_text(
                                 "Each frame becomes a separate DNG. This needs extra storage. When adding in place, Spiteroom moves the original burst to the Trash or Recycle Bin after verifying every frame. Copy keeps the original.",
                             );
@@ -162,7 +162,7 @@ impl RpeApp {
                     ui.add(
                         crate::v2::field(&mut ov.copy_dest).hint_text("copy destination folder"),
                     );
-                    ui.checkbox(&mut ov.dated, "Dated subfolders")
+                    crate::v2::toggle(ui, &mut ov.dated, "Dated subfolders")
                         .on_hover_text("Lay copies out as YYYY/YYYY-MM-DD/ by capture date");
                 }
                 if gallery {

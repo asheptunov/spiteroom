@@ -9,7 +9,7 @@ pub(super) fn control(ui: &mut Ui, label: &str, lock: Option<bool>) -> Response 
     let stroke = Stroke::new(1.65, visuals.text_color());
     p.rect(
         rect,
-        8,
+        16,
         visuals.weak_bg_fill,
         visuals.bg_stroke,
         StrokeKind::Inside,

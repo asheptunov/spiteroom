@@ -124,6 +124,7 @@ impl RpeApp {
         self.preview_state.before_after_mut().toggled_before = false;
         self.catalog_flow.mask_entry = Some(self.develop.working().clone());
         self.canvas = CanvasMode::Mask(MaskEdit {
+            review: Default::default(),
             active: self.develop.working().masks.len().checked_sub(1),
             brush: BrushParams::default(),
             painting: false,
@@ -176,9 +177,13 @@ impl RpeApp {
     /// comparison becomes mask-specific while a mask session owns the canvas.
     pub(crate) fn mask_before_preview_active(&self) -> bool {
         self.mask_edit().is_some_and(|edit| {
-            edit.active
-                .is_some_and(|index| index < self.develop.working().masks.len())
-                && (edit.preview_before || self.preview_state.before_after().holding_before)
+            edit.review
+                .held
+                .is_some_and(|i| i < self.develop.working().masks.len())
+                || (edit
+                    .active
+                    .is_some_and(|index| index < self.develop.working().masks.len())
+                    && (edit.preview_before || self.preview_state.before_after().holding_before))
         })
     }
 
@@ -203,7 +208,8 @@ impl RpeApp {
         if !self.mask_before_preview_active() {
             return None;
         }
-        let active = self.mask_edit()?.active?;
+        let edit = self.mask_edit()?;
+        let active = edit.review.held.or(edit.active)?;
         mask_before_compare_settings(self.develop.working(), active)
     }
 

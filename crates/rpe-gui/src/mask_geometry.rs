@@ -187,6 +187,9 @@ pub(crate) fn geometry_label(geometry: &MaskGeometry) -> &'static str {
 /// A short label for a mask in the list: its first component's kind, plus a
 /// count when it combines several.
 pub(crate) fn mask_kind_label(mask: &Mask) -> String {
+    if let Some(name) = &mask.name {
+        return name.clone();
+    }
     match mask.components.split_first() {
         None => "empty".into(),
         Some((first, [])) => geometry_label(&first.geometry).into(),

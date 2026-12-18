@@ -36,7 +36,7 @@ fn harness(
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, flow: &mut PanicRecoveryFlow| {
             let mut status = String::new();
-            flow.ui(ui.ctx(), &mut status);
+            flow.ui(ui.ctx(), &mut status, true);
         },
         flow,
     );

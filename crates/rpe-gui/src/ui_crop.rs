@@ -128,11 +128,17 @@ impl RpeApp {
         ctx: &egui::Context,
         img_rect: egui::Rect,
     ) {
-        let show = self.mask_edit().is_some_and(|e| e.show_overlay);
-        let Some(idx) = self.mask_edit().and_then(|e| e.active) else {
+        let gallery = crate::v2::enabled(ctx);
+        if gallery && crate::v2_develop::slider_active(ctx) {
+            return;
+        }
+        let Some(idx) = self
+            .mask_edit()
+            .and_then(crate::ui_masking_list::display_index)
+        else {
             return;
         };
-        if !show || idx >= self.develop.working().masks.len() {
+        if idx >= self.develop.working().masks.len() {
             return;
         }
         let Some(id) = self.session.active_id() else {
@@ -145,14 +151,23 @@ impl RpeApp {
         // for the full rationale) so a mask coverage overlay from a different
         // Develop version of this same photo never bleeds through (#276).
         let version = self.develop.working_version.unwrap_or(-1);
+        if gallery
+            && self
+                .mask_edit()
+                .is_some_and(|e| e.painting || e.body_drag.is_some() || e.handle_drag.is_some())
+        {
+            crate::ui_masking_list::paint_proxy(self, ui, idx, img_rect);
+            return;
+        }
         let generation = self.preview_state.preview().shown_generation();
         let Some(coverage) = self
             .preview_state
             .preview()
             .mask_coverage_for(id, version, &path, idx)
         else {
-            // A newer photo/settings generation is still rendering. Do not
-            // flash the old geometric or pixel-aware coverage over it.
+            if gallery {
+                crate::ui_masking_list::paint_proxy(self, ui, idx, img_rect);
+            }
             return;
         };
         let (w, h) = (coverage.width, coverage.height);

@@ -267,7 +267,7 @@ impl RpeApp {
                         egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
                     );
                     comparison_badge(ui, img_rect.left_top(), "Before");
-                    comparison_badge(ui, egui::pos2(split_x + 8.0, img_rect.top()), "After");
+                    comparison_badge(ui, img_rect.right_top() - egui::vec2(74., 0.), "After");
                     // The after image only shows right of `split_x` here;
                     // narrow the overlay to the same slice so it doesn't
                     // bleed onto the before pane at the left.

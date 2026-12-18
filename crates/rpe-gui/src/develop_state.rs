@@ -217,6 +217,7 @@ impl DevelopVersionState {
             // in-progress stroke and the stale overlay cache.
             CanvasMode::Mask(edit) => {
                 let n = self.working.masks.len();
+                edit.review = Default::default();
                 edit.painting = false;
                 edit.handle_drag = None;
                 edit.overlay = None;

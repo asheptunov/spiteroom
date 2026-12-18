@@ -21,9 +21,17 @@ impl RpeApp {
         // Keep `active` pointing at the mask the user moved (Lightroom keeps the
         // grabbed layer selected), and drop any stale overlay/handle drag.
         if let Some(edit) = self.mask_edit_mut() {
-            if edit.active == Some(from) {
-                edit.active = Some(to);
-            }
+            edit.active = edit.active.map(|index| {
+                if index == from {
+                    to
+                } else if from < index && index <= to {
+                    index - 1
+                } else if to <= index && index < from {
+                    index + 1
+                } else {
+                    index
+                }
+            });
             edit.active_component = 0;
             edit.handle_drag = None;
             edit.overlay = None;

@@ -163,8 +163,7 @@ impl RpeApp {
         let mask_overlay = (!cropping && !mask_view)
             .then(|| {
                 self.mask_edit()
-                    .filter(|edit| edit.show_overlay)
-                    .and_then(|edit| edit.active)
+                    .and_then(crate::ui_masking_list::display_index)
             })
             .flatten();
         self.preview_state.preview_mut().update(

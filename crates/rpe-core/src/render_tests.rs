@@ -431,6 +431,7 @@ use crate::develop::{
 /// over any frame, carrying `adjustments`.
 fn full_mask(adjustments: LocalAdjustments) -> Mask {
     Mask {
+        name: None,
         components: vec![MaskComponent::new(MaskGeometry::Brush {
             strokes: vec![BrushStroke {
                 points: vec![StrokePoint {
@@ -684,6 +685,7 @@ fn local_color_sliders_change_only_the_covered_region() {
     // at the left edge, ramping to none by a third of the way across —
     // leaving the right edge firmly outside any falloff.
     masked.masks = vec![Mask {
+        name: None,
         components: vec![MaskComponent::new(MaskGeometry::Linear {
             start: [0.33, 0.5],
             end: [0.0, 0.5],
@@ -722,6 +724,7 @@ fn local_color_sliders_change_only_the_covered_region() {
 /// Local Sharpness and Local Noise tests below.
 fn right_half_mask(adjustments: LocalAdjustments) -> Mask {
     Mask {
+        name: None,
         components: vec![MaskComponent::new(MaskGeometry::Rect {
             min: [0.5, 0.0],
             max: [1.0, 1.0],
@@ -934,6 +937,7 @@ fn identity_and_unpainted_masks_change_nothing() {
         masks: vec![
             full_mask(LocalAdjustments::default()),
             Mask {
+                name: None,
                 components: vec![MaskComponent::new(MaskGeometry::Brush { strokes: vec![] })],
                 adjustments: strong,
                 invert: false,
@@ -1061,6 +1065,7 @@ fn masks_anchor_to_the_oriented_frame() {
     plain.sharpen.amount = 0.0;
     let mut masked = plain.clone();
     masked.masks = vec![Mask {
+        name: None,
         components: vec![MaskComponent::new(MaskGeometry::Brush {
             strokes: vec![BrushStroke {
                 points: vec![StrokePoint {
@@ -1103,6 +1108,7 @@ fn masked_adjustment_stays_on_the_content_when_the_crop_changes() {
     let raw = synth_raw(64, 64, 1000, [1.0; 4], None, |_, _| 200);
     let anchor = Crop::default();
     let mask = Mask {
+        name: None,
         components: vec![MaskComponent::anchored(
             MaskGeometry::Brush {
                 strokes: vec![BrushStroke {
@@ -1191,6 +1197,7 @@ fn masked_region_render_matches_the_same_rect_of_a_full_render() {
     });
     let s = DevelopSettings {
         masks: vec![Mask {
+            name: None,
             components: vec![MaskComponent::new(MaskGeometry::Brush {
                 strokes: vec![BrushStroke {
                     points: vec![StrokePoint {
@@ -1268,6 +1275,7 @@ fn auto_mask_brush_gates_on_the_pre_local_image() {
     let build = |stroke: BrushStroke| {
         let mut s = plain.clone();
         s.masks = vec![Mask {
+            name: None,
             components: vec![MaskComponent::new(MaskGeometry::Brush {
                 strokes: vec![stroke],
             })],
@@ -1327,6 +1335,7 @@ fn rendered_mask_coverage_is_pixel_aware_and_applies_opacity_once() {
         |x, _| if x < 8 { 20 } else { 240 },
     );
     let mask = Mask {
+        name: None,
         components: vec![MaskComponent::new(MaskGeometry::Brush {
             strokes: vec![BrushStroke {
                 points: vec![
@@ -1381,6 +1390,7 @@ fn rendered_mask_coverage_aligns_with_final_orientation() {
     let mut raw = synth_raw(8, 4, 1000, [1.0; 4], None, |_, _| 200);
     raw.metadata.orientation = Orientation::Rotate90;
     let mask = Mask {
+        name: None,
         components: vec![MaskComponent::new(MaskGeometry::Brush {
             strokes: vec![BrushStroke {
                 points: vec![StrokePoint {

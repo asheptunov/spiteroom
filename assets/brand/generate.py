@@ -203,8 +203,9 @@ def fit(image: Image.Image, size: tuple[int, int], pad: int = 0) -> Image.Image:
 
 
 def square_icon(image: Image.Image, size: int) -> Image.Image:
-    """Centre the art on a square transparent canvas with a small margin."""
-    return fit(image, (size, size), pad=max(1, size // 32))
+    """Centre the art on a square opaque canvas with a small margin."""
+    art = fit(image, (size, size), pad=max(1, size // 32))
+    return Image.alpha_composite(Image.new("RGBA", art.size, "white"), art)
 
 
 # macOS icon sizes, mapped to the `.icns` chunk type Finder looks for. The

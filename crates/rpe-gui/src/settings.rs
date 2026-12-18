@@ -21,6 +21,9 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+#[path = "settings_appearance.rs"]
+pub(crate) mod appearance;
+
 const SETTINGS_FILE: &str = "settings.json";
 const UPDATE_STATE_FILE: &str = "update_state.json";
 
@@ -67,6 +70,12 @@ pub struct Settings {
     /// instead of showing it as a static tint, for users who find a moving
     /// warning easier to notice. Off by default (#102).
     pub clip_overlay_flash: bool,
+    /// Kept opaque so older builds can save unrelated changes without
+    /// rewriting a newer gallery schema or dropping unknown properties.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub(crate) appearance: serde_json::Value,
+    #[serde(flatten)]
+    pub(crate) extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for Settings {
@@ -76,6 +85,8 @@ impl Default for Settings {
             channel: Channel::default(),
             collapsed_folders: BTreeSet::new(),
             clip_overlay_flash: false,
+            appearance: Default::default(),
+            extra: Default::default(),
         }
     }
 }
@@ -306,6 +317,7 @@ mod tests {
                 PathBuf::from("/photos/2025/trip"),
             ]),
             clip_overlay_flash: true,
+            ..Settings::default()
         };
         settings.save_to(&path).unwrap();
         assert!(path.is_file());

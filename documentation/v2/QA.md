@@ -48,3 +48,26 @@ Repeat on Retina macOS, physical touch hardware, and a slower GPU at high interf
 | Framing | Open Compare and close it without changing fit. Check the slight shadow and brush outline beyond the matte. Check title margins, grid lines starting at photo edges, a 230 ms crop wipe in each direction, a late preview and an unchanged crop. |
 
 Physical touch, macOS, slow GPU frame rates, and an exhaustive visual audit of secondary dialogs remain manual checks.
+
+## Lens and masking QA · December 17
+
+Check both desktop scales and appearances. These are retest instructions, not a record of physical device coverage.
+
+| Surface | Retest |
+| --- | --- |
+| Glass | Check Open Recent and Rate tooltips for green text during transitions. Inspect the smooth edge lighting, circular aspect lock, thumbnail borders and non-resizable Manage tags window. |
+| Rate and scopes | Check group selection pills, gaps around arrows and More, label margins and the gap between scope and curved corners. |
+| Navigation | Watch the menu open and close from its button. Check the title stays fixed as history changes. Verify File has Undo and Redo, grid actions retain Delete, and the redundant Add menu is gone. |
+| Editing | Check full-width padded tool tabs, sticky section labels, Color Grading heading, no duplicate Detail label, and spacing on the floating numeric slider. Compare edits from Versions and sweep to the left edge. |
+| Crop | Check the full rotated print casts a shadow and the edge fades over one physical pixel. |
+| Settings | Relaunch with custom appearance and size. Check right-aligned toggles and dropdown, keyboard group headers, Updates ordering and Developer crash folder and review. Check the opaque icon and removal of the Developer drawing. |
+| Versions | Independently open Versions, History and Snapshots. Check active outline, one-line history, stable snapshot hover, inline rename, cancel, restore and saving history as a snapshot. |
+| Masks | Try thumbnails, rename, reorder, held eye, hover isolation, invert, delete, context menu, coverage switch and Add with nested AI detection. Check old unnamed masks and rename persistence. |
+| Mask gestures | Drag strokes and gradient handles quickly. Check symmetric linear handles, elliptical rotation, preview when leaving the image and coverage hidden until slider release. Check pixel refinements after drag. |
+
+### Design trials
+
+- Compare a right-side arc with a labeled rail for Edit, Masks and Versions. Try undo and redo above them, and keep previous and next by Rate. Test a second cluster on the left only if it simplifies navigation.
+- Explore Light, Color and Detail as peers with collapsible tools inside. Keep a single adjustment UI targeting either the whole image or a clearly named mask. Evaluate dedicated Crop placement and global shortcuts.
+- Try reversible mask groups with Add, Subtract and Intersect. Keep source masks editable. Decide how nested groups, per-component inversion, opacity and context-menu combinations should work before changing saved recipes.
+- Rename Range to describe the coverage refinement and prototype a picker, including luminance and color sampling. This limits the affected pixels independently from the adjustment itself.

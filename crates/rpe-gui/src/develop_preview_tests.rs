@@ -313,6 +313,7 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
     let mut caches = Caches::default();
     caches.ensure_decoded(ID, &path).unwrap();
     let mask = rpe_core::Mask {
+        name: None,
         components: vec![rpe_core::MaskComponent::new(
             rpe_core::MaskGeometry::Brush {
                 strokes: vec![rpe_core::BrushStroke {

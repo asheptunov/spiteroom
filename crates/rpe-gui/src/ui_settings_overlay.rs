@@ -25,9 +25,8 @@ impl RpeApp {
         let mut reset = false;
         let mut toggle_debug: Option<bool> = None;
         let mut check_for_updates = false;
-        // The release to install, set by the Updates tab's "Install update"
-        // button. Acted on after the Settings window closure so it isn't
-        // borrowing `self.update_flow.last_check` immutably at the same time.
+        // Defer installation until we release the update flow borrow.
+
         let mut install_update: Option<rpe_update::Release> = None;
         let binding_width = (overlay.max_binding_chars() as f32 * 8.0).max(150.0);
 
@@ -59,20 +58,26 @@ impl RpeApp {
             let section = overlay.tab;
             let error = overlay.error.is_some() || overlay.message.is_some();
             let mut draw = |ui: &mut egui::Ui| {
+                if gallery && !keyboard {
+                    ui.heading(match section {
+                        SettingsTab::Interface => "Interface",
+                        SettingsTab::Catalog => "Catalog",
+                        SettingsTab::Updates => "Updates",
+                        SettingsTab::Developer => "Developer",
+                        SettingsTab::Keybindings => unreachable!(),
+                    });
+                    ui.add_space(10.);
+                }
                 match section {
                     SettingsTab::Interface => {
                         v2::appearance(ui);
-                        ui.add_space(10.);
                         v2::interface_size(ui);
-                        ui.checkbox(
-                            &mut overlay.clip_overlay_flash,
-                            "Flash Develop clipping overlay",
-                        );
+                        ui.weak("Appearance and size changes save automatically.");
+                        ui.add_space(12.);
+                        full::clipping(ui, &mut overlay.clip_overlay_flash);
                         ui.add_space(20.);
                         let clean = !overlay.is_dirty();
-                        classic = ui
-                            .add_enabled(clean, egui::Button::new("Use classic workspace"))
-                            .clicked();
+                        classic = full::action(ui, clean, "Use classic workspace");
                         if !clean {
                             ui.weak("Apply changes before switching workspaces.");
                         }
@@ -89,61 +94,49 @@ impl RpeApp {
                             ..
                         } = &mut self.update_flow;
 
-                        ui.checkbox(
+                        if gallery {
+                            ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                        }
+                        ui.add_space(6.);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.weak(format!(
+                                "Last checked: {}",
+                                update_state.last_check.as_deref().unwrap_or("never")
+                            ));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    check_for_updates = ui
+                                        .add_enabled(
+                                            !checker.is_busy(),
+                                            egui::Button::new("Check now"),
+                                        )
+                                        .clicked();
+                                    if checker.is_busy() {
+                                        ui.spinner();
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(8.);
+                        v2::toggle(
+                            ui,
                             &mut overlay.auto_check_updates,
                             "Automatically check for updates",
                         );
-                        ui.add_space(8.0);
-                        ui.separator();
-                        ui.add_space(8.0);
                         if !gallery {
-                            ui.checkbox(
-                            &mut overlay.clip_overlay_flash,
-                            "Flash Develop clipping overlay",
-                        )
-                        .on_hover_text(
-                            "Pulses the highlight/shadow clipping warning instead of a static tint.",
-                        );
+                            full::clipping(ui, &mut overlay.clip_overlay_flash);
                         }
-                        ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            ui.label("Channel:");
-                            // Read-only: only one channel exists today, so a
-                            // working switcher has nothing to switch between.
-                            // Revisit once a second channel (e.g. nightly, #185)
-                            // actually ships.
-                            ui.add_enabled_ui(false, |ui| {
-                                egui::ComboBox::new("settings_update_channel", "")
-                                    .selected_text(overlay.channel.label())
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(
-                                            &mut overlay.channel,
-                                            settings::Channel::Stable,
-                                            settings::Channel::Stable.label(),
-                                        );
-                                    });
-                            });
+                            ui.label(if gallery { "Channel" } else { "Channel:" });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    // Only one update channel exists.
+                                    ui.label(overlay.channel.label());
+                                },
+                            );
                         });
-                        ui.add_space(8.0);
-                        ui.separator();
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(!checker.is_busy(), egui::Button::new("Check now"))
-                                .clicked()
-                            {
-                                check_for_updates = true;
-                            }
-                            if checker.is_busy() {
-                                ui.spinner();
-                                ui.label("Checking…");
-                            }
-                        });
-                        match update_state.last_check.as_deref() {
-                            Some(when) => ui
-                                .label(egui::RichText::new(format!("Last checked: {when}")).weak()),
-                            None => ui.label(egui::RichText::new("Last checked: never").weak()),
-                        };
                         if let Some(outcome) = &*last_check {
                             ui.add_space(8.0);
                             match outcome {
@@ -215,14 +208,18 @@ impl RpeApp {
 
                     SettingsTab::Developer => {
                         if gallery {
-                            diagnostics = ui.button("Export Diagnostic Bundle…").clicked();
+                            diagnostics = full::action(ui, true, "Export Diagnostic Bundle…");
                         }
                         let mut show_debug = debug_overlay;
-                        if ui.checkbox(&mut show_debug, "Show debug overlay").changed() {
+                        if v2::toggle(ui, &mut show_debug, "Show debug overlay").changed() {
                             toggle_debug = Some(show_debug);
                         }
                         if gallery {
-                            full::about(ui);
+                            full::crash_reports(
+                                ui,
+                                &mut self.support_flow.panic_recovery,
+                                &mut overlay.error,
+                            );
                         }
                     }
                 }

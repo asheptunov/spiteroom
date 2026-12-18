@@ -3,14 +3,85 @@
 use super::*;
 use egui::{vec2, Color32, Rect, Shape, Stroke, Ui};
 
+// Preserve slot geometry while the selected background follows the value.
+// Store offsets from the group origin so opening or moving the glass panel
+// never leaves an animation behind in screen coordinates.
+struct Track {
+    bg: egui::layers::ShapeIdx,
+    bounds: Rect,
+    active: Option<Rect>,
+}
+
+impl Track {
+    fn start(ui: &Ui) -> Self {
+        Self {
+            bg: ui.painter().add(Shape::Noop),
+            bounds: Rect::NOTHING,
+            active: None,
+        }
+    }
+
+    fn finish(self, ui: &Ui, name: &str) {
+        let id = ui.id().with(name);
+        let duration = if crate::v2::motion(ui.ctx()) {
+            0.155
+        } else {
+            0.
+        };
+        let tint = ui.visuals().text_color();
+        let mut shapes = vec![Shape::rect_filled(
+            self.bounds,
+            18,
+            tint.gamma_multiply(0.06),
+        )];
+        let opacity =
+            ui.ctx()
+                .animate_bool_with_time(id.with("on"), self.active.is_some(), duration);
+        let [offset, width] = ui.data_mut(|d| {
+            let last = d.get_temp_mut_or_default::<[f32; 2]>(id.with("last"));
+            if let Some(rect) = self.active {
+                *last = [rect.left() - self.bounds.left(), rect.width()];
+            }
+            *last
+        });
+        let x = ui
+            .ctx()
+            .animate_value_with_time(id.with("offset"), offset, duration);
+        if opacity > 0. && width > 0. {
+            let pill = Rect::from_min_size(
+                self.bounds.min + vec2(x, 0.),
+                vec2(width, self.bounds.height()),
+            )
+            .shrink(1.);
+            shapes.push(Shape::rect_filled(
+                pill,
+                18,
+                tint.gamma_multiply(0.19 * opacity),
+            ));
+            shapes.push(Shape::rect_stroke(
+                pill,
+                18,
+                (1., tint.gamma_multiply(0.21 * opacity)),
+                egui::StrokeKind::Inside,
+            ));
+        }
+        ui.painter().set(self.bg, Shape::Vec(shapes));
+    }
+}
+
 fn control(
     ui: &mut Ui,
     width: f32,
     name: &str,
     on: bool,
+    track: &mut Track,
     draw: impl FnOnce(&egui::Painter, Rect, Color32),
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 36.), egui::Sense::click());
+    track.bounds = track.bounds.union(rect);
+    if on {
+        track.active = Some(rect);
+    }
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), on, name)
     });
@@ -19,12 +90,22 @@ fn control(
     } else {
         ui.visuals().text_color()
     };
-    if response.has_focus() || response.hovered() {
+    let duration = if crate::v2::motion(ui.ctx()) {
+        0.12
+    } else {
+        0.
+    };
+    let amount = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.has_focus() || response.hovered(),
+        duration,
+    );
+    if amount > 0. {
         ui.painter()
-            .rect_filled(rect, 6, color.gamma_multiply(0.11));
+            .rect_filled(rect, 18, color.gamma_multiply(0.11 * amount));
         if response.has_focus() {
             ui.painter()
-                .rect_stroke(rect, 6, (1., color), egui::StrokeKind::Inside);
+                .rect_stroke(rect, 18, (1., color), egui::StrokeKind::Inside);
         }
     }
     draw(ui.painter(), rect, color);
@@ -58,17 +139,16 @@ fn star(p: &egui::Painter, r: Rect, c: Color32, filled: bool) {
 }
 
 fn flags(ui: &mut Ui, width: f32, current: Flag, action: &mut Option<Action>) {
+    let mut track = Track::start(ui);
     for (flag, label) in [
         (Flag::Pick, "Pick"),
         (Flag::Reject, "Reject"),
         (Flag::Unflagged, "Unflag"),
     ] {
         let on = current == flag;
-        if control(ui, width, label, on, |p, r, c| {
+        if control(ui, width, label, on, &mut track, |p, r, c| {
             let center = r.center();
-            if on {
-                p.circle_filled(center, 12., c.gamma_multiply(0.15));
-            }
+
             let stroke = (1.9, c);
             match flag {
                 Flag::Pick => {
@@ -94,11 +174,13 @@ fn flags(ui: &mut Ui, width: f32, current: Flag, action: &mut Option<Action>) {
             *action = Some(Action::Flag(flag));
         }
     }
+    track.finish(ui, "flags");
 }
 fn swatches(ui: &mut Ui, width: f32, current: ColorLabel, action: &mut Option<Action>) {
+    let mut track = Track::start(ui);
     for (label, text) in LABELS.into_iter().take(5) {
         let on = current == label;
-        if control(ui, width, text, on, |p, r, c| {
+        if control(ui, width, text, on, &mut track, |p, r, c| {
             p.circle_filled(r.center(), 6., label_color(label));
             if on {
                 p.circle_stroke(r.center(), 9., (1.6, c));
@@ -107,6 +189,7 @@ fn swatches(ui: &mut Ui, width: f32, current: ColorLabel, action: &mut Option<Ac
             *action = Some(Action::Label(label));
         }
     }
+    track.finish(ui, "colors");
 }
 
 fn options(app: &mut RpeApp, ui: &mut Ui, active: AssetId) {
@@ -124,7 +207,7 @@ fn options(app: &mut RpeApp, ui: &mut Ui, active: AssetId) {
             app.session.select_single(active);
         }
     } else {
-        ui.checkbox(&mut app.review.advance, "Auto-advance");
+        crate::v2::toggle(ui, &mut app.review.advance, "Auto-advance");
         if ui
             .add_enabled(
                 !app.review.undo.is_empty(),
@@ -167,6 +250,7 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
         13.
     };
     let spacing = if w > 440. { 14. } else { 8. };
+    let inset = if w > 440. { 14. } else { 6. };
     let reserve = spacing
         * (if narrow {
             1.
@@ -175,7 +259,8 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
         } else {
             3.
         });
-    let width = ((w - reserve - 116. - if multi { 42. } else { 0. }) / count).clamp(18., 32.);
+    let width =
+        ((w - reserve - 2. * inset - 116. - if multi { 42. } else { 0. }) / count).clamp(18., 36.);
     ui.horizontal(|ui| {
         if crate::v2::icon(ui, "Previous", "prev").clicked() {
             delta = -1;
@@ -184,23 +269,31 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
             ui.label(format!("×{}", app.session.selection_len()))
                 .on_hover_text("Apply to all selected photos");
         }
+        ui.add_space(inset);
+        let mut track = Track::start(ui);
         for n in 1..=5 {
             let on = n <= rating;
-            if control(ui, width, &format!("{n}★"), on, |p, r, c| {
-                star(p, r, c, on)
-            }) {
+            if control(
+                ui,
+                width,
+                &format!("{n}★"),
+                n == rating,
+                &mut track,
+                |p, r, c| star(p, r, c, on),
+            ) {
                 action = Some(Action::Rate(n));
             }
         }
+        track.finish(ui, "stars");
         if !narrow {
-            divider(ui, spacing);
+            ui.add_space(spacing);
             flags(ui, width, flag, &mut action);
         }
         if !compact {
-            divider(ui, spacing);
+            ui.add_space(spacing);
             swatches(ui, width, label, &mut action);
         }
-        divider(ui, spacing);
+        ui.add_space(spacing);
         ui.menu_button("…", |ui| {
             if narrow {
                 ui.horizontal(|ui| flags(ui, 32., flag, &mut action));
@@ -212,6 +305,7 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
         })
         .response
         .on_hover_text("Review options");
+        ui.add_space(inset);
         if crate::v2::icon(ui, "Next", "next").clicked() {
             delta = 1;
         }
@@ -226,13 +320,4 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
             app.session.select_single(id);
         }
     }
-}
-
-fn divider(ui: &mut Ui, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 28.), egui::Sense::hover());
-    let delta = vec2(0., 10.);
-    ui.painter().line_segment(
-        [rect.center() - delta, rect.center() + delta],
-        (1., ui.visuals().text_color().gamma_multiply(0.33)),
-    );
 }

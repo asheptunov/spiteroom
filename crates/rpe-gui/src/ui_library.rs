@@ -222,23 +222,44 @@ impl RpeApp {
                 self.open_export_dialog();
                 ui.close();
             }
-            let can_delete = self.session.module() == Module::Library
-                && (!self.session.selection().is_empty() || active.is_some());
-            if ui
-                .add_enabled(
-                    can_delete,
-                    egui::Button::new(v2::destructive(ui, "Delete Photo(s)…")),
-                )
-                .on_hover_text(
-                    "Remove the selected photo(s) from the catalog, or move their \
+            if !v2::enabled(ui.ctx()) {
+                let can_delete = self.session.module() == Module::Library
+                    && (!self.session.selection().is_empty() || active.is_some());
+                if ui
+                    .add_enabled(
+                        can_delete,
+                        egui::Button::new(v2::destructive(ui, "Delete Photo(s)…")),
+                    )
+                    .on_hover_text(
+                        "Remove the selected photo(s) from the catalog, or move their \
                              files to the Trash (Delete/Backspace)",
-                )
-                .clicked()
-            {
-                self.open_delete_prompt();
-                ui.close();
-            }
-            if v2::enabled(ui.ctx()) {
+                    )
+                    .clicked()
+                {
+                    self.open_delete_prompt();
+                    ui.close();
+                }
+            } else {
+                let edit = self.session.module() == Module::Develop;
+                if ui
+                    .add_enabled(
+                        edit && !self.develop.history.undo.is_empty(),
+                        egui::Button::new("Undo"),
+                    )
+                    .clicked()
+                {
+                    self.undo();
+                }
+                if ui
+                    .add_enabled(
+                        edit && !self.develop.history.redo.is_empty(),
+                        egui::Button::new("Redo"),
+                    )
+                    .clicked()
+                {
+                    self.redo();
+                }
+                ui.separator();
                 if ui.button("Manage Tags…").clicked() {
                     self.open_manage_tags_overlay();
                     ui.close();
@@ -301,6 +322,7 @@ impl RpeApp {
         };
         if v2::enabled(ui.ctx()) {
             let file = v2::icon(ui, "File", "menu");
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("file center"), file.rect.center()));
             egui::Popup::menu(&file)
                 .id(egui::Id::new("gallery file"))
                 .show(|ui| {

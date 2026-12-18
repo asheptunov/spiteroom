@@ -5,6 +5,11 @@
 //! architecture budgets.
 
 use super::*;
+#[path = "ui_mask_overlay.rs"]
+mod overlay;
+pub(crate) use overlay::{display_index, paint_proxy, prepare, MaskReview};
+#[path = "ui_mask_rows.rs"]
+mod rows;
 
 impl RpeApp {
     /// The Masking panel section: enter/leave the tool, pick/add/delete masks,
@@ -92,7 +97,10 @@ impl RpeApp {
         let count = self.develop.working().masks.len();
         let active = self.mask_edit().and_then(|e| e.active);
         let mut mask_action: Option<MaskAction> = None;
-        if list {
+        let gallery = crate::v2::enabled(ui.ctx());
+        if list && gallery {
+            rows::list(self, ui, active, &subject_input, &mut mask_action);
+        } else if list {
             self.masking_mask_list(
                 ui,
                 count,
@@ -122,6 +130,11 @@ impl RpeApp {
         match mask_action {
             Some(MaskAction::Select(i)) => {
                 if let Some(edit) = self.mask_edit_mut() {
+                    if gallery {
+                        edit.show_overlay = true;
+                        edit.preview_before = false;
+                        edit.body_drag = None;
+                    }
                     edit.active = Some(i);
                     edit.active_component = 0;
                     edit.handle_drag = None;
@@ -254,10 +267,7 @@ impl RpeApp {
 
         // Overlay toggle.
         let mut show_overlay = self.mask_edit().is_some_and(|e| e.show_overlay);
-        if ui
-            .checkbox(&mut show_overlay, "Show coverage overlay")
-            .changed()
-        {
+        if crate::v2::toggle(ui, &mut show_overlay, "Show coverage overlay").changed() {
             if let Some(edit) = self.mask_edit_mut() {
                 edit.show_overlay = show_overlay;
             }

@@ -197,10 +197,12 @@ pub(crate) fn import_cell(
 
             if cand.already_imported {
                 let mut dummy = false;
-                ui.add_enabled(false, egui::Checkbox::new(&mut dummy, truncate(&name, 16)));
+                ui.add_enabled_ui(false, |ui| {
+                    crate::v2::toggle(ui, &mut dummy, truncate(&name, 16))
+                });
                 ui.small("already in catalog");
             } else {
-                ui.checkbox(checked, truncate(&name, 16));
+                crate::v2::toggle(ui, checked, truncate(&name, 16));
                 if clicked {
                     *checked = !*checked;
                 }

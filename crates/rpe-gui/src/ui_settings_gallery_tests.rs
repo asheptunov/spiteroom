@@ -24,9 +24,39 @@ fn settings_back_and_sections_keep_the_underlying_photo() {
     h.get_by_label("Developer").click();
     h.run_steps(6);
     h.get_by_label("Export Diagnostic Bundle…");
+    h.get_by_label("Open crash report folder");
+    h.get_by_label("Review crash reports…");
+    h.get_by_label("Updates").click();
+    h.run_steps(6);
+    h.get_by_label("Check now");
+    h.get_by_label("Automatically check for updates");
+    h.get_by_label("Stable");
     h.get_by_label(&format!("Version {}", env!("CARGO_PKG_VERSION")));
     h.get_by_label("Back").click();
     h.run_steps(5);
     assert!(h.state().overlays.settings.is_none());
     assert_eq!(h.state().session.active_id(), Some(ids[0]));
+}
+
+#[test]
+fn review_opens_pending_report_without_sending() {
+    let (recovery, commands) =
+        crate::panic_recovery::PanicRecoveryFlow::hand_driven(vec![rpe_intake::PanicLog {
+            file_name: "panic-test.json".into(),
+            capture: None,
+            problem: Some("Unreadable".into()),
+        }]);
+    let mut h = Harness::new_ui_state(
+        |ui, flow: &mut crate::panic_recovery::PanicRecoveryFlow| {
+            full::crash_reports(ui, flow, &mut None);
+            flow.ui(ui.ctx(), &mut String::new(), false);
+        },
+        recovery,
+    );
+    h.set_size(egui::vec2(1024., 800.));
+    h.run_steps(8);
+    h.get_by_label("Review crash reports…").click();
+    h.run_steps(8);
+    h.get_by_label("Send crash report");
+    assert!(commands.try_recv().is_err());
 }

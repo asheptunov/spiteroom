@@ -5,6 +5,8 @@
 //! architecture budgets.
 
 use super::*;
+#[path = "ui_mask_gestures.rs"]
+mod gestures;
 
 impl RpeApp {
     /// Enter crop mode, seeding the editable rect from the active crop (or the
@@ -124,6 +126,18 @@ impl RpeApp {
         img_rect: egui::Rect,
         area: egui::Rect,
     ) {
+        if crate::v2::enabled(ui.ctx()) {
+            if !resp.is_pointer_button_down_on() || !ui.input(|i| i.pointer.primary_down()) {
+                if let Some(edit) = self.mask_edit_mut() {
+                    edit.handle_drag = None;
+                    edit.body_drag = None;
+                    edit.review.rotation = None;
+                }
+            }
+            if gestures::gesture(self, ui, resp, img_rect) {
+                return;
+            }
+        }
         let Some((mi, ci)) = self.active_mask_component() else {
             return;
         };

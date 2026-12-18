@@ -34,7 +34,7 @@ pub(super) fn show(
             vec2(0., outer.top() + 8. - anchor.y),
         ),
         Side::Bottom if photo => (
-            530.,
+            602.,
             Align2::CENTER_BOTTOM,
             vec2(0., outer.bottom() - 8. - anchor.y),
         ),
@@ -44,7 +44,11 @@ pub(super) fn show(
     };
     let bounds = outer.shrink(8.);
     let compact = photo && matches!(side, Side::Top | Side::Bottom);
-    let margin = if compact { 8 } else { 16 };
+    let margin = if compact && side == Side::Bottom {
+        10
+    } else {
+        16
+    };
     let w = f32::min(width, bounds.width() - 2. * margin as f32).max(1.);
     let h = (bounds.height() - 32.).max(1.);
     let id = side.id().with("panel");
