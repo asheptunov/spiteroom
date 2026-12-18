@@ -7,6 +7,7 @@ pub(crate) struct Review {
     pub(crate) collections: bool,
     pub(crate) pair: Option<[AssetId; 2]>,
     pub(super) anchor: Option<ImportFilter>,
+    pub(super) sweep: Option<sweep::Sweep>,
     queue: Vec<AssetId>,
     advance: bool,
     undo: Vec<(AssetId, Action)>,

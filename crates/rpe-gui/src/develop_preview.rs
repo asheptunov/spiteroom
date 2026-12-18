@@ -141,7 +141,7 @@ pub struct LivePreview {
     histogram: Option<RgbHistogram>,
     /// Full-resolution pixel size of the shown render (rendered dims x the
     /// downsample used) - the zoom view's reference for 100%.
-    full_size: Option<egui::Vec2>,
+    shown_geometry: Option<(egui::Vec2, Option<rpe_core::Crop>)>,
     /// Downsample of the shown render, to skip re-renders that would only
     /// produce a *coarser* image than the one on screen.
     shown_downsample: Option<usize>,
@@ -390,10 +390,19 @@ impl LivePreview {
             Some((sid, sversion, shown_path))
                 if *sid == id && *sversion == version && shown_path == path =>
             {
-                self.full_size
+                self.shown_geometry.map(|(size, _)| size)
             }
             _ => None,
         }
+    }
+
+    /// Always describe the actual pixels on screen. The request may already
+    /// be targeting the opposite side of a crop transition.
+    pub(crate) fn shown_crop_for(&self, texture: egui::TextureId) -> Option<rpe_core::Crop> {
+        if self.texture.as_ref()?.id() != texture {
+            return None;
+        }
+        self.shown_geometry?.1
     }
 
     /// Whether a render is currently in flight.
@@ -506,9 +515,12 @@ impl LivePreview {
                     self.shown_mask_overlay = mask_overlay;
                     self.shown_generation = self.shown_generation.wrapping_add(1);
                     self.histogram = Some(hist);
-                    self.full_size = Some(egui::vec2(
-                        (img.width * downsample) as f32,
-                        (img.height * downsample) as f32,
+                    self.shown_geometry = Some((
+                        egui::vec2(
+                            (img.width * downsample) as f32,
+                            (img.height * downsample) as f32,
+                        ),
+                        self.requested.as_ref().and_then(|k| k.settings.crop),
                     ));
                     self.shown_downsample = Some(downsample);
                     self.shown = self

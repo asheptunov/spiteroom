@@ -8,8 +8,8 @@ fn falloff(distance: f32, radius: f32) -> f32 {
 
 // Trace the actual rounded edge so light is confined to the material.
 pub(crate) fn rim(out: &mut Vec<Shape>, rect: Rect, pointer: Pos2, alpha: f32) {
-    const R: f32 = 21.;
-    let centers = rect.shrink(R);
+    let radius = (rect.height().min(rect.width()) * 0.5 - 0.5).clamp(0., 21.);
+    let centers = rect.shrink(radius);
     let mut prev: Option<Pos2> = None;
     for (i, c) in [
         centers.right_bottom(),
@@ -23,7 +23,7 @@ pub(crate) fn rim(out: &mut Vec<Shape>, rect: Rect, pointer: Pos2, alpha: f32) {
     {
         for step in 0..=7 {
             let angle = (i as f32 + step as f32 / 7.) * std::f32::consts::FRAC_PI_2;
-            let point = c + Vec2::angled(angle) * R;
+            let point = c + Vec2::angled(angle) * radius;
             if let Some(start) = prev {
                 let n = (point.distance(start) / 14.).ceil().max(1.) as usize;
                 for k in 0..n {
@@ -71,7 +71,8 @@ pub(super) fn lens(
     let p = ui.painter();
     let intensity = alpha * (0.42 + 0.58 * strength);
     let white = |a| Color32::from_white_alpha(a).gamma_multiply(intensity);
-    let ink = Color32::from_gray(245).gamma_multiply(alpha * (0.62 + 0.38 * strength));
+    let ink = Color32::from_gray(if crate::v2::light(ui.ctx()) { 35 } else { 245 })
+        .gamma_multiply(alpha * (0.62 + 0.38 * strength));
     let radius = 24.5 + 1.5 * strength;
     for (spread, a) in [(5., 10), (2., 22)] {
         p.circle_filled(
@@ -90,7 +91,7 @@ pub(super) fn lens(
         p.circle_filled(
             c,
             radius,
-            Color32::from_black_alpha(98).gamma_multiply(alpha),
+            crate::v2::glass_color(ui.ctx(), 154).gamma_multiply(alpha),
         );
     }
     p.circle_filled(c, radius, white(21));

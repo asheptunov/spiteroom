@@ -568,3 +568,51 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
         "full-resolution size must not leak across versions either"
     );
 }
+
+#[test]
+fn pending_uncrop_cannot_mislabel_an_already_cropped_refinement() {
+    let ctx = Context::default();
+    let (mut preview, _requests, responses) = headless();
+    let path = Path::new("unused.raw");
+    let crop = rpe_core::Crop {
+        x: 0.25,
+        y: 0.1,
+        width: 0.4,
+        height: 0.6,
+        angle: 4.,
+    };
+    let settings = DevelopSettings {
+        crop: Some(crop),
+        ..Default::default()
+    };
+    preview.update(&ctx, ID, 1, path, &settings, PreviewOptions::default());
+    let image = RenderedImage {
+        width: 1,
+        height: 1,
+        rgba: vec![6, 7, 8, 255],
+    };
+    let hist = image.histogram(HISTOGRAM_BINS);
+    responses
+        .send(Response {
+            generation: preview.generation,
+            result: Ok((image, hist, 1, None)),
+            render_ms: 1.,
+            finished: true,
+            status_only: false,
+            denoise: DenoiseStatus::Off,
+        })
+        .unwrap();
+    // Poll accepts the previous result, then the new full-frame request is issued.
+    preview.update(
+        &ctx,
+        ID,
+        1,
+        path,
+        &DevelopSettings::default(),
+        PreviewOptions::default(),
+    );
+    let texture = preview.texture_for(ID, 1, path).unwrap();
+    assert_eq!(preview.shown_crop_for(texture.id()), Some(crop));
+    assert_eq!(preview.shown_crop_for(egui::TextureId::User(92)), None);
+    assert!(preview.is_rendering());
+}

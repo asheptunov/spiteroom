@@ -32,3 +32,19 @@ Use the native app with `--v2`, a disposable catalog, two imports and a grid lon
 ## Remaining validation
 
 Repeat on Retina macOS, physical touch hardware, and a slower GPU at high interface scale. Compare scrolling and editing with blur enabled and disabled on the same machine without concurrent builds. Check small windows at 175% and 200%, especially overlapping toolbar targets and pinned lenses.
+
+## December 17 · second pass
+
+| Area | Changes to check |
+| --- | --- |
+| Large previews | Browse an 8640-pixel photo on a device limited to 8192. Try portrait and landscape, clipping and mask overlays. Export still uses the source. |
+| Settings | File → Settings opens a full page. Try Interface, Catalog, Keyboard, Updates and Developer. Check Back, unsaved changes, catalog backups, diagnostic export and version. Classic retains its own dialogs. |
+| Interface | Test dark, light and system appearance, scale, motion, blur and immediate panel collapse. These visual preferences apply to the session. The clipping flash switch uses the existing settings store. |
+| Import | Open from + or drop folders and individual files. Review and cancel without importing. Check Back and Escape, including with a dropdown open. |
+| Controls | Check padding and hover on editor segments, toolbar icons, context menus, input hints and dropdowns. The pill follows local selection as sections expand. Try Compare without reopening the menu. |
+| Material | Check the crash notice X and red Delete. Inspect tooltips and popup edges over photos and panels. Blur uses sampled imagery and approximates underlying UI with softened shapes. Check custom controls individually. |
+| Lenses | Pin each edge independently. Hover off an unpinned panel with immediate exit on and off. Check the safety margin and Escape in filmstrip menus. Inspect Scopes and Rate headings, chart background and rating groups. |
+| Gallery | Select while moving within a tile. Sweep across a range and reverse direction. Try Shift and Ctrl/Command, blank space, Escape, collections and filmstrip. Touch drags scroll. Hover and selection should respect Reduce motion. |
+| Framing | Open Compare and close it without changing fit. Check the slight shadow and brush outline beyond the matte. Check title margins, grid lines starting at photo edges, a 230 ms crop wipe in each direction, a late preview and an unchanged crop. |
+
+Physical touch, macOS, slow GPU frame rates, and an exhaustive visual audit of secondary dialogs remain manual checks.

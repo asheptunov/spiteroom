@@ -29,17 +29,17 @@ pub(super) fn show(
     let (width, pivot, offset) = match side {
         Side::Left => (305., Align2::LEFT_CENTER, vec2(-23., 0.)),
         Side::Top if photo => (
-            354.,
+            320.,
             Align2::CENTER_TOP,
             vec2(0., outer.top() + 8. - anchor.y),
         ),
         Side::Bottom if photo => (
-            560.,
+            530.,
             Align2::CENTER_BOTTOM,
             vec2(0., outer.bottom() - 8. - anchor.y),
         ),
         Side::Top => (388., Align2::CENTER_TOP, vec2(0., -23.)),
-        Side::Right => (370., Align2::RIGHT_CENTER, vec2(23., 0.)),
+        Side::Right => (408., Align2::RIGHT_CENTER, vec2(23., 0.)),
         Side::Bottom => (520., Align2::CENTER_BOTTOM, vec2(0., 23.)),
     };
     let bounds = outer.shrink(8.);
@@ -79,47 +79,10 @@ pub(super) fn show(
         let response = egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             ui.set_width(w);
             ui.set_max_height(h);
-            if compact {
-                let origin = ui.next_widget_position();
-                let top = side == Side::Top;
-                let reserve = if top { 0. } else { 40. };
-                ui.scope(|ui| {
-                    ui.set_width((w - reserve).max(1.));
-                    contents(side, ui);
-                });
-                let control = Rect::from_min_size(
-                    origin + vec2(w - if top { 74. } else { 32. }, if top { 0. } else { 2. }),
-                    vec2(if top { 74. } else { 32. }, 32.),
-                );
-                let mut controls = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(control)
-                        .layout(Layout::right_to_left(Align::Center)),
-                );
-                if crate::v2::icon(&mut controls, "Close", "close").clicked() {
-                    s.dismiss(side);
-                    s.restore = Some(side);
-                    ctx.request_repaint();
-                }
-                if top
-                    && crate::v2::icon(
-                        &mut controls,
-                        if s.pinned {
-                            "Unpin scopes"
-                        } else {
-                            "Keep open"
-                        },
-                        if s.pinned { "unpin" } else { "pin" },
-                    )
-                    .clicked()
-                {
-                    s.pinned = !s.pinned;
-                    s.active = if s.pinned { None } else { Some(side) };
-                    s.leave = None;
-                }
-                return;
-            }
             ui.horizontal(|ui| {
+                if compact {
+                    ui.spacing_mut().interact_size.y = 32.;
+                }
                 if side == Side::Right
                     && ctx.input(|i| i.pointer.primary_down())
                     && ctx.data_mut(|d| d.get_temp::<bool>(key().with("float")).unwrap_or(false))
@@ -133,10 +96,22 @@ pub(super) fn show(
                         s.restore = Some(side);
                         ctx.request_repaint();
                     }
+                    let pinned = s.pinned[side as usize];
+                    if crate::v2::icon(
+                        ui,
+                        if pinned { "Unpin" } else { "Keep open" },
+                        if pinned { "unpin" } else { "pin" },
+                    )
+                    .clicked()
+                    {
+                        s.pinned[side as usize] = !pinned;
+                        s.active = if pinned { Some(side) } else { None };
+                        s.leave = None;
+                    }
                 });
             });
             ui.add_space(3.);
-            if side == Side::Left && label == "Filmstrip" {
+            if compact || (side == Side::Left && label == "Filmstrip") {
                 contents(side, ui);
             } else {
                 egui::ScrollArea::vertical()
@@ -171,7 +146,7 @@ pub(super) fn show(
             shapes.push(Shape::rect_filled(
                 rect,
                 22,
-                Color32::from_rgba_unmultiplied(36, 36, 39, opacity).gamma_multiply(t),
+                crate::v2::glass_color(ctx, opacity).gamma_multiply(t),
             ));
             shapes.push(Shape::rect_stroke(
                 rect,

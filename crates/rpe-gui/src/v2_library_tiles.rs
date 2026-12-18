@@ -1,6 +1,6 @@
 //! Lay out only rows intersecting the matte, even when grouping by tag.
 use super::*;
-use egui::{vec2, Align2, Color32, FontId, Rect, ScrollArea, Stroke, StrokeKind};
+use egui::{vec2, Align2, Color32, FontId, Rect, Stroke, StrokeKind};
 
 pub(super) struct Collection {
     pub(super) filter: ImportFilter,
@@ -46,7 +46,7 @@ pub(super) fn overviews(app: &mut RpeApp, ui: &mut egui::Ui, groups: &[Collectio
     let pad = padding(ui);
     let stride = cell.y + ui.spacing().item_spacing.y;
     let rows = groups.len().div_ceil(cols);
-    ScrollArea::vertical()
+    sweep::scroll(ui)
         .id_salt("v2-imports")
         .show_viewport(ui, |ui, viewport| {
             ui.set_min_height(pad * 2. + stride * rows as f32);
@@ -97,7 +97,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
         }
     }
     offsets.push(y);
-    ScrollArea::vertical()
+    sweep::scroll(ui)
         .id_salt("v2-gallery")
         .show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
@@ -138,7 +138,13 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                         Row::Tiles(ids) => {
                             for &id in ids {
                                 let response = tile(app, ui, id, cell, None);
-                                if response.clicked() {
+                                if sweep::activate(
+                                    app,
+                                    ui,
+                                    &response,
+                                    id,
+                                    sweep::Items::Gallery(sections),
+                                ) {
                                     let open = select::opens(ui, &response, id, false);
                                     app.on_thumb_click(
                                         ui,
@@ -181,32 +187,46 @@ fn tile(
     let key = ThumbKey::Asset(id, a.path.clone());
     let (tex, pending) = app.thumbs.lookup(key, true);
     let paint = ui.painter_at(rect);
-    if selected || response.hovered() || response.has_focus() {
-        paint.rect_filled(
-            rect,
-            8,
-            Color32::from_white_alpha(if selected { 23 } else { 10 }),
-        );
-    }
-    if selected || response.has_focus() {
+    let light = crate::v2::light(ui.ctx());
+    let animate = crate::v2::motion(ui.ctx());
+    let key = ui.id().with(("tile", id));
+    let blend = |name: &str, on: bool| {
+        if animate {
+            ui.ctx().animate_bool_with_time(key.with(name), on, 0.14)
+        } else {
+            f32::from(on)
+        }
+    };
+    let hover = blend("hover", response.hovered());
+    let selection = blend("selected", selected);
+    let focused = response.has_focus();
+    let tone = |alpha: u8| {
+        if light {
+            Color32::from_black_alpha(alpha)
+        } else {
+            Color32::from_white_alpha(alpha)
+        }
+    };
+    let focus = f32::from(focused);
+    let edge = selection.max(focus);
+    if edge + hover > 0. {
+        paint.rect_filled(rect, 9, tone((edge * 24. + hover * 14.) as u8));
         paint.rect_stroke(
-            rect,
-            8,
+            rect.shrink(0.75),
+            9,
             Stroke::new(
-                1.5,
-                if response.has_focus() {
-                    Color32::WHITE
-                } else {
-                    Color32::from_gray(160)
-                },
+                1. + edge,
+                tone((edge * 148. + hover * 45. + focus * 60.) as u8),
             ),
             StrokeKind::Inside,
         );
     }
     let image = Rect::from_min_max(rect.min + vec2(7., 7.), rect.max - vec2(7., 57.));
     if let Some(tex) = tex {
-        let fitted =
-            Rect::from_center_size(image.center(), fit_size(tex.size_vec2(), image.size()));
+        let fitted = Rect::from_center_size(
+            image.center(),
+            fit_size(tex.size_vec2(), image.size()) * (1. + hover * 0.025 - selection * 0.016),
+        );
         if app.session.module() == Module::Library {
             v2_glass::tile(ui, tex.id(), fitted);
         }
@@ -223,7 +243,11 @@ fn tile(
             Align2::CENTER_CENTER,
             if pending { "…" } else { "No preview" },
             FontId::proportional(14.),
-            Color32::LIGHT_GRAY,
+            if light {
+                Color32::DARK_GRAY
+            } else {
+                Color32::LIGHT_GRAY
+            },
         );
     }
     for (line, font_size, offset, color, reserve) in
@@ -232,7 +256,7 @@ fn tile(
         let mut job = egui::text::LayoutJob::simple_singleline(
             line.to_owned(),
             FontId::proportional(font_size),
-            Color32::from_gray(color),
+            Color32::from_gray(if light { 255 - color } else { color }),
         );
         job.wrap = egui::text::TextWrapping::truncate_at_width((size.x - reserve).max(1.));
         paint.galley(
@@ -259,15 +283,16 @@ fn tile(
 }
 
 pub(super) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
+    sweep::begin(app, ui);
     app.thumbs.pump(ui.ctx());
     let ids = app.review.order(app);
-    let mut scroll = ScrollArea::vertical()
+    let mut scroll = sweep::scroll(ui)
         .id_salt("v2-nearby")
         .max_height(ui.available_height().min(610.));
     let h = 178.;
     let active = app.session.active_id();
     let anchor = ui.id().with("strip-active");
-    if ui.data(|d| d.get_temp::<AssetId>(anchor)) != active {
+    if app.review.sweep.is_none() && ui.data(|d| d.get_temp::<AssetId>(anchor)) != active {
         if let Some((index, &id)) = ids.iter().enumerate().find(|(_, id)| Some(**id) == active) {
             let center = (index as f32 + 0.5) * (h + ui.spacing().item_spacing.y);
             scroll = scroll
@@ -278,7 +303,8 @@ pub(super) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
     scroll.show_rows(ui, h, ids.len(), |ui, range| {
         for &id in &ids[range] {
             let cell = vec2(ui.available_width().max(36.), h);
-            if tile(app, ui, id, cell, None).clicked() {
+            let response = tile(app, ui, id, cell, None);
+            if sweep::activate(app, ui, &response, id, sweep::Items::Strip(&ids)) {
                 app.on_thumb_click(ui, id, &ids, false);
             }
         }

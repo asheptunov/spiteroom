@@ -7,6 +7,9 @@
 use super::*;
 #[path = "ui_import_dialog.rs"]
 pub(crate) mod dialog;
+#[path = "ui_import_drop.rs"]
+mod drop;
+pub(crate) use drop::drop_files;
 
 impl RpeApp {
     /// Draw the import dialog: a source row (picker + manual path), an options
@@ -47,7 +50,7 @@ impl RpeApp {
                 // Manual entry stays as the universal fallback (headless/
                 // SSH, or platforms without a native picker).
                 let resp = ui.add(
-                    egui::TextEdit::singleline(&mut ov.dir)
+                    crate::v2::field(&mut ov.dir)
                         .hint_text("…or type a folder path")
                         .desired_width(if gallery {
                             (ui.available_width() - 92.).max(134.)
@@ -55,6 +58,12 @@ impl RpeApp {
                             320.0
                         }),
                 );
+                if gallery && resp.changed() {
+                    drop::reset(ctx);
+                    ov.scanned = false;
+                    ov.rows.clear();
+                    ov.error = None;
+                }
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     rescan = true;
                 }
@@ -151,8 +160,7 @@ impl RpeApp {
                         }
                     });
                     ui.add(
-                        egui::TextEdit::singleline(&mut ov.copy_dest)
-                            .hint_text("copy destination folder"),
+                        crate::v2::field(&mut ov.copy_dest).hint_text("copy destination folder"),
                     );
                     ui.checkbox(&mut ov.dated, "Dated subfolders")
                         .on_hover_text("Lay copies out as YYYY/YYYY-MM-DD/ by capture date");
@@ -242,6 +250,8 @@ impl RpeApp {
                     ui.centered_and_justified(|ui| {
                         ui.label(if ov.scanned {
                             "No supported photos found in this folder."
+                        } else if gallery {
+                            "Drop photos or folders here, or choose a folder."
                         } else {
                             "Choose a folder to scan for photos."
                         })
@@ -296,7 +306,7 @@ impl RpeApp {
             }
         };
         if gallery {
-            keep_open = !dialog::import(ctx, body);
+            keep_open = !ui_settings_overlay::page(ctx, "Import photos", body);
         } else {
             egui::Window::new("Import")
                 .collapsible(false)
@@ -309,13 +319,17 @@ impl RpeApp {
 
         if pick {
             if let Some(dir) = platform::pick_folder() {
+                drop::reset(ctx);
                 ov.dir = dir.display().to_string();
                 rescan = true;
             }
         }
         // The overlay borrow ends here; everything below needs all of `self`.
-        if rescan {
+        if rescan && (!gallery || !drop::rescan(ctx, &self.session.catalog, ov)) {
             self.import_flow.rescan(&self.session.catalog);
+        }
+        if gallery && (do_import || cancel || !keep_open) {
+            drop::reset(ctx);
         }
         if do_import {
             // Take only on the paths that close the dialog, so the overlay is

@@ -52,7 +52,7 @@ pub(super) fn opens(ui: &Ui, response: &Response, id: AssetId, collection: bool)
     });
     let open = paired
         || touch
-        || !response.clicked_by(egui::PointerButton::Primary)
+        || (response.clicked() && !response.clicked_by(egui::PointerButton::Primary))
         || previous.is_some_and(|(old, time)| old == target && now - time <= 0.48);
     ui.data_mut(|d| {
         if !open {
@@ -117,7 +117,13 @@ pub(super) fn collection(
     response: &Response,
 ) {
     let mut open = false;
-    if response.clicked() {
+    if sweep::activate(
+        app,
+        ui,
+        response,
+        group.ids[0],
+        sweep::Items::Collections(groups),
+    ) {
         let m = ui.input(|i| i.modifiers);
         select_groups(app, groups, group, m.shift, m.command);
         open = opens(ui, response, group.ids[0], true);

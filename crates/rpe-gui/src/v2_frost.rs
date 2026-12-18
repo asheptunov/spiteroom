@@ -15,7 +15,7 @@ pub(crate) fn option(ui: &mut Ui) {
         ui.data_mut(|d| d.insert_temp(id().with("enabled"), on));
     }
 }
-fn enabled(ctx: &Context) -> bool {
+pub(crate) fn enabled(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(id().with("enabled")).unwrap_or(true))
 }
 pub(crate) fn prepare(app: &crate::RpeApp, ctx: &Context, photo: bool) {
@@ -96,7 +96,10 @@ fn sample(screen: Rect, image: Rect, w: usize, h: usize, pixels: &[u8]) -> egui:
     map
 }
 
-pub(super) fn backdrop(ctx: &Context, rect: Rect, radius: u8, alpha: f32) -> Option<Shape> {
+pub(crate) fn backdrop(ctx: &Context, rect: Rect, radius: u8, alpha: f32) -> Option<Shape> {
+    if !enabled(ctx) {
+        return None;
+    }
     let frost = ctx.data(|d| d.get_temp::<Frost>(id()))?;
     if !rect.intersects(frost.key.2) {
         return None;
@@ -193,17 +196,6 @@ fn gallery(app: &crate::RpeApp, ctx: &Context) {
     }
     let texture = ctx.load_texture("Gallery frost", map, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id(), Frost { key, texture }));
-}
-
-pub(crate) fn surface(ui: &Ui, rect: Rect, radius: u8) {
-    if let Some(bg) = backdrop(ui.ctx(), rect, radius, 1.) {
-        ui.painter().add(bg);
-        ui.painter().rect_filled(
-            rect,
-            radius,
-            Color32::from_rgba_unmultiplied(36, 36, 39, 218),
-        );
-    }
 }
 
 #[test]

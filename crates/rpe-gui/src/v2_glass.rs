@@ -6,23 +6,14 @@ use std::time::Duration;
 mod paint;
 pub(crate) use paint::rim;
 #[path = "v2_frost.rs"]
-mod frost;
+pub(crate) mod frost;
 #[path = "v2_glass_panel.rs"]
 mod panel;
-pub(crate) use frost::{option, outgoing, prepare, surface, tile, tiny, Tile};
+pub(crate) use frost::{option, outgoing, prepare, tile, tiny, Tile};
 
 pub(crate) fn canvas_inset(ctx: &Context, outer: Rect, photo: bool) -> Rect {
-    let mut inner = inset(outer, photo);
-    let t = ctx.animate_bool_with_time(
-        key().with("headroom"),
-        photo && state(ctx).open(Side::Top),
-        0.19,
-    );
-    if photo {
-        let top = outer.top() + 108f32.min(outer.height() * 0.36);
-        inner.min.y += (top - inner.min.y).max(0.) * t;
-    }
-    inner
+    let _ = ctx;
+    inset(outer, photo)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -55,7 +46,7 @@ pub(crate) fn inset(rect: Rect, photo: bool) -> Rect {
     rect.shrink2(
         vec2(
             (size.x * pad).clamp(68., 148.),
-            (size.y * pad).clamp(64., 112.),
+            (size.y * pad).clamp(if photo { 110. } else { 78. }, 118.),
         )
         .min(size * 0.35),
     )
@@ -64,7 +55,7 @@ pub(crate) fn inset(rect: Rect, photo: bool) -> Rect {
 #[derive(Clone, Default)]
 struct Reveal {
     active: Option<Side>,
-    pinned: bool,
+    pinned: [bool; 4],
     hover: Option<(Side, f64)>,
     leave: Option<f64>,
     moved: Option<(Pos2, f64)>,
@@ -95,11 +86,14 @@ pub(crate) fn close(ctx: &Context) {
 }
 
 pub(crate) fn escape(ctx: &Context) -> bool {
-    if ctx.any_popup_open() {
+    if egui::Popup::is_any_open(ctx) || ctx.any_popup_open() {
         return false;
     }
     let mut s = state(ctx);
-    let Some(side) = s.active.or(s.pinned.then_some(Side::Top)) else {
+    let Some(side) = s
+        .active
+        .or_else(|| SIDES.into_iter().find(|side| s.pinned[*side as usize]))
+    else {
         return false;
     };
     s.dismiss(side);
@@ -111,9 +105,7 @@ pub(crate) fn escape(ctx: &Context) -> bool {
 
 impl Reveal {
     fn dismiss(&mut self, side: Side) {
-        if side == Side::Top {
-            self.pinned = false;
-        }
+        self.pinned[side as usize] = false;
         if self.active == Some(side) {
             self.active = None;
         }
@@ -122,7 +114,7 @@ impl Reveal {
         self.blocked = Some(side);
     }
     fn open(&self, side: Side) -> bool {
-        self.active == Some(side) || (side == Side::Top && self.pinned)
+        self.active == Some(side) || self.pinned[side as usize]
     }
     fn approach(&mut self, ctx: &Context, over: Option<Side>, clicked: Option<Side>, now: f64) {
         if over != self.blocked {
@@ -212,18 +204,23 @@ pub(crate) fn show(
             focus_side = Some(side);
         }
     }
-    if !ctx.any_popup_open() {
+    let popup = ctx.any_popup_open() || egui::Popup::is_any_open(&ctx);
+    if !popup {
         s.approach(&ctx, over, clicked, now);
     }
     let alpha = ctx.animate_bool_with_time(
         key().with("awake"),
         awake || focused || s.active.is_some(),
-        0.2,
+        if crate::v2::motion(&ctx) { 0.2 } else { 0. },
     );
     for (side, label) in SIDES.into_iter().zip(labels) {
         let anchor = side.anchor(outer, inner);
         let open = s.open(side);
-        let linear = ctx.animate_bool_with_time(side.id().with("grow"), open, 0.18);
+        let linear = ctx.animate_bool_with_time(
+            side.id().with("grow"),
+            open,
+            if crate::v2::motion(&ctx) { 0.18 } else { 0. },
+        );
         let t = linear * linear * (3. - 2. * linear);
         if t < 1. && alpha > 0. {
             paint::lens(
@@ -255,18 +252,20 @@ pub(crate) fn show(
         );
         if s.active == Some(side) {
             let inside =
-                pointer.is_some_and(|p| rect.expand(7.).contains(p) || anchor.distance(p) < 28.);
+                pointer.is_some_and(|p| rect.expand(16.).contains(p) || anchor.distance(p) < 34.);
             let panel_focus = ctx
                 .memory(|m| m.focused())
                 .and_then(|id| ctx.read_response(id))
                 .is_some_and(|r| r.layer_id.id == side.id().with("panel"));
             if !inside
+                && !popup
                 && !ctx.any_popup_open()
                 && (pressed
                     || (!down
                         && !s.direct
                         && !panel_focus
-                        && elapsed(&ctx, *s.leave.get_or_insert(now) + 0.32 - now)))
+                        && (crate::v2::instant(&ctx)
+                            || elapsed(&ctx, *s.leave.get_or_insert(now) + 0.32 - now))))
             {
                 s.dismiss(side);
                 ctx.request_repaint();

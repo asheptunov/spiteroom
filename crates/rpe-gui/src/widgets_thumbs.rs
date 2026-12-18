@@ -86,7 +86,9 @@ pub(crate) fn draw_histogram_strip(
         egui::Sense::click(),
     );
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, egui::Color32::from_gray(20));
+    if !crate::v2::enabled(ui.ctx()) {
+        painter.rect_filled(rect, 4., egui::Color32::from_gray(20));
+    }
 
     // Draw one channel's bars, normalizing counts against `peak`. Translucent
     // fills mean overlapping channels brighten toward white (additive-ish).
@@ -114,7 +116,7 @@ pub(crate) fn draw_histogram_strip(
     };
 
     match view {
-        HistogramView::Luma => bars(&hist.luma, hist.luma_peak(), egui::Color32::from_gray(205)),
+        HistogramView::Luma => bars(&hist.luma, hist.luma_peak(), ui.visuals().text_color()),
         HistogramView::Rgb => {
             let peak = hist.rgb_peak();
             bars(

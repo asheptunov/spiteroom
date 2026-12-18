@@ -104,8 +104,42 @@ fn upload(ctx: &Context, name: &str, img: &PreviewImage) -> TextureHandle {
 /// Upload a tightly-packed RGBA8 buffer as a GPU texture (linear filtering).
 /// Shared by the thumbnail/preview store and the live develop preview.
 pub fn rgba_to_texture(ctx: &Context, name: &str, size: [usize; 2], rgba: &[u8]) -> TextureHandle {
-    let color = ColorImage::from_rgba_unmultiplied(size, rgba);
-    ctx.load_texture(name, color, TextureOptions::LINEAR)
+    let image = bounded(size, ctx.input(|i| i.max_texture_side), |i| {
+        let p = &rgba[4 * i..4 * i + 4];
+        egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])
+    })
+    .unwrap_or_else(|| ColorImage::from_rgba_unmultiplied(size, rgba));
+    ctx.load_texture(name, image, TextureOptions::LINEAR)
+}
+
+pub(crate) fn overlay(ctx: &Context, name: &str, image: ColorImage) -> TextureHandle {
+    let image = bounded(image.size, ctx.input(|i| i.max_texture_side), |i| {
+        image.pixels[i]
+    })
+    .unwrap_or(image);
+    ctx.load_texture(name, image, TextureOptions::LINEAR)
+}
+
+// Sample the display proxy only. The render and export buffers stay full resolution.
+fn bounded(
+    [w, h]: [usize; 2],
+    limit: usize,
+    pixel: impl Fn(usize) -> egui::Color32,
+) -> Option<ColorImage> {
+    let longest = w.max(h);
+    if longest <= limit || w == 0 || h == 0 {
+        return None;
+    }
+    let scale = |n: usize| ((n * limit + longest / 2) / longest).max(1);
+    let (dw, dh) = (scale(w), scale(h));
+    let mut pixels = Vec::with_capacity(dw * dh);
+    for y in 0..dh {
+        let row = (2 * y + 1) * h / (2 * dh) * w;
+        for x in 0..dw {
+            pixels.push(pixel(row + (2 * x + 1) * w / (2 * dw)));
+        }
+    }
+    Some(ColorImage::new([dw, dh], pixels))
 }
 
 /// Box-average downscale to at most `max_width` (keeps aspect). Cheap and good
@@ -139,6 +173,19 @@ pub(crate) fn downscale(src: &PreviewImage, max_width: u32) -> PreviewImage {
 mod tests {
     use super::*;
 
+    #[test]
+    fn oversized_preview_and_overlay_fit_both_gpu_axes() {
+        for size in [[8640, 1], [1, 8640]] {
+            let img = bounded(size, 8192, |i| {
+                assert!(i < 8640);
+                egui::Color32::WHITE
+            })
+            .unwrap();
+            assert_eq!(img.pixels.len(), 8192);
+            assert!(img.size.iter().all(|n| *n <= 8192));
+        }
+        assert!(bounded([8192, 512], 8192, |_| unreachable!()).is_none());
+    }
     #[test]
     fn asset_preview_negative_cache_is_path_sensitive() {
         let ctx = Context::default();

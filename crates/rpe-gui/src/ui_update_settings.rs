@@ -205,7 +205,7 @@ impl RpeApp {
             // scoped or the two TextEdits will collide on one Id.
             let field_id = egui::Id::new("tag_add_field");
             let resp = ui.add(
-                egui::TextEdit::singleline(self.tag_input.buffer_for(id))
+                crate::v2::field(self.tag_input.buffer_for(id))
                     .id(field_id)
                     .hint_text("Add tag…")
                     .desired_width(160.0),

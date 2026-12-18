@@ -170,7 +170,7 @@ impl RpeApp {
             });
         if stale {
             let image = mask_overlay_image(coverage);
-            let tex = ctx.load_texture("mask_overlay", image, egui::TextureOptions::LINEAR);
+            let tex = crate::textures::overlay(ctx, "mask_overlay", image);
             let cache = OverlayCache {
                 generation,
                 mask_index: idx,

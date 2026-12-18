@@ -40,11 +40,15 @@ impl RpeApp {
                             .skip(1)
                             .any(|a| self.settings_flow.settings.collapsed_folders.contains(a))
                     });
-                    let openness = if crate::v2::enabled(ui.ctx()) {
+                    let openness = if crate::v2::enabled(ui.ctx()) && crate::v2::motion(ui.ctx()) {
                         ui.ctx().animate_bool_with_time(
                             ui.id().with(("folder row", &folder.path)),
                             visible,
-                            0.15,
+                            if crate::v2::motion(ui.ctx()) {
+                                0.15
+                            } else {
+                                0.
+                            },
                         )
                     } else {
                         f32::from(visible)
@@ -91,11 +95,19 @@ impl RpeApp {
                                         format!("{hint} {}", folder.label),
                                     )
                                 });
-                                let angle = ui.ctx().animate_bool_with_time(
-                                    ui.id().with(("folder", &path)),
-                                    !collapsed,
-                                    0.15,
-                                ) * std::f32::consts::FRAC_PI_2;
+                                let angle = if crate::v2::motion(ui.ctx()) {
+                                    ui.ctx().animate_bool_with_time(
+                                        ui.id().with(("folder", &path)),
+                                        !collapsed,
+                                        if crate::v2::motion(ui.ctx()) {
+                                            0.15
+                                        } else {
+                                            0.
+                                        },
+                                    )
+                                } else {
+                                    f32::from(!collapsed)
+                                } * std::f32::consts::FRAC_PI_2;
                                 let rotation = egui::emath::Rot2::from_angle(angle);
                                 let c = response.rect.center();
                                 let points = [

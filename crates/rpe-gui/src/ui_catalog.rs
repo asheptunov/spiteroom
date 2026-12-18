@@ -28,7 +28,7 @@ impl RpeApp {
                 }
             }
         });
-        if ui.button("Catalog Settings…").clicked() {
+        if !v2::enabled(ui.ctx()) && ui.button("Catalog Settings…").clicked() {
             self.catalog_flow.settings_open = true;
             self.refresh_catalog_backups();
             ui.close();
@@ -53,53 +53,103 @@ impl RpeApp {
         if !self.catalog_flow.settings_open {
             return;
         }
+        if v2::enabled(ctx) {
+            self.catalog_flow.settings_open = false;
+            self.open_settings_overlay();
+            if let Some(o) = &mut self.overlays.settings {
+                o.tab = SettingsTab::Catalog;
+            }
+            ctx.request_repaint();
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Catalog Settings")
+            .open(&mut open)
+            .resizable(true)
+            .show(ctx, |ui| {
+                self.catalog_preferences(ui);
+            });
+        self.catalog_flow.settings_open = open;
+    }
+
+    pub(crate) fn catalog_preferences(&mut self, ui: &mut egui::Ui) {
         let Some(path) = self.session.catalog.path().map(Path::to_path_buf) else {
+            ui.label("This catalog is in memory.");
             return;
         };
-        let mut open = true;
-        egui::Window::new("Catalog Settings").open(&mut open).resizable(true).show(ctx, |ui| {
-            ui.heading(path.file_stem().unwrap_or_default().to_string_lossy());
-            ui.label(path.display().to_string());
-            ui.label(format!("{} photos", self.assets.len()));
-            ui.horizontal(|ui| {
-                if ui.button("Copy Path").clicked() { ctx.copy_text(path.display().to_string()); }
-                if ui.button("Show in Folder").clicked() {
-                    if let Err(e) = platform::reveal_path(&path) { self.catalog_flow.error = Some(e); }
+        let ctx = ui.ctx().clone();
+        ui.heading(path.file_stem().unwrap_or_default().to_string_lossy());
+        ui.label(path.display().to_string());
+        ui.label(format!("{} photos", self.assets.len()));
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Copy Path").clicked() {
+                ctx.copy_text(path.display().to_string());
+            }
+            if ui.button("Show in Folder").clicked() {
+                if let Err(e) = platform::reveal_path(&path) {
+                    self.catalog_flow.error = Some(e);
                 }
-                if ui.button("Check Catalog Integrity…").clicked() { self.open_integrity_overlay(); }
-            });
-            ui.separator(); ui.heading("Backups");
-            ui.label("Catalog backups contain organization and edits, not your original photo files.");
-            let directory = rpe_catalog::backup::backups_dir(&path);
-            ui.label(directory.display().to_string());
-            ui.horizontal(|ui| {
-                if ui.button("Show Backup Folder").clicked() {
-                    if let Err(e) = open::that(&directory) { self.catalog_flow.error = Some(e.to_string()); }
+            }
+            if ui.button("Check Catalog Integrity…").clicked() {
+                self.open_integrity_overlay();
+            }
+        });
+        ui.separator();
+        ui.heading("Backups");
+        ui.label(if v2::enabled(ui.ctx()) {
+            "Catalog backups save organization and edits. Back up original photos separately."
+        } else {
+            "Catalog backups contain organization and edits, not your original photo files."
+        });
+        let directory = rpe_catalog::backup::backups_dir(&path);
+        ui.label(directory.display().to_string());
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Show Backup Folder").clicked() {
+                if let Err(e) = open::that(&directory) {
+                    self.catalog_flow.error = Some(e.to_string());
                 }
-                if ui.button("Back Up Now").clicked() {
-                    match self.session.catalog.backup(BackupReason::Manual) {
-                        Ok(info) => { self.status = format!("Backed up to {}", info.path.display()); self.refresh_catalog_backups(); }
-                        Err(e) => self.catalog_flow.error = Some(format!("Backup failed: {e}")),
+            }
+            if ui.button("Back Up Now").clicked() {
+                match self.session.catalog.backup(BackupReason::Manual) {
+                    Ok(info) => {
+                        self.status = format!("Backed up to {}", info.path.display());
+                        self.refresh_catalog_backups();
                     }
+                    Err(e) => self.catalog_flow.error = Some(format!("Backup failed: {e}")),
                 }
-                if ui.button("Refresh").clicked() { self.refresh_catalog_backups(); }
-            });
-            if let Some(info) = self.catalog_flow.backups.first() {
-                ui.label(format!("Last successful backup: {}", info.created_at_display()));
-            } else { ui.weak("No backups found. Choose Back Up Now to create one."); }
-            egui::ScrollArea::vertical().max_height(250.0).show(ui, |ui| {
+            }
+            if ui.button("Refresh").clicked() {
+                self.refresh_catalog_backups();
+            }
+        });
+        if let Some(info) = self.catalog_flow.backups.first() {
+            ui.label(format!(
+                "Last successful backup: {}",
+                info.created_at_display()
+            ));
+        } else {
+            ui.weak("No backups found. Choose Back Up Now to create one.");
+        }
+        egui::ScrollArea::vertical()
+            .max_height(250.0)
+            .show(ui, |ui| {
                 for backup in &self.catalog_flow.backups {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{} · {}", backup.created_at_display(), backup.reason.as_str()));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!(
+                            "{} · {}",
+                            backup.created_at_display(),
+                            backup.reason.as_str()
+                        ));
                         if ui.button("Restore…").clicked() {
-                            self.catalog_flow.request = Some(CatalogRequest::Restore(backup.clone()));
+                            self.catalog_flow.request =
+                                Some(CatalogRequest::Restore(backup.clone()));
                         }
                     });
                 }
             });
-            if let Some(error) = &self.catalog_flow.error { ui.colored_label(egui::Color32::LIGHT_RED, error); }
-        });
-        self.catalog_flow.settings_open = open;
+        if let Some(error) = &self.catalog_flow.error {
+            ui.colored_label(egui::Color32::LIGHT_RED, error);
+        }
     }
 
     pub(crate) fn catalog_transition_ui(&mut self, ctx: &egui::Context) {

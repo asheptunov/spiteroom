@@ -62,13 +62,36 @@ fn departure_grace_cancels_on_reentry_then_expires() {
 }
 
 #[test]
+fn all_pins_survive_other_panels_and_quick_exit() {
+    let ctx = Context::default();
+    let mut s = Reveal {
+        pinned: [true; 4],
+        ..Default::default()
+    };
+    for side in SIDES {
+        assert!(s.open(side));
+        s.dismiss(side);
+        assert!(!s.open(side));
+    }
+    ctx.data_mut(|d| d.insert_temp(Id::new("quick collapse"), true));
+    store(
+        &ctx,
+        Reveal {
+            active: Some(Side::Right),
+            ..Default::default()
+        },
+    );
+    frame(&ctx, 1., pos2(500., 400.));
+    assert!(!state(&ctx).open(Side::Right));
+}
+#[test]
 fn escape_closes_edit_before_pinned_scopes() {
     let ctx = Context::default();
     store(
         &ctx,
         Reveal {
             active: Some(Side::Right),
-            pinned: true,
+            pinned: [false, true, false, false],
             ..Default::default()
         },
     );

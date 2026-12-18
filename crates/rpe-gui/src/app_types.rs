@@ -262,6 +262,8 @@ pub struct SettingsOverlay {
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SettingsTab {
+    Interface,
+    Catalog,
     #[default]
     Keybindings,
     Updates,

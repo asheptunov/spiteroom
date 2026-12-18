@@ -194,22 +194,14 @@ impl RpeApp {
         let items = |ui: &mut egui::Ui| {
             if v2::enabled(ui.ctx()) {
                 v2::menu(ui);
-                v2::interface_size(ui);
-                v2_glass::option(ui);
+            } else {
+                if ui.button("Try Spiteroom 2.0").clicked() {
+                    self.review = Default::default();
+                    v2::enable(ui.ctx(), true);
+                    ui.close();
+                }
+                ui.separator();
             }
-            if ui
-                .button(if v2::enabled(ui.ctx()) {
-                    "Use classic workspace"
-                } else {
-                    "Try Spiteroom 2.0"
-                })
-                .clicked()
-            {
-                self.review = Default::default();
-                v2::enable(ui.ctx(), !v2::enabled(ui.ctx()));
-                ui.close();
-            }
-            ui.separator();
             self.catalog_menu(ui);
             if ui
                 .button("Import…")
@@ -245,6 +237,22 @@ impl RpeApp {
             {
                 self.open_delete_prompt();
                 ui.close();
+            }
+            if v2::enabled(ui.ctx()) {
+                if ui.button("Manage Tags…").clicked() {
+                    self.open_manage_tags_overlay();
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Settings").clicked() {
+                    self.open_settings_overlay();
+                    if let Some(o) = &mut self.overlays.settings {
+                        o.tab = SettingsTab::Interface;
+                    }
+                    v2_glass::close(ui.ctx());
+                    ui.close();
+                }
+                return;
             }
             if ui.button("Settings...").clicked() {
                 self.open_settings_overlay();
@@ -293,11 +301,13 @@ impl RpeApp {
         };
         if v2::enabled(ui.ctx()) {
             let file = v2::icon(ui, "File", "menu");
-            egui::Popup::menu(&file).show(|ui| {
-                egui::ScrollArea::vertical()
-                    .max_height((ui.ctx().content_rect().height() - 85.).max(96.))
-                    .show(ui, items);
-            });
+            egui::Popup::menu(&file)
+                .id(egui::Id::new("gallery file"))
+                .show(|ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height((ui.ctx().content_rect().height() - 85.).max(96.))
+                        .show(ui, items);
+                });
         } else {
             ui.menu_button("File", items);
         }

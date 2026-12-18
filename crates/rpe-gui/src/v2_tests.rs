@@ -8,7 +8,10 @@ fn gallery(mut app: RpeApp) -> Harness<'static, RpeApp> {
         |ui, app: &mut RpeApp| {
             app.sync_working();
             app.handle_keys(ui.ctx());
-            workspace(app, ui);
+            if app.overlays.settings.is_none() {
+                workspace(app, ui);
+            }
+            app.settings_overlay_ui(ui.ctx());
         },
         app,
     );
@@ -116,7 +119,10 @@ fn file_menu_switches_workspace_without_replacing_the_catalog() {
     h.get_by_label("Try Spiteroom 2.0").click();
     h.run();
     assert!(enabled(&h.ctx));
+    h.run_steps(15);
     h.get_by_label("File").click();
+    h.run_steps(15);
+    h.get_by_label("Settings").click();
     h.run();
     h.get_by_label("Use classic workspace").click();
     h.run();
@@ -125,11 +131,34 @@ fn file_menu_switches_workspace_without_replacing_the_catalog() {
 }
 
 #[test]
+fn appearance_controls_change_gallery_style_and_restore_classic() {
+    let (app, _) = app_with_photos(2);
+    let mut h = gallery(app);
+    for label in [
+        "File",
+        "Settings",
+        "Light",
+        "Reduce motion",
+        "Collapse unpinned panels immediately on exit",
+    ] {
+        h.get_by_label(label).click();
+        h.run_steps(16);
+    }
+    assert!(light(&h.ctx));
+    assert!(!motion(&h.ctx));
+    assert!(instant(&h.ctx));
+    h.get_by_label("Back").click();
+    h.run_steps(10);
+    assert!(h.state().overlays.settings.is_none());
+}
+#[test]
 fn larger_interface_keeps_photo_zoom_and_restores_classic_scale() {
     let (app, _) = app_with_photos(2);
     let mut h = gallery(app);
     primary_clicks(&mut h, pos2(160., 125.), 2);
     h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Settings").click();
     h.run();
     h.get_by_label_contains("Interface size").click();
     h.run();

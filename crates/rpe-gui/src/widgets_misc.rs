@@ -26,7 +26,7 @@ pub(crate) fn settings_binding_cell(
 ) {
     ui.horizontal(|ui| {
         ui.add(
-            egui::TextEdit::singleline(&mut row.chord)
+            crate::v2::field(&mut row.chord)
                 .desired_width(binding_width)
                 .hint_text("Unbound"),
         );

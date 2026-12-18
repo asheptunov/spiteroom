@@ -11,6 +11,30 @@ pub(crate) fn photo_rect(ctx: &egui::Context) -> Option<egui::Rect> {
     ctx.data(|d| d.get_temp(egui::Id::new("gallery current photo")))
 }
 
+/// A click outside Compare closes the popup. Egui may close it on the
+/// press, while the canvas receives the matching release one frame later.
+fn popup_owns_gesture(ctx: &egui::Context) -> bool {
+    let key = egui::Id::new("photo popup gesture");
+    let open = egui::Popup::is_any_open(ctx) || ctx.any_popup_open();
+    let (pressed, down, released) = ctx.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.pointer.primary_released(),
+        )
+    });
+    ctx.data_mut(|d| {
+        if pressed {
+            d.insert_temp(key, open);
+        }
+        let held = d.get_temp::<bool>(key).unwrap_or(false);
+        if !down && !released {
+            d.remove::<bool>(key);
+        }
+        open || held
+    })
+}
+
 impl RpeApp {
     /// Draw the develop preview and the zoom readout strip beneath it. The
     /// image sits under the zoom/pan view state, laid out manually (rather
@@ -55,7 +79,8 @@ impl RpeApp {
         if !gallery {
             avail.y = (avail.y - ZOOM_BAR_HEIGHT).max(0.0);
         }
-        let sense = if tool_owns_pointer {
+        let popup = gallery && popup_owns_gesture(ctx);
+        let sense = if tool_owns_pointer || popup {
             egui::Sense::hover()
         } else {
             egui::Sense::click_and_drag()
@@ -82,8 +107,10 @@ impl RpeApp {
         // drag-to-pan, the zoom/grab cursor) is superseded by the tool's own
         // handling.
         if tool_owns_pointer {
-            self.zoom_on_scroll(ui, &resp);
-        } else {
+            if !popup {
+                self.zoom_on_scroll(ui, &resp);
+            }
+        } else if !popup {
             let dragging = resp.dragged_by(egui::PointerButton::Primary);
             match compare.shell {
                 ComparisonShell::Single => {
@@ -135,7 +162,7 @@ impl RpeApp {
                 i.pointer.delta(),
             )
         });
-        if middle_pan != egui::Vec2::ZERO {
+        if !popup && middle_pan != egui::Vec2::ZERO {
             self.preview_state.zoom_mut().pan(middle_pan);
         }
 
@@ -168,6 +195,9 @@ impl RpeApp {
                 }
                 return;
             }
+        }
+        if gallery && (compare.shell != ComparisonShell::Split || before_tex.is_none()) {
+            framing::shadow(ui, img_rect);
         }
         let mut image = egui::Image::new(SizedTexture::new(after_tex.id(), img_rect.size()));
         // A straighten angle previews live: the full-frame image is drawn
@@ -258,6 +288,10 @@ impl RpeApp {
                     );
                     let left_rect = zoom::fit_rect(left_area, full);
                     let right_rect = zoom::fit_rect(right_area, full);
+                    if gallery {
+                        framing::shadow(ui, left_rect);
+                        framing::shadow(ui, right_rect);
+                    }
                     egui::Image::new(SizedTexture::new(before.id(), left_rect.size()))
                         .paint_at(ui, left_rect);
                     egui::Image::new(SizedTexture::new(after_tex.id(), right_rect.size()))

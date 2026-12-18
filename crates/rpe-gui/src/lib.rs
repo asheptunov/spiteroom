@@ -194,8 +194,7 @@ pub fn run() -> eframe::Result<()> {
             let mut app = RpeApp::new_with_report(catalog, report).enable_panic_recovery();
             catalog_lifecycle::remember(&mut app);
             if created {
-                app.status =
-                    "Created a new catalog. File → Catalog Settings shows its location.".into();
+                app.status = "Created a new catalog.".into();
                 app.catalog_flow.settings_open = true;
                 app.refresh_catalog_backups();
             }

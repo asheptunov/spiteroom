@@ -40,7 +40,11 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
             preview.rgba_for(id, version, &asset.path),
             preview.texture_for(id, version, &asset.path),
         ) {
-            let identity = (texture.id(), preview.shown_generation());
+            let identity = (
+                texture.id(),
+                preview.shown_generation(),
+                crate::v2::light(ui.ctx()),
+            );
             let cache_key = key.with("texture");
             let image = ui
                 .data(|d| d.get_temp::<Wave>(cache_key))
@@ -50,7 +54,21 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
                         identity,
                         texture: ui.ctx().load_texture(
                             "Luma waveform",
-                            sample(w, h, bytes),
+                            {
+                                let mut img = sample(w, h, bytes);
+                                if identity.2 {
+                                    for c in &mut img.pixels {
+                                        if c.a() == 255 {
+                                            *c = Color32::from_rgb(
+                                                10,
+                                                130u8.saturating_sub(c.g() / 3),
+                                                110,
+                                            );
+                                        }
+                                    }
+                                }
+                                img
+                            },
                             TextureOptions::LINEAR,
                         ),
                     };
@@ -83,12 +101,12 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
         vec2(ui.available_width(), HEIGHT as f32),
         egui::Sense::hover(),
     );
-    ui.painter().rect_filled(rect, 4., Color32::from_gray(20));
+    ui.painter().rect_filled(rect, 4., Color32::TRANSPARENT);
 }
 
 #[derive(Clone)]
 struct Wave {
-    identity: (egui::TextureId, u64),
+    identity: (egui::TextureId, u64, bool),
     texture: TextureHandle,
 }
 
@@ -111,7 +129,7 @@ fn sample(width: usize, height: usize, rgba: &[u8]) -> ColorImage {
             }
         }
     }
-    let mut image = ColorImage::filled([WIDTH, HEIGHT], Color32::from_gray(20));
+    let mut image = ColorImage::filled([WIDTH, HEIGHT], Color32::TRANSPARENT);
     for (i, n) in counts.into_iter().enumerate() {
         if n > 0 {
             let strength = (n as f32 * 12. / rows as f32).sqrt().min(1.);
@@ -121,7 +139,7 @@ fn sample(width: usize, height: usize, rgba: &[u8]) -> ColorImage {
                 (82. + 156. * strength) as u8,
             );
         } else if [HEIGHT / 4, HEIGHT / 2, 3 * HEIGHT / 4].contains(&(i / WIDTH)) {
-            image.pixels[i] = Color32::from_gray(40);
+            image.pixels[i] = Color32::from_gray(130).gamma_multiply(0.2);
         }
     }
     image

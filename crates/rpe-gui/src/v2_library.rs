@@ -8,6 +8,9 @@ mod filter;
 mod review;
 #[path = "v2_library_select.rs"]
 mod select;
+#[path = "v2_library_sweep.rs"]
+mod sweep;
+pub(crate) use sweep::deselect;
 #[path = "v2_library_tiles.rs"]
 mod tiles;
 pub(crate) use review::{review_action, step, Review};
@@ -93,6 +96,8 @@ pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
         }
         app.review.pair = None;
     }
+    sweep::begin(app, ui);
+    sweep::background(app, ui);
     if app.assets.is_empty() {
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * 0.5 - 38.).max(0.));
@@ -259,7 +264,11 @@ fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
             [outer.bottom(), inner.bottom()]
         };
         for (at, color) in points.into_iter().zip([
-            egui::Color32::from_rgb(33, 33, 35),
+            if crate::v2::light(ui.ctx()) {
+                egui::Color32::from_gray(237)
+            } else {
+                egui::Color32::from_rgb(33, 33, 35)
+            },
             egui::Color32::TRANSPARENT,
         ]) {
             for x in [inner.left(), inner.right()] {

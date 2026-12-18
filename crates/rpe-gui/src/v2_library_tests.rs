@@ -263,3 +263,45 @@ fn filter_sections_change_sort_and_group_direction() {
         (Some(GroupBy::Folder), SortOrder::Desc)
     );
 }
+
+#[test]
+fn gallery_keeps_a_wandering_click_on_its_tile_and_clears_on_matte() {
+    use crate::smoke_helpers::{drag_pointer, thumb_gate_harness};
+    use egui::pos2;
+    let (app, ids) = app_with_photos(4);
+    let mut h = thumb_gate_harness(app, Module::Library, grid);
+    h.run();
+    drag_pointer(&mut h, pos2(255., 56.), pos2(384., 122.));
+    assert_eq!(h.state().session.selection(), &[ids[1]]);
+    assert_eq!(h.state().session.module(), Module::Library);
+    let blank = pos2(90., 380.);
+    crate::smoke_helpers::primary_clicks(&mut h, blank, 1);
+    assert_eq!(h.state().session.active_id(), None);
+    assert!(h.state().session.selection().is_empty());
+}
+
+#[test]
+fn gallery_sweeps_select_and_remove_inclusive_ranges() {
+    use crate::smoke_helpers::{drag_pointer, thumb_gate_harness};
+    use egui::pos2;
+    let (app, ids) = app_with_photos(5);
+    let mut h = thumb_gate_harness(app, Module::Library, grid);
+    h.run();
+    drag_pointer(&mut h, pos2(100., 85.), pos2(750., 85.));
+    assert_eq!(h.state().session.selection(), &ids[..4]);
+    drag_pointer(&mut h, pos2(540., 85.), pos2(303., 85.));
+    assert_eq!(h.state().session.selection(), &[ids[0], ids[3]]);
+    deselect(h.state_mut());
+    assert_eq!(h.state().session.active_id(), None);
+}
+
+#[test]
+fn rating_groups_have_larger_gaps_than_adjacent_stars() {
+    let (app, _) = app_with_photos(1);
+    let h = surface(app, Side::Bottom);
+    let rect = |name: &str| h.get_by_label(name).rect();
+    let gap = rect("2★").left() - rect("1★").right();
+    assert!(rect("Pick").left() - rect("5★").right() > gap + 8.);
+    assert!(rect("Red").left() - rect("Unflag").right() > gap + 8.);
+    assert_eq!(rect("Red").center().y, rect("1★").center().y);
+}

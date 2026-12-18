@@ -15,13 +15,13 @@ fn control(
         egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), on, name)
     });
     let color = if on || response.hovered() {
-        Color32::WHITE
+        ui.visuals().strong_text_color()
     } else {
-        Color32::from_gray(176)
+        ui.visuals().text_color()
     };
     if response.has_focus() || response.hovered() {
         ui.painter()
-            .rect_filled(rect, 6, Color32::from_white_alpha(25));
+            .rect_filled(rect, 6, color.gamma_multiply(0.11));
         if response.has_focus() {
             ui.painter()
                 .rect_stroke(rect, 6, (1., color), egui::StrokeKind::Inside);
@@ -67,7 +67,7 @@ fn flags(ui: &mut Ui, width: f32, current: Flag, action: &mut Option<Action>) {
         if control(ui, width, label, on, |p, r, c| {
             let center = r.center();
             if on {
-                p.circle_filled(center, 12., Color32::from_white_alpha(36));
+                p.circle_filled(center, 12., c.gamma_multiply(0.15));
             }
             let stroke = (1.9, c);
             match flag {
@@ -157,8 +157,8 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
     ui.spacing_mut().button_padding.x = 4.;
     ui.spacing_mut().interact_size.y = 36.;
     let w = ui.available_width();
-    let compact = w < 402. || multi;
-    let narrow = w < 276.;
+    let compact = w < 444. || multi;
+    let narrow = w < 312.;
     let count = if narrow {
         5.
     } else if compact {
@@ -166,7 +166,16 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
     } else {
         13.
     };
-    let width = ((w - 116. - if multi { 42. } else { 0. }) / count).clamp(18., 32.);
+    let spacing = if w > 440. { 14. } else { 8. };
+    let reserve = spacing
+        * (if narrow {
+            1.
+        } else if compact {
+            2.
+        } else {
+            3.
+        });
+    let width = ((w - reserve - 116. - if multi { 42. } else { 0. }) / count).clamp(18., 32.);
     ui.horizontal(|ui| {
         if crate::v2::icon(ui, "Previous", "prev").clicked() {
             delta = -1;
@@ -184,11 +193,14 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
             }
         }
         if !narrow {
+            divider(ui, spacing);
             flags(ui, width, flag, &mut action);
         }
         if !compact {
+            divider(ui, spacing);
             swatches(ui, width, label, &mut action);
         }
+        divider(ui, spacing);
         ui.menu_button("…", |ui| {
             if narrow {
                 ui.horizontal(|ui| flags(ui, 32., flag, &mut action));
@@ -214,4 +226,13 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
             app.session.select_single(id);
         }
     }
+}
+
+fn divider(ui: &mut Ui, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 28.), egui::Sense::hover());
+    let delta = vec2(0., 10.);
+    ui.painter().line_segment(
+        [rect.center() - delta, rect.center() + delta],
+        (1., ui.visuals().text_color().gamma_multiply(0.33)),
+    );
 }

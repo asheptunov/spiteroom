@@ -114,10 +114,8 @@ impl RpeApp {
                 }
                 if self.develop.version_rename.is_renaming(version_id) {
                     ui.add(
-                        egui::TextEdit::singleline(
-                            self.develop.version_rename.buffer_for(version_id),
-                        )
-                        .id(egui::Id::new(("version-rename", version_id))),
+                        crate::v2::field(self.develop.version_rename.buffer_for(version_id))
+                            .id(egui::Id::new(("version-rename", version_id))),
                     );
                     if ui.button("Save").clicked() {
                         save_rename = Some(version_id);
@@ -216,7 +214,7 @@ impl RpeApp {
     fn snapshot_create_controls(&mut self, ui: &mut egui::Ui, source: SnapshotSource) {
         ui.horizontal_wrapped(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.snapshot_name_input)
+                crate::v2::field(&mut self.snapshot_name_input)
                     .desired_width((ui.available_width() - 54.).max(72.))
                     .hint_text("Snapshot name"),
             );
@@ -339,10 +337,8 @@ impl RpeApp {
                 }
                 if self.develop.snapshot_rename.is_renaming(snapshot_id) {
                     ui.add(
-                        egui::TextEdit::singleline(
-                            self.develop.snapshot_rename.buffer_for(snapshot_id),
-                        )
-                        .id(egui::Id::new(("snapshot-rename", snapshot_id))),
+                        crate::v2::field(self.develop.snapshot_rename.buffer_for(snapshot_id))
+                            .id(egui::Id::new(("snapshot-rename", snapshot_id))),
                     );
                     if ui.button("Save").clicked() {
                         self.rename_develop_snapshot(snapshot_id);

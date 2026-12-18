@@ -1,14 +1,21 @@
 //! Session-local gallery shell. Catalog, edits, shortcuts and dialogs have one owner.
 use super::*;
-use egui::{pos2, vec2, Color32, Id, Rect, Ui, UiBuilder};
+use egui::pos2;
+use egui::{vec2, Color32, Id, Rect, Ui, UiBuilder};
 use v2_glass::Side;
 #[path = "v2_controls.rs"]
 mod controls;
+#[path = "v2_material.rs"]
+mod material;
+pub(crate) use material::{appearance, glass_color, instant, light, motion};
 #[path = "v2_navigation.rs"]
 mod navigation;
 #[path = "v2_theme.rs"]
 mod theme;
 pub(crate) use controls::{icon, menu, segment};
+pub(crate) fn field<'a>(text: &'a mut dyn egui::TextBuffer) -> egui::TextEdit<'a> {
+    egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(11, 7))
+}
 pub(crate) fn destructive(ui: &Ui, label: &str) -> egui::RichText {
     let text = egui::RichText::new(label);
     if enabled(ui.ctx()) {
@@ -38,6 +45,11 @@ pub(crate) fn enable(ctx: &egui::Context, value: bool) {
     if value != enabled(ctx) {
         navigation::reset(ctx);
         theme::switch(ctx, value);
+        if value {
+            material::install(ctx);
+        } else {
+            material::restore(ctx);
+        }
     }
     ctx.data_mut(|d| d.insert_temp(Id::new("gallery"), value));
     v2_glass::close(ctx);
@@ -77,7 +89,11 @@ pub(crate) fn interface_size(ui: &mut Ui) {
 pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
     navigation::begin(app, ui.ctx());
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(Color32::from_rgb(33, 33, 35)))
+        .frame(egui::Frame::NONE.fill(if light(ui.ctx()) {
+            Color32::from_gray(225)
+        } else {
+            Color32::from_rgb(33, 33, 35)
+        }))
         .show_inside(ui, |ui| {
             let ctx = ui.ctx().clone();
             let photo = app.session.module() == Module::Develop;
@@ -153,7 +169,7 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     } else {
         v2_library::title(app, ui.ctx())
     };
-    let left = rect.left_top() + vec2(16., 12.);
+    let left = rect.left_top() + vec2(24., 21.);
     let width = (rect.width() * 0.5 - 52.).max(58.);
     let mut row = ui.new_child(
         UiBuilder::new()
@@ -180,7 +196,7 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     let mut utility = ui.new_child(
         UiBuilder::new()
             .max_rect(Rect::from_min_size(
-                rect.right_top() + vec2(-width - 16., 12.),
+                rect.right_top() + vec2(-width - 24., 21.),
                 vec2(width, 38.),
             ))
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
@@ -203,11 +219,13 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     });
     if photo && app.tool_mode() == DevelopToolMode::Edit {
         let compare = icon(&mut utility, "Compare edits", "compare");
-        egui::Popup::menu(&compare).show(|ui| {
-            menu(ui);
-            ui.set_width(265.);
-            v2_develop::comparison_controls(app, ui);
-        });
+        egui::Popup::menu(&compare)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                menu(ui);
+                ui.set_width(265.);
+                v2_develop::comparison_controls(app, ui);
+            });
     }
     app.tasks_strip(&mut utility);
     let key = Id::new("gallery status");
@@ -228,51 +246,9 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     }
 }
 
-// A stationary measuring surface. Only short segments of the wires catch light.
-fn grid(ui: &Ui, active: bool) {
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(Id::new("measuring"), active, 0.42);
-    if t <= 0. {
-        return;
-    }
-    let rect = ui.max_rect();
-    let center = rect.center();
-    let radius = (rect.size() * 0.5).length() * t;
-    let pointer = ui.input(|i| i.pointer.hover_pos());
-    for vertical in [false, true] {
-        let point = |x: f32, y: f32| if vertical { pos2(x, y) } else { pos2(y, x) };
-        let axis = |p: egui::Pos2| if vertical { p.x } else { p.y };
-        let along = |p: egui::Pos2| if vertical { p.y } else { p.x };
-        let n = (axis(rect.max) - axis(center)) / 24.;
-        for i in -(n as i32)..=n as i32 {
-            let d = i as f32 * 24.;
-            if d.abs() > radius {
-                continue;
-            }
-            let x = axis(center) + d;
-            let half = (radius * radius - d * d).sqrt();
-            let lo = along(center) - half;
-            let hi = along(center) + half;
-            let line = |a, b, alpha: f32| {
-                ui.painter().line_segment(
-                    [point(x, a), point(x, b)],
-                    (1., Color32::from_white_alpha((alpha * t) as u8)),
-                )
-            };
-            line(lo, hi, if i % 5 == 0 { 19. } else { 9. });
-            if let Some(p) = pointer.filter(|p| (axis(*p) - x).abs() < 112.) {
-                for j in -7..7 {
-                    let a = along(p) + 16. * j as f32;
-                    let light = (1. - point(x, a + 8.).distance(p) / 112.).max(0.);
-                    if a < hi && a + 16. > lo && light > 0. {
-                        line(a.max(lo), (a + 16.).min(hi), light * light * 38.);
-                    }
-                }
-            }
-        }
-    }
-}
+#[path = "ui_crop_grid.rs"]
+mod measuring;
+use measuring::grid;
 
 #[cfg(test)]
 #[path = "v2_tests.rs"]

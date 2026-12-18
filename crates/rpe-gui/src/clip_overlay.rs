@@ -230,7 +230,7 @@ impl ClipOverlayState {
                 })
                 .collect();
             let image = egui::ColorImage::new([w, h], pixels);
-            let tex = ctx.load_texture("clip_overlay", image, egui::TextureOptions::LINEAR);
+            let tex = crate::textures::overlay(ctx, "clip_overlay", image);
             self.cache = Some(ClipOverlayCache {
                 generation,
                 modes,

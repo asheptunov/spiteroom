@@ -10,7 +10,7 @@ struct Frame {
     img: Rect,
     crop: Crop,
     offset: Vec2,
-    entering: Option<f64>,
+    entering: Option<(f64, Rect)>,
     leaving: Option<f64>,
 }
 
@@ -37,8 +37,33 @@ fn map_rect(full: Rect, source: Rect, target: Rect) -> Rect {
 }
 
 fn ease(elapsed: f64) -> f32 {
-    let t = (elapsed as f32 / 0.40).clamp(0., 1.);
+    let t = (elapsed as f32 / 0.23).clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+/// Keep the entire selected rectangle visible, even for a rotated image.
+/// The additional dimmed region shrinks in from the outer edges.
+fn wipe(visible: Rect, surface: Rect, fraction: f32) -> Rect {
+    lerp_rect(visible, surface.union(visible), fraction)
+}
+
+pub(super) fn shadow(ui: &Ui, rect: Rect) {
+    if !rect.is_positive() || rect.contains_rect(ui.clip_rect()) {
+        return;
+    }
+    let dark = !crate::v2::light(ui.ctx());
+    for (y, blur, alpha) in [
+        (2, 6, if dark { 48 } else { 32 }),
+        (6, 22, if dark { 76 } else { 43 }),
+    ] {
+        let shadow = egui::epaint::Shadow {
+            offset: [0, y],
+            blur,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(alpha),
+        };
+        ui.painter().add(shadow.as_shape(rect, 0));
+    }
 }
 
 fn draw(ui: &mut Ui, frame: &Frame, crop: Crop, visible: Rect, margin: f32) {
@@ -47,16 +72,23 @@ fn draw(ui: &mut Ui, frame: &Frame, crop: Crop, visible: Rect, margin: f32) {
         crop.angle.to_radians(),
         egui::vec2(crop.x + crop.width / 2., crop.y + crop.height / 2.),
     );
+    shadow(ui, visible);
     if margin > 0. {
-        image
-            .clone()
-            .tint(egui::Color32::from_rgba_unmultiplied(
-                155,
-                155,
-                155,
-                (255. * margin) as u8,
-            ))
-            .paint_at(ui, rect);
+        ui.scope(|ui| {
+            let clip = ui.clip_rect();
+            // Wipe the exterior using the screen-space footprint so that the
+            // zoom cannot pull the disappearing sides back into view.
+            let footprint = if crop.angle == 0. {
+                frame.img.intersect(clip)
+            } else {
+                clip
+            };
+            ui.set_clip_rect(wipe(visible, footprint, margin).intersect(clip));
+            image
+                .clone()
+                .tint(egui::Color32::from_gray(155))
+                .paint_at(ui, rect);
+        });
     }
     ui.scope(|ui| {
         ui.set_clip_rect(visible.intersect(ui.clip_rect()));
@@ -86,13 +118,23 @@ pub(super) fn paint(
     });
     let now = ctx.input(|i| i.time);
     let mut frame;
+    let shown = app
+        .preview_state
+        .preview()
+        .shown_crop_for(tex.id())
+        .unwrap_or_default();
+    let animate = crate::v2::motion(&ctx);
     if let Some(edit) = app.crop_edit() {
-        let last = ctx.data(|d| d.get_temp::<(Id, egui::TextureId)>(key().with("last")));
-        let entering = old.as_ref().is_none_or(|f| f.leaving.is_some()) && edit.entered.is_some();
-        if entering && last == Some((asset, tex.id())) && app.preview_state.preview().is_rendering()
-        {
-            // Showing the cropped texture as a full frame would double-crop it.
+        let last = ctx.data(|d| d.get_temp::<(Id, Rect)>(key().with("last")));
+        let entering = animate
+            && old.as_ref().is_none_or(|f| f.leaving.is_some())
+            && edit.entered.is_some_and(|crop| !crop.is_full_frame());
+        if !shown.is_full_frame() {
+            // A late refinement of the previous recipe has its own texture
+            // identity. Wait for actual uncropped pixels before zooming out.
+            shadow(ui, rect);
             egui::Image::new(SizedTexture::new(tex.id(), rect.size())).paint_at(ui, rect);
+            ctx.data_mut(|d| d.insert_temp(key().with("last"), (asset, rect)));
             return Some(Rect::NOTHING);
         }
         let offset = old
@@ -106,15 +148,30 @@ pub(super) fn paint(
             crop: edit.crop,
             offset,
             entering: if entering {
-                Some(now)
+                let start = last.filter(|(owner, _)| *owner == asset).map_or_else(
+                    || zoom::fit_rect(inner, crop::crop_screen_rect(rect, &edit.crop).size()),
+                    |(_, r)| r,
+                );
+                Some((now, start))
             } else {
                 old.and_then(|f| f.entering)
             },
             leaving: None,
         };
     } else {
-        ctx.data_mut(|d| d.insert_temp(key().with("last"), (asset, tex.id())));
+        ctx.data_mut(|d| d.insert_temp(key().with("last"), (asset, rect)));
         let mut f = old?;
+        if f.crop.is_full_frame()
+            && app
+                .develop
+                .working()
+                .crop
+                .unwrap_or_default()
+                .is_full_frame()
+        {
+            ctx.data_mut(|d| d.remove::<Frame>(key()));
+            return None;
+        }
         f.entering = None;
         f.leaving.get_or_insert(now);
         frame = f;
@@ -124,9 +181,9 @@ pub(super) fn paint(
     let mut visible = crop::crop_screen_rect(frame.img, &crop);
     let mut margin = 1.;
     if let Some(start) = frame.leaving {
-        let t = ease(now - start);
+        let t = if animate { ease(now - start) } else { 1. };
         let target = app.develop.working().crop.unwrap_or_default();
-        if t >= 1. && (frame.tex.id() != tex.id() || !app.preview_state.preview().is_rendering()) {
+        if t >= 1. && (shown == target || !app.preview_state.preview().is_rendering()) {
             ctx.data_mut(|d| d.remove::<Frame>(key()));
             return None;
         }
@@ -135,10 +192,12 @@ pub(super) fn paint(
         }
         crop.angle = egui::lerp(crop.angle..=target.angle, t);
         let end = crop::crop_screen_rect(frame.img, &target);
-        let goal = if frame.tex.id() != tex.id() {
+        let goal = if shown == target {
             rect
-        } else {
+        } else if app.preview_state.zoom().is_fit() {
             zoom::fit_rect(inner, end.size())
+        } else {
+            Rect::from_center_size(rect.center(), end.size())
         };
         visible = lerp_rect(visible, goal, t);
         crop.x = egui::lerp(crop.x..=target.x, t);
@@ -147,10 +206,10 @@ pub(super) fn paint(
         crop.height = egui::lerp(crop.height..=target.height, t);
         margin = 1. - t;
         result = Rect::NOTHING;
-    } else if let Some(start) = frame.entering {
-        let t = ease(now - start);
+    } else if let Some((start, initial)) = frame.entering {
+        let t = if animate { ease(now - start) } else { 1. };
         if t < 1. {
-            visible = lerp_rect(zoom::fit_rect(inner, visible.size()), visible, t);
+            visible = lerp_rect(initial, visible, t);
             result = Rect::NOTHING;
             margin = t;
             ctx.request_repaint();
@@ -171,6 +230,15 @@ fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
 mod tests {
     use super::*;
     #[test]
+    fn wipe_moves_all_four_sides_from_print_to_selection() {
+        let print = Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(900., 600.));
+        let selection = print.shrink(175.);
+        assert_eq!(wipe(selection, print, 1.), print);
+        assert_eq!(wipe(selection, print, 0.), selection);
+        assert_eq!(wipe(selection, print, 0.5), print.shrink(87.5));
+    }
+
+    #[test]
     fn selected_area_settles_at_gallery_center() {
         let full = Rect::from_min_size(egui::pos2(42., 19.), egui::vec2(700., 500.));
         let crop = Crop {
@@ -186,6 +254,6 @@ mod tests {
         assert!(
             final_rect.min.distance(full.min) < 0.001 && final_rect.max.distance(full.max) < 0.001
         );
-        assert_eq!((ease(0.), ease(0.2), ease(0.4)), (0., 0.5, 1.));
+        assert_eq!((ease(0.), ease(0.115), ease(0.23)), (0., 0.5, 1.));
     }
 }

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "20261219",
+    "sha256": "caa7348f93919711631126d1551341f4ef2f8825ee73904da971f38b9cd5f4e2",
+    "context_sha256": "d88089426ad28e07b436c6af6ce775c6d211260939b8ec3918dbfd69d96d59a8"
+  },
+  "reviewed_entries": ["20261219"],
+  "verdict": "pass",
+  "findings": []
+}

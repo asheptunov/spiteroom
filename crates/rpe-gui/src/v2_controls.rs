@@ -15,37 +15,55 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
     } else {
         Color32::from_gray(246)
     };
-    let glass = if active { 62 } else { 18 + (lit * 25.) as u8 };
-    p.circle_filled(c, 16., Color32::from_black_alpha(86));
-    p.circle_filled(c, 16., Color32::from_white_alpha(glass));
+    let radius = 16.
+        + if super::motion(ui.ctx()) {
+            1.8 * lit
+        } else {
+            0.
+        };
+    let ink = if super::light(ui.ctx()) && glyph != "trash" {
+        Color32::from_gray(35)
+    } else {
+        ink
+    };
+    let glass = if active { 80 } else { 26 + (lit * 40.) as u8 };
+    if let Some(bg) = crate::v2_glass::frost::backdrop(
+        ui.ctx(),
+        Rect::from_center_size(c, Vec2::splat(2. * radius)),
+        19,
+        1.,
+    ) {
+        p.add(bg);
+    }
+    p.circle_filled(c, radius, super::glass_color(ui.ctx(), 175));
+    p.circle_filled(c, radius, Color32::from_white_alpha(glass));
     p.circle_stroke(
         c,
-        15.5,
+        radius,
         Stroke::new(
             if r.has_focus() { 2. } else { 1. },
             if r.has_focus() {
                 ink
             } else {
-                Color32::from_white_alpha(glass + 27)
+                Color32::from_white_alpha(glass + 28)
             },
         ),
     );
-    if let Some(pos) = ui
-        .ctx()
-        .pointer_hover_pos()
-        .filter(|a| a.distance(c) < 130.)
-    {
-        let d = pos - c;
-        let intensity = (1. - d.length() / 130.).powi(2);
-        let arc = (-8..=8)
-            .map(|i| c + Vec2::angled(d.angle() + i as f32 * 0.108) * 15.45)
-            .collect();
-        p.add(Shape::line(
-            arc,
-            Stroke::new(1.4, Color32::from_white_alpha((155. * intensity) as u8)),
-        ));
+    if let Some(pos) = ui.ctx().pointer_hover_pos() {
+        let d = pos - c + vec2(-4., -9.);
+        let intensity = (1. - pos.distance(c) / 170.).max(0.).powi(2);
+        if intensity > 0.01 {
+            let point = |i: i32| c + Vec2::angled(d.angle() + i as f32 * 0.088) * radius;
+            for i in -18..18 {
+                let a = (1. - ((i as f32 + 0.5) / 18.).abs()).powi(2) * intensity;
+                p.line_segment(
+                    [point(i), point(i + 1)],
+                    Stroke::new(1.6, Color32::from_white_alpha((205. * a) as u8)),
+                );
+            }
+        }
     }
-    let scale = if active { 0.93 } else { 1. };
+    let scale = if active { 0.93 } else { radius / 16. };
     let pt = |x: f32, y: f32| c + vec2(x, y) * scale;
     let stroke = Stroke::new(1.7, ink);
     let line = |points: &[(f32, f32)]| {
@@ -131,26 +149,6 @@ pub(crate) fn menu(ui: &mut Ui) {
     ui.spacing_mut().button_padding = vec2(12., 5.);
     ui.spacing_mut().item_spacing = vec2(6., 3.);
     ui.spacing_mut().interact_size.y = 33.;
-    let layer = ui.layer_id();
-    if let Some(rect) = ui.ctx().memory(|m| m.area_rect(layer.id)) {
-        crate::v2_glass::surface(ui, rect.shrink(1.), 17);
-    }
-    let id = layer.id.with("menu entrance");
-    let now = ui.input(|i| i.time);
-    let pass = ui.ctx().cumulative_pass_nr();
-    let start = ui.data_mut(|d| {
-        let last = d.get_temp_mut_or_insert_with(id, || (pass, now));
-        if pass > last.0 + 1 {
-            last.1 = now;
-        }
-        last.0 = pass;
-        last.1
-    });
-    let t = ((now - start) / 0.12).clamp(0., 1.) as f32;
-    if t < 1. {
-        ui.multiply_opacity(1. - (1. - t).powi(3));
-        ui.ctx().request_repaint();
-    }
 }
 
 /// Keep the selection visible while the highlight moves between actual laid-out cells.
@@ -162,11 +160,37 @@ pub(crate) fn segment<T: Copy + PartialEq>(
 ) -> Option<T> {
     let bg = ui.painter().add(Shape::Noop);
     let mut clicked = None;
+    let origin = ui.next_widget_position();
+    let duration = if super::motion(ui.ctx()) { 0.155 } else { 0. };
+    let light = super::light(ui.ctx());
+    let tint = |a| {
+        if light {
+            Color32::from_black_alpha(a)
+        } else {
+            Color32::from_white_alpha(a)
+        }
+    };
     let mut target = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 3.;
         for &(value, label) in choices {
-            let r = ui.add(egui::Button::new(label).frame(false));
+            let hover = ui.painter().add(Shape::Noop);
+            let r = ui.add(
+                egui::Button::new(label)
+                    .min_size(vec2(0., 32.))
+                    .frame(false),
+            );
+            let glow = ui.ctx().animate_bool_with_time(
+                r.id.with("hover"),
+                r.hovered() || r.has_focus(),
+                duration,
+            );
+            if glow > 0. {
+                ui.painter().set(
+                    hover,
+                    Shape::rect_filled(r.rect, 18, tint((glow * 28.) as u8)),
+                );
+            }
             r.widget_info(|| {
                 egui::WidgetInfo::selected(
                     egui::WidgetType::Button,
@@ -192,13 +216,16 @@ pub(crate) fn segment<T: Copy + PartialEq>(
         }
     });
     if let Some(rect) = target {
-        let lerp = |k, v| ui.ctx().animate_value_with_time(id.with(k), v, 0.155);
+        let lerp = |k, v| ui.ctx().animate_value_with_time(id.with(k), v, duration);
         let r = Rect::from_min_size(
-            egui::pos2(lerp(0, rect.min.x), lerp(1, rect.min.y)),
+            origin
+                + vec2(
+                    lerp(0, rect.min.x - origin.x),
+                    lerp(1, rect.min.y - origin.y),
+                ),
             vec2(lerp(2, rect.width()), rect.height()),
         );
-        ui.painter()
-            .set(bg, Shape::rect_filled(r, 20, Color32::from_white_alpha(39)));
+        ui.painter().set(bg, Shape::rect_filled(r, 20, tint(39)));
     }
     clicked
 }

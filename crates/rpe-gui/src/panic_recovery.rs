@@ -207,10 +207,18 @@ impl PanicRecoveryFlow {
                     ui.horizontal(|ui| {
                         review = ui.button("Review…").clicked();
                         dismiss = ui
-                            .add_enabled(!self.busy, egui::Button::new("Dismiss"))
-                            .clicked();
+                            .add_enabled_ui(!self.busy, |ui| {
+                                crate::v2::icon(ui, "Dismiss", "close").clicked()
+                            })
+                            .inner;
                         delete = ui
-                            .add_enabled(!self.busy, egui::Button::new("Delete"))
+                            .add_enabled(
+                                !self.busy,
+                                egui::Button::new(
+                                    egui::RichText::new("Delete").color(egui::Color32::WHITE),
+                                )
+                                .fill(egui::Color32::from_rgb(170, 38, 49)),
+                            )
                             .clicked();
                     });
                     if self.pending.len() > 1 {
@@ -281,10 +289,18 @@ impl PanicRecoveryFlow {
                         )
                         .clicked();
                     dismiss = ui
-                        .add_enabled(!self.busy, egui::Button::new("Dismiss"))
-                        .clicked();
+                        .add_enabled_ui(!self.busy, |ui| {
+                            crate::v2::icon(ui, "Dismiss", "close").clicked()
+                        })
+                        .inner;
                     delete = ui
-                        .add_enabled(!self.busy, egui::Button::new("Delete"))
+                        .add_enabled(
+                            !self.busy,
+                            egui::Button::new(
+                                egui::RichText::new("Delete").color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgb(170, 38, 49)),
+                        )
                         .clicked();
                     if ui.button("Close").clicked() {
                         close = true;

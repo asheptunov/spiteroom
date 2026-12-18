@@ -31,7 +31,9 @@ impl RpeApp {
         let kickoff = rpe_catalog::split_new_paths(&self.session.catalog, picked).and_then(
             |(to_probe, already_catalogued)| {
                 let plan = rpe_catalog::ProbePlan::new(&self.session.catalog, options)?;
-                let import_id = self.session.catalog.begin_import(Some(&scanned_dir))?;
+                let import_id = self.session.catalog.begin_import(
+                    (!scanned_dir.as_os_str().is_empty()).then_some(scanned_dir.as_path()),
+                )?;
                 Ok((to_probe, already_catalogued, plan, import_id))
             },
         );

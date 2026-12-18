@@ -35,13 +35,15 @@ pub(super) fn switch(ctx: &Context, gallery: bool) {
                         if let Some(family) = ctx.data_mut(|d| d.remove_temp::<FontFamily>(pending))
                         {
                             if super::enabled(ctx) {
-                                ctx.global_style_mut(|s| {
-                                    for role in [TextStyle::Heading, TextStyle::Button] {
-                                        if let Some(font) = s.text_styles.get_mut(&role) {
-                                            font.family = family.clone();
+                                for theme in [egui::Theme::Dark, egui::Theme::Light] {
+                                    ctx.style_mut_of(theme, |s| {
+                                        for role in [TextStyle::Heading, TextStyle::Button] {
+                                            if let Some(font) = s.text_styles.get_mut(&role) {
+                                                font.family = family.clone();
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                                }
                                 ctx.request_repaint();
                             }
                         }
@@ -105,6 +107,7 @@ fn system_paths() -> Paths {
 
 fn apply(s: &mut Style, heading: FontFamily) {
     use TextStyle::*;
+    s.animation_time = 0.21;
     s.text_styles.extend([
         (Small, FontId::proportional(14.)),
         (Body, FontId::proportional(16.)),
@@ -115,7 +118,7 @@ fn apply(s: &mut Style, heading: FontFamily) {
     s.drag_value_text_style = Body;
     s.spacing.interact_size.y = 34.;
     s.spacing.item_spacing = vec2(8., 6.);
-    s.spacing.button_padding = vec2(11., 5.);
+    s.spacing.button_padding = vec2(13., 7.);
     s.spacing.slider_rail_height = 3.;
     s.spacing.icon_width = 18.;
     s.spacing.menu_margin = 9.into();

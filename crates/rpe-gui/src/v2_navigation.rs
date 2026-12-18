@@ -185,7 +185,7 @@ pub(super) fn animate(app: &mut RpeApp, ui: &Ui, first: egui::layers::ShapeIdx, 
         return;
     };
     let t = ((ctx.input(|i| i.time) - m.start) / 0.29).clamp(0., 1.) as f32;
-    if t >= 1. {
+    if t >= 1. || !super::motion(ctx) {
         ctx.data_mut(|d| d.get_temp_mut_or_default::<Trail>(k).transition = None);
         return;
     }

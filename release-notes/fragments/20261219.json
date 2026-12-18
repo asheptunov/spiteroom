@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"20261219","section":"Fixed","area":"Library","surface":"app","platforms":["all"],"summary":"Spiteroom no longer crashes when you open a photo with an unusually large preview."}

@@ -4,76 +4,43 @@ use egui::{vec2, Color32, Context, Id, RichText, Stroke, Ui};
 
 const RED: Color32 = Color32::from_rgb(255, 119, 118);
 
-fn surface(ctx: &Context, title: &str, danger: bool, body: impl FnOnce(&mut Ui)) -> bool {
-    let mut frame = egui::Frame::window(&ctx.global_style())
+fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
+    let frame = egui::Frame::window(&ctx.global_style())
         .inner_margin(20)
-        .corner_radius(22);
-    if danger {
-        frame = frame
-            .fill(Color32::from_rgba_unmultiplied(51, 30, 34, 250))
-            .stroke(Stroke::new(1.5, RED));
-    }
+        .corner_radius(22)
+        .fill(if v2::light(ctx) {
+            Color32::from_rgb(255, 235, 237)
+        } else {
+            Color32::from_rgba_unmultiplied(51, 30, 34, 250)
+        })
+        .stroke(Stroke::new(1.5, RED));
     let mut close = false;
-    let modal = egui::Modal::new(Id::new(("gallery dialog", danger)))
+    let modal = egui::Modal::new(Id::new("delete dialog"))
         .frame(frame)
-        .backdrop_color(Color32::from_black_alpha(if danger { 159 } else { 109 }))
+        .backdrop_color(Color32::from_black_alpha(159))
         .show(ctx, |ui| {
             let available = ctx.content_rect().shrink(34.).size().max(vec2(180., 140.));
-            if danger {
-                ui.set_width(available.x.min(548.));
-            } else {
-                ui.set_width(available.x.min(1250.));
-                ui.set_height(available.y.min(880.));
-            }
-            if !danger {
-                crate::v2_glass::surface(ui, ui.max_rect().expand(19.), 22);
-            }
+            ui.set_width(available.x.min(548.));
             ui.horizontal(|ui| {
-                let mut text = RichText::new(title).heading().strong();
-                if danger {
-                    text = text.color(RED);
-                }
-                ui.label(text);
+                ui.label(RichText::new(title).heading().strong().color(RED));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = v2::icon(
-                        ui,
-                        if danger {
-                            "Close delete dialog"
-                        } else {
-                            "Close import"
-                        },
-                        "close",
-                    )
-                    .clicked();
+                    close = v2::icon(ui, "Close delete dialog", "close").clicked();
                 });
             });
             ui.add_space(9.);
-            if danger {
-                egui::ScrollArea::vertical()
-                    .max_height((available.y - 56.).max(80.))
-                    .show(ui, body);
-            } else {
-                body(ui);
-            }
+            egui::ScrollArea::vertical()
+                .max_height((available.y - 56.).max(80.))
+                .show(ui, body);
         });
     if let Some(pointer) = ctx.pointer_hover_pos() {
         let mut shapes = Vec::new();
-        v2_glass::rim(
-            &mut shapes,
-            modal.response.rect,
-            pointer,
-            if danger { 0.5 } else { 1. },
-        );
+        v2_glass::rim(&mut shapes, modal.response.rect, pointer, 0.5);
         ctx.layer_painter(modal.response.layer_id).extend(shapes);
     }
     close || modal.should_close()
 }
 
-pub(super) fn import(ctx: &Context, body: impl FnOnce(&mut Ui)) -> bool {
-    surface(ctx, "Import photos", false, body)
-}
-
-pub(super) fn cancel(ui: &mut Ui) -> bool {
+pub(crate) fn cancel(ui: &mut Ui) -> bool {
     ui.add(egui::Button::new("Cancel").stroke(Stroke::new(1.2, RED)))
         .clicked()
 }
@@ -84,7 +51,7 @@ pub(crate) fn delete(ctx: &Context, n: usize) -> Option<DeleteChoice> {
         "Delete {n} selected photo{}?",
         if n == 1 { "" } else { "s" }
     );
-    let close = surface(ctx, &title, true, |ui| {
+    let close = surface(ctx, &title, |ui| {
         ui.label(
             RichText::new(
                 "Both options remove the selected photos and their edits from this catalog.",
@@ -127,7 +94,7 @@ mod tests {
     use egui_kittest::{kittest::Queryable, Harness};
 
     #[test]
-    fn gallery_import_closes_with_escape_and_corner_button() {
+    fn gallery_import_closes_with_escape_and_back() {
         let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
         app.open_import_overlay();
         let mut h = Harness::new_ui_state(
@@ -141,7 +108,7 @@ mod tests {
         );
         h.set_size(vec2(1060., 670.));
         h.run_steps(10);
-        h.get_by_label("Close import").click();
+        h.get_by_label("Back").click();
         h.run_steps(3);
         assert!(h.state().import_flow.overlay.is_none());
         h.state_mut().open_import_overlay();

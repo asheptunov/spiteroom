@@ -15,6 +15,10 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 
+### Fixed
+
+- Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
+
 ## 0.5.0 - 2026-12-05
 
 ### Added

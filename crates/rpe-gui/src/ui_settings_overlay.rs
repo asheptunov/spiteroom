@@ -1,8 +1,9 @@
-//! `impl RpeApp` methods for the Settings overlay window.
-//!
-//! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
-//! privacy, split out only to keep any one file and `impl` block under the
-//! architecture budgets.
+#[path = "ui_settings_page.rs"]
+mod full;
+pub(crate) use full::page;
+#[cfg(test)]
+#[path = "ui_settings_gallery_tests.rs"]
+mod gallery_tests;
 
 use super::*;
 
@@ -10,24 +11,13 @@ use crate::{ui_update_notice, update_notice};
 
 impl RpeApp {
     pub(crate) fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
-        // Same borrow split as the import and export overlays: the window body
-        // needs `&mut` the overlay plus the update-flow fields and
-        // `debug_overlay`, all distinct fields of `self`. Destructuring names
-        // them disjointly, so the overlay renders in place rather than being
-        // cloned every frame.
-        let UpdateFlow {
-            checker,
-            installer,
-            state: update_state,
-            last_check,
-            last_notes_summary,
-            ..
-        } = &mut self.update_flow;
-        let debug_overlay = self.debug_overlay;
-        let Some(overlay) = self.overlays.settings.as_mut() else {
+        let Some(mut overlay) = self.overlays.settings.take() else {
             return;
         };
-
+        let gallery = v2::enabled(ctx);
+        let debug_overlay = self.debug_overlay;
+        let mut classic = false;
+        let mut diagnostics = false;
         let mut keep_open = true;
         let mut apply = false;
         let mut done = false;
@@ -41,115 +31,64 @@ impl RpeApp {
         let mut install_update: Option<rpe_update::Release> = None;
         let binding_width = (overlay.max_binding_chars() as f32 * 8.0).max(150.0);
 
-        egui::Window::new("Settings")
-            .collapsible(false)
-            .resizable(true)
-            .default_size(egui::vec2(860.0, 560.0))
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut keep_open)
-            .show(ctx, |ui| {
+        let body = |ui: &mut egui::Ui| {
+            let old = overlay.tab;
+
+            let mut detail = if gallery {
+                full::sections(ui, &mut overlay.tab)
+            } else {
                 ui.horizontal(|ui| {
-                    if ui
-                        .selectable_label(overlay.tab == SettingsTab::Keybindings, "Keybindings")
-                        .clicked()
-                    {
-                        overlay.tab = SettingsTab::Keybindings;
-                    }
-                    if ui
-                        .selectable_label(overlay.tab == SettingsTab::Updates, "Updates")
-                        .clicked()
-                    {
-                        overlay.tab = SettingsTab::Updates;
-                    }
-                    if ui
-                        .selectable_label(overlay.tab == SettingsTab::Developer, "Developer")
-                        .clicked()
-                    {
-                        overlay.tab = SettingsTab::Developer;
+                    for (tab, label) in [
+                        (SettingsTab::Keybindings, "Keybindings"),
+                        (SettingsTab::Updates, "Updates"),
+                        (SettingsTab::Developer, "Developer"),
+                    ] {
+                        ui.selectable_value(&mut overlay.tab, tab, label);
                     }
                 });
                 ui.separator();
 
-                match overlay.tab {
-                    SettingsTab::Keybindings => {
-                        let scroll_height = (ui.available_height() - 78.0).max(180.0);
-                        egui::ScrollArea::vertical()
-                            .max_height(scroll_height)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                for context in overlay.contexts() {
-                                    ui.add_space(4.0);
-                                    ui.heading(context);
-                                    ui.separator();
-                                    egui::Grid::new(format!("settings_keybindings_{context}"))
-                                        .num_columns(5)
-                                        .striped(true)
-                                        .spacing([14.0, 6.0])
-                                        .show(ui, |ui| {
-                                            ui.strong("Action");
-                                            ui.strong("Binding");
-                                            ui.strong("Alternate");
-                                            ui.strong("Default");
-                                            ui.strong("Id");
-                                            ui.end_row();
-
-                                            let mut i = 0;
-                                            while i < overlay.rows.len() {
-                                                if overlay.rows[i].context != context
-                                                    || overlay.rows[i].is_alternate
-                                                {
-                                                    i += 1;
-                                                    continue;
-                                                }
-
-                                                let alt_idx = overlay
-                                                    .rows
-                                                    .iter()
-                                                    .enumerate()
-                                                    .skip(i + 1)
-                                                    .find_map(|(idx, row)| {
-                                                        (row.context == context
-                                                            && row.action == overlay.rows[i].action
-                                                            && row.is_alternate)
-                                                            .then_some(idx)
-                                                    });
-
-                                                if let Some(alt_idx) = alt_idx {
-                                                    let (left, right) =
-                                                        overlay.rows.split_at_mut(alt_idx);
-                                                    let primary = &mut left[i];
-                                                    let alternate = &mut right[0];
-                                                    ui.label(&primary.action);
-                                                    settings_binding_cell(
-                                                        ui,
-                                                        primary,
-                                                        binding_width,
-                                                    );
-                                                    settings_binding_cell(
-                                                        ui,
-                                                        alternate,
-                                                        binding_width,
-                                                    );
-                                                    ui.monospace(&primary.default_chord);
-                                                    ui.monospace(&primary.id);
-                                                    ui.end_row();
-                                                } else {
-                                                    let row = &mut overlay.rows[i];
-                                                    ui.label(&row.action);
-                                                    settings_binding_cell(ui, row, binding_width);
-                                                    ui.label("");
-                                                    ui.monospace(&row.default_chord);
-                                                    ui.monospace(&row.id);
-                                                    ui.end_row();
-                                                }
-
-                                                i += 1;
-                                            }
-                                        });
-                                }
-                            });
+                ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()))
+            };
+            if old != overlay.tab && overlay.tab == SettingsTab::Catalog {
+                self.refresh_catalog_backups();
+            }
+            let host = ui;
+            let ui = &mut detail;
+            let keyboard = overlay.tab == SettingsTab::Keybindings;
+            let section = overlay.tab;
+            let error = overlay.error.is_some() || overlay.message.is_some();
+            let mut draw = |ui: &mut egui::Ui| {
+                match section {
+                    SettingsTab::Interface => {
+                        v2::appearance(ui);
+                        ui.add_space(10.);
+                        v2::interface_size(ui);
+                        ui.checkbox(
+                            &mut overlay.clip_overlay_flash,
+                            "Flash Develop clipping overlay",
+                        );
+                        ui.add_space(20.);
+                        let clean = !overlay.is_dirty();
+                        classic = ui
+                            .add_enabled(clean, egui::Button::new("Use classic workspace"))
+                            .clicked();
+                        if !clean {
+                            ui.weak("Apply changes before switching workspaces.");
+                        }
                     }
+                    SettingsTab::Catalog => self.catalog_preferences(ui),
+                    SettingsTab::Keybindings => full::keyboard(ui, &mut overlay, binding_width),
                     SettingsTab::Updates => {
+                        let UpdateFlow {
+                            checker,
+                            installer,
+                            state: update_state,
+                            last_check,
+                            last_notes_summary,
+                            ..
+                        } = &mut self.update_flow;
+
                         ui.checkbox(
                             &mut overlay.auto_check_updates,
                             "Automatically check for updates",
@@ -157,13 +96,15 @@ impl RpeApp {
                         ui.add_space(8.0);
                         ui.separator();
                         ui.add_space(8.0);
-                        ui.checkbox(
+                        if !gallery {
+                            ui.checkbox(
                             &mut overlay.clip_overlay_flash,
                             "Flash Develop clipping overlay",
                         )
                         .on_hover_text(
                             "Pulses the highlight/shadow clipping warning instead of a static tint.",
                         );
+                        }
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.label("Channel:");
@@ -188,10 +129,7 @@ impl RpeApp {
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if ui
-                                .add_enabled(
-                                    !checker.is_busy(),
-                                    egui::Button::new("Check now"),
-                                )
+                                .add_enabled(!checker.is_busy(), egui::Button::new("Check now"))
                                 .clicked()
                             {
                                 check_for_updates = true;
@@ -202,9 +140,8 @@ impl RpeApp {
                             }
                         });
                         match update_state.last_check.as_deref() {
-                            Some(when) => ui.label(
-                                egui::RichText::new(format!("Last checked: {when}")).weak(),
-                            ),
+                            Some(when) => ui
+                                .label(egui::RichText::new(format!("Last checked: {when}")).weak()),
                             None => ui.label(egui::RichText::new("Last checked: never").weak()),
                         };
                         if let Some(outcome) = &*last_check {
@@ -275,41 +212,99 @@ impl RpeApp {
                             }
                         }
                     }
+
                     SettingsTab::Developer => {
+                        if gallery {
+                            diagnostics = ui.button("Export Diagnostic Bundle…").clicked();
+                        }
                         let mut show_debug = debug_overlay;
                         if ui.checkbox(&mut show_debug, "Show debug overlay").changed() {
                             toggle_debug = Some(show_debug);
                         }
+                        if gallery {
+                            full::about(ui);
+                        }
                     }
                 }
+            };
 
-                if let Some(error) = &overlay.error {
-                    ui.colored_label(egui::Color32::LIGHT_RED, error);
-                } else if let Some(message) = &overlay.message {
-                    ui.label(message);
+            if gallery {
+                let height = (ui.available_height() - if error { 115. } else { 60. }).max(65.);
+                let mut view =
+                    ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+                        ui.cursor().min,
+                        egui::vec2(ui.available_width(), height),
+                    )));
+                if keyboard {
+                    draw(&mut view);
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt(("settings", section as u8))
+                        .auto_shrink([false, false])
+                        .show(&mut view, draw);
                 }
+                ui.allocate_space(egui::vec2(ui.available_width(), height));
+            } else {
+                ui.scope(draw);
+            }
+            if let Some(error) = &overlay.error {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+            } else if let Some(message) = &overlay.message {
+                ui.label(message);
+            }
 
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if overlay.tab == SettingsTab::Keybindings
-                        && ui.button("Reset Defaults").clicked()
-                    {
-                        reset = true;
+            ui.separator();
+            ui.horizontal(|ui| {
+                if overlay.tab == SettingsTab::Keybindings && ui.button("Reset Defaults").clicked()
+                {
+                    reset = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui_import_overlay::dialog::cancel(ui) {
+                        cancel = true;
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Cancel").clicked() {
-                            cancel = true;
-                        }
-                        if ui.button("Done").clicked() {
-                            done = true;
-                        }
-                        if ui.button("Apply").clicked() {
-                            apply = true;
-                        }
-                    });
+                    if ui.button("Done").clicked() {
+                        done = true;
+                    }
+                    if ui.button("Apply").clicked() {
+                        apply = true;
+                    }
                 });
             });
-
+            if !gallery {
+                host.advance_cursor_after_rect(detail.min_rect());
+            }
+        };
+        if gallery {
+            let back = page(ctx, "Settings", body);
+            if back
+                && self.support_flow.diagnostics_dialog.is_none()
+                && self.overlays.integrity.is_none()
+            {
+                if overlay.confirm.is_some() {
+                    overlay.confirm = None;
+                } else {
+                    cancel = true;
+                }
+            }
+        } else {
+            egui::Window::new("Settings")
+                .collapsible(false)
+                .resizable(true)
+                .default_size(egui::vec2(860.0, 560.0))
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .open(&mut keep_open)
+                .show(ctx, body);
+        }
+        if classic {
+            self.review = Default::default();
+            v2::enable(ctx, false);
+            return;
+        }
+        self.overlays.settings = Some(overlay);
+        if diagnostics {
+            self.open_diagnostics_overlay();
+        }
         if let Some(show) = toggle_debug {
             self.debug_overlay = show;
         }
@@ -360,7 +355,7 @@ impl RpeApp {
                 ),
                 SettingsConfirm::DiscardChanges => (
                     "Discard changes?",
-                    "Close Settings and discard unapplied keybinding changes?",
+                    "Close Settings and discard unapplied changes?",
                     "Discard",
                 ),
             };

@@ -93,7 +93,13 @@ impl RpeApp {
                     } else {
                         egui::Color32::WHITE
                     };
-                    let painter = ui.painter_at(area);
+                    // The brush is a cursor. Its ring can cross the matte while
+                    // the stroke itself remains confined to the image.
+                    let painter = if crate::v2::enabled(ui.ctx()) {
+                        ui.painter().clone()
+                    } else {
+                        ui.painter_at(area)
+                    };
                     painter.circle_stroke(pos, r, egui::Stroke::new(1.5_f32, color));
                     painter.circle_stroke(
                         pos,

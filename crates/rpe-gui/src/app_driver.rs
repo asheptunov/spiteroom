@@ -13,13 +13,24 @@ impl RpeApp {
         let ctx = ui.ctx().clone();
         self.sync_working();
         let gallery = v2::enabled(&ctx);
-        let modal = gallery
-            && (self.import_flow.overlay.is_some() || self.overlays.delete_prompt.is_some());
+        if gallery {
+            crate::ui_import_overlay::drop_files(self, &ctx);
+        }
+        let screen =
+            gallery && (self.overlays.settings.is_some() || self.import_flow.overlay.is_some());
+        let modal = screen
+            || gallery
+                && (self.import_flow.overlay.is_some() || self.overlays.delete_prompt.is_some());
         if !modal
             && !(gallery
                 && ctx.input(|i| i.key_pressed(egui::Key::Escape))
-                && (ctx.any_popup_open()
-                    || (!self.preview_state.filmstrip().fullscreen() && v2_glass::escape(&ctx))))
+                && (egui::Popup::is_any_open(&ctx)
+                    || ctx.any_popup_open()
+                    || (!self.preview_state.filmstrip().fullscreen() && v2_glass::escape(&ctx))
+                    || (self.session.module() == Module::Library && {
+                        v2_library::deselect(self);
+                        true
+                    })))
         {
             self.handle_keys(&ctx);
         }
@@ -38,7 +49,9 @@ impl RpeApp {
         self.support_flow.panic_recovery.ui(&ctx, &mut self.status);
 
         if gallery {
-            v2::workspace(self, ui);
+            if !screen {
+                v2::workspace(self, ui);
+            }
         } else {
             match self.session.module() {
                 Module::Library => self.library_view(ui, &ctx),
