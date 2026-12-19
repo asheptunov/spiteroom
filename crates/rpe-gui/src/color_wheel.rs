@@ -65,8 +65,7 @@ pub fn color_wheel(
                 .circle_stroke(knob, 5.0, egui::Stroke::new(1.5_f32, egui::Color32::BLACK));
         }
 
-        response
-            .on_hover_text("Color wheel — drag to set tint hue and strength; double-click to reset")
+        response.on_hover_text("Drag to set the tint and its strength. Double-click to reset.")
     })
     .inner
 }

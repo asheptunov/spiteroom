@@ -66,6 +66,9 @@ pub enum RatingFilter {
     AtLeast(u8),
     Exactly(u8),
     AtMost(u8),
+    Greater(u8),
+    Less(u8),
+    NotEqual(u8),
     Unrated,
 }
 
@@ -77,6 +80,9 @@ pub enum RatingOp {
     AtLeast,
     Exactly,
     AtMost,
+    Greater,
+    Less,
+    NotEqual,
 }
 
 impl RatingOp {
@@ -85,6 +91,9 @@ impl RatingOp {
             RatingOp::AtLeast => RatingFilter::AtLeast(stars),
             RatingOp::Exactly => RatingFilter::Exactly(stars),
             RatingOp::AtMost => RatingFilter::AtMost(stars),
+            RatingOp::Greater => RatingFilter::Greater(stars),
+            RatingOp::Less => RatingFilter::Less(stars),
+            RatingOp::NotEqual => RatingFilter::NotEqual(stars),
         }
     }
 
@@ -93,7 +102,9 @@ impl RatingOp {
         match self {
             RatingOp::AtLeast => RatingOp::Exactly,
             RatingOp::Exactly => RatingOp::AtMost,
-            RatingOp::AtMost => RatingOp::AtLeast,
+            RatingOp::AtMost | RatingOp::Greater | RatingOp::Less | RatingOp::NotEqual => {
+                RatingOp::AtLeast
+            }
         }
     }
 
@@ -102,6 +113,9 @@ impl RatingOp {
             RatingOp::AtLeast => "≥",
             RatingOp::Exactly => "=",
             RatingOp::AtMost => "≤",
+            RatingOp::Greater => ">",
+            RatingOp::Less => "<",
+            RatingOp::NotEqual => "≠",
         }
     }
 
@@ -110,6 +124,9 @@ impl RatingOp {
             RatingOp::AtLeast => "at least",
             RatingOp::Exactly => "exactly",
             RatingOp::AtMost => "at most",
+            RatingOp::Greater => "more than",
+            RatingOp::Less => "less than",
+            RatingOp::NotEqual => "not equal to",
         }
     }
 }
@@ -140,6 +157,9 @@ impl CullFilter {
             Some(RatingFilter::AtLeast(n)) => asset.cull.rating >= n,
             Some(RatingFilter::Exactly(n)) => asset.cull.rating == n,
             Some(RatingFilter::AtMost(n)) => asset.cull.rating <= n,
+            Some(RatingFilter::Greater(n)) => asset.cull.rating > n,
+            Some(RatingFilter::Less(n)) => asset.cull.rating < n,
+            Some(RatingFilter::NotEqual(n)) => asset.cull.rating != n,
             Some(RatingFilter::Unrated) => asset.cull.rating == 0,
         };
         let tag_ok = self

@@ -57,7 +57,7 @@ pub(super) fn render_settings(
 }
 
 pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
-    if *status != DenoiseStatus::Off {
+    if !crate::v2::enabled(ui.ctx()) && *status != DenoiseStatus::Off {
         ui.collapsing("Denoise model information", |ui| {
             ui.label(
                 "SCUNet real-photo PSNR model, by Kai Zhang and contributors. Apache License 2.0.",
@@ -156,4 +156,26 @@ pub(crate) fn acceleration_download(ui: &mut egui::Ui, denoise_status: &DenoiseS
             .clicked();
     }
     false
+}
+
+pub(crate) fn running(status: &DenoiseStatus) -> bool {
+    matches!(
+        status,
+        DenoiseStatus::Downloading { .. }
+            | DenoiseStatus::Loading
+            | DenoiseStatus::Processing { .. }
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn cancellation_is_only_available_for_work_in_progress() {
+    assert!(!running(&DenoiseStatus::NeedsDownload));
+    assert!(!running(&DenoiseStatus::Pending));
+    assert!(!running(&DenoiseStatus::Applied));
+    assert!(running(&DenoiseStatus::Loading));
+    assert!(running(&DenoiseStatus::Downloading {
+        downloaded: 1,
+        total: 4
+    }));
 }

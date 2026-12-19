@@ -78,7 +78,10 @@ impl RpeApp {
             return;
         };
         let ctx = ui.ctx().clone();
-        ui.heading(path.file_stem().unwrap_or_default().to_string_lossy());
+        crate::ui_settings_overlay::heading(
+            ui,
+            &path.file_stem().unwrap_or_default().to_string_lossy(),
+        );
         ui.label(path.display().to_string());
         ui.label(format!("{} photos", self.assets.len()));
         ui.horizontal_wrapped(|ui| {
@@ -95,7 +98,7 @@ impl RpeApp {
             }
         });
         ui.separator();
-        ui.heading("Backups");
+        crate::ui_settings_overlay::heading(ui, "Backups");
         ui.label(if v2::enabled(ui.ctx()) {
             "Catalog backups save organization and edits. Back up original photos separately."
         } else {

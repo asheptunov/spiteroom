@@ -88,6 +88,7 @@ impl RpeApp {
         let (inner, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
         let expand = gallery
             && (cropping
+                || masking
                 || (!self.preview_state.zoom().is_fit()
                     && compare.shell != ComparisonShell::Split));
         let area = if expand {
@@ -96,6 +97,11 @@ impl RpeApp {
             inner
         };
         let resp = ui.interact(area, ui.id().with("photo canvas"), sense);
+        if gallery && !tool_owns_pointer {
+            if let Some(id) = self.session.active_id() {
+                resp.context_menu(|ui| crate::v2_develop::resets::photo_menu(self, ui, id));
+            }
+        }
 
         let ppp = ctx.pixels_per_point();
 

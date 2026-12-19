@@ -122,7 +122,7 @@ impl RpeApp {
                     ui.add_enabled_ui(can_extract, |ui| {
                         crate::v2::toggle(ui,&mut ov.extract_frames, "Extract each frame to its own file")
                             .on_hover_text(
-                                "Each frame becomes a separate DNG. This needs extra storage. When adding in place, Spiteroom moves the original burst to the Trash or Recycle Bin after verifying every frame. Copy keeps the original.",
+                                "Save each frame as a separate DNG. This needs extra storage. When adding in place, Spiteroom moves the original burst to the Trash or Recycle Bin after verifying every frame. Copy keeps the original.",
                             );
                     });
                     if !can_extract {
@@ -149,7 +149,7 @@ impl RpeApp {
                             })
                             .response
                             .on_hover_text(
-                                "Add keeps photos in place. Copy saves them to a folder and imports the copies.",
+                                "Choose Add to keep photos in place or Copy to import copies from a new folder.",
                             );
                 if ov.copy {
                     ui.horizontal_wrapped(|ui| {
@@ -162,8 +162,9 @@ impl RpeApp {
                     ui.add(
                         crate::v2::field(&mut ov.copy_dest).hint_text("copy destination folder"),
                     );
-                    crate::v2::toggle(ui, &mut ov.dated, "Dated subfolders")
-                        .on_hover_text("Lay copies out as YYYY/YYYY-MM-DD/ by capture date");
+                    crate::v2::toggle(ui, &mut ov.dated, "Dated subfolders").on_hover_text(
+                        "Organize copies by capture date in YYYY/YYYY-MM-DD folders",
+                    );
                 }
                 if gallery {
                     ui.add_space(10.);

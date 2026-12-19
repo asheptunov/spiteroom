@@ -90,9 +90,26 @@ pub(super) fn thumbnail(app: &mut RpeApp, ui: &Ui, idx: usize, rect: Rect) {
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let Some(edit) = app.mask_edit() else { return };
-    let tex = match edit.review.thumbnails.get(idx).and_then(Option::as_ref) {
-        Some(t) => t.clone(),
+    let key = ui.id().with(("inactive mask", idx));
+    let generation = key.with((
+        app.develop.working_id,
+        app.develop.working_version,
+        app.preview_state.preview().shown_generation(),
+    ));
+    let cached = match app.mask_edit() {
+        Some(edit) => edit
+            .review
+            .thumbnails
+            .get(idx)
+            .and_then(Option::as_ref)
+            .cloned(),
+        None => ui.ctx().data(|d| {
+            d.get_temp::<(egui::Id, TextureHandle)>(key)
+                .and_then(|(id, tex)| (id == generation).then_some(tex))
+        }),
+    };
+    let tex = match cached {
+        Some(t) => t,
         None => {
             let working = app.develop.working();
             let size = crate::ui_preview::photo_rect(ui.ctx()).map_or(rect.size(), |r| r.size());
@@ -118,6 +135,9 @@ pub(super) fn thumbnail(app: &mut RpeApp, ui: &Ui, idx: usize, rect: Rect) {
                     cache.resize(idx + 1, None);
                 }
                 cache[idx] = Some(tex.clone());
+            } else {
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(key, (generation, tex.clone())));
             }
             tex
         }

@@ -161,7 +161,21 @@ impl DenoiseCache {
                         self.model_stamp = self.installed_stamp();
                         self.status = DenoiseStatus::Applied;
                     }
-                    Err(failure) => self.status = DenoiseStatus::Unavailable(failure),
+                    Err(failure) => {
+                        // Runtime details may include local filenames. Keep the diagnostic
+                        // to the app-defined reason and a coarse stage.
+                        let stage = match self.status {
+                            DenoiseStatus::Downloading { .. } => "download",
+                            DenoiseStatus::Loading => "load",
+                            DenoiseStatus::Processing { .. } => "inference",
+                            _ => "prepare",
+                        };
+                        crate::logging::log_line(format!(
+                            "Denoise failed ({stage}, retryable={}): {}",
+                            failure.retryable, failure.reason
+                        ));
+                        self.status = DenoiseStatus::Unavailable(failure);
+                    }
                 }
             }
         }

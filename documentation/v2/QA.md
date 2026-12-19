@@ -19,7 +19,7 @@ Use the native app with `--v2`, a disposable catalog, two imports and a grid lon
 | Gallery edges | Partial | Scroll through the top and bottom margins behind the lenses. Edge fades soften the seam. There is no full-width blur pass. |
 | Folders | Implemented | Expand nested folders. Check the drawn chevron rotates and no missing glyph appears. Child rows should fade and collapse with the chevron. |
 | Filters | Implemented | Collapse Filter, Sort and Group independently. Try Ascending and Descending. Clear filters after combining tags, stars and flags. |
-| Bulk actions | Implemented | Use the bottom Actions lens for review, export, delete and compare. The right lens still shows properties. |
+| Bulk actions | Implemented | Use the bottom arc for review, export, import, delete and compare. The right lens still shows properties. |
 | Compare | Partial | Select two photos and compare originals side by side. Open one to edit. Single, Wipe, Split and before/after for one edit live in the toolbar, outside scopes. Edited pair comparison remains separate work. |
 | Photo review | Implemented | Check the bottom strip fits under a fitted image. Navigate, flag, rate and label. Click the same rating or color again to clear it. |
 | Scopes | Implemented | Pin the top lens above a fitted photo. Switch Luma, RGB and Waveform while editing. Check the soft shadow and close with X. The waveform samples preview luminance by horizontal position. |
@@ -67,7 +67,25 @@ Check both desktop scales and appearances. These are retest instructions, not a 
 
 ### Design trials
 
-- Open Masks, Photos and Versions from the left. Open Adjust opposite Masks, change a local slider, and verify the whole image stays unchanged. Check Crop shows a second ring and requires confirmation while masking.
+- Open Masks, Photos and Versions from the left. Open Adjust opposite Masks, change a local slider, and verify the whole image stays unchanged. Hovering Crop must preserve the target. One click starts a whole-image crop.
 - Test Undo and Redo flanking Scopes, Previous and Next flanking Rate, and single-panel replacement on narrow windows. Check click, hover, keyboard activation and reduced motion.
 - Try reversible mask groups with Add, Subtract and Intersect. Keep source masks editable. Decide how nested groups, per-component inversion, opacity and context-menu combinations should work before changing saved recipes.
 - Rename Range to describe the coverage refinement and prototype a picker, including luminance and color sampling. This limits the affected pixels independently from the adjustment itself.
+
+## New UI Preview QA
+
+Use a disposable catalog with two imports, nested folders, shared tags and a RAW photo. Repeat at 100% and 150% scale. These checks are pending.
+
+| Area | Retest |
+| --- | --- |
+| Startup | In Classic UI, try each invitation action on separate launches. Check that Not now lasts one session and Never show again survives restart. Try it now should preserve the active photo. Switch back in Interface settings and verify the startup default independently. |
+| Settings | Resize the sidebar, switch sections after scrolling and test keyboard rebinding, conflicts, reset and unsaved changes. Try Back, mouse Back and Escape with a dropdown open. |
+| Browse | Switch Library and Collections without losing the panel. Expand Imports and Folders, select a nested folder and return to all photos. Manage tags in Properties. Cancel and then confirm a catalog-wide rename or deletion. |
+| Filter | With ratings 0, 1, 3 and 5, compare against 3 using all six operators. Check stable hover, Unrated, flag icons, color labels, Unlabeled and Clear filters. Enable Colorblind mode and compare the marks in Filter and Rate. |
+| Gallery history | Change different initial ratings in one selection. Undo, redo and branch with another edit. Repeat for flags, colors and tag assignment. Check persistence after reopening. Verify warnings before irreversible actions. |
+| Gallery actions | Review filtered or selected photos, compare a pair, open Import and cancel. Check Delete with no selection and with multiple photos. Confirm hidden photos stay untouched. |
+| Four arcs | Approach each lens diagonally, cross to its panel, then move to a sibling. Check hover, click, pin, dismissal and keyboard focus. Vary button size, arc depth and growth, relaunch, then try reduced motion and a narrow window. |
+| Masks and zoom | Open Masks without changing the target. Select a mask, adjust locally and verify other masks stay unchanged. Zoom and pan while brushing. Drag both linear handles and rotate an ellipse. Check coverage, handles and brush outline at image edges. |
+| Detail | Try AI denoise on a supported RAW and an unsupported image. Check progress and switching photos mid-job. Manual noise controls should disable only when AI denoise applies. |
+| Reset and help | Hover sliders for a single readable tooltip. Cancel and confirm each panel reset, then undo. Compare with Reset all adjustments from the photo context menu. Check other masks, versions and photos. |
+| Crop | From masking, hover Crop without leaving the mask. Click once to frame the whole image. Try switching lenses mid-crop and check both Apply and Cancel. Verify the mask remains available. |

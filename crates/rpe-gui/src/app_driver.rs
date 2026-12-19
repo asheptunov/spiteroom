@@ -27,7 +27,18 @@ impl RpeApp {
                 && ctx.input(|i| i.key_pressed(egui::Key::Escape))
                 && (egui::Popup::is_any_open(&ctx)
                     || ctx.any_popup_open()
+                    || crate::ui_masking_list::cancel_rename(self)
                     || (!self.preview_state.filmstrip().fullscreen() && v2_glass::escape(&ctx))
+                    || (self.mask_edit().is_some()
+                        && !self.preview_state.filmstrip().fullscreen()
+                        && {
+                            if let Some(entered) = self.catalog_flow.mask_entry.take() {
+                                self.develop.replace_working(entered, &mut self.canvas);
+                                self.commit_edit();
+                            }
+                            self.exit_mask_mode();
+                            true
+                        })
                     || (self.session.module() == Module::Library && {
                         v2_library::deselect(self);
                         true
@@ -47,6 +58,9 @@ impl RpeApp {
             self.top_bar(ui);
         }
         self.update_toast_ui(&ctx);
+        if !gallery {
+            crate::ui_preview_choice::toast(self, &ctx);
+        }
         self.support_flow
             .panic_recovery
             .ui(&ctx, &mut self.status, !screen);
@@ -99,16 +113,7 @@ impl RpeApp {
     /// debug-overlay toggle) fire regardless of module or active asset;
     /// Develop/Crop actions only fire in Develop with a photo selected.
     ///
-    /// Note: `Action::Undo`/`Action::Redo` and the rotate/mirror actions are
-    /// also `InputContext::App` per [`Action::default_context`], but are
-    /// dispatched below in the Develop-only loop rather than here, so they
-    /// remain Develop-scoped as undo/redo always have been — none of them has
-    /// meaning in the Library module today (there's nothing to undo or
-    /// reorient outside an edit session). `InputContext::App` is what makes
-    /// them fire in both the Develop and Crop query contexts below, since
-    /// crop mode should stay rotatable. Widening their module scope is a
-    /// separate change; this function only adds a home for App actions that
-    /// genuinely are module-independent.
+    /// Develop and Library have independent undo stacks.
     pub(crate) fn handle_keys(&mut self, ctx: &egui::Context) {
         // A focused text box owns the keyboard: shortcuts must not fire while
         // the user is typing.
@@ -122,6 +127,19 @@ impl RpeApp {
                 && v2::enabled(ctx)
             {
                 v2::step_size(ctx, action == Action::InterfaceLarger);
+            }
+            if self.session.module() == Module::Library
+                && v2::enabled(ctx)
+                && matches!(action, Action::Undo | Action::Redo)
+            {
+                v2_library::gallery_action(
+                    self,
+                    if action == Action::Undo {
+                        v2_glass::Side::Undo
+                    } else {
+                        v2_glass::Side::Redo
+                    },
+                );
             }
             if action == Action::ToggleDebugOverlay {
                 self.debug_overlay = !self.debug_overlay;

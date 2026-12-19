@@ -6,6 +6,8 @@
 
 use super::*;
 use crate::v2::toggle;
+#[path = "ui_mask_tools.rs"]
+mod tools;
 
 impl RpeApp {
     /// The active mask's editor: delete/invert/opacity, the component list and
@@ -52,39 +54,54 @@ impl RpeApp {
 
             // --- component list (Lightroom's combine model) ---
             ui.separator();
-            ui.label(egui::RichText::new("Components").strong());
+            let gallery = crate::v2::enabled(ui.ctx());
+            ui.strong(if gallery { "Combine" } else { "Components" });
             let ncomp = self.develop.working().masks[idx].components.len();
             let ci = self
                 .mask_edit()
                 .as_ref()
                 .map_or(0, |e| e.active_component)
                 .min(ncomp.saturating_sub(1));
-            ui.horizontal_wrapped(|ui| {
-                for c in 0..ncomp {
-                    let comp = &self.develop.working().masks[idx].components[c];
-                    let label = if c == 0 {
-                        geometry_label(&comp.geometry).to_string()
-                    } else {
-                        format!(
-                            "{} {}",
-                            combine_op_label(comp.op),
-                            geometry_label(&comp.geometry)
-                        )
-                    };
-                    if ui.selectable_label(ci == c, label).clicked() {
-                        comp_action = Some(ComponentAction::Select(c));
+            if !gallery || ncomp > 1 {
+                ui.horizontal_wrapped(|ui| {
+                    for c in 0..ncomp {
+                        let comp = &self.develop.working().masks[idx].components[c];
+                        let label = if c == 0 {
+                            geometry_label(&comp.geometry).to_string()
+                        } else {
+                            format!(
+                                "{} {}",
+                                combine_op_label(comp.op),
+                                geometry_label(&comp.geometry)
+                            )
+                        };
+                        if ui.selectable_label(ci == c, label).clicked() {
+                            comp_action = Some(ComponentAction::Select(c));
+                        }
                     }
-                }
-            });
+                });
+            }
             // Each operation is a compact menu whose choices create a component
             // with that operation preset. This keeps the Lightroom workflow
             // discoverable without expanding the panel by one row per operation.
-            for op in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
-                if let Some(action) =
-                    self.component_operation_menu(ui, idx, op, subject_input.clone(), subject_busy)
-                {
-                    comp_action = Some(action);
+            let mut menus = |ui: &mut egui::Ui| {
+                for op in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
+                    if let Some(action) = self.component_operation_menu(
+                        ui,
+                        idx,
+                        op,
+                        subject_input.clone(),
+                        subject_busy,
+                        gallery,
+                    ) {
+                        comp_action = Some(action);
+                    }
                 }
+            };
+            if gallery {
+                ui.horizontal_wrapped(menus);
+            } else {
+                menus(ui);
             }
             if ncomp > 1 && ui.button("Remove component").clicked() {
                 comp_action = Some(ComponentAction::Delete);
@@ -156,104 +173,26 @@ impl RpeApp {
                 .changed();
             }
 
-            let is_brush = matches!(
-                self.develop.working_mut().masks[idx].components[ci].geometry,
-                MaskGeometry::Brush { .. }
-            );
-            if is_brush {
-                ui.label("Brush");
-                let bd = BrushParams::default();
-                // `brush` (mask_edit) and the masks Vec are disjoint fields.
-                let brush = &mut self.mask_edit_mut().expect("masking").brush;
-                slider(ui, "Size", &mut brush.size, 0.005..=0.5, bd.size, fine);
-                slider(
-                    ui,
-                    "Feather",
-                    &mut brush.feather,
-                    0.0..=1.0,
-                    bd.feather,
-                    fine,
-                );
-                slider(ui, "Flow", &mut brush.flow, 0.0..=1.0, bd.flow, fine);
-                slider(
-                    ui,
-                    "Density",
-                    &mut brush.density,
-                    0.0..=1.0,
-                    bd.density,
-                    fine,
-                );
-                toggle(ui, &mut brush.erase, "Erase")
-                    .on_hover_text("Subtract strokes from this component");
-                toggle(ui, &mut brush.auto_mask, "Auto Mask").on_hover_text(
-                    "Auto Mask — limit each dab to colors like the one under the brush \
-                         center, so strokes stop at edges",
-                );
-            } else {
-                ui.small("Drag the handles on the photo to position it.");
-                match &mut self.develop.working_mut().masks[idx].components[ci].geometry {
-                    MaskGeometry::Radial { feather, .. } => {
-                        changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.5, fine);
-                    }
-                    MaskGeometry::Rect { feather, .. } => {
-                        changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.0, fine);
-                    }
-                    _ => {}
-                }
-            }
-
-            // --- range refinement (luminance/color) ---
-            ui.separator();
-            let mut has_range = self.develop.working().masks[idx].components[ci]
-                .range
-                .is_some();
-            let refine = if crate::v2::enabled(ui.ctx()) {
-                "Refine by luminance or color"
-            } else {
-                "Range"
-            };
-            if toggle(ui, &mut has_range, refine)
-                .on_hover_text("Keep coverage only where the pixel's luminance/color is in range")
-                .changed()
-            {
-                self.develop.working_mut().masks[idx].components[ci].range =
-                    has_range.then(RangeMask::default);
-                changed = true;
-            }
-            if let Some(range) = &mut self.develop.working_mut().masks[idx].components[ci].range {
-                let mut channel = range.channel;
-                egui::ComboBox::from_label("Channel")
-                    .selected_text(range_channel_label(channel))
-                    .show_ui(ui, |ui| {
-                        for ch in [
-                            RangeChannel::Luminance,
-                            RangeChannel::Red,
-                            RangeChannel::Green,
-                            RangeChannel::Blue,
-                        ] {
-                            ui.selectable_value(&mut channel, ch, range_channel_label(ch));
-                        }
+            if crate::v2::enabled(ui.ctx()) {
+                let title =
+                    geometry_label(&self.develop.working().masks[idx].components[ci].geometry);
+                egui::CollapsingHeader::new(format!("{title} properties"))
+                    .default_open(true)
+                    .show_unindented(ui, |ui| {
+                        changed |= self.mask_tool_controls(ui, idx, ci, fine);
                     });
-                if channel != range.channel {
-                    range.channel = channel;
-                    changed = true;
-                }
-                changed |= slider(ui, "Low", &mut range.low, 0.0..=1.0, 0.0, fine);
-                changed |= slider(ui, "High", &mut range.high, 0.0..=1.0, 1.0, fine);
-                changed |= slider(
-                    ui,
-                    "Range feather",
-                    &mut range.feather,
-                    0.0..=1.0,
-                    0.25,
-                    fine,
-                );
+            } else {
+                changed |= self.mask_tool_controls(ui, idx, ci, fine);
             }
+            ui.separator();
+            changed |= tools::refine(
+                ui,
+                &mut self.develop.working_mut().masks[idx].components[ci].range,
+                fine,
+            );
         }
-
         changed
     }
-
     /// The active mask's local adjustment sliders (tone, colour, grading,
     /// effects, detail). Returns whether any slider changed.
     pub(crate) fn masking_local_adjustments(

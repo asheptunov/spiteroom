@@ -22,13 +22,16 @@ impl RpeApp {
             let stars = match next.rating {
                 Some(RatingFilter::AtLeast(n))
                 | Some(RatingFilter::Exactly(n))
+                | Some(RatingFilter::Less(n))
+                | Some(RatingFilter::Greater(n))
+                | Some(RatingFilter::NotEqual(n))
                 | Some(RatingFilter::AtMost(n)) => n,
                 _ => 0,
             };
             if ui
                 .button(op.symbol())
                 .on_hover_text(format!(
-                    "Stars filter mode: rated {} N — click to switch (≥ / = / ≤)",
+                    "Change the rating comparison. Currently {} the selected rating.",
                     op.describe()
                 ))
                 .clicked()
@@ -149,8 +152,8 @@ impl RpeApp {
                     }
                 });
             let (glyph, hover) = match order {
-                SortOrder::Asc => ("⏫", "Ascending — click for descending"),
-                SortOrder::Desc => ("⏬", "Descending — click for ascending"),
+                SortOrder::Asc => ("⏫", "Sort in descending order"),
+                SortOrder::Desc => ("⏬", "Sort in ascending order"),
             };
             if ui.button(glyph).on_hover_text(hover).clicked() {
                 order = order.toggled();
@@ -184,8 +187,8 @@ impl RpeApp {
                 });
             if group_by.is_some() {
                 let (glyph, hover) = match group_order {
-                    SortOrder::Asc => ("⏫", "Group order: ascending — click for descending"),
-                    SortOrder::Desc => ("⏬", "Group order: descending — click for ascending"),
+                    SortOrder::Asc => ("⏫", "Sort groups in descending order"),
+                    SortOrder::Desc => ("⏬", "Sort groups in ascending order"),
                 };
                 if ui.button(glyph).on_hover_text(hover).clicked() {
                     group_order = group_order.toggled();
@@ -201,6 +204,17 @@ impl RpeApp {
     }
 
     pub(crate) fn library_sidebar(&mut self, ui: &mut egui::Ui) {
+        if crate::v2::enabled(ui.ctx()) {
+            if self.browse.library_filter().is_some() && ui.button("All photos").clicked() {
+                self.set_library_filter(None);
+            }
+            ui.collapsing("Imports", |ui| self.imports_section(ui));
+            ui.collapsing("Folders", |ui| self.folders_section(ui));
+            if !self.hidden_assets.is_empty() {
+                ui.collapsing("Hidden folders", |ui| self.hidden_folders_section(ui));
+            }
+            return;
+        }
         let all_label = format!("All Photos ({})", self.assets.len());
         if ui
             .selectable_label(self.browse.library_filter().is_none(), all_label)
@@ -224,7 +238,9 @@ impl RpeApp {
     /// [`rpe_catalog::folder_tree`] over `hidden_assets`, so nesting and
     /// recursive counts match `folders_section` exactly.
     fn hidden_folders_section(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Hidden");
+        if !crate::v2::enabled(ui.ctx()) {
+            ui.heading("Hidden");
+        }
         ui.add_space(4.0);
         let folders = rpe_catalog::folder_tree(&self.hidden_assets);
         let mut restore: Option<rpe_catalog::FolderFilter> = None;
@@ -257,7 +273,9 @@ impl RpeApp {
     }
 
     fn imports_section(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Imports");
+        if !crate::v2::enabled(ui.ctx()) {
+            ui.heading("Imports");
+        }
         ui.add_space(4.0);
         // Rows read `self.imports`/`self.browse`'s filter by reference and only
         // record a click; `set_library_filter` (which mutates `self`) runs

@@ -34,7 +34,7 @@ pub(super) fn show(
             vec2(42., outer.center().y - anchor.y),
         ),
         Side::Right | Side::Detail | Side::Crop if photo => (
-            if side == Side::Crop { 408. } else { 350. },
+            if side == Side::Crop { 320. } else { 350. },
             Align2::RIGHT_CENTER,
             vec2(-42., outer.center().y - anchor.y),
         ),
@@ -106,6 +106,9 @@ pub(super) fn show(
                     ui.set_opacity(0.);
                 }
                 ui.label(egui::RichText::new(label).heading().strong());
+                if photo {
+                    crate::v2_develop::resets::header(ui, side);
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if crate::v2::icon(ui, "Close", "close").clicked() {
                         s.dismiss(side);

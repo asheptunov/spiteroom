@@ -138,6 +138,7 @@ pub(crate) fn draw_histogram_strip(
     }
 
     // Corner triangles: bottom-left = shadow/low, top-right = highlight/high.
+    let rect = rect.shrink(0.5).translate(egui::vec2(0., 0.5));
     let s = CLIP_TRIANGLE_SIZE.min(rect.width()).min(rect.height());
     let low_rect = egui::Rect::from_min_max(
         egui::pos2(rect.left(), rect.bottom() - s),
@@ -153,7 +154,7 @@ pub(crate) fn draw_histogram_strip(
             low_rect.left_bottom(),
             low_rect.right_bottom(),
         ],
-        clip_indicator_color(summary.low_channels),
+        clip_indicator_color(summary.low_channels).gamma_multiply(0.74),
         egui::Stroke::NONE,
     ));
     painter.add(egui::Shape::convex_polygon(
@@ -162,7 +163,7 @@ pub(crate) fn draw_histogram_strip(
             high_rect.right_bottom(),
             high_rect.left_top(),
         ],
-        clip_indicator_color(summary.high_channels),
+        clip_indicator_color(summary.high_channels).gamma_multiply(0.74),
         egui::Stroke::NONE,
     ));
 

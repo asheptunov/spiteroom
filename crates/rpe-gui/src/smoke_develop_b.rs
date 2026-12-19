@@ -273,7 +273,7 @@ fn detail_nr_controls_have_tooltips_and_double_click_defaults() {
     }
     assert!(harness
         .query_by_label(
-            "Color — reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom."
+            "Reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom."
         )
         .is_some());
 
@@ -283,7 +283,7 @@ fn detail_nr_controls_have_tooltips_and_double_click_defaults() {
     }
     assert!(harness
         .query_by_label(
-            "Luminance — smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom."
+            "Smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom."
         )
         .is_some());
 

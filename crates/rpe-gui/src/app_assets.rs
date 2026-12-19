@@ -36,6 +36,7 @@ impl RpeApp {
     /// 0, otherwise every selected photo gets `stars` (Lightroom behavior).
     /// Returns the rating actually applied, for the caller's feedback toast.
     pub(crate) fn rate_selection(&mut self, stars: u8) -> u8 {
+        let before = v2_library::capture(self);
         let anchor = self
             .session
             .active_id()
@@ -46,6 +47,7 @@ impl RpeApp {
         for id in self.cull_targets() {
             self.set_rating(id, new);
         }
+        v2_library::record(self, before);
         new
     }
 
@@ -55,6 +57,7 @@ impl RpeApp {
     /// Independent of the star rating — neither field reads or writes the other.
     /// Returns the label actually applied, for the caller's feedback toast.
     pub(crate) fn label_selection(&mut self, label: ColorLabel) -> ColorLabel {
+        let before = v2_library::capture(self);
         let anchor = self
             .session
             .active_id()
@@ -69,15 +72,18 @@ impl RpeApp {
         for id in self.cull_targets() {
             self.set_label(id, new);
         }
+        v2_library::record(self, before);
         new
     }
 
     /// Apply a flag to every selected photo (or the active one when there is no
     /// multi-selection).
     pub(crate) fn flag_selection(&mut self, flag: Flag) {
+        let before = v2_library::capture(self);
         for id in self.cull_targets() {
             self.set_flag(id, flag);
         }
+        v2_library::record(self, before);
     }
 
     /// Open the delete confirmation for the current selection. Library-only and
@@ -225,6 +231,7 @@ impl RpeApp {
         self.overlays.delete_prompt = None;
         if removed > 0 {
             self.reload_assets();
+            self.review.photos_removed(&self.assets);
             self.fixup_selection_after_delete();
         }
         if removed == 0 && skipped == 0 {

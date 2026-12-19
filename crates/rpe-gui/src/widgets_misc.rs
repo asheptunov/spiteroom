@@ -25,11 +25,27 @@ pub(crate) fn settings_binding_cell(
     binding_width: f32,
 ) {
     ui.horizontal(|ui| {
-        ui.add(
-            crate::v2::field(&mut row.chord)
-                .desired_width(binding_width)
-                .hint_text("Unbound"),
-        );
+        let id = ui.make_persistent_id(("shortcut", &row.id));
+        if v2::enabled(ui.ctx()) && !row.chord.is_empty() && !ui.memory(|m| m.has_focus(id)) {
+            let display = display_chord(&row.chord);
+            if ui
+                .add_sized(
+                    [binding_width, ui.spacing().interact_size.y],
+                    egui::Button::new(display),
+                )
+                .on_hover_text("Edit shortcut")
+                .clicked()
+            {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+        } else {
+            ui.add(
+                crate::v2::field(&mut row.chord)
+                    .id(id)
+                    .desired_width(binding_width)
+                    .hint_text("Unbound"),
+            );
+        }
         if ui
             .small_button("x")
             .on_hover_text("Clear binding")
@@ -220,4 +236,25 @@ pub(crate) fn fmt_bytes(b: u64) -> String {
     } else {
         format!("{:.1} MB", b / MB)
     }
+}
+pub(crate) fn display_chord(chord: &str) -> String {
+    chord
+        .split('+')
+        .map(|part| match part.trim() {
+            "Shift" => "⇧",
+            "Ctrl" | "Control" if cfg!(target_os = "macos") => "⌃",
+            "Cmd" | "Command" if cfg!(target_os = "macos") => "⌘",
+            "Alt" if cfg!(target_os = "macos") => "⌥",
+            "Plus" => "+",
+            "Minus" => "−",
+            "Enter" => "↵",
+            "Left" | "ArrowLeft" => "←",
+            "Right" | "ArrowRight" => "→",
+            "Up" | "ArrowUp" => "↑",
+            "Down" | "ArrowDown" => "↓",
+            "Backspace" => "⌫",
+            p => p,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

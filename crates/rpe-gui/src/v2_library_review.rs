@@ -4,6 +4,8 @@ use super::*;
 
 #[derive(Default)]
 pub(crate) struct Review {
+    pub(super) changes: history::History,
+    pub(super) tags: tags::Editor,
     pub(crate) collections: bool,
     pub(crate) pair: Option<[AssetId; 2]>,
     pub(super) anchor: Option<ImportFilter>,
@@ -14,6 +16,13 @@ pub(crate) struct Review {
 }
 
 impl Review {
+    pub(crate) fn tags_changed(&mut self) {
+        self.tags.cached = None;
+    }
+    pub(crate) fn photos_removed(&mut self, assets: &crate::snapshot::AssetSnapshot) {
+        self.changes.prune(assets);
+        self.tags = Default::default();
+    }
     pub(super) fn can_step(&self, app: &RpeApp, delta: isize) -> bool {
         let Some(id) = app.session.active_id() else {
             return false;
@@ -167,7 +176,7 @@ pub(super) fn marks(app: &mut RpeApp, ui: &mut egui::Ui) {
 
 #[path = "v2_library_rate.rs"]
 mod rate;
-pub(super) use rate::evaluate;
+pub(super) use rate::{evaluate, filter_controls};
 
 #[cfg(test)]
 mod tests {

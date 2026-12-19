@@ -241,28 +241,40 @@ impl RpeApp {
                 }
             } else {
                 let edit = self.session.module() == Module::Develop;
+                let gallery = v2_library::gallery_actions(self);
                 if ui
                     .add_enabled(
-                        edit && !self.develop.history.undo.is_empty(),
+                        if edit {
+                            !self.develop.history.undo.is_empty()
+                        } else {
+                            gallery[0]
+                        },
                         egui::Button::new("Undo"),
                     )
                     .clicked()
                 {
-                    self.undo();
+                    if edit {
+                        self.undo();
+                    } else {
+                        v2_library::gallery_action(self, v2_glass::Side::Undo);
+                    }
                 }
                 if ui
                     .add_enabled(
-                        edit && !self.develop.history.redo.is_empty(),
+                        if edit {
+                            !self.develop.history.redo.is_empty()
+                        } else {
+                            gallery[1]
+                        },
                         egui::Button::new("Redo"),
                     )
                     .clicked()
                 {
-                    self.redo();
-                }
-                ui.separator();
-                if ui.button("Manage Tags…").clicked() {
-                    self.open_manage_tags_overlay();
-                    ui.close();
+                    if edit {
+                        self.redo();
+                    } else {
+                        v2_library::gallery_action(self, v2_glass::Side::Redo);
+                    }
                 }
                 ui.separator();
                 if ui.button("Settings").clicked() {

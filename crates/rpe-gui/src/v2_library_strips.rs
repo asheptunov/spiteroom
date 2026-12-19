@@ -50,7 +50,7 @@ pub(crate) fn photo_action(app: &mut RpeApp, side: Side) {
     match side {
         Side::Undo => app.undo(),
         Side::Redo => app.redo(),
-        Side::Masks if app.crop_edit().is_none() => app.enter_mask_mode(),
+
         Side::Versions if app.crop_edit().is_none() => {
             app.set_develop_tool_mode(DevelopToolMode::Versions)
         }
@@ -64,14 +64,7 @@ pub(super) fn show(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
         return;
     }
     if app.crop_edit().is_some() {
-        let (label, target) = if side == Side::Masks {
-            ("Apply crop and edit masks", DevelopToolMode::Mask)
-        } else {
-            ("Apply crop and view versions", DevelopToolMode::Versions)
-        };
-        if ui.button(label).clicked() {
-            app.set_develop_tool_mode(target);
-        }
+        v2_develop::crop_choices(app, ui);
         return;
     }
     if side == Side::Versions {
@@ -85,26 +78,7 @@ pub(super) fn show(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
         ui.collapsing("Compare edits", |ui| {
             v2_develop::comparison_controls(app, ui)
         });
-    } else if app.mask_edit().is_some() {
-        if ui.button("Edit whole image").clicked() {
-            app.set_develop_tool_mode(DevelopToolMode::Edit);
-            return;
-        }
-        app.mask_sections(ui, true, true);
     } else {
-        if ui.button("Edit masks").clicked() {
-            app.enter_mask_mode();
-            return;
-        }
-        for (index, mask) in app.develop.working().masks.iter().enumerate() {
-            let title = format!("{} · {}", index + 1, mask_kind_label(mask));
-            if ui.button(title).clicked() {
-                app.enter_mask_mode();
-                if let Some(edit) = app.mask_edit_mut() {
-                    edit.active = Some(index);
-                }
-                return;
-            }
-        }
+        app.mask_sections(ui, true, true);
     }
 }

@@ -143,7 +143,7 @@ fn file_menu_switches_workspace_without_replacing_the_catalog() {
     h.run_steps(15);
     h.get_by_label("Settings").click();
     h.run();
-    h.get_by_label("Use classic workspace").click();
+    h.get_by_label("Switch to Classic UI").click();
     h.run();
     assert!(!enabled(&h.ctx));
     assert_eq!(h.state().session.active_id(), Some(ids[0]));
@@ -414,7 +414,7 @@ fn gallery_uses_monitor_scale_once_and_restores_classic() {
 }
 
 #[test]
-fn arcs_keep_the_mask_active_until_whole_image_crop_is_confirmed() {
+fn arcs_enter_crop_directly_from_masking() {
     let (app, _) = app_with_photos(2);
     let mut h = gallery(app);
     primary_clicks(&mut h, pos2(160., 125.), 2);
@@ -432,12 +432,13 @@ fn arcs_keep_the_mask_active_until_whole_image_crop_is_confirmed() {
         h.run_steps(24);
     };
     click(&mut h, pos2(60., 343.));
-    assert!(h.state().mask_edit().is_some());
+    assert!(h.state().mask_edit().is_none());
+    h.get_by_label("Add mask");
+    h.state_mut().enter_mask_mode();
+    h.run_steps(5);
     click(&mut h, pos2(1225., 410.));
-    h.get_by_label("Edit whole image");
     assert!(h.state().mask_edit().is_some());
     click(&mut h, pos2(1221., 343.));
-    h.get_by_label("Crop whole image");
-    assert!(h.state().crop_edit().is_none());
-    assert!(h.state().mask_edit().is_some());
+    assert!(h.state().crop_edit().is_some());
+    assert!(h.state().mask_edit().is_none());
 }

@@ -352,14 +352,16 @@ impl RpeApp {
     /// hovered. Shared by the ordinary preview gesture set and crop mode,
     /// which otherwise routes pointer interaction through its own overlay.
     pub(crate) fn zoom_on_scroll(&mut self, ui: &egui::Ui, resp: &egui::Response) {
-        if !resp.hovered() {
+        // Crop and mask overlays own the drag response on this same layer.
+        // contains_pointer still excludes panels and popups on higher layers.
+        if !resp.contains_pointer() {
             return;
         }
         let factor = ui.input(|i| i.zoom_delta());
         if factor != 1.0 {
             self.preview_state
                 .zoom_mut()
-                .zoom_by(factor, resp.hover_pos());
+                .zoom_by(factor, ui.ctx().pointer_hover_pos());
         }
     }
 }

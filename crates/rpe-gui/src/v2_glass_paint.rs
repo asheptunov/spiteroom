@@ -81,6 +81,8 @@ pub(super) fn lens(
         falloff(c.distance(pointer), 270.)
     };
     let (shift, scale) = magnet(pointer - c, crate::v2::motion(ui.ctx()));
+    let o = crate::v2::lenses::options(ui.ctx());
+    let scale = o.size as f32 / 45. * (1. + (scale - 1.) * o.growth as f32 / 23.);
     let c = c + shift;
     let light = (pointer - c + vec2(-6., -16.)).normalized();
     let p = ui.painter();
@@ -100,13 +102,21 @@ pub(super) fn lens(
         ui.ctx(),
         Rect::from_center_size(c, Vec2::splat(radius * 2.)),
         radius.ceil() as u8,
-        intensity,
+        alpha,
     ) {
         p.add(bg);
         p.circle_filled(
             c,
             radius,
             crate::v2::glass_color(ui.ctx(), 154).gamma_multiply(alpha),
+        );
+    } else if frost::enabled(ui.ctx()) {
+        // A comparison or loading frame may have no sampleable preview.
+        // Keep sharp overlays below the lens until the texture is ready.
+        p.circle_filled(
+            c,
+            radius,
+            crate::v2::glass_color(ui.ctx(), 245).gamma_multiply(alpha),
         );
     }
     p.circle_filled(c, radius, white(21));
@@ -227,6 +237,22 @@ fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, scale
             }
             path.push(point(8., 7.));
             p.add(Shape::line(path, s));
+        }
+        (Side::Previous, false) => {
+            line(at(-7., 0.), at(7., 0.));
+            line(at(0., -7.), at(0., 7.));
+        }
+        (Side::Next, false) => {
+            let red = Stroke::new(
+                1.8 * scale,
+                Color32::from_rgb(245, 101, 95).gamma_multiply(ink.a() as f32 / 255.),
+            );
+            p.line_segment([at(-8., -6.), at(8., -6.)], red);
+            p.line_segment([at(-3., -9.), at(3., -9.)], red);
+            p.add(Shape::line(
+                vec![at(-6., -4.), at(-5., 8.), at(5., 8.), at(6., -4.)],
+                red,
+            ));
         }
         (Side::Previous | Side::Next, _) => {
             let x = if side == Side::Previous { 3.5 } else { -3.5 };

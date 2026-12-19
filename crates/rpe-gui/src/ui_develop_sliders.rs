@@ -5,6 +5,8 @@
 //! architecture budgets.
 
 use super::*;
+#[path = "ui_denoise_controls.rs"]
+mod denoise;
 
 impl RpeApp {
     /// Live-render histogram with per-channel clip summary and sticky toggles.
@@ -248,20 +250,8 @@ impl RpeApp {
     /// Detail panel: AI denoise, sharpening, and manual noise reduction.
     /// Returns whether any control changed, for the caller to stage once.
     pub(crate) fn develop_detail_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
-        let denoise_status = self
-            .develop
-            .working_id
-            .and_then(|id| {
-                self.asset(id).map(|asset| {
-                    self.preview_state.preview().denoise_status_for(
-                        id,
-                        self.develop.working_version.unwrap_or(-1),
-                        &asset.path,
-                        self.develop.working(),
-                    )
-                })
-            })
-            .unwrap_or_default();
+        let gallery = crate::v2::enabled(ui.ctx());
+        let (denoise_status, mut edited) = denoise::show(self, ui, fine);
         // --- Detail (sharpening) ---
         // Lightroom's Detail panel, with its raw-file defaults pre-applied
         // (capture sharpening). Holding the mask-preview modifier (Alt) while
@@ -269,51 +259,10 @@ impl RpeApp {
         // white = sharpened, black = suppressed.
         let d = DevelopSettings::default();
         let w = self.develop.working_mut();
-        let mut edited = false;
-        ui.separator();
-        if !crate::v2::enabled(ui.ctx()) {
-            ui.label("Detail");
+        if gallery {
+            ui.separator();
+            ui.strong("Sharpening");
         }
-        ui.horizontal(|ui| {
-            let response = crate::v2::toggle(ui,&mut w.ai_denoise.enabled,"Denoise");
-            edited |= response.changed();
-            response.on_hover_text(
-                "Denoise — apply AI noise reduction when available; otherwise use manual Color/Luminance noise reduction",
-            );
-            ui.small("?").on_hover_text(
-                "AI Denoise runs once per photo in the background and blends the cached result",
-            );
-        });
-        edited |= slider(
-            ui,
-            "AI Amount",
-            &mut w.ai_denoise.amount,
-            0.0..=100.0,
-            d.ai_denoise.amount,
-            fine,
-        );
-        let denoise_status = if !crate::denoise_preview::requested(w) {
-            crate::denoise_preview::DenoiseStatus::Off
-        } else if edited {
-            crate::denoise_preview::DenoiseStatus::Pending
-        } else {
-            denoise_status
-        };
-        let retry_denoise = crate::denoise_preview::controls(ui, &denoise_status);
-        let mut download_denoise = matches!(
-            denoise_status,
-            crate::denoise_preview::DenoiseStatus::NeedsDownload
-                | crate::denoise_preview::DenoiseStatus::Unavailable(_)
-        ) && ui.button("Download denoise model").clicked();
-        download_denoise |= crate::denoise_preview::acceleration_download(ui, &denoise_status);
-        let cancel_denoise = matches!(
-            denoise_status,
-            crate::denoise_preview::DenoiseStatus::NeedsDownload
-                | crate::denoise_preview::DenoiseStatus::Pending
-                | crate::denoise_preview::DenoiseStatus::Downloading { .. }
-                | crate::denoise_preview::DenoiseStatus::Loading
-                | crate::denoise_preview::DenoiseStatus::Processing { .. }
-        ) && ui.button("Cancel denoise").clicked();
         edited |= slider(
             ui,
             "Amount",
@@ -355,6 +304,10 @@ impl RpeApp {
         self.preview_state
             .set_sharpen_mask_view(mask_gesture && masking_resp.is_pointer_button_down_on());
 
+        if gallery {
+            ui.separator();
+            ui.strong("Manual noise reduction");
+        }
         ui.add_enabled_ui(
             denoise_status != crate::denoise_preview::DenoiseStatus::Applied,
             |ui| {
@@ -369,16 +322,6 @@ impl RpeApp {
                 );
             },
         );
-
-        if retry_denoise {
-            self.preview_state.preview_mut().retry_denoise();
-        }
-        if download_denoise {
-            self.preview_state.preview_mut().download_denoise();
-        }
-        if cancel_denoise {
-            self.preview_state.preview_mut().cancel_denoise();
-        }
 
         edited
     }

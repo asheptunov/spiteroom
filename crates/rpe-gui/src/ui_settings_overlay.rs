@@ -1,6 +1,6 @@
 #[path = "ui_settings_page.rs"]
 mod full;
-pub(crate) use full::page;
+pub(crate) use full::{heading, page};
 #[cfg(test)]
 #[path = "ui_settings_gallery_tests.rs"]
 mod gallery_tests;
@@ -38,6 +38,7 @@ impl RpeApp {
             } else {
                 ui.horizontal(|ui| {
                     for (tab, label) in [
+                        (SettingsTab::Interface, "Interface"),
                         (SettingsTab::Keybindings, "Keybindings"),
                         (SettingsTab::Updates, "Updates"),
                         (SettingsTab::Developer, "Developer"),
@@ -54,32 +55,36 @@ impl RpeApp {
             }
             let host = ui;
             let ui = &mut detail;
+            full::begin(ui, overlay.tab);
             let keyboard = overlay.tab == SettingsTab::Keybindings;
             let section = overlay.tab;
             let error = overlay.error.is_some() || overlay.message.is_some();
             let mut draw = |ui: &mut egui::Ui| {
-                if gallery && !keyboard {
-                    ui.heading(match section {
-                        SettingsTab::Interface => "Interface",
-                        SettingsTab::Catalog => "Catalog",
-                        SettingsTab::Updates => "Updates",
-                        SettingsTab::Developer => "Developer",
-                        SettingsTab::Keybindings => unreachable!(),
-                    });
+                if gallery {
+                    ui.heading(
+                        egui::RichText::new(match section {
+                            SettingsTab::Interface => "Interface",
+                            SettingsTab::Catalog => "Catalog",
+                            SettingsTab::Updates => "Updates",
+                            SettingsTab::Developer => "Developer",
+                            SettingsTab::Keybindings => "Keyboard",
+                        })
+                        .size(26.)
+                        .strong(),
+                    );
                     ui.add_space(10.);
                 }
                 match section {
                     SettingsTab::Interface => {
-                        v2::appearance(ui);
-                        v2::interface_size(ui);
-                        ui.weak("Appearance and size changes save automatically.");
-                        ui.add_space(12.);
-                        full::clipping(ui, &mut overlay.clip_overlay_flash);
-                        ui.add_space(20.);
-                        let clean = !overlay.is_dirty();
-                        classic = full::action(ui, clean, "Use classic workspace");
-                        if !clean {
-                            ui.weak("Apply changes before switching workspaces.");
+                        classic = crate::ui_preview_choice::controls(self, ui, !overlay.is_dirty());
+                        if gallery {
+                            full::heading(ui, "Appearance");
+                            v2::appearance(ui);
+                            v2::interface_size(ui);
+                            v2::lens_settings(ui);
+                            ui.weak("Appearance and size changes save automatically.");
+                            ui.add_space(12.);
+                            full::clipping(ui, &mut overlay.clip_overlay_flash);
                         }
                     }
                     SettingsTab::Catalog => self.catalog_preferences(ui),
@@ -252,7 +257,8 @@ impl RpeApp {
 
             ui.separator();
             ui.horizontal(|ui| {
-                if overlay.tab == SettingsTab::Keybindings && ui.button("Reset Defaults").clicked()
+                if overlay.tab == SettingsTab::Keybindings
+                    && ui.button(v2::destructive(ui, "Reset Defaults")).clicked()
                 {
                     reset = true;
                 }
@@ -263,7 +269,7 @@ impl RpeApp {
                     if ui.button("Done").clicked() {
                         done = true;
                     }
-                    if ui.button("Apply").clicked() {
+                    if overlay.is_dirty() && ui.button("Apply").clicked() {
                         apply = true;
                     }
                 });
@@ -294,8 +300,7 @@ impl RpeApp {
                 .show(ctx, body);
         }
         if classic {
-            self.review = Default::default();
-            v2::enable(ctx, false);
+            crate::ui_preview_choice::switch(self, ctx);
             return;
         }
         self.overlays.settings = Some(overlay);
@@ -356,7 +361,11 @@ impl RpeApp {
                     "Discard",
                 ),
             };
-            egui::Window::new(title)
+            egui::Window::new(egui::RichText::new(title).color(egui::Color32::LIGHT_RED))
+                .frame(
+                    egui::Frame::window(&ctx.global_style())
+                        .stroke(egui::Stroke::new(1., egui::Color32::LIGHT_RED)),
+                )
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -364,10 +373,10 @@ impl RpeApp {
                     ui.label(message);
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button("Keep Editing").clicked() {
+                        if ui.button("Cancel").clicked() {
                             overlay.confirm = None;
                         }
-                        if ui.button(action).clicked() {
+                        if ui.button(v2::destructive(ui, action)).clicked() {
                             match confirm {
                                 SettingsConfirm::ResetDefaults => {
                                     overlay.reset_defaults();

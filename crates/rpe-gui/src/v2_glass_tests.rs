@@ -34,6 +34,10 @@ fn all_panel_lenses_respond_to_hover_and_escape() {
         frame(&ctx, 0.1, pos);
         assert!(!state(&ctx).open(side));
         frame(&ctx, 0.3, pos);
+        if side == Side::Crop {
+            assert!(!state(&ctx).open(side));
+            continue;
+        }
         assert!(state(&ctx).open(side), "{side:?}");
         assert!(escape(&ctx));
         frame(&ctx, 0.4, pos);
@@ -70,7 +74,7 @@ fn all_pins_survive_other_panels_and_quick_exit() {
         pinned: [true; 8],
         ..Default::default()
     };
-    for side in SIDES {
+    for side in PHOTO[..8].iter().copied() {
         assert!(s.open(side));
         s.dismiss(side);
         assert!(!s.open(side));

@@ -1,0 +1,117 @@
+use super::*;
+use egui::{Context, Id, Ui};
+use serde_json::json;
+
+const DEFAULT: &str = "preview_default";
+const DISMISS: &str = "preview_dismissed";
+const CLASSIC: &str = "Classic UI";
+const PREVIEW: &str = "New UI Preview";
+
+pub(crate) fn preferred(app: &RpeApp) -> bool {
+    app.settings_flow
+        .settings
+        .extra
+        .get(DEFAULT)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+fn save(app: &mut RpeApp, key: &str, value: bool) {
+    let old = app
+        .settings_flow
+        .settings
+        .extra
+        .insert(key.to_owned(), json!(value));
+    if let Err(e) = app.persist_settings() {
+        let extra = &mut app.settings_flow.settings.extra;
+        if let Some(v) = old {
+            extra.insert(key.to_owned(), v);
+        } else {
+            extra.remove(key);
+        }
+        app.status = format!("Could not save interface preference. {e}");
+    }
+}
+pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, clean: bool) -> bool {
+    let preview = v2::enabled(ui.ctx());
+    let old = preferred(app);
+    let mut choice = old;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Default on startup");
+        egui::ComboBox::from_id_salt("startup interface")
+            .selected_text(if old { PREVIEW } else { CLASSIC })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut choice, false, CLASSIC);
+                ui.selectable_value(&mut choice, true, PREVIEW);
+            });
+    });
+    if old != choice {
+        save(app, DEFAULT, choice);
+    }
+    let clicked = ui
+        .add_enabled(
+            clean,
+            egui::Button::new(if preview {
+                "Switch to Classic UI"
+            } else {
+                "Try New UI Preview"
+            }),
+        )
+        .clicked();
+    if !clean {
+        ui.weak("Apply changes before switching interfaces.");
+    }
+    ui.add_space(12.);
+    clicked
+}
+pub(crate) fn switch(app: &mut RpeApp, ctx: &Context) {
+    app.review = Default::default();
+    ctx.data_mut(|d| d.insert_temp(Id::new(DISMISS), true));
+    v2::enable(ctx, !v2::enabled(ctx));
+    ctx.request_repaint();
+}
+pub(crate) fn toast(app: &mut RpeApp, ctx: &Context) {
+    if v2::enabled(ctx)
+        || app.overlays.settings.is_some()
+        || app.import_flow.overlay.is_some()
+        || app.settings_flow.settings.extra.get(DISMISS) == Some(&json!(true))
+        || ctx.data(|d| d.get_temp::<bool>(Id::new(DISMISS)).unwrap_or(false))
+    {
+        return;
+    }
+    egui::Area::new(Id::new("preview invitation")).order(egui::Order::Foreground)
+ .anchor(egui::Align2::RIGHT_BOTTOM,egui::vec2(-18.,-36.)).show(ctx,|ui|{
+ egui::Frame::popup(ui.style()).inner_margin(16).show(ui,|ui|{
+ ui.set_width((ctx.content_rect().width()-80.).clamp(180.,370.));
+ ui.strong(PREVIEW);
+ ui.label("The new interface will become the default in a future release. You can switch back in Settings → Interface.");
+ ui.add_space(6.);
+ ui.horizontal_wrapped(|ui|{
+ if ui.button("Try it now").clicked(){switch(app,ctx);}
+ if ui.button("Not now").clicked(){ctx.data_mut(|d|d.insert_temp(Id::new(DISMISS),true));}
+ if ui.button("Never show again").clicked(){save(app,DISMISS,true);}
+ });
+ });
+ });
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn startup_and_current_ui_are_independent() {
+        let (mut app, _) = crate::smoke_helpers::app_with_photos(1);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        app.settings_flow.settings_path = Some(path.clone());
+        app.settings_flow.settings = crate::settings::Settings::default();
+        let ctx = Context::default();
+        switch(&mut app, &ctx);
+        assert!(v2::enabled(&ctx) && !preferred(&app));
+        save(&mut app, DEFAULT, true);
+        save(&mut app, DISMISS, true);
+        switch(&mut app, &ctx);
+        app.settings_flow.settings = crate::settings::Settings::load_from(&path);
+        assert!(preferred(&app) && !v2::enabled(&ctx));
+        assert_eq!(app.settings_flow.settings.extra[DISMISS], true);
+    }
+}

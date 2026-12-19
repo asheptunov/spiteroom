@@ -2,6 +2,9 @@
 //! first collections: drill into one with the existing catalog filter.
 use super::*;
 use crate::v2_glass::{close, Side};
+#[path = "v2_library_history.rs"]
+mod history;
+pub(crate) use history::{capture, gallery_action, gallery_actions, record};
 #[path = "v2_library_filter.rs"]
 mod filter;
 #[path = "v2_library_review.rs"]
@@ -10,6 +13,8 @@ mod review;
 mod select;
 #[path = "v2_library_strips.rs"]
 mod strips;
+#[path = "v2_library_tags.rs"]
+mod tags;
 pub(crate) use strips::{photo_action, photo_actions};
 #[path = "v2_library_sweep.rs"]
 mod sweep;
@@ -147,12 +152,6 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
                 app.session.select([]);
                 app.review.anchor = None;
                 app.review.pair = None;
-                close(ui.ctx());
-            }
-            ui.separator();
-            if ui.button("Import photos…").clicked() {
-                app.open_import_overlay();
-                close(ui.ctx());
             }
             ui.separator();
             let old = app.browse.library_filter().cloned();
@@ -227,23 +226,13 @@ fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
             app.open_export_dialog();
             close(ui.ctx());
         }
-        if ui
-            .add_enabled(n > 0, egui::Button::new("Delete…"))
-            .clicked()
-        {
-            app.open_delete_prompt();
-            close(ui.ctx());
-        }
     });
     ui.separator();
-    if n > 1 {
+    if n > 0 {
         review::marks(app, ui);
     }
     app.library_metadata_panel(ui);
-    if ui.button("Manage tags…").clicked() {
-        app.open_manage_tags_overlay();
-        close(ui.ctx());
-    }
+    ui.collapsing("Manage tags", |ui| tags::show(app, ui));
 }
 
 fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {

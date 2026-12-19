@@ -32,9 +32,15 @@ fn filter_lens_cycles_star_comparisons_and_unrated() {
     let mut h = surface(app, Side::Top);
     click(&mut h, "3★");
     assert_eq!(h.state().visible_asset_ids(), ids[2..]);
-    click(&mut h, "at least");
-    assert_eq!(h.state().visible_asset_ids(), [ids[2]]);
     click(&mut h, "exactly");
+    assert_eq!(h.state().visible_asset_ids(), [ids[2]]);
+    click(&mut h, "more than");
+    assert_eq!(h.state().visible_asset_ids(), [ids[3]]);
+    click(&mut h, "less than");
+    assert_eq!(h.state().visible_asset_ids(), ids[..2]);
+    click(&mut h, "not equal to");
+    assert_eq!(h.state().visible_asset_ids(), [ids[0], ids[1], ids[3]]);
+    click(&mut h, "at most");
     assert_eq!(h.state().visible_asset_ids(), ids[..3]);
     click(&mut h, "Unrated");
     assert_eq!(h.state().visible_asset_ids(), [ids[0]]);
@@ -330,16 +336,12 @@ fn standalone_navigation_honors_filtered_order_and_frozen_review() {
 }
 
 #[test]
-fn masks_hover_preserves_target_and_can_return_to_whole_image() {
+fn masks_hover_and_click_preserve_target_until_selection() {
     let (app, _) = app_with_photos(1);
     let mut h = surface(app, Side::Masks);
     assert_eq!(h.state().tool_mode(), DevelopToolMode::Edit);
-    click(&mut h, "Edit masks");
-    assert!(h.state().mask_edit().is_some());
-    click(&mut h, "Edit whole image");
-    assert!(h.state().mask_edit().is_none());
     photo_action(h.state_mut(), Side::Masks);
-    assert!(h.state().mask_edit().is_some());
+    assert!(h.state().mask_edit().is_none());
     photo_action(h.state_mut(), Side::Versions);
     assert_eq!(h.state().tool_mode(), DevelopToolMode::Versions);
 }
@@ -354,8 +356,8 @@ fn opening_left_tools_never_commits_a_live_crop() {
     }
     let mut h = surface(app, Side::Masks);
     assert!(h.state().crop_edit().is_some());
-    click(&mut h, "Apply crop and edit masks");
-    assert!(h.state().mask_edit().is_some());
+    click(&mut h, "Apply");
+    assert!(h.state().crop_edit().is_none());
 }
 
 #[test]

@@ -4,6 +4,9 @@ use super::*;
 use crate::v2_glass::{self, Side};
 use egui::{Color32, Context, Id, Ui};
 
+#[path = "v2_resets.rs"]
+pub(crate) mod resets;
+
 pub(crate) fn canvas(app: &mut RpeApp, ui: &mut Ui) {
     let Some(id) = app.session.active_id() else {
         app.session.enter_module(Module::Library);
@@ -28,6 +31,7 @@ pub(crate) fn canvas(app: &mut RpeApp, ui: &mut Ui) {
 }
 
 pub(crate) fn finish(app: &mut RpeApp, ctx: &Context) {
+    resets::confirm(app, ctx);
     app.write_through_crop();
     app.record_history(ctx);
 }
@@ -104,29 +108,19 @@ pub(crate) fn comparison_controls(app: &mut RpeApp, ui: &mut Ui) {
 
 fn editor(app: &mut RpeApp, id: AssetId, side: Side, ui: &mut Ui) {
     if side == Side::Crop {
-        if masking(app) {
-            ui.label(
-                egui::RichText::new("Cropping ends mask editing and reframes the entire photo.")
-                    .color(ui.visuals().warn_fg_color),
-            );
-            ui.add_space(6.);
-        }
-        if app.tool_mode() != DevelopToolMode::Crop
-            && ((!masking(app) && v2_glass::activated(ui.ctx(), side))
-                || ui.button("Crop whole image").clicked())
-        {
+        if v2_glass::activated(ui.ctx(), side) {
             app.set_develop_tool_mode(DevelopToolMode::Crop);
         }
-        if app.tool_mode() == DevelopToolMode::Crop {
+        if app.crop_edit().is_some() {
             app.develop_crop_controls(ui);
+            if app.crop_edit().is_none() {
+                v2_glass::dismiss(ui.ctx(), Side::Crop);
+            }
         }
         return;
     }
-    if app.tool_mode() == DevelopToolMode::Crop {
-        ui.label("Finish cropping to adjust the photo.");
-        if ui.button("Apply crop").clicked() {
-            app.set_develop_tool_mode(DevelopToolMode::Edit);
-        }
+    if app.crop_edit().is_some() {
+        crop_choices(app, ui);
         return;
     }
     let local = if masking(app) {
@@ -148,12 +142,23 @@ fn editor(app: &mut RpeApp, id: AssetId, side: Side, ui: &mut Ui) {
         None
     };
     adjustments(app, id, ui, side, local);
-    if local.is_none() && side == Side::Right && ui.button("Reset adjustments").clicked() {
-        app.develop
-            .replace_working(DevelopSettings::default(), &mut app.canvas);
-        app.stage_working(DevelopAction::Reset);
-        app.commit_edit();
-    }
+}
+
+pub(crate) fn crop_choices(app: &mut RpeApp, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        if ui
+            .button("Apply")
+            .on_hover_text("Apply crop and rotation")
+            .clicked()
+        {
+            app.set_develop_tool_mode(DevelopToolMode::Edit);
+            v2_glass::dismiss(ui.ctx(), Side::Crop);
+        }
+        if crate::ui_import_overlay::dialog::cancel(ui) {
+            app.cancel_crop();
+            v2_glass::dismiss(ui.ctx(), Side::Crop);
+        }
+    });
 }
 
 fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui, side: Side, local: Option<usize>) {
@@ -212,14 +217,24 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui, side: Side, local: Op
                     sticky.min,
                     egui::vec2(ui.available_width(), sticky.height()),
                 );
+                let rect = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), rect.y_range());
                 ui.painter()
-                    .rect_filled(rect, 8, v2::glass_color(ui.ctx(), 255));
-                ui.painter().text(
-                    rect.left_center() + egui::vec2(12., 0.),
-                    egui::Align2::LEFT_CENTER,
-                    title,
-                    egui::FontId::proportional(18.),
-                    ui.visuals().strong_text_color(),
+                    .rect_filled(rect, 0, v2::glass_color(ui.ctx(), 234));
+                v2::header_edge(ui, rect);
+                let mut sticky_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(egui::Rect::from_min_max(
+                            egui::pos2(header.left(), rect.top()),
+                            rect.max,
+                        ))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                sticky_ui.add_space(ui.spacing().icon_width + ui.spacing().icon_spacing);
+                sticky_ui.label(
+                    egui::RichText::new(title)
+                        .text_style(egui::TextStyle::Button)
+                        .strong()
+                        .size(18.),
                 );
                 let r = ui.interact(
                     rect,
@@ -290,7 +305,10 @@ pub(crate) fn adjustment_row(ui: &mut Ui, label: &str, slider: egui::Slider<'_>)
         spacing.item_spacing.y = 0.;
         spacing.button_padding = egui::vec2(6., 1.);
         ui.spacing_mut().slider_width = (ui.available_width() - 90.).max(48.);
-        let caption = ui.label(label);
+        let mut caption = ui.label(label);
+        if let Some(desc) = crate::slider_description(label) {
+            caption = caption.on_hover_text(crate::help_text(desc));
+        }
         let widgets = &mut ui.visuals_mut().widgets;
         widgets.inactive.bg_fill = Color32::from_gray(112);
         widgets.hovered.bg_fill = Color32::from_gray(208);

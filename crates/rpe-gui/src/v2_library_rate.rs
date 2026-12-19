@@ -109,7 +109,10 @@ fn control(
         }
     }
     draw(ui.painter(), rect, color);
-    response.on_hover_text(name).clicked()
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(name)
+        .clicked()
 }
 
 fn star(p: &egui::Painter, r: Rect, c: Color32, filled: bool) {
@@ -138,14 +141,29 @@ fn star(p: &egui::Painter, r: Rect, c: Color32, filled: bool) {
     }
 }
 
-fn flags(ui: &mut Ui, width: f32, current: Flag, action: &mut Option<Action>) {
+fn flags(
+    ui: &mut Ui,
+    width: f32,
+    current: Option<Flag>,
+    action: &mut Option<Action>,
+    filter: bool,
+) {
     let mut track = Track::start(ui);
     for (flag, label) in [
         (Flag::Pick, "Pick"),
         (Flag::Reject, "Reject"),
         (Flag::Unflagged, "Unflag"),
     ] {
-        let on = current == flag;
+        let label = if filter {
+            match flag {
+                Flag::Pick => "Picked",
+                Flag::Reject => "Rejected",
+                Flag::Unflagged => "Unflagged",
+            }
+        } else {
+            label
+        };
+        let on = current == Some(flag);
         if control(ui, width, label, on, &mut track, |p, r, c| {
             let center = r.center();
 
@@ -176,12 +194,24 @@ fn flags(ui: &mut Ui, width: f32, current: Flag, action: &mut Option<Action>) {
     }
     track.finish(ui, "flags");
 }
-fn swatches(ui: &mut Ui, width: f32, current: ColorLabel, action: &mut Option<Action>) {
+fn swatches(ui: &mut Ui, width: f32, current: Option<ColorLabel>, action: &mut Option<Action>) {
     let mut track = Track::start(ui);
+    let colorblind = crate::v2::colorblind(ui.ctx());
     for (label, text) in LABELS.into_iter().take(5) {
-        let on = current == label;
+        let on = current == Some(label);
         if control(ui, width, text, on, &mut track, |p, r, c| {
-            p.circle_filled(r.center(), 6., label_color(label));
+            if colorblind {
+                p.circle_filled(r.center(), 9., label_color(label));
+                p.text(
+                    r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    &text[..1],
+                    egui::FontId::proportional(13.),
+                    Color32::BLACK,
+                );
+            } else {
+                p.circle_filled(r.center(), 6., label_color(label));
+            }
             if on {
                 p.circle_stroke(r.center(), 9., (1.6, c));
             }
@@ -191,6 +221,10 @@ fn swatches(ui: &mut Ui, width: f32, current: ColorLabel, action: &mut Option<Ac
     }
     track.finish(ui, "colors");
 }
+
+#[path = "v2_library_rating_filter.rs"]
+mod rating_filter;
+pub(in crate::v2_library) use rating_filter::filter_controls;
 
 fn options(app: &mut RpeApp, ui: &mut Ui, active: AssetId) {
     crate::v2::menu(ui);
@@ -283,19 +317,19 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
         track.finish(ui, "stars");
         if !narrow {
             ui.add_space(spacing);
-            flags(ui, width, flag, &mut action);
+            flags(ui, width, Some(flag), &mut action, false);
         }
         if !compact {
             ui.add_space(spacing);
-            swatches(ui, width, label, &mut action);
+            swatches(ui, width, Some(label), &mut action);
         }
         ui.add_space(spacing);
         ui.menu_button("…", |ui| {
             if narrow {
-                ui.horizontal(|ui| flags(ui, 32., flag, &mut action));
+                ui.horizontal(|ui| flags(ui, 32., Some(flag), &mut action, false));
             }
             if compact {
-                ui.horizontal(|ui| swatches(ui, 32., label, &mut action));
+                ui.horizontal(|ui| swatches(ui, 32., Some(label), &mut action));
             }
             options(app, ui, active);
         })

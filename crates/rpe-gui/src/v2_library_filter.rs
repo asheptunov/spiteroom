@@ -9,42 +9,7 @@ fn toggle<T: PartialEq>(ui: &mut egui::Ui, value: &mut Option<T>, option: T, tex
 fn filters(app: &mut RpeApp, ui: &mut egui::Ui) {
     let mut filter = app.browse.cull_filter().clone();
     let mut op = app.browse.rating_op();
-    ui.horizontal_wrapped(|ui| {
-        let stars = match filter.rating {
-            Some(RatingFilter::AtLeast(n) | RatingFilter::Exactly(n) | RatingFilter::AtMost(n)) => {
-                n
-            }
-            _ => 0,
-        };
-        if ui
-            .button(op.describe())
-            .on_hover_text("Change rating comparison")
-            .clicked()
-        {
-            op = op.cycle();
-            if stars > 0 {
-                filter.rating = Some(op.apply(stars));
-            }
-        }
-        for n in 1..=5 {
-            toggle(ui, &mut filter.rating, op.apply(n), &format!("{n}★"));
-        }
-        toggle(ui, &mut filter.rating, RatingFilter::Unrated, "Unrated");
-    });
-    ui.horizontal_wrapped(|ui| {
-        for (flag, label) in [
-            (Flag::Pick, "Picked"),
-            (Flag::Reject, "Rejected"),
-            (Flag::Unflagged, "Unflagged"),
-        ] {
-            toggle(ui, &mut filter.flag, flag, label);
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        for (label, text) in LABELS {
-            toggle(ui, &mut filter.label, label, text);
-        }
-    });
+    review::filter_controls(ui, &mut filter, &mut op);
     let tags = app.distinct_tags();
     if !tags.is_empty() {
         egui::ComboBox::from_id_salt("v2-tags")

@@ -11,6 +11,12 @@ pub(crate) use overlay::{display_index, paint_proxy, prepare, MaskReview};
 #[path = "ui_mask_rows.rs"]
 mod rows;
 
+pub(crate) fn cancel_rename(app: &mut RpeApp) -> bool {
+    app.mask_edit_mut()
+        .and_then(|edit| edit.review.rename.take())
+        .is_some()
+}
+
 impl RpeApp {
     /// The Masking panel section: enter/leave the tool, pick/add/delete masks,
     /// tune the brush, and edit the active mask's local adjustments. Painting
@@ -99,7 +105,7 @@ impl RpeApp {
         let mut mask_action: Option<MaskAction> = None;
         let gallery = crate::v2::enabled(ui.ctx());
         if list && gallery {
-            rows::list(self, ui, active, &subject_input, &mut mask_action);
+            rows::list(self, ui, active, editor, &subject_input, &mut mask_action);
         } else if list {
             self.masking_mask_list(
                 ui,
@@ -110,7 +116,7 @@ impl RpeApp {
                 &mut mask_action,
             );
         }
-        if editor {
+        if editor && !(list && gallery) {
             if let Some(idx) = active.filter(|&i| i < count) {
                 self.masking_active_mask_editor(
                     ui,
@@ -124,6 +130,14 @@ impl RpeApp {
             } else if !gallery {
                 ui.small("No mask yet — add a Brush, Linear, or Radial mask above.");
             }
+        }
+        if gallery
+            && matches!(
+                mask_action,
+                Some(MaskAction::Select(_) | MaskAction::AddGeometry(_))
+            )
+        {
+            self.enter_mask_mode();
         }
         match mask_action {
             Some(MaskAction::Select(i)) => {

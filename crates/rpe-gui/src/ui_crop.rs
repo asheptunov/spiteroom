@@ -114,6 +114,16 @@ impl RpeApp {
                 MaskHandle::RadialFeather => egui::Color32::from_rgb(255, 190, 60),
                 _ => egui::Color32::from_black_alpha(160),
             };
+            if crate::v2::enabled(ui.ctx())
+                && ui.rect_contains_pointer(egui::Rect::from_center_size(p, egui::Vec2::splat(24.)))
+            {
+                painter.circle_filled(p, 10., egui::Color32::from_white_alpha(54));
+                painter.circle_stroke(
+                    p,
+                    10.,
+                    egui::Stroke::new(1., egui::Color32::from_white_alpha(210)),
+                );
+            }
             painter.circle_filled(p, 5.0, fill);
             painter.circle_stroke(p, 5.0, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
         }

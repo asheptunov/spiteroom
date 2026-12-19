@@ -155,6 +155,8 @@ pub(crate) enum MaskHandle {
     /// Linear gradient endpoints.
     LinearStart,
     LinearEnd,
+    /// Rotate around the center from either side of a linear gradient.
+    LinearRotate,
     /// Midpoint of the gradient line: dragging translates both endpoints
     /// together, preserving the gradient's direction and length — Lightroom's
     /// "move pin" for the graduated filter.

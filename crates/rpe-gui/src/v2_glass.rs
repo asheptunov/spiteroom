@@ -62,6 +62,17 @@ pub(crate) fn float(ctx: &Context, active: bool) {
     ctx.data_mut(|d| d.insert_temp(key().with("float"), active));
 }
 
+pub(crate) fn dismiss(ctx: &Context, side: Side) {
+    ctx.data_mut(|d| d.insert_temp(key().with("dismiss"), side));
+    ctx.request_repaint();
+}
+fn arc_progress(ctx: &Context, photo: bool) -> f32 {
+    ctx.animate_bool_with_time(
+        key().with("arcs"),
+        photo,
+        if crate::v2::motion(ctx) { 0.21 } else { 0. },
+    )
+}
 pub(crate) fn close(ctx: &Context) {
     store(ctx, Reveal::default());
     float(ctx, false);
@@ -90,33 +101,6 @@ pub(crate) fn escape(ctx: &Context) -> bool {
 }
 
 impl Reveal {
-    fn location(&self, ctx: &Context, side: Side, outer: Rect, inner: Rect) -> Pos2 {
-        let mut at = side.anchor(outer, inner);
-        if side.action().is_some() {
-            let distance: f32 = if side.direction() == Side::Top {
-                211.
-            } else {
-                350.
-            };
-            let open = self.open(side.direction());
-            let t = ctx.animate_bool_with_time(
-                side.id().with("spread"),
-                open,
-                if crate::v2::motion(ctx) { 0.18 } else { 0. },
-            );
-            let x = at.x - outer.center().x;
-            let edge = distance.min(outer.width() * 0.5 - 30.);
-            at.x += x.signum() * (edge - x.abs()) * t;
-            if edge < distance {
-                at.y += if side.direction() == Side::Top {
-                    t * 98.
-                } else {
-                    -t * 98.
-                };
-            }
-        }
-        at
-    }
     fn dismiss(&mut self, side: Side) {
         self.pinned[side as usize] = false;
         if self.active == Some(side) {
@@ -206,6 +190,7 @@ pub(crate) fn show(
     }
     let last = s.moved.get_or_insert((outer.center(), now)).1;
     let awake = !elapsed(&ctx, last + 2.1 - now);
+    let reveal = arc_progress(&ctx, photo);
     let mut over = None;
     let mut clicked = None;
     let mut focused = false;
@@ -215,7 +200,10 @@ pub(crate) fn show(
         if s.open(side) && (!photo || matches!(side, Side::Top | Side::Bottom)) {
             continue;
         }
-        let hit = Rect::from_center_size(s.location(&ctx, side, outer, inner), Vec2::splat(52.));
+        let hit = Rect::from_center_size(
+            s.location(&ctx, side, outer, inner, photo),
+            Vec2::splat(52.),
+        );
         if !enabled(side) {
             // A disabled lens should still shield the image from click-to-zoom.
             ui.interact(hit, side.id(), egui::Sense::click())
@@ -230,7 +218,11 @@ pub(crate) fn show(
             clicked = Some(side);
         }
         if r.hovered() && !touch && !down && side.action().is_none() {
-            over = Some(side);
+            if side == Side::Crop {
+                focus_side = Some(side);
+            } else {
+                over = Some(side);
+            }
         }
         if s.restore == Some(side) {
             r.request_focus();
@@ -284,7 +276,15 @@ pub(crate) fn show(
     );
     for &side in sides {
         let label = side.label(labels, masking);
-        let anchor = s.location(&ctx, side, outer, inner);
+        let alpha = if matches!(
+            side,
+            Side::Crop | Side::Detail | Side::Masks | Side::Versions
+        ) {
+            alpha * reveal
+        } else {
+            alpha
+        };
+        let anchor = s.location(&ctx, side, outer, inner, photo);
         let open = side.action().is_none() && s.open(side);
         let stays = photo && matches!(side.direction(), Side::Left | Side::Right);
         let linear = ctx.animate_bool_with_time(
@@ -352,8 +352,29 @@ pub(crate) fn show(
             }
         }
     }
+    if let Some(side) = ctx.data_mut(|d| {
+        let k = key().with("dismiss");
+        let v = d.get_temp::<Side>(k);
+        d.remove::<Side>(k);
+        v
+    }) {
+        s.dismiss(side);
+    }
     if !ctx.data_mut(|d| d.remove_temp::<bool>(key().with("reset")).unwrap_or(false)) {
-        store(&ctx, s);
+        store(&ctx, s.clone());
+    }
+    if !photo && reveal > 0. {
+        for side in [Side::Masks, Side::Versions, Side::Crop, Side::Detail] {
+            paint::lens(
+                ui,
+                s.location(&ctx, side, outer, inner, false),
+                side,
+                true,
+                alpha * reveal,
+                false,
+                "",
+            );
+        }
     }
     clicked
 }

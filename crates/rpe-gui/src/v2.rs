@@ -5,8 +5,11 @@ use egui::{vec2, Color32, Id, Rect, Ui, UiBuilder};
 use v2_glass::Side;
 #[path = "v2_controls.rs"]
 mod controls;
+#[path = "v2_lenses.rs"]
+pub(crate) mod lenses;
 #[path = "v2_material.rs"]
 mod material;
+pub(crate) use lenses::{colorblind, lens_settings};
 pub(crate) use material::{appearance, glass_color, instant, light, motion};
 #[path = "v2_navigation.rs"]
 mod navigation;
@@ -129,11 +132,15 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
                 v2_glass::prepare(app, &ctx, photo);
                 header(app, ui, photo);
                 let labels = if !photo {
-                    ["Browse", "Filter", "Properties", "Actions"]
+                    ["Browse", "Filter", "Properties", "Review & compare"]
                 } else {
                     ["Photos", "Scopes", "Adjust", "Rate"]
                 };
-                let actions = v2_library::photo_actions(app);
+                let actions = if photo {
+                    v2_library::photo_actions(app)
+                } else {
+                    v2_library::gallery_actions(app)
+                };
                 let clicked = v2_glass::show(ui, photo, labels, masking, actions, |side, ui| {
                     if app.session.module()
                         != if photo {
@@ -152,7 +159,11 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
                     }
                 });
                 if let Some(side) = clicked {
-                    v2_library::photo_action(app, side);
+                    if photo {
+                        v2_library::photo_action(app, side);
+                    } else {
+                        v2_library::gallery_action(app, side);
+                    }
                 }
             }
             if photo {
@@ -263,3 +274,17 @@ use measuring::grid;
 #[cfg(test)]
 #[path = "v2_tests.rs"]
 mod tests;
+pub(crate) fn header_edge(ui: &egui::Ui, bar: egui::Rect) {
+    let mut mesh = egui::Mesh::default();
+    for (offset, alpha) in [(0., 175), (12., 0)] {
+        for x in [bar.left(), bar.right()] {
+            mesh.colored_vertex(
+                egui::pos2(x, bar.bottom() + offset),
+                glass_color(ui.ctx(), alpha),
+            );
+        }
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(2, 1, 3);
+    ui.painter().add(mesh);
+}

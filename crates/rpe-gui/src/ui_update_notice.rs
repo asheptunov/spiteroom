@@ -95,11 +95,11 @@ impl RpeApp {
                                         .add_enabled(!installing, egui::Button::new("x").small());
                                     let close = if installing {
                                         close.on_disabled_hover_text(
-                                            "The update is downloading — it will install when                                              it finishes",
+                                            "Wait for the download to finish. Installation will start automatically.",
                                         )
                                     } else {
                                         close.on_hover_text(
-                                            "Dismiss — stop notifying about this version",
+                                            "Stop notifications for this version",
                                         )
                                     };
                                     if close.clicked() {
@@ -165,9 +165,7 @@ pub(crate) fn update_actions(ui: &mut egui::Ui, installing: bool, id_salt: &str)
     let install_btn = if supported {
         install_btn.on_hover_text("Download, verify, and install the update, then restart")
     } else {
-        install_btn.on_disabled_hover_text(
-            "One-click install isn't available on this platform yet — use the release page",
-        )
+        install_btn.on_disabled_hover_text("Install this update from the release page")
     };
     let release_clicked = ui
         .push_id(id_salt, |ui| ui.button("View release page"))

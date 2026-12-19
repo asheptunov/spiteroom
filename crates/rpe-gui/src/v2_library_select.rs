@@ -181,10 +181,6 @@ pub(super) fn actions(app: &mut RpeApp, ui: &mut Ui) {
             app.open_export_dialog();
             close(ui.ctx());
         }
-        if crate::v2::icon(ui, "Delete selected photos", "trash").clicked() {
-            app.open_delete_prompt();
-            close(ui.ctx());
-        }
     });
     ui.separator();
 }

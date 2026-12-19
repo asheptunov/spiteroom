@@ -32,16 +32,16 @@ A lens is a small glass control that expands into a working surface. Preserve th
 
 | Context | Left · navigate | Top · analyze | Right · modify | Bottom · evaluate |
 |---|---|---|---|---|
-| Library or collection grid | One Browse menu for Library and Collections | Filter, sort and group | Properties and actions for the current scope or selection, including Compare | Start a cull of the visible set |
+| Library or collection grid | Browse Library, Collections, Imports and Folders | Undo, Filter, Redo | Properties, tags and Compare | Review, Import and Delete |
 | Collections overview | Same Browse menu | Filter the overview | Collection management | Review an eligible selection |
 | One image | Masks, Photos, Versions | Undo, Scopes, Redo | Crop & Geometry, Adjust, Detail | Previous, Rate, Next |
 | One image in a cull | Same strips within the queue | Same history and scopes | Same editing controls | Step through the queue, rate and auto-advance |
-| Masking | Select and order masks | Same history and scopes | Adjust and Detail target the selected mask. Crop requires confirmation for the whole image | Same navigation and ratings |
+| Masking | Select and order masks | Same history and scopes | Adjust and Detail target the selected mask. Clicking Crop leaves masking and starts a whole-image crop directly | Same navigation and ratings |
 | Two images | Navigate the pair | Comparison layout | Edit the selected image | Choose A or B |
 
 In the photo workspace, the left arc selects the editing target. The right arc changes it. Keep Photos and Adjust centered on opposite sides. Adjust groups Light and Color. The upper and lower arcs pair horizontal actions around Scopes and Rate. Hover previews a panel. Clicking a side lens keeps it open alongside the opposite strip where space permits. Switching between siblings replaces the previous panel on that side.
 
-Space centers 67 logical points apart and bend each outer lens four points toward the print. Grow the nearest lens by up to 23% with a soft falloff and slight attraction. Measure from a fixed hit target so the control never chases the pointer. Reduced motion retains lighting and stationary controls.
+By default, space centers 67 logical points apart and bend each outer lens four points toward the print. Grow the nearest lens by up to 23% with a soft falloff and slight attraction. Adjust button size, arc depth and magnetic growth in Interface settings. Measure from a fixed hit target so the control never chases the pointer. Reduced motion retains lighting and stationary controls.
 
 Keep Settings off these four anchors. Its eventual home, possibly a platform menu or status bar, is undecided. Essential actions must remain available while a more permanent home is being designed.
 

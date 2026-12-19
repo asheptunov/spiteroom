@@ -13,6 +13,7 @@ struct Appearance {
     blur: bool,
     reduced: bool,
     instant: bool,
+    lenses: v2::lenses::Options,
 }
 
 impl Appearance {
@@ -23,6 +24,7 @@ impl Appearance {
             blur: frost::enabled(ctx),
             reduced: !v2::motion(ctx),
             instant: v2::instant(ctx),
+            lenses: v2::lenses::options(ctx),
         }
     }
 
@@ -36,6 +38,10 @@ impl Appearance {
             _ => ThemePreference::Dark,
         };
         ctx.set_theme(theme);
+        v2::lenses::restore(
+            ctx,
+            serde_json::from_value(data["lenses"].clone()).unwrap_or_default(),
+        );
         if let Some(size @ 75..=200) = data["percent"].as_u64() {
             ctx.set_zoom_factor(size as f32 / 100.);
         }
@@ -75,6 +81,9 @@ impl Appearance {
         }
         if first || old.reduced != self.reduced {
             data["reduce_motion"] = json!(self.reduced);
+        }
+        if old.lenses != self.lenses {
+            data["lenses"] = json!(self.lenses);
         }
         if first || old.instant != self.instant {
             data["instant"] = json!(self.instant);

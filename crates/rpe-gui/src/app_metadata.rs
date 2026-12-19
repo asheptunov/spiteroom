@@ -88,28 +88,33 @@ impl RpeApp {
         let Some(tag) = self.canonical_tag(raw) else {
             return;
         };
+        let before = v2_library::capture(self);
         for id in self.cull_targets() {
             if self.session.catalog.add_tag(id, &tag).is_ok() {
                 self.resync_tags(id);
             }
         }
+        v2_library::record(self, before);
     }
 
     /// Removes `tag` (the exact stored spelling, e.g. from a chip) from every
     /// photo in [`Self::cull_targets`], mirroring [`Self::add_tag_to_targets`].
     pub(crate) fn remove_tag_from_targets(&mut self, tag: &str) {
+        let before = v2_library::capture(self);
         for id in self.cull_targets() {
             if self.session.catalog.remove_tag(id, tag).is_ok() {
                 self.resync_tags(id);
             }
         }
+        v2_library::record(self, before);
     }
 
     /// Refreshes `id`'s in-memory `cull.tags` from the catalog's own
     /// [`Catalog::tags_for`] rather than hand-splicing the `Vec`, so the
     /// displayed order always matches what a reload would produce and can't
     /// drift from the DB's ordering/dedup rules.
-    fn resync_tags(&mut self, id: AssetId) {
+    pub(crate) fn resync_tags(&mut self, id: AssetId) {
+        self.review.tags_changed();
         if let Ok(tags) = self.session.catalog.tags_for(id) {
             if let Some(a) = self.asset_mut(id) {
                 a.cull.tags = tags;

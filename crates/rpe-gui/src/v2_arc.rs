@@ -14,7 +14,16 @@ pub(crate) enum Side {
     Previous,
     Next,
 }
-pub(super) const SIDES: [Side; 4] = [Side::Left, Side::Top, Side::Right, Side::Bottom];
+pub(super) const SIDES: [Side; 8] = [
+    Side::Left,
+    Side::Top,
+    Side::Right,
+    Side::Bottom,
+    Side::Undo,
+    Side::Redo,
+    Side::Previous,
+    Side::Next,
+];
 
 pub(super) const PHOTO: [Side; 12] = [
     Side::Left,
@@ -48,10 +57,12 @@ impl Side {
             Self::Masks => "Masks",
             Self::Versions => "Versions",
             Self::Detail => "Detail",
-            Self::Crop if masking => "Crop · Whole image",
-            Self::Crop => "Crop & Geometry",
+            Self::Crop if masking => "Crop & Rotate · Whole image",
+            Self::Crop => "Crop & Rotate",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
+            Self::Previous if labels[0] == "Browse" => "Import",
+            Self::Next if labels[0] == "Browse" => "Delete photos",
             Self::Previous => "Previous photo",
             Self::Next => "Next photo",
             other => labels[other as usize],
@@ -87,5 +98,72 @@ impl Side {
                     }
             }
         }
+    }
+}
+impl Reveal {
+    pub(super) fn location(
+        &self,
+        ctx: &Context,
+        side: Side,
+        outer: Rect,
+        inner: Rect,
+        photo: bool,
+    ) -> Pos2 {
+        let mut at = side.anchor(outer, inner);
+        let center = side.direction().anchor(outer, inner);
+        let o = crate::v2::lenses::options(ctx);
+        let mut delta = at - center;
+        if !photo && side == Side::Bottom {
+            delta = vec2(-67., 4.);
+        }
+        if !photo && side == Side::Previous {
+            delta = Vec2::ZERO;
+        }
+        for x in [&mut delta.x, &mut delta.y] {
+            if x.abs() == 4. {
+                *x = x.signum() * o.depth as f32;
+            }
+            if x.abs() == 67. {
+                *x = x.signum() * (67. + (o.size as f32 - 45.).max(0.));
+            }
+        }
+        at = center + delta;
+        if matches!(
+            side,
+            Side::Crop | Side::Detail | Side::Masks | Side::Versions
+        ) {
+            at = center + delta * arc_progress(ctx, photo);
+        }
+        if side.action().is_some() {
+            let distance: f32 = if !photo && side.direction() == Side::Top {
+                250.
+            } else if side.direction() == Side::Top {
+                211.
+            } else {
+                350.
+            };
+            let open = self.open(side.direction());
+            let t = ctx.animate_bool_with_time(
+                side.id().with("spread"),
+                open,
+                if crate::v2::motion(ctx) { 0.18 } else { 0. },
+            );
+            let x = at.x - outer.center().x;
+            if !photo && side == Side::Previous {
+                at.x -= distance.min(outer.width() * 0.5 - 30.) * t;
+            } else {
+                let edge = distance.min(outer.width() * 0.5 - 30.);
+                at.x += x.signum() * (edge - x.abs()) * t;
+            }
+            let edge = distance.min(outer.width() * 0.5 - 30.);
+            if edge < distance {
+                at.y += if side.direction() == Side::Top {
+                    t * 98.
+                } else {
+                    -t * 98.
+                };
+            }
+        }
+        at
     }
 }

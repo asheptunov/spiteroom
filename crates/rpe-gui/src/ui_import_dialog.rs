@@ -4,7 +4,7 @@ use egui::{vec2, Color32, Context, Id, RichText, Stroke, Ui};
 
 const RED: Color32 = Color32::from_rgb(255, 119, 118);
 
-fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
+pub(crate) fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
     let frame = egui::Frame::window(&ctx.global_style())
         .inner_margin(20)
         .corner_radius(22)
@@ -24,7 +24,7 @@ fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).heading().strong().color(RED));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = v2::icon(ui, "Close delete dialog", "close").clicked();
+                    close = v2::icon(ui, "Close dialog", "close").clicked();
                 });
             });
             ui.add_space(9.);
@@ -54,7 +54,7 @@ pub(crate) fn delete(ctx: &Context, n: usize) -> Option<DeleteChoice> {
     let close = surface(ctx, &title, |ui| {
         ui.label(
             RichText::new(
-                "Both options remove the selected photos and their edits from this catalog.",
+                "Both options remove the selected photos and their edits from this catalog. You can’t undo this in Spiteroom.",
             )
             .strong(),
         );

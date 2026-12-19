@@ -139,6 +139,7 @@ impl RpeApp {
         op: CombineOp,
         subject_input: Option<(rpe_catalog::AssetId, std::path::PathBuf)>,
         subject_busy: bool,
+        venn: bool,
     ) -> Option<ComponentAction> {
         let (label, hint) = match op {
             CombineOp::Add => ("Add", "Add another mask component to the active mask"),
@@ -153,7 +154,7 @@ impl RpeApp {
         };
         let mut action = None;
         let mut ai_choice = None;
-        let menu = ui.menu_button(label, |ui| {
+        let choices = |ui: &mut egui::Ui| {
             crate::v2::menu(ui);
             ui.set_min_width(150.0);
             ui.label("Choose a mask component");
@@ -203,8 +204,38 @@ impl RpeApp {
                     }
                 }
             }
-        });
-        menu.response.on_hover_text(hint);
+        };
+        if venn {
+            let label = combine_op_label(op);
+            let button = ui.add(egui::Button::new(format!("       {label}")));
+            let p = ui.painter();
+            let center = egui::pos2(button.rect.left() + 17., button.rect.center().y);
+            let ink = ui.visuals().text_color();
+            let left = center - egui::vec2(4., 0.);
+            let right = center + egui::vec2(4., 0.);
+            for step in -6..=6 {
+                let y = step as f32;
+                let x = (49. - y * y).sqrt();
+                let (a, b) = match op {
+                    CombineOp::Add => (-4. - x, 4. + x),
+                    CombineOp::Subtract => (-4. - x, (-4. + x).min(4. - x)),
+                    CombineOp::Intersect => (4. - x, -4. + x),
+                };
+                if b > a {
+                    p.line_segment(
+                        [center + egui::vec2(a, y), center + egui::vec2(b, y)],
+                        egui::Stroke::new(1., ink.gamma_multiply(0.68)),
+                    );
+                }
+            }
+            for c in [left, right] {
+                p.circle_stroke(c, 7., egui::Stroke::new(1., ink));
+            }
+            egui::Popup::menu(&button).show(choices);
+            button.on_hover_text(hint);
+        } else {
+            ui.menu_button(label, choices).response.on_hover_text(hint);
+        }
         if let Some((asset, path, ai)) = ai_choice {
             self.start_subject_component(ui.ctx(), asset, path, mask_idx, op, ai);
         }

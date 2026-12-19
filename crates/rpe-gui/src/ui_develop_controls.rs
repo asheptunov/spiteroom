@@ -213,7 +213,7 @@ impl RpeApp {
                 };
                 if ui
                     .button(label)
-                    .on_hover_text("Toggle the develop preview between edited and unedited")
+                    .on_hover_text("Compare the photo before and after editing")
                     .clicked()
                 {
                     self.toggle_before();
@@ -235,7 +235,9 @@ impl RpeApp {
         // --- Crop workspace ---
         if self.tool_mode() == DevelopToolMode::Crop {
             ui.horizontal(|ui| {
-                ui.label("Crop");
+                if !crate::v2::enabled(ui.ctx()) {
+                    ui.label("Crop");
+                }
                 if self.crop_edit().is_some() {
                     if ui
                         .button("Apply")
@@ -249,15 +251,16 @@ impl RpeApp {
                             egui::Button::new("Cancel")
                                 .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED)),
                         )
-                        .on_hover_text("Revert to the pre-crop-mode crop and exit")
+                        .on_hover_text("Restore the previous crop and exit")
                         .clicked()
                     {
                         self.cancel_crop();
                     }
-                    if ui
-                        .button("Reset")
-                        .on_hover_text("Reset the crop to the full frame")
-                        .clicked()
+                    if !crate::v2::enabled(ui.ctx())
+                        && ui
+                            .button("Reset")
+                            .on_hover_text("Reset the crop to the full frame")
+                            .clicked()
                     {
                         self.reset_crop_edit();
                     }
@@ -306,11 +309,6 @@ impl RpeApp {
                         },
                         Some(locked),
                     )
-                    .on_hover_text(if locked {
-                        "Unlock — resize freely"
-                    } else {
-                        "Lock resizing to the selected ratio"
-                    })
                     .clicked()
                     {
                         action = Some(RatioAction::ToggleLock);
@@ -337,7 +335,7 @@ impl RpeApp {
                         });
                     if ui
                         .add_enabled(ratio.is_flippable(), egui::Button::new("Flip"))
-                        .on_hover_text("Swap the ratio's orientation")
+                        .on_hover_text("Switch between portrait and landscape")
                         .clicked()
                     {
                         action = Some(RatioAction::Flip);

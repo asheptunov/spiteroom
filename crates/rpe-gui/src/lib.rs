@@ -85,6 +85,7 @@ mod ui_masking_component;
 mod ui_masking_list;
 mod ui_move_mask;
 mod ui_preview;
+mod ui_preview_choice;
 mod ui_settings_overlay;
 mod ui_thumbs;
 mod ui_update_notice;
@@ -203,7 +204,8 @@ pub fn run() -> eframe::Result<()> {
         Err(error) => RpeAppState::Recovery(RecoveryScreen::new(catalog_path, error)),
     };
 
-    let gallery = std::env::args().any(|a| a == "--v2");
+    let gallery = std::env::args().any(|a| a == "--v2")
+        || matches!(&state,RpeAppState::Open(app) if ui_preview_choice::preferred(app));
     let options = eframe::NativeOptions {
         // See `platform::renderer` for the cross-platform backend rationale.
         renderer: platform::renderer(gallery),

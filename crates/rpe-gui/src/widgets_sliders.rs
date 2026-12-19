@@ -198,7 +198,7 @@ pub(crate) fn slider_with_response(
     };
     crate::v2_develop::slider_end(ui, float, &resp);
     let resp = match slider_description(label) {
-        Some(desc) => resp.on_hover_text(desc),
+        Some(desc) => resp.on_hover_text(help_text(desc)),
         None => resp,
     };
 
@@ -231,4 +231,23 @@ pub(crate) fn fine_adjust(
     range: &std::ops::RangeInclusive<f32>,
 ) -> f32 {
     (anchor + cursor_travel * FINE_ADJUST_SCALE).clamp(*range.start(), *range.end())
+}
+pub(crate) fn help_text(desc: &str) -> String {
+    let body = desc.split_once(" — ").map_or(desc, |(_, b)| b);
+    let first = body.split_whitespace().next().unwrap_or("");
+    if first.ends_with('s')
+        && !matches!(
+            first,
+            "shadows" | "highlights" | "brightness" | "pixels" | "blacks" | "whites"
+        )
+    {
+        let mut chars = body.chars();
+        format!(
+            "{}{}",
+            chars.next().unwrap_or_default().to_uppercase(),
+            chars.as_str()
+        )
+    } else {
+        format!("Controls {body}")
+    }
 }

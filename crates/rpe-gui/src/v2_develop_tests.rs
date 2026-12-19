@@ -174,7 +174,8 @@ fn edit_versions_use_independent_histories() {
     assert!(h.state().develop.history.undo.is_empty());
     h.state_mut().set_develop_tool_mode(DevelopToolMode::Edit);
     h.run();
-    click(&mut h, "Reset adjustments");
+    resets::reset(h.state_mut(), Some(Side::Right), None);
+    h.run();
     assert_eq!(h.state().develop.working().contrast, 0.);
     h.state_mut().select_version(primary.unwrap());
     assert_eq!(h.state().develop.working().contrast, old);
@@ -233,7 +234,8 @@ fn reset_preserves_edits_on_other_photo() {
     h.run();
     raise(&mut h, "Highlights");
     assert_ne!(h.state().develop.working().highlights, 0.);
-    click(&mut h, "Reset adjustments");
+    resets::reset(h.state_mut(), Some(Side::Right), None);
+    h.run();
     assert_eq!(h.state().develop.working(), &DevelopSettings::default());
     h.state_mut().session.set_active(ids[0]);
     h.state_mut().sync_working();
@@ -325,7 +327,8 @@ fn crop_lens_preview_keeps_the_mask_until_confirmed() {
     let mut h = editor_with_panel(app, Side::Crop);
     assert!(masking(h.state()));
     assert!(h.state().crop_edit().is_none());
-    click(&mut h, "Crop whole image");
+    h.state_mut().set_develop_tool_mode(DevelopToolMode::Crop);
+    h.run();
     assert!(!masking(h.state()));
     assert!(h.state().crop_edit().is_some());
 }

@@ -8,7 +8,9 @@ use super::*;
 
 impl RpeApp {
     pub(crate) fn folders_section(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Folders");
+        if !crate::v2::enabled(ui.ctx()) {
+            ui.heading("Folders");
+        }
         ui.add_space(4.0);
         let folders = rpe_catalog::folder_tree(self.assets.as_slice());
 

@@ -68,8 +68,9 @@ pub(super) fn reset(ctx: &Context) {
 
 pub(super) fn can_forward(app: &RpeApp, ctx: &Context) -> bool {
     ctx.data(|d| {
-        d.get_temp::<Trail>(key(app))
-            .is_some_and(|h| !h.forward.is_empty())
+        d.get_temp::<bool>(Id::new("return screen")).is_some()
+            || d.get_temp::<Trail>(key(app))
+                .is_some_and(|h| !h.forward.is_empty())
     })
 }
 
@@ -128,9 +129,18 @@ fn travel(app: &mut RpeApp, ctx: &Context, forward: bool) {
 }
 
 pub(super) fn back(app: &mut RpeApp, ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<bool>(Id::new("return screen")));
     travel(app, ctx, false);
 }
 pub(super) fn forward(app: &mut RpeApp, ctx: &Context) {
+    if let Some(settings) = ctx.data_mut(|d| d.remove_temp::<bool>(Id::new("return screen"))) {
+        if settings {
+            app.open_settings_overlay();
+        } else {
+            app.open_import_overlay();
+        }
+        return;
+    }
     travel(app, ctx, true);
 }
 
@@ -140,6 +150,12 @@ pub(super) fn begin(app: &mut RpeApp, ctx: &Context) {
     let now = ctx.input(|i| i.time);
     let source = v2_library::source(ctx);
     ctx.data_mut(|d| {
+        if d.get_temp::<Trail>(k)
+            .and_then(|t| t.current)
+            .is_some_and(|old| !current.same_view(&old))
+        {
+            d.remove::<bool>(Id::new("return screen"));
+        }
         let trail = d.get_temp_mut_or_default::<Trail>(k);
         if let Some(old) = &trail.current {
             if !current.same_view(old) {

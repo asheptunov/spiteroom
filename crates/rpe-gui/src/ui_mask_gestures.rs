@@ -16,6 +16,28 @@ fn outer_ring(distance: f32, pixels: f32) -> bool {
     distance > 1. && pixels * (1. - 1. / distance) <= 24.
 }
 
+/// Keep the axis length and midpoint fixed in display space, including on
+/// non-square photos. Capture the angular offset on press to avoid jumping.
+fn linear_rotation(
+    a: egui::Pos2,
+    b: egui::Pos2,
+    pos: egui::Pos2,
+    bias: Option<f32>,
+) -> Option<(f32, egui::Vec2)> {
+    let axis = (a - b) * 0.5;
+    let cursor = pos - a.lerp(b, 0.5);
+    if axis.length_sq() < 0.001 || (bias.is_none() && cursor.dot(axis).abs() <= axis.length_sq()) {
+        return None;
+    }
+    let offset = bias.unwrap_or_else(|| axis.angle() - cursor.angle());
+    let result = if cursor.length_sq() < 0.001 {
+        axis
+    } else {
+        egui::Vec2::angled(cursor.angle() + offset) * axis.length()
+    };
+    Some((offset, result))
+}
+
 pub(super) fn gesture(
     app: &mut RpeApp,
     ui: &egui::Ui,
@@ -54,11 +76,33 @@ pub(super) fn gesture(
             .map(|(h, _)| h)
     });
     let mut offset = None;
+    let mut rotated = None;
     let selected = match (geo, handle) {
         (
             MaskGeometry::Linear { .. },
             Some(h @ (MaskHandle::LinearStart | MaskHandle::LinearEnd)),
-        ) => h,
+        ) => {
+            ui.ctx().set_cursor_icon(if down {
+                egui::CursorIcon::Grabbing
+            } else {
+                egui::CursorIcon::Grab
+            });
+            h
+        }
+        (MaskGeometry::Linear { start, end }, None | Some(MaskHandle::LinearRotate)) => {
+            let a = screen(*start);
+            let b = screen(*end);
+            let center = a.lerp(b, 0.5);
+            let Some((bias, half)) = linear_rotation(a, b, pos, edit.review.rotation) else {
+                return false;
+            };
+            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+            crop_rotate::paint_rotate_cursor(ui.painter(), center, pos);
+            let anchor = |p| app.to_anchor_uv(img_uv(img, p), img.size());
+            rotated = Some((anchor(center + half), anchor(center - half)));
+            offset = Some((bias, 0.));
+            MaskHandle::LinearRotate
+        }
         (
             MaskGeometry::Radial {
                 center,
@@ -96,7 +140,10 @@ pub(super) fn gesture(
     let geometry = &mut app.develop.working_mut().masks[mi].components[ci].geometry;
     match geometry {
         MaskGeometry::Linear { start, end } => {
-            if selected == MaskHandle::LinearStart {
+            if let Some((a, b)) = rotated {
+                *start = a;
+                *end = b;
+            } else if selected == MaskHandle::LinearStart {
                 symmetric(start, end, uv)
             } else {
                 symmetric(end, start, uv)
@@ -116,6 +163,18 @@ pub(super) fn gesture(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gradient_rotation_uses_both_outer_regions_and_preserves_span() {
+        use egui::{pos2, vec2};
+        let a = pos2(100., 0.);
+        let b = pos2(100., 100.);
+        assert!(linear_rotation(a, b, pos2(500., 80.), None).is_none());
+        assert!(linear_rotation(a, b, pos2(10., 101.), None).is_some());
+        let (bias, half) = linear_rotation(a, b, pos2(160., -10.), None).unwrap();
+        assert!((half - vec2(0., -50.)).length() < 0.001);
+        let (_, turned) = linear_rotation(a, b, pos2(160., 110.), Some(bias)).unwrap();
+        assert!((turned - vec2(50., 0.)).length() < 0.001);
+    }
     #[test]
     fn resizing_keeps_the_center_fixed_on_either_side() {
         let mut start = [0.5, 0.35];
