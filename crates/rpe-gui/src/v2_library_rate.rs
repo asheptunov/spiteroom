@@ -234,7 +234,6 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
     };
     let (rating, flag, label) = (asset.cull.rating, asset.cull.flag, asset.cull.label);
     let mut action = None;
-    let mut delta = 0;
     let multi = app.session.selection_len() > 1;
     ui.spacing_mut().item_spacing.x = 1.;
     ui.spacing_mut().button_padding.x = 4.;
@@ -260,11 +259,8 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
             3.
         });
     let width =
-        ((w - reserve - 2. * inset - 116. - if multi { 42. } else { 0. }) / count).clamp(18., 36.);
+        ((w - reserve - 2. * inset - 48. - if multi { 42. } else { 0. }) / count).clamp(18., 36.);
     ui.horizontal(|ui| {
-        if crate::v2::icon(ui, "Previous", "prev").clicked() {
-            delta = -1;
-        }
         if multi {
             ui.label(format!("×{}", app.session.selection_len()))
                 .on_hover_text("Apply to all selected photos");
@@ -306,18 +302,10 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
         .response
         .on_hover_text("Review options");
         ui.add_space(inset);
-        if crate::v2::icon(ui, "Next", "next").clicked() {
-            delta = 1;
-        }
     });
     if let Some(action) = action {
         if !review_action(app, action) {
             apply(app, action);
-        }
-    }
-    if delta != 0 {
-        if let Some(id) = neighbor(&app.review.order(app), active, delta) {
-            app.session.select_single(id);
         }
     }
 }

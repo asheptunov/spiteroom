@@ -94,7 +94,11 @@ impl RpeApp {
             changed |= self.masking_active_component(ui, idx, ci, ncomp, fine);
 
             // --- local adjustments (reuse the develop slider widgets) ---
-            changed |= self.masking_local_adjustments(ui, idx, fine);
+            if !crate::v2::enabled(ui.ctx()) {
+                for section in ["Light", "Color", "Detail"] {
+                    changed |= self.masking_local_adjustments(ui, idx, fine, section);
+                }
+            }
 
             if changed {
                 self.stage_working(DevelopAction::Mask);
@@ -252,100 +256,115 @@ impl RpeApp {
 
     /// The active mask's local adjustment sliders (tone, colour, grading,
     /// effects, detail). Returns whether any slider changed.
-    fn masking_local_adjustments(&mut self, ui: &mut egui::Ui, idx: usize, fine: bool) -> bool {
+    pub(crate) fn masking_local_adjustments(
+        &mut self,
+        ui: &mut egui::Ui,
+        idx: usize,
+        fine: bool,
+        section: &str,
+    ) -> bool {
         let mut changed = false;
-        ui.separator();
-        ui.label("Adjustments");
+        let gallery = crate::v2::enabled(ui.ctx());
         let d = LocalAdjustments::default();
         let a = &mut self.develop.working_mut().masks[idx].adjustments;
-        changed |= slider(
-            ui,
-            "Exposure",
-            &mut a.exposure,
-            -5.0..=5.0,
-            d.exposure,
-            fine,
-        );
-        changed |= slider(
-            ui,
-            "Contrast",
-            &mut a.contrast,
-            -100.0..=100.0,
-            d.contrast,
-            fine,
-        );
-        changed |= slider(
-            ui,
-            "Highlights",
-            &mut a.highlights,
-            -100.0..=100.0,
-            d.highlights,
-            fine,
-        );
-        changed |= slider(
-            ui,
-            "Shadows",
-            &mut a.shadows,
-            -100.0..=100.0,
-            d.shadows,
-            fine,
-        );
-        changed |= slider(ui, "Whites", &mut a.whites, -100.0..=100.0, d.whites, fine);
-        changed |= slider(ui, "Blacks", &mut a.blacks, -100.0..=100.0, d.blacks, fine);
+        if section == "Light" {
+            if !gallery {
+                ui.separator();
+                ui.label("Adjustments");
+            }
+            changed |= slider(
+                ui,
+                "Exposure",
+                &mut a.exposure,
+                -5.0..=5.0,
+                d.exposure,
+                fine,
+            );
+            changed |= slider(
+                ui,
+                "Contrast",
+                &mut a.contrast,
+                -100.0..=100.0,
+                d.contrast,
+                fine,
+            );
+            changed |= slider(
+                ui,
+                "Highlights",
+                &mut a.highlights,
+                -100.0..=100.0,
+                d.highlights,
+                fine,
+            );
+            changed |= slider(
+                ui,
+                "Shadows",
+                &mut a.shadows,
+                -100.0..=100.0,
+                d.shadows,
+                fine,
+            );
+            changed |= slider(ui, "Whites", &mut a.whites, -100.0..=100.0, d.whites, fine);
+            changed |= slider(ui, "Blacks", &mut a.blacks, -100.0..=100.0, d.blacks, fine);
+        } else if section == "Color" {
+            // Lightroom's mask "Color" group. Temp/Tint are relative
+            // −100..+100 shifts here, not the global panel's absolute Kelvin —
+            // a mask has no illuminant of its own to be absolute about. The
+            // labels "Tint" and "Dehaze" repeat the global panel's, which is
+            // safe (and already the pattern for Exposure/Contrast/…):
+            // `develop_controls` returns into this panel instead of drawing the
+            // global sliders, so the two never render in the same frame.
+            if !gallery {
+                ui.separator();
+                ui.label("Color");
+            }
+            changed |= slider(ui, "Temp", &mut a.temp, -100.0..=100.0, d.temp, fine);
+            changed |= slider(ui, "Tint", &mut a.tint, -100.0..=100.0, d.tint, fine);
+            changed |= slider(ui, "Hue", &mut a.hue, -100.0..=100.0, d.hue, fine);
+            changed |= slider(
+                ui,
+                "Vibrance",
+                &mut a.vibrance,
+                -100.0..=100.0,
+                d.vibrance,
+                fine,
+            );
+            changed |= slider(
+                ui,
+                "Saturation",
+                &mut a.saturation,
+                -100.0..=100.0,
+                d.saturation,
+                fine,
+            );
 
-        // Lightroom's mask "Color" group. Temp/Tint are relative
-        // −100..+100 shifts here, not the global panel's absolute Kelvin —
-        // a mask has no illuminant of its own to be absolute about. The
-        // labels "Tint" and "Dehaze" repeat the global panel's, which is
-        // safe (and already the pattern for Exposure/Contrast/…):
-        // `develop_controls` returns into this panel instead of drawing the
-        // global sliders, so the two never render in the same frame.
-        ui.separator();
-        ui.label("Color");
-        changed |= slider(ui, "Temp", &mut a.temp, -100.0..=100.0, d.temp, fine);
-        changed |= slider(ui, "Tint", &mut a.tint, -100.0..=100.0, d.tint, fine);
-        changed |= slider(ui, "Hue", &mut a.hue, -100.0..=100.0, d.hue, fine);
-        changed |= slider(
-            ui,
-            "Vibrance",
-            &mut a.vibrance,
-            -100.0..=100.0,
-            d.vibrance,
-            fine,
-        );
-        changed |= slider(
-            ui,
-            "Saturation",
-            &mut a.saturation,
-            -100.0..=100.0,
-            d.saturation,
-            fine,
-        );
+            ui.separator();
+            ui.label("Color Grading");
+            changed |= color_grading_controls(
+                ui,
+                &mut a.color_grade,
+                self.preview_state.grade_band_mut(),
+                fine,
+            );
+        } else {
+            ui.separator();
+            ui.label("Effects");
+            changed |= slider(ui, "Dehaze", &mut a.dehaze, -100.0..=100.0, d.dehaze, fine);
 
-        ui.separator();
-        ui.label("Color Grading");
-        changed |= color_grading_controls(
-            ui,
-            &mut a.color_grade,
-            self.preview_state.grade_band_mut(),
-            fine,
-        );
-
-        ui.separator();
-        ui.label("Effects");
-        changed |= slider(ui, "Dehaze", &mut a.dehaze, -100.0..=100.0, d.dehaze, fine);
-
-        ui.separator();
-        ui.label("Detail");
-        changed |= slider(
-            ui,
-            "Local Sharpness",
-            &mut a.sharpness,
-            0.0..=100.0,
-            d.sharpness,
-            fine,
-        );
-        changed |= slider(ui, "Local Noise", &mut a.noise, 0.0..=100.0, d.noise, fine);
+            ui.separator();
+            if !gallery {
+                ui.label("Detail");
+            }
+            changed |= slider(
+                ui,
+                "Local Sharpness",
+                &mut a.sharpness,
+                0.0..=100.0,
+                d.sharpness,
+                fine,
+            );
+            changed |= slider(ui, "Local Noise", &mut a.noise, 0.0..=100.0, d.noise, fine);
+        }
 
         changed
     }

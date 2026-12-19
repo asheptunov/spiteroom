@@ -305,3 +305,70 @@ fn rating_groups_have_larger_gaps_than_adjacent_stars() {
     assert!(rect("Red").left() - rect("Unflag").right() > gap + 8.);
     assert_eq!(rect("Red").center().y, rect("1★").center().y);
 }
+
+#[test]
+fn standalone_navigation_honors_filtered_order_and_frozen_review() {
+    let (mut app, ids) = app_with_photos(4);
+    app.set_flag(ids[0], Flag::Pick);
+    app.set_flag(ids[3], Flag::Pick);
+    app.set_cull_filter(CullFilter {
+        flag: Some(Flag::Pick),
+        ..Default::default()
+    });
+    photo_action(&mut app, Side::Next);
+    assert_eq!(app.session.active_id(), Some(ids[3]));
+    photo_action(&mut app, Side::Next);
+    assert_eq!(app.session.active_id(), Some(ids[3]));
+    photo_action(&mut app, Side::Previous);
+    assert_eq!(app.session.active_id(), Some(ids[0]));
+
+    review::start(&mut app, vec![ids[2], ids[1]]);
+    assert_eq!(photo_actions(&app)[2..], [false, true]);
+    photo_action(&mut app, Side::Next);
+    assert_eq!(app.session.active_id(), Some(ids[1]));
+    assert_eq!(photo_actions(&app)[2..], [true, false]);
+}
+
+#[test]
+fn masks_hover_preserves_target_and_can_return_to_whole_image() {
+    let (app, _) = app_with_photos(1);
+    let mut h = surface(app, Side::Masks);
+    assert_eq!(h.state().tool_mode(), DevelopToolMode::Edit);
+    click(&mut h, "Edit masks");
+    assert!(h.state().mask_edit().is_some());
+    click(&mut h, "Edit whole image");
+    assert!(h.state().mask_edit().is_none());
+    photo_action(h.state_mut(), Side::Masks);
+    assert!(h.state().mask_edit().is_some());
+    photo_action(h.state_mut(), Side::Versions);
+    assert_eq!(h.state().tool_mode(), DevelopToolMode::Versions);
+}
+
+#[test]
+fn opening_left_tools_never_commits_a_live_crop() {
+    let (mut app, _) = app_with_photos(1);
+    app.set_develop_tool_mode(DevelopToolMode::Crop);
+    for side in [Side::Masks, Side::Versions] {
+        photo_action(&mut app, side);
+        assert!(app.crop_edit().is_some());
+    }
+    let mut h = surface(app, Side::Masks);
+    assert!(h.state().crop_edit().is_some());
+    click(&mut h, "Apply crop and edit masks");
+    assert!(h.state().mask_edit().is_some());
+}
+
+#[test]
+fn history_arrows_apply_develop_edits_without_opening_an_editor() {
+    let (mut app, _) = app_with_photos(1);
+    assert_eq!(photo_actions(&app), [false; 4]);
+    app.develop.working_mut().shadows = 0.25;
+    app.stage_working(DevelopAction::Auto);
+    app.commit_edit();
+    assert_eq!(photo_actions(&app), [true, false, false, false]);
+    photo_action(&mut app, Side::Undo);
+    assert_eq!(app.develop.working().shadows, 0.);
+    assert_eq!(photo_actions(&app), [false, true, false, false]);
+    photo_action(&mut app, Side::Redo);
+    assert_eq!(app.develop.working().shadows, 0.25);
+}

@@ -130,12 +130,11 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
                 header(app, ui, photo);
                 let labels = if !photo {
                     ["Browse", "Filter", "Properties", "Actions"]
-                } else if masking {
-                    ["Masks", "Scopes", "Adjust", "Rate"]
                 } else {
-                    ["Filmstrip", "Scopes", "Edit", "Rate"]
+                    ["Photos", "Scopes", "Adjust", "Rate"]
                 };
-                v2_glass::show(ui, photo, labels, |side, ui| {
+                let actions = v2_library::photo_actions(app);
+                let clicked = v2_glass::show(ui, photo, labels, masking, actions, |side, ui| {
                     if app.session.module()
                         != if photo {
                             Module::Develop
@@ -146,11 +145,15 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
                         return;
                     }
                     match side {
-                        Side::Left if masking => v2_develop::masks(app, ui),
-                        Side::Top | Side::Right if photo => v2_develop::panel(app, side, ui),
+                        Side::Top | Side::Right | Side::Detail | Side::Crop if photo => {
+                            v2_develop::panel(app, side, ui)
+                        }
                         _ => v2_library::panel(app, side, ui),
                     }
                 });
+                if let Some(side) = clicked {
+                    v2_library::photo_action(app, side);
+                }
             }
             if photo {
                 v2_develop::finish(app, &ctx);

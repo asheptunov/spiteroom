@@ -27,6 +27,17 @@ pub(super) fn show(
         open,
     } = p;
     let (width, pivot, offset) = match side {
+        Side::Left if photo => (305., Align2::LEFT_CENTER, vec2(42., 0.)),
+        Side::Masks | Side::Versions => (
+            408.,
+            Align2::LEFT_CENTER,
+            vec2(42., outer.center().y - anchor.y),
+        ),
+        Side::Right | Side::Detail | Side::Crop if photo => (
+            if side == Side::Crop { 408. } else { 350. },
+            Align2::RIGHT_CENTER,
+            vec2(-42., outer.center().y - anchor.y),
+        ),
         Side::Left => (305., Align2::LEFT_CENTER, vec2(-23., 0.)),
         Side::Top if photo => (
             320.,
@@ -41,6 +52,7 @@ pub(super) fn show(
         Side::Top => (388., Align2::CENTER_TOP, vec2(0., -23.)),
         Side::Right => (408., Align2::RIGHT_CENTER, vec2(23., 0.)),
         Side::Bottom => (520., Align2::CENTER_BOTTOM, vec2(0., 23.)),
+        _ => unreachable!("actions have no panel"),
     };
     let bounds = outer.shrink(8.);
     let compact = photo && matches!(side, Side::Top | Side::Bottom);
@@ -87,7 +99,7 @@ pub(super) fn show(
                 if compact {
                     ui.spacing_mut().interact_size.y = 32.;
                 }
-                if side == Side::Right
+                if side.direction() == Side::Right
                     && ctx.input(|i| i.pointer.primary_down())
                     && ctx.data_mut(|d| d.get_temp::<bool>(key().with("float")).unwrap_or(false))
                 {
@@ -115,12 +127,12 @@ pub(super) fn show(
                 });
             });
             ui.add_space(3.);
-            if compact || (side == Side::Left && label == "Filmstrip") {
+            if compact || (side == Side::Left && photo) {
                 contents(side, ui);
             } else {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, true])
-                    .id_salt(label)
+                    .id_salt(side)
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
                         contents(side, ui);
@@ -128,7 +140,7 @@ pub(super) fn show(
                     });
             }
         });
-        let floating = side == Side::Right
+        let floating = side.direction() == Side::Right
             && ctx.data_mut(|d| d.get_temp::<bool>(key().with("float")).unwrap_or(false));
         if !floating {
             let full = response.response.rect;

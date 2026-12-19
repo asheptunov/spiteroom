@@ -34,17 +34,21 @@ A lens is a small glass control that expands into a working surface. Preserve th
 |---|---|---|---|---|
 | Library or collection grid | One Browse menu for Library and Collections | Filter, sort and group | Properties and actions for the current scope or selection, including Compare | Start a cull of the visible set |
 | Collections overview | Same Browse menu | Filter the overview | Collection management | Review an eligible selection |
-| One image | Nearby photos and filmstrip | Scopes | Full Edit panel | Rate, flag and review |
-| One image in a cull | Navigate within the queue | Same scopes | Same full Edit panel | Ratings, progress, undo and auto-advance |
-| Masking | Masks and their order | Scopes | Adjustments scoped to the selected mask | Contextual mask controls |
+| One image | Masks, Photos, Versions | Undo, Scopes, Redo | Crop & Geometry, Adjust, Detail | Previous, Rate, Next |
+| One image in a cull | Same strips within the queue | Same history and scopes | Same editing controls | Step through the queue, rate and auto-advance |
+| Masking | Select and order masks | Same history and scopes | Adjust and Detail target the selected mask. Crop requires confirmation for the whole image | Same navigation and ratings |
 | Two images | Navigate the pair | Comparison layout | Edit the selected image | Choose A or B |
+
+In the photo workspace, the left arc selects the editing target. The right arc changes it. Keep Photos and Adjust centered on opposite sides. Adjust groups Light and Color. The upper and lower arcs pair horizontal actions around Scopes and Rate. Hover previews a panel. Clicking a side lens keeps it open alongside the opposite strip where space permits. Switching between siblings replaces the previous panel on that side.
+
+Space centers 67 logical points apart and bend each outer lens four points toward the print. Grow the nearest lens by up to 23% with a soft falloff and slight attraction. Measure from a fixed hit target so the control never chases the pointer. Reduced motion retains lighting and stationary controls.
 
 Keep Settings off these four anchors. Its eventual home, possibly a platform menu or status bar, is undecided. Essential actions must remain available while a more permanent home is being designed.
 
 ### Reveal and dismissal
 
 1. **At rest** the unpinned controls fade away. Leave the title and Back available. A pinned panel, active gesture, focused field or keyboard interaction takes precedence over idle hiding.
-2. **On movement** a small deliberate motion reveals the four lenses. Filter pointer jitter. Crossing the image should be safe. Let users take in the whole composition without opening a panel.
+2. **On movement** a small deliberate motion reveals the lenses. Filter pointer jitter. Crossing the image should be safe. Let users take in the whole composition without opening a panel.
 3. **On approach** use the chosen soft falloff. A distant lens is a faint outline. Moving closer changes highlight angle, strength and shadow direction smoothly. The pointer lights the material. Avoid a bright patch over the image or matte.
 4. **On intent** hover briefly, click, tap or focus and activate to expand a lens. Open from its exact location, reverse toward it on dismissal, and allow the transition to reverse mid-flight. Keep a continuous travel path between anchor and content.
 5. **On departure** dismiss a temporary panel after a short grace period. Cancel the pending close on re-entry. Apply this to the whole surface, including empty space, drop-downs and Filter. Never depend on entering a particular thumbnail. Escape or an outside tap dismisses the topmost transient surface and restores focus.

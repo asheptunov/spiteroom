@@ -8,6 +8,9 @@ mod filter;
 mod review;
 #[path = "v2_library_select.rs"]
 mod select;
+#[path = "v2_library_strips.rs"]
+mod strips;
+pub(crate) use strips::{photo_action, photo_actions};
 #[path = "v2_library_sweep.rs"]
 mod sweep;
 pub(crate) use sweep::deselect;
@@ -190,6 +193,7 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
             }
         }
         (Module::Develop, Side::Left) => tiles::filmstrip(app, ui),
+        (Module::Develop, Side::Masks | Side::Versions) => strips::show(app, side, ui),
         (Module::Develop, Side::Bottom) => review::evaluate(app, ui),
         _ => {}
     }

@@ -185,17 +185,18 @@ mod tests {
             },
             app,
         );
+        // Thumbnail work can keep requesting frames while these controls are usable.
         h.set_size(egui::vec2(345., 800.));
-        h.run();
+        h.run_steps(8);
         h.get_by_label(&format!("Preview {primary}"));
         h.get_by_label("Create version").click();
-        h.run();
+        h.run_steps(8);
         assert_eq!(h.state().develop.develop_versions.len(), 2);
         h.get_by_label("Snapshots").click();
-        h.run();
+        h.run_steps(8);
         h.state_mut().snapshot_name_input = "Sunlight".into();
         h.get_by_label("Create snapshot").click();
-        h.run();
+        h.run_steps(8);
         for label in [
             "Preview Sunlight",
             "Rename  (Sunlight)",
@@ -205,7 +206,7 @@ mod tests {
             h.get_by_label(label);
         }
         h.get_by_label("Delete  (Sunlight)").click();
-        h.run();
+        h.run_steps(8);
         assert!(h.state().develop.develop_snapshots.is_empty());
     }
 }

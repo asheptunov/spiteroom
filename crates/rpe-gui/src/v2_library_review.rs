@@ -14,6 +14,20 @@ pub(crate) struct Review {
 }
 
 impl Review {
+    pub(super) fn can_step(&self, app: &RpeApp, delta: isize) -> bool {
+        let Some(id) = app.session.active_id() else {
+            return false;
+        };
+        if self.queue.is_empty() {
+            // Resolving a filtered, grouped catalog sorts it. Only do that on click.
+            app.assets.len() > 1
+        } else if delta < 0 {
+            self.queue.first() != Some(&id)
+        } else {
+            self.queue.last() != Some(&id)
+        }
+    }
+
     pub(super) fn finish(&mut self) {
         self.queue.clear();
         self.undo.clear();

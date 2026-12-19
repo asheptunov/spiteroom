@@ -36,12 +36,6 @@ pub(crate) fn masking(app: &RpeApp) -> bool {
     app.mask_edit().is_some()
 }
 
-pub(crate) fn masks(app: &mut RpeApp, ui: &mut Ui) {
-    if masking(app) {
-        app.mask_sections(ui, true, false);
-    }
-}
-
 pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut Ui) {
     let Some(id) = app.session.active_id() else {
         return;
@@ -52,7 +46,7 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut Ui) {
     }
     match side {
         Side::Top => crate::v2_scopes::show(ui, app),
-        Side::Right => {
+        Side::Right | Side::Detail | Side::Crop => {
             let ctx = ui.ctx().clone();
             let key = drag_key();
             if !ctx.input(|i| i.pointer.primary_down()) {
@@ -61,11 +55,11 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut Ui) {
             let floating = ctx.data_mut(|d| d.get_temp::<Id>(key).is_some());
             v2_glass::float(&ctx, floating);
             ctx.data_mut(|d| d.insert_temp(key.with("editor"), true));
-            ui.push_id((id, app.develop.working_version), |ui| {
+            ui.push_id((id, app.develop.working_version, side), |ui| {
                 if floating {
                     ui.set_opacity(0.);
                 }
-                editor(app, id, ui);
+                editor(app, id, side, ui);
             });
             ctx.data_mut(|d| d.remove::<bool>(key.with("editor")));
         }
@@ -108,92 +102,78 @@ pub(crate) fn comparison_controls(app: &mut RpeApp, ui: &mut Ui) {
     }
 }
 
-fn editor(app: &mut RpeApp, id: AssetId, ui: &mut Ui) {
-    if let Some(mode) = v2::segment(
-        ui,
-        ui.id().with("editor mode"),
-        app.tool_mode(),
-        &[
-            (DevelopToolMode::Edit, "Adjust"),
-            (DevelopToolMode::Crop, "Crop"),
-            (DevelopToolMode::Mask, "Mask"),
-            (DevelopToolMode::Versions, "Versions"),
-        ],
-    ) {
-        if app.tool_mode() != mode {
-            app.set_develop_tool_mode(mode);
+fn editor(app: &mut RpeApp, id: AssetId, side: Side, ui: &mut Ui) {
+    if side == Side::Crop {
+        if masking(app) {
+            ui.label(
+                egui::RichText::new("Cropping ends mask editing and reframes the entire photo.")
+                    .color(ui.visuals().warn_fg_color),
+            );
+            ui.add_space(6.);
         }
-    }
-    ui.separator();
-    match app.tool_mode() {
-        DevelopToolMode::Crop => app.develop_crop_controls(ui),
-        DevelopToolMode::Mask => {
-            if let Some(i) = app
-                .mask_edit()
-                .and_then(|e| e.active)
-                .filter(|i| *i < app.develop.working().masks.len())
-            {
-                ui.strong(format!(
-                    "Mask {} · {}",
-                    i + 1,
-                    mask_kind_label(&app.develop.working().masks[i])
-                ));
-                if !v2::enabled(ui.ctx()) {
-                    let label = if app.mask_before_preview_active() {
-                        "Show mask after"
-                    } else {
-                        "Show mask before"
-                    };
-                    if ui.button(label).clicked() {
-                        app.toggle_mask_before_preview();
-                    }
-                }
-            }
-            app.mask_sections(ui, false, true);
-        }
-        DevelopToolMode::Versions => {
-            ui.collapsing("Compare edits", |ui| comparison_controls(app, ui));
-            app.versions_controls(ui);
-        }
-        DevelopToolMode::Edit => adjustments(app, id, ui),
-    }
-    ui.separator();
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .add_enabled(
-                !app.develop.history.undo.is_empty(),
-                egui::Button::new("Undo"),
-            )
-            .clicked()
+        if app.tool_mode() != DevelopToolMode::Crop
+            && ((!masking(app) && v2_glass::activated(ui.ctx(), side))
+                || ui.button("Crop whole image").clicked())
         {
-            app.undo();
+            app.set_develop_tool_mode(DevelopToolMode::Crop);
         }
-        if ui
-            .add_enabled(
-                !app.develop.history.redo.is_empty(),
-                egui::Button::new("Redo"),
-            )
-            .clicked()
-        {
-            app.redo();
+        if app.tool_mode() == DevelopToolMode::Crop {
+            app.develop_crop_controls(ui);
         }
-        if app.tool_mode() == DevelopToolMode::Edit && ui.button("Reset adjustments").clicked() {
-            app.develop
-                .replace_working(DevelopSettings::default(), &mut app.canvas);
-            app.stage_working(DevelopAction::Reset);
-            app.commit_edit();
+        return;
+    }
+    if app.tool_mode() == DevelopToolMode::Crop {
+        ui.label("Finish cropping to adjust the photo.");
+        if ui.button("Apply crop").clicked() {
+            app.set_develop_tool_mode(DevelopToolMode::Edit);
         }
-    });
+        return;
+    }
+    let local = if masking(app) {
+        let Some(idx) = app
+            .mask_edit()
+            .and_then(|e| e.active)
+            .filter(|i| *i < app.develop.working().masks.len())
+        else {
+            ui.label("Select or add a mask on the left.");
+            return;
+        };
+        ui.strong(format!(
+            "Mask {} · {}",
+            idx + 1,
+            mask_kind_label(&app.develop.working().masks[idx])
+        ));
+        Some(idx)
+    } else {
+        None
+    };
+    adjustments(app, id, ui, side, local);
+    if local.is_none() && side == Side::Right && ui.button("Reset adjustments").clicked() {
+        app.develop
+            .replace_working(DevelopSettings::default(), &mut app.canvas);
+        app.stage_working(DevelopAction::Reset);
+        app.commit_edit();
+    }
 }
 
-fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui) {
+fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui, side: Side, local: Option<usize>) {
     let fine = ui.input(|i| {
         app.settings_flow
             .keymap
             .gesture_active(MouseGesture::FineAdjust, i.modifiers)
     });
     ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE - 24.).max(80.);
-    for title in ["Light", "Color", "Detail"] {
+    if side == Side::Detail {
+        if let Some(idx) = local {
+            if app.masking_local_adjustments(ui, idx, fine, "Detail") {
+                app.stage_working(DevelopAction::Mask);
+            }
+        } else if app.develop_detail_controls(ui, fine) {
+            app.stage_working(DevelopAction::Auto);
+        }
+        return;
+    }
+    for title in ["Light", "Color"] {
         let section = egui::CollapsingHeader::new(
             egui::RichText::new(title)
                 .text_style(egui::TextStyle::Button)
@@ -201,16 +181,20 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui) {
                 .size(18.),
         )
         .id_salt(("adjustments", title))
-        .default_open(title == "Light")
+        .default_open(title != "Color")
         .show_unindented(ui, |ui| {
-            let edited = match title {
-                "Light" => app.light_controls(ui, fine),
-                "Color" => {
-                    app.develop_profile_controls(ui);
-                    app.develop_wb_controls(ui, id, fine);
-                    app.color_controls(ui, fine)
+            if let Some(idx) = local {
+                if app.masking_local_adjustments(ui, idx, fine, title) {
+                    app.stage_working(DevelopAction::Mask);
                 }
-                _ => app.develop_detail_controls(ui, fine),
+                return;
+            }
+            let edited = if title == "Light" {
+                app.light_controls(ui, fine)
+            } else {
+                app.develop_profile_controls(ui);
+                app.develop_wb_controls(ui, id, fine);
+                app.color_controls(ui, fine)
             };
             if edited {
                 app.stage_working(DevelopAction::Auto);

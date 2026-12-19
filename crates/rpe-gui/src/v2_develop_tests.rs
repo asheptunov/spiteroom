@@ -8,13 +8,24 @@ fn workspace() -> Editor {
 }
 
 fn editor_for(app: RpeApp) -> Editor {
+    editor_with_panel(app, Side::Right)
+}
+
+fn editor_with_panel(app: RpeApp, side: Side) -> Editor {
     let mut h = Harness::new_ui_state(
-        |ui, app: &mut RpeApp| {
+        move |ui, app: &mut RpeApp| {
             ui.columns(3, |cols| {
-                masks(app, &mut cols[0]);
+                if masking(app) {
+                    app.mask_sections(&mut cols[0], true, false);
+                }
                 panel(app, Side::Top, &mut cols[1]);
                 comparison_controls(app, &mut cols[1]);
-                panel(app, Side::Right, &mut cols[2]);
+                let right = &mut cols[2];
+                match app.tool_mode() {
+                    DevelopToolMode::Versions => app.versions_controls(right),
+                    DevelopToolMode::Crop => panel(app, Side::Crop, right),
+                    _ => panel(app, side, right),
+                }
             });
             finish(app, ui.ctx());
         },
@@ -69,11 +80,14 @@ fn one_shadow_drag_is_one_undoable_edit() {
     let value = h.state().develop.working().shadows;
     assert!(value > 0.);
     assert_eq!(h.state().develop.history.undo.len(), 1);
-    click(&mut h, "Undo");
+    h.state_mut().undo();
+    h.run();
     assert_eq!(h.state().develop.working().shadows, 0.);
-    click(&mut h, "Redo");
+    h.state_mut().redo();
+    h.run();
     assert_eq!(h.state().develop.working().shadows, value);
-    click(&mut h, "Undo");
+    h.state_mut().undo();
+    h.run();
     raise(&mut h, "Highlights");
     assert!(h.state().develop.history.redo.is_empty());
 }
@@ -105,7 +119,8 @@ fn scopes_survive_editing_and_comparison() {
 #[test]
 fn layer_changes_do_not_affect_other_masks_or_global_exposure() {
     let mut h = workspace();
-    click(&mut h, "Mask");
+    h.state_mut().set_develop_tool_mode(DevelopToolMode::Mask);
+    h.run();
     assert!(masking(h.state()));
     click(&mut h, "Linear");
     raise(&mut h, "Exposure");
@@ -115,10 +130,8 @@ fn layer_changes_do_not_affect_other_masks_or_global_exposure() {
     let working = h.state().develop.working();
     assert_eq!(working.exposure, 0.);
     assert_eq!(working.masks[1].adjustments.exposure, 0.);
-    click(&mut h, "Show mask before");
-    assert!(h.state().mask_before_preview_active());
-    click(&mut h, "Show mask after");
-    click(&mut h, "Delete mask");
+    h.state_mut().delete_active_mask();
+    h.run();
     let working = h.state().develop.working();
     assert_eq!(working.masks.len(), 1);
     assert_eq!(working.masks[0].adjustments.exposure, first);
@@ -127,19 +140,23 @@ fn layer_changes_do_not_affect_other_masks_or_global_exposure() {
 #[test]
 fn crop_tracks_each_settled_change_and_cancel() {
     let mut h = workspace();
-    click(&mut h, "Crop");
+    h.state_mut().set_develop_tool_mode(DevelopToolMode::Crop);
+    h.run();
     for width in [0.8, 0.65] {
         h.state_mut().crop_edit_mut().unwrap().crop.width = width;
         h.run();
         assert_eq!(h.state().develop.working().crop.unwrap().width, width);
     }
-    click(&mut h, "Undo");
+    h.state_mut().undo();
+    h.run();
     assert_eq!(h.state().crop_edit().unwrap().crop.width, 0.8);
-    click(&mut h, "Redo");
+    h.state_mut().redo();
+    h.run();
     assert_eq!(h.state().crop_edit().unwrap().crop.width, 0.65);
     click(&mut h, "Cancel");
     assert_eq!(h.state().develop.working().crop, None);
-    click(&mut h, "Undo");
+    h.state_mut().undo();
+    h.run();
     assert_eq!(h.state().develop.working().crop.unwrap().width, 0.65);
 }
 
@@ -149,11 +166,14 @@ fn edit_versions_use_independent_histories() {
     let primary = h.state().develop.working_version;
     raise(&mut h, "Contrast");
     let old = h.state().develop.working().contrast;
-    click(&mut h, "Versions");
+    h.state_mut()
+        .set_develop_tool_mode(DevelopToolMode::Versions);
+    h.run();
     click(&mut h, "Create version");
     assert_ne!(h.state().develop.working_version, primary);
     assert!(h.state().develop.history.undo.is_empty());
-    click(&mut h, "Adjust");
+    h.state_mut().set_develop_tool_mode(DevelopToolMode::Edit);
+    h.run();
     click(&mut h, "Reset adjustments");
     assert_eq!(h.state().develop.working().contrast, 0.);
     h.state_mut().select_version(primary.unwrap());
@@ -233,14 +253,19 @@ fn named_snapshot_restores_full_edit() {
     raise(&mut h, "Shadows");
     raise(&mut h, "Exposure");
     let saved = h.state().develop.working().clone();
-    click(&mut h, "Versions");
+    h.state_mut()
+        .set_develop_tool_mode(DevelopToolMode::Versions);
+    h.run();
     click(&mut h, "Snapshots");
     h.state_mut().snapshot_name_input = "Dusk".into();
     click(&mut h, "Create snapshot");
-    click(&mut h, "Adjust");
+    h.state_mut().set_develop_tool_mode(DevelopToolMode::Edit);
+    h.run();
     raise(&mut h, "Whites");
     assert_ne!(h.state().develop.working(), &saved);
-    click(&mut h, "Versions");
+    h.state_mut()
+        .set_develop_tool_mode(DevelopToolMode::Versions);
+    h.run();
     click(&mut h, "Snapshots");
     click(&mut h, "Restore  (Dusk)");
     assert_eq!(h.state().develop.working(), &saved);
@@ -261,7 +286,9 @@ fn restore_selected_history_and_preserve_alternative() {
     let label = format!("{}  ·  {}", entry.label, time.format("%Y-%m-%d %H:%M:%S"));
     raise(&mut h, "Contrast");
     let current = h.state().develop.working().clone();
-    click(&mut h, "Versions");
+    h.state_mut()
+        .set_develop_tool_mode(DevelopToolMode::Versions);
+    h.run();
     click(&mut h, "Create version");
     let alternative = h.state().develop.working_version.unwrap();
     assert_ne!(alternative, primary);
@@ -289,4 +316,29 @@ fn restore_selected_history_and_preserve_alternative() {
     assert_eq!(h.state().develop.working_version, Some(primary));
     assert_eq!(h.state().develop.working(), &previous);
     assert_eq!(h.state().develop.develop_versions.len(), 1);
+}
+
+#[test]
+fn crop_lens_preview_keeps_the_mask_until_confirmed() {
+    let mut app = app_in_develop().0;
+    app.set_develop_tool_mode(DevelopToolMode::Mask);
+    let mut h = editor_with_panel(app, Side::Crop);
+    assert!(masking(h.state()));
+    assert!(h.state().crop_edit().is_none());
+    click(&mut h, "Crop whole image");
+    assert!(!masking(h.state()));
+    assert!(h.state().crop_edit().is_some());
+}
+
+#[test]
+fn detail_lens_edits_only_the_active_mask() {
+    let mut app = app_in_develop().0;
+    app.set_develop_tool_mode(DevelopToolMode::Mask);
+    let mut h = editor_with_panel(app, Side::Detail);
+    click(&mut h, "Linear");
+    assert!(h.query_by_label("Exposure").is_none());
+    raise(&mut h, "Local Sharpness");
+    let working = h.state().develop.working();
+    assert!(working.masks[0].adjustments.sharpness > 0.);
+    assert_eq!(working.exposure, 0.);
 }

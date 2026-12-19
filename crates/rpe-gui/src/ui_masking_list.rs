@@ -119,12 +119,10 @@ impl RpeApp {
                     subject_busy,
                     &mut mask_action,
                 );
-            } else {
-                if !list {
-                    ui.small("Use the left panel to add a mask.");
-                } else {
-                    ui.small("No mask yet — add a Brush, Linear, or Radial mask above.");
-                }
+            } else if !list {
+                ui.small("Use the left panel to add a mask.");
+            } else if !gallery {
+                ui.small("No mask yet — add a Brush, Linear, or Radial mask above.");
             }
         }
         match mask_action {

@@ -13,7 +13,9 @@ fn frame(ctx: &Context, time: f64, pos: Pos2) {
             show(
                 ui,
                 true,
-                ["Filmstrip", "Scopes", "Edit", "Rate"],
+                ["Photos", "Scopes", "Adjust", "Rate"],
+                false,
+                [true; 4],
                 |_, ui| {
                     ui.label("Control");
                 },
@@ -23,8 +25,8 @@ fn frame(ctx: &Context, time: f64, pos: Pos2) {
 }
 
 #[test]
-fn all_four_lenses_respond_to_hover_and_escape() {
-    for side in SIDES {
+fn all_panel_lenses_respond_to_hover_and_escape() {
+    for side in PHOTO[..8].iter().copied() {
         let ctx = Context::default();
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(1000., 800.));
         let pos = side.anchor(rect, inset(rect, true));
@@ -65,7 +67,7 @@ fn departure_grace_cancels_on_reentry_then_expires() {
 fn all_pins_survive_other_panels_and_quick_exit() {
     let ctx = Context::default();
     let mut s = Reveal {
-        pinned: [true; 4],
+        pinned: [true; 8],
         ..Default::default()
     };
     for side in SIDES {
@@ -91,7 +93,7 @@ fn escape_closes_edit_before_pinned_scopes() {
         &ctx,
         Reveal {
             active: Some(Side::Right),
-            pinned: [false, true, false, false],
+            pinned: [false, true, false, false, false, false, false, false],
             ..Default::default()
         },
     );
@@ -99,4 +101,22 @@ fn escape_closes_edit_before_pinned_scopes() {
     assert!(state(&ctx).open(Side::Top));
     assert!(escape(&ctx));
     assert!(!escape(&ctx));
+}
+
+#[test]
+fn four_arcs_have_matching_clearance_and_horizontal_history() {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.));
+    let at = |s: Side| s.anchor(rect, inset(rect, true));
+    for group in [
+        [Side::Masks, Side::Left, Side::Versions],
+        [Side::Crop, Side::Right, Side::Detail],
+        [Side::Undo, Side::Top, Side::Redo],
+        [Side::Previous, Side::Bottom, Side::Next],
+    ] {
+        let [a, b, c] = group.map(at);
+        assert_eq!(a.distance(b), b.distance(c));
+        assert!(a.distance(b) > 62.);
+    }
+    assert_eq!(at(Side::Undo).y, at(Side::Redo).y);
+    assert_eq!(at(Side::Masks).x - at(Side::Left).x, 4.);
 }

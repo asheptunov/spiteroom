@@ -53,6 +53,15 @@ pub(crate) fn rounded_rim(out: &mut Vec<Shape>, rect: Rect, pointer: Pos2, alpha
     }
 }
 
+// Evaluate proximity at the stationary hit target, never at the displaced lens.
+fn magnet(offset: Vec2, motion: bool) -> (Vec2, f32) {
+    if !motion {
+        return (Vec2::ZERO, 1.);
+    }
+    let pull = falloff(offset.length(), 118.);
+    (offset * (0.10 * pull), 1. + 0.23 * pull)
+}
+
 pub(super) fn lens(
     ui: &Ui,
     c: Pos2,
@@ -71,13 +80,15 @@ pub(super) fn lens(
     } else {
         falloff(c.distance(pointer), 270.)
     };
+    let (shift, scale) = magnet(pointer - c, crate::v2::motion(ui.ctx()));
+    let c = c + shift;
     let light = (pointer - c + vec2(-6., -16.)).normalized();
     let p = ui.painter();
     let intensity = alpha * (0.42 + 0.58 * strength);
     let white = |a| Color32::from_white_alpha(a).gamma_multiply(intensity);
     let ink = Color32::from_gray(if crate::v2::light(ui.ctx()) { 35 } else { 245 })
         .gamma_multiply(alpha * (0.62 + 0.38 * strength));
-    let radius = 24.5 + 1.5 * strength;
+    let radius = 22.5 * scale;
     for (spread, a) in [(5., 10), (2., 22)] {
         p.circle_filled(
             c - light * (1. + strength * 2.),
@@ -88,7 +99,7 @@ pub(super) fn lens(
     if let Some(bg) = frost::backdrop(
         ui.ctx(),
         Rect::from_center_size(c, Vec2::splat(radius * 2.)),
-        26,
+        radius.ceil() as u8,
         intensity,
     ) {
         p.add(bg);
@@ -114,24 +125,39 @@ pub(super) fn lens(
     }
     if focus {
         p.circle_stroke(c, radius + 3., Stroke::new(1.6, ink));
-        p.text(
-            c + vec2(0., 29.),
-            egui::Align2::CENTER_TOP,
-            label,
-            egui::FontId::proportional(14.),
-            ink,
+        let galley = p.layout_no_wrap(label.into(), egui::FontId::proportional(14.), ink);
+        let size = galley.size() + vec2(18., 10.);
+        let dx = 41. + size.x / 2.;
+        let dy = 41. + size.y / 2.;
+        let offset = match side.direction() {
+            Side::Left => vec2(dx, 0.),
+            Side::Right => vec2(-dx, 0.),
+            Side::Top => vec2(0., dy),
+            _ => vec2(0., -dy),
+        };
+        let rect = Rect::from_center_size(c + offset, size);
+        p.rect_filled(
+            rect,
+            14,
+            crate::v2::glass_color(ui.ctx(), 235).gamma_multiply(alpha),
         );
+        p.galley(rect.min + vec2(9., 5.), galley, ink);
     }
-    icon(p, c, side, photo, ink, label);
+    let global = side == Side::Crop && label.contains("Whole image");
+    if global {
+        // The outer frame distinguishes whole-image crop from local sliders.
+        p.circle_stroke(c, radius - 4., Stroke::new(1., ink.gamma_multiply(0.65)));
+    }
+    icon(p, c, side, photo, ink, scale);
 }
 
-fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, label: &str) {
-    let s = Stroke::new(1.8, ink);
-    let at = |x, y| c + vec2(x, y) * 1.15;
+fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, scale: f32) {
+    let s = Stroke::new(1.8 * scale, ink);
+    let at = |x, y| c + vec2(x, y) * (1.15 * scale);
     let line = |a, b| p.line_segment([a, b], s);
     let box_at = |x, y, w, h| {
         p.rect_stroke(
-            Rect::from_center_size(at(x, y), vec2(w, h)),
+            Rect::from_center_size(at(x, y), vec2(w, h) * scale),
             2,
             s,
             StrokeKind::Middle,
@@ -147,19 +173,64 @@ fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, label
         }
         (Side::Left, true) => {
             box_at(0., -2., 16., 12.);
-            if label != "Masks" {
-                p.add(Shape::line(
-                    vec![
-                        at(-7., 2.),
-                        at(-3., -2.),
-                        at(1., 1.),
-                        at(4., -1.),
-                        at(7., 2.),
-                    ],
-                    s,
-                ));
-            }
+            p.add(Shape::line(
+                vec![
+                    at(-7., 2.),
+                    at(-3., -2.),
+                    at(1., 1.),
+                    at(4., -1.),
+                    at(7., 2.),
+                ],
+                s,
+            ));
             line(at(-6., 7.), at(6., 7.));
+        }
+        (Side::Masks, _) => {
+            p.circle_stroke(c, 9.5 * scale, s);
+            line(at(0., -8.), at(0., 8.));
+            line(at(3., -7.), at(3., 7.));
+            line(at(6., -5.), at(6., 5.));
+        }
+        (Side::Versions, _) => {
+            let arc = (0..=26).map(|i| c + Vec2::angled(-3.05 + i as f32 * 0.21) * (9.5 * scale));
+            p.add(Shape::line(arc.collect(), s));
+            p.add(Shape::line(
+                vec![at(-9., -6.), at(-8., 0.), at(-3., -1.)],
+                s,
+            ));
+            p.add(Shape::line(vec![at(0., -4.), c, at(3., 2.)], s));
+        }
+        (Side::Crop, _) => {
+            p.add(Shape::line(vec![at(-5., -9.), at(-5., 5.), at(9., 5.)], s));
+            p.add(Shape::line(vec![at(-9., -5.), at(5., -5.), at(5., 9.)], s));
+        }
+        (Side::Detail, _) => {
+            p.add(Shape::closed_line(
+                vec![at(0., -9.), at(9., 7.), at(-9., 7.)],
+                s,
+            ));
+            line(at(0., -8.), at(0., 7.));
+            line(at(0., 2.), at(3.5, -1.5));
+            line(at(0., 7.), at(5.5, 1.5));
+        }
+        (Side::Undo | Side::Redo, _) => {
+            let dir = if side == Side::Undo { 1. } else { -1. };
+            let point = |x: f32, y| at(x * dir, y);
+            p.add(Shape::line(
+                vec![point(-3., -8.), point(-9., -2.), point(-3., 4.)],
+                s,
+            ));
+            let mut path = vec![point(-9., -2.)];
+            for i in 0..=10 {
+                let angle = (i as f32 / 10. - 1.) * std::f32::consts::FRAC_PI_2;
+                path.push(point(2. + 6. * angle.cos(), 4. + 6. * angle.sin()));
+            }
+            path.push(point(8., 7.));
+            p.add(Shape::line(path, s));
+        }
+        (Side::Previous | Side::Next, _) => {
+            let x = if side == Side::Previous { 3.5 } else { -3.5 };
+            p.add(Shape::line(vec![at(x, -7.), at(-x, 0.), at(x, 7.)], s));
         }
         (Side::Top, true) => {
             for (x, h) in [(-8., 5.), (-4., 12.), (0., 8.), (4., 16.), (8., 6.)] {
@@ -183,13 +254,14 @@ fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, label
             for (x, y) in [(3., -6.), (-4., 0.), (2., 6.)] {
                 line(at(-9., y), at(x - 2., y));
                 line(at(x + 2., y), at(9., y));
-                p.circle_stroke(at(x, y), 2., s);
+                p.circle_stroke(at(x, y), 2. * scale, s);
             }
         }
         (Side::Bottom, true) => {
             let points = (0..10)
                 .map(|i| {
                     c + Vec2::angled(std::f32::consts::PI * (i as f32 / 5. - 0.5))
+                        * scale
                         * if i % 2 == 0 { 10. } else { 5. }
                 })
                 .collect();
@@ -202,4 +274,16 @@ fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, label
             ));
         }
     }
+}
+
+#[test]
+fn lens_magnet_is_local_and_respects_reduced_motion() {
+    assert_eq!(magnet(Vec2::ZERO, true), (Vec2::ZERO, 1.23));
+    let near = vec2(32., 0.);
+    let (shift, scale) = magnet(near, true);
+    assert!((0.0..4.0).contains(&shift.x));
+    assert_eq!(shift.y, 0.);
+    assert!(scale > magnet(vec2(64., 0.), true).1 && scale < 1.23);
+    assert_eq!(magnet(vec2(120., 0.), true), (Vec2::ZERO, 1.));
+    assert_eq!(magnet(near, false), (Vec2::ZERO, 1.));
 }

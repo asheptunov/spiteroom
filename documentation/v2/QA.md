@@ -58,7 +58,7 @@ Check both desktop scales and appearances. These are retest instructions, not a 
 | Glass | Check Open Recent and Rate tooltips for green text during transitions. Inspect the smooth edge lighting, circular aspect lock, thumbnail borders and non-resizable Manage tags window. |
 | Rate and scopes | Check group selection pills, gaps around arrows and More, label margins and the gap between scope and curved corners. |
 | Navigation | Watch the menu open and close from its button. Check the title stays fixed as history changes. Verify File has Undo and Redo, grid actions retain Delete, and the redundant Add menu is gone. |
-| Editing | Check full-width padded tool tabs, sticky section labels, Color Grading heading, no duplicate Detail label, and spacing on the floating numeric slider. Compare edits from Versions and sweep to the left edge. |
+| Editing | Check separate Crop, Adjust and Detail lenses, sticky section labels, Color Grading heading, no duplicate Detail label, and spacing on the floating numeric slider. Compare edits from Versions and sweep to the left edge. |
 | Crop | Check the full rotated print casts a shadow and the edge fades over one physical pixel. |
 | Settings | Relaunch with custom appearance and size. Check right-aligned toggles and dropdown, keyboard group headers, Updates ordering and Developer crash folder and review. Check the opaque icon and removal of the Developer drawing. |
 | Versions | Independently open Versions, History and Snapshots. Check active outline, one-line history, stable snapshot hover, inline rename, cancel, restore and saving history as a snapshot. |
@@ -67,7 +67,7 @@ Check both desktop scales and appearances. These are retest instructions, not a 
 
 ### Design trials
 
-- Compare a right-side arc with a labeled rail for Edit, Masks and Versions. Try undo and redo above them, and keep previous and next by Rate. Test a second cluster on the left only if it simplifies navigation.
-- Explore Light, Color and Detail as peers with collapsible tools inside. Keep a single adjustment UI targeting either the whole image or a clearly named mask. Evaluate dedicated Crop placement and global shortcuts.
+- Open Masks, Photos and Versions from the left. Open Adjust opposite Masks, change a local slider, and verify the whole image stays unchanged. Check Crop shows a second ring and requires confirmation while masking.
+- Test Undo and Redo flanking Scopes, Previous and Next flanking Rate, and single-panel replacement on narrow windows. Check click, hover, keyboard activation and reduced motion.
 - Try reversible mask groups with Add, Subtract and Intersect. Keep source masks editable. Decide how nested groups, per-component inversion, opacity and context-menu combinations should work before changing saved recipes.
 - Rename Range to describe the coverage refinement and prototype a picker, including luminance and color sampling. This limits the affected pixels independently from the adjustment itself.

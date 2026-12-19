@@ -412,3 +412,32 @@ fn gallery_uses_monitor_scale_once_and_restores_classic() {
     assert_eq!(ctx.theme(), egui::Theme::Light);
     assert_eq!(ctx.global_style(), old);
 }
+
+#[test]
+fn arcs_keep_the_mask_active_until_whole_image_crop_is_confirmed() {
+    let (app, _) = app_with_photos(2);
+    let mut h = gallery(app);
+    primary_clicks(&mut h, pos2(160., 125.), 2);
+    let click = |h: &mut Harness<'static, RpeApp>, pos| {
+        h.event(egui::Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            h.step();
+        }
+        h.run_steps(24);
+    };
+    click(&mut h, pos2(60., 343.));
+    assert!(h.state().mask_edit().is_some());
+    click(&mut h, pos2(1225., 410.));
+    h.get_by_label("Edit whole image");
+    assert!(h.state().mask_edit().is_some());
+    click(&mut h, pos2(1221., 343.));
+    h.get_by_label("Crop whole image");
+    assert!(h.state().crop_edit().is_none());
+    assert!(h.state().mask_edit().is_some());
+}
