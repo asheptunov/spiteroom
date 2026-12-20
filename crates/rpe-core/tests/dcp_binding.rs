@@ -1,5 +1,6 @@
 //! Edit and rendering boundaries for explicit V2 camera profiles.
 use rpe_core::{
+    calibration::{MonotoneSpline, BASE_CURVE_XS},
     color::{srgb_gamma, WorkingSpace},
     dcp::{Calibration, CameraInput, CameraProfile, CameraWhite, ProfileId, ResolvedProfile},
     metadata::IDENTITY_COLOR_MATRIX,
@@ -36,6 +37,10 @@ fn raw() -> DecodedRaw {
 }
 
 fn renderer(raw: &DecodedRaw) -> CpuRenderer {
+    renderer_with_curve(raw, None)
+}
+
+fn renderer_with_curve(raw: &DecodedRaw, tone_curve: Option<Vec<[f32; 2]>>) -> CpuRenderer {
     let p = CameraProfile {
         unique_camera_model: "Test Camera".into(),
         name: "Synthetic".into(),
@@ -51,7 +56,7 @@ fn renderer(raw: &DecodedRaw) -> CpuRenderer {
         secondary: None,
         baseline_exposure_offset: Some(-0.5),
         look_table: None,
-        tone_curve: None,
+        tone_curve,
     };
     let mut input = CameraInput::new("Test Camera".into(), CameraWhite::Neutral([1.; 3]));
     input.baseline_exposure = Some(1.);
@@ -61,6 +66,101 @@ fn renderer(raw: &DecodedRaw) -> CpuRenderer {
     CpuRenderer {
         dcp: Some(dcp.into()),
         ..Default::default()
+    }
+}
+
+#[test]
+fn camera_tone_round_trips_with_the_profile_and_defaults_off() {
+    let mut settings = edit();
+    let old = settings.to_json().unwrap();
+    assert!(!old.contains("dcp_camera_tone"));
+    assert!(!DevelopSettings::from_json(&old).unwrap().dcp_camera_tone);
+    settings.dcp_camera_tone = true;
+    assert_eq!(
+        DevelopSettings::from_json(&settings.to_json().unwrap()).unwrap(),
+        settings
+    );
+    settings.set_profile(Profile::Dcp(id()));
+    assert!(settings.dcp_camera_tone);
+    settings.set_profile(Profile::Camera);
+    assert!(!settings.dcp_camera_tone);
+    settings.set_profile(Profile::Dcp(id()));
+    settings.dcp_camera_tone = true;
+    settings.reset();
+    assert!(!settings.dcp_camera_tone);
+    assert_eq!(settings.process_version, ProcessVersion::V2);
+}
+
+#[test]
+fn camera_tone_uses_just_exposure_then_display_curve() {
+    let mut raw = raw();
+    // Leave a neutral patch at the left, add a colored patch to catch
+    // accidental application of Camera default chroma or matrix terms.
+    for row in raw.samples.chunks_exact_mut(raw.width).step_by(2) {
+        for sample in row[16..].iter_mut().step_by(2) {
+            *sample = 760;
+        }
+    }
+    let mut cpu = renderer(&raw);
+    let params = RenderParams::full();
+    let head = cpu.working_image(&raw, &params, None).unwrap();
+    let mut s = edit();
+    s.exposure = -0.25;
+    // Isolate the display transform from spatial processing on this tiny chart.
+    s.color_nr = 0.;
+    s.sharpen.amount = 0.;
+    let old = cpu.render(&raw, &s, &params).unwrap().image;
+    cpu.calibration.base_exposure_ev = 0.75;
+    cpu.calibration.base_curve = [0., 0.04, 0.14, 0.26, 0.43, 0.72, 0.92, 1.];
+    assert_eq!(cpu.render(&raw, &s, &params).unwrap().image, old);
+    s.dcp_camera_tone = true;
+    let full = cpu.render(&raw, &s, &params).unwrap().image;
+    assert_ne!(old, full);
+    // Neutral sensor patch at 1/8, with +1 file, -0.5 profile, +0.75
+    // camera and -0.25 user stops. The display curve follows gamma.
+    let curve = MonotoneSpline::new(&BASE_CURVE_XS, &cpu.calibration.base_curve);
+    let expected = (255. * curve.eval(srgb_gamma(0.25))).round() as u8;
+    assert_eq!(&full.rgba[..4], &[expected, expected, expected, 255]);
+    assert_ne!(full.rgba[4 * 24], full.rgba[4 * 24 + 1]);
+    cpu.calibration.wb_trim = [2., 0.5];
+    cpu.calibration.look_matrix = [[0.; 3]; 3];
+    cpu.calibration.base_chroma = 0.;
+    cpu.calibration.chroma_by_luma = [0.; 4];
+    cpu.calibration.exposure_shoulder = [0., 4.];
+    assert_eq!(
+        cpu.render_working_checked(&head, &raw, &s, None)
+            .unwrap()
+            .unwrap(),
+        full
+    );
+}
+
+#[test]
+fn an_embedded_curve_or_builtin_profile_always_ignores_camera_tone() {
+    let raw = raw();
+    let params = RenderParams::full();
+    for curve in [
+        vec![[0., 0.], [1., 1.]],
+        vec![[0., 0.], [0.5, 0.7], [1., 1.]],
+    ] {
+        let cpu = renderer_with_curve(&raw, Some(curve));
+        let mut s = edit();
+        let before = cpu.render(&raw, &s, &params).unwrap().image;
+        s.dcp_camera_tone = true;
+        assert_eq!(cpu.render(&raw, &s, &params).unwrap().image, before);
+    }
+    let cpu = renderer(&raw);
+    for process_version in [ProcessVersion::V1, ProcessVersion::V2] {
+        for profile in Profile::ALL {
+            let mut s = DevelopSettings {
+                profile,
+                process_version,
+                ..Default::default()
+            };
+            let before = cpu.render(&raw, &s, &params).unwrap().image;
+            s.dcp_camera_tone = true;
+            assert_eq!(cpu.render(&raw, &s, &params).unwrap().image, before);
+        }
     }
 }
 
@@ -133,6 +233,33 @@ fn stale_wrong_and_unresolved_bindings_never_revert_to_a_builtin() {
     raw.metadata.model = "Camera".into();
     raw.metadata.wb_coeffs[2] = 2.;
     rejected(&cpu, &raw, &edit());
+}
+
+#[test]
+fn precision_sharpening_uses_the_bound_profile_for_pixels_and_overlay() {
+    let mut raw = raw();
+    for (i, pixel) in raw.samples.iter_mut().enumerate() {
+        *pixel = if i % raw.width < 16 { 120 } else { 680 };
+    }
+    let cpu = renderer(&raw);
+    let mut s = edit();
+    s.float_sharpen = true;
+    s.sharpen.amount = 90.;
+    s.sharpen.masking = 50.;
+    s.color_nr = 60.;
+    s.color_smoothness = 85.;
+    let mut mask = Mask::from_geometry(MaskGeometry::raster_from_coverage(2, 2, &[0., 1., 0., 1.]));
+    mask.adjustments.sharpness = 45.;
+    s.masks.push(mask);
+    let p = RenderParams::full();
+    let head = cpu.working_image(&raw, &p, None).unwrap();
+    let expected = cpu.render(&raw, &s, &p).unwrap().image;
+    assert_eq!(cpu.render_working(&head, &raw, &s, None).unwrap(), expected);
+    let overlay = cpu.render_sharpen_mask(&head, &raw, &s, None).unwrap();
+    assert!(overlay.rgba.chunks_exact(4).any(|px| px[0] > 0));
+    let missing = CpuRenderer::default();
+    assert!(missing.render_sharpen_mask(&head, &raw, &s, None).is_none());
+    assert!(missing.render(&raw, &s, &p).is_err());
 }
 
 #[test]

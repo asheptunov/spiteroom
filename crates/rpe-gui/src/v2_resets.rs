@@ -29,6 +29,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
     };
     let mut detail = w.ai_denoise != d.ai_denoise
         || w.sharpen != d.sharpen
+        || w.float_sharpen != d.float_sharpen
         || w.luma_nr != d.luma_nr
         || w.luma_detail != d.luma_detail
         || w.luma_contrast != d.luma_contrast
@@ -48,6 +49,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.spatial_dehaze != d.spatial_dehaze
         || w.color_grade != d.color_grade
         || w.profile != d.profile
+        || w.dcp_camera_tone != d.dcp_camera_tone
         || w.white_balance != d.white_balance;
     if let Some(e) = app.mask_edit() {
         adjust = false;
@@ -270,6 +272,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         Some(Side::Right) => {
             next = DevelopSettings {
                 sharpen: next.sharpen,
+                float_sharpen: next.float_sharpen,
                 ai_denoise: next.ai_denoise,
                 color_nr: next.color_nr,
                 color_detail: next.color_detail,
@@ -285,6 +288,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         }
         Some(Side::Detail) => {
             next.sharpen = defaults.sharpen;
+            next.float_sharpen = defaults.float_sharpen;
             next.ai_denoise = defaults.ai_denoise;
             next.color_nr = defaults.color_nr;
             next.color_detail = defaults.color_detail;
@@ -354,6 +358,28 @@ mod tests {
     }
 
     #[test]
+    fn float_sharpen_resets_with_detail_only_and_supports_undo() {
+        let (mut app, _) = app_in_develop();
+        let w = app.develop.working_mut();
+        w.upgrade_process();
+        w.float_sharpen = true;
+        app.commit_edit();
+        let ctx = Context::default();
+        availability(&app, &ctx);
+        assert!(ctx
+            .data(|d| d.get_temp::<bool>(key().with(Side::Detail)))
+            .unwrap());
+        reset(&mut app, Some(Side::Right), None);
+        assert!(app.develop.working().uses_float_sharpen());
+        reset(&mut app, Some(Side::Detail), None);
+        assert!(!app.develop.working().uses_float_sharpen());
+        app.undo();
+        assert!(app.develop.working().uses_float_sharpen());
+        reset(&mut app, None, None);
+        assert!(!app.develop.working().uses_float_sharpen());
+    }
+
+    #[test]
     fn reset_detail_restores_luma_tuning_and_light_reset_preserves_it() {
         let (mut app, _) = app_in_develop();
         let w = app.develop.working_mut();
@@ -379,8 +405,16 @@ mod tests {
         app.commit_edit();
         for target in [Some(Side::Right), Some(Side::Versions), None] {
             app.develop.working_mut().contrast = 42.;
+            app.develop
+                .working_mut()
+                .set_profile(rpe_core::Profile::Dcp(
+                    rpe_core::dcp::ProfileId::from_sha256([4; 32]),
+                ));
+            app.develop.working_mut().dcp_camera_tone = true;
             reset(&mut app, target, None);
             assert_eq!(app.develop.working().contrast, 0.);
+            assert_eq!(app.develop.working().profile, rpe_core::Profile::Camera);
+            assert!(!app.develop.working().dcp_camera_tone);
             assert_eq!(
                 app.develop.working().process_version,
                 rpe_core::ProcessVersion::V2

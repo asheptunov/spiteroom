@@ -310,6 +310,8 @@ fn rating_groups_have_larger_gaps_than_adjacent_stars() {
     assert!(rect("Pick").left() - rect("5★").right() > gap + 8.);
     assert!(rect("Red").left() - rect("Unflag").right() > gap + 8.);
     assert_eq!(rect("Red").center().y, rect("1★").center().y);
+    assert!(rect("Auto-advance").left() - rect("Clear rating").right() >= 9.);
+    assert!((rect("1★").left() - (520. - rect("Auto-advance").right())).abs() < 2.);
 }
 
 #[test]
@@ -388,4 +390,29 @@ fn history_arrows_apply_develop_edits_without_opening_an_editor() {
     assert_eq!(photo_actions(&app), [false, true, false, false]);
     photo_action(&mut app, Side::Redo);
     assert_eq!(app.develop.working().shadows, 0.25);
+}
+
+#[test]
+fn gallery_edge_fades_only_cover_overflow_and_use_the_table_color() {
+    let ctx = egui::Context::default();
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        ctx.set_theme(theme);
+        for (height, expected) in [(120., 0), (620., 1)] {
+            let out = ctx.run_ui(Default::default(), |ui| {
+                let outer = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(800., 600.));
+                fade_edges(ui, outer, 60., height);
+            });
+            let mut count = 0;
+            for shape in out.shapes {
+                if let egui::Shape::Mesh(mesh) = shape.shape {
+                    assert_eq!(
+                        mesh.vertices[0].color,
+                        crate::v2::workspace_frame(&ctx).fill
+                    );
+                    count += 1;
+                }
+            }
+            assert_eq!(count, expected);
+        }
+    }
 }

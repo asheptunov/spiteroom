@@ -253,6 +253,9 @@ enum DevelopAction {
         /// Copy a matching local camera profile beside the catalog and use it for this V2 edit.
         #[arg(long, value_name = "FILE", conflicts_with = "profile")]
         dcp: Option<PathBuf>,
+        /// Use Camera default brightness and contrast with a V2 local profile that has no tone curve.
+        #[arg(long)]
+        camera_tone: Option<bool>,
         /// Use V2 for this edit. The first use updates the catalog after a backup.
         #[arg(long)]
         upgrade_v2: bool,
@@ -940,6 +943,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             id,
             profile,
             dcp,
+            camera_tone,
             upgrade_v2,
             exposure,
             contrast,
@@ -983,22 +987,32 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             if upgrade_v2 {
                 d.upgrade_process();
             }
-            if let Some(selected) = dcp {
+            if let Some(p) = profile {
+                d.set_profile(p);
+            }
+            if dcp.is_some() || camera_tone == Some(true) {
                 if d.process_version != rpe_core::ProcessVersion::V2 {
                     anyhow::bail!(
                         "Use --upgrade-v2 to enable a local camera profile for this edit."
                     );
+                }
+                if dcp.is_none() && !matches!(d.profile, Profile::Dcp(_)) {
+                    return Err(rpe_catalog::dcp::ProfileError::NoSelection.into());
                 }
                 let catalog_path = catalog
                     .path()
                     .context("A local camera profile needs an on-disk catalog.")?;
                 let metadata = rpe_core::probe_frame(&a.path, a.frame_index as usize)?;
                 let input = rpe_core::raw::dcp_input(&a.path, &metadata)?;
-                rpe_catalog::dcp::ProfileStore::for_catalog(catalog_path)
-                    .bind(&mut d, &input, &selected)?;
-            }
-            if let Some(p) = profile {
-                d.profile = p;
+                rpe_catalog::dcp::ProfileStore::for_catalog(catalog_path).select(
+                    &mut d,
+                    &input,
+                    dcp.as_deref(),
+                    camera_tone,
+                )?;
+            } else if camera_tone == Some(false) {
+                // Turning it off must work with an offline RAW or missing profile.
+                d.dcp_camera_tone = false;
             }
             if let Some(v) = exposure {
                 d.exposure = v;
@@ -1235,7 +1249,7 @@ fn apply_set(settings: &mut DevelopSettings, set: &[String]) -> Result<()> {
             .ok_or_else(|| anyhow!("--set expects field=value, got '{entry}'"))?;
         let field = field.trim();
         if field == "profile" {
-            settings.profile = value.parse().map_err(|e: String| anyhow!(e))?;
+            settings.set_profile(value.parse().map_err(|e: String| anyhow!(e))?);
             continue;
         }
         let v: f32 = value
@@ -1261,6 +1275,9 @@ fn print_develop(d: &DevelopSettings) {
     }
     if d.profile != Profile::default() {
         println!("  profile       : {}", d.profile);
+        if d.dcp_camera_tone && matches!(d.profile, Profile::Dcp(_)) {
+            println!("  camera tone   : on");
+        }
     }
     match d.white_balance {
         WhiteBalance::AsShot => println!("  white balance : as-shot"),

@@ -143,3 +143,17 @@ Track each row through implementation, automated verification and hands-on check
 - Select Copy edits with Ctrl+Shift+B on Windows or Command+Shift+B on macOS. Choose groups, select targets and paste with Ctrl+Shift+P or Command+Shift+P. The clipboard lasts for the session. Check a non-primary version and a rotated RAW preview. Embedded preview orientation and the white balance picker on highly stylized rendered RGB need visual checks.
 - Drag scope labels onto their destination scopes. Waveform resolution adapts in steps. Histogram bins stay fixed. Check readability at 150% and with motion and blur disabled.
 - Keep explicit crop confirmation while masking also limits access to Versions. Before is a toggle. Confirm this interaction with touch. Test AI download interruption and retry with a real model. No live crash submissions or destructive operations on a user catalog are part of these checks.
+
+## Patina QA pass
+
+| Area | Request | Verification |
+| --- | --- | --- |
+| Gallery | Remove edge bands on empty margins and during zoom. Preserve fading on scrolling photos. Open photo(s) in Properties. | Overflow and empty margins tested in both themes. |
+| Import | Checkbox selection, drag, Ctrl and Shift. Clarify shared burst sources and extracted files. | Checkbox and sweep tests passed, including duplicates, reversal and modifiers. |
+| Settings and recovery | Center Copy icon. Use application version wording in the update result. | Mock update checks passed. Check icon optically at high DPI. |
+| Denoise | Clarify local processing. Stabilize estimates and show suitable units. | Tested unit changes, throttling, restart and completion with simulated progress. |
+| Color | Keep grading on one line. Align white balance controls, tint sliders and channel buttons. | Grading row tested at 385 points. Check colors at display scale. |
+| Picker | Show magnified pixels and a dropper cursor, vacate the button and support Escape. | Zoom and edge sampling and cancellation tested. |
+| Crop and masks | Remove empty space. Show Combine before opacity with no internal divider. | Crop and mask suites passed. Check visual spacing in the editor. |
+| Versions | Left-align relative times. Fit thumbnail glass to cropped images. | Version and snapshot tests passed. Check portrait and panorama crops visually. |
+| Editor | Fade Back with the title. Space, align and label the controls beside auto-advance. | Idle header, navigation and rating control tests passed. |

@@ -1,5 +1,5 @@
 //! Shared geometry keeps icons independent of the installed symbol fonts.
-use egui::{vec2, Color32, Id, Rect, Response, Shape, Stroke, StrokeKind, Ui, Vec2};
+use egui::{vec2, Color32, Rect, Response, Shape, Stroke, StrokeKind, Ui, Vec2};
 
 pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
     let (rect, r) = ui.allocate_exact_size(Vec2::splat(32.), egui::Sense::click());
@@ -12,6 +12,8 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
     let active = r.is_pointer_button_down_on() || glyph == "unpin";
     let ink = if glyph == "trash" {
         Color32::from_rgb(255, 126, 124)
+    } else if super::light(ui.ctx()) {
+        Color32::from_gray(35)
     } else {
         Color32::from_gray(246)
     };
@@ -21,11 +23,6 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
         } else {
             0.
         };
-    let ink = if super::light(ui.ctx()) && glyph != "trash" {
-        Color32::from_gray(35)
-    } else {
-        ink
-    };
     let glass = if active { 80 } else { 26 + (lit * 40.) as u8 };
     if let Some(bg) = crate::v2_glass::frost::backdrop(
         ui.ctx(),
@@ -69,10 +66,8 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
     let pt = |x: f32, y: f32| c + vec2(x, y) * scale;
     let stroke = Stroke::new(1.7, ink);
     let line = |points: &[(f32, f32)]| {
-        p.add(Shape::line(
-            points.iter().map(|&(x, y)| pt(x, y)).collect(),
-            stroke,
-        ));
+        let path = points.iter().map(|&(x, y)| pt(x, y)).collect();
+        p.add(Shape::line(path, stroke));
     };
     match glyph {
         "rows" | "columns" => {
@@ -91,12 +86,19 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
             }
         }
         "copy" => {
-            line(&[(-4., 3.), (-7., 3.), (-7., -8.), (3., -8.), (3., -5.)]);
+            line(&[
+                (-5., 2.),
+                (-7., 2.),
+                (-7., -6.),
+                (-6., -7.),
+                (2., -7.),
+                (2., -5.),
+            ]);
             p.rect_stroke(
-                Rect::from_center_size(c + vec2(2., 2.), vec2(10., 12.)),
+                Rect::from_center_size(pt(2., 2.), Vec2::splat(10. * scale)),
                 2,
                 stroke,
-                StrokeKind::Inside,
+                StrokeKind::Middle,
             );
         }
         "download" => {
@@ -104,6 +106,7 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
             line(&[(-5., -2.), (0., 3.), (5., -2.)]);
             line(&[(-7., 7.), (7., 7.)]);
         }
+        "empty-dropper" => {}
         "dropper" => {
             line(&[
                 (-8., 8.),
@@ -289,112 +292,12 @@ pub(crate) fn toggle(
     r
 }
 
-/// Keep the selection visible while the highlight moves between actual laid-out cells.
-pub(crate) fn segment<T: Copy + PartialEq>(
+// Import is the exception to the switch convention. A check marks what
+// will be included in this batch, including the choices on each thumbnail.
+pub(crate) fn import_check(
     ui: &mut Ui,
-    id: Id,
-    current: T,
-    choices: &[(T, &str)],
-) -> Option<T> {
-    segment_icons(ui, id, current, choices, None)
-}
-pub(crate) fn segment_icons<T: Copy + PartialEq>(
-    ui: &mut Ui,
-    id: Id,
-    current: T,
-    choices: &[(T, &str)],
-    glyph: Option<fn(&Ui, egui::Pos2, T)>,
-) -> Option<T> {
-    let extra = if glyph.is_some() { 24. } else { 0. };
-    let bg = ui.painter().add(Shape::Noop);
-    let mut clicked = None;
-    let origin = ui.next_widget_position();
-    let duration = if super::motion(ui.ctx()) { 0.155 } else { 0. };
-    let light = super::light(ui.ctx());
-    let tint = |a| {
-        if light {
-            Color32::from_black_alpha(a)
-        } else {
-            Color32::from_white_alpha(a)
-        }
-    };
-    let mut target = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 3.;
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let desired = choices
-            .iter()
-            .map(|(_, label)| {
-                ui.painter()
-                    .layout_no_wrap((*label).into(), font.clone(), Color32::WHITE)
-                    .size()
-                    .x
-                    + 22.
-                    + extra
-            })
-            .collect::<Vec<_>>();
-        let spare =
-            ((ui.available_width() + 3. - desired.iter().sum::<f32>()) / choices.len() as f32 - 3.)
-                .clamp(0., 36.);
-        for (&(value, label), width) in choices.iter().zip(desired) {
-            let hover = ui.painter().add(Shape::Noop);
-            let (rect, r) = ui.allocate_exact_size(vec2(width + spare, 36.), egui::Sense::click());
-            let label_rect = ui.painter().text(
-                rect.center() + vec2(extra * 0.5, 0.),
-                egui::Align2::CENTER_CENTER,
-                label,
-                font.clone(),
-                ui.visuals().text_color(),
-            );
-            if let Some(draw) = glyph {
-                draw(ui, label_rect.left_center() - vec2(15., 0.), value);
-            }
-            let glow = ui.ctx().animate_bool_with_time(
-                r.id.with("hover"),
-                r.hovered() || r.has_focus(),
-                duration,
-            );
-            if glow > 0. {
-                ui.painter().set(
-                    hover,
-                    Shape::rect_filled(r.rect, 18, tint((glow * 28.) as u8)),
-                );
-            }
-            r.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::Button,
-                    ui.is_enabled(),
-                    value == current,
-                    label,
-                )
-            });
-            if r.has_focus() {
-                ui.painter().rect_stroke(
-                    r.rect,
-                    18,
-                    Stroke::new(1.5, Color32::WHITE),
-                    StrokeKind::Inside,
-                );
-            }
-            if value == current {
-                target = Some(r.rect);
-            }
-            if r.clicked() {
-                clicked = Some(value);
-            }
-        }
-    });
-    if let Some(rect) = target {
-        let lerp = |k, v| ui.ctx().animate_value_with_time(id.with(k), v, duration);
-        let r = Rect::from_min_size(
-            origin
-                + vec2(
-                    lerp(0, rect.min.x - origin.x),
-                    lerp(1, rect.min.y - origin.y),
-                ),
-            vec2(lerp(2, rect.width()), rect.height()),
-        );
-        ui.painter().set(bg, Shape::rect_filled(r, 20, tint(39)));
-    }
-    clicked
+    checked: &mut bool,
+    label: impl Into<egui::WidgetText>,
+) -> Response {
+    ui.checkbox(checked, label)
 }

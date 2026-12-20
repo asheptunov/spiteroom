@@ -10,6 +10,8 @@ pub(crate) mod dialog;
 #[path = "ui_import_drop.rs"]
 mod drop;
 pub(crate) use drop::drop_files;
+#[path = "ui_import_selection.rs"]
+mod selection;
 
 impl RpeApp {
     /// Draw the import dialog: a source row (picker + manual path), an options
@@ -79,7 +81,7 @@ impl RpeApp {
 
             let mut options = |ui: &mut egui::Ui, ov: &mut ImportOverlay| {
                 let before = ov.recursive;
-                crate::v2::toggle(ui, &mut ov.recursive, "Include subfolders");
+                crate::v2::import_check(ui, &mut ov.recursive, "Include subfolders");
                 if ov.recursive != before {
                     rescan = true;
                 }
@@ -89,45 +91,32 @@ impl RpeApp {
                     ui.separator();
                 }
 
-                ui.strong("Burst files");
+                ui.strong("RAW bursts");
                 {
-                    use rpe_catalog::RollPolicy;
-                    let label = match ov.rolls {
-                        RollPolicy::Unpack => "unpack every frame",
-                        RollPolicy::First => "first frame only",
-                        RollPolicy::Skip => "skip roll files",
-                    };
+                    use rpe_catalog::RollPolicy::{First, Skip, Unpack};
+                    let choices = [
+                        (Unpack, true, "All frames as separate DNGs", "Save one DNG per frame. This requires extra storage."),
+                        (Unpack, false, "All frames in one file", "Edit frames individually while keeping them together in the burst file."),
+                        (First, false, "First frame only", "Import only the first frame. Keep the entire burst file."),
+                        (Skip, false, "Skip bursts", "Ignore multi-frame burst files during import."),
+                    ];
+                    let mut choice = (ov.rolls, ov.rolls == Unpack && ov.extract_frames);
+                    let (_, _, label, hint) = choices
+                        .iter()
+                        .copied()
+                        .find(|(policy, extract, ..)| (*policy, *extract) == choice)
+                        .expect("every burst mode has a label");
                     egui::ComboBox::from_id_salt("import_rolls")
                         .selected_text(label)
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut ov.rolls,
-                                RollPolicy::Unpack,
-                                "unpack every frame",
-                            );
-                            ui.selectable_value(
-                                &mut ov.rolls,
-                                RollPolicy::First,
-                                "first frame only",
-                            );
-                            ui.selectable_value(&mut ov.rolls, RollPolicy::Skip, "skip roll files");
+                            for (policy, extract, title, help) in choices {
+                                ui.selectable_value(&mut choice, (policy, extract), title)
+                                    .on_hover_text(help);
+                            }
                         })
                         .response
-                        .on_hover_text("Choose how many frames to import from each RAW burst.");
-
-                    // Extraction only makes sense when unpacking every
-                    // frame — First/Skip keep the container, so there's
-                    // nothing to split.
-                    let can_extract = ov.rolls == RollPolicy::Unpack;
-                    ui.add_enabled_ui(can_extract, |ui| {
-                        crate::v2::toggle(ui,&mut ov.extract_frames, "Extract each frame to its own file")
-                            .on_hover_text(
-                                "Save each frame as a separate DNG. This needs extra storage. When adding in place, Spiteroom moves the original burst to the Trash or Recycle Bin after verifying every frame. Copy keeps the original.",
-                            );
-                    });
-                    if !can_extract {
-                        ov.extract_frames = false;
-                    }
+                        .on_hover_text(hint);
+                    (ov.rolls, ov.extract_frames) = choice;
                 }
                 if gallery {
                     ui.add_space(10.);
@@ -162,7 +151,7 @@ impl RpeApp {
                     ui.add(
                         crate::v2::field(&mut ov.copy_dest).hint_text("copy destination folder"),
                     );
-                    crate::v2::toggle(ui, &mut ov.dated, "Dated subfolders").on_hover_text(
+                    crate::v2::import_check(ui, &mut ov.dated, "Dated subfolders").on_hover_text(
                         "Organize copies by capture date in YYYY/YYYY-MM-DD folders",
                     );
                 }
@@ -172,12 +161,14 @@ impl RpeApp {
                     ui.separator();
                 }
 
-                if gallery
-                    && ov.extract_frames
-                    && !ov.copy
-                    && ov.rolls == rpe_catalog::RollPolicy::Unpack
-                {
-                    ui.small("After extraction, verified bursts move to the Trash or Recycle Bin. Choose Copy to keep the originals.");
+                if ov.extract_frames {
+                    if ov.copy {
+                        ui.small(
+                            "Separate DNGs need extra space. Copy keeps the original burst files.",
+                        );
+                    } else {
+                        ui.small("After verifying the DNGs, Spiteroom moves the original bursts to the Trash or Recycle Bin. Choose Copy to keep them.");
+                    }
                 }
                 // --- selection summary + bulk toggles ---
                 let total = ov.rows.len();
@@ -198,11 +189,13 @@ impl RpeApp {
                 }
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Check all").clicked() {
+                        selection::reset(ctx);
                         for (c, checked) in &mut ov.rows {
                             *checked = !c.already_imported;
                         }
                     }
                     if ui.button("Uncheck all").clicked() {
+                        selection::reset(ctx);
                         for (_, checked) in &mut ov.rows {
                             *checked = false;
                         }
@@ -264,13 +257,7 @@ impl RpeApp {
                 // costs a viewport's worth of work rather than a sweep over
                 // every file. `ThumbStore::pump` asks for the repaints that
                 // let finished decodes land.
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for (cand, checked) in &mut ov.rows {
-                            import_cell(ui, thumbs, cand, checked);
-                        }
-                    });
-                });
+                selection::grid(ui, ov, thumbs);
             };
             if gallery {
                 let rect = ui.available_rect_before_wrap();
@@ -326,6 +313,9 @@ impl RpeApp {
             }
         }
         // The overlay borrow ends here; everything below needs all of `self`.
+        if rescan || do_import || cancel || !keep_open {
+            selection::reset(ctx);
+        }
         if rescan && (!gallery || !drop::rescan(ctx, &self.session.catalog, ov)) {
             self.import_flow.rescan(&self.session.catalog);
         }
