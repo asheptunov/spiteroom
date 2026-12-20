@@ -1,10 +1,12 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from PIL import Image
 
 from lightroom_corpus import CASES, check
+from score_lightroom_tone import score
 
 
 class CorpusTest(unittest.TestCase):
@@ -59,6 +61,22 @@ class CorpusTest(unittest.TestCase):
                 self.manifest.write_text(original.replace(old, new), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     check(self.root, [])
+
+    @patch("score_lightroom_tone.subprocess.run")
+    def test_recovery_settings_and_metric_validation(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = (
+            "Loading reference ...\nParity (24x16 render vs 24x16 reference):\n"
+            "  ΔE  mean / p95 / max : 1.10 / 2.00 / 5.00\n"
+            "  tone  (ΔL* RMS) : 0.80\n  color (Δa*b* RMS) : 1.00\n"
+        )
+        score(self.root, ["recovery"], "local cli")
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args.args[0][-4:],
+                         ["--set", "highlights=-100", "--set", "shadows=100"])
+        run.return_value.stdout = "missing measurements"
+        with self.assertRaisesRegex(ValueError, "missing parity metric"):
+            score(self.root, ["default"], "local cli")
 
 
 if __name__ == "__main__":

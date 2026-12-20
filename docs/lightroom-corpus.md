@@ -56,7 +56,18 @@ nonempty RAWs. The export check decodes RGB JPEGs and compares pixel dimensions 
 cases per ID. It cannot verify slider settings, color space, absolute native size or RAW integrity.
 Inspect these separately before accepting a reference.
 
-For example, compare one recovery export using the existing CLI.
+## Compare tone batches
+
+Build the CLI and run the default pass first. Omit `--case default` to score all four tone
+batches. Supply the native executable path on Windows (`target/release/rpe.exe`). The report
+prints per-image results and equal-weight means of each photo's CLI scores by camera and split.
+
+```sh
+cargo build --release -p rpe-cli
+python scripts/score_lightroom_tone.py "PATH_TO_SET" --rpe target/release/rpe --case default
+```
+
+To inspect a single recovery export directly, run the existing CLI.
 
 ```sh
 rpe parity "PATH_TO_SET/RAW/SR001.ARW" "PATH_TO_SET/Exports/recovery/SR001.jpg" --set highlights=-100 --set shadows=100
