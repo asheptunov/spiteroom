@@ -12,6 +12,7 @@
 pub const APP_NAME: &str = "Spiteroom";
 
 /// Splash / masthead art: the cat with the wordmark, so it stands alone.
+#[cfg(test)]
 pub const SPLASH_PNG: &[u8] = include_bytes!("../../../assets/brand/splash.png");
 
 /// The fuller pose used in About, which carries the artist's credit mark.
@@ -101,16 +102,6 @@ pub fn eye_band(ui: &mut egui::Ui, text_height: f32) {
         egui::vec2(height * aspect, height),
         EYE_BAND_MARGIN,
     );
-}
-
-/// Draw the wordmark masthead at `width`, preserving the art's aspect.
-///
-/// Used where the brand needs room to read rather than a small mark -- the
-/// catalog-recovery screen, which stands in for the whole app.
-pub fn masthead(ui: &mut egui::Ui, width: f32) {
-    let art = texture(ui.ctx(), "brand_splash", SPLASH_PNG);
-    let aspect = art.size()[1] as f32 / art.size()[0] as f32;
-    art_on_plate(ui, &art, egui::vec2(width, width * aspect));
 }
 
 /// Load a bundled PNG as an egui texture, reusing it across frames.
