@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update", "crates/rpe-ai", "crates/rpe-diagnostics", "crates/rpe-intake"]
+members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update", "crates/rpe-ai", "crates/rpe-diagnostics", "crates/rpe-intake", "crates/rpe-icc"]
 # `tools/arch-budget` is a lint tool, not part of the product. Excluding it
 # keeps `syn` out of the shipped dependency tree and keeps `cargo build/test
 # --workspace` from compiling it on every run. `scripts/ci/jobs/arch.sh` lints,
@@ -28,6 +28,7 @@ future_incompatible = { level = "deny", priority = -1 }
 [workspace.dependencies]
 # Internal crates
 rpe-core = { path = "crates/rpe-core" }
+rpe-icc = { path = "crates/rpe-icc" }
 rpe-catalog = { path = "crates/rpe-catalog" }
 rpe-diagnostics = { path = "crates/rpe-diagnostics" }
 rpe-intake = { path = "crates/rpe-intake" }
@@ -37,6 +38,8 @@ rpe-ai = { path = "crates/rpe-ai" }
 # RAW decoding + image handling
 rawler = "0.7"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# ICC transforms use the same CMS version and default features as image.
+moxcms = "0.8.1"
 
 # Serialization / persistence
 serde = { version = "1", features = ["derive"] }

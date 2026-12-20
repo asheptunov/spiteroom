@@ -48,6 +48,7 @@ crate_fan_out = 8
 # an unranked crate is reported rather than silently skipped.
 [layering.ranks]
 rpe-core = 0
+rpe-icc = 0
 rpe-ai = 0
 rpe-update = 0
 rpe-diagnostics = 0
