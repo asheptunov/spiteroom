@@ -21,7 +21,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Changed
 
-- Develop: V2 manual noise reduction reduces color spill where bright subjects meet darker backgrounds.
+- Develop: V2 Color noise reduction preserves the colors of small lights and reduces color spill where bright subjects meet darker backgrounds.
 - Develop: See noise reduction changes sooner at 1:1 and when adjusting Color or Color Smoothness in Fit view.
 - Develop: With As Shot white balance, new Adaptive tone edits reduce color casts in blown highlights along the right and bottom edges.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.

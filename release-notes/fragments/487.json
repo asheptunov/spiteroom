@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "V2 manual noise reduction reduces color spill where bright subjects meet darker backgrounds."
+  "summary": "V2 Color noise reduction preserves the colors of small lights and reduces color spill where bright subjects meet darker backgrounds."
 }
