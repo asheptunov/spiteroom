@@ -1,0 +1,240 @@
+//! Edit and rendering boundaries for explicit V2 camera profiles.
+use rpe_core::{
+    color::{srgb_gamma, WorkingSpace},
+    dcp::{Calibration, CameraInput, CameraProfile, CameraWhite, ProfileId, ResolvedProfile},
+    metadata::IDENTITY_COLOR_MATRIX,
+    CoreError, CpuRenderer, DecodedRaw, DevelopSettings, Mask, MaskGeometry, ProcessVersion,
+    Profile, RenderParams, Renderer, WhiteBalance,
+};
+
+fn edit() -> DevelopSettings {
+    DevelopSettings {
+        process_version: ProcessVersion::V2,
+        profile: Profile::Dcp(id()),
+        ..Default::default()
+    }
+}
+
+fn id() -> ProfileId {
+    ProfileId::from_sha256([0xab; 32])
+}
+
+fn raw() -> DecodedRaw {
+    DecodedRaw {
+        metadata: serde_json::from_value(serde_json::json!({
+            "make":"Test","model":"Camera","orientation":"Normal","width":32,"height":16,
+            "cfa_pattern":"RGGB","bits_per_sample":12,"white_level":4096,
+            "black_levels":[0,0,0,0],"wb_coeffs":[1,1,1,1]
+        }))
+        .unwrap(),
+        width: 32,
+        height: 16,
+        samples: vec![512; 512],
+        dng_baseline_ev: Some(1.),
+        as_shot_estimate: Default::default(),
+    }
+}
+
+fn renderer(raw: &DecodedRaw) -> CpuRenderer {
+    let p = CameraProfile {
+        unique_camera_model: "Test Camera".into(),
+        name: "Synthetic".into(),
+        copyright: None,
+        calibration_signature: None,
+        embed_policy: None,
+        primary: Calibration {
+            illuminant: 21,
+            color_matrix: IDENTITY_COLOR_MATRIX,
+            forward_matrix: Some(WorkingSpace::LinearProPhoto.to_xyz_matrix()),
+            hue_sat_map: None,
+        },
+        secondary: None,
+        baseline_exposure_offset: Some(-0.5),
+        look_table: None,
+        tone_curve: None,
+    };
+    let mut input = CameraInput::new("Test Camera".into(), CameraWhite::Neutral([1.; 3]));
+    input.baseline_exposure = Some(1.);
+    let dcp = ResolvedProfile::new(id(), p, input, raw).unwrap();
+    assert_eq!(dcp.id(), id());
+    assert_eq!(dcp.name(), "Synthetic");
+    CpuRenderer {
+        dcp: Some(dcp.into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn only_canonical_ids_in_v2_edits() {
+    let mut settings = edit();
+    let json = settings.to_json().unwrap();
+    assert_eq!(DevelopSettings::from_json(&json).unwrap(), settings);
+    assert_eq!(
+        settings.profile.to_string(),
+        format!("dcp:{}", "ab".repeat(32))
+    );
+    let mut v = serde_json::from_str::<serde_json::Value>(&json).unwrap();
+    assert_eq!(v["profile"], serde_json::json!({"dcp":"ab".repeat(32)}));
+    for bad in [
+        "../profile".to_string(),
+        r"C:\temp\bad.dcp".into(),
+        "A".repeat(64),
+        "x".repeat(64),
+        "0".repeat(63),
+        "a".repeat(65),
+        "ö".repeat(32),
+    ] {
+        v["profile"]["dcp"] = serde_json::json!(bad);
+        assert!(DevelopSettings::from_json(&v.to_string()).is_err());
+    }
+    assert!(DevelopSettings::from_json(&json.replace("v2", "v1")).is_err());
+    settings.process_version = ProcessVersion::V1;
+    assert!(settings.to_json().is_err());
+    settings.reset();
+    assert_eq!(settings.profile, Profile::Camera);
+}
+
+fn rejected(cpu: &CpuRenderer, raw: &DecodedRaw, edits: &DevelopSettings) {
+    let params = RenderParams::full();
+    let head = cpu.working_image(raw, &params, None).unwrap();
+    assert!(matches!(
+        cpu.render(raw, edits, &params),
+        Err(CoreError::Profile(_))
+    ));
+    assert!(cpu.render_working_checked(&head, raw, edits, None).is_err());
+    assert!(cpu.render_working(&head, raw, edits, None).is_none());
+    assert!(cpu.render_sharpen_mask(&head, raw, edits, None).is_none());
+    let mask = Mask::from_geometry(MaskGeometry::Linear {
+        start: [0.; 2],
+        end: [1.; 2],
+    });
+    assert!(cpu
+        .render_mask_coverage(&head, raw, edits, &mask, None)
+        .is_none());
+    assert!(rpe_core::render::render_luma_working(cpu, &head, raw, edits).is_err());
+}
+
+#[test]
+fn stale_wrong_and_unresolved_bindings_never_revert_to_a_builtin() {
+    let mut raw = raw();
+    let cpu = renderer(&raw);
+    rejected(&CpuRenderer::default(), &raw, &edit());
+    let mut wrong = edit();
+    wrong.profile = Profile::Dcp(ProfileId::from_sha256([0; 32]));
+    rejected(&cpu, &raw, &wrong);
+    let mut v1 = edit();
+    v1.process_version = ProcessVersion::V1;
+    rejected(&cpu, &raw, &v1);
+    raw.dng_baseline_ev = None;
+    rejected(&cpu, &raw, &edit());
+    raw.dng_baseline_ev = Some(1.);
+    raw.metadata.model = "Different".into();
+    rejected(&cpu, &raw, &edit());
+    raw.metadata.model = "Camera".into();
+    raw.metadata.wb_coeffs[2] = 2.;
+    rejected(&cpu, &raw, &edit());
+}
+
+#[test]
+fn adaptive_recovery_with_profile_matches_mask_zoom_and_export() {
+    let raw = raw();
+    let cpu = renderer(&raw);
+    for exposure in [-1., 2., 4.] {
+        let mut s = edit();
+        s.adaptive_tone = true;
+        s.highlights = -100.;
+        s.shadows = 50.;
+        s.exposure = exposure;
+        let mut mask = Mask::from_geometry(MaskGeometry::raster_from_coverage(2, 2, &[1.; 4]));
+        mask.adjustments.highlights = s.highlights;
+        mask.adjustments.shadows = s.shadows;
+        let masked = DevelopSettings {
+            highlights: 0.,
+            shadows: 0.,
+            masks: vec![mask],
+            ..s.clone()
+        };
+        for ds in [1, 2, 4] {
+            let p = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let head = cpu.working_image(&raw, &p, None).unwrap();
+            let expected = cpu.render(&raw, &s, &p).unwrap().image;
+            assert_eq!(
+                cpu.render_working_checked(&head, &raw, &masked, None)
+                    .unwrap()
+                    .unwrap(),
+                expected
+            );
+            let plain = DevelopSettings {
+                highlights: 0.,
+                shadows: 0.,
+                ..s.clone()
+            };
+            assert_ne!(cpu.render(&raw, &plain, &p).unwrap().image, expected);
+            let crop = cpu
+                .render(
+                    &raw,
+                    &s,
+                    &RenderParams {
+                        downsample: ds,
+                        region: Some((4, 4, 16, 8)),
+                    },
+                )
+                .unwrap()
+                .image;
+            for row in 0..crop.height {
+                let start = ((4 / ds + row) * expected.width + 4 / ds) * 4;
+                let n = crop.width * 4;
+                assert_eq!(
+                    &expected.rgba[start..start + n],
+                    &crop.rgba[row * n..(row + 1) * n]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn full_and_cached_paths_apply_file_profile_and_user_exposure_once() {
+    let raw = raw();
+    let cpu = renderer(&raw);
+    let params = RenderParams::full();
+    let head = cpu.working_image(&raw, &params, None).unwrap();
+    let mut settings = edit();
+    for ev in [0., 0.5, -1.] {
+        settings.exposure = ev;
+        let full = cpu.render(&raw, &settings, &params).unwrap().image;
+        assert_eq!(
+            cpu.render_working_checked(&head, &raw, &settings, None)
+                .unwrap()
+                .unwrap(),
+            full
+        );
+        let expected = (255. * srgb_gamma(0.125 * (0.5 + ev).exp2())).round() as u8;
+        assert_eq!(&full.rgba[..4], &[expected, expected, expected, 255]);
+    }
+    settings.white_balance = WhiteBalance::Custom {
+        temperature: 3000.,
+        tint: 20.,
+    };
+    let image = cpu.render(&raw, &settings, &params).unwrap().image;
+    assert_ne!(image.rgba[0], image.rgba[2]);
+    for process in [ProcessVersion::V1, ProcessVersion::V2] {
+        for profile in Profile::ALL {
+            let builtin = DevelopSettings {
+                profile,
+                process_version: process,
+                ..Default::default()
+            };
+            assert_eq!(
+                cpu.render(&raw, &builtin, &params).unwrap().image,
+                CpuRenderer::default()
+                    .render(&raw, &builtin, &params)
+                    .unwrap()
+                    .image
+            );
+        }
+    }
+}

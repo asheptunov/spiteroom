@@ -64,6 +64,12 @@ fn every_sample_probes_decodes_and_renders() {
             "{label}: zero sensor dimensions"
         );
         assert!(md.bits_per_sample > 0, "{label}: zero bit depth");
+        // A profile edit and its subsequent render must identify the same
+        // camera. Some files have no usable DCP characterization at all.
+        if let Ok(input) = rpe_core::raw::dcp_input(path, &md) {
+            let probed = rpe_core::raw::probe_dcp_input(path, 0).unwrap();
+            assert_eq!(probed.unique_camera_model, input.unique_camera_model);
+        }
 
         // 2. Frame count: every file reports at least one frame; a multi-frame
         //    roll (burst container) must also decode its *last* frame, the one

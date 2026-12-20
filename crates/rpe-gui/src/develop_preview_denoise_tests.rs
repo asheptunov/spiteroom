@@ -13,6 +13,7 @@ fn settings(amount: f32) -> DevelopSettings {
 
 fn request(s: DevelopSettings) -> Request {
     Request {
+        catalog: None,
         generation: 1,
         id: 1,
         path: PathBuf::from("synthetic.arw"),
@@ -349,7 +350,7 @@ fn proxy_does_not_finish_request_and_failure_remains_visible_after_full_image() 
         requests.try_recv().is_err(),
         "no automatic retry each frame"
     );
-    preview.retry_denoise();
+    preview.retry_denoise(false);
     preview.update(
         &ctx,
         1,
@@ -432,6 +433,7 @@ fn detail_panel_shows_reason_with_an_image_and_retry_preserves_edits() {
     let (mut preview, _requests, responses) = super::tests::headless();
     preview.generation = 1;
     preview.requested = Some(RequestKey {
+        catalog: None,
         id,
         version,
         path,

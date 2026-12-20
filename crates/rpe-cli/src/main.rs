@@ -250,6 +250,12 @@ enum DevelopAction {
         /// `linear` (no base look).
         #[arg(long)]
         profile: Option<Profile>,
+        /// Copy a matching local camera profile beside the catalog and use it for this V2 edit.
+        #[arg(long, value_name = "FILE", conflicts_with = "profile")]
+        dcp: Option<PathBuf>,
+        /// Use V2 for this edit. The first use updates the catalog after a backup.
+        #[arg(long)]
+        upgrade_v2: bool,
         #[arg(long)]
         exposure: Option<f32>,
         #[arg(long)]
@@ -921,13 +927,20 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             Ok(())
         }
         DevelopAction::Reset { id } => {
-            catalog.update_develop(id, &DevelopSettings::default())?;
+            let mut settings = catalog
+                .get(id)?
+                .ok_or_else(|| anyhow!("asset {id} not found"))?
+                .develop;
+            settings.reset();
+            catalog.update_develop(id, &settings)?;
             println!("asset {id}: develop settings reset");
             Ok(())
         }
         DevelopAction::Set {
             id,
             profile,
+            dcp,
+            upgrade_v2,
             exposure,
             contrast,
             highlights,
@@ -967,6 +980,23 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
                 .get(id)?
                 .ok_or_else(|| anyhow!("asset {id} not found"))?;
             let mut d = a.develop;
+            if upgrade_v2 {
+                d.upgrade_process();
+            }
+            if let Some(selected) = dcp {
+                if d.process_version != rpe_core::ProcessVersion::V2 {
+                    anyhow::bail!(
+                        "Use --upgrade-v2 to enable a local camera profile for this edit."
+                    );
+                }
+                let catalog_path = catalog
+                    .path()
+                    .context("A local camera profile needs an on-disk catalog.")?;
+                let metadata = rpe_core::probe_frame(&a.path, a.frame_index as usize)?;
+                let input = rpe_core::raw::dcp_input(&a.path, &metadata)?;
+                rpe_catalog::dcp::ProfileStore::for_catalog(catalog_path)
+                    .bind(&mut d, &input, &selected)?;
+            }
             if let Some(p) = profile {
                 d.profile = p;
             }
@@ -1089,10 +1119,9 @@ fn cmd_render(
             );
         }
     }
-    let renderer = CpuRenderer {
-        histogram_bins: bins,
-        ..Default::default()
-    };
+    let mut renderer =
+        rpe_catalog::dcp::renderer_for(catalog.path(), &decoded, &a.path, &a.develop)?;
+    renderer.histogram_bins = bins;
     let params = match max_dim {
         Some(d) => RenderParams::for_max_dim(&decoded, d),
         None => RenderParams::full(),
@@ -1226,6 +1255,9 @@ fn print_develop(d: &DevelopSettings) {
     if d.is_identity() {
         println!("  (default / no edits)");
         return;
+    }
+    if d.process_version == rpe_core::ProcessVersion::V2 {
+        println!("  process       : V2");
     }
     if d.profile != Profile::default() {
         println!("  profile       : {}", d.profile);

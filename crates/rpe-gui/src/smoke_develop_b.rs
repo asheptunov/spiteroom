@@ -252,12 +252,17 @@ fn photo_switch_and_file_backed_reopen_restore_selected_version_per_photo() {
 }
 
 #[test]
-fn v2_luma_controls_have_tooltips_and_undoable_reset() {
+fn v2_manual_noise_controls_have_tooltips_and_undoable_reset() {
     use egui_kittest::kittest::Queryable;
     let (app, id) = app_in_develop();
     let mut h = detail_harness(app, id);
     let role = egui::accesskit::Role::Slider;
-    let labels = ["Luminance Detail", "Luminance Contrast"];
+    let labels = [
+        "Color Detail",
+        "Color Smoothness",
+        "Luminance Detail",
+        "Luminance Contrast",
+    ];
     for label in labels {
         assert!(h.query_by_role_and_label(role, label).is_none());
     }
@@ -265,6 +270,8 @@ fn v2_luma_controls_have_tooltips_and_undoable_reset() {
     edit.upgrade_process();
     edit.luma_nr = 60.;
     edit.luma_detail = 83.;
+    edit.color_detail = 17.;
+    edit.color_smoothness = 66.;
     edit.luma_contrast = 44.;
     h.state_mut().commit_edit();
     h.run();
@@ -276,9 +283,40 @@ fn v2_luma_controls_have_tooltips_and_undoable_reset() {
     }
     let saved = h.state().session.catalog.get(id).unwrap().unwrap().develop;
     assert_eq!((saved.luma_detail, saved.luma_contrast), (50., 0.));
-    h.state_mut().undo();
-    h.state_mut().undo();
+    assert_eq!((saved.color_detail, saved.color_smoothness), (50., 50.));
+    for _ in labels {
+        h.state_mut().undo();
+    }
     assert_eq!(h.state().develop.working(), &before);
+}
+
+#[test]
+fn v2_manual_noise_controls_require_color_and_accept_keyboard_input() {
+    use egui_kittest::kittest::Queryable;
+    let (mut app, id) = app_in_develop();
+    let edit = app.develop.working_mut();
+    edit.upgrade_process();
+    edit.color_nr = 0.;
+    app.commit_edit();
+    let mut h = detail_harness(app, id);
+    let role = egui::accesskit::Role::Slider;
+    let labels = ["Color Detail", "Color Smoothness"];
+    for label in labels {
+        let rect = h.get_by_role_and_label(role, label).rect();
+        primary_clicks(&mut h, rect.right_center() - egui::vec2(8., 0.), 1);
+    }
+    let edit = h.state().develop.working();
+    assert_eq!((edit.color_detail, edit.color_smoothness), (50., 50.));
+    h.state_mut().develop.working_mut().color_nr = 25.;
+    h.run();
+    for label in labels {
+        h.get_by_role_and_label(role, label).focus();
+        h.run();
+        h.key_press(egui::Key::ArrowRight);
+        h.run();
+    }
+    let edit = h.state().develop.working();
+    assert!(edit.color_detail > 50. && edit.color_smoothness > 50.);
 }
 
 #[test]

@@ -45,7 +45,8 @@ pub fn render_luma_candidate(
     let planes = working.denoise.take().expect("1:1 head");
     filter(&mut working, &planes, settings, &renderer.calibration, raw);
     drop(planes);
-    let image = develop_working(&working, raw, settings, &renderer.calibration, trim, None)
+    let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
+    let image = develop_working(&working, raw, settings, &pipeline, trim, None)
         .expect("uncancelled render");
     let mut plan = build_plan(settings, &renderer.calibration);
     if let Some(step) = plan
@@ -79,7 +80,7 @@ pub fn render_luma_working(
     validate(working.downsample, settings)?;
     if denoise::effective_luma_amount(settings.luma_nr) == 0.0 {
         return Ok(renderer
-            .render_working(working, raw, settings, None)
+            .render_working_checked(working, raw, settings, None)?
             .expect("uncancelled render"));
     }
     let planes = working.denoise.as_ref().expect("1:1 head");
@@ -93,7 +94,7 @@ pub fn render_luma_working(
     };
     filter(&mut filtered, planes, settings, &renderer.calibration, raw);
     Ok(renderer
-        .render_working(&filtered, raw, settings, None)
+        .render_working_checked(&filtered, raw, settings, None)?
         .expect("uncancelled render"))
 }
 

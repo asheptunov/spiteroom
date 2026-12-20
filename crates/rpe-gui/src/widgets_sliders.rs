@@ -50,6 +50,8 @@ pub(crate) fn slider_description(label: &str) -> Option<&'static str> {
         "AI Amount" => "AI Amount — blends the cached machine-learning denoise plate into the photo",
         "Opacity" => "Opacity — overall strength multiplier for this mask's adjustments",
         "Color" => "Color — reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom.",
+        "Color Detail" => "Color Detail — keeps fine color edges distinct. Higher values can leave more speckles.",
+        "Color Smoothness" => "Color Smoothness — smooths larger patches of uneven color. Higher values can soften subtle color changes.",
         "Luminance" => "Luminance — smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom.",
         "Luminance Detail" => "Luminance Detail — keeps fine texture as you reduce noise. Higher values can leave more grain.",
         "Luminance Contrast" => "Luminance Contrast — preserves broader changes in brightness. Higher values can leave uneven patches.",
@@ -141,6 +143,23 @@ pub(crate) fn slider(
     fine: bool,
 ) -> bool {
     slider_with_response(ui, label, value, range, default, fine).0
+}
+
+/// Offer the same guidance when tabbing through the noise controls.
+pub(crate) fn noise_tuning_slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    default: f32,
+    fine: bool,
+) -> bool {
+    let (changed, rail) = slider_with_response(ui, label, value, 0.0..=100.0, default, fine);
+    if rail.has_focus() && !rail.hovered() && !rail.dragged() {
+        if let Some(desc) = slider_description(label) {
+            rail.show_tooltip_text(help_text(desc));
+        }
+    }
+    changed
 }
 
 /// [`slider`], additionally handing back the rail's [`egui::Response`] — for

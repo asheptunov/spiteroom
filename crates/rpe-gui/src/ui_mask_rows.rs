@@ -47,6 +47,7 @@ pub(super) fn list(
                             app.subject.start(
                                 ui.ctx(),
                                 path.clone(),
+                                app.session.catalog.path(),
                                 app.develop.working().clone(),
                                 subject_select::SubjectTarget {
                                     asset: *asset,

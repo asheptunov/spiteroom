@@ -32,6 +32,8 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.luma_nr != d.luma_nr
         || w.luma_detail != d.luma_detail
         || w.luma_contrast != d.luma_contrast
+        || w.color_detail != d.color_detail
+        || w.color_smoothness != d.color_smoothness
         || w.color_nr != d.color_nr;
     let mut adjust = w.exposure != d.exposure
         || w.adaptive_tone != d.adaptive_tone
@@ -269,6 +271,8 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
                 sharpen: next.sharpen,
                 ai_denoise: next.ai_denoise,
                 color_nr: next.color_nr,
+                color_detail: next.color_detail,
+                color_smoothness: next.color_smoothness,
                 luma_nr: next.luma_nr,
                 luma_detail: next.luma_detail,
                 luma_contrast: next.luma_contrast,
@@ -282,6 +286,8 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
             next.sharpen = defaults.sharpen;
             next.ai_denoise = defaults.ai_denoise;
             next.color_nr = defaults.color_nr;
+            next.color_detail = defaults.color_detail;
+            next.color_smoothness = defaults.color_smoothness;
             next.luma_nr = defaults.luma_nr;
             next.luma_detail = defaults.luma_detail;
             next.luma_contrast = defaults.luma_contrast;
@@ -352,13 +358,17 @@ mod tests {
         let w = app.develop.working_mut();
         w.upgrade_process();
         w.luma_detail = 78.;
+        w.color_detail = 63.;
+        w.color_smoothness = 35.;
         w.luma_contrast = 42.;
         reset(&mut app, Some(Side::Right), None);
         let w = app.develop.working();
         assert_eq!((w.luma_detail, w.luma_contrast), (78., 42.));
+        assert_eq!((w.color_detail, w.color_smoothness), (63., 35.));
         reset(&mut app, Some(Side::Detail), None);
         let w = app.develop.working();
         assert_eq!((w.luma_detail, w.luma_contrast), (50., 0.));
+        assert_eq!((w.color_detail, w.color_smoothness), (50., 50.));
     }
 
     #[test]

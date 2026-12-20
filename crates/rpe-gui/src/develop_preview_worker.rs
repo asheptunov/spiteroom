@@ -56,7 +56,6 @@ pub(super) fn worker_loop_cached(
     ctx: Context,
     mut caches: Caches,
 ) {
-    let renderer = CpuRenderer::default();
     let mut pending: Option<Request> = None;
     let mut latest: Option<Request> = None;
 
@@ -95,19 +94,33 @@ pub(super) fn worker_loop_cached(
             req = newer;
         }
 
-        // Decode (cached). A decode failure is reported; then wait for the next.
-        if let Err(e) = caches.ensure_decoded(req.id, &req.path) {
-            let _ = tx.send(Response {
-                generation: req.generation,
-                result: Err(e),
-                render_ms: 0.0,
-                finished: true,
-                denoise: DenoiseStatus::Off,
-                status_only: false,
-            });
-            ctx.request_repaint();
-            continue;
-        }
+        // One verified snapshot feeds proxy, full resolution and both overlays.
+        // Re-check the store on the next edit, even with a cached RAW head.
+        let prepared = caches.ensure_decoded(req.id, &req.path).and_then(|_| {
+            rpe_catalog::dcp::renderer_for(
+                req.catalog.as_deref(),
+                caches.decoded(),
+                &req.path,
+                &req.settings,
+            )
+            .map_err(|e| e.to_string())
+        });
+        let renderer = match prepared {
+            Ok(renderer) => renderer,
+            Err(e) => {
+                latest = None;
+                let _ = tx.send(Response {
+                    generation: req.generation,
+                    result: Err(e),
+                    render_ms: 0.0,
+                    finished: true,
+                    denoise: DenoiseStatus::Off,
+                    status_only: false,
+                });
+                ctx.request_repaint();
+                continue;
+            }
+        };
 
         if req.retry_ai {
             caches.ai.retry(req.download_ai);
@@ -301,9 +314,20 @@ pub(super) fn render_pass_with_ai(
     renderer.set_ai_plate(head, plate);
     let decoded = &caches.decoded.as_ref().expect("decoded ensured").2;
     let image = if req.sharpen_mask {
-        renderer.render_sharpen_mask(head, decoded, &settings, cancel)?
+        match renderer.render_sharpen_mask(head, decoded, &settings, cancel) {
+            Some(image) => image,
+            None if req.cancel.load(Ordering::Relaxed) => return None,
+            None => {
+                return Some(Err(
+                    "Unable to render the sharpening mask with this profile.".into(),
+                ))
+            }
+        }
     } else {
-        renderer.render_working(head, decoded, &settings, cancel)?
+        match renderer.render_working_checked(head, decoded, &settings, cancel) {
+            Ok(result) => result?,
+            Err(error) => return Some(Err(error.to_string())),
+        }
     };
     let hist = image.histogram(HISTOGRAM_BINS);
     let mask_overlay = if req.sharpen_mask {

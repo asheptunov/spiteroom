@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn broad_chroma_smoothing_does_not_extend_a_halo_or_restore_single_specks() {
+    let c = Calibration::default();
+    let field = |x: usize| {
+        if x < 128 {
+            [0.7, 0.5, 0.3]
+        } else {
+            [0.3, 0.5, 0.7]
+        }
+    };
+    let p = planes((0, 0, 256, 40), [1., 1.], &c, |x, _| field(x));
+    for color in [25., 60., 100.] {
+        let baseline = DenoiseApply::prepare(&p, color, 0., &c, None)
+            .unwrap()
+            .protect_color_edges(Some(125));
+        for detail in [0., 50., 100.] {
+            let s = crate::DevelopSettings {
+                process_version: crate::ProcessVersion::V2,
+                color_detail: detail,
+                color_smoothness: 100.,
+                ..Default::default()
+            };
+            let trial = DenoiseApply::prepare(&p, color, 0., &c, None)
+                .unwrap()
+                .tune_color(Some(125), ChromaTuning::new(&s, None), &c, None)
+                .unwrap();
+            for x in 0..256 {
+                let reference = field(x);
+                let before = baseline.apply_relative(x, 20, reference);
+                let after = trial.apply_relative(x, 20, reference);
+                assert!(
+                    (after[0] - reference[0]).abs() <= (before[0] - reference[0]).abs() + 1e-5,
+                    "x={x}, color={color}, detail={detail}"
+                );
+                assert!((after[0] + 2. * after[1] + after[2] - 2.).abs() < 1e-5);
+            }
+            let speck = trial.apply_relative(0, 20, [0.4, 0.5, 0.6]);
+            assert!((speck[0] - field(0)[0]).abs() < 1e-5);
+        }
+    }
+}
+
+#[test]
 fn chroma_guard_rejects_the_wrong_side_of_equal_brightness_edges() {
     let c = Calibration::default();
     let left = [0.35, 0.5, 0.3];

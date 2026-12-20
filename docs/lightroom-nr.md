@@ -2,7 +2,25 @@
 
 Follow the [private Lightroom workflow](lightroom-corpus.md) and check each reference batch
 first. This optional diagnostic needs Python 3.8+, Pillow and NumPy. Keep the photos, renders,
-CSV files and any visual checks outside the checkout. Only share aggregate results.
+CSV files, measurements and any visual checks outside the checkout.
+
+## Check the controls in Develop
+
+Choose **Use V2…** on the version you want to test. Inspect a flat shadow,
+fine texture and a color boundary at 1:1. Turn off AI denoising and sharpening
+for this comparison. Set the corresponding noise reduction amount above zero
+before judging each pair of controls.
+
+- Raise **Luminance Detail** to keep fine texture, then check for residual grain.
+  Raise **Luminance Contrast** to preserve broader brightness differences.
+  Watch for blotches in smooth shadows.
+- Raise **Color Detail** to protect small color boundaries. Lower it if you
+  still see colored speckles. Raise **Color Smoothness** to reduce broader
+  patches of uneven color. Check whether subtle color transitions survive.
+
+Return to the same area in a full-size export with output sharpening off.
+Fit view downsamples the image and can hide changes visible at 1:1. V1 edits
+keep their previous noise reduction behavior.
 
 ## Compare the batches
 
