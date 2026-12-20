@@ -431,6 +431,9 @@ pub struct WorkingImage {
     /// Computed on the sensor grid, independent of this head's region or scale.
     scene_anchors: scene_tone::Anchors,
     highlight_cache: scene_mapping::Cache,
+    /// At most one reusable pyramid for V2 preview NR. The source camera
+    /// buffer and all edit-dependent blends stay separate.
+    preview_filter: preview_nr::Cache,
     /// Full-roi quarter-resolution denoise planes for full-resolution heads.
     /// Amount-dependent filtering/application remains in the tail.
     denoise: Option<denoise::DenoisePlanes>,
@@ -2066,6 +2069,7 @@ fn build_working(
         cam,
         scene_anchors,
         highlight_cache: Default::default(),
+        preview_filter: Default::default(),
         denoise,
         ai_plate: None,
     })

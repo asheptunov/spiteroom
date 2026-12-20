@@ -8,7 +8,7 @@ use super::{
 };
 use rayon::prelude::*;
 use std::borrow::Cow;
-use std::sync::atomic::AtomicBool;
+use std::sync::{atomic::AtomicBool, Arc, Mutex};
 
 type Pixel = [f32; 3];
 
@@ -112,24 +112,86 @@ fn low_pass(
     sum
 }
 
-/// Prepare a private filtered preview for the render tail. The edit-invariant
-/// head remains reusable. A full-resolution head, AI session or disabled pair
-/// of sliders passes through unchanged. Cancellation discards the partial pass.
-pub fn prepare<'a>(
-    working: &'a WorkingImage,
-    raw: &DecodedRaw,
-    settings: &DevelopSettings,
-    cancel: Option<&AtomicBool>,
-) -> Option<Cow<'a, WorkingImage>> {
-    if is_cancelled(cancel) {
-        return None;
+// The low-pass pyramid depends on the as-shot gains and Color radius.
+// Luminance, Detail, Contrast and the Color blend are applied afterwards.
+// Retain one target on a fit head, independent of the number of slider edits.
+#[derive(Default)]
+pub(super) struct Cache(Mutex<Option<Arc<Pyramid>>>);
+
+// Only the original camera pixels define a head. Its memoized derivative
+// neither participates in equality nor travels to a mutable scratch clone.
+impl Clone for Cache {
+    fn clone(&self) -> Self {
+        Self::default()
     }
-    let Some(plan) = Plan::new(settings, working.downsample) else {
-        return Some(Cow::Borrowed(working));
-    };
-    let wb = raw.metadata.wb_coeffs;
-    let g = if wb[1] > 1e-6 { wb[1] } else { 1.0 };
-    let gains = [(wb[0] / g).clamp(0.1, 10.0), (wb[2] / g).clamp(0.1, 10.0)];
+}
+
+impl PartialEq for Cache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Cache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Cache")
+    }
+}
+
+struct Pyramid {
+    gains: [f32; 2],
+    color_variance: f32,
+    target: Vec<Pixel>,
+    fine: Option<Vec<f32>>,
+}
+
+impl Cache {
+    fn target(
+        &self,
+        working: &WorkingImage,
+        plan: &Plan,
+        gains: [f32; 2],
+        store: bool,
+        tune: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Arc<Pyramid>> {
+        // A full-resolution or AI session never gets here. Bound retention
+        // even for unusually large previews, and don't evict the global
+        // target for an unrelated mask. Concurrent renders own their Arc.
+        // 32 MiB at worst, including the optional fine band.
+        let store = store && working.cam.len() <= 2 * 1024 * 1024;
+        {
+            let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(saved) = slot.as_ref() {
+                if gains == saved.gains && (plan.color == 0. || plan.c_var == saved.color_variance)
+                {
+                    return Some(Arc::clone(saved));
+                }
+            }
+            if store {
+                *slot = None;
+            }
+        }
+        // Don't hold the mutex across the parallel pass or let a cancelled
+        // build poison the next edit.
+        let target = Arc::new(build(working, plan, gains, store || tune, cancel)?);
+        if is_cancelled(cancel) {
+            return None;
+        }
+        if store {
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&target));
+        }
+        Some(target)
+    }
+}
+
+fn build(
+    working: &WorkingImage,
+    plan: &Plan,
+    gains: [f32; 2],
+    keep_fine: bool,
+    cancel: Option<&AtomicBool>,
+) -> Option<Pyramid> {
     let width = working.width;
     let mut source = vec![[0.0; 3]; working.cam.len()];
     source
@@ -148,7 +210,6 @@ pub fn prepare<'a>(
     // Decimation averages away noise. Use the square root of the linear
     // reduction since neighboring demosaiced samples remain correlated.
     let noise_scale = (2.0 / working.downsample as f32).sqrt();
-    let controls = Luminance::new(settings, None);
     let mut fine = None;
     for (step, y_amount, c_amount) in plan.levels() {
         scratch
@@ -165,9 +226,10 @@ pub fn prepare<'a>(
                 }
                 Some(())
             })?;
-        // Preserve the first pyramid band only for non-default controls.
-        // Blend at the end so neither control changes Color's edge guide.
-        if step == 1 && y_amount > 0. && (controls.detail != 0. || controls.contrast != 0.) {
+        // At 1/4 and smaller the first pass already reaches the target Y
+        // variance. Later passes change only chroma, so the blend can
+        // derive the fine band directly from the final luminance.
+        if step == 1 && working.downsample < 4 && keep_fine {
             let fine_weight = (2. / working.downsample as f32).powi(2);
             fine = Some(
                 scratch
@@ -179,43 +241,179 @@ pub fn prepare<'a>(
         }
         std::mem::swap(&mut source, &mut scratch);
     }
-    drop(scratch);
-    source
-        .par_chunks_mut(width)
-        .zip(working.cam.par_chunks(width))
+
+    Some(Pyramid {
+        gains,
+        color_variance: if plan.color == 0. { 0. } else { plan.c_var },
+        target: source,
+        fine,
+    })
+}
+
+/// The display and mask paths sample this blend directly. No per-edit
+/// camera image allocation or cached image mutation is needed.
+pub(super) struct Filter {
+    data: Arc<Pyramid>,
+    plan: Plan,
+    detail: f32,
+    contrast: f32,
+    fine_weight: f32,
+}
+
+impl Filter {
+    pub(super) fn prepare(
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        store: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Option<Self>> {
+        if is_cancelled(cancel) {
+            return None;
+        }
+        let Some(plan) = Plan::new(settings, working.downsample) else {
+            return Some(None);
+        };
+        let wb = raw.metadata.wb_coeffs;
+        let g = if wb[1] > 1e-6 { wb[1] } else { 1.0 };
+        let gains = [(wb[0] / g).clamp(0.1, 10.0), (wb[2] / g).clamp(0.1, 10.0)];
+
+        let controls = Luminance::new(settings, None);
+        let tune = controls.detail != 0. || controls.contrast != 0.;
+        let data = working
+            .preview_filter
+            .target(working, &plan, gains, store, tune, cancel)?;
+        let detail = if controls.detail > 0. {
+            0.5 * controls.detail
+        } else {
+            (1. - plan.luminance) * controls.detail
+        };
+        Some(Some(Self {
+            data,
+            plan,
+            detail,
+            contrast: 0.65 * controls.contrast,
+            fine_weight: (2. / working.downsample as f32).powi(2),
+        }))
+    }
+
+    #[inline]
+    pub(super) fn pixel(&self, index: usize, camera: Pixel) -> Pixel {
+        let p = self.data.target[index];
+        let gains = self.data.gains;
+        let [l, r, b] = split(camera, gains);
+        let mut dy = (p[0] - l) * self.plan.luminance;
+        if self.detail != 0. || self.contrast != 0. {
+            let high = match &self.data.fine {
+                Some(fine) => fine[index],
+                None => (p[0] - l) * self.fine_weight,
+            };
+            let low = p[0] - l - high;
+            dy -= self.plan.luminance * (self.detail * high + self.contrast * low);
+        }
+        let dr = (p[1] - r) * self.plan.color;
+        let db = (p[2] - b) * self.plan.color;
+        [
+            (camera[0] + (dy + dr) / gains[0]).max(0.0),
+            (camera[1] + dy - 0.5 * (dr + db)).max(0.0),
+            (camera[2] + (dy + db) / gains[1]).max(0.0),
+        ]
+    }
+}
+
+/// Prepare a private filtered preview for the render tail. The edit-invariant
+/// head remains reusable. A full-resolution head, AI session or disabled pair
+/// of sliders passes through unchanged. Cancellation discards the partial pass.
+pub fn prepare<'a>(
+    working: &'a WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    cancel: Option<&AtomicBool>,
+) -> Option<Cow<'a, WorkingImage>> {
+    let Some(filter) = Filter::prepare(working, raw, settings, false, cancel)? else {
+        return Some(Cow::Borrowed(working));
+    };
+    let mut cam = vec![[0.; 3]; working.cam.len()];
+    cam.par_chunks_mut(working.width)
         .enumerate()
-        .try_for_each(|(y, (row, original))| {
+        .try_for_each(|(y, row)| {
             if is_cancelled(cancel) {
                 return None;
             }
-            for (x, (p, &camera)) in row.iter_mut().zip(original).enumerate() {
-                let [l, r, b] = split(camera, gains);
-                let mut dy = (p[0] - l) * plan.luminance;
-                if let Some(fine) = &fine {
-                    let high = fine[y * width + x];
-                    let low = p[0] - l - high;
-                    let detail = if controls.detail > 0. {
-                        0.5 * controls.detail
-                    } else {
-                        (1. - plan.luminance) * controls.detail
-                    };
-                    dy -= plan.luminance * (detail * high + 0.65 * controls.contrast * low);
-                }
-                let dr = (p[1] - r) * plan.color;
-                let db = (p[2] - b) * plan.color;
-                *p = [
-                    (camera[0] + (dy + dr) / gains[0]).max(0.0),
-                    (camera[1] + dy - 0.5 * (dr + db)).max(0.0),
-                    (camera[2] + (dy + db) / gains[1]).max(0.0),
-                ];
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let i = y * working.width + x;
+                *pixel = filter.pixel(i, working.cam[i]);
             }
             Some(())
         })?;
     Some(Cow::Owned(WorkingImage {
-        cam: source,
+        cam,
+        preview_filter: Cache::default(),
         denoise: None,
         ai_plate: None,
         highlight_cache: working.highlight_cache.clone(),
         ..*working
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{tests::synth_raw, CpuRenderer, ProcessVersion, RenderParams};
+    use super::*;
+
+    #[test]
+    fn cache_is_private_to_the_head_and_only_reuses_matching_color_guides() {
+        let raw = synth_raw(64, 48, 4095, [2., 1., 1.5, 1.], None, |x, y| {
+            ((x + 13 * y) % 300 + 400) as u16
+        });
+        let head = CpuRenderer::default()
+            .working_image(
+                &raw,
+                &RenderParams {
+                    downsample: 2,
+                    region: None,
+                },
+                None,
+            )
+            .unwrap();
+        let before = head.clone();
+        let mut settings = DevelopSettings {
+            process_version: ProcessVersion::V2,
+            color_nr: 25.,
+            luma_nr: 0.,
+            ..Default::default()
+        };
+        let filtered = |s: &DevelopSettings, local: bool| {
+            Filter::prepare(&head, &raw, s, !local, None)
+                .unwrap()
+                .unwrap()
+        };
+        let initial = filtered(&settings, false);
+        settings.luma_nr = 80.;
+        settings.luma_contrast = 35.;
+        settings.luma_detail = 75.;
+        settings.color_nr = 12.;
+        let blend = filtered(&settings, false);
+        assert!(Arc::ptr_eq(&initial.data, &blend.data));
+        assert!(Arc::ptr_eq(&initial.data, &filtered(&settings, true).data));
+        settings.color_nr = 100.;
+        assert!(!Arc::ptr_eq(&initial.data, &filtered(&settings, true).data));
+        let cancelled = AtomicBool::new(true);
+        assert!(Filter::prepare(&head, &raw, &settings, true, Some(&cancelled)).is_none());
+        settings.color_nr = 25.;
+        assert!(Arc::ptr_eq(&initial.data, &filtered(&settings, false).data));
+        let mut other = raw.clone();
+        other.metadata.wb_coeffs[0] = 1.4;
+        let different = Filter::prepare(&head, &other, &settings, true, None)
+            .unwrap()
+            .unwrap();
+        assert!(!Arc::ptr_eq(&initial.data, &different.data));
+        settings.color_nr = 100.;
+        assert!(!Arc::ptr_eq(
+            &initial.data,
+            &filtered(&settings, false).data
+        ));
+        assert_eq!(before, head);
+        assert!(head.clone().preview_filter.0.lock().unwrap().is_none());
+    }
 }

@@ -30,6 +30,7 @@ pub fn render_chroma_working(
     let (x0, y0) = (working.origin.0 as usize, working.origin.1 as usize);
     let mut filtered = WorkingImage {
         cam: working.cam.clone(),
+        preview_filter: Default::default(),
         denoise: None,
         ai_plate: None,
         highlight_cache: working.highlight_cache.clone(),

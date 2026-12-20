@@ -208,6 +208,98 @@ fn preview_separates_color_luminance_and_bypasses_ai() {
 }
 
 #[test]
+fn warmed_v2_sliders_and_concurrent_readers_match_fresh_previews() {
+    let raw = scene();
+    let cpu = CpuRenderer::default();
+    for downsample in [2, 3, 4, 7] {
+        let head = cpu
+            .working_image(
+                &raw,
+                &RenderParams {
+                    downsample,
+                    region: None,
+                },
+                None,
+            )
+            .unwrap();
+        let render = |working: &WorkingImage, s: &DevelopSettings| {
+            cpu.render_working(working, &raw, s, None).unwrap()
+        };
+        let check = |(luma, color, detail, contrast)| {
+            let settings = DevelopSettings {
+                process_version: ProcessVersion::V2,
+                luma_detail: detail,
+                luma_contrast: contrast,
+                ..manual(luma, color)
+            };
+            let actual = render(&head, &settings);
+            // An uncached, materialized RGB preview is the reference for the
+            // lazy blend, including a zero-amount channel and both fine bands.
+            let cold = head.clone();
+            let prepared = preview_nr::prepare(&cold, &raw, &settings, None).unwrap();
+            let expected = render(
+                &prepared,
+                &DevelopSettings {
+                    color_nr: 0.,
+                    luma_nr: 0.,
+                    ..settings
+                },
+            );
+            assert_eq!(actual.rgba, expected.rgba);
+        };
+        check((0., 25., 50., 0.));
+        check((55., 12.5, 25., 60.));
+        check((100., 0., 90., 15.));
+        rayon::join(
+            || check((70., 75., 50., 0.)),
+            || check((20., 100., 70., 45.)),
+        );
+        check((0., 0., 50., 0.));
+    }
+}
+
+#[test]
+fn cached_manual_preview_survives_cancellation_and_ai_plate_replacement() {
+    let raw = scene();
+    let cpu = CpuRenderer::default();
+    let params = RenderParams {
+        downsample: 3,
+        region: None,
+    };
+    let mut head = cpu.working_image(&raw, &params, None).unwrap();
+    let settings = DevelopSettings {
+        process_version: ProcessVersion::V2,
+        ..manual(95., 25.)
+    };
+    let render =
+        |h: &WorkingImage, s: &DevelopSettings| cpu.render_working(h, &raw, s, None).unwrap();
+    let manual_preview = render(&head, &settings);
+    assert!(cpu
+        .render_working(&head, &raw, &settings, Some(&AtomicBool::new(true)))
+        .is_none());
+    let mut ai = settings.clone();
+    ai.ai_denoise.enabled = true;
+    ai.ai_denoise.amount = 100.;
+    let mut previous = manual_preview.clone();
+    for pixel in [[65535, 0, 0], [0, 0, 65535]] {
+        let plate = rpe_core::AiPlate::new(
+            head.width,
+            head.height,
+            vec![pixel; head.width * head.height],
+        )
+        .unwrap();
+        assert!(cpu.set_ai_plate(&mut head, Some(plate)));
+        let current = render(&head, &ai);
+        assert_ne!(current, previous);
+        assert_eq!(current, render(&head.clone(), &ai));
+        assert_eq!(manual_preview, render(&head, &settings));
+        previous = current;
+    }
+    assert!(cpu.set_ai_plate(&mut head, None));
+    assert_eq!(manual_preview, render(&head, &settings));
+}
+
+#[test]
 fn preview_halo_preserves_region_interior() {
     let raw = scene();
     let renderer = CpuRenderer::default();

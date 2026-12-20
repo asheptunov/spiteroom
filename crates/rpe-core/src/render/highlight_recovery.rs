@@ -326,6 +326,7 @@ impl Plan {
     /// For offline comparisons on a private copy. Use Color and Luminance
     /// zero so subsequent NR cannot alter the reconstructed channel ratios.
     pub fn apply_to(&self, head: &mut WorkingImage) {
+        head.preview_filter = Default::default();
         head.cam
             .par_chunks_mut(head.width)
             .enumerate()

@@ -85,6 +85,7 @@ pub fn render_luma_working(
     let planes = working.denoise.as_ref().expect("1:1 head");
     let mut filtered = WorkingImage {
         cam: working.cam.clone(),
+        preview_filter: Default::default(),
         denoise: None,
         ai_plate: None,
         highlight_cache: working.highlight_cache.clone(),

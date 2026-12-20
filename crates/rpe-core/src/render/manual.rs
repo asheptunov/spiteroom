@@ -38,7 +38,7 @@ pub(super) enum ManualNr<'a> {
         luma: Option<Vec<f32>>,
         wb: [f32; 2],
     },
-    Preview(Vec<[f32; 3]>),
+    Preview(preview_nr::Filter),
 }
 
 fn local_settings(amount: f32) -> DevelopSettings {
@@ -97,10 +97,14 @@ impl<'a> ManualNr<'a> {
             }
             let mask = local.map(local_settings);
             return Some(
-                match preview_nr::prepare(head, raw, mask.as_ref().unwrap_or(settings), cancel)? {
-                    std::borrow::Cow::Borrowed(_) => None,
-                    std::borrow::Cow::Owned(filtered) => Some(Self::Preview(filtered.cam)),
-                },
+                preview_nr::Filter::prepare(
+                    head,
+                    raw,
+                    mask.as_ref().unwrap_or(settings),
+                    local.is_none(),
+                    cancel,
+                )?
+                .map(Self::Preview),
             );
         };
         let color = local.unwrap_or(settings.color_nr);
@@ -152,7 +156,7 @@ impl<'a> ManualNr<'a> {
     pub(super) fn pixel(&self, head: &WorkingImage, x: usize, y: usize) -> [f32; 3] {
         let index = y * head.width + x;
         let (pass, luma, wb) = match self {
-            Self::Preview(pixels) => return pixels[index],
+            Self::Preview(filter) => return filter.pixel(index, head.cam[index]),
             Self::Native { pass, luma, wb } => (pass, luma, wb),
         };
         let p = pass.apply_relative(
