@@ -5,6 +5,9 @@
 
 use rayon::prelude::*;
 
+#[path = "midband.rs"]
+mod midband;
+
 use crate::render::{
     demosaic::Head, manual::Luminance, smoothstep, DecodedRaw, ProcessVersion, WorkingImage,
 };
@@ -39,6 +42,7 @@ const N: usize = 8;
 const STEP: usize = N / 2;
 pub(in crate::render) const SUPPORT: usize = N - 1;
 pub(in crate::render) const WIDE_SUPPORT: usize = SUPPORT + STEP;
+pub(in crate::render) const PLANE_SUPPORT: usize = SUPPORT + N;
 type Block = [[f32; N]; N];
 
 // Complementary overlap weights sum to one per axis. Tapering the edges of
@@ -208,7 +212,7 @@ fn residual(
     scales: &Block,
     knees: &Block,
     flat_strength: f32,
-    coarse: impl FnOnce(f32, f32) -> (f32, f32),
+    area: midband::Neighborhood<'_>,
 ) -> Block {
     let mut freq = project(forward, &project(forward, input));
     let mut magnitudes: Block =
@@ -218,20 +222,21 @@ fn residual(
     // Median absolute deviation to sigma for zero-mean Gaussian noise.
     // Demosaic correlation makes this a robust scale proxy on real images.
     let sigma = (1.4826 * median).max(1e-8);
-    let (gain, dc, shadow) = if flat_strength > 0. {
+    let original_dc = freq[0][0];
+    let (gain, dc, shadow, plane) = if flat_strength > 0. {
         // The DC coefficient is eight times mean linear luminance.
         // Allow some read noise near black and shot noise in brighter regions.
         let mean = freq[0][0] * 0.125;
         let limit = 0.0005 + 0.009 * mean.clamp(0., 1.).sqrt();
         let gain = flat_strength * flat_weight(&freq, sigma, limit);
         let (dc, shadow) = if gain > 0. {
-            coarse(mean, limit)
+            wide_delta(area.y, area.width, area.left, area.top, mean, limit)
         } else {
             (0., 0.)
         };
-        (gain, 8. * dc, shadow)
+        (gain, 8. * dc, shadow, area.fit(mean, limit, flat_strength))
     } else {
-        (0., 0., 0.)
+        (0., 0., 0., None)
     };
     freq[0][0] = 0.0;
     let low = [(0, 1), (1, 0), (1, 1)].map(|(j, i)| (j, i, freq[j][i]));
@@ -254,6 +259,9 @@ fn residual(
             let removed = &mut freq[j][i];
             *removed += (0.32 + 0.56 * shadow) * gain * (input - *removed);
         }
+    }
+    if let Some(plane) = plane {
+        plane.subtract(&mut freq, original_dc, low);
     }
     project(inverse, &project(inverse, &freq))
 }
@@ -307,9 +315,7 @@ pub(in crate::render) fn correction(
         0.
     };
     let scales = inverse_noise_scales(&forward, box_demosaic);
-    // Training sweeps show the useful range starts early. Ease in the extra
-    // blend near zero, then spend the upper half of the slider on increasingly
-    // strong outliers. The 6x6 path already attenuates these during demosaic.
+    // Ease in extra blending near zero. Reserve the upper half for outliers.
     let amount = controls.amount;
     let blend = amount + 0.35 * (1.0 - amount) * smoothstep(0.0, 0.25, amount);
     let knee = if box_demosaic {
@@ -317,10 +323,8 @@ pub(in crate::render) fn correction(
     } else {
         3.5 + 1.2 * smoothstep(0.5, 1.0, amount)
     };
-    // Each cosine spans k half-cycles per block. Reserve wavelengths of
-    // eight sensor pixels or more for Contrast and shorter ones for Detail.
-    // Lower knees admit weaker structure and some additional noise. Keep
-    // the MAD estimate and the unfiltered block mean independent of both.
+    // Contrast retains wavelengths of at least eight pixels, Detail the rest.
+    // Neither affects the noise estimate or the input block mean.
     let knees: Block = std::array::from_fn(|j| {
         std::array::from_fn(|i| {
             let retention = if i * i + j * j <= 4 {
@@ -362,7 +366,13 @@ pub(in crate::render) fn correction(
                         &scales,
                         &knees,
                         flat_strength,
-                        |mean, limit| wide_delta(y, width, bx, top as isize + by, mean, limit),
+                        midband::Neighborhood {
+                            y,
+                            width,
+                            left: bx,
+                            top: top as isize + by,
+                            enabled: controls.smooth_mottling,
+                        },
                     );
                     for (j, line) in delta.iter().enumerate() {
                         let r = (by + j as isize) as usize;

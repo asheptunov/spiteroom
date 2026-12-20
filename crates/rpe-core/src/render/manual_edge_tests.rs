@@ -17,14 +17,18 @@ fn texture(x: usize, y: usize) -> f32 {
 // A dark flat and two slanted gratings with independent photosite noise.
 // Values are arbitrary 12-bit codes and make no camera calibration claim.
 fn chart() -> DecodedRaw {
+    chart_at(200., 65., 40.)
+}
+
+fn chart_at(mean: f32, amplitude: f32, contrast: f32) -> DecodedRaw {
     let mut state = 490_u32;
     let samples: Vec<_> = (0..W * H)
         .map(|i| {
             state ^= state << 13;
             state ^= state >> 17;
             state ^= state << 5;
-            let noise = 65. * (2. * state as f32 / u32::MAX as f32 - 1.);
-            (200. + 40. * texture(i % W, i / W) + noise).round() as u16
+            let noise = amplitude * (2. * state as f32 / u32::MAX as f32 - 1.);
+            (mean + contrast * texture(i % W, i / W) + noise).round() as u16
         })
         .collect();
     let mut raw = synth_raw(W, H, 4095, [1.; 4], None, |x, y| samples[y * W + x]);
@@ -47,7 +51,16 @@ fn settings() -> DevelopSettings {
 
 #[test]
 fn edge_x_trans_reduces_dark_flat_variation_and_keeps_coherent_detail() {
-    let raw = chart();
+    check_chart(chart(), false, 0.90, 0.97);
+}
+
+#[test]
+fn mottling_filter_reduces_dark_noise_but_preserves_faint_gratings() {
+    check_chart(chart_at(100., 35., 20.), true, 0.94, 0.97);
+    check_chart(chart_at(50., 16., 3.2), true, 1., 0.95);
+}
+
+fn check_chart(raw: DecodedRaw, revised: bool, flat_bound: f32, texture_bound: f32) {
     let cpu = CpuRenderer::default();
     let s = settings();
     let head = cpu
@@ -58,7 +71,7 @@ fn edge_x_trans_reduces_dark_flat_variation_and_keeps_coherent_detail() {
         .iter()
         .map(|p| (p[0] + 2. * p[1] + p[2]) * 0.25)
         .collect();
-    let compare = |model, amount, detail, contrast| {
+    let compare = |model, amount, detail, contrast, smooth_mottling| {
         dct::correction(
             &y,
             W,
@@ -67,6 +80,7 @@ fn edge_x_trans_reduces_dark_flat_variation_and_keeps_coherent_detail() {
                 amount,
                 detail,
                 contrast,
+                smooth_mottling,
             },
             model,
             None,
@@ -77,12 +91,12 @@ fn edge_x_trans_reduces_dark_flat_variation_and_keeps_coherent_detail() {
     // Leave low settings and explicit detail/contrast retention alone.
     for (amount, detail, contrast) in [(0.5, 0., 0.), (0.6, 0., 0.), (1., 1., 0.), (1., 0., 1.)] {
         assert!(
-            compare(White, amount, detail, contrast)
-                == compare(EdgeXTrans, amount, detail, contrast)
+            compare(White, amount, detail, contrast, false)
+                == compare(EdgeXTrans, amount, detail, contrast, revised)
         );
     }
-    let measure = |model| {
-        let removed = compare(model, 1., 0., 0.);
+    let measure = |model, enabled| {
+        let removed = compare(model, 1., 0., 0., enabled);
         let value = |x: usize, row: usize| y[row * W + x] - removed[row * W + x];
         let mut measures = [0.; 4];
         for row in 16..H - 16 {
@@ -102,21 +116,25 @@ fn edge_x_trans_reduces_dark_flat_variation_and_keeps_coherent_detail() {
             measures[3],
         ]
     };
-    let old = measure(White);
-    let new = measure(EdgeXTrans);
+    let old = measure(if revised { EdgeXTrans } else { White }, false);
+    let new = measure(EdgeXTrans, revised);
     println!("Dark patch at 3 and 6 px, 6 and 24 px texture, previous {old:?}, current {new:?}");
     for i in 0..2 {
-        assert!(old[i] > 0. && new[i] < 0.90 * old[i]);
-        assert!(old[i + 2] > 0. && new[i + 2] > 0.97 * old[i + 2]);
+        assert!(old[i] > 0. && new[i] < flat_bound * old[i]);
+        assert!(old[i + 2] > 0. && new[i + 2] > texture_bound * old[i + 2]);
     }
 }
 
 #[test]
 fn edge_x_trans_local_and_global_noise_match_inside_native_crops() {
-    let raw = chart();
+    let raw = chart_at(100., 35., 20.);
     let cpu = CpuRenderer::default();
     let render = |s: &DevelopSettings, p| cpu.render(&raw, s, &p).unwrap().image;
-    let global = settings();
+    let global = DevelopSettings {
+        smooth_mottling: true,
+        ..settings()
+    };
+    assert_eq!(support(&raw, &global, 1), 15);
     let off = DevelopSettings {
         luma_nr: 0.,
         ..global.clone()
@@ -138,6 +156,10 @@ fn edge_x_trans_local_and_global_noise_match_inside_native_crops() {
     });
     let baseline = render(&off, RenderParams::full());
     let filtered = render(&global, RenderParams::full());
+    assert_ne!(
+        render(&settings(), RenderParams::full()).rgba,
+        filtered.rgba
+    );
     let masked = render(&local, RenderParams::full());
     assert_ne!(baseline.rgba, filtered.rgba);
     for j in 0..H {

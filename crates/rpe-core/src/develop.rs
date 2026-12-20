@@ -1004,6 +1004,10 @@ pub struct DevelopSettings {
     /// pre-control render and is the serde default for older catalogs.
     #[serde(default)]
     pub luma_nr: f32,
+    /// Reduce broad shadow noise during strong X-Trans luminance filtering.
+    /// Absent on older V2 edits to retain their original reconstruction.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_mottling: bool,
 
     /// V2 fine texture retention, 0..=100. Defaults preserve the original
     /// V2 filter, and are omitted so a V1 round trip keeps its JSON shape.
@@ -1057,6 +1061,7 @@ impl Default for DevelopSettings {
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
+            smooth_mottling: false,
             luma_detail: default_nr_midpoint(),
             luma_contrast: 0.0,
             crop: None,

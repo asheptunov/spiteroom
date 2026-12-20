@@ -9,6 +9,7 @@ pub(super) struct Luminance {
     pub amount: f32,
     pub detail: f32,
     pub contrast: f32,
+    pub smooth_mottling: bool,
 }
 
 impl Luminance {
@@ -28,6 +29,7 @@ impl Luminance {
             amount: denoise::effective_luma_amount(local.unwrap_or(settings.luma_nr)) * 0.01,
             detail,
             contrast,
+            smooth_mottling: settings.smooth_mottling,
         }
     }
 }
@@ -73,7 +75,11 @@ pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -
         // Native windows keep their geometry both across the 60% knee
         // and when switching the same X-Trans edit between reconstructions.
         if raw.metadata.cfa_dims() == (6, 6) && demosaic::supported(&raw.metadata) {
-            dct::WIDE_SUPPORT
+            if settings.smooth_mottling {
+                dct::PLANE_SUPPORT
+            } else {
+                dct::WIDE_SUPPORT
+            }
         } else {
             dct::SUPPORT
         }
