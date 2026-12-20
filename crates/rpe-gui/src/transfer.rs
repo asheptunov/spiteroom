@@ -32,7 +32,7 @@ macro_rules! groups {
  }
  }
 }
-groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone]}
+groups! {"Profile"=>[profile,dcp_camera_tone],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone]}
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.

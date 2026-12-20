@@ -912,6 +912,11 @@ pub struct DevelopSettings {
     #[serde(default)]
     pub profile: Profile,
 
+    /// Use Camera default exposure and contrast with a V2 local profile
+    /// that does not supply a tone curve. Older edits remain unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dcp_camera_tone: bool,
+
     pub white_balance: WhiteBalance,
 
     /// Exposure in stops (EV), default 0.0.
@@ -1005,6 +1010,7 @@ impl Default for DevelopSettings {
             process_version: ProcessVersion::default(),
             adaptive_tone: false,
             profile: Profile::default(),
+            dcp_camera_tone: false,
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
             contrast: 0.0,
@@ -1035,6 +1041,15 @@ impl Default for DevelopSettings {
 impl DevelopSettings {
     pub fn uses_float_sharpen(&self) -> bool {
         self.process_version == ProcessVersion::V2 && self.float_sharpen
+    }
+
+    /// A deliberate profile change starts with that profile's own tone.
+    /// Re-registering a missing copy of the same profile keeps the edit.
+    pub fn set_profile(&mut self, profile: Profile) {
+        if self.profile != profile {
+            self.profile = profile;
+            self.dcp_camera_tone = false;
+        }
     }
 
     pub fn uses_adaptive_tone(&self) -> bool {

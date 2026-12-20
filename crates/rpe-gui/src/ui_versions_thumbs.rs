@@ -167,7 +167,7 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
     let key = Id::new((
         epoch,
         match recipe.profile {
-            Profile::Dcp(id) => Some(id),
+            Profile::Dcp(id) => Some((id, recipe.dcp_camera_tone)),
             _ => None,
         },
         app.session.catalog.path(),

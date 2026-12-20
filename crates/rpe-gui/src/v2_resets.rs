@@ -48,6 +48,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.dehaze != d.dehaze
         || w.color_grade != d.color_grade
         || w.profile != d.profile
+        || w.dcp_camera_tone != d.dcp_camera_tone
         || w.white_balance != d.white_balance;
     if let Some(e) = app.mask_edit() {
         adjust = false;
@@ -403,8 +404,16 @@ mod tests {
         app.commit_edit();
         for target in [Some(Side::Right), Some(Side::Versions), None] {
             app.develop.working_mut().contrast = 42.;
+            app.develop
+                .working_mut()
+                .set_profile(rpe_core::Profile::Dcp(
+                    rpe_core::dcp::ProfileId::from_sha256([4; 32]),
+                ));
+            app.develop.working_mut().dcp_camera_tone = true;
             reset(&mut app, target, None);
             assert_eq!(app.develop.working().contrast, 0.);
+            assert_eq!(app.develop.working().profile, rpe_core::Profile::Camera);
+            assert!(!app.develop.working().dcp_camera_tone);
             assert_eq!(
                 app.develop.working().process_version,
                 rpe_core::ProcessVersion::V2

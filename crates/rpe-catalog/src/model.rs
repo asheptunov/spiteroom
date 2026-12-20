@@ -153,6 +153,9 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
             profile => format!("Profile changed to {}", profile.name()),
         };
         changes.push(("profile", label));
+    } else if previous.dcp_camera_tone != current.dcp_camera_tone {
+        let state = if current.dcp_camera_tone { "on" } else { "off" };
+        changes.push(("dcp_camera_tone", format!("Camera tone {state}")));
     }
     if previous.white_balance != current.white_balance {
         use rpe_core::WhiteBalance;
@@ -496,6 +499,26 @@ impl Asset {
 mod tests {
     use super::*;
     use rpe_core::{Crop, Mask, MaskGeometry, Orientation, Profile, WhiteBalance};
+
+    #[test]
+    fn dcp_camera_tone_gets_its_own_label_unless_the_profile_changes() {
+        let mut edit = DevelopSettings::default();
+        edit.upgrade_process();
+        edit.set_profile(Profile::Dcp(rpe_core::dcp::ProfileId::from_sha256([7; 32])));
+        let before = edit.clone();
+        edit.dcp_camera_tone = true;
+        assert_eq!(
+            DevelopAction::Auto.describe(&before, &edit),
+            ("dcp_camera_tone", "Camera tone on".into())
+        );
+        assert_eq!(
+            DevelopAction::Auto.describe(&edit, &before),
+            ("dcp_camera_tone", "Camera tone off".into())
+        );
+        let mut cleared = edit.clone();
+        cleared.set_profile(Profile::Camera);
+        assert_eq!(DevelopAction::Auto.describe(&edit, &cleared).0, "profile");
+    }
 
     #[test]
     fn explicit_actions_have_stable_truthful_labels() {

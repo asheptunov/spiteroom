@@ -2217,7 +2217,7 @@ impl<'a> DisplayPipeline<'a> {
     ) -> Result<Self> {
         // Shared by the display pass and range-mask coverage, including cached previews.
         let calib = &renderer.calibration;
-        let look = BaseLook::for_profile(settings.profile, calib);
+        let mut look = BaseLook::for_profile(settings.profile, calib);
         let mut wb = effective_wb(raw, settings, calib);
         let dcp = if let Profile::Dcp(id) = settings.profile {
             if settings.process_version != ProcessVersion::V2 {
@@ -2236,6 +2236,13 @@ impl<'a> DisplayPipeline<'a> {
         } else {
             None
         };
+        // Keep DCP color, white balance and highlight handling intact. A
+        // profile's own curve always wins, even for a hand-edited recipe.
+        let camera_tone =
+            settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
+        if camera_tone {
+            look.tone = Some(MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve));
+        }
         wb[0] *= look.wb_trim[0];
         wb[2] *= look.wb_trim[1];
         let dehaze = settings.dehaze / 100.0;
@@ -2244,6 +2251,10 @@ impl<'a> DisplayPipeline<'a> {
         let base_chroma = look.chroma * (1.0 + calib.dehaze_chroma * dehaze);
         let exposure_gain = match settings.process_version {
             ProcessVersion::V1 => 2.0f32.powf(look.exposure_ev + settings.exposure),
+            // The DCP transform already owns file and profile compensation.
+            ProcessVersion::V2 if camera_tone => {
+                2.0f32.powf(calib.base_exposure_ev + settings.exposure)
+            }
             ProcessVersion::V2 => raw.v2_exposure_gain(settings, look.exposure_ev),
         };
         // The V1 look matrix and monochrome weights are calibrated in these primaries.
