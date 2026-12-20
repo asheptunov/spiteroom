@@ -25,6 +25,10 @@ fn pattern(x: usize, y: usize) -> f64 {
 }
 
 fn chart() -> DecodedRaw {
+    noisy_chart(150.0)
+}
+
+fn noisy_chart(amplitude: f64) -> DecodedRaw {
     let mut seed = 490_u32;
     let samples = (0..WIDTH * PATCH)
         .map(|i| {
@@ -33,7 +37,7 @@ fn chart() -> DecodedRaw {
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;
-            let noise = 150.0 * (2.0 * f64::from(seed) / f64::from(u32::MAX) - 1.0);
+            let noise = amplitude * (2.0 * f64::from(seed) / f64::from(u32::MAX) - 1.0);
             (820.0 + 100.0 * pattern(i % WIDTH, i / WIDTH) + noise).round() as u16
         })
         .collect();
@@ -194,8 +198,15 @@ fn candidate_retains_more_texture_at_matched_flat_noise() {
 
 #[test]
 fn candidate_keeps_a_noisy_high_contrast_edge() {
+    for cfa in ["RGGB", XTRANS] {
+        check_edge(cfa);
+    }
+}
+
+fn check_edge(cfa: &str) {
     let renderer = CpuRenderer::default();
     let mut raw = chart();
+    raw.metadata.cfa_pattern = cfa.into();
     // Offset the dark-to-light step in the flat patch from the block grid.
     let edge = 93;
     for row in raw.samples.chunks_exact_mut(WIDTH) {
@@ -221,8 +232,62 @@ fn candidate_keeps_a_noisy_high_contrast_edge() {
     };
     let reference = edge_contrast(0.0);
     let ratio = edge_contrast(100.0) / reference;
-    println!("edge contrast retained {:.1}%", ratio * 100.0);
+    println!("{cfa} edge contrast retained {:.1}%", ratio * 100.0);
     assert!(reference > 50.0 && (0.95..=1.05).contains(&ratio));
+}
+
+const XTRANS: &str = "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG";
+
+// Same native-pixel residual as the flat-luma column of score_lightroom_nr.py.
+fn flat_residual(image: &RenderedImage) -> f64 {
+    let luma = |i: usize| {
+        let p = &image.rgba[i * 4..];
+        0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2])
+    };
+    let mut energy = 0.0;
+    for y in MARGIN..PATCH - MARGIN {
+        for x in MARGIN..PATCH - MARGIN {
+            let i = y * WIDTH + x;
+            let mean = (luma(i - 1) + luma(i + 1) + luma(i - WIDTH) + luma(i + WIDTH)) / 4.0;
+            energy += (luma(i) - mean).powi(2);
+        }
+    }
+    energy.sqrt() / (PATCH - 2 * MARGIN) as f64
+}
+
+#[test]
+fn candidate_reduces_correlated_noise_without_erasing_texture() {
+    let renderer = CpuRenderer::default();
+    for cfa in ["RGGB", XTRANS] {
+        // Keep the high-pass residual measurable after 6x6 block averaging
+        // and eight-bit quantization. Use the 24 px grating because the 6 px
+        // grating spans exactly one 6x6 averaging window.
+        let mut raw = noisy_chart(if cfa == XTRANS { 410.0 } else { 150.0 });
+        raw.metadata.cfa_pattern = cfa.into();
+        let head = renderer
+            .working_image(&raw, &RenderParams::full(), None)
+            .unwrap();
+        let render = |amount| render_luma_working(&renderer, &head, &raw, &manual(amount)).unwrap();
+        let base = render(0.0);
+        let flat = flat_residual(&base);
+        let [_, _, coarse] = measure(&base);
+        assert!(flat > 0.5 && coarse > 1.0);
+        let mut previous = 1.0;
+        for amount in [25.0, 50.0, 75.0, 100.0] {
+            let output = render(amount);
+            let ratio = flat_residual(&output) / flat;
+            let contrast = measure(&output)[2] / coarse;
+            println!(
+                "{cfa} {amount:3}: residual {:.1}%, contrast {:.1}%",
+                ratio * 100.0,
+                contrast * 100.0
+            );
+            assert!(ratio < previous, "noise should fall at {amount}");
+            assert!(contrast > 0.70, "lost 24 px structure at {amount}");
+            previous = ratio;
+        }
+        assert!(previous < if cfa == XTRANS { 0.55 } else { 0.15 });
+    }
 }
 
 #[test]

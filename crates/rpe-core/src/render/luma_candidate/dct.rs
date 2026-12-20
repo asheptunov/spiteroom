@@ -5,6 +5,8 @@
 
 use rayon::prelude::*;
 
+use crate::render::smoothstep;
+
 const N: usize = 8;
 const STEP: usize = N / 2;
 pub(super) const SUPPORT: usize = N - 1;
@@ -35,19 +37,46 @@ fn project(a: &Block, b: &Block) -> Block {
     })
 }
 
+// The current 6x6 demosaic averages overlapping neighborhoods. In one axis,
+// output samples d pixels apart share (6-d)/6 of their input noise. Project
+// that covariance onto each cosine and combine the two separable axes. This
+// weights our median and threshold by expected noise at *each* frequency.
+// A change to the demosaic kernel requires revisiting this model.
+fn inverse_noise_scales(forward: &Block, box_demosaic: bool) -> Block {
+    if !box_demosaic {
+        return [[1.0; N]; N];
+    }
+    let scales = forward.map(|row| {
+        let mut variance = 0.0;
+        for (i, &a) in row.iter().enumerate() {
+            for (j, &b) in row.iter().enumerate() {
+                let overlap = 6usize.saturating_sub(i.abs_diff(j)) as f32 / 6.0;
+                variance += a * b * overlap;
+            }
+        }
+        variance.sqrt().recip()
+    });
+    scales.map(|a| scales.map(|b| a * b))
+}
+
 // Reconstruct just the part to subtract. Keep the block mean and all
 // coefficients above the upper knee. The linear ramp avoids threshold jumps.
-fn residual(input: &Block, forward: &Block, inverse: &Block) -> Block {
+fn residual(input: &Block, forward: &Block, inverse: &Block, scales: &Block, knee: f32) -> Block {
     let mut freq = project(forward, &project(forward, input));
-    let mut magnitudes = freq.map(|row| row.map(f32::abs));
+    let mut magnitudes: Block =
+        std::array::from_fn(|j| std::array::from_fn(|i| freq[j][i].abs() * scales[j][i]));
     let ac = &mut magnitudes.as_flattened_mut()[1..];
     let median = *ac.select_nth_unstable_by(31, f32::total_cmp).1;
     // Median absolute deviation to sigma for zero-mean Gaussian noise.
     // Demosaic correlation makes this a robust scale proxy on real images.
     let sigma = (1.4826 * median).max(1e-8);
     freq[0][0] = 0.0;
-    for c in freq.as_flattened_mut() {
-        *c *= (3.5 - c.abs() / sigma).clamp(0.0, 1.0);
+    for (c, weight) in freq
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(scales.as_flattened())
+    {
+        *c *= (knee - c.abs() * weight / sigma).clamp(0.0, 1.0);
     }
     project(inverse, &project(inverse, &freq))
 }
@@ -65,6 +94,7 @@ pub(super) fn smooth(
     origin: (usize, usize),
     [red, blue]: [f32; 2],
     amount: f32,
+    box_demosaic: bool,
 ) {
     let height = camera.len() / width;
     let y: Vec<f32> = camera
@@ -72,6 +102,16 @@ pub(super) fn smooth(
         .map(|p| (red * p[0] + 2.0 * p[1] + blue * p[2]) * 0.25)
         .collect();
     let forward = basis();
+    let scales = inverse_noise_scales(&forward, box_demosaic);
+    // Training sweeps show the useful range starts early. Ease in the extra
+    // blend near zero, then spend the upper half of the slider on increasingly
+    // strong outliers. The 6x6 path already attenuates these during demosaic.
+    let blend = amount + 0.35 * (1.0 - amount) * smoothstep(0.0, 0.25, amount);
+    let knee = if box_demosaic {
+        3.5
+    } else {
+        3.5 + 1.2 * smoothstep(0.5, 1.0, amount)
+    };
     let inverse = std::array::from_fn(|i| std::array::from_fn(|j| forward[j][i]));
     // One full-resolution Y plane and a bounded strip per worker. Neighboring
     // strips recompute shared blocks so no threads accumulate to the same pixel.
@@ -93,7 +133,7 @@ pub(super) fn smooth(
                             y[sy * width + sx]
                         })
                     });
-                    let delta = residual(&input, &forward, &inverse);
+                    let delta = residual(&input, &forward, &inverse, &scales, knee);
                     for (j, line) in delta.iter().enumerate() {
                         let r = (by + j as isize) as usize;
                         if r >= rows {
@@ -110,7 +150,7 @@ pub(super) fn smooth(
             }
             // Subtract an equal neutralized-space delta to preserve chroma.
             for (p, delta) in pixels.iter_mut().zip(removed) {
-                let d = delta * amount;
+                let d = delta * blend;
                 p[0] = (p[0] - d / red).max(0.0);
                 p[1] = (p[1] - d).max(0.0);
                 p[2] = (p[2] - d / blue).max(0.0);

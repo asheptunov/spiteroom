@@ -43,7 +43,7 @@ pub fn render_luma_candidate(
         .working_image(raw, &padded, None)
         .expect("uncancelled render");
     let planes = working.denoise.take().expect("1:1 head");
-    filter(&mut working, &planes, settings, &renderer.calibration);
+    filter(&mut working, &planes, settings, &renderer.calibration, raw);
     drop(planes);
     let image = develop_working(&working, raw, settings, &renderer.calibration, trim, None)
         .expect("uncancelled render");
@@ -89,7 +89,7 @@ pub fn render_luma_working(
         ai_plate: None,
         ..*working
     };
-    filter(&mut filtered, planes, settings, &renderer.calibration);
+    filter(&mut filtered, planes, settings, &renderer.calibration, raw);
     Ok(renderer
         .render_working(&filtered, raw, settings, None)
         .expect("uncancelled render"))
@@ -102,6 +102,7 @@ fn filter(
     planes: &DenoisePlanes,
     settings: &DevelopSettings,
     calibration: &Calibration,
+    raw: &DecodedRaw,
 ) {
     let color = DenoiseApply::prepare(planes, settings.color_nr, 0.0, calibration, None)
         .expect("uncancelled color pass");
@@ -122,5 +123,6 @@ fn filter(
         (x0, y0),
         planes.neutral_gains(),
         denoise::effective_luma_amount(settings.luma_nr) * 0.01,
+        raw.metadata.cfa_dims() == (6, 6),
     );
 }
