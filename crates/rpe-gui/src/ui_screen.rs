@@ -29,10 +29,21 @@ pub(crate) struct Screen {
     pending: Option<mpsc::Receiver<Loaded>>,
     error: Option<String>,
     manual: bool,
+    #[cfg(any(windows, target_os = "macos", test))]
+    detect: bool,
 }
+
+#[cfg(any(windows, target_os = "macos", test))]
+type Lookup = Box<dyn FnOnce() -> Option<(String, Vec<u8>)> + Send>;
+
+#[cfg(any(windows, target_os = "macos", test))]
+const NO_DISPLAY_PROFILE: &str =
+    "Couldn’t load this display’s profile. Try choosing the file instead.";
 
 enum Change {
     Display(PathBuf),
+    #[cfg(any(windows, target_os = "macos", test))]
+    Monitor(Lookup),
     Proof(PathBuf),
     Srgb,
     ProofEnabled(bool),
@@ -69,6 +80,10 @@ pub(crate) fn load(path: PathBuf) -> Result<Arc<Named>, String> {
     file.take(MAX_PROFILE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "Couldn’t read this profile.")?;
+    named(label, bytes)
+}
+
+fn named(label: String, bytes: Vec<u8>) -> Result<Arc<Named>, String> {
     let profile = Profile::from_bytes(&bytes).map_err(profile_error)?;
     Ok(Arc::new(Named {
         label,
@@ -81,6 +96,11 @@ impl Choice {
     fn prepare(mut self, change: Change) -> Loaded {
         match change {
             Change::Display(path) => self.display = Some(load(path)?),
+            #[cfg(any(windows, target_os = "macos", test))]
+            Change::Monitor(read) => {
+                let (label, bytes) = read().ok_or(NO_DISPLAY_PROFILE)?;
+                self.display = Some(named(label, bytes)?);
+            }
             Change::Proof(path) => {
                 self.proof = Some(load(path)?);
                 self.proof_enabled = true;
@@ -138,6 +158,29 @@ impl Screen {
             egui::Color32::from_black_alpha(185),
         );
         painter.galley(top + egui::vec2(8., 4.), galley, egui::Color32::WHITE);
+    }
+
+    /// Resolve the window only on a click, before leaving the UI callback.
+    /// Transmit owned data to the existing cancellable worker.
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) fn check_window(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        self.detect_if_requested(ctx, || {
+            let snapshot = rpe_icc::monitor::Snapshot::capture(frame)?;
+            Some(Box::new(move || snapshot.read()))
+        });
+    }
+
+    #[cfg(any(windows, target_os = "macos", test))]
+    fn detect_if_requested(&mut self, ctx: &Context, capture: impl FnOnce() -> Option<Lookup>) {
+        if !std::mem::take(&mut self.detect) || !self.manual || self.pending.is_some() {
+            return;
+        }
+        if let Some(read) = capture() {
+            self.request(ctx, Change::Monitor(read));
+        } else {
+            self.error = Some(NO_DISPLAY_PROFILE.into());
+            ctx.request_repaint();
+        }
     }
 
     fn request(&mut self, ctx: &Context, change: Change) {
@@ -211,7 +254,10 @@ fn panel(screen: &mut Screen, ui: &mut Ui, picker: &impl Fn() -> Option<PathBuf>
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label("Preparing profile…");
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(egui::Button::new("Cancel").stroke((1., ui.visuals().error_fg_color)))
+                .clicked()
+            {
                 screen.pending = None;
             }
         });
@@ -241,6 +287,19 @@ fn panel(screen: &mut Screen, ui: &mut Ui, picker: &impl Fn() -> Option<PathBuf>
         }
     }
     if screen.manual {
+        #[cfg(any(windows, target_os = "macos", test))]
+        {
+            let help =
+                "Check again after moving this window to another display or changing its profile.";
+            if ui
+                .button("Use this display’s profile")
+                .on_hover_text(help)
+                .clicked()
+            {
+                screen.detect = true;
+            }
+            ui.weak(help);
+        }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Choose display profile…").clicked() {
                 change = picker().map(Change::Display);

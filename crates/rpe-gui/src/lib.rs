@@ -253,7 +253,11 @@ enum RpeAppState {
 impl eframe::App for RpeAppState {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         match self {
-            RpeAppState::Open(app) => app.ui(ui, frame),
+            RpeAppState::Open(app) => {
+                app.ui(ui, frame);
+                #[cfg(any(windows, target_os = "macos"))]
+                app.preview_state.screen.check_window(ui.ctx(), frame);
+            }
             RpeAppState::Recovery(screen) => match screen.ui(ui) {
                 RecoveryOutcome::None => {}
                 RecoveryOutcome::Recovered(catalog) => {

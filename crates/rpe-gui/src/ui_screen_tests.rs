@@ -180,3 +180,103 @@ fn proof_to_display_is_one_transform_and_output_profiles_cannot_drive_the_screen
         assert!((a - b).abs() < 0.002, "{a} vs {b}");
     }
 }
+
+#[test]
+fn current_display_is_opt_in_and_refreshes_only_on_request_in_both_shells() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("proof.icc");
+    let bytes = ColorProfile::new_display_p3().encode().unwrap();
+    std::fs::write(&file, &bytes).unwrap();
+    let button = "Use this display’s profile";
+    for gallery in [false, true] {
+        let mut h = harness(Some(file.clone()), gallery);
+        let ctx = h.ctx.clone();
+        let recipe = h.state().develop.working().clone();
+        let history = h.state().develop.develop_history.len();
+        assert!(h.query_by_label(button).is_none());
+        h.get_by_label("Choose proof profile…").click();
+        settle(&mut h);
+        let proof = h.state().preview_state.screen.proof().unwrap().0;
+        h.get_by_label("Manual display conversion").focus();
+        h.run();
+        h.key_press(egui::Key::Space);
+        h.run();
+        h.get_by_label(button).focus();
+        h.run();
+        h.get_by_label(
+            "Check again after moving this window to another display or changing its profile.",
+        );
+        h.state_mut()
+            .preview_state
+            .screen
+            .detect_if_requested(&ctx, || panic!("automatic lookup"));
+        h.key_press(egui::Key::Enter);
+        h.run();
+        let first = bytes.clone();
+        h.state_mut()
+            .preview_state
+            .screen
+            .detect_if_requested(&ctx, || {
+                Some(Box::new(move || Some(("First display".into(), first))))
+            });
+        settle(&mut h);
+        h.get_by_label("First display");
+        let previous = h
+            .state()
+            .preview_state
+            .screen
+            .current
+            .display
+            .clone()
+            .unwrap();
+        h.state_mut()
+            .preview_state
+            .screen
+            .detect_if_requested(&ctx, || panic!("unexpected refresh"));
+        for error in [None, Some(None), Some(Some(vec![0u8; 16]))] {
+            h.get_by_label(button).click();
+            h.run();
+            h.state_mut()
+                .preview_state
+                .screen
+                .detect_if_requested(&ctx, || {
+                    error.map(|bytes| {
+                        Box::new(move || bytes.map(|v| ("Invalid".to_owned(), v))) as Lookup
+                    })
+                });
+            settle(&mut h);
+            h.get_by_label("The previous preview settings are still active.");
+            assert!(Arc::ptr_eq(
+                &previous,
+                h.state()
+                    .preview_state
+                    .screen
+                    .current
+                    .display
+                    .as_ref()
+                    .unwrap()
+            ));
+        }
+        h.get_by_label(button).click();
+        h.run();
+        let second = ColorProfile::new_srgb().encode().unwrap();
+        h.state_mut()
+            .preview_state
+            .screen
+            .detect_if_requested(&ctx, || {
+                Some(Box::new(move || Some(("Second display".into(), second))))
+            });
+        settle(&mut h);
+        h.get_by_label("Second display");
+        assert!(h.state().preview_state.screen.error.is_none());
+        h.get_by_label("Use sRGB").click();
+        settle(&mut h);
+        h.get_by_label("sRGB (default)");
+        assert!(h.query_by_label(button).is_none());
+        let screen = &h.state().preview_state.screen;
+        assert!(screen.current.proof_enabled);
+        assert!(Arc::ptr_eq(&proof, &screen.proof().unwrap().0));
+        assert_eq!(h.state().develop.working(), &recipe);
+        assert_eq!(h.state().develop.develop_history.len(), history);
+    }
+}
