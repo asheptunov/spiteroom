@@ -986,6 +986,11 @@ pub struct DevelopSettings {
     /// control load at 25, matching the former automatic chroma NR exactly.
     #[serde(default = "default_color_nr")]
     pub color_nr: f32,
+    /// The Color filter revision applies to the entire edit, including
+    /// Local Noise on all masks. Missing means replay the original V2
+    /// filter until a deliberate Color or Local Noise edit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub protect_color_fringes: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1054,6 +1059,7 @@ impl Default for DevelopSettings {
             float_sharpen: false,
             ai_denoise: AiDenoise::default(),
             color_nr: default_color_nr(),
+            protect_color_fringes: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1117,6 +1123,7 @@ impl DevelopSettings {
         match self.process_version {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
+                self.protect_color_fringes = true;
                 true
             }
             ProcessVersion::V2 => false,
@@ -1132,8 +1139,17 @@ impl DevelopSettings {
     pub fn reset(&mut self) {
         *self = Self {
             process_version: self.process_version,
+            protect_color_fringes: self.protect_color_fringes,
             ..Self::default()
         };
+    }
+
+    /// A new Color or mask Noise adjustment selects the current filter
+    /// once for both global and local passes. Other edits keep their pixels.
+    pub fn mark_color_nr_edit(&mut self) {
+        if self.process_version == ProcessVersion::V2 {
+            self.protect_color_fringes = true;
+        }
     }
 
     /// Set one numeric develop control by name — the single name→field map
@@ -1181,6 +1197,9 @@ impl DevelopSettings {
             "temperature" => self.white_balance = self.white_balance.with_temperature(v),
             "tint" => self.white_balance = self.white_balance.with_tint(v),
             _ => return false,
+        }
+        if matches!(name, "color_nr" | "color_detail" | "color_smoothness") {
+            self.mark_color_nr_edit();
         }
         true
     }

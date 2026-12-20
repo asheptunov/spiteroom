@@ -278,11 +278,7 @@ impl RpeApp {
         let gallery = crate::v2::enabled(ui.ctx());
         let (denoise_status, mut edited) = denoise::show(self, ui, fine);
         edited |= crate::ui_process::recover_detail(self, ui);
-        // --- Detail (sharpening) ---
-        // Lightroom's Detail panel, with its raw-file defaults pre-applied
-        // (capture sharpening). Holding the mask-preview modifier (Alt) while
-        // dragging Masking swaps the preview for the edge-mask overlay:
-        // white = sharpened, black = suppressed.
+        // Alt-drag Masking to see the sharpened edges in white.
         let d = DevelopSettings::default();
         let w = self.develop.working_mut();
         let group = |ui: &mut egui::Ui, title: &str, body: &mut dyn FnMut(&mut egui::Ui)| {
@@ -317,8 +313,9 @@ impl RpeApp {
                             })
                             .inner
                         };
-                    edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
-                    edited |= tuning(
+                    let mut color_changed =
+                        slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+                    color_changed |= tuning(
                         ui,
                         w.color_nr > 0.,
                         [
@@ -346,6 +343,10 @@ impl RpeApp {
                             ("Luminance Contrast", &mut w.luma_contrast, d.luma_contrast),
                         ],
                     );
+                    if color_changed {
+                        w.mark_color_nr_edit();
+                        edited = true;
+                    }
                 },
             );
         });

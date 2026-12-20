@@ -61,6 +61,18 @@ impl Recipe {
                 to.float_sharpen,
             ) = original;
         }
+        let selected = |name: &str| {
+            LABELS
+                .iter()
+                .enumerate()
+                .any(|(i, label)| *label == name && self.selected & (1 << i) != 0)
+        };
+        if selected("Manual noise reduction")
+            || (selected("Masks and local edits")
+                && to.masks.iter().any(|mask| mask.adjustments.noise > 0.))
+        {
+            to.mark_color_nr_edit();
+        }
     }
 }
 fn key() -> Id {
@@ -301,7 +313,9 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     );
     assert!(dst.upgrade_process());
     assert_eq!((dst.color_detail, dst.color_smoothness), (50., 50.));
+    dst.protect_color_fringes = false;
     recipe.apply(&mut dst);
+    assert!(dst.protect_color_fringes);
     assert_eq!((dst.color_detail, dst.color_smoothness), (67., 22.));
     assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
 }
@@ -353,6 +367,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     local.set_adaptive_tone(true);
     let legacy = DevelopSettings {
         process_version: rpe_core::ProcessVersion::V2,
+        protect_color_fringes: true,
         adaptive_tone: true,
         ..Default::default()
     };
