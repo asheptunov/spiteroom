@@ -2139,6 +2139,8 @@ fn nr_boundaries_keep_full_and_region_renders_byte_identical() {
     }));
     let mut sharpened = nr_settings(60., 35.);
     sharpened.upgrade_process();
+    sharpened.luma_detail = 88.;
+    sharpened.luma_contrast = 65.;
     sharpened.sharpen.amount = 40.;
     for settings in [
         local,
@@ -2166,6 +2168,39 @@ fn nr_boundaries_keep_full_and_region_renders_byte_identical() {
 }
 
 #[test]
+fn v2_luma_retention_ignores_disabled_manual_filters_and_leaves_masks_independent() {
+    let raw = noisy_detail_raw();
+    for downsample in [1, 2, 4] {
+        let params = RenderParams {
+            downsample,
+            region: None,
+        };
+        let compare = |settings: &DevelopSettings| {
+            let mut changed = settings.clone();
+            changed.luma_detail = 95.;
+            changed.luma_contrast = 75.;
+            assert_eq!(
+                render(&raw, settings, &params).image,
+                render(&raw, &changed, &params).image
+            );
+        };
+        let mut edit = nr_settings(45., 75.);
+        compare(&edit); // V1
+        edit.upgrade_process();
+        edit.ai_denoise.enabled = true;
+        compare(&edit);
+        edit.ai_denoise.enabled = false;
+        edit.luma_nr = 0.;
+        compare(&edit);
+        edit.masks.push(full_mask(LocalAdjustments {
+            noise: 70.,
+            ..Default::default()
+        }));
+        compare(&edit);
+    }
+}
+
+#[test]
 fn v2_preview_applies_global_and_local_noise_on_the_same_grid() {
     let raw = noisy_detail_raw();
     let mut strong = nr_settings(60., 60.);
@@ -2189,15 +2224,25 @@ fn v2_preview_applies_global_and_local_noise_on_the_same_grid() {
             downsample,
             region: Some((16, 8, 32, 24)),
         };
-        let expected = crop_rendered(
-            full,
-            16 / downsample,
-            8 / downsample,
-            32 / downsample,
-            24 / downsample,
-        );
+        let crop = |image| {
+            crop_rendered(
+                image,
+                16 / downsample,
+                8 / downsample,
+                32 / downsample,
+                24 / downsample,
+            )
+        };
+        let expected = crop(full);
         assert_eq!(expected, render(&raw, &strong, &tile).image);
         assert_eq!(expected, render(&raw, &local, &tile).image);
+        let mut tuned = strong.clone();
+        tuned.luma_detail = 80.;
+        tuned.luma_contrast = 65.;
+        assert_eq!(
+            crop(render(&raw, &tuned, &params).image),
+            render(&raw, &tuned, &tile).image
+        );
     }
 }
 

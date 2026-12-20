@@ -11,7 +11,7 @@ macro_rules! groups {
  ($($label:literal => [$($field:ident),+]),+) => {
  const LABELS:&[&str]=&[$($label),+];
  impl Recipe {
- fn apply(&self,to:&mut DevelopSettings){
+ fn apply_fields(&self,to:&mut DevelopSettings){
  let mut bit=1;
  $(if self.selected & bit !=0 {$(to.$field=self.source.$field.clone();)+}bit<<=1;)+
  debug_assert_eq!(bit,1<<LABELS.len());
@@ -26,7 +26,17 @@ macro_rules! groups {
  }
  }
 }
-groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen],"Manual noise reduction"=>[color_nr,luma_nr],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks]}
+groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen],"Manual noise reduction"=>[color_nr,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks]}
+impl Recipe {
+    fn apply(&self, to: &mut DevelopSettings) {
+        // A paste never upgrades a process or plants hidden tuning in V1.
+        let original = (to.luma_detail, to.luma_contrast);
+        self.apply_fields(to);
+        if to.process_version != self.source.process_version {
+            (to.luma_detail, to.luma_contrast) = original;
+        }
+    }
+}
 fn key() -> Id {
     Id::new("develop clipboard")
 }
@@ -165,6 +175,29 @@ pub(crate) fn dialog(ctx: &Context) {
         }
     });
 }
+#[test]
+fn manual_noise_pastes_tuning_only_between_v2_photos() {
+    let mut source = DevelopSettings::default();
+    source.upgrade_process();
+    source.luma_nr = 65.;
+    source.luma_detail = 81.;
+    source.luma_contrast = 25.;
+    let mut recipe = Recipe {
+        source: Arc::new(source),
+        selected: 0,
+    };
+    recipe.selected = recipe.changed();
+    let mut dst = DevelopSettings::default();
+    recipe.apply(&mut dst);
+    assert_eq!(
+        (dst.luma_nr, dst.luma_detail, dst.luma_contrast),
+        (65., 50., 0.)
+    );
+    assert!(dst.upgrade_process());
+    recipe.apply(&mut dst);
+    assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
+}
+
 #[test]
 fn selected_settings_preserve_unrelated_edits() {
     let mut recipe = Recipe {

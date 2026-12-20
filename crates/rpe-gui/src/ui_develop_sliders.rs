@@ -306,6 +306,31 @@ impl RpeApp {
                         d.luma_nr,
                         fine,
                     );
+                    if w.process_version == rpe_core::ProcessVersion::V2 {
+                        ui.add_enabled_ui(w.luma_nr > 0., |ui| {
+                            // Leave room beside the Classic rails for the full labels.
+                            if !gallery {
+                                ui.spacing_mut().slider_width =
+                                    (ui.available_width() - SLIDER_LABEL_RESERVE - 42.).max(48.);
+                            }
+                            edited |= slider(
+                                ui,
+                                "Luminance Detail",
+                                &mut w.luma_detail,
+                                0.0..=100.0,
+                                d.luma_detail,
+                                fine,
+                            );
+                            edited |= slider(
+                                ui,
+                                "Luminance Contrast",
+                                &mut w.luma_contrast,
+                                0.0..=100.0,
+                                d.luma_contrast,
+                                fine,
+                            );
+                        });
+                    }
                 },
             );
         });

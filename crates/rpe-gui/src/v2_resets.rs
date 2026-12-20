@@ -30,6 +30,8 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
     let mut detail = w.ai_denoise != d.ai_denoise
         || w.sharpen != d.sharpen
         || w.luma_nr != d.luma_nr
+        || w.luma_detail != d.luma_detail
+        || w.luma_contrast != d.luma_contrast
         || w.color_nr != d.color_nr;
     let mut adjust = w.exposure != d.exposure
         || w.contrast != d.contrast
@@ -267,6 +269,8 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
                 ai_denoise: next.ai_denoise,
                 color_nr: next.color_nr,
                 luma_nr: next.luma_nr,
+                luma_detail: next.luma_detail,
+                luma_contrast: next.luma_contrast,
                 crop: next.crop,
                 orientation: next.orientation,
                 masks: next.masks,
@@ -278,6 +282,8 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
             next.ai_denoise = defaults.ai_denoise;
             next.color_nr = defaults.color_nr;
             next.luma_nr = defaults.luma_nr;
+            next.luma_detail = defaults.luma_detail;
+            next.luma_contrast = defaults.luma_contrast;
         }
         Some(Side::Crop) => {
             next.crop = None;
@@ -337,6 +343,21 @@ mod tests {
         }
         assert_eq!(h.state().develop.working().exposure, 0.);
         assert_eq!(h.state().develop.working().luma_nr, 12.);
+    }
+
+    #[test]
+    fn reset_detail_restores_luma_tuning_and_light_reset_preserves_it() {
+        let (mut app, _) = app_in_develop();
+        let w = app.develop.working_mut();
+        w.upgrade_process();
+        w.luma_detail = 78.;
+        w.luma_contrast = 42.;
+        reset(&mut app, Some(Side::Right), None);
+        let w = app.develop.working();
+        assert_eq!((w.luma_detail, w.luma_contrast), (78., 42.));
+        reset(&mut app, Some(Side::Detail), None);
+        let w = app.develop.working();
+        assert_eq!((w.luma_detail, w.luma_contrast), (50., 0.));
     }
 
     #[test]

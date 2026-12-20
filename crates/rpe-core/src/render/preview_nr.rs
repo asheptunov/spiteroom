@@ -3,7 +3,9 @@
 //! preview resolution. Approximate its remaining reach in sensor pixels with
 //! a short pyramid of edge-aware low-pass filters, all on the preview grid.
 
-use super::{denoise, is_cancelled, smoothstep, DecodedRaw, DevelopSettings, WorkingImage};
+use super::{
+    denoise, is_cancelled, manual::Luminance, smoothstep, DecodedRaw, DevelopSettings, WorkingImage,
+};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::sync::atomic::AtomicBool;
@@ -146,6 +148,8 @@ pub fn prepare<'a>(
     // Decimation averages away noise. Use the square root of the linear
     // reduction since neighboring demosaiced samples remain correlated.
     let noise_scale = (2.0 / working.downsample as f32).sqrt();
+    let controls = Luminance::new(settings, None);
+    let mut fine = None;
     for (step, y_amount, c_amount) in plan.levels() {
         scratch
             .par_chunks_mut(width)
@@ -161,19 +165,42 @@ pub fn prepare<'a>(
                 }
                 Some(())
             })?;
+        // Preserve the first pyramid band only for non-default controls.
+        // Blend at the end so neither control changes Color's edge guide.
+        if step == 1 && y_amount > 0. && (controls.detail != 0. || controls.contrast != 0.) {
+            let fine_weight = (2. / working.downsample as f32).powi(2);
+            fine = Some(
+                scratch
+                    .par_iter()
+                    .zip(&source)
+                    .map(|(after, before)| (after[0] - before[0]) * fine_weight)
+                    .collect::<Vec<_>>(),
+            );
+        }
         std::mem::swap(&mut source, &mut scratch);
     }
     drop(scratch);
     source
         .par_chunks_mut(width)
         .zip(working.cam.par_chunks(width))
-        .try_for_each(|(row, original)| {
+        .enumerate()
+        .try_for_each(|(y, (row, original))| {
             if is_cancelled(cancel) {
                 return None;
             }
-            for (p, &camera) in row.iter_mut().zip(original) {
+            for (x, (p, &camera)) in row.iter_mut().zip(original).enumerate() {
                 let [l, r, b] = split(camera, gains);
-                let dy = (p[0] - l) * plan.luminance;
+                let mut dy = (p[0] - l) * plan.luminance;
+                if let Some(fine) = &fine {
+                    let high = fine[y * width + x];
+                    let low = p[0] - l - high;
+                    let detail = if controls.detail > 0. {
+                        0.5 * controls.detail
+                    } else {
+                        (1. - plan.luminance) * controls.detail
+                    };
+                    dy -= plan.luminance * (detail * high + 0.65 * controls.contrast * low);
+                }
                 let dr = (p[1] - r) * plan.color;
                 let db = (p[2] - b) * plan.color;
                 *p = [

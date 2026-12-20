@@ -51,6 +51,8 @@ pub(crate) fn slider_description(label: &str) -> Option<&'static str> {
         "Opacity" => "Opacity — overall strength multiplier for this mask's adjustments",
         "Color" => "Color — reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom.",
         "Luminance" => "Luminance — smooths brightness grain; 0 preserves original detail. Best judged at 100% zoom.",
+        "Luminance Detail" => "Luminance Detail — keeps fine texture as you reduce noise. Higher values can leave more grain.",
+        "Luminance Contrast" => "Luminance Contrast — preserves broader changes in brightness. Higher values can leave uneven patches.",
         "Size" => "Size — brush diameter",
         "Feather" => "Feather — softness of the brush or mask edge",
         "Flow" => "Flow — how much effect each stroke pass applies",

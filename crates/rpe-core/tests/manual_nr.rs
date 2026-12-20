@@ -78,14 +78,17 @@ fn noisy_chart(amplitude: f64) -> DecodedRaw {
 // Standard deviation of the flat patch and the signed amplitude of each
 // grating in L*. Projecting onto the input cosine rejects unrelated detail.
 fn measure(image: &RenderedImage) -> [f64; 3] {
-    assert_eq!((image.width, image.height), (WIDTH, PATCH));
+    let ds = WIDTH / image.width;
+    let patch = PATCH / ds;
+    let margin = MARGIN / ds;
+    assert_eq!((image.width, image.height), (WIDTH / ds, patch));
     let mut mean = 0.0;
     let mut energy = 0.0;
     let mut amplitude = [0.0; 2];
-    for y in MARGIN..PATCH - MARGIN {
-        for x in MARGIN..PATCH - MARGIN {
+    for y in margin..patch - margin {
+        for x in margin..patch - margin {
             let lightness = |x| {
-                let i = (y * WIDTH + x) * 4;
+                let i = (y * image.width + x) * 4;
                 let rgb = image.rgba[i..i + 3].try_into().unwrap();
                 f64::from(color::srgb8_to_lab(rgb)[0])
             };
@@ -93,12 +96,12 @@ fn measure(image: &RenderedImage) -> [f64; 3] {
             mean += flat;
             energy += flat * flat;
             for (j, sum) in amplitude.iter_mut().enumerate() {
-                let col = x + (j + 1) * PATCH;
-                *sum += lightness(col) * pattern(col, y);
+                let col = x + (j + 1) * patch;
+                *sum += lightness(col) * pattern(col * ds, y * ds);
             }
         }
     }
-    let n = (PATCH - 2 * MARGIN).pow(2) as f64;
+    let n = (patch - 2 * margin).pow(2) as f64;
     let noise = (energy / n - (mean / n).powi(2)).max(0.0).sqrt();
     [noise, 2.0 * amplitude[0] / n, 2.0 * amplitude[1] / n]
 }
@@ -113,6 +116,89 @@ fn manual(luma_nr: f32) -> DevelopSettings {
             ..Default::default()
         },
         ..Default::default()
+    }
+}
+
+#[test]
+fn luminance_retention_defaults_are_implicit_and_only_editable_in_v2() {
+    let mut edit = DevelopSettings::default();
+    for name in ["luma_detail", "luma_contrast"] {
+        assert!(!edit.set_slider(name, 35.));
+        assert!(!edit.to_json().unwrap().contains(name));
+    }
+    edit.upgrade_process();
+    let neutral = edit.to_json().unwrap();
+    let restored = DevelopSettings::from_json(&neutral).unwrap();
+    assert_eq!((restored.luma_detail, restored.luma_contrast), (50., 0.));
+    assert!(edit.set_slider("luma_detail", 83.));
+    assert!(edit.set_slider("luma_contrast", 12.));
+    assert_eq!(
+        DevelopSettings::from_json(&edit.to_json().unwrap()).unwrap(),
+        edit
+    );
+    edit.reset();
+    assert_eq!(edit.to_json().unwrap(), neutral);
+}
+
+#[test]
+fn luma_limits_are_resolved_when_rendering_without_changing_saved_values() {
+    let raw = chart();
+    let renderer = CpuRenderer::default();
+    let mut defaults = manual(75.);
+    defaults.upgrade_process();
+    for downsample in [1, 2] {
+        let params = RenderParams {
+            downsample,
+            region: None,
+        };
+        let head = renderer.working_image(&raw, &params, None).unwrap();
+        let sample = |luma_detail, luma_contrast| {
+            let settings = DevelopSettings {
+                luma_detail,
+                luma_contrast,
+                ..defaults.clone()
+            };
+            renderer
+                .render_working(&head, &raw, &settings, None)
+                .unwrap()
+        };
+        assert_eq!(sample(50., 0.), sample(f32::NAN, f32::INFINITY));
+        assert_eq!(sample(0., 100.), sample(-15., 111.));
+        assert_eq!(sample(100., 0.), sample(123., -90.));
+    }
+}
+
+#[test]
+fn v2_luminance_controls_target_different_spatial_scales() {
+    let raw = chart();
+    let renderer = CpuRenderer::default();
+    for downsample in [1, 2] {
+        let params = RenderParams {
+            downsample,
+            region: None,
+        };
+        let head = renderer.working_image(&raw, &params, None).unwrap();
+        let sample = |detail, contrast| {
+            let mut s = manual(70.);
+            s.upgrade_process();
+            s.color_nr = 0.;
+            s.luma_detail = detail;
+            s.luma_contrast = contrast;
+            let image = renderer.render_working(&head, &raw, &s, None).unwrap();
+            let result = measure(&image);
+            println!("1/{downsample} detail {detail}, contrast {contrast}: flat SD, fine, coarse {result:.4?}");
+            result
+        };
+        let smooth = sample(0., 0.);
+        let base = sample(50., 0.);
+        let fine = sample(100., 0.);
+        let coarse = sample(50., 100.);
+        // Require a meaningful response above 8-bit quantization, and
+        // measure the accompanying noise cost on a signal-free patch.
+        assert!(fine[1] > 1.12 * base[1] && base[1] > 1.05 * smooth[1]);
+        assert!(coarse[2] > 1.04 * base[2]);
+        assert!(fine[0] > base[0] && coarse[0] > base[0]);
+        assert!(fine[1] > coarse[1] && coarse[2] > fine[2]);
     }
 }
 

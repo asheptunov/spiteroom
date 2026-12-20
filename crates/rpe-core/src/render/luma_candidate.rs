@@ -122,7 +122,7 @@ fn filter(
         width,
         (x0, y0),
         planes.neutral_gains(),
-        denoise::effective_luma_amount(settings.luma_nr) * 0.01,
+        manual::Luminance::new(settings, None),
         raw.metadata.cfa_dims() == (6, 6),
     );
 }

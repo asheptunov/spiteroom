@@ -2,6 +2,36 @@
 use super::*;
 use luma_candidate::dct;
 
+/// Normalized controls at the render boundary. Mask Noise has a single
+/// independent strength, so its two retention controls stay neutral.
+#[derive(Clone, Copy)]
+pub(super) struct Luminance {
+    pub amount: f32,
+    pub detail: f32,
+    pub contrast: f32,
+}
+
+impl Luminance {
+    pub(super) fn new(settings: &DevelopSettings, local: Option<f32>) -> Self {
+        let tune = local.is_none() && settings.process_version == ProcessVersion::V2;
+        let detail = if tune && settings.luma_detail.is_finite() {
+            (settings.luma_detail.clamp(0., 100.) - 50.) / 50.
+        } else {
+            0.
+        };
+        let contrast = if tune {
+            denoise::effective_luma_amount(settings.luma_contrast) * 0.01
+        } else {
+            0.
+        };
+        Self {
+            amount: denoise::effective_luma_amount(local.unwrap_or(settings.luma_nr)) * 0.01,
+            detail,
+            contrast,
+        }
+    }
+}
+
 pub(super) enum ManualNr<'a> {
     Native {
         pass: denoise::DenoiseApply<'a>,
@@ -84,8 +114,8 @@ impl<'a> ManualNr<'a> {
             ProcessVersion::V2 => {
                 let pass = denoise::DenoiseApply::prepare(planes, color, 0., calib, cancel)?
                     .protect_color_edges(raw.metadata.iso);
-                let amount = denoise::effective_luma_amount(luma);
-                let delta = if amount > 0. {
+                let controls = Luminance::new(settings, local);
+                let delta = if controls.amount > 0. {
                     let origin = (head.origin.0 as usize, head.origin.1 as usize);
                     // Measure Y before Color. Its reconstruction preserves Y
                     // except for negative channel clipping at the gamut edge.
@@ -105,7 +135,7 @@ impl<'a> ManualNr<'a> {
                         &y,
                         head.width,
                         origin,
-                        amount * 0.01,
+                        controls,
                         raw.metadata.cfa_dims() == (6, 6),
                         cancel,
                     )?)

@@ -204,6 +204,17 @@ the 6×6 demosaic. One scalar correction per pixel is retained per active
 luminance filter. Regional renders request seven additional pixels of support
 before sharpening and trim them before geometry.
 
+**Luminance Detail** and **Luminance Contrast** are available in V2 when
+Luminance is above zero. Their defaults (50 and 0) preserve the original
+V2 filter. Both range from 0 to 100. Detail controls how much fine
+texture survives, including some grain. Contrast preserves broader
+tonal differences, which can leave uneven patches. The native filter
+splits the cosine coefficients at an eight-pixel wavelength. Each slider
+adjusts the threshold for its own band and leaves the block mean alone.
+Fit previews approximate those bands using the first filter pass and the
+remaining correction, with progressively less fine detail at lower zoom.
+Local Noise retains its own strength and the neutral tuning defaults.
+
 At coarser scales V2 uses a short edge-aware filter pyramid. The radius
 depends on sensor scale and Color amount. Local Noise selects its own
 absolute strengths, including in previews. AI denoise bypasses all manual

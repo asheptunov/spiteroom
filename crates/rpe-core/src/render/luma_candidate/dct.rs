@@ -5,7 +5,7 @@
 
 use rayon::prelude::*;
 
-use crate::render::smoothstep;
+use crate::render::{manual::Luminance, smoothstep};
 
 const N: usize = 8;
 const STEP: usize = N / 2;
@@ -61,7 +61,13 @@ fn inverse_noise_scales(forward: &Block, box_demosaic: bool) -> Block {
 
 // Reconstruct just the part to subtract. Keep the block mean and all
 // coefficients above the upper knee. The linear ramp avoids threshold jumps.
-fn residual(input: &Block, forward: &Block, inverse: &Block, scales: &Block, knee: f32) -> Block {
+fn residual(
+    input: &Block,
+    forward: &Block,
+    inverse: &Block,
+    scales: &Block,
+    knees: &Block,
+) -> Block {
     let mut freq = project(forward, &project(forward, input));
     let mut magnitudes: Block =
         std::array::from_fn(|j| std::array::from_fn(|i| freq[j][i].abs() * scales[j][i]));
@@ -71,10 +77,11 @@ fn residual(input: &Block, forward: &Block, inverse: &Block, scales: &Block, kne
     // Demosaic correlation makes this a robust scale proxy on real images.
     let sigma = (1.4826 * median).max(1e-8);
     freq[0][0] = 0.0;
-    for (c, weight) in freq
+    for ((c, weight), knee) in freq
         .as_flattened_mut()
         .iter_mut()
         .zip(scales.as_flattened())
+        .zip(knees.as_flattened())
     {
         *c *= (knee - c.abs() * weight / sigma).clamp(0.0, 1.0);
     }
@@ -93,15 +100,15 @@ pub(super) fn smooth(
     width: usize,
     origin: (usize, usize),
     [red, blue]: [f32; 2],
-    amount: f32,
+    controls: Luminance,
     box_demosaic: bool,
 ) {
     let y: Vec<f32> = camera
         .par_iter()
         .map(|p| (red * p[0] + 2.0 * p[1] + blue * p[2]) * 0.25)
         .collect();
-    let removed =
-        correction(&y, width, origin, amount, box_demosaic, None).expect("uncancelled comparison");
+    let removed = correction(&y, width, origin, controls, box_demosaic, None)
+        .expect("uncancelled comparison");
     camera.par_iter_mut().zip(removed).for_each(|(p, d)| {
         p[0] = (p[0] - d / red).max(0.0);
         p[1] = (p[1] - d).max(0.0);
@@ -115,7 +122,7 @@ pub(in crate::render) fn correction(
     y: &[f32],
     width: usize,
     origin: (usize, usize),
-    amount: f32,
+    controls: Luminance,
     box_demosaic: bool,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Option<Vec<f32>> {
@@ -125,12 +132,27 @@ pub(in crate::render) fn correction(
     // Training sweeps show the useful range starts early. Ease in the extra
     // blend near zero, then spend the upper half of the slider on increasingly
     // strong outliers. The 6x6 path already attenuates these during demosaic.
+    let amount = controls.amount;
     let blend = amount + 0.35 * (1.0 - amount) * smoothstep(0.0, 0.25, amount);
     let knee = if box_demosaic {
         3.5
     } else {
         3.5 + 1.2 * smoothstep(0.5, 1.0, amount)
     };
+    // Each cosine spans k half-cycles per block. Reserve wavelengths of
+    // eight sensor pixels or more for Contrast and shorter ones for Detail.
+    // Lower knees admit weaker structure and some additional noise. Keep
+    // the MAD estimate and the unfiltered block mean independent of both.
+    let knees: Block = std::array::from_fn(|j| {
+        std::array::from_fn(|i| {
+            let retention = if i * i + j * j <= 4 {
+                controls.contrast
+            } else {
+                controls.detail
+            };
+            knee - (knee - 1.5) * retention
+        })
+    });
     let inverse = std::array::from_fn(|i| std::array::from_fn(|j| forward[j][i]));
     // One full-resolution Y plane and a bounded strip per worker. Neighboring
     // strips recompute shared blocks so no threads accumulate to the same pixel.
@@ -155,7 +177,7 @@ pub(in crate::render) fn correction(
                             y[sy * width + sx]
                         })
                     });
-                    let delta = residual(&input, &forward, &inverse, &scales, knee);
+                    let delta = residual(&input, &forward, &inverse, &scales, &knees);
                     for (j, line) in delta.iter().enumerate() {
                         let r = (by + j as isize) as usize;
                         if r >= rows {

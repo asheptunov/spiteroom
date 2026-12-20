@@ -193,6 +193,8 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
         "Luminance Noise Reduction",
         luma_nr
     );
+    float_change!("luminance_detail", "Luminance Detail", luma_detail);
+    float_change!("luminance_contrast", "Luminance Contrast", luma_contrast);
 
     macro_rules! sharpen_change {
         ($key:literal, $name:literal, $field:ident) => {
@@ -538,7 +540,7 @@ mod tests {
     #[test]
     fn auto_labels_every_single_field_and_uses_generic_for_compound_changes() {
         type Mutator = fn(&mut DevelopSettings);
-        let numeric: [(&str, Mutator); 29] = [
+        let numeric: [(&str, Mutator); 31] = [
             ("exposure", |s| s.exposure = 1.25),
             ("contrast", |s| s.contrast = 1.0),
             ("highlights", |s| s.highlights = 1.0),
@@ -550,6 +552,8 @@ mod tests {
             ("dehaze", |s| s.dehaze = 1.0),
             ("color_noise_reduction", |s| s.color_nr = 1.0),
             ("luminance_noise_reduction", |s| s.luma_nr = 1.0),
+            ("luminance_detail", |s| s.luma_detail = 1.0),
+            ("luminance_contrast", |s| s.luma_contrast = 1.0),
             ("sharpen_amount", |s| s.sharpen.amount = 1.0),
             ("sharpen_radius", |s| s.sharpen.radius = 2.0),
             ("sharpen_detail", |s| s.sharpen.detail = 1.0),

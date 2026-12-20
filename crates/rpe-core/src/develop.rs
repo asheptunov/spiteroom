@@ -35,6 +35,18 @@ fn default_color_nr() -> f32 {
     25.0
 }
 
+fn default_luma_detail() -> f32 {
+    50.0
+}
+
+fn is_default_luma_detail(value: &f32) -> bool {
+    *value == default_luma_detail()
+}
+
+fn is_default_luma_contrast(value: &f32) -> bool {
+    *value == 0.0
+}
+
 /// White balance treatment.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
@@ -937,6 +949,17 @@ pub struct DevelopSettings {
     #[serde(default)]
     pub luma_nr: f32,
 
+    /// V2 fine texture retention, 0..=100. Defaults preserve the original
+    /// V2 filter, and are omitted so a V1 round trip keeps its JSON shape.
+    #[serde(
+        default = "default_luma_detail",
+        skip_serializing_if = "is_default_luma_detail"
+    )]
+    pub luma_detail: f32,
+    /// V2 broad tonal variation retained during luminance NR, 0..=100.
+    #[serde(default, skip_serializing_if = "is_default_luma_contrast")]
+    pub luma_contrast: f32,
+
     /// Geometry. `None` crop means full frame; orientation override rotates on
     /// top of the EXIF orientation (e.g. user-applied 90° turns).
     pub crop: Option<Crop>,
@@ -970,6 +993,8 @@ impl Default for DevelopSettings {
             ai_denoise: AiDenoise::default(),
             color_nr: default_color_nr(),
             luma_nr: 0.0,
+            luma_detail: default_luma_detail(),
+            luma_contrast: 0.0,
             crop: None,
             orientation: None,
             masks: Vec::new(),
@@ -1039,6 +1064,8 @@ impl DevelopSettings {
             "ai_denoise_amount" => self.ai_denoise.amount = v,
             "color_nr" => self.color_nr = v,
             "luma_nr" => self.luma_nr = v,
+            "luma_detail" if self.process_version == ProcessVersion::V2 => self.luma_detail = v,
+            "luma_contrast" if self.process_version == ProcessVersion::V2 => self.luma_contrast = v,
             "temperature" => self.white_balance = self.white_balance.with_temperature(v),
             "tint" => self.white_balance = self.white_balance.with_tint(v),
             _ => return false,

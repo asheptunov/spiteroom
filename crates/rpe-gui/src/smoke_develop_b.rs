@@ -252,6 +252,36 @@ fn photo_switch_and_file_backed_reopen_restore_selected_version_per_photo() {
 }
 
 #[test]
+fn v2_luma_controls_have_tooltips_and_undoable_reset() {
+    use egui_kittest::kittest::Queryable;
+    let (app, id) = app_in_develop();
+    let mut h = detail_harness(app, id);
+    let role = egui::accesskit::Role::Slider;
+    let labels = ["Luminance Detail", "Luminance Contrast"];
+    for label in labels {
+        assert!(h.query_by_role_and_label(role, label).is_none());
+    }
+    let edit = h.state_mut().develop.working_mut();
+    edit.upgrade_process();
+    edit.luma_nr = 60.;
+    edit.luma_detail = 83.;
+    edit.luma_contrast = 44.;
+    h.state_mut().commit_edit();
+    h.run();
+    let before = h.state().develop.working().clone();
+    for label in labels {
+        assert!(slider_description(label).is_some());
+        let rail = h.get_by_role_and_label(role, label).rect();
+        primary_clicks(&mut h, rail.center(), 2);
+    }
+    let saved = h.state().session.catalog.get(id).unwrap().unwrap().develop;
+    assert_eq!((saved.luma_detail, saved.luma_contrast), (50., 0.));
+    h.state_mut().undo();
+    h.state_mut().undo();
+    assert_eq!(h.state().develop.working(), &before);
+}
+
+#[test]
 fn detail_nr_controls_have_tooltips_and_double_click_defaults() {
     use egui_kittest::kittest::Queryable;
     let (mut app, id) = app_in_develop();
