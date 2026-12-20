@@ -136,6 +136,67 @@ fn stale_wrong_and_unresolved_bindings_never_revert_to_a_builtin() {
 }
 
 #[test]
+fn adaptive_recovery_with_profile_matches_mask_zoom_and_export() {
+    let raw = raw();
+    let cpu = renderer(&raw);
+    for exposure in [-1., 2., 4.] {
+        let mut s = edit();
+        s.adaptive_tone = true;
+        s.highlights = -100.;
+        s.shadows = 50.;
+        s.exposure = exposure;
+        let mut mask = Mask::from_geometry(MaskGeometry::raster_from_coverage(2, 2, &[1.; 4]));
+        mask.adjustments.highlights = s.highlights;
+        mask.adjustments.shadows = s.shadows;
+        let masked = DevelopSettings {
+            highlights: 0.,
+            shadows: 0.,
+            masks: vec![mask],
+            ..s.clone()
+        };
+        for ds in [1, 2, 4] {
+            let p = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let head = cpu.working_image(&raw, &p, None).unwrap();
+            let expected = cpu.render(&raw, &s, &p).unwrap().image;
+            assert_eq!(
+                cpu.render_working_checked(&head, &raw, &masked, None)
+                    .unwrap()
+                    .unwrap(),
+                expected
+            );
+            let plain = DevelopSettings {
+                highlights: 0.,
+                shadows: 0.,
+                ..s.clone()
+            };
+            assert_ne!(cpu.render(&raw, &plain, &p).unwrap().image, expected);
+            let crop = cpu
+                .render(
+                    &raw,
+                    &s,
+                    &RenderParams {
+                        downsample: ds,
+                        region: Some((4, 4, 16, 8)),
+                    },
+                )
+                .unwrap()
+                .image;
+            for row in 0..crop.height {
+                let start = ((4 / ds + row) * expected.width + 4 / ds) * 4;
+                let n = crop.width * 4;
+                assert_eq!(
+                    &expected.rgba[start..start + n],
+                    &crop.rgba[row * n..(row + 1) * n]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn full_and_cached_paths_apply_file_profile_and_user_exposure_once() {
     let raw = raw();
     let cpu = renderer(&raw);

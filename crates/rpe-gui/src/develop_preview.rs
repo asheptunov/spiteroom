@@ -476,19 +476,16 @@ impl LivePreview {
     }
 
     /// Retry preparation without changing saved edits or adding an undo entry.
-    pub(crate) fn retry_denoise(&mut self) {
+    pub(crate) fn retry_denoise(&mut self, download: bool) {
         self.invalidate();
         self.status = PreviewStatus {
             retry_ai: true,
+            download_ai: download,
             ai_gate: self.status.ai_gate.clone(),
             ..Default::default()
         };
     }
 
-    pub(crate) fn download_denoise(&mut self) {
-        self.retry_denoise();
-        self.status.download_ai = true;
-    }
     pub(crate) fn cancel_denoise(&mut self) {
         self.requested = None;
         self.status.cancel_ai = true;

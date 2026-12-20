@@ -350,7 +350,7 @@ fn proxy_does_not_finish_request_and_failure_remains_visible_after_full_image() 
         requests.try_recv().is_err(),
         "no automatic retry each frame"
     );
-    preview.retry_denoise();
+    preview.retry_denoise(false);
     preview.update(
         &ctx,
         1,

@@ -667,8 +667,10 @@ impl CpuRenderer {
         } else {
             None
         };
+        // Verify the profile for geometry-only overlays too. A mask should
+        // never be shown over a stale preview after a binding failure.
+        let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
         let pre_local = if mask.coverage_needs_pixels() {
-            let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
             let scene = scene_mapping::Mapping::prepare(working, raw, settings, None, cancel)?;
             Some(pre_local_pixels(
                 working,

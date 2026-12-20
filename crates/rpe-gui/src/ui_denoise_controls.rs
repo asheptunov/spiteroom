@@ -95,11 +95,10 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
         }
         let cancel_denoise =
             denoise_preview::running(&denoise_status) && ui.button("Cancel denoise").clicked();
-        if retry_denoise {
-            app.preview_state.preview_mut().retry_denoise();
-        }
-        if download_denoise {
-            app.preview_state.preview_mut().download_denoise();
+        if retry_denoise || download_denoise {
+            app.preview_state
+                .preview_mut()
+                .retry_denoise(download_denoise);
         }
         if cancel_denoise {
             app.preview_state.preview_mut().cancel_denoise();
