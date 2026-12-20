@@ -62,6 +62,7 @@ pub use chroma::render_chroma_working;
 mod luma_candidate;
 mod manual;
 use manual::ManualNr;
+pub mod preview_nr;
 pub mod scene_tone;
 pub use luma_candidate::{render_luma_candidate, render_luma_working};
 
