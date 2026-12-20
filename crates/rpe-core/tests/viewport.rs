@@ -332,7 +332,6 @@ fn signed_reconstruction_with_haze_and_local_edits_matches_native_export() {
         let mut s = DevelopSettings {
             spatial_dehaze: true,
             dehaze: 57.,
-            adaptive_tone: true,
             highlights: -75.,
             shadows: 85.,
             luma_nr: 55.,
@@ -345,6 +344,7 @@ fn signed_reconstruction_with_haze_and_local_edits_matches_native_export() {
             masks: vec![mask],
             ..settings()
         };
+        s.set_adaptive_tone(true);
         let window = (76, 49, 24, 14);
         let params = viewport::params(&raw, &s, window).unwrap();
         let (left, top, _, _) = params.region.unwrap();

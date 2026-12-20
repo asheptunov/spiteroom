@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .ok_or("V1 preview failed")?;
         let mut current = edits;
         current.upgrade_process();
-        current.adaptive_tone = true;
+        current.set_adaptive_tone(true);
         let trial = cpu
             .render_working(&head, &raw, &current, None)
             .ok_or("V2 preview failed")?;

@@ -7,6 +7,9 @@ use super::{
     RenderedImage, WorkingImage,
 };
 
+#[path = "scene_tone_local.rs"]
+pub(super) mod local;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Anchors {
     wb: [f32; 3],

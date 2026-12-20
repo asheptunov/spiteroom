@@ -32,7 +32,7 @@ macro_rules! groups {
  }
  }
 }
-groups! {"Profile"=>[profile,dcp_camera_tone],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze,spatial_dehaze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone],"Recover fine detail"=>[edge_demosaic]}
+groups! {"Profile"=>[profile,dcp_camera_tone],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze,spatial_dehaze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone,adaptive_tone_version],"Recover fine detail"=>[edge_demosaic]}
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.
@@ -42,6 +42,7 @@ impl Recipe {
             to.color_detail,
             to.color_smoothness,
             to.adaptive_tone,
+            to.adaptive_tone_version,
             to.edge_demosaic,
             to.spatial_dehaze,
             to.float_sharpen,
@@ -54,6 +55,7 @@ impl Recipe {
                 to.color_detail,
                 to.color_smoothness,
                 to.adaptive_tone,
+                to.adaptive_tone_version,
                 to.edge_demosaic,
                 to.spatial_dehaze,
                 to.float_sharpen,
@@ -342,4 +344,37 @@ fn paste_updates_each_selected_photo() {
     for id in &ids[1..] {
         assert_eq!(source(&app, *id).unwrap().exposure, 1., "{}", app.status);
     }
+}
+
+#[test]
+fn adaptive_tone_paste_preserves_revision_only_within_v2() {
+    let mut local = DevelopSettings::default();
+    local.upgrade_process();
+    local.set_adaptive_tone(true);
+    let legacy = DevelopSettings {
+        process_version: rpe_core::ProcessVersion::V2,
+        adaptive_tone: true,
+        ..Default::default()
+    };
+    let paste = |from: &DevelopSettings, to: &mut DevelopSettings| {
+        Recipe {
+            source: Arc::new(from.clone()),
+            selected: 1
+                << LABELS
+                    .iter()
+                    .position(|label| *label == "Adaptive tone")
+                    .unwrap(),
+        }
+        .apply(to);
+    };
+    let mut dst = DevelopSettings::default();
+    paste(&local, &mut dst);
+    assert_eq!(dst, DevelopSettings::default());
+    dst.upgrade_process();
+    paste(&local, &mut dst);
+    assert_eq!(dst, local);
+    paste(&DevelopSettings::default(), &mut dst);
+    assert_eq!(dst, local);
+    paste(&legacy, &mut dst);
+    assert_eq!(dst, legacy);
 }

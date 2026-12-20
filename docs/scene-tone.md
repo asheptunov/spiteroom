@@ -1,8 +1,12 @@
 # Compare scene-relative tone response (#492)
 
 In Develop, choose **Use V2** above Profile and enable **Adaptive tone**
-below Exposure. Existing V1 and V2 edits keep their previous tone response
-until you opt in. Undo or turn the switch off to restore that response.
+below Exposure. Newly enabled edits keep more local contrast when lifting
+shadows and recovering highlights. Older edits with Adaptive tone already
+enabled keep their original response. To try the new response on one of
+those edits, turn Adaptive tone off and back on. Undo both changes to
+restore the earlier response. Copying Adaptive tone between V2 photos
+carries the exact response with it.
 
 The comparison measures what moving a slider changes. It subtracts
 each renderer's default from its own edited preview before comparing with
@@ -28,16 +32,29 @@ An embedded lens correction or different profile can still affect results.
 
 The second column of errors uses the live V2 pipeline with Adaptive tone
 enabled. The default may differ because V2 also applies DNG exposure and
-preview noise reduction. To isolate the gain with V1 defaults, use
-`scene_tone::preview` on a whole-frame coarse head without masks or AI.
+preview noise reduction. To isolate the original pointwise gain with V1
+defaults, use `scene_tone::preview` on a whole-frame coarse head without
+masks or AI.
 
 Both global and masked adjustments use as-shot log brightness percentiles
 from the same bounded grid over the whole active frame. A region never
 computes its own range. The linear gain follows denoising and precedes
 the user's white balance, exposure and display clipping. Multiplying all
 three channels by the same value preserves their ratios at this stage.
-The gain remains pointwise after the percentiles are fixed. Very similar
-brightness values receive the same gain even in different surroundings.
+
+The original Adaptive tone response uses only the pixel brightness and
+the frame percentiles. Newly enabled edits also sample a coarse brightness map
+over the same active sensor area, up to 256 samples on its longer edge.
+Similar neighbors receive a more consistent gain so fine texture survives
+tone compression. The influence of distant brightness values falls away
+across strong edges to limit halos. The map is independent of zoom and
+slider values. Lowering Shadows or raising Highlights alone keeps the
+original response. A combined edit uses a single bounded gain.
+
+Run `cargo test -p rpe-core --lib scene_tone` for the pointwise comparison,
+texture, step-edge, monotonicity, and full-mask tests. Run
+`cargo test -p rpe-core --test viewport` to compare 1:1 windows against
+full-size output with combined adjustments.
 
 Below both ramps, positive Shadows adds up to one more stop over five
 stops of scene brightness. This preserves ratios and leaves black at zero.
