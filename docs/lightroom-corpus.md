@@ -88,3 +88,6 @@ with sharpening off in both renderers. Do not replace CI baselines with private 
 
 For native tone exports, follow the [full-size comparison workflow](scene-tone.md#measure-full-size-exported-photos)
 to check registration, slider response, clipping, chroma, edge halos and timing by camera and split.
+
+For default renders, [compare camera looks](camera-looks.md) on the shared native area of
+two or more variants. Inspect neutral, saturated, skin-like and foliage-like colors by camera and split.
