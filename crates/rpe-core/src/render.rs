@@ -72,6 +72,7 @@ pub mod preview_nr;
 mod scene_mapping;
 pub mod scene_tone;
 pub mod viewport;
+pub mod wide;
 pub use luma_candidate::{render_luma_candidate, render_luma_working};
 
 /// Cheap cooperative-cancel check: `true` once the (optional) flag is tripped.

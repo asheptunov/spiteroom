@@ -31,6 +31,15 @@ pub enum WorkingSpace {
 }
 
 impl WorkingSpace {
+    /// Linear working primaries → D65 linear sRGB, including chromatic adaptation.
+    /// Use this to change the basis of a look matrix fitted in sRGB.
+    pub const fn to_linear_srgb_matrix(self) -> [[f32; 3]; 3] {
+        match self {
+            Self::LinearSrgb => crate::metadata::IDENTITY_COLOR_MATRIX,
+            Self::LinearProPhoto => PROPHOTO_TO_SRGB,
+        }
+    }
+
     /// The columns are the three scaled primary tristimulus values in XYZ.
     /// Their sum gives this space's native reference white at unit RGB.
     pub const fn to_xyz_matrix(self) -> [[f32; 3]; 3] {
