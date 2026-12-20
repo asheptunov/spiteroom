@@ -112,11 +112,50 @@ fn flat_weight(freq: &Block, sigma: f32, limit: f32) -> f32 {
     correlated * (1. - smoothstep(limit, 2. * limit, rms))
 }
 
+// Sample the same support as wide_delta. A dark patch of correlated noise
+// can have as much low-frequency power as a faint weave. Check its gradients
+// in nine cells: a dominant direction indicates texture or a lighting ramp.
+fn shadow_weight(y: &[f32], width: usize, x: usize, row: usize, limit: f32) -> f32 {
+    // Symmetric positions about the block center, spanning twelve pixels.
+    let offsets = [0, 4, 7, 11];
+    let grid = offsets.map(|j| offsets.map(|i| y[(row + j) * width + x + i]));
+    let mut energy = 0.;
+    let (mut xx, mut yy, mut xy) = (0., 0., 0.);
+    for (j, pair) in grid.windows(2).enumerate() {
+        for (i, line) in grid.iter().enumerate() {
+            energy += (pair[0][i] - pair[1][i]).powi(2);
+            energy += (line[j] - line[j + 1]).powi(2);
+        }
+        for i in 0..3 {
+            // Diagonal differences give orthogonal gradient components.
+            let u = pair[0][i] - pair[1][i + 1];
+            let v = pair[0][i + 1] - pair[1][i];
+            xx += u * u;
+            yy += v * v;
+            xy += u * v;
+        }
+    }
+    // Mean squared gradient sums over twelve pairs in each direction.
+    let rms = (energy / 12.).sqrt() / limit;
+    // Fade out for near-uniform patches and high-contrast structure.
+    let strength = smoothstep(0.25, 0.45, rms) * (1. - smoothstep(0.8, 1.2, rms));
+    // Normalized eigenvalue gap of the gradient structure tensor.
+    let coherence = ((xx - yy).powi(2) + 4. * xy * xy).sqrt() / (xx + yy).max(1e-16);
+    strength * (1. - smoothstep(0.25, 0.55, coherence))
+}
+
 // The first pass shrinks AC coefficients but each 8×8 mean still carries
 // correlated noise. Compare it to four adjacent 4×4 means centered six
 // pixels away. Symmetric taps cancel linear ramps. Reject the whole
 // correction when even one neighbor crosses a visible edge.
-fn wide_delta(y: &[f32], width: usize, left: isize, top: isize, mean: f32, limit: f32) -> f32 {
+fn wide_delta(
+    y: &[f32],
+    width: usize,
+    left: isize,
+    top: isize,
+    mean: f32,
+    limit: f32,
+) -> (f32, f32) {
     let margin = STEP as isize;
     let end = (N + STEP) as isize;
     if left < margin
@@ -124,7 +163,7 @@ fn wide_delta(y: &[f32], width: usize, left: isize, top: isize, mean: f32, limit
         || left + end > width as isize
         || top + end > (y.len() / width) as isize
     {
-        return 0.;
+        return (0., 0.);
     }
     let square = |x: isize, row: isize| {
         let first = row as usize * width + x as usize;
@@ -149,7 +188,15 @@ fn wide_delta(y: &[f32], width: usize, left: isize, top: isize, mean: f32, limit
         .map(|v| (v - mean).abs())
         .fold(0., f32::max);
     let gain = 1. - smoothstep(0.5 * limit, limit, peak);
-    gain * (mean - neighbors.iter().sum::<f32>() * 0.25)
+    // Apply the extra attenuation only in deep shadows. Stop at 5%
+    // linear luminance and retain the same rejection near edges.
+    let shadow = if mean < 0.05 && gain > 0. {
+        let weight = shadow_weight(y, width, left as usize - 2, top as usize - 2, limit);
+        weight * (1. - smoothstep(0.015, 0.05, mean)) * gain
+    } else {
+        0.
+    };
+    (gain * (mean - neighbors.iter().sum::<f32>() * 0.25), shadow)
 }
 
 // Reconstruct just the part to subtract. The basic filter keeps the mean and
@@ -161,7 +208,7 @@ fn residual(
     scales: &Block,
     knees: &Block,
     flat_strength: f32,
-    coarse: impl FnOnce(f32, f32) -> f32,
+    coarse: impl FnOnce(f32, f32) -> (f32, f32),
 ) -> Block {
     let mut freq = project(forward, &project(forward, input));
     let mut magnitudes: Block =
@@ -171,20 +218,20 @@ fn residual(
     // Median absolute deviation to sigma for zero-mean Gaussian noise.
     // Demosaic correlation makes this a robust scale proxy on real images.
     let sigma = (1.4826 * median).max(1e-8);
-    let (gain, dc) = if flat_strength > 0. {
+    let (gain, dc, shadow) = if flat_strength > 0. {
         // The DC coefficient is eight times mean linear luminance.
         // Allow some read noise near black and shot noise in brighter regions.
         let mean = freq[0][0] * 0.125;
         let limit = 0.0005 + 0.009 * mean.clamp(0., 1.).sqrt();
         let gain = flat_strength * flat_weight(&freq, sigma, limit);
-        let dc = if gain > 0. {
-            8. * coarse(mean, limit)
+        let (dc, shadow) = if gain > 0. {
+            coarse(mean, limit)
         } else {
-            0.
+            (0., 0.)
         };
-        (gain, dc)
+        (gain, 8. * dc, shadow)
     } else {
-        (0., 0.)
+        (0., 0., 0.)
     };
     freq[0][0] = 0.0;
     let low = [(0, 1), (1, 0), (1, 1)].map(|(j, i)| (j, i, freq[j][i]));
@@ -199,13 +246,13 @@ fn residual(
     if gain > 0. {
         // A shift in DC passes through the same overlap windows as the
         // other coefficients. Keep the fine band unchanged.
-        freq[0][0] = 0.8 * gain * dc;
+        freq[0][0] = (0.8 + 0.2 * shadow) * gain * dc;
         // Use the first horizontal, vertical and diagonal modes only.
         // Including the second harmonic attenuates fine, low-contrast
         // gratings. Shrink just what the original filter left.
         for (j, i, input) in low {
             let removed = &mut freq[j][i];
-            *removed += 0.32 * gain * (input - *removed);
+            *removed += (0.32 + 0.56 * shadow) * gain * (input - *removed);
         }
     }
     project(inverse, &project(inverse, &freq))
@@ -344,24 +391,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shadow_weight_rejects_directional_texture_and_brighter_patches() {
+        let limit = 0.001;
+        let mean = 0.01;
+        let mut y = [mean; 256];
+        assert_eq!(wide_delta(&y, 16, 4, 4, mean, limit).1, 0.);
+        // A weak, isolated fluctuation has no preferred direction.
+        y[6 * 16 + 6] += limit;
+        assert!(wide_delta(&y, 16, 4, 4, mean, limit).1 > 0.9);
+        let brighter = y.map(|v| v + 0.05);
+        assert_eq!(wide_delta(&brighter, 16, 4, 4, mean + 0.05, limit).1, 0.);
+        // Repeating it as a line produces coherent gradients.
+        for row in y.chunks_exact_mut(16) {
+            row[6] = mean + 0.5 * limit;
+        }
+        assert_eq!(wide_delta(&y, 16, 4, 4, mean, limit).1, 0.);
+    }
+
+    #[test]
     fn wide_correction_cancels_ramps_and_rejects_one_sided_edges() {
         let ramp: Vec<_> = (0..256)
             .map(|i| (i % 16 + 3 * (i / 16)) as f32 / 4096.)
             .collect();
-        assert_eq!(wide_delta(&ramp, 16, 4, 4, 30. / 4096., 0.1), 0.);
+        assert_eq!(wide_delta(&ramp, 16, 4, 4, 30. / 4096., 0.1).0, 0.);
         let mut y = [0.; 256];
         let shift = 1. / 4096.;
         for row in y.chunks_exact_mut(16).skip(4).take(8) {
             row[4..12].fill(shift);
         }
-        assert_eq!(wide_delta(&y, 16, 4, 4, shift, 0.001), shift);
+        assert_eq!(wide_delta(&y, 16, 4, 4, shift, 0.001).0, shift);
         // Never invent a continuation beyond the frame.
         for (x, row) in [(3, 4), (4, 3), (5, 4), (4, 5)] {
-            assert_eq!(wide_delta(&y, 16, x, row, shift, 0.001), 0.);
+            assert_eq!(wide_delta(&y, 16, x, row, shift, 0.001).0, 0.);
         }
         for row in y.chunks_exact_mut(16) {
             row[12..].fill(0.25);
         }
-        assert_eq!(wide_delta(&y, 16, 4, 4, shift, 0.001), 0.);
+        assert_eq!(wide_delta(&y, 16, 4, 4, shift, 0.001).0, 0.);
     }
 }

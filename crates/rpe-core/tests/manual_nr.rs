@@ -30,6 +30,10 @@ fn chart() -> DecodedRaw {
 }
 
 fn noisy_chart(amplitude: f64) -> DecodedRaw {
+    chart_levels(820., 100., amplitude)
+}
+
+fn chart_levels(base: f64, contrast: f64, amplitude: f64) -> DecodedRaw {
     let mut seed = 490_u32;
     let samples = (0..WIDTH * PATCH)
         .map(|i| {
@@ -39,7 +43,7 @@ fn noisy_chart(amplitude: f64) -> DecodedRaw {
             seed ^= seed >> 17;
             seed ^= seed << 5;
             let noise = amplitude * (2.0 * f64::from(seed) / f64::from(u32::MAX) - 1.0);
-            (820.0 + 100.0 * pattern(i % WIDTH, i / WIDTH) + noise).round() as u16
+            (base + contrast * pattern(i % WIDTH, i / WIDTH) + noise).round() as u16
         })
         .collect();
     DecodedRaw {
@@ -117,6 +121,35 @@ fn manual(luma_nr: f32) -> DevelopSettings {
             ..Default::default()
         },
         ..Default::default()
+    }
+}
+
+#[test]
+fn x_trans_shadow_noise_falls_without_losing_faint_texture() {
+    let mut raw = chart_levels(50., 12., 24.);
+    raw.metadata.cfa_pattern = XTRANS.into();
+    raw.metadata.black_levels = vec![0.; 36];
+    let renderer = CpuRenderer::default();
+    let mut edit = manual(100.);
+    edit.upgrade_process();
+    edit.edge_demosaic = true;
+    let full = renderer
+        .render(&raw, &edit, &RenderParams::full())
+        .unwrap()
+        .image;
+    let [noise, fine, coarse] = measure(&full);
+    // The previous broad-band correction left 0.254 L* standard deviation
+    // on the flat, with 0.055 and 1.78 L* grating amplitudes respectively.
+    assert!(noise < 0.245, "shadow variation {noise}");
+    assert!(fine > 0.052 && coarse > 1.75, "gratings {fine}, {coarse}");
+    let (x, y, w, h) = (17, 15, 237, 83);
+    let patch = renderer
+        .render(&raw, &edit, &RenderParams::for_region(x, y, w, h))
+        .unwrap()
+        .image;
+    for (j, row) in patch.rgba.chunks_exact(4 * w).enumerate() {
+        let start = 4 * ((j + y) * WIDTH + x);
+        assert_eq!(row, &full.rgba[start..start + 4 * w]);
     }
 }
 
