@@ -68,16 +68,41 @@ pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
         .changed()
 }
 
-pub(crate) fn precision_sharpening(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
-    if settings.process_version != ProcessVersion::V2 {
+fn process_toggle(
+    ui: &mut Ui,
+    version: ProcessVersion,
+    value: &mut bool,
+    label: &str,
+    help: &str,
+) -> bool {
+    if version != ProcessVersion::V2 {
         return false;
     }
-    let response = v2::toggle(ui, &mut settings.float_sharpen, "Precision sharpening");
-    let help = "Sharpen fine texture in the photo and masks while limiting halos around edges.";
+    let response = v2::toggle(ui, value, label);
     if response.has_focus() && !response.hovered() {
         response.show_tooltip_text(help);
     }
     response.on_hover_text(help).changed()
+}
+
+pub(crate) fn precision_sharpening(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
+    process_toggle(
+        ui,
+        settings.process_version,
+        &mut settings.float_sharpen,
+        "Precision sharpening",
+        "Sharpen fine texture in the photo and masks while limiting halos around edges.",
+    )
+}
+
+pub(crate) fn adaptive_dehaze(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
+    process_toggle(
+        ui,
+        settings.process_version,
+        &mut settings.spatial_dehaze,
+        "Adaptive Dehaze",
+        "Adjust Dehaze to the amount of haze in each area of the photo, including inside masks.",
+    )
 }
 
 pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
