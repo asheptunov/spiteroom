@@ -143,6 +143,10 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
         let state = if current.adaptive_tone { "on" } else { "off" };
         changes.push(("adaptive_tone", format!("Adaptive tone {state}")));
     }
+    if previous.float_sharpen != current.float_sharpen {
+        let state = if current.float_sharpen { "on" } else { "off" };
+        changes.push(("float_sharpen", format!("Precision sharpening {state}")));
+    }
     if previous.profile != current.profile {
         let label = match current.profile {
             rpe_core::Profile::Dcp(_) => "Applied local camera profile".to_string(),
@@ -541,6 +545,24 @@ mod tests {
         assert_eq!(
             DevelopAction::Mask.describe(&with_mask, &previous).1,
             "Removed mask"
+        );
+    }
+
+    #[test]
+    fn float_sharpen_history_describes_both_states() {
+        let mut off = DevelopSettings::default();
+        off.upgrade_process();
+        let on = DevelopSettings {
+            float_sharpen: true,
+            ..off.clone()
+        };
+        assert_eq!(
+            DevelopAction::Auto.describe(&off, &on),
+            ("float_sharpen", "Precision sharpening on".to_owned())
+        );
+        assert_eq!(
+            DevelopAction::Auto.describe(&on, &off),
+            ("float_sharpen", "Precision sharpening off".to_owned())
         );
     }
 

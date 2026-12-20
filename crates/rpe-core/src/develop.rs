@@ -943,6 +943,11 @@ pub struct DevelopSettings {
     #[serde(default)]
     pub sharpen: Sharpen,
 
+    /// V2 opt-in to sharpen before display quantization. Existing edits
+    /// continue to use the byte-domain global and local sharpening passes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub float_sharpen: bool,
+
     /// AI denoise. Old catalogs load this as disabled with amount 50.
     #[serde(default)]
     pub ai_denoise: AiDenoise,
@@ -1012,6 +1017,7 @@ impl Default for DevelopSettings {
             dehaze: 0.0,
             color_grade: ColorGrade::default(),
             sharpen: Sharpen::default(),
+            float_sharpen: false,
             ai_denoise: AiDenoise::default(),
             color_nr: default_color_nr(),
             color_detail: default_nr_midpoint(),
@@ -1027,6 +1033,10 @@ impl Default for DevelopSettings {
 }
 
 impl DevelopSettings {
+    pub fn uses_float_sharpen(&self) -> bool {
+        self.process_version == ProcessVersion::V2 && self.float_sharpen
+    }
+
     pub fn uses_adaptive_tone(&self) -> bool {
         self.process_version == ProcessVersion::V2 && self.adaptive_tone
     }

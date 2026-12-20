@@ -136,6 +136,33 @@ fn stale_wrong_and_unresolved_bindings_never_revert_to_a_builtin() {
 }
 
 #[test]
+fn precision_sharpening_uses_the_bound_profile_for_pixels_and_overlay() {
+    let mut raw = raw();
+    for (i, pixel) in raw.samples.iter_mut().enumerate() {
+        *pixel = if i % raw.width < 16 { 120 } else { 680 };
+    }
+    let cpu = renderer(&raw);
+    let mut s = edit();
+    s.float_sharpen = true;
+    s.sharpen.amount = 90.;
+    s.sharpen.masking = 50.;
+    s.color_nr = 60.;
+    s.color_smoothness = 85.;
+    let mut mask = Mask::from_geometry(MaskGeometry::raster_from_coverage(2, 2, &[0., 1., 0., 1.]));
+    mask.adjustments.sharpness = 45.;
+    s.masks.push(mask);
+    let p = RenderParams::full();
+    let head = cpu.working_image(&raw, &p, None).unwrap();
+    let expected = cpu.render(&raw, &s, &p).unwrap().image;
+    assert_eq!(cpu.render_working(&head, &raw, &s, None).unwrap(), expected);
+    let overlay = cpu.render_sharpen_mask(&head, &raw, &s, None).unwrap();
+    assert!(overlay.rgba.chunks_exact(4).any(|px| px[0] > 0));
+    let missing = CpuRenderer::default();
+    assert!(missing.render_sharpen_mask(&head, &raw, &s, None).is_none());
+    assert!(missing.render(&raw, &s, &p).is_err());
+}
+
+#[test]
 fn adaptive_recovery_with_profile_matches_mask_zoom_and_export() {
     let raw = raw();
     let cpu = renderer(&raw);

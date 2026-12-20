@@ -29,6 +29,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
     };
     let mut detail = w.ai_denoise != d.ai_denoise
         || w.sharpen != d.sharpen
+        || w.float_sharpen != d.float_sharpen
         || w.luma_nr != d.luma_nr
         || w.luma_detail != d.luma_detail
         || w.luma_contrast != d.luma_contrast
@@ -269,6 +270,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         Some(Side::Right) => {
             next = DevelopSettings {
                 sharpen: next.sharpen,
+                float_sharpen: next.float_sharpen,
                 ai_denoise: next.ai_denoise,
                 color_nr: next.color_nr,
                 color_detail: next.color_detail,
@@ -284,6 +286,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         }
         Some(Side::Detail) => {
             next.sharpen = defaults.sharpen;
+            next.float_sharpen = defaults.float_sharpen;
             next.ai_denoise = defaults.ai_denoise;
             next.color_nr = defaults.color_nr;
             next.color_detail = defaults.color_detail;
@@ -350,6 +353,28 @@ mod tests {
         }
         assert_eq!(h.state().develop.working().exposure, 0.);
         assert_eq!(h.state().develop.working().luma_nr, 12.);
+    }
+
+    #[test]
+    fn float_sharpen_resets_with_detail_only_and_supports_undo() {
+        let (mut app, _) = app_in_develop();
+        let w = app.develop.working_mut();
+        w.upgrade_process();
+        w.float_sharpen = true;
+        app.commit_edit();
+        let ctx = Context::default();
+        availability(&app, &ctx);
+        assert!(ctx
+            .data(|d| d.get_temp::<bool>(key().with(Side::Detail)))
+            .unwrap());
+        reset(&mut app, Some(Side::Right), None);
+        assert!(app.develop.working().uses_float_sharpen());
+        reset(&mut app, Some(Side::Detail), None);
+        assert!(!app.develop.working().uses_float_sharpen());
+        app.undo();
+        assert!(app.develop.working().uses_float_sharpen());
+        reset(&mut app, None, None);
+        assert!(!app.develop.working().uses_float_sharpen());
     }
 
     #[test]

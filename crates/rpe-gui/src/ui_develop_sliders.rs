@@ -338,6 +338,7 @@ impl RpeApp {
             );
         });
         group(ui, "Sharpening", &mut |ui| {
+            edited |= crate::ui_process::precision_sharpening(ui, w);
             edited |= slider(
                 ui,
                 "Amount",
