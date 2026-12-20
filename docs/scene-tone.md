@@ -47,3 +47,91 @@ builds a sparse map, reused on subsequent edits to the same head.
 Run `cargo test -p rpe-core --test highlight_recovery` for synthetic
 one-, two- and three-channel clips and native or reduced crop checks.
 Check real photos separately at 100% for color fringes and lost texture.
+
+## Measure full-size exported photos
+
+Use [the private corpus](lightroom-corpus.md) and the native, upright
+sRGB exports from each engine. Keep inputs and reports outside the checkout.
+Use Python 3.9+, Pillow 9.1+ and NumPy. Run from the repository root.
+
+```sh
+python scripts/test_score_scene_tone.py
+python scripts/score_scene_tone.py PATH_TO_SET --engine PATH_TO_V1 --engine PATH_TO_TRIAL --csv PATH_TO_NEW_REPORT.csv
+```
+
+Under each engine directory, mirror the case folders inside the reference
+set's `Exports` directory. Use the manifest ID as the filename stem and
+save 8-bit RGB or opaque RGBA PNG, or high-quality RGB JPEG. Apply rotation
+to the pixels. Verify sRGB and actual native size before running. The
+scorer reads the encoded values without applying ICC transforms. Keep one
+distinct engine directory name per variant.
+
+The default run uses `default`, `highlights-100`, `shadows+100` and
+`recovery`. Repeat `--case` to select any of the six tone cases, including
+`highlights-50` and `shadows+50`. Repeat `--id` to restrict the run to
+particular manifest IDs. Every renderer must provide its own `default`
+for each selected ID, even when scoring just one edit. No RAW decoder
+or Lightroom installation is required to score exported files.
+
+Optionally provide `timings.csv` inside each engine directory with
+columns `id,case,render_ms`. Record one finite nonnegative duration in
+milliseconds per measured render. Keep machine, cache state and measured
+render stages consistent across variants. Missing render times remain
+blank. `evaluation_ms` measures scoring overhead including temporary I/O.
+The first selected case includes default decoding and registration.
+
+### Registration and limits
+
+Each pair of defaults defines one map reused for all edits. A 5×5 grid
+selects high-gradient details. Native gradient correlation searches up to
+48 pixels from the expected centers, skipping weak or ambiguous matches.
+Translation requires five or more distributed matches with at least 85%
+agreeing to within one pixel per axis. `dx` and `dy` map a Lightroom pixel
+to engine coordinates. Ordinary border differences use the common crop.
+
+For lens corrections with spatially varying offsets, the fallback fits a
+translation plus a single radial correction. With position `p` relative to
+the reference center and radius `r` in units of half the longer dimension,
+the extra displacement is `p × (scale + curve × r²)`. At least ten matches
+must span the frame and both inner and outer radii. Each match must be
+predicted within two pixels per axis when left out of the fit. The CSV
+records the model, parameters, agreement, correlation and maximum held-out
+error. Nearest native samples preserve clipping and avoid interpolating
+edge values. The radial map can repeat or skip engine samples, so inspect
+those frames separately when judging small differences.
+
+The scorer requires at least 90% common area, dimensions within 5% between
+engines, and consistent framing within each edit series. Unsupported
+matches are reported as rejected with a reason, excluded from means, and
+cause exit code 1. Check the rejected IDs before comparing variants. Avoid
+comparisons across different accepted subsets. Check suspicious results
+at 100% zoom. A good registration score cannot certify every local edge.
+
+### Reading the report
+
+The summary separates camera, case, engine and train or holdout split.
+Each accepted photo has equal weight. Times are medians and other columns
+are means of per-photo scores. Missing metrics appear as `n/a`. The CSV
+retains individual rows. The script creates a new report and refuses to
+overwrite an existing file.
+
+- Luma MAE uses encoded Rec. 709 weights on 0–255 values. Chroma RMS uses
+  the two color differences R−Y and B−Y. Response scores compare signed
+  changes from each renderer's own default. Default response is blank.
+- Black and white percentages count pixels with any channel at 0 or 255.
+  Extra clipping counts pixels where only the engine hits that endpoint.
+  These are display-value proxies and can include JPEG artifacts.
+- Halo widths estimate overshoot at horizontal or vertical steps selected
+  from the Lightroom default. The scorer averages five samples along each
+  edge, then checks for at least 32 levels of contrast and stable shoulders.
+  On each side it counts a near-edge run beyond the far shoulder median
+  by more than three levels or twice the local noise, whichever is larger.
+  Widths saturate at 12 reference pixels. The report gives the 95th
+  percentile of the wider side and the positive excess over Lightroom
+  per step. Fewer than 40 qualifying samples leave the percentile blank.
+  Nearby samples may belong to the same edge. Inspect halos visually too.
+
+Processing visits one photo and engine at a time. Pillow decodes one full
+image at once. The scorer reads strips from up to four temporary packed
+RGB files. Allow about 600 MB of free system temporary space for four
+50-megapixel frames. The temporary files close after scoring the pair.

@@ -85,3 +85,6 @@ rpe parity "PATH_TO_SET/RAW/SR001.ARW" "PATH_TO_SET/Exports/recovery/SR001.jpg" 
 Fit on train only. Report tone and color errors per camera and split. The default parity resize
 hides fine noise. Compare matching native-scale flat and textured crops for the manual NR series
 with sharpening off in both renderers. Do not replace CI baselines with private results.
+
+For native tone exports, follow the [full-size comparison workflow](scene-tone.md#measure-full-size-exported-photos)
+to check registration, slider response, clipping, chroma, edge halos and timing by camera and split.
