@@ -1234,7 +1234,14 @@ impl ColorAdjust {
         chroma_by_luma: [f32; 4],
         calib: &Calibration,
     ) -> Option<ColorAdjust> {
-        ColorAdjust::from_sliders(s.saturation, s.vibrance, chroma_gain, chroma_by_luma, calib)
+        ColorAdjust::from_sliders(
+            s.saturation,
+            s.vibrance,
+            chroma_gain,
+            chroma_by_luma,
+            s.process_version,
+            calib,
+        )
     }
 
     /// The adjustment for raw `saturation`/`vibrance` slider values (each
@@ -1247,19 +1254,27 @@ impl ColorAdjust {
         vibrance: f32,
         chroma_gain: f32,
         chroma_by_luma: [f32; 4],
+        version: ProcessVersion,
         calib: &Calibration,
     ) -> Option<ColorAdjust> {
         (saturation != 0.0 || vibrance != 0.0 || chroma_gain != 1.0 || chroma_by_luma != [1.0; 4])
             .then(|| {
                 let sat = saturation / 100.0;
                 let vib = vibrance / 100.0;
+                let saturation_factor = 1.0
+                    + sat.signum()
+                        * Calibration::signed(calib.saturation_scale, sat)
+                        * sat
+                            .abs()
+                            .powf(Calibration::signed(calib.saturation_gamma, sat));
+                // Both fitted factors can go negative near their lower stops.
+                // In V2 a fully desaturated pixel must stay gray even where
+                // negative Vibrance would make the product positive again.
                 ColorAdjust {
-                    saturation_factor: 1.0
-                        + sat.signum()
-                            * Calibration::signed(calib.saturation_scale, sat)
-                            * sat
-                                .abs()
-                                .powf(Calibration::signed(calib.saturation_gamma, sat)),
+                    saturation_factor: match version {
+                        ProcessVersion::V1 => saturation_factor,
+                        ProcessVersion::V2 => saturation_factor.max(0.),
+                    },
                     vibrance_coeff: vib.signum()
                         * Calibration::signed(calib.vibrance_scale, vib)
                         * vib.abs(),
@@ -1579,6 +1594,7 @@ impl<'a> LocalPass<'a> {
             a.vibrance,
             1.0 + calib.dehaze_chroma * dehaze,
             [1.0; 4],
+            settings.process_version,
             calib,
         );
         let sharpen = if settings.uses_float_sharpen() {
