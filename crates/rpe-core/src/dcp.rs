@@ -1,11 +1,13 @@
 //! Bounded, opt-in ingestion of standalone RGB camera profiles (#295).
 //! See docs/dcp.md. Reading does not install a profile or alter any renders.
 
+mod binding;
 mod directory;
 mod mapping;
 mod tone;
 mod transform;
 
+pub use binding::{ProfileId, ResolvedProfile};
 pub use mapping::PreparedProfile;
 pub use transform::{CameraInput, CameraTransform, CameraWhite};
 
@@ -73,13 +75,21 @@ pub struct CameraProfile {
 impl CameraProfile {
     /// Read one explicitly selected profile, capped even if the file grows.
     pub fn read(path: &Path) -> Result<Self> {
+        Self::parse(&Self::read_bytes(path)?)
+    }
+
+    /// Read one snapshot for hashing, validation and local registration.
+    pub fn read_bytes(path: &Path) -> Result<Vec<u8>> {
         let file = std::fs::File::open(path)?;
         if !file.metadata()?.is_file() {
             return Err(invalid("expected a regular file"));
         }
         let mut bytes = Vec::new();
         file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-        Self::parse(&bytes)
+        if bytes.len() > MAX_BYTES {
+            return Err(invalid("profile exceeds 16 MiB"));
+        }
+        Ok(bytes)
     }
 
     /// Case-insensitive ASCII comparison against the complete DNG model ID.

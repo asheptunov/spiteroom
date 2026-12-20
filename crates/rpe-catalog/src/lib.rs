@@ -8,6 +8,7 @@
 pub mod backup;
 pub mod collections;
 pub mod compatibility;
+pub mod dcp;
 pub mod error;
 pub mod import;
 pub mod integrity;

@@ -87,8 +87,7 @@ impl WhiteBalance {
 }
 
 /// The base render profile — the "look" every other adjustment sits on top of
-/// (Lightroom's Profile picker). Real per-camera profiles (DCP / look tables,
-/// #18) become further entries here.
+/// (Lightroom's Profile picker).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Profile {
@@ -101,11 +100,12 @@ pub enum Profile {
     /// No base look — the bare scene-linear→sRGB render. A flat starting
     /// point, and an honest view of the sensor data.
     Linear,
+    /// Explicit local camera profile. Only the content ID belongs in edits.
+    Dcp(crate::dcp::ProfileId),
 }
 
 impl Profile {
-    /// Every profile, in display order — drives the GUI dropdown and the parse
-    /// error hint, so new entries are automatically listed everywhere.
+    /// Built-in profiles, in display order. DCP selection requires registration.
     pub const ALL: [Profile; 3] = [Profile::Camera, Profile::Monochrome, Profile::Linear];
 
     /// Canonical lowercase name: the serde wire form (must match
@@ -115,6 +115,7 @@ impl Profile {
             Profile::Camera => "camera",
             Profile::Monochrome => "monochrome",
             Profile::Linear => "linear",
+            Profile::Dcp(_) => "dcp",
         }
     }
 }
@@ -136,7 +137,10 @@ impl std::str::FromStr for Profile {
 
 impl std::fmt::Display for Profile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
+        match self {
+            Profile::Dcp(id) => write!(f, "dcp:{id}"),
+            _ => f.write_str(self.name()),
+        }
     }
 }
 
@@ -1083,11 +1087,22 @@ impl DevelopSettings {
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        self.check_profile()?;
         serde_json::to_string(self)
+    }
+
+    fn check_profile(&self) -> Result<(), serde_json::Error> {
+        if matches!(self.profile, Profile::Dcp(_)) && self.process_version != ProcessVersion::V2 {
+            return Err(serde::de::Error::custom(
+                "A local camera profile requires V2",
+            ));
+        }
+        Ok(())
     }
 
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         let mut d: DevelopSettings = serde_json::from_str(s)?;
+        d.check_profile()?;
         // Anchor back-fill (#270): components serialized before anchors
         // existed hold coordinates in the frame of the crop they were saved
         // with — which for a stored catalog is exactly the settings' own crop.

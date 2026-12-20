@@ -12,7 +12,7 @@ pub fn render_chroma_working(
 ) -> Result<RenderedImage> {
     if settings.ai_denoise.enabled || settings.color_nr == 0. {
         return renderer
-            .render_working(working, raw, settings, None)
+            .render_working_checked(working, raw, settings, None)?
             .ok_or_else(|| CoreError::Decode("Unable to develop cached head".into()));
     }
     let planes = working.denoise.as_ref().ok_or_else(|| {
@@ -46,6 +46,6 @@ pub fn render_chroma_working(
             }
         });
     Ok(renderer
-        .render_working(&filtered, raw, settings, None)
+        .render_working_checked(&filtered, raw, settings, None)?
         .expect("uncancelled render"))
 }

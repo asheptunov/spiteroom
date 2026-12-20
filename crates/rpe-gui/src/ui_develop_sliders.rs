@@ -54,6 +54,7 @@ impl RpeApp {
             Profile::Camera => "Camera default",
             Profile::Monochrome => "Monochrome (B&W)",
             Profile::Linear => "Linear (none)",
+            Profile::Dcp(_) => "Local camera profile",
         };
         let before = self.develop.working().profile;
         let working = self.develop.working_mut();
