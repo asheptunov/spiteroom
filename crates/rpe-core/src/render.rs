@@ -2159,7 +2159,7 @@ impl DisplayPipeline {
     fn new(raw: &DecodedRaw, settings: &DevelopSettings, calib: &Calibration) -> Self {
         // Shared by the display pass and range-mask coverage, including cached previews.
         match settings.process_version {
-            ProcessVersion::V1 => Self::v1(raw, settings, calib),
+            ProcessVersion::V1 | ProcessVersion::V2 => Self::v1(raw, settings, calib),
         }
     }
 

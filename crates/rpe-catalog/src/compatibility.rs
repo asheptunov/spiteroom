@@ -1,7 +1,8 @@
 //! Optional cross-version hints. SQLite user_version remains authoritative.
 //! Set the minimum to the first shipping X.Y.Z during release preparation.
 //! Keep it unchanged across maintenance releases of the same schema.
-use crate::{Result, SCHEMA_VERSION};
+use crate::{backup, BackupReason, CatalogError, Result, MAX_READABLE_SCHEMA, SCHEMA_VERSION};
+use rpe_core::ProcessVersion;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 pub const KIND: &str = env!("RPE_BUILD_KIND");
@@ -10,12 +11,14 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 // None means the schema has no public reader yet. During the first
 // release bump replace None with Some("X.Y.Z") using that exact tag version.
 const BASELINE: (i32, Option<&str>) = (8, None);
+const PROCESS_BASELINE: (i32, Option<&str>) = (9, None);
 const _: () = assert!(
-    BASELINE.0 == SCHEMA_VERSION,
+    BASELINE.0 == SCHEMA_VERSION && PROCESS_BASELINE.0 == MAX_READABLE_SCHEMA,
     "Declare a reader baseline for the new catalog format"
 );
 const _: () = assert!(
-    option_env!("RPE_OFFICIAL_TAG").is_none() || BASELINE.1.is_some(),
+    option_env!("RPE_OFFICIAL_TAG").is_none()
+        || (BASELINE.1.is_some() && PROCESS_BASELINE.1.is_some()),
     "Specify the first public reader version in compatibility.rs before shipping"
 );
 
@@ -32,7 +35,7 @@ pub struct Requirement {
 pub fn newer(path: &Path) -> Option<Requirement> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     let schema: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).ok()?;
-    if schema <= SCHEMA_VERSION {
+    if schema <= MAX_READABLE_SCHEMA {
         return None;
     }
     let mut info = Requirement {
@@ -59,6 +62,37 @@ fn valid_version(s: &str) -> bool {
             .all(|n| n.parse::<u64>().is_ok_and(|x| x.to_string() == n))
 }
 
+/// Called before any writes in the edit transaction. The first read pins
+/// the snapshot for the backup. If another writer commits first, SQLite
+/// rejects promotion of this stale read transaction to a writer.
+pub(crate) fn require_process(
+    tx: &rusqlite::Transaction<'_>,
+    path: Option<&Path>,
+    process: ProcessVersion,
+) -> Result<()> {
+    match process {
+        ProcessVersion::V1 => return Ok(()),
+        ProcessVersion::V2 => {}
+    }
+    let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > MAX_READABLE_SCHEMA {
+        return Err(CatalogError::SchemaTooNew(version, MAX_READABLE_SCHEMA));
+    }
+    if version == PROCESS_BASELINE.0 {
+        return Ok(());
+    }
+    if let Some(path) = path {
+        backup::perform_backup(tx, path, BackupReason::PreMigration)?;
+    }
+    tx.pragma_update(None, "user_version", PROCESS_BASELINE.0)?;
+    tx.execute(
+        "UPDATE catalog_compatibility SET schema_version=?1, minimum_version=?2
+         WHERE id=1 AND format=1",
+        params![PROCESS_BASELINE.0, PROCESS_BASELINE.1],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn attach(db: &Connection, previous: i32) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS catalog_compatibility(
         id INTEGER PRIMARY KEY CHECK(id=1), format INTEGER NOT NULL,
@@ -75,12 +109,17 @@ pub(crate) fn attach(db: &Connection, previous: i32) -> Result<()> {
     if existing.is_some_and(|format| format != 1) {
         return Ok(());
     }
-    if previous != SCHEMA_VERSION || existing.is_none() {
+    let (schema, minimum) = if previous == PROCESS_BASELINE.0 {
+        PROCESS_BASELINE
+    } else {
+        BASELINE
+    };
+    if previous != schema || existing.is_none() {
         db.execute(
             "INSERT OR REPLACE INTO catalog_compatibility VALUES(1,1,?1,?2,?3,?4,?5)",
-            params![SCHEMA_VERSION, BASELINE.1, VERSION, KIND, COMMIT],
+            params![schema, minimum, VERSION, KIND, COMMIT],
         )?;
-    } else if let Some(minimum) = BASELINE.1 {
+    } else if let Some(minimum) = minimum {
         db.execute("UPDATE catalog_compatibility SET minimum_version=?1 WHERE id=1 AND minimum_version IS NULL",[minimum])?;
     }
     // Only actual changes advance the writer. Connection-local triggers

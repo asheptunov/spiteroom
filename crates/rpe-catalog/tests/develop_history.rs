@@ -83,6 +83,7 @@ fn unknown_process_cannot_be_overwritten_or_copied() {
     .unwrap();
 
     assert!(cat.get(asset_id).is_err());
+    assert!(cat.upgrade_process(version_id).is_err());
     assert!(cat.create_develop_version(asset_id).is_err());
     assert!(cat.restore_history(version_id, initial).is_err());
     assert!(cat.restore_snapshot(version_id, snapshot.id).is_err());
@@ -98,6 +99,171 @@ fn unknown_process_cannot_be_overwritten_or_copied() {
         .unwrap();
     assert_eq!(saved, future);
     assert_eq!(cat.develop_history(version_id).unwrap().len(), 1);
+}
+
+#[test]
+fn process_upgrade_is_atomic_and_reversible_across_reopen() {
+    use rpe_catalog::{list_backups, management, peek, BackupReason, SnapshotSource};
+    use rpe_core::ProcessVersion;
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("process.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let (id, version) = insert(&cat, "opt-in");
+    let original = DevelopSettings {
+        shadows: 73.,
+        exposure: 0.8,
+        ..Default::default()
+    };
+    let before = cat
+        .commit_develop(version, &original, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    let snapshot = cat
+        .create_snapshot(version, SnapshotSource::Current, "legacy")
+        .unwrap();
+    assert_eq!(peek(&db).unwrap().schema_version, 8);
+
+    let upgrade = cat.upgrade_process(version).unwrap().unwrap();
+    assert_eq!(upgrade.action_key, "process_version");
+    assert_eq!(
+        upgrade.develop,
+        DevelopSettings {
+            process_version: ProcessVersion::V2,
+            ..original.clone()
+        }
+    );
+    assert!(cat.upgrade_process(version).unwrap().is_none());
+    assert_eq!(cat.develop_history(version).unwrap().len(), 3);
+    assert_eq!(peek(&db).unwrap().schema_version, 9);
+    let backups = || {
+        list_backups(&db)
+            .unwrap()
+            .into_iter()
+            .filter(|b| b.reason == BackupReason::PreMigration)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(backups().len(), 1);
+    let backup = backups().remove(0).path;
+    assert_eq!(peek(&backup).unwrap().schema_version, 8);
+    assert_eq!(
+        Catalog::open(&backup)
+            .unwrap()
+            .primary_version(id)
+            .unwrap()
+            .develop,
+        original
+    );
+
+    // Undo and redo write full states using the regular settled-edit path.
+    cat.commit_develop(version, &original, DevelopAction::Undo)
+        .unwrap();
+    assert_eq!(cat.primary_version(id).unwrap().develop, original);
+    cat.commit_develop(version, &upgrade.develop, DevelopAction::Redo)
+        .unwrap();
+    drop(cat);
+    let (cat, report) = management::open_existing(&db).unwrap();
+    assert_eq!(report.migrated_from, None);
+    assert!(rpe_catalog::compatibility::newer(&db).is_none());
+    assert_eq!(cat.primary_version(id).unwrap().develop, upgrade.develop);
+    let copy = cat.create_develop_version(id).unwrap();
+    assert_eq!(copy.develop, upgrade.develop);
+    assert_eq!(
+        cat.restore_history(version, before.id).unwrap().develop,
+        original
+    );
+    assert_eq!(
+        cat.restore_history(version, upgrade.id).unwrap().develop,
+        upgrade.develop
+    );
+    assert_eq!(
+        cat.restore_snapshot(version, snapshot.id).unwrap().develop,
+        original
+    );
+    assert_eq!(
+        cat.active_develop_version(id).unwrap().develop,
+        upgrade.develop
+    );
+    assert_eq!(backups().len(), 1);
+    let raw = Connection::open(&db).unwrap();
+    let schema: i32 = raw
+        .query_row(
+            "SELECT schema_version FROM catalog_compatibility",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(schema, 9);
+}
+
+#[test]
+fn process_upgrade_rolls_back_format_and_history_on_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("rollback.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let (id, version) = insert(&cat, "rollback");
+    let raw = Connection::open(&db).unwrap();
+    raw.execute_batch(
+        "CREATE TRIGGER reject_process BEFORE UPDATE ON develop_versions
+        BEGIN SELECT RAISE(ABORT, 'fail current update'); END;",
+    )
+    .unwrap();
+    assert!(cat.upgrade_process(version).is_err());
+    assert_eq!(rpe_catalog::peek(&db).unwrap().schema_version, 8);
+    let schema: i32 = raw
+        .query_row(
+            "SELECT schema_version FROM catalog_compatibility",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(schema, 8);
+    assert_eq!(
+        cat.primary_version(id).unwrap().develop,
+        DevelopSettings::default()
+    );
+    assert_eq!(cat.develop_history(version).unwrap().len(), 1);
+}
+
+#[test]
+fn versioned_import_and_normal_edit_both_guard_against_older_readers() {
+    for import in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("persist.rpedb");
+        let cat = Catalog::open(&db).unwrap();
+        let mut settings = DevelopSettings::default();
+        settings.upgrade_process();
+        let id = if import {
+            cat.insert_asset(&new_asset("versioned", settings.clone()))
+                .unwrap()
+        } else {
+            let (id, version) = insert(&cat, "working");
+            let event = cat
+                .commit_develop(version, &settings, DevelopAction::Auto)
+                .unwrap()
+                .unwrap();
+            assert_eq!(event.action_key, "process_version");
+            id
+        };
+        assert_eq!(cat.primary_version(id).unwrap().develop, settings);
+        assert_eq!(rpe_catalog::peek(&db).unwrap().schema_version, 9);
+    }
+}
+
+#[test]
+fn first_process_upgrade_requires_a_backup_on_disk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("no-backup.rpedb");
+    let (cat, _) = rpe_catalog::management::create_catalog(&db).unwrap();
+    let (_, version) = insert(&cat, "blocked");
+    // Redirect the backup directory to a file without touching existing backups.
+    let backups = rpe_catalog::backup::backups_dir(&db);
+    if backups.exists() {
+        std::fs::rename(&backups, tmp.path().join("scheduled")).unwrap();
+    }
+    std::fs::write(&backups, b"occupied").unwrap();
+    assert!(cat.upgrade_process(version).is_err());
+    assert_eq!(rpe_catalog::peek(&db).unwrap().schema_version, 8);
+    assert_eq!(cat.develop_history(version).unwrap().len(), 1);
 }
 
 #[test]

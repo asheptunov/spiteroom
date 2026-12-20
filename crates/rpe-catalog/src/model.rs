@@ -133,6 +133,12 @@ impl DevelopAction {
 fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'static str, String) {
     let mut changes: Vec<(&'static str, String)> = Vec::new();
 
+    if previous.process_version != current.process_version {
+        changes.push((
+            "process_version",
+            format!("Rendering process changed to {:?}", current.process_version),
+        ));
+    }
     if previous.profile != current.profile {
         changes.push((
             "profile",

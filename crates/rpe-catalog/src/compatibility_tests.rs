@@ -56,16 +56,21 @@ fn opening_preserves_writer_and_writes_are_atomic() -> Result<()> {
 
 #[test]
 fn baseline_is_explicit() {
-    if let Some(v) = BASELINE.1 {
-        assert!(valid_version(v));
-        let parts = |s: &str| {
-            s.split('.')
-                .map(|n| n.parse::<u64>().unwrap())
-                .collect::<Vec<_>>()
-        };
-        assert!(parts(v) > parts("0.5.0") && parts(v) <= parts(VERSION));
-    } else {
-        assert_eq!(VERSION, "0.5.0", "record the first release with schema 8");
+    for (schema, minimum) in [BASELINE, PROCESS_BASELINE] {
+        if let Some(v) = minimum {
+            assert!(valid_version(v));
+            let parts = |s: &str| {
+                s.split('.')
+                    .map(|n| n.parse::<u64>().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            assert!(parts(v) > parts("0.5.0") && parts(v) <= parts(VERSION));
+        } else {
+            assert_eq!(
+                VERSION, "0.5.0",
+                "record the first release with schema {schema}"
+            );
+        }
     }
 }
 

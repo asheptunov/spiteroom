@@ -62,6 +62,28 @@ fn a_burst_of_edits_bumps_generation_and_cancels_the_previous() {
 }
 
 #[test]
+fn process_change_and_undo_invalidate_preview_with_identical_sliders() {
+    let ctx = Context::default();
+    let (mut preview, requests, _responses) = headless();
+    let path = Path::new("unused.raw");
+    let before = edit(0.25);
+    let mut after = before.clone();
+    assert!(after.upgrade_process());
+    for settings in [&before, &after, &after, &before] {
+        preview.update(&ctx, ID, 1, path, settings, PreviewOptions::default());
+    }
+    let reqs: Vec<_> = requests.try_iter().collect();
+    assert_eq!(reqs.len(), 3);
+    assert_eq!(reqs[0].settings, before);
+    assert_eq!(reqs[1].settings, after);
+    assert_eq!(reqs[2].settings, before);
+    for pair in reqs.windows(2) {
+        assert!(pair[0].cancel.load(Ordering::Relaxed));
+        assert!(pair[0].generation < pair[1].generation);
+    }
+}
+
+#[test]
 fn unchanged_settings_send_no_new_request() {
     let ctx = Context::default();
     let (mut lp, req_rx, _resp_tx) = headless();

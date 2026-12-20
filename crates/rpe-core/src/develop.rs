@@ -20,6 +20,7 @@ pub const DEVELOP_SCHEMA_VERSION: u32 = 1;
 pub enum ProcessVersion {
     #[default]
     V1,
+    V2,
 }
 
 // Keep unversioned catalogs pinned even when new photos get a different default.
@@ -977,14 +978,29 @@ impl Default for DevelopSettings {
 }
 
 impl DevelopSettings {
+    /// Explicit opt-in. Callers should commit the resulting edit once through
+    /// their normal history path so undo can restore the previous process.
+    pub fn upgrade_process(&mut self) -> bool {
+        match self.process_version {
+            ProcessVersion::V1 => {
+                self.process_version = ProcessVersion::V2;
+                true
+            }
+            ProcessVersion::V2 => false,
+        }
+    }
+
     /// True when no adjustment has been made (settings equal the default).
     pub fn is_identity(&self) -> bool {
         *self == DevelopSettings::default()
     }
 
-    /// Reset to defaults (clears all edits).
+    /// Reset the adjustments without reverting the selected rendering process.
     pub fn reset(&mut self) {
-        *self = DevelopSettings::default();
+        *self = Self {
+            process_version: self.process_version,
+            ..Self::default()
+        };
     }
 
     /// Set one numeric develop control by name — the single name→field map

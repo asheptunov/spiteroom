@@ -1,5 +1,5 @@
 //! Catalog lifecycle operations for callers that must not create missing files.
-use crate::{Catalog, CatalogError, OpenReport, Result, SCHEMA_VERSION};
+use crate::{Catalog, CatalogError, OpenReport, Result, MAX_READABLE_SCHEMA};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
@@ -39,8 +39,8 @@ pub fn create_catalog(path: &Path) -> Result<(Catalog, OpenReport)> {
 pub fn validate(path: &Path) -> Result<()> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version > SCHEMA_VERSION {
-        return Err(CatalogError::SchemaTooNew(version, SCHEMA_VERSION));
+    if version > MAX_READABLE_SCHEMA {
+        return Err(CatalogError::SchemaTooNew(version, MAX_READABLE_SCHEMA));
     }
     let report = crate::integrity::check_quick(&conn)?;
     if !report.is_clean() {

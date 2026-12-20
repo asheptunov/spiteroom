@@ -668,6 +668,29 @@ fn before_after_state_models_hold_toggle_and_shells_separately() {
 }
 
 #[test]
+fn process_upgrade_is_one_undoable_persisted_edit() {
+    let (mut app, id) = app_in_develop();
+    app.develop.working_mut().shadows = 71.0;
+    app.commit_edit();
+    let before = app.develop.working().clone();
+    assert!(app.develop.working_mut().upgrade_process());
+    app.commit_edit();
+    let after = app.develop.working().clone();
+    assert_eq!(after.process_version, rpe_core::ProcessVersion::V2);
+    assert!(!app.develop.working_mut().upgrade_process());
+    app.commit_edit();
+    app.undo();
+    assert_eq!(app.develop.working(), &before);
+    assert_eq!(
+        app.session.catalog.get(id).unwrap().unwrap().develop,
+        before
+    );
+    app.redo();
+    assert_eq!(app.develop.working(), &after);
+    assert_eq!(app.session.catalog.get(id).unwrap().unwrap().develop, after);
+}
+
+#[test]
 fn undo_redo_roundtrips_adjustments() {
     let (mut app, id) = app_in_develop();
 

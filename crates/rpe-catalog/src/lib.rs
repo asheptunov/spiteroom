@@ -41,5 +41,6 @@ pub use rescan::{
 };
 pub use session::{Module, Session};
 pub use store::{
-    peek, Catalog, CatalogPeek, ImportInfo, NewAsset, OpenReport, Removed, SCHEMA_VERSION,
+    peek, Catalog, CatalogPeek, ImportInfo, NewAsset, OpenReport, Removed, MAX_READABLE_SCHEMA,
+    SCHEMA_VERSION,
 };

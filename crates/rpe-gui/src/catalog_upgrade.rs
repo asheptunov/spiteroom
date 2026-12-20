@@ -62,7 +62,7 @@ impl Notice {
                 "This catalog uses format {}. Spiteroom {} supports formats through {}.",
                 self.info.schema,
                 Version::current(),
-                rpe_catalog::SCHEMA_VERSION
+                rpe_catalog::MAX_READABLE_SCHEMA
             ));
         }
         ui.weak(build_label());

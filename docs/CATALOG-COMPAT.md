@@ -69,9 +69,19 @@ The [rendering process](../documentation/render-pipeline.md#rendering-process-co
 has its own compatibility rule. An absent `process_version` means V1.
 If an explicit value is unsupported, loading the edit fails and the catalog
 rejects attempts to replace it through commit, history or snapshot restore.
-Builds from before this field was introduced ignore it entirely. Before
-storing a second process, protect against those older builds opening and
-rewriting newer edits, for example with a catalog schema bump.
+The table schema remains at 8. A catalog containing V2 edits requires
+reader format 9 (`MAX_READABLE_SCHEMA`) because older format 8 builds
+could silently drop an unfamiliar field when rewriting an edit.
+
+The first V2 save takes a pre-migration backup of the on-disk catalog,
+then advances `user_version` and the reader requirement in the same
+transaction as the new edit. Failure leaves both the old version and
+the old settings intact. Reverting an edit keeps format 9 because history,
+copies or snapshots may still contain V2. Opening a V1 catalog alone
+does not advance it to 9. In-memory catalogs skip the file backup.
+Both formats need their first public reader recorded in `compatibility.rs`
+before a tagged build. Close older applications before opting in, since
+the version check runs when a catalog opens.
 
 ## Backups
 

@@ -107,6 +107,10 @@ pub struct ImportInfo {
 /// v8 = catalog collections, membership and import display names.
 pub const SCHEMA_VERSION: i32 = 8;
 
+/// Format 9 has the same tables as 8 but can contain V2 edits that readers
+/// predating process versioning would silently interpret as V1.
+pub const MAX_READABLE_SCHEMA: i32 = 9;
+
 /// A catalog database.
 pub struct Catalog {
     pub(crate) conn: Connection,
@@ -228,8 +232,8 @@ impl Catalog {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let mut report = OpenReport::default();
-        if version > SCHEMA_VERSION {
-            return Err(CatalogError::SchemaTooNew(version, SCHEMA_VERSION));
+        if version > MAX_READABLE_SCHEMA {
+            return Err(CatalogError::SchemaTooNew(version, MAX_READABLE_SCHEMA));
         }
         self.conn
             .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
@@ -677,6 +681,7 @@ impl Catalog {
         let imported_at = chrono::Local::now().to_rfc3339();
         let created_at = utc_timestamp();
         let tx = self.conn.unchecked_transaction()?;
+        crate::compatibility::require_process(&tx, self.path(), a.develop.process_version)?;
         tx.execute(
             r#"INSERT INTO assets
                (path, frame_index, filename, content_hash, file_size, imported_at,
@@ -1333,6 +1338,7 @@ impl Catalog {
             return Ok(None);
         }
 
+        crate::compatibility::require_process(&tx, self.path(), settings.process_version)?;
         let (action_key, label) = action.describe(&previous, settings);
         let created_at = utc_timestamp();
         tx.execute(
@@ -1356,6 +1362,35 @@ impl Catalog {
             develop: settings.clone(),
             source_history_id: None,
         }))
+    }
+
+    /// Upgrade just this saved version, using the latest committed edits.
+    /// Interactive callers with pending changes should upgrade their working
+    /// settings and call `commit_develop` through the normal undo stack.
+    pub fn upgrade_process(
+        &self,
+        version_id: DevelopVersionId,
+    ) -> Result<Option<DevelopHistoryEntry>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let (_, mut settings) = current_develop(&tx, version_id)?;
+        if !settings.upgrade_process() {
+            return Ok(None);
+        }
+        crate::compatibility::require_process(&tx, self.path(), settings.process_version)?;
+        let entry = append_history_and_commit(
+            &tx,
+            version_id,
+            "process_version",
+            format!(
+                "Rendering process changed to {:?}",
+                settings.process_version
+            ),
+            settings.to_json()?,
+            settings,
+            None,
+        )?;
+        tx.commit()?;
+        Ok(Some(entry))
     }
 
     /// Restore one complete History snapshot and append a distinct newest

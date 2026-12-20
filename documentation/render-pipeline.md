@@ -13,12 +13,17 @@ V1, even if the default for new photos changes later. Unknown values fail
 to deserialize. The separate `version` field tracks the settings schema.
 Adobe's `crs:ProcessVersion` belongs to Camera Raw and remains unmapped.
 
-`DisplayPipeline::new` dispatches by process for previews, export and
-range-mask calculations. V1 shares an edit-independent working image.
-Before introducing a different process, include the process in every
-affected cache key, including the working image if demosaic or noise
-preparation changes. Preserve legacy algorithms and require an explicit,
-undoable upgrade before changing the process of an edited photo.
+`DevelopSettings::upgrade_process` changes only the process to `"v2"`.
+Persist a working edit through the normal commit path for a single undo
+step. `Catalog::upgrade_process` handles already saved edits in a single
+transaction. A second upgrade is a no-op. See [catalog compatibility](../docs/CATALOG-COMPAT.md)
+for the backup and reader requirements.
+
+Preview requests compare all settings, including the process, so an
+upgrade or undo cancels stale work. V1 and V2 share an edit-independent
+working image. A future process that changes demosaic or preparation
+must also key that cache by the process. Display conversion remains
+shared across preview, export and range-mask calculations.
 
 ## The big picture
 

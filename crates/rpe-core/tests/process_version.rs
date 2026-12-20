@@ -62,6 +62,33 @@ fn process_version_round_trips_legacy_edits_and_pixels() {
 }
 
 #[test]
+fn upgrade_only_changes_the_process_and_reset_keeps_it() {
+    let legacy = DevelopSettings::from_json(LEGACY).unwrap();
+    let mut upgraded = legacy.clone();
+    assert!(upgraded.upgrade_process());
+    assert!(!upgraded.upgrade_process());
+    assert_eq!(
+        upgraded,
+        DevelopSettings {
+            process_version: ProcessVersion::V2,
+            ..legacy
+        }
+    );
+    assert_eq!(
+        DevelopSettings::from_json(&upgraded.to_json().unwrap()).unwrap(),
+        upgraded
+    );
+    upgraded.reset();
+    assert_eq!(
+        upgraded,
+        DevelopSettings {
+            process_version: ProcessVersion::V2,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
 fn process_version_rejects_unknown_values_instead_of_using_defaults() {
     let mut fields: serde_json::Value = serde_json::from_str(LEGACY).unwrap();
     for invalid in [
