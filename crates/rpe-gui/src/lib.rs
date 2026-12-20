@@ -326,6 +326,9 @@ mod smoke_masking_c;
 #[path = "smoke_settings.rs"]
 mod smoke_settings;
 #[cfg(test)]
+#[path = "smoke_sharpen.rs"]
+mod smoke_sharpen;
+#[cfg(test)]
 #[path = "smoke_sort_group.rs"]
 mod smoke_sort_group;
 

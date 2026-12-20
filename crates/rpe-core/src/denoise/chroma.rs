@@ -8,6 +8,7 @@ use crate::{DevelopSettings, ProcessVersion};
 pub(crate) struct Tuning {
     pub variance: f32,
     pub smoothness: f32,
+    protect_fringes: bool,
 }
 
 impl Tuning {
@@ -24,12 +25,15 @@ impl Tuning {
         Self {
             variance: (-2. * normalize(settings.color_detail)).exp2(),
             smoothness: normalize(settings.color_smoothness),
+            protect_fringes: settings.process_version == ProcessVersion::V2
+                && settings.protect_color_fringes,
         }
     }
 }
 
 pub(super) struct EdgeGuard {
     sensitivity: f32,
+    protect_fringes: bool,
 }
 
 impl DenoiseApply<'_> {
@@ -46,6 +50,7 @@ impl DenoiseApply<'_> {
         }
         if let Some(guard) = pass.edge_guard.as_mut() {
             guard.sensitivity *= tuning.variance;
+            guard.protect_fringes = tuning.protect_fringes;
         }
         if tuning.smoothness == 0. {
             return Some(pass);
@@ -103,7 +108,10 @@ impl DenoiseApply<'_> {
     /// targets, bilinear reconstruction and arithmetic.
     pub(crate) fn protect_color_edges(mut self, iso: Option<u32>) -> Self {
         let sensitivity = (iso.unwrap_or(400) as f32 / 100.).clamp(1., 64.);
-        self.edge_guard = Some(EdgeGuard { sensitivity });
+        self.edge_guard = Some(EdgeGuard {
+            sensitivity,
+            protect_fringes: false,
+        });
         self
     }
 }
@@ -210,6 +218,28 @@ impl EdgeGuard {
         if let Some(prediction) = self.across_light_step(p, (x, y), [l, cr, cb], target, var) {
             return prediction;
         }
+        // A regression at quarter resolution can transfer the color of a
+        // clipped background onto fine, darker detail. Suppress excess
+        // chroma only near a much brighter neighbor. Attenuate the guided
+        // estimate instead of bringing back the original color noise.
+        let limit = sq(0.25 * l) + var / 4.;
+        let power = sq(target[0]) + sq(target[1]);
+        let source = sq(cr) + sq(cb);
+        let target = if self.protect_fringes && power > limit && power > source {
+            let peak = [iy.saturating_sub(2), iy, (iy + 2).min(p.qh - 1)]
+                .into_iter()
+                .flat_map(|j| {
+                    [ix.saturating_sub(2), ix, (ix + 2).min(p.qw - 1)].map(|i| p.y[j * p.qw + i])
+                })
+                .fold(l, f32::max);
+            let threshold = sq(0.16 * l.max(0.) + 0.01) + 36. * var;
+            let strength = ((sq(peak - l) / threshold - 4.) / 12.).clamp(0., 1.);
+            let growth = 1. - source / power;
+            let scale = 1. - strength * growth * (1. - limit / power);
+            target.map(|v| scale * v)
+        } else {
+            target
+        };
         let discrepancy = sq(cr - target[0]) + sq(cb - target[1]);
         if discrepancy <= 4. * var {
             return target;

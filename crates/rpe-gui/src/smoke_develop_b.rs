@@ -269,6 +269,7 @@ fn v2_manual_noise_controls_have_tooltips_and_undoable_reset() {
     let edit = h.state_mut().develop.working_mut();
     edit.upgrade_process();
     edit.luma_nr = 60.;
+    edit.protect_color_fringes = false;
     edit.luma_detail = 83.;
     edit.color_detail = 17.;
     edit.color_smoothness = 66.;
@@ -284,6 +285,7 @@ fn v2_manual_noise_controls_have_tooltips_and_undoable_reset() {
     let saved = h.state().session.catalog.get(id).unwrap().unwrap().develop;
     assert_eq!((saved.luma_detail, saved.luma_contrast), (50., 0.));
     assert_eq!((saved.color_detail, saved.color_smoothness), (50., 50.));
+    assert!(saved.protect_color_fringes);
     for _ in labels {
         h.state_mut().undo();
     }
