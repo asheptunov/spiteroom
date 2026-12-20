@@ -1,6 +1,6 @@
 """Validated native crop and radial registration for local tone comparisons."""
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import tempfile
 
@@ -10,6 +10,14 @@ from PIL import Image
 
 class Unsupported(ValueError):
     """An image pair cannot support a native, pixel-wise comparison."""
+
+
+class Sparse(Unsupported):
+    """The geometry needs more spatial evidence, not a larger tolerance."""
+
+
+class SparseRadial(Sparse):
+    """An inconsistent translation must remain ineligible on retry."""
 
 
 HALF = 48
@@ -22,25 +30,46 @@ def gradients(image, x, y, half):
     return np.stack((a[2:-2, 4:] - a[2:-2, :-4], a[4:, 2:-2] - a[:-4, 2:-2]))
 
 
-def landmarks(image):
+def landmarks(image, reserve=None):
     """Choose one high-gradient template per cell. Ignore featureless skies."""
     if min(image.size) < 320:
         raise Unsupported("too small for distributed native registration")
     small = np.asarray(image.reduce(8).convert("L"), dtype=np.float32)
     dy, dx = np.gradient(small)
     strength = np.hypot(dx, dy)
+    primary = _grid(image, strength, 5)
+    if reserve is not None:
+        # Save only small templates while the reference is decoded. Never
+        # count an overlapping patch as independent evidence on retry.
+        for x, y, _ in primary:
+            _suppress(strength, x, y)
+        reserve.extend(_grid(image, strength, 12, distinct=True))
+    return primary
+
+
+def _suppress(strength, x, y):
+    x, y = x // 8, y // 8
+    span = (2 * HALF - 1) // 8
+    strength[max(0, y - span):y + span + 1, max(0, x - span):x + span + 1] = -1
+
+
+def _grid(image, strength, cells, distinct=False):
     margin = HALF + SEARCH + 4
-    axes = [np.linspace(margin // 8, (d - margin) // 8, 6, dtype=int)
+    axes = [np.linspace(margin // 8, (d - margin) // 8, cells + 1, dtype=int)
             for d in image.size]
     result = []
     for top, bottom in zip(axes[1], axes[1][1:]):
         for left, right in zip(axes[0], axes[0][1:]):
             cell = strength[top:bottom, left:right]
             i, j = np.unravel_index(cell.argmax(), cell.shape)
+            if distinct and cell[i, j] <= 0:
+                continue
             x, y = 8 * (left + int(j)) + 4, 8 * (top + int(i)) + 4
             template = gradients(image, x, y, HALF)
             if np.mean(template ** 2) >= 9:
                 result.append((x, y, template))
+                if distinct:
+                    _suppress(strength, x, y)
     return result
 
 
@@ -68,8 +97,8 @@ def match(template, search):
     return int(x) - valid // 2, int(y) - valid // 2, best
 
 
-def radial(size, hits):
-    """Fit a common radial scale and cubic term, plus a translation.
+def radial(size, hits, dense=False):
+    """Fit a radial displacement plus translation, preferring a cubic.
 
     Reject models that fail to predict the location of any held-out landmark.
     A low training residual alone is unsafe near the corners of a sparse grid.
@@ -78,7 +107,7 @@ def radial(size, hits):
     radius2 = np.sum((xy / (max(size) / 2)) ** 2, axis=1)
     if (len(hits) < 10 or np.any(np.ptp(xy, axis=0) < .45 * np.asarray(size))
             or radius2.min() > .4 or radius2.max() < .6):
-        raise Unsupported("inconsistent shift without enough radial coverage")
+        raise SparseRadial("inconsistent shift without enough radial coverage")
     design = np.column_stack((xy.ravel(), (xy * radius2[:, None]).ravel(),
                               np.tile(np.eye(2), (len(xy), 1))))
     target = hits[:, 2:4].ravel()
@@ -86,16 +115,37 @@ def radial(size, hits):
     scale, curve, dx, dy = map(float, fit)
     if abs(scale) > .05 or not .002 <= abs(curve) <= .04:
         raise Unsupported("unsupported scaling or lens geometry")
-    worst = 0.
-    for i in range(len(hits)):
-        mask = np.arange(len(target)) // 2 != i
-        pred = np.linalg.lstsq(design[mask], target[mask], rcond=None)[0]
-        worst = max(worst, float(np.abs(design[~mask] @ pred - target[~mask]).max()))
+    worst = _held_out_error(design, target)
+    extra = {}
+    # A cubic displacement can underfit the corners. Only add another
+    # term with ample evidence near the center and at the extremes.
+    if (worst > 2 and dense and len(hits) >= 30
+            and np.all(np.ptp(xy, axis=0) >= .6 * np.asarray(size))
+            and radius2.min() <= .2 and radius2.max() >= .9
+            and np.count_nonzero(radius2 >= .8) >= 2):
+        extended = np.column_stack((design, (xy * radius2[:, None] ** 2).ravel()))
+        params = np.linalg.lstsq(extended, target, rcond=None)[0]
+        scale, curve, dx, dy, quartic = map(float, params)
+        corner2 = sum((d / max(size)) ** 2 for d in size)
+        if (abs(scale) > .05 or not .002 <= abs(curve) <= .04
+                or abs(quartic) > .01 or abs(curve + quartic * corner2) > .04):
+            raise Unsupported("unsupported higher-order lens geometry")
+        worst = _held_out_error(extended, target)
+        extra["quartic"] = quartic
     if worst > 2:
         raise Unsupported(f"unreliable radial registration (held-out error {worst:.2f} px)")
     return dict(model="radial", dx=dx, dy=dy, scale=scale, curve=curve,
                 matches=len(hits), inliers=len(hits), held_out_max_px=worst,
-                correlation=float(np.median(hits[:, 4])))
+                correlation=float(np.median(hits[:, 4])), **extra)
+
+
+def _held_out_error(design, target):
+    worst = 0.
+    for i in range(len(target) // 2):
+        mask = np.arange(len(target)) // 2 != i
+        pred = np.linalg.lstsq(design[mask], target[mask], rcond=None)[0]
+        worst = max(worst, float(np.abs(design[~mask] @ pred - target[~mask]).max()))
+    return worst
 
 
 def register(reference, image, same_source=False):
@@ -107,8 +157,23 @@ def register(reference, image, same_source=False):
         raise Unsupported("check orientation, resize or crop")
     cx, cy = ((a - b) // 2 for a, b in zip(image.size, reference.size))
     radius = 8 if same_source else SEARCH
+    hits = _matches(reference.anchors, image, cx, cy, radius)
+    try:
+        return _alignment(reference.size, hits, same_source)
+    except Sparse as exc:
+        # Retain every original observation and all thresholds. In
+        # particular, never dilute a failed radial fit into a translation.
+        more = _matches(reference.reserve, image, cx, cy, radius)
+        if not more:
+            raise
+        if isinstance(exc, SparseRadial):
+            return radial(reference.size, np.asarray(hits + more), dense=True)
+        return _alignment(reference.size, hits + more, same_source, dense=True)
+
+
+def _matches(anchors, image, cx, cy, radius):
     hits = []
-    for x, y, template in reference.anchors:
+    for x, y, template in anchors:
         i, j = x + cx, y + cy
         if min(i, j, image.width - i, image.height - j) < HALF + radius:
             continue
@@ -116,8 +181,12 @@ def register(reference, image, same_source=False):
         if found:
             dx, dy, score = found
             hits.append((x, y, dx + cx, dy + cy, score))
+    return hits
+
+
+def _alignment(size, hits, same_source, dense=False):
     if len(hits) < 5:
-        raise Unsupported(f"only {len(hits)} unambiguous matches")
+        raise Sparse(f"only {len(hits)} unambiguous matches")
     hits = np.asarray(hits)
     offsets = hits[:, 2:4]
     shift = np.rint(np.median(offsets, axis=0)).astype(int)
@@ -125,13 +194,13 @@ def register(reference, image, same_source=False):
     good = hits[residual <= 1]
     if len(good) < max(5, .85 * len(hits)):
         if not same_source:
-            return radial(reference.size, hits)
+            return radial(size, hits, dense=dense)
         raise Unsupported(f"inconsistent shift ({len(good)}/{len(hits)} agree)")
-    if np.any(np.ptp(good[:, :2], axis=0) < .30 * np.array([w, h])):
-        raise Unsupported("matches too concentrated to check geometry")
     dx, dy = map(int, shift)
     if same_source and (dx or dy):
         raise Unsupported("framing changed within an edit series")
+    if np.any(np.ptp(good[:, :2], axis=0) < .30 * np.asarray(size)):
+        raise Sparse("matches too concentrated to check geometry")
     return dict(model="shift", dx=dx, dy=dy, matches=len(hits), inliers=len(good),
                 correlation=float(np.median(good[:, 4])))
 
@@ -140,7 +209,9 @@ def overlap(size, engine):
     """Conservative inner rectangle, excluding any outward lens displacement."""
     align = engine.alignment
     radius2 = sum((d / max(size)) ** 2 for d in size)
-    expansion = max(0., align.get("scale", 0.) + max(0., align.get("curve", 0.) * radius2))
+    expansion = max(0., align.get("scale", 0.)
+                    + max(0., align.get("curve", 0.) * radius2)
+                    + max(0., align.get("quartic", 0.) * radius2 ** 2))
     start, extent = [], []
     for length, target, delta in zip(size, engine.size, (align["dx"], align["dy"])):
         extra = expansion * length / 2
@@ -159,6 +230,9 @@ def mapped_strip(size, align, rect, *frames):
     px = np.arange(x, x + w, dtype=np.float32) - size[0] / 2
     py = np.arange(y, y + h, dtype=np.float32)[:, None] - size[1] / 2
     scale = align["scale"] + align["curve"] * (px ** 2 + py ** 2) / (max(size) / 2) ** 2
+    if "quartic" in align:
+        radius2 = (px ** 2 + py ** 2) / (max(size) / 2) ** 2
+        scale += align["quartic"] * radius2 ** 2
     ix = np.rint(px * (1 + scale) + size[0] / 2 + align["dx"]).astype(np.int32)
     iy = np.rint(py * (1 + scale) + size[1] / 2 + align["dy"]).astype(np.int32)
     first, last = int(iy.min()), int(iy.max())
@@ -174,6 +248,7 @@ class Frame:
     stream: object
     anchors: list
     alignment: dict
+    reserve: list = field(default_factory=list)
 
     def strip(self, x, y, width, height):
         pitch = self.size[0] * 3
@@ -190,7 +265,8 @@ def stage(path, reference=None, *, same_source=False):
             if image.mode not in ("RGB", "RGBA") or image.getexif().get(274, 1) != 1:
                 raise Unsupported("expected upright RGB or opaque RGBA pixels")
             align = register(reference, image, same_source) if reference else {}
-            anchors = [] if same_source else landmarks(image)
+            reserve = []
+            anchors = [] if same_source else landmarks(image, reserve)
             size = image.size
             for y in range(0, image.height, 128):
                 tile = image.crop((0, y, image.width, min(y + 128, image.height)))
@@ -200,4 +276,4 @@ def stage(path, reference=None, *, same_source=False):
                     tile = tile.convert("RGB")
                 stream.write(tile.tobytes())
         del image, tile
-        yield Frame(size, stream, anchors, align)
+        yield Frame(size, stream, anchors, align, reserve)
