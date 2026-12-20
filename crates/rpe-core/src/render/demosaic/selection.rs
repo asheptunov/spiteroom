@@ -31,6 +31,81 @@ fn selected(raw: &DecodedRaw, settings: &DevelopSettings) -> bool {
 }
 
 impl WorkingImage {
+    /// Reduce an edge-aware whole-photo fit head to a transient zoom background.
+    /// Edge-aware pixels are means of complete, non-overlapping sensor blocks.
+    /// Use an integer multiple of their scale so each sample has equal weight.
+    /// The summation order can change roundoff. Never substitute this for the
+    /// settled fit, native window or export.
+    pub fn zoom_background(
+        &self,
+        min_scale: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<(usize, Self)> {
+        let Head::Cached(params, true) = self.demosaic else {
+            return None;
+        };
+        if params.region.is_some()
+            || self.downsample <= 1
+            || min_scale <= self.downsample
+            || is_cancelled(cancel)
+            || self.width.checked_mul(self.height)? != self.cam.len()
+        {
+            return None;
+        }
+        let factor = min_scale.div_ceil(self.downsample);
+        let downsample = self.downsample.checked_mul(factor)?;
+        let (width, height) = (self.width / factor, self.height / factor);
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let mut cam = vec![[0.; 3]; width * height];
+        let divisor = (factor * factor) as f32;
+        cam.par_chunks_mut(width)
+            .enumerate()
+            .try_for_each(|(y, row)| {
+                if is_cancelled(cancel) {
+                    return None;
+                }
+                for j in y * factor..(y + 1) * factor {
+                    let start = j * self.width;
+                    let columns = self.cam[start..start + width * factor].chunks_exact(factor);
+                    for (out, block) in row.iter_mut().zip(columns) {
+                        for pixel in block {
+                            for c in 0..3 {
+                                out[c] += pixel[c];
+                            }
+                        }
+                    }
+                }
+                for out in row {
+                    *out = out.map(|v| v / divisor);
+                }
+                Some(())
+            })?;
+        Some((
+            downsample,
+            Self {
+                width,
+                height,
+                cam,
+                downsample,
+                demosaic: Head::Cached(
+                    RenderParams {
+                        downsample,
+                        region: None,
+                    },
+                    true,
+                ),
+                full_dims: (width, height),
+                origin: (0., 0.),
+                highlight_cache: Default::default(),
+                preview_filter: Default::default(),
+                denoise: None,
+                ai_plate: None,
+            },
+        ))
+    }
+
     /// For the same RAW, resolution and region, is this head still usable?
     pub fn matches_demosaic(&self, raw: &DecodedRaw, settings: &DevelopSettings) -> bool {
         match self.demosaic {
