@@ -23,6 +23,21 @@ Check compatibility before using a profile. Never infer compatibility from the f
 
 ## Bind a local profile to one edit
 
+Use the following commands from the workspace root, substituting the catalog,
+asset ID and local profile file. The first V2 edit backs up the catalog and
+updates its compatibility level. Older builds may no longer open it.
+
+```sh
+cargo run -p rpe-cli -- --catalog photos.rpedb develop set 42 --upgrade-v2 --dcp "/path/to/profile.dcp"
+cargo run -p rpe-cli -- --catalog photos.rpedb develop show 42
+cargo run -p rpe-cli -- --catalog photos.rpedb render 42 --max-dim 1600 --out preview.png
+```
+
+For a photo already on V2, omit `--upgrade-v2`. To clear the local profile
+and keep the other edits, run
+`cargo run -p rpe-cli -- --catalog photos.rpedb develop set 42 --profile camera`.
+The default render process for new edits is unchanged.
+
 GUI and CLI use `rpe_catalog::dcp::ProfileStore::for_catalog(catalog_path)`.
 Pass the actual database path the application opened. The store is a sibling
 `dcp-profiles` directory. Catalogs in that folder share it. For a session with
@@ -37,10 +52,7 @@ store.bind(&mut settings, &input, selected_profile_path)?;
 // Commit settings through the usual edit history after successful binding.
 
 // On load, build a renderer for this RAW and the saved settings.
-let renderer = rpe_core::CpuRenderer {
-    dcp: store.resolve(&settings, &raw, raw_path)?,
-    ..Default::default()
-};
+let renderer = rpe_catalog::dcp::renderer_for(Some(catalog_path), &raw, raw_path, &settings)?;
 let image = renderer.render_working_checked(&head, &raw, &settings, cancel)?;
 ```
 
@@ -184,3 +196,5 @@ Lightroom, private RAWs or installed camera profiles.
 For edit round trips, cached and full rendering, and local storage failures,
 run `cargo test -p rpe-core --test dcp_binding` and
 `cargo test -p rpe-catalog --test dcp_store`.
+Use `cargo test -p rpe-cli --test dcp --test cli_trycmd` and
+`cargo test -p rpe-gui --lib dcp` for CLI, preview and export checks.

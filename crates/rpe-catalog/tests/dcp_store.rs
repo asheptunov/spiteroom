@@ -170,7 +170,7 @@ fn reject_bad_bindings_without_altering_edits_or_overwriting_files() {
 #[test]
 fn profile_survives_reopen_on_its_own_version() {
     use rpe_catalog::{Catalog, DevelopAction, NewAsset};
-    use rpe_core::{CpuRenderer, RenderParams, Renderer};
+    use rpe_core::{RenderParams, Renderer};
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("versions.rpedb");
     let catalog = Catalog::open(&db).unwrap();
@@ -213,10 +213,9 @@ fn profile_survives_reopen_on_its_own_version() {
     );
     let copy = reopened.active_develop_version(asset).unwrap();
     assert_eq!(copy.develop, edits);
-    let renderer = CpuRenderer {
-        dcp: store.resolve(&copy.develop, &source, &path).unwrap(),
-        ..Default::default()
-    };
+    assert!(rpe_catalog::dcp::renderer_for(None, &source, &path, &copy.develop).is_err());
+    let renderer =
+        rpe_catalog::dcp::renderer_for(reopened.path(), &source, &path, &copy.develop).unwrap();
     let out = renderer
         .render(&source, &copy.develop, &RenderParams::full())
         .unwrap();

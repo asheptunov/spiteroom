@@ -133,12 +133,12 @@ impl RpeApp {
         let jobs = match ids {
             [] => return false,
             [only] => {
-                let Some((src, settings, default_name)) = self.asset(*only).map(|a| {
-                    (
+                let Some((src, settings, default_name)) = self.asset(*only).and_then(|a| {
+                    Some((
                         a.path.clone(),
-                        self.export_settings_for(*only).unwrap_or_default(),
+                        self.export_settings_for(*only)?,
                         export_filename(&a.filename, format),
-                    )
+                    ))
                 }) else {
                     return false;
                 };
@@ -146,6 +146,7 @@ impl RpeApp {
                     return false; // cancelled
                 };
                 vec![ExportJob {
+                    catalog: self.session.catalog.path().map(Path::to_owned),
                     src,
                     settings,
                     dest,
@@ -166,6 +167,7 @@ impl RpeApp {
                             &mut used,
                         );
                         Some(ExportJob {
+                            catalog: self.session.catalog.path().map(Path::to_owned),
                             src: a.path.clone(),
                             settings,
                             dest,

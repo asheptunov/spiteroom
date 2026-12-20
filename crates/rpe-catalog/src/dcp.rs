@@ -11,7 +11,7 @@ use std::{
 use rpe_core::{
     dcp::{CameraInput, CameraProfile, ProfileId, ResolvedProfile},
     raw::dcp_input,
-    CoreError, DecodedRaw, DevelopSettings, ProcessVersion, Profile,
+    CoreError, CpuRenderer, DecodedRaw, DevelopSettings, ProcessVersion, Profile,
 };
 use sha2::{Digest, Sha256};
 
@@ -34,6 +34,27 @@ pub enum ProfileError {
 }
 
 type Result<T> = std::result::Result<T, ProfileError>;
+
+/// Common render boundary for command-line and GUI jobs. Only the application
+/// supplies the opened catalog path. Built-ins also work in memory-only jobs.
+pub fn renderer_for(
+    catalog: Option<&Path>,
+    raw: &DecodedRaw,
+    path: &Path,
+    settings: &DevelopSettings,
+) -> Result<CpuRenderer> {
+    let dcp = match settings.profile {
+        Profile::Dcp(id) => {
+            let store = ProfileStore::for_catalog(catalog.ok_or(ProfileError::Missing(id))?);
+            store.resolve(settings, raw, path)?
+        }
+        _ => None,
+    };
+    Ok(CpuRenderer {
+        dcp,
+        ..Default::default()
+    })
+}
 
 #[derive(Clone, Debug)]
 pub struct ProfileStore {

@@ -12,6 +12,10 @@ Options:
           Path to the catalog database [default: catalog.rpedb]
       --profile <PROFILE>
           Base profile: `camera` (default look), `monochrome` (B&W), or `linear` (no base look)
+      --dcp <FILE>
+          Copy a matching local camera profile beside the catalog and use it for this V2 edit
+      --upgrade-v2
+          Use V2 for this edit. The first use updates the catalog after a backup
       --exposure <EXPOSURE>
           
       --contrast <CONTRAST>

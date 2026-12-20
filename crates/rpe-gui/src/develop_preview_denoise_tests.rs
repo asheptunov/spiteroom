@@ -13,6 +13,7 @@ fn settings(amount: f32) -> DevelopSettings {
 
 fn request(s: DevelopSettings) -> Request {
     Request {
+        catalog: None,
         generation: 1,
         id: 1,
         path: PathBuf::from("synthetic.arw"),
@@ -432,6 +433,7 @@ fn detail_panel_shows_reason_with_an_image_and_retry_preserves_edits() {
     let (mut preview, _requests, responses) = super::tests::headless();
     preview.generation = 1;
     preview.requested = Some(RequestKey {
+        catalog: None,
         id,
         version,
         path,

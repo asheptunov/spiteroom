@@ -5,6 +5,119 @@ use rpe_core::test_support::fixtures_or_skip;
 
 const ID: AssetId = 1;
 
+#[test]
+fn dcp_worker_reuses_the_head_but_checks_profiles_for_each_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("raw.dng");
+    let selected = dir.path().join("selected.dcp");
+    let catalog = dir.path().join("catalog.rpedb");
+    let (raw, profile) = rpe_core::test_support::dcp_pair();
+    std::fs::write(&path, raw).unwrap();
+    std::fs::write(&selected, profile).unwrap();
+    let decoded = decode(&path).unwrap();
+    let input = rpe_core::raw::dcp_input(&path, &decoded.metadata).unwrap();
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    settings.masks.push(rpe_core::Mask::from_geometry(
+        rpe_core::MaskGeometry::Linear {
+            start: [0.; 2],
+            end: [1.; 2],
+        },
+    ));
+    let store = rpe_catalog::dcp::ProfileStore::for_catalog(&catalog);
+    let id = store.bind(&mut settings, &input, &selected).unwrap();
+    let expected =
+        rpe_catalog::dcp::renderer_for(Some(&catalog), &decoded, &path, &settings).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let (results, responses) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        worker::worker_loop_cached(rx, results, Context::default(), Caches::default());
+    });
+    let run = |generation, ds, sharpen_mask| {
+        tx.send(Request {
+            catalog: Some(catalog.clone()),
+            generation,
+            id: ID,
+            path: path.clone(),
+            settings: settings.clone(),
+            downsample: Some(ds),
+            sharpen_mask,
+            mask_overlay: Some(0),
+            cancel: Arc::new(AtomicBool::new(false)),
+            retry_ai: false,
+            download_ai: false,
+            cancel_ai: false,
+        })
+        .unwrap();
+        let reply = responses.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(reply.generation, generation);
+        assert!(reply.finished);
+        reply.result
+    };
+    for (n, ds) in [(1, 2), (2, 1)] {
+        let (image, _, scale, mask) = run(n, ds, false).unwrap();
+        let params = RenderParams {
+            downsample: ds,
+            ..Default::default()
+        };
+        let head = expected.working_image(&decoded, &params, None).unwrap();
+        assert_eq!(
+            image,
+            expected
+                .render_working(&head, &decoded, &settings, None)
+                .unwrap()
+        );
+        assert_eq!(scale, ds);
+        assert_eq!(mask.unwrap().1.coverage.len(), image.width * image.height);
+    }
+    assert!(run(3, 1, true).is_ok());
+    std::fs::remove_file(dir.path().join("dcp-profiles").join(format!("{id}.dcp"))).unwrap();
+    assert!(run(4, 1, false).unwrap_err().contains("missing"));
+    assert!(run(5, 1, true).unwrap_err().contains("missing"));
+    store
+        .bind(&mut settings.clone(), &input, &selected)
+        .unwrap();
+    assert!(run(6, 1, false).is_ok());
+    drop(tx);
+    handle.join().unwrap();
+}
+
+#[test]
+fn dcp_retry_reissues_an_unchanged_edit_and_invalidates_stale_texture() {
+    let (mut preview, requests, replies) = headless();
+    let ctx = Context::default();
+    let id = rpe_core::dcp::ProfileId::from_sha256([1; 32]);
+    let settings = DevelopSettings {
+        profile: rpe_core::Profile::Dcp(id),
+        process_version: rpe_core::ProcessVersion::V2,
+        ..Default::default()
+    };
+    let path = Path::new("raw.dng");
+    let update = |preview: &mut LivePreview| {
+        preview.update(&ctx, ID, 1, path, &settings, PreviewOptions::default())
+    };
+    update(&mut preview);
+    let req = requests.recv().unwrap();
+    preview.shown = Some((ID, 1, path.to_owned()));
+    replies
+        .send(Response {
+            generation: req.generation,
+            result: Err("missing profile".into()),
+            render_ms: 0.,
+            finished: true,
+            denoise: DenoiseStatus::Off,
+            status_only: false,
+        })
+        .unwrap();
+    update(&mut preview);
+    assert!(preview.shown.is_none());
+    assert_eq!(preview.error(), Some("missing profile"));
+    assert!(requests.try_recv().is_err());
+    preview.invalidate();
+    update(&mut preview);
+    assert!(requests.recv().unwrap().generation > req.generation);
+}
+
 fn edit(exposure: f32) -> DevelopSettings {
     DevelopSettings {
         exposure,
@@ -184,6 +297,7 @@ fn accepted_response_exposes_matching_scalar_mask_coverage() {
     let path = PathBuf::from("unused.raw");
     preview.generation = 1;
     preview.requested = Some(RequestKey {
+        catalog: None,
         id: ID,
         version: 1,
         path: path.clone(),
@@ -263,6 +377,7 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
         }
         req_tx
             .send(Request {
+                catalog: None,
                 generation: gen,
                 id: ID,
                 path: path.clone(),
@@ -361,6 +476,7 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         ..Default::default()
     };
     let request = |mask_overlay| Request {
+        catalog: None,
         generation: 1,
         id: ID,
         path: path.clone(),
@@ -452,6 +568,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
 fn request_key_is_path_sensitive() {
     let settings = DevelopSettings::default();
     let old = RequestKey {
+        catalog: None,
         id: 7,
         version: 1,
         path: PathBuf::from("/missing/old.arw"),
@@ -461,6 +578,7 @@ fn request_key_is_path_sensitive() {
         mask_overlay: None,
     };
     let new = RequestKey {
+        catalog: None,
         id: 7,
         version: 1,
         path: PathBuf::from("/recovered/new.arw"),
@@ -477,6 +595,7 @@ fn request_key_is_path_sensitive() {
 fn request_key_is_mask_overlay_sensitive() {
     let settings = DevelopSettings::default();
     let base = RequestKey {
+        catalog: None,
         id: 7,
         version: 1,
         path: PathBuf::from("/photo.arw"),
@@ -505,6 +624,7 @@ fn request_key_is_version_sensitive() {
     let settings = DevelopSettings::default();
     let path = PathBuf::from("/photos/shared.arw");
     let primary = RequestKey {
+        catalog: None,
         id: 7,
         version: 1,
         path: path.clone(),
@@ -514,6 +634,7 @@ fn request_key_is_version_sensitive() {
         mask_overlay: None,
     };
     let alternative = RequestKey {
+        catalog: None,
         id: 7,
         version: 2,
         path,
@@ -544,6 +665,7 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
     // Simulate a finished render for version 1.
     lp.generation = 1;
     lp.requested = Some(RequestKey {
+        catalog: None,
         id: ID,
         version: 1,
         path: path.to_path_buf(),

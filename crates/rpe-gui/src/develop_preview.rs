@@ -49,7 +49,8 @@ const PROXY_MAX_DIM: usize = 800;
 const HISTOGRAM_BINS: usize = 256;
 
 #[derive(Clone, Copy, Default)]
-pub struct PreviewOptions {
+pub struct PreviewOptions<'a> {
+    pub catalog: Option<&'a Path>,
     pub downsample: Option<usize>,
     pub sharpen_mask: bool,
     pub mask_overlay: Option<usize>,
@@ -64,13 +65,14 @@ type RenderPassOutput = (
 type RenderPassResult = Result<RenderPassOutput, String>;
 
 /// A render request handed to the worker. It carries no `DevelopVersionId` —
-/// the worker only needs `id`/`path` (for the decode cache) and `settings`
-/// (the fully-resolved state to render); the *version* only matters for the
+/// the worker receives the source path, catalog location and edits.
+/// The *version* only matters for the
 /// UI-side cache identity (see [`RequestKey`]/[`LivePreview::shown`]), which
 /// is reconstructed from the `RequestKey` in `self.requested` once the render
 /// lands, not from this struct.
 #[derive(Clone)]
 struct Request {
+    catalog: Option<PathBuf>,
     generation: u64,
     id: AssetId,
     path: PathBuf,
@@ -115,6 +117,7 @@ struct Worker {
 
 #[derive(Clone, PartialEq)]
 struct RequestKey {
+    catalog: Option<PathBuf>,
     id: AssetId,
     version: DevelopVersionId,
     path: PathBuf,
@@ -206,9 +209,10 @@ impl LivePreview {
         version: DevelopVersionId,
         path: &Path,
         settings: &DevelopSettings,
-        options: PreviewOptions,
+        options: PreviewOptions<'_>,
     ) {
         let PreviewOptions {
+            catalog,
             downsample,
             sharpen_mask,
             mask_overlay,
@@ -217,6 +221,7 @@ impl LivePreview {
         self.poll(ctx);
 
         let desired = RequestKey {
+            catalog: catalog.map(Path::to_owned),
             id,
             version,
             path: path.to_path_buf(),
@@ -233,6 +238,7 @@ impl LivePreview {
             }
             let cancel = Arc::new(AtomicBool::new(false));
             let req = Request {
+                catalog: desired.catalog.clone(),
                 generation: self.generation,
                 id,
                 path: desired.path.clone(),
@@ -425,6 +431,7 @@ impl LivePreview {
         };
         self.requested.as_ref().is_some_and(|requested| {
             requested.id == desired.id
+                && requested.catalog == desired.catalog
                 && requested.version == desired.version
                 && requested.path == desired.path
                 && requested.settings == desired.settings
@@ -438,6 +445,11 @@ impl LivePreview {
     /// The last render error, if the most recent attempt failed.
     pub fn error(&self) -> Option<&str> {
         self.status.error.as_deref()
+    }
+
+    /// Retry an unchanged edit after its profile or AI resources become available.
+    pub(crate) fn invalidate(&mut self) {
+        self.requested = None;
     }
 
     pub(crate) fn denoise_status_for(
@@ -465,7 +477,7 @@ impl LivePreview {
 
     /// Retry preparation without changing saved edits or adding an undo entry.
     pub(crate) fn retry_denoise(&mut self) {
-        self.requested = None;
+        self.invalidate();
         self.status = PreviewStatus {
             retry_ai: true,
             ai_gate: self.status.ai_gate.clone(),
@@ -529,7 +541,15 @@ impl LivePreview {
                         .map(|key| (key.id, key.version, key.path.clone()));
                     // `error` was already cleared when this request was sent.
                 }
-                Err(e) => self.status.error = Some(e),
+                Err(e) => {
+                    // A previously available file or profile can disappear
+                    // without any change to a version's saved recipe.
+                    if self.shown.take().is_some() {
+                        crate::ui_versions::invalidate_thumbnails(ctx);
+                    }
+                    self.shown_downsample = None;
+                    self.status.error = Some(e);
+                }
             }
         }
     }
