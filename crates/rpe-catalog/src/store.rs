@@ -1327,19 +1327,7 @@ impl Catalog {
 
         let develop_json = settings.to_json()?;
         let tx = self.conn.unchecked_transaction()?;
-        let current_json: String = tx
-            .query_row(
-                "SELECT current_develop_json FROM develop_versions WHERE id = ?1",
-                params![version_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => {
-                    CatalogError::DevelopVersionNotFound(version_id)
-                }
-                other => other.into(),
-            })?;
-        let previous = DevelopSettings::from_json(&current_json)?;
+        let (current_json, previous) = current_develop(&tx, version_id)?;
         if current_json == develop_json || previous == *settings {
             return Ok(None);
         }
@@ -1995,6 +1983,28 @@ fn pushable_order(
     })
 }
 
+/// Read and validate the current process inside the write transaction.
+/// An older renderer must never replace edits it cannot interpret.
+fn current_develop(
+    tx: &Transaction,
+    version_id: DevelopVersionId,
+) -> Result<(String, DevelopSettings)> {
+    let json: String = tx
+        .query_row(
+            "SELECT current_develop_json FROM develop_versions WHERE id = ?1",
+            params![version_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => {
+                CatalogError::DevelopVersionNotFound(version_id)
+            }
+            other => other.into(),
+        })?;
+    let settings = DevelopSettings::from_json(&json)?;
+    Ok((json, settings))
+}
+
 /// Append one newest History row for a restore (from either History or a
 /// Snapshot) and update the version's current state, within `tx`. Shared by
 /// [`Catalog::restore_history`] and [`Catalog::restore_snapshot`] so both
@@ -2008,6 +2018,7 @@ fn append_history_and_commit(
     develop: DevelopSettings,
     source_history_id: Option<DevelopHistoryId>,
 ) -> Result<DevelopHistoryEntry> {
+    current_develop(tx, version_id)?;
     let created_at = utc_timestamp();
     tx.execute(
         r#"INSERT INTO develop_history

@@ -65,6 +65,14 @@ SQL models, so most serialized field additions don't need a schema bump at all:
   `ImageMetadata`), so a missing field silently defaulting is asserted, not
   assumed.
 
+The [rendering process](../documentation/render-pipeline.md#rendering-process-compatibility)
+has its own compatibility rule. An absent `process_version` means V1.
+If an explicit value is unsupported, loading the edit fails and the catalog
+rejects attempts to replace it through commit, history or snapshot restore.
+Builds from before this field was introduced ignore it entirely. Before
+storing a second process, protect against those older builds opening and
+rewriting newer edits, for example with a catalog schema bump.
+
 ## Backups
 
 Backups are plain SQLite files, taken via the [SQLite Online Backup

@@ -50,7 +50,9 @@ use serde::{Deserialize, Serialize};
 use crate::calibration::{Calibration, MonotoneSpline, BASE_CURVE_XS};
 use crate::color;
 use crate::denoise;
-use crate::develop::{ColorGrade, DevelopSettings, GradeWheel, Mask, Profile, WhiteBalance};
+use crate::develop::{
+    ColorGrade, DevelopSettings, GradeWheel, Mask, ProcessVersion, Profile, WhiteBalance,
+};
 use crate::error::{CoreError, Result};
 use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame, FrameSpace};
 use crate::raw::DecodedRaw;
@@ -2148,6 +2150,13 @@ struct DisplayPipeline {
 
 impl DisplayPipeline {
     fn new(raw: &DecodedRaw, settings: &DevelopSettings, calib: &Calibration) -> Self {
+        // Shared by the display pass and range-mask coverage, including cached previews.
+        match settings.process_version {
+            ProcessVersion::V1 => Self::v1(raw, settings, calib),
+        }
+    }
+
+    fn v1(raw: &DecodedRaw, settings: &DevelopSettings, calib: &Calibration) -> Self {
         let look = BaseLook::for_profile(settings.profile, calib);
         let mut wb = effective_wb(raw, settings, calib);
         wb[0] *= look.wb_trim[0];

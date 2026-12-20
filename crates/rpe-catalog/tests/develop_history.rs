@@ -32,6 +32,75 @@ fn insert(cat: &Catalog, key: &str) -> (i64, i64) {
 }
 
 #[test]
+fn legacy_process_survives_history_restore_copy_and_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("legacy.rpedb");
+    common::build_v0_catalog(&db);
+    let cat = Catalog::open(&db).unwrap();
+    let primary = cat.primary_version(1).unwrap();
+    assert_eq!(
+        primary.develop.process_version,
+        rpe_core::ProcessVersion::V1
+    );
+    let initial = cat.develop_history(primary.id).unwrap()[0].id;
+    // Serializing an explicit process for the first time is not an edit.
+    assert!(cat
+        .commit_develop(primary.id, &primary.develop, DevelopAction::Auto)
+        .unwrap()
+        .is_none());
+    let mut edited = primary.develop.clone();
+    edited.shadows = 64.0;
+    cat.commit_develop(primary.id, &edited, DevelopAction::Auto)
+        .unwrap();
+    let copy = cat.create_develop_version(1).unwrap();
+    cat.restore_history(primary.id, initial).unwrap();
+    drop(cat);
+
+    let cat = Catalog::open(&db).unwrap();
+    assert_eq!(cat.primary_version(1).unwrap().develop, primary.develop);
+    assert_eq!(cat.active_develop_version(1).unwrap().develop, edited);
+    assert_eq!(cat.develop_history(copy.id).unwrap()[0].develop, edited);
+}
+
+#[test]
+fn unknown_process_cannot_be_overwritten_or_copied() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("future.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let (asset_id, version_id) = insert(&cat, "future");
+    let initial = cat.develop_history(version_id).unwrap()[0].id;
+    let snapshot = cat
+        .create_snapshot(version_id, rpe_catalog::SnapshotSource::Current, "original")
+        .unwrap();
+    let raw = Connection::open(&db).unwrap();
+    let mut future = serde_json::to_value(DevelopSettings::default()).unwrap();
+    future["process_version"] = serde_json::json!("v999");
+    let future = future.to_string();
+    raw.execute(
+        "UPDATE develop_versions SET current_develop_json = ?1",
+        [&future],
+    )
+    .unwrap();
+
+    assert!(cat.get(asset_id).is_err());
+    assert!(cat.create_develop_version(asset_id).is_err());
+    assert!(cat.restore_history(version_id, initial).is_err());
+    assert!(cat.restore_snapshot(version_id, snapshot.id).is_err());
+    assert!(cat
+        .commit_develop(version_id, &DevelopSettings::default(), DevelopAction::Auto)
+        .is_err());
+    let saved: String = raw
+        .query_row(
+            "SELECT current_develop_json FROM develop_versions",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, future);
+    assert_eq!(cat.develop_history(version_id).unwrap().len(), 1);
+}
+
+#[test]
 fn fresh_insert_atomically_creates_primary_sequence_and_imported_baseline() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("fresh.rpedb");

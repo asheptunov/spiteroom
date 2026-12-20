@@ -1,0 +1,90 @@
+//! Process compatibility at the public serialization and rendering boundaries.
+
+use rpe_core::{
+    xmp::XmpSidecar, CpuRenderer, DecodedRaw, DevelopSettings, ProcessVersion, RenderParams,
+    Renderer,
+};
+
+const LEGACY: &str = r#"{
+    "version":1,"white_balance":{"mode":"as_shot"},"exposure":0.7,
+    "contrast":10,"highlights":-65,"shadows":55,"whites":5,"blacks":-10,
+    "vibrance":7,"saturation":2,"color_nr":40,"luma_nr":25
+}"#;
+
+#[test]
+fn process_version_round_trips_legacy_edits_and_pixels() {
+    let legacy = DevelopSettings::from_json(LEGACY).unwrap();
+    assert_eq!(legacy.process_version, ProcessVersion::V1);
+    assert_eq!(
+        DevelopSettings::default().process_version,
+        ProcessVersion::V1
+    );
+    let saved = legacy.to_json().unwrap();
+    let fields: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(fields["version"], 1);
+    assert_eq!(fields["process_version"], "v1");
+    let reopened = DevelopSettings::from_json(&saved).unwrap();
+    assert_eq!(reopened, legacy);
+
+    let raw = DecodedRaw {
+        metadata: serde_json::from_str(
+            r#"{
+            "make":"test","model":"ramp","orientation":"Normal","width":32,"height":16,
+            "cfa_pattern":"RGGB","bits_per_sample":12,"white_level":4095,
+            "black_levels":[0,0,0,0],"wb_coeffs":[1,1,1,1]
+        }"#,
+        )
+        .unwrap(),
+        width: 32,
+        height: 16,
+        samples: (0..512).map(|i| i * 8).collect(),
+        as_shot_estimate: Default::default(),
+    };
+    let renderer = CpuRenderer::default();
+    for params in [
+        RenderParams::full(),
+        RenderParams {
+            downsample: 2,
+            ..Default::default()
+        },
+    ] {
+        let expected = renderer.render(&raw, &legacy, &params).unwrap().image;
+        let head = renderer.working_image(&raw, &params, None).unwrap();
+        let cached = renderer
+            .render_working(&head, &raw, &reopened, None)
+            .unwrap();
+        assert_eq!(cached, expected);
+        assert_eq!(
+            renderer.render(&raw, &reopened, &params).unwrap().image,
+            expected
+        );
+    }
+}
+
+#[test]
+fn process_version_rejects_unknown_values_instead_of_using_defaults() {
+    let mut fields: serde_json::Value = serde_json::from_str(LEGACY).unwrap();
+    for invalid in [
+        serde_json::json!("v999"),
+        serde_json::json!(0),
+        serde_json::Value::Null,
+    ] {
+        fields["process_version"] = invalid;
+        assert!(DevelopSettings::from_json(&fields.to_string()).is_err());
+    }
+}
+
+#[test]
+fn process_version_is_independent_of_adobe_xmp() {
+    let sidecar = XmpSidecar::from_xmp(
+        r#"
+        <rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+                         xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+                         crs:ProcessVersion="15.4" crs:Exposure2012="1.0"/>
+    "#,
+    )
+    .unwrap();
+    assert_eq!(sidecar.develop.exposure, 1.0);
+    assert_eq!(sidecar.develop.process_version, ProcessVersion::default());
+    assert!(!sidecar.to_xmp().contains("ProcessVersion"));
+}

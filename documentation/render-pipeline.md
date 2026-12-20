@@ -4,6 +4,22 @@ How a RAW sensor mosaic + `DevelopSettings` becomes a viewable sRGB image.
 Lives in `rpe-core` (`render.rs`, `color.rs`); has no UI dependency, so it's
 driven identically by the GUI preview, the CLI (`rpe render`), and tests.
 
+## Rendering process compatibility
+
+`DevelopSettings.process_version` identifies the Spiteroom algorithms used
+to interpret a photo's adjustments. The JSON value is `"v1"` for the
+original renderer. Catalogs saved before this field existed always load as
+V1, even if the default for new photos changes later. Unknown values fail
+to deserialize. The separate `version` field tracks the settings schema.
+Adobe's `crs:ProcessVersion` belongs to Camera Raw and remains unmapped.
+
+`DisplayPipeline::new` dispatches by process for previews, export and
+range-mask calculations. V1 shares an edit-independent working image.
+Before introducing a different process, include the process in every
+affected cache key, including the working image if demosaic or noise
+preparation changes. Preserve legacy algorithms and require an explicit,
+undoable upgrade before changing the process of an edited photo.
+
 ## The big picture
 
 A camera sensor doesn't record color per pixel. Each photosite sees light

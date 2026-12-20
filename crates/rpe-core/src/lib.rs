@@ -30,8 +30,8 @@ pub mod xmp;
 pub use calibration::Calibration;
 pub use develop::{
     BrushStroke, ColorGrade, CombineOp, Crop, DevelopSettings, GradeWheel, LocalAdjustments, Mask,
-    MaskComponent, MaskGeometry, Profile, RangeChannel, RangeMask, RasterSource, Sharpen,
-    StrokePoint, WhiteBalance,
+    MaskComponent, MaskGeometry, ProcessVersion, Profile, RangeChannel, RangeMask, RasterSource,
+    Sharpen, StrokePoint, WhiteBalance,
 };
 pub use error::{CoreError, Result};
 pub use export::{ExportFormat, DEFAULT_JPEG_QUALITY};

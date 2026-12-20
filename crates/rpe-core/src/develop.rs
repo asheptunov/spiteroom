@@ -12,6 +12,21 @@ use crate::metadata::Orientation;
 /// catalogs can be migrated.
 pub const DEVELOP_SCHEMA_VERSION: u32 = 1;
 
+/// Which Spiteroom rendering algorithms interpret the saved slider values.
+/// Independent of both the settings schema and Adobe's XMP ProcessVersion.
+/// Unsupported variants fail deserialization so edits cannot silently change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessVersion {
+    #[default]
+    V1,
+}
+
+// Keep unversioned catalogs pinned even when new photos get a different default.
+fn legacy_process() -> ProcessVersion {
+    ProcessVersion::V1
+}
+
 /// Lightroom-compatible default Color noise-reduction amount. A named serde
 /// default keeps catalogs written before #227 compatible without a schema
 /// migration.
@@ -868,6 +883,9 @@ impl From<MaskDe> for Mask {
 pub struct DevelopSettings {
     pub version: u32,
 
+    #[serde(default = "legacy_process")]
+    pub process_version: ProcessVersion,
+
     /// Base look (`#[serde(default)]` so catalogs predating the field load as
     /// [`Profile::Camera`] without a schema bump).
     #[serde(default)]
@@ -934,6 +952,7 @@ impl Default for DevelopSettings {
     fn default() -> Self {
         DevelopSettings {
             version: DEVELOP_SCHEMA_VERSION,
+            process_version: ProcessVersion::default(),
             profile: Profile::default(),
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
