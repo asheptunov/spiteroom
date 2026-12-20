@@ -5,7 +5,35 @@
 
 use rayon::prelude::*;
 
-use crate::render::{manual::Luminance, smoothstep};
+use crate::render::{
+    demosaic::Head, manual::Luminance, smoothstep, DecodedRaw, ProcessVersion, WorkingImage,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::render) enum Spectrum {
+    White,
+    SixPixelBox,
+    EdgeXTrans,
+}
+
+impl Spectrum {
+    // Probe heads always use edge reconstruction, even with the switch off.
+    pub(in crate::render) fn new(
+        head: &WorkingImage,
+        raw: &DecodedRaw,
+        version: ProcessVersion,
+    ) -> Self {
+        if head.downsample != 1 || raw.metadata.cfa_dims() != (6, 6) {
+            Self::White
+        } else if matches!(head.demosaic, Head::Cached(_, false)) {
+            Self::SixPixelBox
+        } else if version == ProcessVersion::V2 {
+            Self::EdgeXTrans
+        } else {
+            Self::White
+        }
+    }
+}
 
 const N: usize = 8;
 const STEP: usize = N / 2;
@@ -59,7 +87,35 @@ fn inverse_noise_scales(forward: &Block, box_demosaic: bool) -> Block {
     scales.map(|a| scales.map(|b| a * b))
 }
 
-// Reconstruct just the part to subtract. Keep the block mean and all
+// The 9×9 tent in the X-Trans reconstruction correlates otherwise
+// independent samples in quiet regions. Its power concentrates in the
+// lowest eight AC terms (wavelengths of roughly six pixels and up).
+// The same head switches back to directional interpolation on detail,
+// so applying a fixed noise spectrum to every block would erase texture.
+fn flat_weight(freq: &Block, sigma: f32) -> f32 {
+    let mut energy = 0.;
+    for (j, row) in freq[..3].iter().enumerate() {
+        for &value in &row[usize::from(j == 0)..3] {
+            energy += value * value;
+        }
+    }
+    let rms = (energy * 0.125).sqrt();
+    // Independent noise gives a ratio near one. Applying the 9×9 tent
+    // to independent noise puts typical ratios near 30 and most between
+    // 10 and 50. Use soft bounds because interpolation also mixes in
+    // directional samples. Smooth noise spreads
+    // energy across these modes, while a pure ramp or grating drives
+    // the AC median towards zero. Taper out at both extremes.
+    let ratio = rms / sigma;
+    let correlated = smoothstep(4., 10., ratio) * (1. - smoothstep(40., 64., ratio));
+    // Reject strong structure even when it has a plausible spectrum.
+    // The DC coefficient is eight times mean linear luminance. Allow
+    // some read noise near black and shot noise in brighter regions.
+    let limit = 0.0005 + 0.009 * (freq[0][0] * 0.125).clamp(0., 1.).sqrt();
+    correlated * (1. - smoothstep(limit, 2. * limit, rms))
+}
+
+// Reconstruct just the part to subtract. The basic filter keeps the mean and
 // coefficients above the upper knee. The linear ramp avoids threshold jumps.
 fn residual(
     input: &Block,
@@ -67,6 +123,7 @@ fn residual(
     inverse: &Block,
     scales: &Block,
     knees: &Block,
+    flat_strength: f32,
 ) -> Block {
     let mut freq = project(forward, &project(forward, input));
     let mut magnitudes: Block =
@@ -76,7 +133,13 @@ fn residual(
     // Median absolute deviation to sigma for zero-mean Gaussian noise.
     // Demosaic correlation makes this a robust scale proxy on real images.
     let sigma = (1.4826 * median).max(1e-8);
+    let gain = if flat_strength > 0. {
+        flat_strength * flat_weight(&freq, sigma)
+    } else {
+        0.
+    };
     freq[0][0] = 0.0;
+    let low = [(0, 1), (1, 0), (1, 1)].map(|(j, i)| (j, i, freq[j][i]));
     for ((c, weight), knee) in freq
         .as_flattened_mut()
         .iter_mut()
@@ -84,6 +147,15 @@ fn residual(
         .zip(knees.as_flattened())
     {
         *c *= (knee - c.abs() * weight / sigma).clamp(0.0, 1.0);
+    }
+    if gain > 0. {
+        // Use the first horizontal, vertical and diagonal modes only.
+        // Including the second harmonic attenuates fine, low-contrast
+        // gratings. Shrink just what the original filter left.
+        for (j, i, input) in low {
+            let removed = &mut freq[j][i];
+            *removed += gain * (input - *removed);
+        }
     }
     project(inverse, &project(inverse, &freq))
 }
@@ -101,14 +173,14 @@ pub(super) fn smooth(
     origin: (usize, usize),
     [red, blue]: [f32; 2],
     controls: Luminance,
-    box_demosaic: bool,
+    spectrum: Spectrum,
 ) {
     let y: Vec<f32> = camera
         .par_iter()
         .map(|p| (red * p[0] + 2.0 * p[1] + blue * p[2]) * 0.25)
         .collect();
-    let removed = correction(&y, width, origin, controls, box_demosaic, None)
-        .expect("uncancelled comparison");
+    let removed =
+        correction(&y, width, origin, controls, spectrum, None).expect("uncancelled comparison");
     camera.par_iter_mut().zip(removed).for_each(|(p, d)| {
         p[0] = (p[0] - d / red).max(0.0);
         p[1] = (p[1] - d).max(0.0);
@@ -123,11 +195,19 @@ pub(in crate::render) fn correction(
     width: usize,
     origin: (usize, usize),
     controls: Luminance,
-    box_demosaic: bool,
+    spectrum: Spectrum,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Option<Vec<f32>> {
     let height = y.len() / width;
     let forward = basis();
+    let box_demosaic = spectrum == Spectrum::SixPixelBox;
+    let flat_strength = if spectrum == Spectrum::EdgeXTrans {
+        0.32 * smoothstep(0.60, 1.0, controls.amount)
+            * (1. - controls.contrast)
+            * (1. - controls.detail.max(0.))
+    } else {
+        0.
+    };
     let scales = inverse_noise_scales(&forward, box_demosaic);
     // Training sweeps show the useful range starts early. Ease in the extra
     // blend near zero, then spend the upper half of the slider on increasingly
@@ -177,7 +257,8 @@ pub(in crate::render) fn correction(
                             y[sy * width + sx]
                         })
                     });
-                    let delta = residual(&input, &forward, &inverse, &scales, &knees);
+                    let delta =
+                        residual(&input, &forward, &inverse, &scales, &knees, flat_strength);
                     for (j, line) in delta.iter().enumerate() {
                         let r = (by + j as isize) as usize;
                         if r >= rows {
