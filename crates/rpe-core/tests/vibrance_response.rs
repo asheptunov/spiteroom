@@ -1,7 +1,9 @@
-//! Synthetic global and masked Vibrance across both process versions.
+//! Global and masked Vibrance across process versions. Run with
+//! --nocapture for per-group changes at each signed slider setting.
 use rpe_core::{
-    color, CpuRenderer, DecodedRaw, DevelopSettings, LocalAdjustments, Mask, MaskComponent,
-    MaskGeometry, ProcessVersion, Profile, RenderParams, RenderedImage,
+    color, decode, test_support::fixtures_or_skip, CpuRenderer, DecodedRaw, DevelopSettings,
+    LocalAdjustments, Mask, MaskComponent, MaskGeometry, ProcessVersion, Profile, RenderParams,
+    RenderedImage,
 };
 
 type Rgb = [u8; 3];
@@ -9,19 +11,23 @@ const CELL: usize = 6;
 const COLS: usize = 25;
 const ROWS: usize = 40;
 
+fn patch_rgb(index: usize) -> [f32; 3] {
+    let values = [0, 12, 40, 70, 95, 121, 149, 178, 215, 255];
+    [index / 100, index / 10 % 10, index % 10]
+        .map(|i| color::srgb_linearize(values[i] as f32 / 255.))
+}
+
 // One thousand colors, including neutrals, channel endpoints and every
 // permutation of the same RGB values. Sample centers clear the Bayer kernel.
 fn chart() -> DecodedRaw {
     let width = CELL * COLS;
     let height = CELL * ROWS;
-    let values = [0, 12, 40, 70, 95, 121, 149, 178, 215, 255];
     let samples = (0..width * height)
         .map(|i| {
             let (x, y) = (i % width, i / width);
             let index = (y / CELL) * COLS + x / CELL;
             let channel = x % 2 + y % 2;
-            let level = [index / 100, index / 10 % 10, index % 10][channel];
-            let v = color::srgb_linearize(values[level] as f32 / 255.);
+            let v = patch_rgb(index)[channel];
             (v * 65535.).round() as u16
         })
         .collect();
@@ -181,6 +187,226 @@ fn masks_match_global_color_adjustments_in_both_process_versions() {
                     ..edit
                 });
                 assert_eq!(expected.rgba, legacy.rgba);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Response {
+    n: usize,
+    lightness: f64,
+    lightness_squared: f64,
+    chroma: f64,
+    new_endpoints: usize,
+}
+
+impl Response {
+    fn add(&mut self, before: Rgb, after: Rgb, dl: f32, dc: f32) {
+        self.n += 1;
+        self.lightness += f64::from(dl);
+        self.lightness_squared += f64::from(dl).powi(2);
+        self.chroma += f64::from(dc);
+        // Count a newly pinned channel even on a previously clipped pixel.
+        self.new_endpoints += before
+            .into_iter()
+            .zip(after)
+            .filter(|(a, b)| *a > 0 && *a < 255 && (*b == 0 || *b == 255))
+            .count();
+    }
+
+    fn rms(&self) -> f64 {
+        (self.lightness_squared / self.n as f64).sqrt()
+    }
+
+    fn report(&self, name: &str) {
+        if self.n == 0 {
+            return;
+        }
+        let n = self.n as f64;
+        println!(
+            "{name} n={} mean dL*={:.2} RMS dL*={:.2} mean dC*={:.2} new endpoints={}",
+            self.n,
+            self.lightness / n,
+            self.rms(),
+            self.chroma / n,
+            self.new_endpoints
+        );
+    }
+}
+
+fn measure(before: &[Rgb], after: &[Rgb]) -> [Response; 6] {
+    assert_eq!(before.len(), after.len());
+    let mut result: [Response; 6] = Default::default();
+    for (&p, &q) in before.iter().zip(after) {
+        let [l, a, b] = color::srgb8_to_lab(p);
+        let [ll, aa, bb] = color::srgb8_to_lab(q);
+        let c = a.hypot(b);
+        let hue = b.atan2(a).to_degrees();
+        let colorful = c >= 12. && (20.0..90.0).contains(&l);
+        let groups = [
+            true,
+            c <= 8.,
+            colorful && c < 55. && (30.0..75.0).contains(&hue),
+            colorful && (95.0..155.0).contains(&hue),
+            c >= 45.,
+            p.iter().any(|&v| v == 0 || v == 255),
+        ];
+        for (group, matched) in result.iter_mut().zip(groups) {
+            if matched {
+                group.add(p, q, ll - l, aa.hypot(bb) - c);
+            }
+        }
+    }
+    result
+}
+
+const LABELS: [&str; 6] = [
+    "all",
+    "neutral",
+    "skin-like",
+    "foliage-like",
+    "vivid",
+    "at endpoint",
+];
+
+#[test]
+fn signed_response_across_exposure_and_saturation() {
+    let raw = chart();
+    let cpu = CpuRenderer::default();
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    for exposure in [-1.5_f32, 0., 1.5] {
+        // This scene has identity linear RGB primaries. Check known values
+        // above the display ceiling before clipping or 8-bit quantization.
+        let gain = exposure.exp2();
+        let outside: Vec<_> = (0..COLS * ROWS)
+            .filter(|&i| patch_rgb(i).iter().any(|c| c * gain > 1.))
+            .collect();
+        let bright = |rgb: &[Rgb]| outside.iter().map(|&i| rgb[i]).collect::<Vec<_>>();
+        for saturation in [-100., -50., 0., 50., 100.] {
+            let render = |vibrance| {
+                let edit = DevelopSettings {
+                    vibrance,
+                    saturation,
+                    exposure,
+                    ..settings()
+                };
+                centers(&cpu.render_working(&head, &raw, &edit, None).unwrap())
+            };
+            let before = render(0.);
+            for vibrance in [-100., -50., -25., 25., 50., 100.] {
+                let after = render(vibrance);
+                let stats = measure(&before, &after);
+                println!("EV {exposure} saturation {saturation} vibrance {vibrance}");
+                for (s, name) in stats.iter().zip(LABELS) {
+                    s.report(name);
+                }
+                if !outside.is_empty() {
+                    let subset = measure(&bright(&before), &bright(&after));
+                    subset[0].report("above display range");
+                    assert!(subset[0].rms().is_finite());
+                }
+                // R, G and B take the same level at each repeated digit.
+                for i in (0..COLS * ROWS).step_by(111) {
+                    let rgb = after[i];
+                    assert!(rgb.iter().max().unwrap() - rgb.iter().min().unwrap() <= 1);
+                }
+                if saturation == -100. {
+                    assert_eq!(before, after);
+                    continue;
+                }
+                // Require the correct sign for all colors, skin-like tones
+                // and foliage, including when Saturation is already high.
+                for sample in [&stats[0], &stats[2], &stats[3]] {
+                    assert!(sample.n > 0 && sample.chroma * f64::from(vibrance) > 0.);
+                }
+                if saturation == 0. {
+                    // Bound lightness drift without requiring constant L*.
+                    assert!(stats[0].rms() < 5.5);
+                    let allowed = if vibrance > 0. { 525 } else { 20 };
+                    assert!(stats[0].new_endpoints <= allowed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn zero_is_continuous_with_other_color_controls_active() {
+    let raw = chart();
+    let cpu = CpuRenderer::default();
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    for saturation in [-100., -50., 0., 50., 100.] {
+        let render = |vibrance| {
+            let s = DevelopSettings {
+                vibrance,
+                saturation,
+                ..settings()
+            };
+            cpu.render_working(&head, &raw, &s, None).unwrap()
+        };
+        let before = render(0.);
+        for vibrance in [-0.01, 0.01] {
+            let near = render(vibrance);
+            assert!(before
+                .rgba
+                .iter()
+                .zip(near.rgba)
+                .all(|(a, b)| a.abs_diff(b) <= 1));
+        }
+    }
+}
+
+#[test]
+fn real_mosaic_previews_respond_in_both_directions() {
+    let Some(paths) =
+        fixtures_or_skip(&["canon.CR2", "fuji_xt1.RAF", "nikon_d2h.NEF", "sigma_fp.DNG"])
+    else {
+        return;
+    };
+    for path in paths {
+        let raw = decode(&path).unwrap();
+        let cpu = CpuRenderer::default();
+        let params = RenderParams::for_max_dim(&raw, 256);
+        let head = cpu.working_image(&raw, &params, None).unwrap();
+        let render = |vibrance| {
+            let mut s = DevelopSettings {
+                vibrance,
+                ..Default::default()
+            };
+            s.upgrade_process();
+            let frame = cpu.render_working(&head, &raw, &s, None).unwrap();
+            frame
+                .rgba
+                .chunks_exact(4)
+                .map(|p| p[..3].try_into().unwrap())
+                .collect::<Vec<Rgb>>()
+        };
+        let before = render(0.);
+        let mut previous = f64::NEG_INFINITY;
+        for vibrance in [-100., -50., -25., 25., 50., 100.] {
+            println!("{} vibrance {vibrance}", raw.metadata.model);
+            let stats = measure(&before, &render(vibrance));
+            for (s, name) in stats.iter().zip(LABELS) {
+                s.report(name);
+            }
+            let all = &stats[0];
+            assert!(all.chroma * f64::from(vibrance) > 0.);
+            assert!(
+                all.chroma > previous,
+                "average chroma must increase across the sweep"
+            );
+            previous = all.chroma;
+            // Real profiles may clip some channels. Reject a large increase
+            // in clipping or lightness drift in either direction.
+            if vibrance > 0. {
+                assert!(all.rms() < 5. && all.new_endpoints < all.n);
+            } else {
+                assert!(all.rms() < 10. && all.new_endpoints < all.n / 100);
             }
         }
     }

@@ -120,3 +120,37 @@ The profile comparison reads each engine's `default` directory and records the s
 Lightroom reference in each CSV row. No other reference substitutes for a missing
 export. The slider comparison reads the named subdirectory of both the engine and
 Lightroom batches, measuring each change from that renderer's own default.
+
+## Compare signed Vibrance responses
+
+Use the default, `vibrance-50` and `vibrance+50` batches described above in
+both renderers. Keep the exports and any CSV outside the checkout. Check
+`--settings` before scoring. The diagnostic defaults to training IDs only.
+Repeat `--id` to select a subset from one split. Run the held-out command
+only after freezing the candidate.
+
+```sh
+python scripts/score_vibrance.py PATH_TO_SET --engine ENGINE --split train --id SR001
+python scripts/score_vibrance.py PATH_TO_SET --engine ENGINE --split holdout
+cargo test -p rpe-core --test vibrance_response -- --nocapture
+```
+
+The Python tool checks image geometry, uses the native overlap, and
+subtracts each renderer's own default. It reports signed CIELAB lightness
+and chroma changes and RMS errors in those changes. Hue error is the
+absolute wrapped difference in rotation, in degrees, only where chroma
+is at least 8 in all four frames. The clipping proxy counts pixels where
+a previously interior channel first reaches 0 or 255. This can include
+rounding or JPEG artifacts. It cannot measure the original scene gamut.
+
+The same Lightroom-default pixels define each group for both signs.
+Skin-like and foliage-like describe colors, without identifying subjects.
+The summary averages per-photo results within each camera, sign and group.
+Empty color or hue groups have no estimate. Missing files, a changed crop
+within a slider series, or unreliable registration fail the comparison.
+
+The Rust test uses a synthetic color grid across exposure and Saturation.
+With the standard fixtures available it also checks both signs on public
+Bayer and X-Trans samples. These checks exercise the slider without
+requiring independent Lightroom exports of those photos. Keep the
+existing absolute Lightroom parity gate as a separate check.
