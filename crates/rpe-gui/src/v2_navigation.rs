@@ -254,7 +254,7 @@ pub(super) fn animate(app: &mut RpeApp, ui: &Ui, first: egui::layers::ShapeIdx, 
             ui.painter().rect_filled(
                 bounds,
                 6,
-                Color32::from_rgb(33, 33, 35).gamma_multiply(alpha),
+                super::workspace_frame(ctx).fill.gamma_multiply(alpha),
             );
             for &(tex, r) in tiles.iter() {
                 let dest = Rect::from_center_size(

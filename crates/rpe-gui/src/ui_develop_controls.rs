@@ -235,43 +235,39 @@ impl RpeApp {
     pub(crate) fn develop_crop_controls(&mut self, ui: &mut egui::Ui) {
         // --- Crop workspace ---
         if self.tool_mode() == DevelopToolMode::Crop {
-            ui.horizontal(|ui| {
-                if crate::v2::enabled(ui.ctx()) {
-                    return;
-                } else {
+            if !crate::v2::enabled(ui.ctx()) {
+                ui.horizontal(|ui| {
                     ui.label("Crop");
-                }
-                if self.crop_edit().is_some() {
-                    if ui
-                        .button("Apply")
-                        .on_hover_text("Apply the crop and exit crop mode")
-                        .clicked()
-                    {
-                        self.set_develop_tool_mode(DevelopToolMode::Edit);
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new("Cancel")
-                                .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED)),
-                        )
-                        .on_hover_text("Restore the previous crop and exit")
-                        .clicked()
-                    {
-                        self.cancel_crop();
-                    }
-                    if !crate::v2::enabled(ui.ctx())
-                        && ui
+                    if self.crop_edit().is_some() {
+                        if ui
+                            .button("Apply")
+                            .on_hover_text("Apply the crop and exit crop mode")
+                            .clicked()
+                        {
+                            self.set_develop_tool_mode(DevelopToolMode::Edit);
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new("Cancel")
+                                    .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED)),
+                            )
+                            .on_hover_text("Restore the previous crop and exit")
+                            .clicked()
+                        {
+                            self.cancel_crop();
+                        }
+                        if ui
                             .button("Reset")
                             .on_hover_text("Reset the crop to the full frame")
                             .clicked()
-                    {
-                        self.reset_crop_edit();
+                        {
+                            self.reset_crop_edit();
+                        }
+                    } else if ui.button("Crop").on_hover_text("Enter crop mode").clicked() {
+                        self.set_develop_tool_mode(DevelopToolMode::Crop);
                     }
-                } else if ui.button("Crop").on_hover_text("Enter crop mode").clicked() {
-                    self.set_develop_tool_mode(DevelopToolMode::Crop);
-                }
-            });
-
+                });
+            }
             ui.horizontal(|ui| {
                 ui.label("Orient");
                 if ui

@@ -26,12 +26,12 @@ fn space(ui: &Ui, buttons: u8) -> f32 {
 fn selected(ui: &Ui, photo: Rect) {
     let ink = ui.visuals().strong_text_color();
     ui.painter().rect_stroke(
-        photo.expand(2.),
-        10,
+        photo.expand(1.),
+        5,
         (1.4, ink.gamma_multiply(0.75)),
         StrokeKind::Inside,
     );
-    let c = photo.right_bottom() - vec2(9., 9.);
+    let c = photo.right_bottom() - vec2(9., 9.).min(photo.size() * 0.5);
     ui.painter().circle_filled(c, 9., ink);
     let check = if v2::light(ui.ctx()) {
         Color32::WHITE
@@ -186,6 +186,10 @@ fn snapshots(app: &mut RpeApp, ui: &mut Ui) {
 fn history(app: &mut RpeApp, ui: &mut Ui) {
     let mut restore = None;
     let mut snapshot = None;
+    if !app.develop.develop_history.is_empty() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs(1));
+    }
     for (index, entry) in app.develop.develop_history.iter().enumerate() {
         let id = entry.id;
         ui.horizontal(|ui| {
@@ -204,9 +208,9 @@ fn history(app: &mut RpeApp, ui: &mut Ui) {
             if ui
                 .add_sized(
                     [space(ui, 2), 34.],
-                    Button::selectable(on, &label).truncate(),
+                    Button::selectable(on, &label).right_text("").truncate(),
                 )
-                .on_hover_text(&label)
+                .on_hover_text(format!("{} · {}", entry.label, entry.created_at))
                 .clicked()
             {
                 app.develop.selected_history = Some(id);
@@ -239,11 +243,7 @@ fn history(app: &mut RpeApp, ui: &mut Ui) {
 
 fn history_label(label: &str, created: &str, current: bool) -> String {
     let timestamp = chrono::DateTime::parse_from_rfc3339(created)
-        .map(|v| {
-            v.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string()
-        })
+        .map(|v| crate::ui_catalog::relative(chrono::Utc::now() - v.with_timezone(&chrono::Utc)))
         .unwrap_or_else(|_| created.to_owned());
     let suffix = if current { "  ·  Current" } else { "" };
     format!("{label}  ·  {timestamp}{suffix}")

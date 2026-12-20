@@ -51,18 +51,7 @@ impl RpeApp {
                 .min(ncomp.saturating_sub(1));
             let gallery = crate::v2::enabled(ui.ctx());
             let mut properties = |ui: &mut egui::Ui| {
-                changed |= slider(
-                    ui,
-                    "Opacity",
-                    &mut self.develop.working_mut().masks[idx].opacity,
-                    0.0..=1.0,
-                    1.0,
-                    fine,
-                );
-
                 // --- component list (Lightroom's combine model) ---
-                ui.separator();
-
                 ui.strong(if gallery { "Combine" } else { "Components" });
                 if !gallery || ncomp > 1 {
                     ui.horizontal_wrapped(|ui| {
@@ -108,6 +97,14 @@ impl RpeApp {
                 if ncomp > 1 && ui.button("Remove component").clicked() {
                     comp_action = Some(ComponentAction::Delete);
                 }
+                changed |= slider(
+                    ui,
+                    "Opacity",
+                    &mut self.develop.working_mut().masks[idx].opacity,
+                    0.0..=1.0,
+                    1.0,
+                    fine,
+                );
             };
             if gallery {
                 crate::v2::section(ui, "Mask properties", true, properties)

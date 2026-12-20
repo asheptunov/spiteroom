@@ -82,6 +82,11 @@ impl RpeApp {
         if crate::v2::enabled(ui.ctx()) {
             ui.horizontal(|ui| {
                 ui.label("White balance");
+                // Reserve a trailing group for the picker and two segments.
+                let gap = ui.available_width() - 32. - ui.spacing().item_spacing.x - 180.;
+                if gap > 0. {
+                    ui.add_space(gap);
+                }
                 crate::v2_develop::picker::button(ui, id);
                 if let Some(next) = crate::v2::segment(
                     ui,
