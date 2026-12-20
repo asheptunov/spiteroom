@@ -77,6 +77,29 @@ pub(super) fn same_recipe(a: &RequestKey, b: &RequestKey) -> bool {
 }
 
 impl View {
+    fn accept_patch(
+        &mut self,
+        ctx: &Context,
+        requested: Option<&RequestKey>,
+        img: RenderedImage,
+        window: Window,
+        screen: Option<Vec<u8>>,
+    ) {
+        if self.base.is_none() || requested.and_then(|key| key.window) != Some(window) {
+            return;
+        }
+        self.patch = Some(Patch {
+            texture: rgba_to_texture(
+                ctx,
+                "develop-native",
+                [img.width, img.height],
+                screen.as_deref().unwrap_or(&img.rgba),
+            ),
+            img,
+            window,
+        });
+    }
+
     /// A pending request cannot vouch for a base it hasn't delivered. Only
     /// carry the worker generation across uninterrupted same-recipe requests.
     pub(super) fn reuse(
@@ -223,29 +246,16 @@ impl LivePreview {
             if resp.generation != self.generation {
                 continue; // superseded by a newer edit
             }
+            self.status.denoise = resp.denoise;
             if resp.status_only {
-                self.status.denoise = resp.denoise;
                 continue;
             }
             self.in_flight = !resp.finished;
-            self.status.denoise = resp.denoise;
             self.last_render_ms = Some(resp.render_ms);
             match resp.result {
                 Ok(Frame::Patch(img, window, screen)) => {
-                    if self.native.base.is_some()
-                        && self.requested.as_ref().and_then(|k| k.window) == Some(window)
-                    {
-                        self.native.patch = Some(Patch {
-                            texture: rgba_to_texture(
-                                ctx,
-                                "develop-native",
-                                [img.width, img.height],
-                                screen.as_deref().unwrap_or(&img.rgba),
-                            ),
-                            img,
-                            window,
-                        });
-                    }
+                    self.native
+                        .accept_patch(ctx, self.requested.as_ref(), img, window, screen);
                 }
                 Ok(Frame::Whole(
                     (img, hist, downsample, mask_overlay, screen),
