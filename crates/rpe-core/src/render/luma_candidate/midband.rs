@@ -64,8 +64,12 @@ impl Neighborhood<'_> {
                 rough += (y[k] - nearby).powi(2);
             }
         }
+        // A fine repeating pattern can alias into apparently random
+        // changes on the coarse grid. Reject strong pixel-scale residuals.
+        let roughness = (rough / 36.).sqrt() / limit;
         let strength = strength
-            * smoothstep(0.030, 0.052, (rough / 36.).sqrt() / limit)
+            * smoothstep(0.030, 0.052, roughness)
+            * (1. - smoothstep(0.08, 0.20, roughness))
             * (1. - smoothstep(1.25, 2., peak / limit))
             * (1. - smoothstep(0.015, 0.05, mean));
         if strength <= 0. {

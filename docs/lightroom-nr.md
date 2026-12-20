@@ -18,6 +18,17 @@ before judging each pair of controls.
   still see colored speckles. Raise **Color Smoothness** to reduce broader
   patches of uneven color. Check whether subtle color transitions survive.
 
+On a V2 X-Trans photo, enable **Recover fine detail** and compare Luminance
+at 60, 80 and 100. Above 60, look for less mottling in deep shadows at
+1:1. Increase Detail or Contrast to retain more structure. At 100, either
+retention control turns off this extra smoothing. Fit previews use a
+separate reduced-resolution filter.
+
+Existing V2 edits retain their saved filters. Adjusting a Luminance control
+selects the current luminance filter. Color works independently. Editing
+Local Noise or pasting manual noise reduction selects both filters for the
+whole edit, including other masks. Undo restores the previous filters.
+
 Return to the same area in a full-size export with output sharpening off.
 Fit view downsamples the image and can hide changes visible at 1:1. V1 edits
 keep their previous noise reduction behavior.

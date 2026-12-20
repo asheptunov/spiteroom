@@ -5,5 +5,5 @@
   "area": "Develop",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "In V2, preview noise reduction at any zoom and use Luminance Detail and Luminance Contrast to preserve texture in shadows."
+  "summary": "In V2, preview noise reduction at any zoom and use Recover fine detail with high Luminance to smooth mottled shadows in X-Trans photos."
 }

@@ -1084,7 +1084,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
                 d.set_slider("color_nr", v);
             }
             if let Some(v) = luma_nr {
-                d.luma_nr = v;
+                d.set_slider("luma_nr", v);
             }
             if let Some(v) = ai_denoise {
                 d.ai_denoise.enabled = v;

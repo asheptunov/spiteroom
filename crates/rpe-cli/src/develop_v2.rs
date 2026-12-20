@@ -52,8 +52,12 @@ impl Options {
         d.edge_demosaic = self.recover_fine_detail.unwrap_or(d.edge_demosaic);
         d.spatial_dehaze = self.adaptive_dehaze.unwrap_or(d.spatial_dehaze);
         d.float_sharpen = self.precision_sharpening.unwrap_or(d.float_sharpen);
-        d.luma_detail = self.luma_detail.unwrap_or(d.luma_detail);
-        d.luma_contrast = self.luma_contrast.unwrap_or(d.luma_contrast);
+        if let Some(value) = self.luma_detail {
+            d.set_slider("luma_detail", value);
+        }
+        if let Some(value) = self.luma_contrast {
+            d.set_slider("luma_contrast", value);
+        }
         if let Some(value) = self.color_detail {
             d.set_slider("color_detail", value);
         }

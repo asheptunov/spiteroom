@@ -11,7 +11,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, import a DCP profile and apply it to photos taken with the matching camera model.
 - Develop: Preview colors with your display’s profile and soft proofing, then convert JPEGs to the proof profile and embed it in Export.
 - Develop: In V2, use Color Detail to preserve fine color edges and Color Smoothness to reduce larger patches of color noise.
-- Develop: In V2, preview noise reduction at any zoom and use Luminance Detail and Luminance Contrast to preserve texture in shadows.
+- Develop: In V2, preview noise reduction at any zoom and use Recover fine detail with high Luminance to smooth mottled shadows in X-Trans photos.
 - Develop: Turn on Adaptive tone in V2 to retain more texture when lifting shadows or recovering highlights.
 - Develop: In V2, use Camera tone to brighten photos when an imported DCP profile has no tone curve.
 - Develop: In V2, use Adaptive Dehaze to bring out distant detail while preserving contrast in clearer areas.

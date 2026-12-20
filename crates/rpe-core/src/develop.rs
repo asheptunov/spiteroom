@@ -1129,6 +1129,7 @@ impl DevelopSettings {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
                 self.protect_color_fringes = true;
+                self.smooth_mottling = true;
                 true
             }
             ProcessVersion::V2 => false,
@@ -1145,6 +1146,7 @@ impl DevelopSettings {
         *self = Self {
             process_version: self.process_version,
             protect_color_fringes: self.protect_color_fringes,
+            smooth_mottling: self.smooth_mottling,
             ..Self::default()
         };
     }
@@ -1154,6 +1156,14 @@ impl DevelopSettings {
     pub fn mark_color_nr_edit(&mut self) {
         if self.process_version == ProcessVersion::V2 {
             self.protect_color_fringes = true;
+        }
+    }
+
+    /// A Luminance or local Noise edit selects the current shadow filter
+    /// for this version. Color edits alone keep the prior luminance path.
+    pub fn mark_luma_nr_edit(&mut self) {
+        if self.process_version == ProcessVersion::V2 {
+            self.smooth_mottling = true;
         }
     }
 
@@ -1205,6 +1215,8 @@ impl DevelopSettings {
         }
         if matches!(name, "color_nr" | "color_detail" | "color_smoothness") {
             self.mark_color_nr_edit();
+        } else if matches!(name, "luma_nr" | "luma_detail" | "luma_contrast") {
+            self.mark_luma_nr_edit();
         }
         true
     }

@@ -305,6 +305,7 @@ impl RpeApp {
             );
             if slider(ui, "Local Noise", &mut a.noise, 0.0..=100.0, d.noise, fine) {
                 self.develop.working_mut().mark_color_nr_edit();
+                self.develop.working_mut().mark_luma_nr_edit();
                 changed = true;
             }
         }
