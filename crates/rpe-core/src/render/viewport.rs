@@ -230,6 +230,20 @@ pub fn render_checked(
     window: Window,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
+    render_checked_with_output(renderer, head, raw, settings, window, None, cancel)
+}
+
+/// Like [render_checked], with the same pre-quantization output transform
+/// as [CpuRenderer::render_working_with_output]. Geometry follows conversion.
+pub fn render_checked_with_output(
+    renderer: &CpuRenderer,
+    head: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    window: Window,
+    output: Option<&OutputTransform<'_>>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<RenderedImage>> {
     if is_cancelled(cancel) {
         return Ok(None);
     }
@@ -251,7 +265,8 @@ pub fn render_checked(
         ));
     }
     let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
-    let Some(mut image) = develop_display(head, raw, settings, &pipeline, false, cancel) else {
+    let Some(mut image) = develop_display(head, raw, settings, &pipeline, false, output, cancel)?
+    else {
         return Ok(None);
     };
     if let Some((x, y, w, h)) = plan.trim {

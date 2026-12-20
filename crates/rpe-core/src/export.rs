@@ -36,18 +36,33 @@ impl ExportFormat {
 /// owns where they go (disk, network, …), keeping this seam side-effect free.
 pub fn encode(image: &RenderedImage, format: ExportFormat) -> Result<Vec<u8>> {
     match format {
-        ExportFormat::Jpeg { quality } => encode_jpeg(image, quality),
+        ExportFormat::Jpeg { quality } => encode_jpeg(image, quality, None),
     }
 }
 
-fn encode_jpeg(image: &RenderedImage, quality: u8) -> Result<Vec<u8>> {
+/// Embed the original ICC bytes for an image already converted to the matching
+/// device RGB. This function only tags the data. It never converts it again.
+pub fn encode_profiled_jpeg(image: &RenderedImage, quality: u8, icc: Vec<u8>) -> Result<Vec<u8>> {
+    if icc.is_empty() {
+        return Err(crate::CoreError::OutputColor("Missing ICC profile".into()));
+    }
+    encode_jpeg(image, quality, Some(icc))
+}
+
+fn encode_jpeg(image: &RenderedImage, quality: u8, icc: Option<Vec<u8>>) -> Result<Vec<u8>> {
     // JPEG carries no alpha, so drop it: RGBA8 -> packed RGB8.
     let mut rgb = Vec::with_capacity(image.width * image.height * 3);
     for px in image.rgba.chunks_exact(4) {
         rgb.extend_from_slice(&px[..3]);
     }
     let mut buf = Vec::new();
-    JpegEncoder::new_with_quality(&mut buf, quality.clamp(1, 100)).write_image(
+    let mut encoder = JpegEncoder::new_with_quality(&mut buf, quality.clamp(1, 100));
+    if let Some(profile) = icc {
+        encoder
+            .set_icc_profile(profile)
+            .map_err(image::ImageError::Unsupported)?;
+    }
+    encoder.write_image(
         &rgb,
         image.width as u32,
         image.height as u32,
@@ -71,6 +86,11 @@ mod tests {
                 .take(width * height * 4)
                 .collect(),
         }
+    }
+
+    #[test]
+    fn missing_profile_is_rejected() {
+        assert!(encode_profiled_jpeg(&solid(2, 2, [0; 4]), 100, Vec::new()).is_err());
     }
 
     #[test]

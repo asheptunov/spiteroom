@@ -110,6 +110,23 @@ pub fn pick_camera_profile() -> Option<PathBuf> {
     ])
 }
 
+#[cfg(not(target_os = "linux"))]
+pub fn pick_rgb_profile() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Choose an RGB profile")
+        .add_filter("ICC profile", &["icc", "icm"])
+        .pick_file()
+}
+
+#[cfg(target_os = "linux")]
+pub fn pick_rgb_profile() -> Option<PathBuf> {
+    zenity_path(&[
+        "--file-selection",
+        "--title=Choose an RGB profile",
+        "--file-filter=ICC profile | *.icc *.icm *.ICC *.ICM",
+    ])
+}
+
 /// Catalog dialogs use native Win32/Cocoa pickers on supported desktops.
 #[cfg(not(target_os = "linux"))]
 pub fn pick_catalog(create: bool) -> Option<PathBuf> {

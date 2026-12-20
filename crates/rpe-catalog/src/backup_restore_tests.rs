@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn backup_age_uses_local_filename_time_and_never_goes_negative() {
+    let now = chrono::Local::now().naive_local();
+    let mut backup = BackupInfo {
+        path: "example.rpedb".into(),
+        reason: BackupReason::Manual,
+        created_at: now + chrono::Duration::days(1),
+    };
+    assert_eq!(backup.age_seconds(), 0);
+    backup.created_at = now - chrono::Duration::hours(1);
+    assert!(backup.age_seconds() >= 3600);
+}
+
+#[test]
 fn late_replacement_failure_rolls_back_the_database_and_both_sidecars() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("current.rpedb");

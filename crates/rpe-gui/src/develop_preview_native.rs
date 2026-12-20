@@ -7,7 +7,7 @@ pub(crate) use viewport::Window;
 #[derive(Debug)]
 pub(super) enum Frame {
     Whole(RenderPassOutput, (usize, usize)),
-    Patch(RenderedImage, Window),
+    Patch(RenderedImage, Window, Option<Vec<u8>>),
 }
 
 #[cfg(test)]
@@ -163,17 +163,35 @@ impl Cache {
             self.head = None;
             self.head = Some((params, renderer.working_image(raw, &params, cancel)?));
         }
-        viewport::render_checked(
-            renderer,
-            &self.head.as_ref()?.1,
-            raw,
-            &req.settings,
-            window,
-            cancel,
-        )
-        .map(|image| image.map(|img| Frame::Patch(img, window)))
-        .map_err(|e| e.to_string())
-        .transpose()
+        let head = &self.head.as_ref()?.1;
+        let render = |output: Option<&rpe_core::render::OutputTransform<'_>>| {
+            viewport::render_checked_with_output(
+                renderer,
+                head,
+                raw,
+                &req.settings,
+                window,
+                output,
+                cancel,
+            )
+            .map_err(|e| e.to_string())
+            .transpose()
+        };
+        let image = match render(None)? {
+            Ok(image) => image,
+            Err(e) => return Some(Err(e)),
+        };
+        // Convert the same padded head before quantization, never the sRGB
+        // texture. Keep those original bytes available for the WB picker.
+        let screen = if let Some(transform) = req.screen.as_ref() {
+            match render(Some(&screen::converter(transform)))? {
+                Ok(frame) => Some(frame.rgba),
+                Err(e) => return Some(Err(e)),
+            }
+        } else {
+            None
+        };
+        Some(Ok(Frame::Patch(image, window, screen)))
     }
 }
 
@@ -210,7 +228,7 @@ impl LivePreview {
             self.status.denoise = resp.denoise;
             self.last_render_ms = Some(resp.render_ms);
             match resp.result {
-                Ok(Frame::Patch(img, window)) => {
+                Ok(Frame::Patch(img, window, screen)) => {
                     if self.native.base.is_some()
                         && self.requested.as_ref().and_then(|k| k.window) == Some(window)
                     {
@@ -219,14 +237,17 @@ impl LivePreview {
                                 ctx,
                                 "develop-native",
                                 [img.width, img.height],
-                                &img.rgba,
+                                screen.as_deref().unwrap_or(&img.rgba),
                             ),
                             img,
                             window,
                         });
                     }
                 }
-                Ok(Frame::Whole((img, hist, downsample, mask_overlay), (width, height))) => {
+                Ok(Frame::Whole(
+                    (img, hist, downsample, mask_overlay, screen),
+                    (width, height),
+                )) => {
                     self.native.patch = None;
                     self.native.base = Some(resp.generation);
                     // One reused texture slot (single active asset); the old
@@ -236,7 +257,7 @@ impl LivePreview {
                         ctx,
                         "develop-preview",
                         [img.width, img.height],
-                        &img.rgba,
+                        screen.as_deref().unwrap_or(&img.rgba),
                     ));
                     self.shown_rgba = Some((img.width, img.height, img.rgba));
                     self.shown_mask_overlay = mask_overlay;

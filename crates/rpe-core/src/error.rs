@@ -3,6 +3,9 @@ use std::path::PathBuf;
 /// Errors surfaced by the engine core.
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
+    #[error("output color conversion failed: {0}")]
+    OutputColor(String),
+
     #[error("camera profile: {0}")]
     Profile(String),
 

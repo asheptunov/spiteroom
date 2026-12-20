@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 rpe-core.workspace = true
+rpe-icc.workspace = true
 rpe-catalog.workspace = true
 rpe-update.workspace = true
 rpe-diagnostics.workspace = true
@@ -36,9 +37,6 @@ egui = "0.34"
 # entries (image), so a 50k-photo cache is ~0.5 GB rather than ~8.7 GB of RGBA.
 sha2.workspace = true
 image.workspace = true
-# Process RSS for the developer debug overlay: no per-platform runtime init,
-# just the one number we want (unlike sysinfo, which is much heavier).
-memory-stats = "1"
 # `default-features = false` without an explicit coinit feature is a compile-time
 # panic in trash's Windows backend (it refuses to guess a COM threading model);
 # `coinit_apartmentthreaded` restores the crate's own documented default.
@@ -51,6 +49,7 @@ trash = { version = "5.2.6", default-features = false, features = ["coinit_apart
 rfd = "0.17"
 
 [dev-dependencies]
+moxcms.workspace = true
 # Headless egui UI testing: drives real pointer/keyboard input through the actual
 # widgets so interaction regressions (e.g. Shift fine-adjust) are caught in CI.
 egui_kittest = "0.34"

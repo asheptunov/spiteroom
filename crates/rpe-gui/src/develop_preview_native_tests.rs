@@ -37,7 +37,7 @@ fn worker_pan_reuses_base_and_full_frame_fallback_is_unchanged() {
         let patch = receive();
         assert!(patch.finished);
         assert_eq!(patch.generation, req.generation);
-        let Frame::Patch(image, window) = patch.result.unwrap() else {
+        let Frame::Patch(image, window, None) = patch.result.unwrap() else {
             panic!("expected a patch")
         };
         assert_eq!(window, (x, 0, 256, 32));
@@ -57,7 +57,7 @@ fn worker_pan_reuses_base_and_full_frame_fallback_is_unchanged() {
         !receive().finished,
         "sharpen mask cannot use the photo proxy"
     );
-    let (img, _, ds, _) = receive().result.unwrap().whole();
+    let (img, _, ds, _, _) = receive().result.unwrap().whole();
     assert_eq!((img.width, img.height, ds), (1603, 32, 1));
     drop(tx);
     handle.join().unwrap();
@@ -107,7 +107,7 @@ fn both_shells_draw_native_pixels_with_a_stable_base_and_no_history_changes() {
         deliver(
             &tx,
             first.generation,
-            Frame::Whole((image, hist.clone(), 8, None), (6399, 4798)),
+            Frame::Whole((image, hist.clone(), 8, None, None), (6399, 4798)),
             true,
         );
         h.step();
@@ -116,7 +116,7 @@ fn both_shells_draw_native_pixels_with_a_stable_base_and_no_history_changes() {
         let req = rx.try_iter().last().unwrap();
         let window = req.window.expect("zoom into a subregion");
         assert_eq!(req.reuse_base, Some(first.generation));
-        let patch = || Frame::Patch(solid(window.2, window.3, 150), window);
+        let patch = || Frame::Patch(solid(window.2, window.3, 150), window, None);
         deliver(&tx, req.generation, patch(), true);
         h.step();
         let app = h.state();
@@ -182,7 +182,7 @@ fn proxy_generation_is_not_carried_through_unfinished_edits() {
     deliver(
         &tx,
         first.generation,
-        Frame::Whole((image, hist, 400, None), (4000, 3200)),
+        Frame::Whole((image, hist, 400, None, None), (4000, 3200)),
         true,
     );
     settings.luma_nr = 60.;
@@ -202,4 +202,46 @@ fn proxy_generation_is_not_carried_through_unfinished_edits() {
     settings.ai_denoise.enabled = false;
     preview.update(&ctx, 1, 2, path, &settings, options(1100));
     assert_eq!(rx.try_recv().unwrap().window, None);
+}
+
+#[test]
+fn screen_and_proof_windows_match_whole_texture_and_keep_picker_srgb() {
+    use rpe_icc::{Intent, Profile, Transform};
+    let mut req = request(DevelopSettings::default());
+    let window = (333, 4, 160, 16);
+    req.window = Some(window);
+    let mut cached = caches(905, true);
+    let renderer = CpuRenderer::default();
+    let display =
+        Profile::from_bytes(&moxcms::ColorProfile::new_display_p3().encode().unwrap()).unwrap();
+    let proof = Profile::from_bytes(&moxcms::ColorProfile::new_srgb().encode().unwrap()).unwrap();
+    let intent = Intent::RelativeColorimetric;
+    let mut native = Cache::default();
+    for transform in [
+        Transform::display(&display, intent).unwrap(),
+        Transform::proof(&proof, Some(&display), intent).unwrap(),
+    ] {
+        req.screen = Some(transform);
+        let (srgb, _, _, _, screen) = render_pass(&renderer, &mut cached, &req, 1)
+            .unwrap()
+            .unwrap();
+        let raw = &cached.decoded.as_ref().unwrap().2;
+        let target = target(&req, raw, 1, 2).unwrap();
+        let Frame::Patch(patch, _, Some(converted)) = native
+            .render(&renderer, raw, &req, target)
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("missing screen transform")
+        };
+        assert_ne!(patch.rgba, converted);
+        let screen = screen.unwrap();
+        let (x, y, w, h) = window;
+        for row in 0..h {
+            let pos = 4 * ((y + row) * srgb.width + x);
+            let i = 4 * w * row;
+            assert_eq!(patch.rgba[i..][..4 * w], srgb.rgba[pos..][..4 * w]);
+            assert_eq!(converted[i..][..4 * w], screen[pos..][..4 * w]);
+        }
+    }
 }

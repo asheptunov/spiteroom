@@ -32,6 +32,9 @@ later) without touching the core.
   pipeline, `color` science, and embedded-JPEG `preview` extraction. Depends on
   `rawler` for decode, but **that dependency is sealed inside `raw.rs`/
   `preview.rs`** — everything above speaks our own domain types.
+- **`rpe-icc`** — [headless ICC transforms](icc.md) for display, output and
+  soft proofing of encoded RGB rows before final quantization. Independent
+  of the renderer, operating system and catalog.
 - **`rpe-catalog`** — persistence and library management on top of core: a
   SQLite catalog of assets (pointers to originals + cached metadata + develop
   settings + cull state), directory import, rating/flag/label/tag culling, and

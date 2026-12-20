@@ -1,0 +1,103 @@
+use super::*;
+
+/// A screen change supersedes even a queued response to the same recipe.
+/// Clear both dormant and active lanes before poll can accept that response.
+pub(crate) fn set_screen(preview: &mut LivePreview, transform: Option<rpe_icc::Transform>) {
+    if let Some(cancel) = preview.cancel.take() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    preview.generation = preview.generation.wrapping_add(1);
+    preview.in_flight = false;
+    preview.invalidate();
+    preview.texture = None;
+    preview.shown = None;
+    preview.shown_rgba = None;
+    preview.native = Default::default();
+    preview.shown_downsample = None;
+    preview.shown_mask_overlay = None;
+    preview.histogram = None;
+    preview.status.error = None;
+    preview.status.screen = transform;
+}
+
+pub(super) fn converter(
+    transform: &rpe_icc::Transform,
+) -> impl Fn(&[f32], &mut [f32]) -> rpe_core::Result<()> + Sync + '_ {
+    move |src, dst| {
+        transform
+            .apply(src, dst)
+            .map_err(|e| rpe_core::CoreError::OutputColor(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::headless;
+    use super::*;
+
+    #[test]
+    fn switch_cancels_a_stale_response_and_bypasses_resolution_reuse() {
+        let (mut lane, requests, responses) = headless();
+        let path = Path::new("input.dng");
+        let ctx = Context::default();
+        let update = |p: &mut LivePreview| {
+            p.update(
+                &ctx,
+                1,
+                1,
+                path,
+                &DevelopSettings::default(),
+                PreviewOptions {
+                    downsample: Some(2),
+                    ..Default::default()
+                },
+            );
+        };
+        update(&mut lane);
+        let old = requests.recv().unwrap();
+        let send = |generation| {
+            let image = RenderedImage {
+                width: 1,
+                height: 1,
+                rgba: vec![20, 25, 30, 255],
+            };
+            let hist = image.histogram(256);
+            responses
+                .send(Response {
+                    generation,
+                    result: Ok(native::Frame::Whole((image, hist, 1, None, None), (1, 1))),
+                    render_ms: 1.,
+                    finished: true,
+                    status_only: false,
+                    denoise: DenoiseStatus::Off,
+                })
+                .unwrap();
+        };
+        send(old.generation);
+        update(&mut lane);
+        assert!(lane.texture_for(1, 1, path).is_some());
+        send(old.generation);
+        let profile =
+            rpe_icc::Profile::from_bytes(&moxcms::ColorProfile::new_srgb().encode().unwrap())
+                .unwrap();
+        set_screen(
+            &mut lane,
+            Some(
+                rpe_icc::Transform::display(&profile, rpe_icc::Intent::RelativeColorimetric)
+                    .unwrap(),
+            ),
+        );
+        assert!(old.cancel.load(Ordering::Relaxed));
+        update(&mut lane);
+        assert!(lane.texture_for(1, 1, path).is_none());
+        assert!(lane.rgba_for(1, 1, path).is_none());
+        let managed = requests.recv().unwrap();
+        assert!(managed.screen.is_some());
+        lane.retry_denoise(false);
+        update(&mut lane);
+        assert!(requests.recv().unwrap().screen.is_some());
+        set_screen(&mut lane, None);
+        update(&mut lane);
+        assert!(requests.recv().unwrap().screen.is_none());
+    }
+}

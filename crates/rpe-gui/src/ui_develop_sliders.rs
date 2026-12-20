@@ -51,6 +51,7 @@ impl RpeApp {
     pub(crate) fn develop_profile_controls(&mut self, ui: &mut egui::Ui) {
         crate::ui_process::controls(self, ui);
         crate::ui_dcp::controls(self, ui, platform::pick_camera_profile);
+        crate::ui_screen::controls(&mut self.preview_state, ui, platform::pick_rgb_profile);
     }
 
     /// White balance: As-shot / Custom with Temp and Tint sliders.

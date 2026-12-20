@@ -37,6 +37,7 @@ fn dcp_worker_reuses_the_head_but_checks_profiles_for_each_edit() {
         tx.send(Request {
             window: None,
             reuse_base: None,
+            screen: None,
             catalog: Some(catalog.clone()),
             generation,
             id: ID,
@@ -57,7 +58,7 @@ fn dcp_worker_reuses_the_head_but_checks_profiles_for_each_edit() {
         reply.result.map(native::Frame::whole)
     };
     for (n, ds) in [(1, 2), (2, 1)] {
-        let (image, _, scale, mask) = run(n, ds, false).unwrap();
+        let (image, _, scale, mask, _) = run(n, ds, false).unwrap();
         let params = RenderParams {
             downsample: ds,
             ..Default::default()
@@ -277,7 +278,7 @@ fn stale_responses_are_ignored() {
     resp_tx
         .send(Response {
             generation: 2,
-            result: Ok(native::Frame::Whole((img, hist, 1, None), (1, 1))),
+            result: Ok(native::Frame::Whole((img, hist, 1, None, None), (1, 1))),
             render_ms: 1.0,
             finished: true,
             status_only: false,
@@ -331,6 +332,7 @@ fn accepted_response_exposes_matching_scalar_mask_coverage() {
                             coverage: vec![0.25, 0.75],
                         },
                     )),
+                    None,
                 ),
                 (2, 1),
             )),
@@ -385,6 +387,7 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
             .send(Request {
                 window: None,
                 reuse_base: None,
+                screen: None,
                 catalog: None,
                 generation: gen,
                 id: ID,
@@ -414,7 +417,7 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
             resp.render_ms >= 0.0,
             "every delivered response carries a real render duration"
         );
-        if let Ok(native::Frame::Whole((img, _, _, _), _)) = &resp.result {
+        if let Ok(native::Frame::Whole((img, _, _, _, _), _)) = &resp.result {
             if resp.generation == LAST {
                 let longest = img.width.max(img.height);
                 gen_last.push(longest);
@@ -486,6 +489,7 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
     let request = |mask_overlay| Request {
         window: None,
         reuse_base: None,
+        screen: None,
         catalog: None,
         generation: 1,
         id: ID,
@@ -500,7 +504,7 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         cancel_ai: false,
     };
 
-    let (image, _, _, overlay) = render_pass(&renderer, &mut caches, &request(Some(0)), 16)
+    let (image, _, _, overlay, _) = render_pass(&renderer, &mut caches, &request(Some(0)), 16)
         .unwrap()
         .unwrap();
     let (_, coverage) = overlay.expect("valid active mask returns coverage");
@@ -517,7 +521,7 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         "effective scalar coverage includes the half-opacity painted mask"
     );
 
-    let (_, _, _, overlay) = render_pass(&renderer, &mut caches, &request(Some(99)), 16)
+    let (_, _, _, overlay, _) = render_pass(&renderer, &mut caches, &request(Some(99)), 16)
         .unwrap()
         .unwrap();
     assert!(
@@ -539,7 +543,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
             rgba: vec![0, 0, 0, 255],
         };
         let hist = img.histogram(HISTOGRAM_BINS);
-        Ok(native::Frame::Whole((img, hist, 1, None), (1, 1)))
+        Ok(native::Frame::Whole((img, hist, 1, None, None), (1, 1)))
     };
 
     // Proxy pass lands first, then the full pass — both for the same
@@ -699,7 +703,7 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
     resp_tx
         .send(Response {
             generation: 1,
-            result: Ok(native::Frame::Whole((img, hist, 4, None), (8, 8))),
+            result: Ok(native::Frame::Whole((img, hist, 4, None, None), (8, 8))),
             render_ms: 1.0,
             finished: true,
             status_only: false,
@@ -756,7 +760,7 @@ fn pending_uncrop_cannot_mislabel_an_already_cropped_refinement() {
     responses
         .send(Response {
             generation: preview.generation,
-            result: Ok(native::Frame::Whole((image, hist, 1, None), (1, 1))),
+            result: Ok(native::Frame::Whole((image, hist, 1, None, None), (1, 1))),
             render_ms: 1.,
             finished: true,
             status_only: false,

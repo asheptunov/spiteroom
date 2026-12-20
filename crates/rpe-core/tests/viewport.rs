@@ -264,3 +264,49 @@ fn native_xtrans_noise_matches_full_render_after_multiple_zoom_changes() {
     s.process_version = ProcessVersion::V1;
     compare(&raw, &s, &windows);
 }
+
+#[test]
+fn screen_conversion_precedes_geometry_and_reports_transform_errors() {
+    let raw = mosaic();
+    let mut s = settings();
+    s.crop = Some(Crop {
+        x: 0.1,
+        y: 0.1,
+        width: 0.8,
+        height: 0.8,
+        angle: 13.,
+    });
+    let cpu = CpuRenderer::default();
+    let window = (23, 35, 33, 31);
+    let head = cpu
+        .working_image(&raw, &viewport::params(&raw, &s, window).unwrap(), None)
+        .unwrap();
+    let full = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let convert = |src: &[f32], dst: &mut [f32]| {
+        for (value, target) in src.iter().zip(dst) {
+            *target = (*value * *value).clamp(0., 1.);
+        }
+        Ok(())
+    };
+    let expected = cpu
+        .render_working_with_output(&full, &raw, &s, Some(&convert), None)
+        .unwrap()
+        .unwrap();
+    let managed =
+        viewport::render_checked_with_output(&cpu, &head, &raw, &s, window, Some(&convert), None)
+            .unwrap()
+            .unwrap();
+    compare_rows(&expected, &managed, window);
+    let failed = viewport::render_checked_with_output(
+        &cpu,
+        &head,
+        &raw,
+        &s,
+        window,
+        Some(&|_, _| Err(CoreError::OutputColor("screen".into()))),
+        None,
+    );
+    assert!(matches!(failed, Err(CoreError::OutputColor(_))));
+}

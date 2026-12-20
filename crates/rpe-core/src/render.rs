@@ -64,6 +64,8 @@ pub mod highlight_recovery;
 mod luma_candidate;
 mod manual;
 use manual::ManualNr;
+mod output;
+pub use output::OutputTransform;
 pub mod preview_nr;
 mod scene_mapping;
 pub mod scene_tone;
@@ -181,7 +183,8 @@ impl Histogram {
 pub struct RenderedImage {
     pub width: usize,
     pub height: usize,
-    /// `width * height * 4` bytes, row-major, RGBA, sRGB-encoded.
+    /// `width * height * 4` bytes, row-major RGBA. Encoded sRGB unless
+    /// an explicit output transform selected a different device encoding.
     pub rgba: Vec<u8>,
 }
 
@@ -617,10 +620,21 @@ impl CpuRenderer {
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
     ) -> Result<Option<RenderedImage>> {
+        self.render_working_with_output(working, raw, settings, None, cancel)
+    }
+
+    /// Render a cached head, converting only final photo rows. Mask data and
+    /// coverage, sharpening overlays and the original head stay unchanged.
+    pub fn render_working_with_output(
+        &self,
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        output: Option<&OutputTransform<'_>>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Option<RenderedImage>> {
         let pipeline = DisplayPipeline::new(raw, settings, self)?;
-        Ok(develop_working(
-            working, raw, settings, &pipeline, None, cancel,
-        ))
+        develop_working(working, raw, settings, &pipeline, None, output, cancel)
     }
 
     /// Render the sharpening **edge-mask visualization** instead of the photo:
@@ -637,7 +651,8 @@ impl CpuRenderer {
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedImage> {
         let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
-        let mask = develop_display(working, raw, settings, &pipeline, true, cancel)?;
+        let mask =
+            develop_display(working, raw, settings, &pipeline, true, None, cancel).ok()??;
         Some(apply_geometry(mask, raw.metadata.orientation, settings))
     }
 
@@ -720,6 +735,19 @@ impl CpuRenderer {
         params: &RenderParams,
         plate: Option<AiPlate>,
     ) -> Result<RenderOutput> {
+        self.render_with_output(raw, settings, params, plate, None)
+    }
+
+    /// Apply a prepared output conversion immediately before quantization.
+    /// The caller owns tagging the result with the matching device profile.
+    pub fn render_with_output(
+        &self,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        params: &RenderParams,
+        plate: Option<AiPlate>,
+        output: Option<&OutputTransform<'_>>,
+    ) -> Result<RenderOutput> {
         // The interactive path splits this into a cached head + per-edit tail;
         // here (one-shot / export) we just run both back to back, so the output
         // is byte-identical to rendering in a single fused pass. `None` is
@@ -740,7 +768,7 @@ impl CpuRenderer {
                 "AI denoise plate dimensions do not match render".into(),
             ));
         }
-        let image = develop_working(&working, raw, settings, &pipeline, trim, None)
+        let image = develop_working(&working, raw, settings, &pipeline, trim, output, None)?
             .expect("uncancelled render");
         let histogram =
             Histogram::from_samples(&raw.samples, raw.metadata.white_level, self.histogram_bins);
@@ -2111,13 +2139,21 @@ fn develop_working(
     settings: &DevelopSettings,
     pipeline: &DisplayPipeline<'_>,
     trim: Option<(usize, usize, usize, usize)>,
+    output: Option<&OutputTransform<'_>>,
     cancel: Option<&AtomicBool>,
-) -> Option<RenderedImage> {
-    let mut image = develop_display(working, raw, settings, pipeline, false, cancel)?;
+) -> Result<Option<RenderedImage>> {
+    let Some(mut image) = develop_display(working, raw, settings, pipeline, false, output, cancel)?
+    else {
+        return Ok(None);
+    };
     if let Some((tx, ty, tw, th)) = trim {
         image = crop_rendered(image, tx, ty, tw, th);
     }
-    Some(apply_geometry(image, raw.metadata.orientation, settings))
+    Ok(Some(apply_geometry(
+        image,
+        raw.metadata.orientation,
+        settings,
+    )))
 }
 
 /// Clamp a requested region rect into a `(w, h)` extent: the origin is pulled
@@ -2392,14 +2428,19 @@ fn develop_display(
     settings: &DevelopSettings,
     pipeline: &DisplayPipeline<'_>,
     overlay: bool,
+    output: Option<&OutputTransform<'_>>,
     cancel: Option<&AtomicBool>,
-) -> Option<RenderedImage> {
+) -> Result<Option<RenderedImage>> {
     let out_w = working.width;
     let out_h = working.height;
     let calib = pipeline.calib;
-    let denoise = ManualNr::prepare(working, raw, settings, calib, None, cancel)?;
+    let Some(denoise) = ManualNr::prepare(working, raw, settings, calib, None, cancel) else {
+        return Ok(None);
+    };
 
-    let scene = scene_mapping::Mapping::prepare(working, raw, settings, None, cancel)?;
+    let Some(scene) = scene_mapping::Mapping::prepare(working, raw, settings, None, cancel) else {
+        return Ok(None);
+    };
     // If any mask uses a range refinement or an Auto Mask brush stroke,
     // precompute the pre-local display-referred value per pixel so
     // `LocalPass::build` can gate coverage on it. Mirrors the `disp` computed
@@ -2422,7 +2463,7 @@ fn develop_display(
     let mut locals: Vec<LocalPass> = Vec::new();
     for m in &settings.masks {
         if is_cancelled(cancel) {
-            return None;
+            return Ok(None);
         }
         if let Some(pass) = LocalPass::build(
             m,
@@ -2479,26 +2520,26 @@ fn develop_display(
         && (overlay || settings.sharpen.amount > 0. || locals.iter().any(|p| p.sharpen.is_some()))
     {
         let global = float_sharpen::global(settings, calib, working);
-        return float_sharpen::render(working, &locals, global, overlay, pixel, cancel);
+        return float_sharpen::render(working, &locals, global, overlay, pixel, output, cancel);
     }
 
     let mut rgba = vec![0u8; out_w * out_h * 4];
     rgba.par_chunks_mut(out_w * 4)
         .enumerate()
-        .for_each(|(oy, row)| {
-            if is_cancelled(cancel) {
-                return;
-            }
-            for (ox, px) in row.chunks_exact_mut(4).enumerate() {
-                let disp = pixel(ox, oy);
-                px[0] = (disp[0] * 255.0 + 0.5) as u8;
-                px[1] = (disp[1] * 255.0 + 0.5) as u8;
-                px[2] = (disp[2] * 255.0 + 0.5) as u8;
-                px[3] = 255;
-            }
-        });
+        .try_for_each_init(
+            || output::Row::new(output, out_w),
+            |color_row, (oy, row)| {
+                if is_cancelled(cancel) {
+                    return Ok(());
+                }
+                for (ox, px) in row.chunks_exact_mut(4).enumerate() {
+                    color_row.push(ox, pixel(ox, oy), px);
+                }
+                color_row.finish(row)
+            },
+        )?;
     if is_cancelled(cancel) {
-        return None;
+        return Ok(None);
     }
 
     let mut image = RenderedImage {
@@ -2514,7 +2555,9 @@ fn develop_display(
     for pass in &locals {
         if let Some(sharpen) = &pass.sharpen {
             let mut sharpened = image.clone();
-            sharpen.apply(&mut sharpened, cancel)?;
+            if sharpen.apply(&mut sharpened, cancel).is_none() {
+                return Ok(None);
+            }
             for i in 0..out_w * out_h {
                 let c = pass.coverage[i] * pass.opacity;
                 if c <= 0.0 {
@@ -2530,22 +2573,24 @@ fn develop_display(
         }
     }
     if is_cancelled(cancel) {
-        return None;
+        return Ok(None);
     }
 
     if overlay {
-        return match SharpenPass::for_mask(settings, calib, working) {
+        return Ok(match SharpenPass::for_mask(settings, calib, working) {
             Some(pass) => pass.mask_image(&image, cancel),
             None => Some(RenderedImage {
                 rgba: [0, 0, 0, 255].repeat(out_w * out_h),
                 ..image
             }),
-        };
+        });
     }
     if let Some(pass) = SharpenPass::for_render(settings, calib, working) {
-        pass.apply(&mut image, cancel)?;
+        if pass.apply(&mut image, cancel).is_none() {
+            return Ok(None);
+        }
     }
-    Some(image)
+    Ok(Some(image))
 }
 
 /// The `CropAndGeometry` stage: orient (the photo's EXIF orientation, then the

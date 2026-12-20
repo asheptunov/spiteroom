@@ -24,6 +24,17 @@ use tempfile::Builder as TempFileBuilder;
 use thiserror::Error;
 
 pub const BUNDLE_SCHEMA_VERSION: u32 = 1;
+
+/// Explicit live measurement for the developer overlay only. Bundle
+/// construction never samples the process or includes this measurement.
+pub fn process_rss_bytes() -> Option<usize> {
+    memory_stats::memory_stats().map(|stats| stats.physical_mem)
+}
+
+#[test]
+fn process_memory_when_supported_has_a_positive_size() {
+    assert!(process_rss_bytes().is_none_or(|bytes| bytes > 0));
+}
 pub const DEFAULT_MAX_LOG_BYTES: usize = 256 * 1024;
 pub const DEFAULT_MAX_SECTION_BYTES: usize = 512 * 1024;
 pub const DEFAULT_MAX_TOTAL_BYTES: usize = 2 * 1024 * 1024;

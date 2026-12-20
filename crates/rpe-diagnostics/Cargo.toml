@@ -7,6 +7,7 @@ authors.workspace = true
 description = "Deterministic, privacy-allowlisted diagnostic bundles for Spiteroom."
 
 [dependencies]
+memory-stats = "1"
 crc32fast = "1"
 regex = "1"
 serde.workspace = true

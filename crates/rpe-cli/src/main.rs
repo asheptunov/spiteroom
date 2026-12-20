@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+mod color_output;
 mod denoise_render;
 use rpe_catalog::{
     group, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, ImportFilter, QuerySpec,
@@ -103,16 +104,17 @@ enum Command {
         #[command(subcommand)]
         action: DevelopAction,
     },
-    /// Render an asset through the develop pipeline: report the plan + histogram,
-    /// and optionally write the developed image to a PNG.
+    /// Show the render plan and histogram, and optionally save a PNG or JPEG.
     Render {
         id: i64,
         /// Number of histogram bins.
         #[arg(long, default_value_t = 32)]
         bins: usize,
-        /// Write the developed image to this PNG path.
+        /// Save the developed photo as a PNG or JPEG.
         #[arg(long)]
         out: Option<PathBuf>,
+        #[command(flatten)]
+        color: color_output::Options,
         /// Cap the rendered image's longer side (downsamples for speed). With
         /// no value the image is rendered at full resolution.
         #[arg(long)]
@@ -451,7 +453,8 @@ fn main() -> Result<()> {
             bins,
             out,
             max_dim,
-        } => cmd_render(&catalog, id, bins, out.as_deref(), max_dim),
+            color,
+        } => cmd_render(&catalog, id, bins, out.as_deref(), max_dim, color),
         Command::Parity { .. } => unreachable!("handled before catalog open"),
         Command::Catalog { .. } => unreachable!("handled before catalog open"),
     }
@@ -638,20 +641,18 @@ fn print_backups(backups: &[rpe_catalog::BackupInfo]) {
         return;
     }
     println!("  backups        : {} known (newest first)", backups.len());
-    let now = chrono::Local::now().naive_local();
     for b in backups {
         println!(
             "    {:<12} {}  ({} ago)  {}",
             b.reason.as_str(),
             b.created_at_display(),
-            format_age(now - b.created_at),
+            format_age(b.age_seconds()),
             b.path.display()
         );
     }
 }
 
-fn format_age(d: chrono::Duration) -> String {
-    let secs = d.num_seconds().max(0);
+fn format_age(secs: i64) -> String {
     let days = secs / 86_400;
     let hours = (secs % 86_400) / 3_600;
     if days > 0 {
@@ -1108,9 +1109,11 @@ fn cmd_render(
     catalog: &Catalog,
     id: i64,
     bins: usize,
-    out_png: Option<&Path>,
+    out_path: Option<&Path>,
     max_dim: Option<usize>,
+    color: color_output::Options,
 ) -> Result<()> {
+    let profile = color.prepare(out_path)?;
     let a = catalog
         .get(id)?
         .ok_or_else(|| anyhow!("asset {id} not found"))?;
@@ -1142,22 +1145,28 @@ fn cmd_render(
     };
     let mut effective = a.develop.clone();
     effective.ai_denoise.enabled &= effective.ai_denoise.amount > 0.0;
-    let out = if effective.ai_denoise.enabled {
-        let plate = denoise_render::plate(&renderer, &decoded, &params)?;
-        renderer.render_with_ai_plate(&decoded, &effective, &params, Some(plate))?
+    let plate = effective
+        .ai_denoise
+        .enabled
+        .then(|| denoise_render::plate(&renderer, &decoded, &params))
+        .transpose()?;
+    let out = if let Some(profile) = &profile {
+        renderer.render_with_output(
+            &decoded,
+            &effective,
+            &params,
+            plate,
+            Some(&|src, dst| profile.convert(src, dst)),
+        )?
+    } else if plate.is_some() {
+        renderer.render_with_ai_plate(&decoded, &effective, &params, plate)?
     } else {
         renderer.render(&decoded, &effective, &params)?
     };
 
-    if let Some(path) = out_png {
-        image::save_buffer(
-            path,
-            &out.image.rgba,
-            out.image.width as u32,
-            out.image.height as u32,
-            image::ColorType::Rgba8,
-        )
-        .with_context(|| format!("writing {}", path.display()))?;
+    if let Some(path) = out_path {
+        color_output::write(path, &out.image, profile)
+            .with_context(|| format!("writing {}", path.display()))?;
         println!(
             "wrote {} ({}x{})",
             path.display(),

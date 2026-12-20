@@ -158,19 +158,20 @@ pub(super) fn render(
     global: Option<SharpenPass>,
     overlay: bool,
     pixel: impl Fn(usize, usize) -> Pixel + Sync,
+    output: Option<&OutputTransform<'_>>,
     cancel: Option<&AtomicBool>,
-) -> Option<RenderedImage> {
+) -> Result<Option<RenderedImage>> {
     let (width, height) = (working.width, working.height);
     if is_cancelled(cancel) {
-        return None;
+        return Ok(None);
     }
     if overlay && global.as_ref().is_none_or(|s| s.mask_threshold.is_none()) {
         let value = if global.is_some() { 255 } else { 0 };
-        return Some(RenderedImage {
+        return Ok(Some(RenderedImage {
             width,
             height,
             rgba: [value, value, value, 255].repeat(width * height),
-        });
+        }));
     }
     let local_passes: Vec<_> = locals
         .iter()
@@ -184,7 +185,7 @@ pub(super) fn render(
     let mut rgba = vec![0; 4 * width * height];
     for top in (0..height).step_by(ROWS) {
         if is_cancelled(cancel) {
-            return None;
+            return Ok(None);
         }
         let bottom = (top + ROWS).min(height);
         let start = top.saturating_sub(pad);
@@ -194,7 +195,7 @@ pub(super) fn render(
             start,
             pixels: vec![[0.; 3]; (end - start) * width],
         };
-        strip
+        let filled = strip
             .pixels
             .par_chunks_mut(width)
             .enumerate()
@@ -206,26 +207,44 @@ pub(super) fn render(
                     *p = pixel(x, start + y);
                 }
                 Some(())
-            })?;
+            });
+        if filled.is_none() {
+            return Ok(None);
+        }
         for &(local, pass) in &local_passes {
-            strip.apply(pass, Some(local), false, cancel)?;
+            if strip.apply(pass, Some(local), false, cancel).is_none() {
+                return Ok(None);
+            }
         }
         if let Some(pass) = &global {
-            strip.apply(pass, None, overlay, cancel)?;
+            if strip.apply(pass, None, overlay, cancel).is_none() {
+                return Ok(None);
+            }
         }
+        // Only final rows reach the transform. The halo rows overlap
+        // adjacent strips and exist exclusively for sharpening support.
+        let final_pixels = &strip.pixels[(top - start) * width..(bottom - start) * width];
         rgba[4 * width * top..4 * width * bottom]
-            .par_chunks_mut(4)
-            .zip(strip.pixels[(top - start) * width..].par_iter())
-            .for_each(|(px, rgb)| {
-                let [r, g, b] = rgb.map(|c| (c * 255. + 0.5) as u8);
-                px.copy_from_slice(&[r, g, b, 255]);
-            });
+            .par_chunks_mut(4 * width)
+            .zip(final_pixels.par_chunks(width))
+            .try_for_each_init(
+                || output::Row::new(output, width),
+                |color_row, (row, pixels)| {
+                    if is_cancelled(cancel) {
+                        return Ok(());
+                    }
+                    for (x, (px, &rgb)) in row.chunks_exact_mut(4).zip(pixels).enumerate() {
+                        color_row.push(x, rgb, px);
+                    }
+                    color_row.finish(row)
+                },
+            )?;
     }
-    (!is_cancelled(cancel)).then_some(RenderedImage {
+    Ok((!is_cancelled(cancel)).then_some(RenderedImage {
         width,
         height,
         rgba,
-    })
+    }))
 }
 
 #[cfg(test)]
