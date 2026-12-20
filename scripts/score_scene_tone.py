@@ -11,7 +11,7 @@ from time import perf_counter
 import numpy as np
 
 from compare_scene_tone import TONE
-from lightroom_corpus import index, read_manifest
+from lightroom_corpus import SLIDERS, index, read_manifest
 from tone_registration import mapped_strip, overlap, stage, Unsupported
 
 
@@ -239,7 +239,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--engine", type=Path, action="append", required=True)
-    parser.add_argument("--case", choices=TONE, action="append")
+    parser.add_argument("--case", choices=(*TONE, *SLIDERS), action="append")
     parser.add_argument("--id", action="append", help="repeat for a subset of manifest IDs")
     parser.add_argument("--csv", type=Path, help="write a new local per-photo report")
     args = parser.parse_args()

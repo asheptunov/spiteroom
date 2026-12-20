@@ -39,6 +39,22 @@ class CameraLooks(unittest.TestCase):
     def rows(self):
         return list(measure(self.root, self.engines, ["SR001"]))
 
+    def test_profile_reference_keeps_engine_defaults_and_never_falls_back(self):
+        self.save(self.engines[1], self.ref)
+        folder = self.reference / "adobe-standard"
+        folder.mkdir()
+
+        def selected():
+            return list(measure(self.root, self.engines, ["SR001"], "adobe-standard"))
+
+        self.assertTrue(all("missing adobe-standard" in r["reason"] for r in selected()))
+        Image.fromarray(self.ref + 4).save(folder / "SR001.png")
+        rows = selected()
+        self.assertEqual(len(rows), 2 * len(GROUPS))
+        self.assertTrue(all(r["reference"] == "adobe-standard" for r in rows))
+        self.assertTrue(all(r["de76"] > 0 for r in rows if r["group"] == "all"))
+        self.assertTrue(all(r["de76"] == 0 for r in self.rows() if r["group"] == "all"))
+
     def test_lab_primary_and_achromatic_endpoints(self):
         light, a, b, _ = lab(np.array([[0, 0, 0], [255, 255, 255], [255, 0, 0]], np.uint8))
         np.testing.assert_allclose([light, a, b], [[0, 100, 53.241], [0, 0, 80.092],

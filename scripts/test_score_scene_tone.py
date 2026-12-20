@@ -102,6 +102,16 @@ class Pipeline(unittest.TestCase):
     def rows(self):
         return list(measure(self.root, [self.engine], self.cases, ["SR001"]))
 
+    def test_slider_responses_against_separate_defaults(self):
+        for slider in ("dehaze-50", "dehaze+50", "vibrance-50", "vibrance+50"):
+            self.cases = ("default", slider)
+            for folder in (self.root / "Exports", self.engine):
+                (folder / slider).mkdir()
+            self.save(self.chart + 5, self.chart + 17)
+            _, row = self.rows()
+            self.assertEqual(row["case"], slider)
+            self.assertAlmostEqual(row["response_mae"], 0., places=4)
+
     def test_native_crop_and_offsets(self):
         cropped = self.chart[6:-9, 9:-5]
         self.save(cropped + 20, cropped + 28)
