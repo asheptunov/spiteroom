@@ -2,13 +2,9 @@
 //! model ([`ImageMetadata`], [`DecodedRaw`]) so nothing above this module
 //! depends on the decoder library.
 
-use std::collections::HashSet;
-use std::path::Path;
-use std::sync::OnceLock;
+use std::{collections::HashSet, path::Path, sync::OnceLock};
 
-use rawler::decoders::RawDecodeParams;
-use rawler::rawsource::RawSource;
-use rawler::{RawImage, RawImageData};
+use rawler::{decoders::RawDecodeParams, rawsource::RawSource, RawImage, RawImageData};
 
 use crate::error::{CoreError, Result};
 use crate::metadata::{GpsCoord, ImageMetadata, Orientation};
