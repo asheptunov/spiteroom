@@ -102,7 +102,15 @@ fn real_model_worker_keeps_full_image_and_applies_latest_edits_when_configured()
     let deadline = Instant::now() + Duration::from_secs(180);
     let applied = loop {
         assert!(Instant::now() < deadline, "real worker did not finish AI");
-        let response = responses.recv_timeout(Duration::from_secs(15)).unwrap();
+        // There is no progress message within an individual inference.
+        // Bound the complete operation by the deadline above, while keeping
+        // the short limits on the fallback and cached edit responses.
+        let response = responses
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("real denoise worker did not finish before the deadline");
+        if let DenoiseStatus::Unavailable(failure) = &response.denoise {
+            panic!("real denoise worker failed: {failure:?}");
+        }
         if response.generation == 2
             && !response.status_only
             && response.denoise == DenoiseStatus::Applied
