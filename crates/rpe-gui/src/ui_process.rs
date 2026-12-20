@@ -30,16 +30,79 @@ fn target(app: &RpeApp) -> Option<DevelopVersionId> {
 
 const HELP: &str = "Review V2 noise reduction, DNG brightness and local camera profiles.";
 
-pub(crate) fn precision_sharpening(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
-    if settings.process_version != ProcessVersion::V2 {
+pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
+    if app.develop.working().process_version != ProcessVersion::V2 {
         return false;
     }
-    let response = v2::toggle(ui, &mut settings.float_sharpen, "Precision sharpening");
-    let help = "Sharpen fine texture in the photo and masks while limiting halos around edges.";
+    let supported = app
+        .develop
+        .working_id
+        .and_then(|id| app.asset(id))
+        .is_some_and(|asset| rpe_core::render::demosaic::supported(&asset.metadata));
+    let ai = crate::denoise_preview::requested(app.develop.working());
+    let help = if !supported {
+        "Choose a Bayer or X-Trans RAW photo to use this setting."
+    } else if ai {
+        "Turn off Denoise to recover fine detail."
+    } else {
+        "Rebuild fine edges from the original RAW samples. The first preview can take longer."
+    };
+    let response = ui
+        .add_enabled_ui(supported && !ai, |ui| {
+            v2::toggle(
+                ui,
+                &mut app.develop.working_mut().edge_demosaic,
+                "Recover fine detail",
+            )
+        })
+        .inner;
+    if !supported || ai {
+        // Disabled controls are skipped by keyboard navigation.
+        ui.small(help);
+    } else if response.has_focus() && !response.hovered() {
+        response.show_tooltip_text(help);
+    }
+    response
+        .on_hover_text(help)
+        .on_disabled_hover_text(help)
+        .changed()
+}
+
+fn process_toggle(
+    ui: &mut Ui,
+    version: ProcessVersion,
+    value: &mut bool,
+    label: &str,
+    help: &str,
+) -> bool {
+    if version != ProcessVersion::V2 {
+        return false;
+    }
+    let response = v2::toggle(ui, value, label);
     if response.has_focus() && !response.hovered() {
         response.show_tooltip_text(help);
     }
     response.on_hover_text(help).changed()
+}
+
+pub(crate) fn precision_sharpening(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
+    process_toggle(
+        ui,
+        settings.process_version,
+        &mut settings.float_sharpen,
+        "Precision sharpening",
+        "Sharpen fine texture in the photo and masks while limiting halos around edges.",
+    )
+}
+
+pub(crate) fn adaptive_dehaze(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
+    process_toggle(
+        ui,
+        settings.process_version,
+        &mut settings.spatial_dehaze,
+        "Adaptive Dehaze",
+        "Adjust Dehaze to the amount of haze in each area of the photo, including inside masks.",
+    )
 }
 
 pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
@@ -184,6 +247,37 @@ mod tests {
         h.set_size(egui::vec2(550., 490.));
         h.run();
         h
+    }
+
+    #[test]
+    fn adaptive_dehaze_is_keyboard_accessible_and_undoable_in_v2() {
+        let (app, _) = app_in_develop();
+        let mut h = Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                if app.color_controls(ui, false) {
+                    app.stage_working(rpe_catalog::DevelopAction::Auto);
+                }
+                app.record_history(ui.ctx());
+            },
+            app,
+        );
+        h.set_size(egui::vec2(480., 550.));
+        h.run();
+        assert!(h.query_by_label("Adaptive Dehaze").is_none());
+        h.state_mut().develop.working_mut().upgrade_process();
+        h.state_mut().commit_edit();
+        h.run();
+        h.get_by_label("Adaptive Dehaze").focus();
+        h.run();
+        h.key_press(egui::Key::Space);
+        h.run();
+        assert!(h.state().develop.working().uses_spatial_dehaze());
+        h.state_mut().undo();
+        assert!(!h.state().develop.working().uses_spatial_dehaze());
+        assert_eq!(
+            h.state().develop.working().process_version,
+            ProcessVersion::V2
+        );
     }
 
     #[test]

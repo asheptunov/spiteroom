@@ -220,6 +220,8 @@ pub fn params(
 }
 
 /// Render a cached head built from [params] with this RAW and renderer.
+/// Use [CpuRenderer::working_image_for_settings] and [WorkingImage::matches_demosaic]
+/// to avoid rebuilding the requested reconstruction after edits.
 /// A cancelled render returns Ok(None). A mismatched or unsupported head
 /// is an error. The histogram of this patch does not represent the photo.
 pub fn render_checked(
@@ -265,7 +267,10 @@ pub fn render_checked_with_output(
         ));
     }
     let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
-    let Some(mut image) = develop_display(head, raw, settings, &pipeline, false, output, cancel)?
+    let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
+        return Ok(None);
+    };
+    let Some(mut image) = develop_display(&head, raw, settings, &pipeline, false, output, cancel)?
     else {
         return Ok(None);
     };

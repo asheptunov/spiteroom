@@ -159,9 +159,12 @@ impl Cache {
         (window, params): (Window, RenderParams),
     ) -> Option<Result<Frame, String>> {
         let cancel = Some(req.cancel.as_ref());
-        if self.head.as_ref().map(|h| h.0) != Some(params) {
+        if !self.head.as_ref().is_some_and(|(cached, head)| {
+            *cached == params && head.matches_demosaic(raw, &req.settings)
+        }) {
             self.head = None;
-            self.head = Some((params, renderer.working_image(raw, &params, cancel)?));
+            let head = renderer.working_image_for_settings(raw, &params, &req.settings, cancel)?;
+            self.head = Some((params, head));
         }
         let head = &self.head.as_ref()?.1;
         let render = |output: Option<&rpe_core::render::OutputTransform<'_>>| {
@@ -249,7 +252,14 @@ impl LivePreview {
                     (width, height),
                 )) => {
                     self.native.patch = None;
-                    self.native.base = Some(resp.generation);
+                    // The fit worker can finish after this poll but before
+                    // the next pan. Never authorize a transient proxy just
+                    // because the worker has since refined that generation.
+                    let transient = !resp.finished
+                        && self.requested.as_ref().is_some_and(|key| {
+                            key.window.is_none() && key.settings.uses_edge_demosaic()
+                        });
+                    self.native.base = (!transient).then_some(resp.generation);
                     // One reused texture slot (single active asset); the old
                     // handle drops when replaced, so it's intentionally not
                     // keyed per asset like the thumbnail store is.

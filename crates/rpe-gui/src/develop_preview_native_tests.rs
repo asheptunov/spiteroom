@@ -10,6 +10,7 @@ use std::time::Duration;
 fn worker_pan_reuses_base_and_full_frame_fallback_is_unchanged() {
     let mut req = request(DevelopSettings::default());
     req.settings.upgrade_process();
+    req.settings.edge_demosaic = true;
     req.settings.luma_nr = 35.;
     req.settings.color_nr = 50.;
     req.window = Some((320, 0, 256, 32));
@@ -19,10 +20,17 @@ fn worker_pan_reuses_base_and_full_frame_fallback_is_unchanged() {
     assert!(params.region.unwrap().2 < raw.width);
     let renderer = CpuRenderer::default();
     let head = renderer
-        .working_image(raw, &RenderParams::full(), None)
+        .working_image_for_settings(raw, &RenderParams::full(), &req.settings, None)
         .unwrap();
     let whole = renderer
         .render_working(&head, raw, &req.settings, None)
+        .unwrap();
+    let reduced = RenderParams::for_max_dim(raw, PROXY_MAX_DIM);
+    let background = renderer
+        .working_image_for_settings(raw, &reduced, &req.settings, None)
+        .unwrap();
+    let expected = renderer
+        .render_working(&background, raw, &req.settings, None)
         .unwrap();
     let (tx, rx) = mpsc::channel();
     let (results, responses) = mpsc::channel();
@@ -32,7 +40,11 @@ fn worker_pan_reuses_base_and_full_frame_fallback_is_unchanged() {
     tx.send(req.clone()).unwrap();
     let proxy = receive();
     assert!(!proxy.finished);
-    assert!(matches!(proxy.result.unwrap(), Frame::Whole(_, (1603, 32))));
+    let Frame::Whole((image, hist, _, _, _), (1603, 32)) = proxy.result.unwrap() else {
+        panic!("missing whole preview")
+    };
+    assert_eq!(image, expected);
+    assert_eq!(hist, expected.histogram(HISTOGRAM_BINS));
     for x in [320, 800] {
         let patch = receive();
         assert!(patch.finished);
@@ -243,5 +255,56 @@ fn screen_and_proof_windows_match_whole_texture_and_keep_picker_srgb() {
             assert_eq!(patch.rgba[i..][..4 * w], srgb.rgba[pos..][..4 * w]);
             assert_eq!(converted[i..][..4 * w], screen[pos..][..4 * w]);
         }
+    }
+}
+
+#[test]
+fn transient_fit_proxy_cannot_authorize_reuse_and_native_head_tracks_reconstruction() {
+    let ctx = Context::default();
+    let (mut preview, rx, tx) = headless();
+    let mut req = request(DevelopSettings::default());
+    req.settings.upgrade_process();
+    req.settings.edge_demosaic = true;
+    preview.update(
+        &ctx,
+        req.id,
+        1,
+        &req.path,
+        &req.settings,
+        PreviewOptions::default(),
+    );
+    let first = rx.try_recv().unwrap();
+    let image = solid(320, 8, 20);
+    let hist = image.histogram(HISTOGRAM_BINS);
+    deliver(
+        &tx,
+        first.generation,
+        Frame::Whole((image, hist, 4, None, None), (1280, 32)),
+        false,
+    );
+    let options = PreviewOptions {
+        downsample: Some(1),
+        visible: Some(((320, 0, 128, 32), vec2(1280., 32.))),
+        ..Default::default()
+    };
+    preview.update(&ctx, req.id, 1, &req.path, &req.settings, options);
+    let mut zoom = rx.try_recv().unwrap();
+    assert!(zoom.window.is_some());
+    assert_eq!(zoom.reuse_base, None);
+    let cached = caches(1280, true);
+    let raw = &cached.decoded.as_ref().unwrap().2;
+    let mut native = Cache::default();
+    let cpu = CpuRenderer::default();
+    for enabled in [true, false, true] {
+        zoom.settings.edge_demosaic = enabled;
+        let target = target(&zoom, raw, 1, 2).unwrap();
+        let result = native.render(&cpu, raw, &zoom, target).unwrap().unwrap();
+        assert!(matches!(result, Frame::Patch(..)));
+        assert!(native
+            .head
+            .as_ref()
+            .unwrap()
+            .1
+            .matches_demosaic(raw, &zoom.settings));
     }
 }

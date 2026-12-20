@@ -310,3 +310,71 @@ fn screen_conversion_precedes_geometry_and_reports_transform_errors() {
     );
     assert!(matches!(failed, Err(CoreError::OutputColor(_))));
 }
+
+#[test]
+fn signed_reconstruction_with_haze_and_local_edits_matches_native_export() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", rpe_core::test_support::XTRANS] {
+        let mut raw = mosaic();
+        raw.metadata.cfa_pattern = pattern.into();
+        raw.metadata.black_levels = vec![2048.; pattern.len()];
+        let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+            start: [0.12, 0.19],
+            end: [0.92, 0.78],
+        });
+        mask.adjustments = LocalAdjustments {
+            dehaze: -68.,
+            noise: 40.,
+            shadows: 40.,
+            sharpness: 30.,
+            ..Default::default()
+        };
+        let mut s = DevelopSettings {
+            spatial_dehaze: true,
+            dehaze: 57.,
+            adaptive_tone: true,
+            highlights: -75.,
+            shadows: 85.,
+            luma_nr: 55.,
+            color_nr: 43.,
+            float_sharpen: true,
+            sharpen: Sharpen {
+                amount: 55.,
+                ..Default::default()
+            },
+            masks: vec![mask],
+            ..settings()
+        };
+        let window = (76, 49, 24, 14);
+        let params = viewport::params(&raw, &s, window).unwrap();
+        let (left, top, _, _) = params.region.unwrap();
+        assert!(left > 0 || top > 0);
+        let mut previous = cpu.working_image(&raw, &params, None).unwrap();
+        for edge in [true, false] {
+            s.edge_demosaic = edge;
+            assert!(!previous.matches_demosaic(&raw, &s));
+            let head = cpu
+                .working_image_for_settings(&raw, &params, &s, None)
+                .unwrap();
+            assert!(head.matches_demosaic(&raw, &s));
+            let expected = cpu.render(&raw, &s, &RenderParams::full()).unwrap().image;
+            for source in [&previous, &head] {
+                let patch = viewport::render_checked(&cpu, source, &raw, &s, window, None)
+                    .unwrap()
+                    .unwrap();
+                compare_rows(&expected, &patch, window);
+            }
+            previous = head;
+        }
+        s.edge_demosaic = true;
+        s.orientation = Some(Orientation::MirrorHorizontalRotate90);
+        s.crop = Some(Crop {
+            x: 0.08,
+            y: 0.12,
+            width: 0.80,
+            height: 0.73,
+            angle: -6.5,
+        });
+        compare(&raw, &s, &[(32, 47, 19, 23), (0, 0, 12, 11)]);
+    }
+}

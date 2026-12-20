@@ -245,6 +245,7 @@ impl ImageMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::XTRANS;
 
     fn meta(cfa: &str) -> ImageMetadata {
         ImageMetadata {
@@ -299,10 +300,6 @@ mod tests {
         assert_eq!(m.cfa_color_at(0, 0), CfaColor::Red); // RGGB fallback
     }
 
-    /// Canonical Fuji X-Trans 6×6 mosaic (row-major), e.g.
-    /// `GGR GGB / GGB GGR / RBG RBG / GGB GGR / GGR GGB / BRG BRG`.
-    const XTRANS: &str = "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG";
-
     #[test]
     fn cfa_dims_inferred_from_pattern_length() {
         assert_eq!(meta("RGGB").cfa_dims(), (2, 2));
@@ -313,17 +310,19 @@ mod tests {
     #[test]
     fn cfa_color_at_xtrans_6x6() {
         let m = meta(XTRANS);
-        // Hand-checked cells against the pattern string above.
+        // Hand-checked cells from the decoder's 6×6 X-Trans layout.
         assert_eq!(m.cfa_color_at(0, 0), CfaColor::Green);
         assert_eq!(m.cfa_color_at(0, 2), CfaColor::Red);
         assert_eq!(m.cfa_color_at(0, 5), CfaColor::Blue);
-        assert_eq!(m.cfa_color_at(2, 0), CfaColor::Red);
-        assert_eq!(m.cfa_color_at(2, 1), CfaColor::Blue);
-        assert_eq!(m.cfa_color_at(5, 0), CfaColor::Blue);
+        assert_eq!(m.cfa_color_at(2, 0), CfaColor::Blue);
+        assert_eq!(m.cfa_color_at(2, 1), CfaColor::Red);
+        assert_eq!(m.cfa_color_at(2, 3), CfaColor::Red);
+        assert_eq!(m.cfa_color_at(5, 0), CfaColor::Red);
+        assert_eq!(m.cfa_color_at(5, 3), CfaColor::Blue);
         // Pattern tiles across the whole sensor (period 6 in both axes), so a
         // cell repeats every +6 in either axis.
         assert_eq!(m.cfa_color_at(6, 6), CfaColor::Green);
-        assert_eq!(m.cfa_color_at(8, 6), CfaColor::Red); // == cell (2, 0)
+        assert_eq!(m.cfa_color_at(8, 6), CfaColor::Blue); // == cell (2, 0)
     }
 
     #[test]

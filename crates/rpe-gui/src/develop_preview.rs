@@ -5,7 +5,7 @@
 //! Three things keep a slider drag responsive (issue #83):
 //!
 //!   * **Cached demosaic head.** The worker decodes the RAW once, then caches
-//!     the *edit-invariant* [`WorkingImage`] (demosaic output) per resolution.
+//!     the [`WorkingImage`] per resolution and mosaic reconstruction.
 //!     A tone/color/exposure/WB edit only re-runs the cheap settings-dependent
 //!     tail ([`CpuRenderer::render_working`]), skipping the expensive demosaic.
 //!   * **Proxy-then-full.** While edits keep arriving (an active drag) the
@@ -112,6 +112,19 @@ struct Response {
     finished: bool,
     denoise: DenoiseStatus,
     status_only: bool,
+}
+
+impl Response {
+    fn status(generation: u64, denoise: DenoiseStatus) -> Self {
+        Self {
+            generation,
+            result: Err(String::new()),
+            render_ms: 0.0,
+            finished: true,
+            denoise,
+            status_only: true,
+        }
+    }
 }
 
 /// The background render worker's UI-side handles.

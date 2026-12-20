@@ -20,9 +20,9 @@ transaction. A second upgrade is a no-op. See [catalog compatibility](../docs/CA
 for the backup and reader requirements.
 
 Preview requests compare all settings, including the process, so an
-upgrade or undo cancels stale work. V1 and V2 share an edit-independent
-working image. A future process that changes demosaic or preparation
-must also key that cache by the process. Display conversion remains
+upgrade or undo cancels stale work. V1 and V2 use the same working image
+when their selected reconstruction matches. The cache key includes that
+choice, the asset, resolution and region. Display conversion remains
 shared across preview, export and range-mask calculations.
 
 ## The big picture
@@ -154,8 +154,8 @@ metric beyond tolerance.
 The CFA is handled generically: the per-render `Frame` builds its color/black/
 range tables from the pattern's repeat dimensions (`cfa_dims`), so a 2×2 Bayer
 mosaic (4 cells) and a 6×6 Fuji X-Trans mosaic (36 cells) share one code path —
-no pattern is hard-coded. Two reconstruction paths, chosen by
-`RenderParams::downsample`:
+the default uses the reported pattern. Its reconstruction depends on
+`RenderParams::downsample`.
 
 - **Full resolution (`downsample == 1`).** For a 2×2 Bayer sensor this is
   **gradient-corrected linear** interpolation (Malvar–He–Cutler): bilinear
@@ -171,7 +171,13 @@ no pattern is hard-coded. Two reconstruction paths, chosen by
 - **Downsampled (`downsample == n ≥ 2`) — block average.** Each output pixel
   averages all photosites of each color within an `n×n` block (the window grows
   to a full pattern period for non-Bayer sensors so every color is covered).
-  Fast, parallel-friendly, and artifact-free — ideal for an interactive preview.
+  This is also the fast proxy shown while a larger render is pending.
+
+V2 offers [Recover fine detail](../docs/demosaic.md) for Bayer and X-Trans.
+It reconstructs green along edges and interpolates color differences from
+nearby samples. A settled fit preview averages these same linear RGB values
+in bounded strips. AI denoise temporarily uses the standard reconstruction
+for the model input, preview and export.
 
 ### Adaptive tone
 
@@ -207,8 +213,9 @@ chroma and visible edges remain stable. Color runs first, then Luminance.
 In V2, Color checks for groups of neighboring samples on both sides of
 a strong chroma boundary at similar brightness. Isolated specks keep the
 guided estimate. Luminance uses overlapping 8×8 cosine transforms anchored
-to the full frame. The X-Trans path accounts for correlations introduced by
-the 6×6 demosaic. One scalar correction per pixel is retained per active
+to the full frame. Only standard X-Trans reconstruction compensates for the
+correlation introduced by sliding 6×6 averages. Recover fine detail uses
+the regular frequency weights. One scalar correction per pixel is retained per active
 luminance filter. Regional renders request seven additional pixels of support
 before sharpening and trim them before geometry.
 
@@ -226,7 +233,8 @@ Local Noise retains its own strength and the neutral tuning defaults.
 At coarser scales V2 uses a short edge-aware filter pyramid. The radius
 depends on sensor scale and Color amount. Local Noise selects its own
 absolute strengths, including in previews. AI denoise bypasses all manual
-passes in both versions. A process switch leaves the cached input unchanged.
+passes in both versions. Reverting a V2 edit to V1 replaces an edge-aware
+working image with a standard one.
 
 Both range-mask derivation and final output call the same denoised-camera-pixel
 helper. Extra tail filtering is cancellable between passes and during row
@@ -351,8 +359,8 @@ Output is then quantized to 8-bit RGBA.
 ### Resolution (why previews are fast)
 A 50MP full-res develop takes ~1–2s. An interactive preview doesn't need full
 res, so the GUI requests `RenderParams::for_max_dim(raw, max_dim)`, which picks a
-`downsample` factor so the longer side fits `max_dim`. Combined with the cheap
-block-average demosaic, a fit-to-screen preview renders in well under a second.
+`downsample` factor so the longer side fits `max_dim`. Recover fine detail
+can take longer on a new resolution. Later slider edits reuse that reconstruction.
 The renderer is parallelized across scanlines with `rayon`.
 
 ## Where it's exercised

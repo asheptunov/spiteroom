@@ -14,6 +14,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Choose Use V2 above Profile to preview noise reduction at any zoom and preserve more fine detail when smoothing noise.
 - Develop: In V2, use Adaptive tone to recover highlights and lift shadows, and adjust Luminance Detail and Luminance Contrast to preserve texture.
 - Develop: In V2, use Camera tone to brighten photos when an imported DCP profile has no tone curve.
+- Develop: In V2, use Adaptive Dehaze to bring out distant detail while preserving contrast in clearer areas.
+- Develop: In V2, turn on Recover fine detail to reduce false color along fine edges in Bayer and X-Trans RAW photos.
 - Develop: In V2, turn on Precision sharpening to bring out fine texture with fewer halos around edges.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 

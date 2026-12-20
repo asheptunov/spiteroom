@@ -34,6 +34,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.luma_detail != d.luma_detail
         || w.luma_contrast != d.luma_contrast
         || w.color_detail != d.color_detail
+        || w.edge_demosaic != d.edge_demosaic
         || w.color_smoothness != d.color_smoothness
         || w.color_nr != d.color_nr;
     let mut adjust = w.exposure != d.exposure
@@ -46,6 +47,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.vibrance != d.vibrance
         || w.saturation != d.saturation
         || w.dehaze != d.dehaze
+        || w.spatial_dehaze != d.spatial_dehaze
         || w.color_grade != d.color_grade
         || w.profile != d.profile
         || w.dcp_camera_tone != d.dcp_camera_tone
@@ -180,7 +182,7 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
             ),
             Some(Side::Detail) => (
                 "Reset detail?",
-                "Reset sharpening and noise reduction for this version.",
+                "Reset fine detail, sharpening and noise reduction for this version.",
             ),
             Some(Side::Right) if local.is_some() => (
                 "Reset mask adjustments?",
@@ -275,6 +277,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
                 ai_denoise: next.ai_denoise,
                 color_nr: next.color_nr,
                 color_detail: next.color_detail,
+                edge_demosaic: next.edge_demosaic,
                 color_smoothness: next.color_smoothness,
                 luma_nr: next.luma_nr,
                 luma_detail: next.luma_detail,
@@ -291,6 +294,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
             next.ai_denoise = defaults.ai_denoise;
             next.color_nr = defaults.color_nr;
             next.color_detail = defaults.color_detail;
+            next.edge_demosaic = defaults.edge_demosaic;
             next.color_smoothness = defaults.color_smoothness;
             next.luma_nr = defaults.luma_nr;
             next.luma_detail = defaults.luma_detail;
@@ -354,6 +358,28 @@ mod tests {
         }
         assert_eq!(h.state().develop.working().exposure, 0.);
         assert_eq!(h.state().develop.working().luma_nr, 12.);
+    }
+
+    #[test]
+    fn edge_demosaic_is_a_detail_setting() {
+        let (mut app, _) = app_in_develop();
+        let w = app.develop.working_mut();
+        w.upgrade_process();
+        w.edge_demosaic = true;
+        app.commit_edit();
+        let ctx = Context::default();
+        availability(&app, &ctx);
+        assert!(ctx
+            .data(|d| d.get_temp::<bool>(key().with(Side::Detail)))
+            .unwrap());
+        reset(&mut app, Some(Side::Right), None);
+        assert!(app.develop.working().uses_edge_demosaic());
+        reset(&mut app, Some(Side::Detail), None);
+        assert!(!app.develop.working().edge_demosaic);
+        app.undo();
+        assert!(app.develop.working().uses_edge_demosaic());
+        reset(&mut app, None, None);
+        assert!(!app.develop.working().edge_demosaic);
     }
 
     #[test]

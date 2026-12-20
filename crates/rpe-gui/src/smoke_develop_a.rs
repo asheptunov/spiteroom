@@ -399,6 +399,53 @@ fn rating_toggles_off_when_repeating_the_current_value() {
 }
 
 #[test]
+fn edge_demosaic_keyboard_click_and_undo_cover_both_interfaces() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    let label = "Recover fine detail";
+    for (gallery, width) in [(false, 400.), (true, 300.)] {
+        let (app, id) = app_in_develop();
+        let mut h = Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                if gallery != v2::enabled(ui.ctx()) {
+                    v2::enable(ui.ctx(), gallery);
+                }
+                if app.develop_detail_controls(ui, false) {
+                    app.stage_working(rpe_catalog::DevelopAction::Auto);
+                }
+                app.record_history(ui.ctx());
+            },
+            app,
+        );
+        h.set_size(egui::vec2(width, 1100.));
+        h.run();
+        assert!(h.query_by_label(label).is_none());
+        h.state_mut().develop.working_mut().upgrade_process();
+        h.state_mut().commit_edit();
+        h.run();
+        h.get_by_label(label).focus();
+        h.run();
+        h.key_press(egui::Key::Space);
+        h.run();
+        let saved = h.state().session.catalog.get(id).unwrap().unwrap();
+        assert!(saved.develop.uses_edge_demosaic());
+        h.state_mut().undo();
+        assert!(!h.state().develop.working().edge_demosaic);
+        h.get_by_label(label).click();
+        h.run();
+        assert!(h.state().develop.working().uses_edge_demosaic());
+        let ai = &mut h.state_mut().develop.working_mut().ai_denoise;
+        ai.enabled = true;
+        ai.amount = 50.;
+        h.run();
+        h.get_by_label("Turn off Denoise to recover fine detail.");
+        h.get_by_label(label).click();
+        h.run();
+        let edit = h.state().develop.working();
+        assert!(edit.edge_demosaic && !edit.uses_edge_demosaic());
+    }
+}
+
+#[test]
 fn detail_edits_persist_with_sharpening_and_nr_defaults() {
     let cat = Catalog::open_in_memory().unwrap();
     let id = cat.insert_asset(&fake_asset()).unwrap();
