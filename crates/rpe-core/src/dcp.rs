@@ -2,6 +2,10 @@
 //! See docs/dcp.md. Reading does not install a profile or alter any renders.
 
 mod directory;
+mod mapping;
+mod tone;
+
+pub use mapping::PreparedProfile;
 
 use std::io::Read;
 use std::path::Path;
@@ -60,7 +64,7 @@ pub struct CameraProfile {
     /// Separate from a RAW's BaselineExposure tag.
     pub baseline_exposure_offset: Option<f32>,
     pub look_table: Option<HsvTable>,
-    /// Linear [input, output] knots. Interpolation belongs to the renderer.
+    /// Linear [input, output] knots, evaluated by the prepared profile.
     pub tone_curve: Option<Vec<[f32; 2]>>,
 }
 
@@ -198,14 +202,20 @@ fn matrix(field: &Field<'_>) -> Result<Matrix> {
 
 fn curve(field: &Field<'_>) -> Result<Vec<[f32; 2]>> {
     let points = field.floats::<2>(2..=65_536)?;
-    if points.first() != Some(&[0., 0.])
+    validate_curve(&points)?;
+    Ok(points)
+}
+
+fn validate_curve(points: &[[f32; 2]]) -> Result<()> {
+    if !(2..=65_536).contains(&points.len())
+        || points.first() != Some(&[0., 0.])
         || points.last() != Some(&[1., 1.])
         || points.windows(2).any(|pair| pair[0][0] >= pair[1][0])
-        || points.iter().any(|p| !(0.0..=1.0).contains(&p[1]))
+        || points.iter().flatten().any(|x| !(0.0..=1.0).contains(x))
     {
         return Err(invalid("invalid tone curve"));
     }
-    Ok(points)
+    Ok(())
 }
 
 fn table(dir: &Directory<'_>, data: Tag) -> Result<Option<HsvTable>> {
@@ -221,28 +231,44 @@ fn table(dir: &Directory<'_>, data: Tag) -> Result<Option<HsvTable>> {
         return Ok(None);
     };
     let dimensions = dir.require(dims)?.longs::<3>()?;
-    let [h, s, v] = dimensions.map(|d| d as usize);
-    let count = h
-        .checked_mul(s)
-        .and_then(|n| n.checked_mul(v))
-        .filter(|&n| n > 0 && n <= MAX_CELLS && s >= 2)
-        .ok_or_else(|| invalid("invalid table dimensions"))?;
+    let count = cell_count(dimensions)?;
     let encoding = match dir.long(encoding)?.unwrap_or(0) {
         0 => Encoding::Linear,
         1 => Encoding::Srgb,
         _ => return Err(invalid("unknown table encoding")),
     };
     let cells = field.floats::<3>(count..=count)?;
-    if cells
-        .iter()
-        .enumerate()
-        .any(|(i, c)| c[1] < 0. || c[2] < 0. || (i % s == 0 && c[2] != 1.))
-    {
-        return Err(invalid("invalid saturation or value scale"));
-    }
-    Ok(Some(HsvTable {
+    let table = HsvTable {
         dimensions,
         encoding,
         cells,
-    }))
+    };
+    table.validate()?;
+    Ok(Some(table))
+}
+
+fn cell_count(dimensions: [u32; 3]) -> Result<usize> {
+    let [h, s, v] = dimensions.map(|d| d as usize);
+    h.checked_mul(s)
+        .and_then(|n| n.checked_mul(v))
+        .filter(|&n| n > 0 && n <= MAX_CELLS && s >= 2)
+        .ok_or_else(|| invalid("invalid table dimensions"))
+}
+
+impl HsvTable {
+    fn validate(&self) -> Result<()> {
+        let count = cell_count(self.dimensions)?;
+        let s = self.dimensions[1] as usize;
+        if self.cells.len() != count
+            || self.cells.iter().enumerate().any(|(i, c)| {
+                !c.iter().all(|x| x.is_finite())
+                    || c[1] < 0.
+                    || c[2] < 0.
+                    || (i % s == 0 && c[2] != 1.)
+            })
+        {
+            return Err(invalid("invalid HSV table cells"));
+        }
+        Ok(())
+    }
 }
