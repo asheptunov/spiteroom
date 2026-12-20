@@ -59,26 +59,50 @@ pub(super) fn render_settings(
     effective
 }
 
+#[derive(Clone, Default)]
+struct Estimate {
+    start: Option<(f64, u64)>,
+    last: u64,
+    sampled: f64,
+    text: String,
+}
+
+impl Estimate {
+    fn update(&mut self, now: f64, done: u64, total: u64) -> String {
+        if done < self.last || done >= total {
+            *self = Self::default();
+        }
+        if done >= total {
+            return String::new();
+        }
+        let (time, first) = *self.start.get_or_insert((now, done));
+        self.last = done;
+        let elapsed = now - time;
+        if elapsed >= 4. && done > first && now - self.sampled >= 1. {
+            self.sampled = now;
+            let remaining = (elapsed * (total - done) as f64 / (done - first) as f64)
+                .round()
+                .max(1.);
+            let (value, unit) = if remaining >= 3600. {
+                (remaining / 3600., "hr")
+            } else if remaining >= 60. {
+                (remaining / 60., "min")
+            } else {
+                (remaining, "sec")
+            };
+            self.text = format!(" · about {value:.0} {unit} left");
+        }
+        self.text.clone()
+    }
+}
+
 fn progress(ui: &mut egui::Ui, completed: u64, total: u64, unit: &str, scale: f64) {
     let key = ui.id().with(("denoise", unit, total));
     let now = ui.input(|i| i.time);
-    let (first, time, _) = ui.data_mut(|d| {
-        let p = d.get_temp_mut_or_insert_with(key, || (completed, now, completed));
-        if p.2 > completed {
-            *p = (completed, now, completed);
-        }
-        p.2 = completed;
-        *p
+    let eta = ui.data_mut(|d| {
+        d.get_temp_mut_or_default::<Estimate>(key)
+            .update(now, completed, total)
     });
-    let elapsed = now - time;
-    let eta = if elapsed > 4. && completed > first {
-        format!(
-            " · about {:.0}s left",
-            elapsed * total.saturating_sub(completed) as f64 / (completed - first) as f64
-        )
-    } else {
-        String::new()
-    };
     ui.label(format!(
         "{:.0} / {:.0} {unit}{eta}",
         completed as f64 / scale,
@@ -131,7 +155,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
             ui.label(format!(
                 "Download up to {size} MB to use AI noise reduction."
             ));
-            ui.small("Photos stay on this computer. The model works offline after download.");
+            ui.small("Your photos stay on this computer. The model works offline after download.");
             if rpe_ai::rtx_store::eligible() {
                 ui.small(
                     "Includes NVIDIA acceleration. Downloading accepts the NVIDIA runtime terms.",
@@ -211,4 +235,17 @@ fn cancellation_is_only_available_for_work_in_progress() {
         downloaded: 1,
         total: 4
     }));
+}
+
+#[test]
+fn estimate_throttles_and_clears_on_restart() {
+    let mut t = Estimate::default();
+    assert!(t.update(0., 0, 1000).is_empty());
+    let first = t.update(4., 1, 1000);
+    assert!(first.contains("1 hr"));
+    assert_eq!(first, t.update(4.9, 10, 1000));
+    assert!(t.update(5., 10, 1000).contains("min"));
+    assert!(t.update(6., 500, 1000).contains("6 sec"));
+    assert!(t.update(7., 0, 1000).is_empty());
+    assert!(t.update(13., 1000, 1000).is_empty());
 }

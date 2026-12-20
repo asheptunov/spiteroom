@@ -917,6 +917,11 @@ pub struct DevelopSettings {
     #[serde(default)]
     pub profile: Profile,
 
+    /// Use Camera default exposure and contrast with a V2 local profile
+    /// that does not supply a tone curve. Older edits remain unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dcp_camera_tone: bool,
+
     pub white_balance: WhiteBalance,
 
     /// Exposure in stops (EV), default 0.0.
@@ -947,6 +952,11 @@ pub struct DevelopSettings {
     /// field load with the Lightroom capture-sharpening defaults.
     #[serde(default)]
     pub sharpen: Sharpen,
+
+    /// V2 opt-in to sharpen before display quantization. Existing edits
+    /// continue to use the byte-domain global and local sharpening passes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub float_sharpen: bool,
 
     /// AI denoise. Old catalogs load this as disabled with amount 50.
     #[serde(default)]
@@ -1006,6 +1016,7 @@ impl Default for DevelopSettings {
             adaptive_tone: false,
             edge_demosaic: false,
             profile: Profile::default(),
+            dcp_camera_tone: false,
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
             contrast: 0.0,
@@ -1018,6 +1029,7 @@ impl Default for DevelopSettings {
             dehaze: 0.0,
             color_grade: ColorGrade::default(),
             sharpen: Sharpen::default(),
+            float_sharpen: false,
             ai_denoise: AiDenoise::default(),
             color_nr: default_color_nr(),
             color_detail: default_nr_midpoint(),
@@ -1033,6 +1045,19 @@ impl Default for DevelopSettings {
 }
 
 impl DevelopSettings {
+    pub fn uses_float_sharpen(&self) -> bool {
+        self.process_version == ProcessVersion::V2 && self.float_sharpen
+    }
+
+    /// A deliberate profile change starts with that profile's own tone.
+    /// Re-registering a missing copy of the same profile keeps the edit.
+    pub fn set_profile(&mut self, profile: Profile) {
+        if self.profile != profile {
+            self.profile = profile;
+            self.dcp_camera_tone = false;
+        }
+    }
+
     pub fn uses_adaptive_tone(&self) -> bool {
         self.process_version == ProcessVersion::V2 && self.adaptive_tone
     }

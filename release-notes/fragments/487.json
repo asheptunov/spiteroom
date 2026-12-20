@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "487",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "V2 manual noise reduction reduces color spill where bright subjects meet darker backgrounds."
+}

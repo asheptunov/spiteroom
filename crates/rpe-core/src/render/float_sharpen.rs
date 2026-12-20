@@ -1,0 +1,266 @@
+//! Optional V2 capture sharpening on display RGB before quantization.
+//! Local edits are ordered and feed the global pass, including its overlay.
+use super::*;
+use crate::develop::Sharpen;
+
+const MIN_SIGMA: f32 = 0.5;
+const ROWS: usize = 128;
+
+fn radius(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.5, 3.)
+    } else {
+        LOCAL_SHARPEN_RADIUS
+    }
+}
+
+fn resolve(mut sh: Sharpen, calib: &Calibration, working: &WorkingImage) -> Option<SharpenPass> {
+    sh.amount = sh.amount.clamp(0., 150.);
+    sh.radius = radius(sh.radius);
+    if !sh.detail.is_finite() {
+        sh.detail = LOCAL_SHARPEN_DETAIL;
+    }
+    let mut pass = SharpenPass::resolve(&sh, calib, working)?;
+    // A sampled Gaussian rapidly becomes a point below half a preview
+    // pixel. Instead blend with identity to scale its second moment with
+    // the square of the requested radius, without a zoom-dependent cutoff.
+    if pass.sigma < MIN_SIGMA {
+        pass.gain *= (pass.sigma / MIN_SIGMA).powi(2);
+        pass.sigma = MIN_SIGMA;
+    }
+    Some(pass)
+}
+
+pub(super) fn global(
+    settings: &DevelopSettings,
+    calib: &Calibration,
+    working: &WorkingImage,
+) -> Option<SharpenPass> {
+    resolve(settings.sharpen, calib, working)
+}
+
+pub(super) fn local(
+    amount: f32,
+    calib: &Calibration,
+    working: &WorkingImage,
+) -> Option<SharpenPass> {
+    resolve(
+        Sharpen {
+            amount: amount.clamp(0., 100.),
+            radius: LOCAL_SHARPEN_RADIUS,
+            detail: LOCAL_SHARPEN_DETAIL,
+            masking: 0.,
+        },
+        calib,
+        working,
+    )
+}
+
+/// Each local pass reads the output of its predecessor. Region padding must
+/// account for the complete chain, even when a mask ends just outside a tile.
+pub(super) fn support(s: &DevelopSettings, downsample: usize) -> usize {
+    let reach = |r: f32| gaussian_half_width((r / downsample.max(1) as f32).max(MIN_SIGMA));
+    let global = if s.sharpen.amount > 0. {
+        reach(radius(s.sharpen.radius)) + usize::from(s.sharpen.masking > 0.)
+    } else {
+        0
+    };
+    let count = s
+        .masks
+        .iter()
+        .filter(|m| m.opacity > 0. && m.adjustments.sharpness > 0.)
+        .count();
+    global + count * reach(LOCAL_SHARPEN_RADIUS)
+}
+
+type Pixel = [f32; 3];
+
+struct Strip {
+    width: usize,
+    start: usize,
+    pixels: Vec<Pixel>,
+}
+
+impl Strip {
+    fn apply(
+        &mut self,
+        pass: &SharpenPass,
+        local: Option<&LocalPass<'_>>,
+        overlay: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<()> {
+        let w = self.width;
+        let h = self.pixels.len() / w;
+        let luma: Vec<f32> = self
+            .pixels
+            .par_iter()
+            .map(|&[r, g, b]| 0.2126 * r + 0.7152 * g + 0.0722 * b)
+            .collect();
+        let blurred = gaussian_blur(&luma, w, h, pass.sigma, cancel)?;
+        let weights = match pass.mask_threshold {
+            Some(t) => Some(pass.mask_weights(&blurred, w, h, t, cancel)?),
+            None => None,
+        };
+        self.pixels
+            .par_chunks_mut(w)
+            .enumerate()
+            .try_for_each(|(y, row)| {
+                if is_cancelled(cancel) {
+                    return None;
+                }
+                for (x, rgb) in row.iter_mut().enumerate() {
+                    let i = y * w + x;
+                    let mask = weights.as_ref().map_or(1., |m| m[i]);
+                    if overlay {
+                        *rgb = [mask; 3];
+                        continue;
+                    }
+                    let coverage = local.map_or(1., |p| p.coverage[self.start * w + i] * p.opacity);
+                    let hp = luma[i] - blurred[i];
+                    if mask <= 0. || coverage <= 0. || hp.abs() < 1e-6 {
+                        continue;
+                    }
+                    // Detail lifts small residuals. Cap the excursion beyond
+                    // neighboring values separately so broad, high-contrast
+                    // boundaries cannot acquire a bright or dark ringing band.
+                    let gain = pass.gain * mask * coverage;
+                    let fine = hp * (0.55 + 1.25 * pass.detail);
+                    let delta = gain * fine / (1. + fine.abs() / pass.knee);
+                    let neighbors = [
+                        luma[y * w + x.saturating_sub(1)],
+                        luma[y * w + (x + 1).min(w - 1)],
+                        luma[y.saturating_sub(1) * w + x],
+                        luma[(y + 1).min(h - 1) * w + x],
+                    ];
+                    let margin = pass.knee * (0.10 + 0.30 * pass.detail) * gain.min(1.);
+                    let lo = neighbors.into_iter().fold(luma[i], f32::min) - luma[i] - margin;
+                    let hi = neighbors.into_iter().fold(luma[i], f32::max) - luma[i] + margin;
+                    // The same move on all channels keeps opponent differences
+                    // intact even when one channel reaches the display boundary.
+                    let min = rgb.iter().copied().fold(1., f32::min);
+                    let max = rgb.iter().copied().fold(0., f32::max);
+                    let d = delta.max(lo).min(hi).max(-min).min(1. - max);
+                    for c in rgb {
+                        *c += d;
+                    }
+                }
+                Some(())
+            })
+    }
+}
+
+/// Use overlapping strips to bound temporary RGB, luma, blur and mask
+/// storage on high-resolution exports. The pixel closure uses whole-head
+/// coordinates, including for NR, range masks and the extra rows.
+pub(super) fn render(
+    working: &WorkingImage,
+    locals: &[LocalPass<'_>],
+    global: Option<SharpenPass>,
+    overlay: bool,
+    pixel: impl Fn(usize, usize) -> Pixel + Sync,
+    cancel: Option<&AtomicBool>,
+) -> Option<RenderedImage> {
+    let (width, height) = (working.width, working.height);
+    if is_cancelled(cancel) {
+        return None;
+    }
+    if overlay && global.as_ref().is_none_or(|s| s.mask_threshold.is_none()) {
+        let value = if global.is_some() { 255 } else { 0 };
+        return Some(RenderedImage {
+            width,
+            height,
+            rgba: [value, value, value, 255].repeat(width * height),
+        });
+    }
+    let local_passes: Vec<_> = locals
+        .iter()
+        .filter_map(|l| l.sharpen.as_ref().map(|s| (l, s)))
+        .collect();
+    let reach = |pass: &SharpenPass| {
+        gaussian_half_width(pass.sigma) + usize::from(pass.mask_threshold.is_some())
+    };
+    let pad = global.as_ref().map_or(0, reach)
+        + local_passes.iter().map(|(_, p)| reach(p)).sum::<usize>();
+    let mut rgba = vec![0; 4 * width * height];
+    for top in (0..height).step_by(ROWS) {
+        if is_cancelled(cancel) {
+            return None;
+        }
+        let bottom = (top + ROWS).min(height);
+        let start = top.saturating_sub(pad);
+        let end = (bottom + pad).min(height);
+        let mut strip = Strip {
+            width,
+            start,
+            pixels: vec![[0.; 3]; (end - start) * width],
+        };
+        strip
+            .pixels
+            .par_chunks_mut(width)
+            .enumerate()
+            .try_for_each(|(y, row)| {
+                if is_cancelled(cancel) {
+                    return None;
+                }
+                for (x, p) in row.iter_mut().enumerate() {
+                    *p = pixel(x, start + y);
+                }
+                Some(())
+            })?;
+        for &(local, pass) in &local_passes {
+            strip.apply(pass, Some(local), false, cancel)?;
+        }
+        if let Some(pass) = &global {
+            strip.apply(pass, None, overlay, cancel)?;
+        }
+        rgba[4 * width * top..4 * width * bottom]
+            .par_chunks_mut(4)
+            .zip(strip.pixels[(top - start) * width..].par_iter())
+            .for_each(|(px, rgb)| {
+                let [r, g, b] = rgb.map(|c| (c * 255. + 0.5) as u8);
+                px.copy_from_slice(&[r, g, b, 255]);
+            });
+    }
+    (!is_cancelled(cancel)).then_some(RenderedImage {
+        width,
+        height,
+        rgba,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hard_edge_halo_is_bounded_and_chroma_stays_constant_at_gamut_limits() {
+        let pass = SharpenPass {
+            gain: 1.5,
+            sigma: 3.,
+            detail: 1.,
+            knee: 0.05,
+            mask_threshold: None,
+        };
+        for (left, right) in [
+            ([0.1, 0.2, 0.3], [0.8, 0.7, 0.9]),
+            ([0., 0.1, 0.3], [1., 0.9, 0.7]),
+        ] {
+            let source = |x| if x < 16 { left } else { right };
+            let mut strip = Strip {
+                width: 32,
+                start: 0,
+                pixels: (0..32).map(source).collect(),
+            };
+            strip.apply(&pass, None, false, None).unwrap();
+            for (x, after) in strip.pixels.iter().enumerate() {
+                let before = source(x);
+                let d = after[0] - before[0];
+                assert!(d.abs() <= 0.02001);
+                for c in 0..3 {
+                    assert!((0.0..=1.0).contains(&after[c]));
+                    assert!((after[c] - before[c] - d).abs() < 1e-6);
+                }
+            }
+        }
+    }
+}

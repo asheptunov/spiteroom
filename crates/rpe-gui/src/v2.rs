@@ -18,7 +18,10 @@ pub(crate) use material::{appearance, glass_color, instant, light, motion};
 mod navigation;
 #[path = "v2_theme.rs"]
 mod theme;
-pub(crate) use controls::{icon, segment, segment_icons, toggle};
+pub(crate) use controls::{icon, import_check, toggle};
+#[path = "v2_segments.rs"]
+mod segments;
+pub(crate) use segments::{channels, segment, segment_icons};
 pub(crate) fn field<'a>(text: &'a mut dyn egui::TextBuffer) -> egui::TextEdit<'a> {
     egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(11, 7))
 }
@@ -232,7 +235,9 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
                     .id_salt(("workspace nav", label))
                     .max_rect(Rect::from_min_size(left + vec2(offset, 3.), vec2(32., 32.))),
             );
-            button.set_opacity(alpha);
+            // Compose the forward reveal with the header's idle fade.
+            button.multiply_opacity(alpha);
+            // Accept a click that wakes the header before its fade has completed.
             if alpha < 0.6 {
                 button.disable();
             }

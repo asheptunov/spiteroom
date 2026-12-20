@@ -886,3 +886,41 @@ fn switching_versions_leaks_no_state_from_the_previous_version() {
     assert_eq!(app.develop.working(), &alt_settings);
     assert_eq!(app.develop.working_id, Some(id));
 }
+
+#[test]
+fn float_sharpen_is_a_keyboard_accessible_and_undoable_v2_choice() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    let label = "Precision sharpening";
+    for (gallery, width) in [(false, 400.), (true, 300.)] {
+        let (app, id) = app_in_develop();
+        let mut h = Harness::new_ui_state(
+            move |ui, app: &mut RpeApp| {
+                if gallery != v2::enabled(ui.ctx()) {
+                    v2::enable(ui.ctx(), gallery);
+                }
+                if app.develop_detail_controls(ui, false) {
+                    app.stage_working(rpe_catalog::DevelopAction::Auto);
+                }
+                app.record_history(ui.ctx());
+            },
+            app,
+        );
+        h.set_size(egui::vec2(width, 1100.));
+        h.run();
+        assert!(h.query_by_label(label).is_none());
+        h.state_mut().develop.working_mut().upgrade_process();
+        h.state_mut().commit_edit();
+        h.run();
+        h.get_by_label(label).focus();
+        h.run();
+        h.key_press(egui::Key::Space);
+        h.run();
+        let saved = h.state().session.catalog.get(id).unwrap().unwrap();
+        assert!(saved.develop.uses_float_sharpen());
+        h.state_mut().undo();
+        assert!(!h.state().develop.working().uses_float_sharpen());
+        h.get_by_label(label).click();
+        h.run();
+        assert!(h.state().develop.working().uses_float_sharpen());
+    }
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "494",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, use Camera tone to brighten photos when an imported DCP profile has no tone curve."
+}

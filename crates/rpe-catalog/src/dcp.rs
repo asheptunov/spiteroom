@@ -25,6 +25,12 @@ pub enum ProfileError {
     Changed(ProfileId),
     #[error("Choose a profile for this camera.")]
     WrongCamera,
+    #[error("Select a local camera profile before enabling Camera tone.")]
+    NoSelection,
+    #[error(
+        "This profile already has a tone curve. Choose a profile without one to use Camera tone."
+    )]
+    EmbeddedTone,
     #[error("The camera profile must be a regular file in the local profile folder.")]
     InvalidStore,
     #[error("Unable to access the local camera profile. {0}")]
@@ -57,6 +63,12 @@ pub fn renderer_for(
 }
 
 #[derive(Clone, Debug)]
+pub struct ProfileSummary {
+    pub name: String,
+    pub has_tone_curve: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct ProfileStore {
     root: PathBuf,
 }
@@ -80,20 +92,52 @@ impl ProfileStore {
         input: &CameraInput,
         selected: &Path,
     ) -> Result<ProfileId> {
+        self.select(settings, input, Some(selected), None)
+    }
+
+    /// Select a file or revalidate the current local profile. Validate a
+    /// simultaneous tone request before registering a new file or editing.
+    pub fn select(
+        &self,
+        settings: &mut DevelopSettings,
+        input: &CameraInput,
+        selected: Option<&Path>,
+        camera_tone: Option<bool>,
+    ) -> Result<ProfileId> {
         require_v2(settings)?;
-        if !selected.metadata()?.is_file() {
-            return Err(ProfileError::InvalidStore);
-        }
-        let bytes = CameraProfile::read_bytes(selected)?;
+        let (id, bytes) = if let Some(path) = selected {
+            if !path.metadata()?.is_file() {
+                return Err(ProfileError::InvalidStore);
+            }
+            let bytes = CameraProfile::read_bytes(path)?;
+            (digest(&bytes), bytes)
+        } else if let Profile::Dcp(id) = settings.profile {
+            (id, self.load(id)?)
+        } else {
+            return Err(ProfileError::NoSelection);
+        };
         let profile = parse(&bytes, input)?;
         profile.transform(input)?;
-        let id = digest(&bytes);
+        if camera_tone == Some(true) && profile.tone_curve.is_some() {
+            return Err(ProfileError::EmbeddedTone);
+        }
+        if selected.is_some() {
+            self.register(id, &bytes)?;
+        }
+        settings.set_profile(Profile::Dcp(id));
+        if let Some(enabled) = camera_tone {
+            settings.dcp_camera_tone = enabled;
+        }
+        Ok(id)
+    }
+
+    fn register(&self, id: ProfileId, bytes: &[u8]) -> Result<()> {
         fs::create_dir_all(&self.root)?;
         self.check_root()?;
         let path = self.path(id);
         match File::create_new(&path) {
             Ok(mut file) => {
-                if let Err(error) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+                if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
                     drop(file);
                     let _ = fs::remove_file(path);
                     return Err(error.into());
@@ -105,13 +149,21 @@ impl ProfileStore {
             }
             Err(e) => return Err(e.into()),
         }
-        settings.profile = Profile::Dcp(id);
-        Ok(id)
+        Ok(())
     }
 
     /// Read the display name from the verified copy. Names are never identifiers.
     pub fn name(&self, id: ProfileId) -> Result<String> {
-        Ok(CameraProfile::parse(&self.load(id)?)?.name)
+        Ok(self.summary(id)?.name)
+    }
+
+    /// Read both display properties in one verified parse.
+    pub fn summary(&self, id: ProfileId) -> Result<ProfileSummary> {
+        let profile = CameraProfile::parse(&self.load(id)?)?;
+        Ok(ProfileSummary {
+            name: profile.name,
+            has_tone_curve: profile.tone_curve.is_some(),
+        })
     }
 
     /// Check a saved selection against a destination photo before applying

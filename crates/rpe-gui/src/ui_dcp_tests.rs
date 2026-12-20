@@ -95,6 +95,71 @@ fn import_clear_and_undo_are_one_history_step_each() {
 }
 
 #[test]
+fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
+    for (preview, theme) in [(false, egui::Theme::Light), (true, egui::Theme::Dark)] {
+        let (_temp, mut app, ids, file) = setup();
+        apply(&mut app, Profile::Camera, Some(&file)).unwrap();
+        let mut h = harness(app, None);
+        crate::v2::enable(&h.ctx, preview);
+        h.ctx.set_theme(theme);
+        h.set_size(egui::vec2(265., 540.));
+        h.run();
+        let before = h.state().develop.develop_history.len();
+        assert!(!h.state().develop.working().dcp_camera_tone);
+        let control = h.get_by_label("Camera tone");
+        assert!(control.rect().right() <= 265.);
+        control.focus();
+        h.run();
+        h.key_press(egui::Key::Space);
+        h.run();
+        assert!(h.state().develop.working().dcp_camera_tone);
+        assert!(
+            h.state()
+                .session
+                .catalog
+                .get(ids[0])
+                .unwrap()
+                .unwrap()
+                .develop
+                .dcp_camera_tone
+        );
+        let history = &h.state().develop.develop_history;
+        assert_eq!(history.len(), before + 1);
+        assert_eq!(history[0].label, "Camera tone on");
+        h.state_mut().undo();
+        h.run();
+        assert!(!h.state().develop.working().dcp_camera_tone);
+        h.state_mut().redo();
+        h.run();
+        assert!(h.state().develop.working().dcp_camera_tone);
+        h.get_by_label("Clear profile").click();
+        h.run();
+        assert!(h.query_by_label("Camera tone").is_none());
+        assert!(!h.state().develop.working().dcp_camera_tone);
+        assert_eq!(h.state().develop.develop_history[0].action_key, "profile");
+        h.state_mut().undo();
+        h.run();
+        assert!(h.state().develop.working().dcp_camera_tone);
+        h.get_by_label("Camera tone").click();
+        h.run();
+        assert_eq!(
+            h.state().develop.develop_history[0].label,
+            "Camera tone off"
+        );
+    }
+}
+
+#[test]
+fn camera_tone_stays_hidden_for_a_profile_with_its_own_curve() {
+    let (_temp, mut app, _ids, file) = setup();
+    fs::write(&file, synthetic::with_curve("Test Camera")).unwrap();
+    apply(&mut app, Profile::Camera, Some(&file)).unwrap();
+    let h = harness(app, None);
+    assert!(h.query_by_label("Clear profile").is_some());
+    assert!(h.query_by_label("Camera tone").is_none());
+}
+
+#[test]
 fn registered_picker_works_after_original_is_removed() {
     for (preview, theme) in [(false, egui::Theme::Dark), (true, egui::Theme::Light)] {
         let (_temp, mut app, ids, file) = setup();
@@ -149,9 +214,11 @@ fn reimport_repairs_a_missing_copy_without_a_duplicate_edit() {
         label(h.state(), &h.ctx, profile),
         "Local profile unavailable"
     );
+    assert!(h.query_by_label("Camera tone").is_none());
     h.get_by_label(IMPORT).click();
     h.run();
     assert!(copy.is_file());
+    assert!(h.query_by_label("Camera tone").is_some());
     assert_eq!(label(h.state(), &h.ctx, profile), "Test Profile");
     assert_eq!(h.state().develop.develop_history, before);
 }
@@ -206,6 +273,8 @@ fn mixed_paste_skips_wrong_camera_and_v1_but_can_copy_sliders_alone() {
     app.develop.working_mut().exposure = 1.;
     app.commit_edit();
     apply(&mut app, Profile::Camera, Some(&file)).unwrap();
+    app.develop.working_mut().dcp_camera_tone = true;
+    app.commit_edit();
     let next = app.develop.working().clone();
     let mut h = harness(app, None);
     h.set_size(egui::vec2(600., 860.));
@@ -241,6 +310,7 @@ fn mixed_paste_skips_wrong_camera_and_v1_but_can_copy_sliders_alone() {
         for id in &ids[2..] {
             let saved = app.session.catalog.get(*id).unwrap().unwrap().develop;
             assert_eq!(saved.profile, Profile::Camera);
+            assert!(!saved.dcp_camera_tone);
             assert_eq!(saved.exposure, if without_profile { 1. } else { 0. });
             assert_eq!(
                 saved.process_version,
