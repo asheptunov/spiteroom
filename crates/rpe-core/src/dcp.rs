@@ -1,0 +1,248 @@
+//! Bounded, opt-in ingestion of standalone RGB camera profiles (#295).
+//! See docs/dcp.md. Reading does not install a profile or alter any renders.
+
+mod directory;
+
+use std::io::Read;
+use std::path::Path;
+
+use directory::{Directory, Field};
+use rawler::tags::DngTag as Tag;
+
+use crate::{CoreError, Result};
+
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CELLS: usize = 262_144;
+
+/// Matrix entries are in row-major order.
+pub type Matrix = [[f32; 3]; 3];
+
+/// One illuminant's color characterization, in file order.
+#[derive(Debug, Clone)]
+pub struct Calibration {
+    /// EXIF LightSource code. Zero denotes an unspecified illuminant.
+    pub illuminant: u16,
+    /// XYZ to reference camera RGB.
+    pub color_matrix: Matrix,
+    /// White-balanced reference camera RGB to XYZ D50, when supplied.
+    pub forward_matrix: Option<Matrix>,
+    pub hue_sat_map: Option<HsvTable>,
+}
+
+/// Encoding of the value coordinate for table lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoding {
+    Linear,
+    Srgb,
+}
+
+#[derive(Debug, Clone)]
+pub struct HsvTable {
+    /// Hue, saturation and value divisions, respectively.
+    pub dimensions: [u32; 3],
+    pub encoding: Encoding,
+    /// [hue shift in degrees, saturation scale, value scale]. Saturation
+    /// varies fastest, then hue, then value.
+    pub cells: Vec<[f32; 3]>,
+}
+
+/// A standalone per-camera DCP. Optional tags remain distinguishable from
+/// explicit identity adjustments. No implicit white balance or tone mapping.
+#[derive(Debug, Clone)]
+pub struct CameraProfile {
+    pub unique_camera_model: String,
+    pub name: String,
+    pub copyright: Option<String>,
+    pub calibration_signature: Option<String>,
+    pub embed_policy: Option<u32>,
+    pub primary: Calibration,
+    pub secondary: Option<Calibration>,
+    /// Separate from a RAW's BaselineExposure tag.
+    pub baseline_exposure_offset: Option<f32>,
+    pub look_table: Option<HsvTable>,
+    /// Linear [input, output] knots. Interpolation belongs to the renderer.
+    pub tone_curve: Option<Vec<[f32; 2]>>,
+}
+
+impl CameraProfile {
+    /// Read one explicitly selected profile, capped even if the file grows.
+    pub fn read(path: &Path) -> Result<Self> {
+        let file = std::fs::File::open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(invalid("expected a regular file"));
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+        Self::parse(&bytes)
+    }
+
+    /// Case-insensitive ASCII comparison against the complete DNG model ID.
+    /// A bare camera model or a matching filename is insufficient.
+    pub fn matches_camera(&self, unique_camera_model: &str) -> bool {
+        self.unique_camera_model
+            .trim()
+            .eq_ignore_ascii_case(unique_camera_model.trim())
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > MAX_BYTES {
+            return Err(invalid("profile exceeds 16 MiB"));
+        }
+        let dir = Directory::parse(bytes)?;
+        if [
+            Tag::CalibrationIlluminant3,
+            Tag::ColorMatrix3,
+            Tag::ForwardMatrix3,
+            Tag::ProfileHueSatMapData3,
+            Tag::IlluminantData1,
+            Tag::IlluminantData2,
+            Tag::IlluminantData3,
+        ]
+        .iter()
+        .any(|&tag| dir.get(tag).is_some())
+        {
+            return Err(invalid("third or custom illuminant unsupported"));
+        }
+        let name = required_text(&dir, Tag::ProfileName)?;
+        let unique_camera_model = required_text(&dir, Tag::UniqueCameraModel)?;
+        let primary = calibration(&dir, false)?;
+        let secondary = if [
+            Tag::CalibrationIlluminant2,
+            Tag::ColorMatrix2,
+            Tag::ForwardMatrix2,
+            Tag::ProfileHueSatMapData2,
+        ]
+        .iter()
+        .any(|&tag| dir.get(tag).is_some())
+        {
+            let second = calibration(&dir, true)?;
+            if primary.illuminant == 0
+                || second.illuminant == 0
+                || primary.illuminant == second.illuminant
+            {
+                return Err(invalid("expected distinct known dual illuminants"));
+            }
+            if second.hue_sat_map.is_some() && primary.hue_sat_map.is_none() {
+                return Err(invalid("second hue/saturation map without first"));
+            }
+            Some(second)
+        } else {
+            None
+        };
+        let tone_curve = dir.get(Tag::ProfileToneCurve).map(curve).transpose()?;
+        let baseline_exposure_offset = dir
+            .get(Tag::BaselineExposureOffset)
+            .map(Field::rationals::<1>)
+            .transpose()?
+            .map(|[ev]| ev);
+        Ok(Self {
+            unique_camera_model,
+            name,
+            copyright: dir.text(Tag::ProfileCopyright)?,
+            calibration_signature: dir.text(Tag::ProfileCalibrationSignature)?,
+            embed_policy: dir.long(Tag::ProfileEmbedPolicy)?,
+            primary,
+            secondary,
+            baseline_exposure_offset,
+            look_table: table(&dir, Tag::ProfileLookTableData)?,
+            tone_curve,
+        })
+    }
+}
+
+fn invalid(reason: &str) -> CoreError {
+    CoreError::Decode(format!("DCP: {reason}"))
+}
+
+fn required_text(dir: &Directory<'_>, tag: Tag) -> Result<String> {
+    dir.text(tag)?
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| invalid(&format!("missing or blank {tag:?}")))
+}
+
+fn calibration(dir: &Directory<'_>, second: bool) -> Result<Calibration> {
+    let (illuminant, color, forward, data) = if second {
+        (
+            Tag::CalibrationIlluminant2,
+            Tag::ColorMatrix2,
+            Tag::ForwardMatrix2,
+            Tag::ProfileHueSatMapData2,
+        )
+    } else {
+        (
+            Tag::CalibrationIlluminant1,
+            Tag::ColorMatrix1,
+            Tag::ForwardMatrix1,
+            Tag::ProfileHueSatMapData1,
+        )
+    };
+    let illuminant = dir
+        .get(illuminant)
+        .map(Field::short)
+        .transpose()?
+        .unwrap_or(0);
+    Ok(Calibration {
+        illuminant,
+        color_matrix: matrix(dir.require(color)?)?,
+        forward_matrix: dir.get(forward).map(matrix).transpose()?,
+        hue_sat_map: table(dir, data)?,
+    })
+}
+
+fn matrix(field: &Field<'_>) -> Result<Matrix> {
+    let [a, b, c, d, e, f, g, h, i] = field.rationals::<9>()?;
+    let m = [[a, b, c], [d, e, f], [g, h, i]];
+    crate::color::invert3(&m).ok_or_else(|| invalid("singular matrix"))?;
+    Ok(m)
+}
+
+fn curve(field: &Field<'_>) -> Result<Vec<[f32; 2]>> {
+    let points = field.floats::<2>(2..=65_536)?;
+    if points.first() != Some(&[0., 0.])
+        || points.last() != Some(&[1., 1.])
+        || points.windows(2).any(|pair| pair[0][0] >= pair[1][0])
+        || points.iter().any(|p| !(0.0..=1.0).contains(&p[1]))
+    {
+        return Err(invalid("invalid tone curve"));
+    }
+    Ok(points)
+}
+
+fn table(dir: &Directory<'_>, data: Tag) -> Result<Option<HsvTable>> {
+    let (dims, encoding) = if matches!(data, Tag::ProfileLookTableData) {
+        (Tag::ProfileLookTableDims, Tag::ProfileLookTableEncoding)
+    } else {
+        (Tag::ProfileHueSatMapDims, Tag::ProfileHueSatMapEncoding)
+    };
+    let Some(field) = dir.get(data) else {
+        if dir.get(dims).is_some() && !matches!(data, Tag::ProfileHueSatMapData2) {
+            return Err(invalid("table dimensions without data"));
+        }
+        return Ok(None);
+    };
+    let dimensions = dir.require(dims)?.longs::<3>()?;
+    let [h, s, v] = dimensions.map(|d| d as usize);
+    let count = h
+        .checked_mul(s)
+        .and_then(|n| n.checked_mul(v))
+        .filter(|&n| n > 0 && n <= MAX_CELLS && s >= 2)
+        .ok_or_else(|| invalid("invalid table dimensions"))?;
+    let encoding = match dir.long(encoding)?.unwrap_or(0) {
+        0 => Encoding::Linear,
+        1 => Encoding::Srgb,
+        _ => return Err(invalid("unknown table encoding")),
+    };
+    let cells = field.floats::<3>(count..=count)?;
+    if cells
+        .iter()
+        .enumerate()
+        .any(|(i, c)| c[1] < 0. || c[2] < 0. || (i % s == 0 && c[2] != 1.))
+    {
+        return Err(invalid("invalid saturation or value scale"));
+    }
+    Ok(Some(HsvTable {
+        dimensions,
+        encoding,
+        cells,
+    }))
+}
