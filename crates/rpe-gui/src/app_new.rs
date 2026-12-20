@@ -59,6 +59,7 @@ impl RpeApp {
         } else {
             format!("{} asset(s)", app.assets.len())
         };
+        v2_library::albums::initialize(&mut app);
         catalog_flow::restore_library(&mut app);
         app
     }

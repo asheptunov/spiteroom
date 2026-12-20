@@ -104,7 +104,8 @@ pub struct ImportInfo {
 /// v5 = named Develop snapshots.
 /// v6 = per-asset active (selected) Develop version, defaulting to Primary.
 /// v7 = `assets.hidden` (issue #231's non-destructive folder removal).
-pub const SCHEMA_VERSION: i32 = 7;
+/// v8 = catalog collections, membership and import display names.
+pub const SCHEMA_VERSION: i32 = 8;
 
 /// A catalog database.
 pub struct Catalog {
@@ -279,6 +280,7 @@ impl Catalog {
             } else {
                 self.create_schema()?;
             }
+            crate::collections::install(&self.conn)?;
             self.conn
                 .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
         }

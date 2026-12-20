@@ -6,6 +6,7 @@
 //! state). A [`Session`] models the headless interface stages a view binds to.
 
 pub mod backup;
+pub mod collections;
 pub mod error;
 pub mod import;
 pub mod integrity;

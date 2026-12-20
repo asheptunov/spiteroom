@@ -11,6 +11,7 @@ impl RpeApp {
         self.assets
             .replace_all(self.session.catalog.all_assets().unwrap_or_default());
         self.hidden_assets = self.session.catalog.hidden_assets().unwrap_or_default();
+        v2_library::albums::refresh(self);
         self.images.clear();
         // Drops GPU textures only — the disk cache survives, so this reload
         // re-reads 256px JPEGs instead of re-decoding every RAW (#345).

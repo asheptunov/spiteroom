@@ -15,7 +15,10 @@ pub enum LibraryFilter {
     Folder(FolderFilter),
     Import(ImportFilter),
     Album {
+        #[serde(default)]
+        collection: Option<i64>,
         name: String,
+        #[serde(skip)]
         ids: std::collections::BTreeSet<i64>,
     },
 }

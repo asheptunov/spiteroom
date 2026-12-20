@@ -43,6 +43,7 @@ pub(crate) enum CatalogRequest {
 
 #[derive(Default)]
 pub(crate) struct CatalogFlow {
+    pub albums: rpe_catalog::collections::Collections,
     pub settings_open: bool,
     pub request: Option<CatalogRequest>,
     pub approved: bool,
@@ -69,6 +70,7 @@ pub(crate) fn restore_library(app: &mut RpeApp) {
         Ok(Some(json)) => match serde_json::from_str::<LibraryState>(&json) {
             Ok(state) => {
                 app.browse = state.browse;
+                v2_library::albums::resolve_filter(app);
                 app.settings_flow.settings.collapsed_folders = state.collapsed_folders;
                 let ids: Vec<_> = state
                     .selection

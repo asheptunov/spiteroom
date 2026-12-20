@@ -23,6 +23,9 @@ fn age(index: usize) -> Option<chrono::Duration> {
         _ => None,
     }
 }
+pub(crate) fn backups_enabled(settings: &settings::Settings, path: &Path) -> bool {
+    age(read(settings, path, "backup")).is_some()
+}
 pub(super) fn backup(path: &Path) -> Option<chrono::Duration> {
     age(read(&settings::Settings::load(), path, "backup"))
 }

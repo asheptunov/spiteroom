@@ -1,12 +1,12 @@
-//! Local collection preferences are scoped by catalog path. A membership has
-//! to match both ID and source path before it can appear in another catalog.
+//! The catalog owns collections. Old preferences are read only for migration.
 use super::*;
 use egui::{Context, Ui};
-use std::collections::{BTreeMap, BTreeSet};
+use rpe_catalog::collections as db;
+use std::collections::BTreeMap;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Key {
     Import(ImportFilter),
-    Album(usize),
+    Album(i64),
 }
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Albums {
@@ -20,81 +20,131 @@ pub(super) enum Dialog {
     Name(Option<Key>, String, Vec<i64>),
     Choose(Vec<i64>),
 }
-fn key(app: &RpeApp) -> String {
-    format!(
-        "collections.v1.{}",
-        app.session
-            .catalog
-            .path()
-            .unwrap_or(Path::new("memory"))
-            .display()
-    )
-}
-fn load(app: &RpeApp) -> Albums {
-    app.settings_flow
-        .settings
-        .extra
-        .get(&key(app))
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default()
-}
-fn save(app: &mut RpeApp, albums: &Albums) -> bool {
-    let k = key(app);
-    let Ok(value) = serde_json::to_value(albums) else {
-        app.status = "Could not save collection paths".into();
-        return false;
+pub(crate) fn initialize(app: &mut RpeApp) {
+    let Some(path) = app.session.catalog.path() else {
+        return;
     };
-    let old = app.settings_flow.settings.extra.insert(k.clone(), value);
-    if let Err(e) = app.persist_settings() {
-        let extra = &mut app.settings_flow.settings.extra;
-        if let Some(old) = old {
-            extra.insert(k, old);
-        } else {
-            extra.remove(&k);
+    let existing = &app.catalog_flow.albums;
+    if !existing.groups.is_empty() || !existing.aliases.is_empty() {
+        return;
+    }
+    let extra = &app.settings_flow.settings.extra;
+    // Older Windows builds could save mixed separators. Path equality
+    // handles these without matching unrelated catalogs by basename.
+    let entry = extra
+        .get(&format!("collections.v1.{}", path.display()))
+        .or_else(|| {
+            extra.iter().find_map(|(key, value)| {
+                let saved = Path::new(key.strip_prefix("collections.v1.")?);
+                (saved == path).then_some(value)
+            })
+        });
+    let Some(value) = entry else { return };
+    let Ok(old) = serde_json::from_value::<Albums>(value.clone()) else {
+        app.status =
+            "Could not read previous collections. Your saved preferences are unchanged.".into();
+        return;
+    };
+    match db::migrate(&app.session.catalog, &old.groups, &old.aliases) {
+        Ok(n) => {
+            // Schema upgrades take a safety copy before loading the user's
+            // preferences. Ensure the first portable copy includes their groups.
+            if (!old.groups.is_empty() || !old.aliases.is_empty())
+                && crate::catalog_lifecycle::schedule::backups_enabled(
+                    &app.settings_flow.settings,
+                    path,
+                )
+            {
+                if let Err(error) = app
+                    .session
+                    .catalog
+                    .backup(rpe_catalog::BackupReason::Scheduled)
+                {
+                    app.status =
+                        format!("Collections imported. Could not back up the catalog. {error}");
+                }
+            }
+            refresh(app);
+            if n > 0 {
+                app.status = format!(
+                    "Skipped {n} unmatched collection entries. Previous preferences are unchanged."
+                );
+            }
         }
-        app.status = e;
+        Err(e) => app.status = format!("Could not import collections. {e}"),
+    }
+}
+pub(crate) fn refresh(app: &mut RpeApp) {
+    match db::list(&app.session.catalog) {
+        Ok(data) => {
+            app.catalog_flow.albums = data;
+            resolve_filter(app);
+        }
+        Err(e) => app.status = format!("Could not load collections. {e}"),
+    }
+}
+// Persist only collection identity. Old saved views used a name and a stale list of IDs.
+pub(crate) fn resolve_filter(app: &mut RpeApp) {
+    let Some(LibraryFilter::Album {
+        collection, name, ..
+    }) = app.browse.library_filter()
+    else {
+        return;
+    };
+    let groups = &app.catalog_flow.albums.groups;
+    let found = match collection {
+        Some(id) => groups.get_key_value(id),
+        None => groups.iter().find(|(_, (n, _))| n == name),
+    };
+    app.browse
+        .set_library_filter(found.map(|(&id, (n, items))| LibraryFilter::Album {
+            collection: Some(id),
+            name: n.clone(),
+            ids: items.clone(),
+        }));
+}
+fn save(app: &mut RpeApp, result: rpe_catalog::Result<()>) -> bool {
+    if let Err(e) = result {
+        app.status = format!("Could not save collection. {e}");
         return false;
     }
+    refresh(app);
     true
 }
+fn source(f: ImportFilter) -> String {
+    match f {
+        ImportFilter::Known(id) => format!("Known({id})"),
+        ImportFilter::Untracked => "Untracked".into(),
+    }
+}
 pub(super) fn alias(app: &RpeApp, filter: ImportFilter) -> Option<String> {
-    app.settings_flow
-        .settings
-        .extra
-        .get(&key(app))?
-        .get("aliases")?
-        .get(format!("{filter:?}"))?
-        .as_str()
-        .map(String::from)
+    app.catalog_flow
+        .albums
+        .aliases
+        .get(&source(filter))
+        .cloned()
 }
 pub(super) fn extend(app: &RpeApp, visible: &[&Asset], groups: &mut Vec<tiles::Collection>) {
-    let all = load(app);
+    let all = &app.catalog_flow.albums;
     for group in groups.iter_mut() {
         if let Key::Import(f) = group.filter {
-            if let Some(name) = all.aliases.get(&format!("{f:?}")) {
+            if let Some(name) = all.aliases.get(&source(f)) {
                 group.name = name.clone();
             }
         }
     }
-    let positions: std::collections::HashMap<_, _> = visible
-        .iter()
-        .enumerate()
-        .map(|(i, a)| (a.id, (i, &a.path)))
-        .collect();
+    let positions: std::collections::HashMap<_, _> =
+        visible.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
     let custom = all
         .groups
         .iter()
-        .enumerate()
-        .map(|(i, (name, items))| tiles::Collection {
+        .map(|(&i, (name, items))| tiles::Collection {
             filter: Key::Album(i),
             name: name.clone(),
             ids: {
                 let mut ordered: Vec<_> = items
                     .iter()
-                    .filter_map(|(&id, path)| {
-                        let &(position, source) = positions.get(&id)?;
-                        (source == path).then_some((position, id))
-                    })
+                    .filter_map(|&id| Some((*positions.get(&id)?, id)))
                     .collect();
                 ordered.sort_unstable();
                 ordered.into_iter().map(|(_, id)| id).collect()
@@ -106,15 +156,13 @@ pub(super) fn open(app: &mut RpeApp, g: &tiles::Collection) {
     let filter = match g.filter {
         Key::Import(f) => LibraryFilter::Import(f),
         Key::Album(i) => {
-            let all = load(app);
-            let Some((name, members)) = all.groups.get(i) else {
+            let all = &app.catalog_flow.albums;
+            let Some((name, members)) = all.groups.get(&i) else {
                 return;
             };
-            let ids = members
-                .iter()
-                .filter_map(|(&id, path)| app.asset(id).filter(|a| a.path == *path).map(|_| id))
-                .collect::<BTreeSet<_>>();
+            let ids = members.clone();
             LibraryFilter::Album {
+                collection: Some(i),
                 name: name.clone(),
                 ids,
             }
@@ -216,23 +264,23 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
                 }
             }
             Dialog::Choose(ids) => {
-                let mut albums = load(app);
+                let albums = &app.catalog_flow.albums;
                 if ui.button("New collection…").clicked() {
                     next = Some(Dialog::Name(None, String::new(), ids.clone()));
                 }
-                let mut changed = false;
+                let mut changed = None;
                 egui::ScrollArea::vertical()
                     .max_height(260.)
                     .show(ui, |ui| {
-                        for (name, members) in &mut albums.groups {
+                        for (&id, (name, _)) in &albums.groups {
                             if ui.button(name.as_str()).clicked() {
-                                members.extend(paths(app, ids));
-                                changed = true;
+                                changed = Some(id);
                             }
                         }
                     });
-                if changed {
-                    close = save(app, &albums);
+                if let Some(id) = changed {
+                    let result = db::add(&app.session.catalog, id, ids);
+                    close = save(app, result);
                 }
             }
             Dialog::Name(target, name, ids) => {
@@ -241,9 +289,9 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
                         .hint_text("Collection name")
                         .desired_width(f32::INFINITY),
                 );
-                let mut albums = load(app);
+                let albums = &app.catalog_flow.albums;
                 let clean = name.trim();
-                let duplicate = albums.groups.iter().enumerate().any(|(i, (n, _))| {
+                let duplicate = albums.groups.iter().any(|(&i, (n, _))| {
                     Some(Key::Album(i)) != *target && n.eq_ignore_ascii_case(clean)
                 });
                 if duplicate {
@@ -256,18 +304,13 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
                     )
                     .clicked()
                 {
-                    match target {
-                        Some(Key::Import(f)) => {
-                            albums.aliases.insert(format!("{f:?}"), clean.into());
-                        }
-                        Some(Key::Album(i)) => {
-                            if let Some((n, _)) = albums.groups.get_mut(*i) {
-                                *n = clean.into();
-                            }
-                        }
-                        None => albums.groups.push((clean.into(), paths(app, ids))),
-                    }
-                    close = save(app, &albums);
+                    let catalog = &app.session.catalog;
+                    let result = match target {
+                        Some(Key::Import(f)) => db::alias(catalog, &source(*f), clean),
+                        Some(Key::Album(i)) => db::rename(catalog, *i, clean),
+                        None => db::create(catalog, clean, ids).map(|_| ()),
+                    };
+                    close = save(app, result);
                     if close && target.is_none() && app.session.module() == Module::Library {
                         app.review.collections = true;
                         app.set_library_filter(None);
@@ -280,21 +323,51 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         app.review.add = Some(next.unwrap_or(edit));
     }
 }
-fn paths(app: &RpeApp, ids: &[AssetId]) -> BTreeMap<i64, PathBuf> {
-    ids.iter()
-        .filter_map(|id| Some((*id, app.asset(*id)?.path.clone())))
-        .collect()
-}
 #[test]
-fn membership_survives_settings_roundtrip() {
+fn membership_comes_from_catalog() {
     let (mut app, ids) = crate::smoke_helpers::app_with_photos(3);
-    let dir = tempfile::tempdir().unwrap();
-    app.settings_flow.settings_path = Some(dir.path().join("user.json"));
-    let mut albums = Albums::default();
-    albums.groups.push(("Birds".into(), paths(&app, &ids[..2])));
-    assert!(save(&mut app, &albums));
+    db::create(&app.session.catalog, "Birds", &ids[..2]).unwrap();
+    refresh(&mut app);
     let mut groups = Vec::new();
     extend(&app, &app.visible_assets_ordered(), &mut groups);
     open(&mut app, &groups[0]);
     assert_eq!(app.visible_asset_ids().len(), 2);
+    db::add(&app.session.catalog, 1, &ids[2..]).unwrap();
+    refresh(&mut app);
+    assert_eq!(app.visible_asset_ids().len(), 3);
+}
+
+#[test]
+fn upgrades_previous_preferences_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.rpedb");
+    let cat = Catalog::open(&path).unwrap();
+    let photo = crate::smoke_helpers::fake_asset_n(1);
+    let id = cat.insert_asset(&photo).unwrap();
+    let mut app = RpeApp::new_with_settings_path(cat, Some(dir.path().join("local.json")));
+    let key = format!(
+        "collections.v1.{}",
+        path.display().to_string().replace('\\', "/")
+    );
+    let old = serde_json::json!({"groups":[["Birds",{id.to_string():photo.path}]],"aliases":{"Untracked":"Old imports"}});
+    app.settings_flow.settings.extra.insert(key, old);
+    app.persist_settings().unwrap();
+    drop(app);
+    let app = RpeApp::new_with_settings_path(
+        Catalog::open(&path).unwrap(),
+        Some(dir.path().join("local.json")),
+    );
+    assert!(app.catalog_flow.albums.groups[&1].1.contains(&id));
+    let backup = rpe_catalog::list_backups(&path).unwrap().remove(0);
+    let copy = Catalog::open(&backup.path).unwrap();
+    assert_eq!(db::list(&copy).unwrap(), app.catalog_flow.albums);
+    drop(copy);
+    db::rename(&app.session.catalog, 1, "Owls").unwrap();
+    drop(app);
+    let app = RpeApp::new_with_settings_path(
+        Catalog::open(&path).unwrap(),
+        Some(dir.path().join("fresh.json")),
+    );
+    assert_eq!(app.catalog_flow.albums.groups[&1].0, "Owls");
+    assert_eq!(alias(&app, ImportFilter::Untracked).unwrap(), "Old imports");
 }
