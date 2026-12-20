@@ -4,7 +4,7 @@ use crate::denoise_preview::{DenoiseFailure, DenoiseStatus};
 use rpe_ai::denoise_store;
 use rpe_core::{denoise_color::DenoiseColor, AiPlate, ImageMetadata, WorkingImage};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
@@ -27,6 +27,13 @@ struct Job {
     obsolete: bool,
 }
 struct Permit(Arc<DenoiseGate>);
+impl Permit {
+    fn try_acquire(gate: &Arc<DenoiseGate>) -> Option<Self> {
+        gate.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self(gate.clone()))
+    }
+}
 impl Drop for Permit {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
@@ -36,6 +43,37 @@ impl Drop for Job {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
+}
+
+const MAX_PIXELS: usize = 128_000_000;
+
+/// Runs on the serial export thread. Wait for any active preview or download,
+/// then reuse its verified session. Never download or borrow a preview plate.
+pub(super) fn export_plate(
+    gate: &Arc<DenoiseGate>,
+    dir: &Path,
+    head: &WorkingImage,
+    metadata: &ImageMetadata,
+) -> Result<AiPlate, String> {
+    let dims = (head.width, head.height);
+    if dims.0.saturating_mul(dims.1) > MAX_PIXELS {
+        return Err("This photo is too large for AI denoise.".into());
+    }
+    let _permit = loop {
+        if let Some(permit) = Permit::try_acquire(gate) {
+            break permit;
+        }
+        thread::sleep(std::time::Duration::from_millis(50));
+    };
+    run_job(
+        dir,
+        false,
+        Arc::new(AtomicBool::new(false)),
+        (head.camera_rgb(), dims, DenoiseColor::new(metadata)),
+        gate,
+        |_| {},
+    )
+    .map_err(|failure| format!("{} Check Denoise in Develop.", failure.reason))
 }
 
 pub(super) struct DenoiseCache {
@@ -196,7 +234,7 @@ impl DenoiseCache {
             return;
         }
         let dims = (head.width, head.height);
-        if dims.0.saturating_mul(dims.1) > 128_000_000 {
+        if dims.0.saturating_mul(dims.1) > MAX_PIXELS {
             self.status = DenoiseStatus::Unavailable(DenoiseFailure::new(
                 "This photo is too large for AI denoise.",
                 "Denoise supports up to 128 megapixels.",
@@ -204,14 +242,9 @@ impl DenoiseCache {
             ));
             return;
         }
-        if self
-            .gate
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        let Some(permit) = Permit::try_acquire(&self.gate) else {
             return;
-        }
-        let permit = Permit(self.gate.clone());
+        };
         let gate = self.gate.clone();
         let input = head.camera_rgb().to_vec();
         let color = DenoiseColor::new(metadata);

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "500",
+  "section": "Fixed",
+  "area": "Export",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "JPEG exports now include AI Denoise when it’s enabled for a photo."
+}

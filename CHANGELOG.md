@@ -28,6 +28,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 
 ## 0.5.0 - 2026-12-05
