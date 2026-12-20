@@ -154,8 +154,8 @@ pub(crate) fn import_cell(
     ui: &mut egui::Ui,
     thumbs: &mut ThumbStore,
     cand: &rpe_catalog::ScanCandidate,
-    checked: &mut bool,
-) {
+    mut checked: bool,
+) -> egui::Response {
     let cell_w = 150.0;
     let thumb_h = 100.0;
     let name = cand
@@ -172,7 +172,7 @@ pub(crate) fn import_cell(
             // equivalent gate all along.
             let cell_visible = ui.is_rect_visible(ui.max_rect());
             let (tex, pending) = thumbs.lookup(ThumbKey::Path(cand.path.clone()), cell_visible);
-            let clicked = if let Some(tex) = tex {
+            let thumb = if let Some(tex) = tex {
                 let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, thumb_h));
                 let mut img =
                     egui::Image::new(SizedTexture::new(tex.id(), size)).maintain_aspect_ratio(true);
@@ -180,33 +180,33 @@ pub(crate) fn import_cell(
                     // Grayed like Lightroom's suspected duplicates.
                     img = img.tint(egui::Color32::from_gray(100));
                 }
-                ui.add(egui::Button::image(img).selected(*checked))
+                ui.add(egui::Button::image(img).selected(checked))
                     .on_hover_text(&name)
-                    .clicked()
             } else {
                 let label = if pending { "…" } else { "(no preview)" };
                 ui.add_sized(
                     egui::vec2(cell_w, thumb_h),
-                    egui::Button::new(label).selected(*checked),
+                    egui::Button::new(label).selected(checked),
                 )
                 .on_hover_text(&name)
-                .clicked()
             };
 
+            // The selection controller handles image and checkbox activation
+            // together, including Shift, so only toggle a local copy here.
+            let check = ui
+                .add_enabled_ui(!cand.already_imported, |ui| {
+                    crate::v2::import_check(ui, &mut checked, truncate(&name, 16))
+                })
+                .inner
+                .on_hover_text(&name);
             if cand.already_imported {
-                let mut dummy = false;
-                ui.add_enabled_ui(false, |ui| {
-                    crate::v2::toggle(ui, &mut dummy, truncate(&name, 16))
-                });
                 ui.small("already in catalog");
-            } else {
-                crate::v2::toggle(ui, checked, truncate(&name, 16));
-                if clicked {
-                    *checked = !*checked;
-                }
             }
-        });
-    });
+            thumb.union(check)
+        })
+        .inner
+    })
+    .inner
 }
 
 /// Human-readable file size for the import summary.

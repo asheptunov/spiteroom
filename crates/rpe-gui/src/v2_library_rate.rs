@@ -270,7 +270,7 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
     let mut action = None;
     let multi = app.session.selection_len() > 1;
     let library = app.session.module() == Module::Library;
-    ui.spacing_mut().item_spacing.x = 1.;
+    ui.spacing_mut().item_spacing.x = 0.;
     ui.spacing_mut().button_padding.x = 4.;
     ui.spacing_mut().interact_size.y = 36.;
     let w = ui.available_width();
@@ -284,7 +284,7 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
         13.
     };
     let spacing = if w > 440. { 14. } else { 8. };
-    let inset = 0.;
+    let actions = if library { 32. } else { 32. + 10. + 34. };
     let reserve = spacing
         * (if narrow {
             1.
@@ -293,14 +293,12 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
         } else {
             3.
         });
-    let width =
-        ((w - reserve - 2. * inset - 78. - if multi { 42. } else { 0. }) / count).clamp(18., 36.);
+    let width = ((w - reserve - actions - if multi { 42. } else { 0. }) / count).clamp(18., 36.);
     ui.horizontal(|ui| {
         if multi {
             ui.label(format!("×{}", app.session.selection_len()))
                 .on_hover_text("Apply to all selected photos");
         }
-        ui.add_space(inset);
         let mut track = Track::start(ui);
         for n in 1..=5 {
             let on = n <= rating;
@@ -324,13 +322,17 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
             ui.add_space(spacing);
             swatches(ui, width, Some(label), &mut action);
         }
-        ui.add_space(spacing);
+        ui.add_space((ui.available_width() - actions).max(spacing));
         ui.add_enabled_ui(rating > 0 || multi, |ui| {
-            if crate::v2::icon(ui, "Clear rating", "restore").clicked() {
+            if crate::v2::icon(ui, "Clear rating", "restore")
+                .on_disabled_hover_text("Clear rating (already unrated)")
+                .clicked()
+            {
                 action = Some(Action::Rate(0));
             }
         });
         if !library {
+            ui.add_space(10.);
             let mut advance = Track::start(ui);
             let enabled = app.review.advance && !app.review.queue.is_empty();
             let clicked = control(ui, 34., "Auto-advance", enabled, &mut advance, |p, r, c| {

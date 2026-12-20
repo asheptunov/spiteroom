@@ -273,7 +273,39 @@ pub(crate) fn adjustment_row(ui: &mut Ui, label: &str, slider: egui::Slider<'_>)
         widgets.inactive.bg_fill = Color32::from_gray(112);
         widgets.hovered.bg_fill = Color32::from_gray(208);
         widgets.active.bg_fill = Color32::WHITE;
-        ui.add(slider).labelled_by(caption.id)
+        let colors = match label {
+            "Temp (K)" | "Temp" => Some([
+                Color32::from_rgb(91, 157, 255),
+                Color32::from_rgb(255, 171, 65),
+            ]),
+            "Tint" => Some([
+                Color32::from_rgb(90, 198, 110),
+                Color32::from_rgb(222, 105, 210),
+            ]),
+            _ => None,
+        };
+        if let Some(colors) = colors {
+            widgets.inactive.bg_fill = Color32::TRANSPARENT;
+            let rail = ui.painter().add(egui::Shape::Noop);
+            let response = ui.add(slider.trailing_fill(false)).labelled_by(caption.id);
+            let start = response.rect.left_center();
+            let width = ui.spacing().slider_width;
+            let mut mesh = egui::Mesh::default();
+            for (i, color) in [colors[0], Color32::from_gray(165), colors[1]]
+                .into_iter()
+                .enumerate()
+            {
+                let x = width * 0.5 * i as f32;
+                for y in [-2., 2.] {
+                    mesh.colored_vertex(start + egui::vec2(x, y), color);
+                }
+            }
+            mesh.indices.extend([0, 1, 2, 1, 2, 3, 2, 3, 4, 3, 4, 5]);
+            ui.painter().set(rail, egui::Shape::mesh(mesh));
+            response
+        } else {
+            ui.add(slider).labelled_by(caption.id)
+        }
     })
     .inner
 }

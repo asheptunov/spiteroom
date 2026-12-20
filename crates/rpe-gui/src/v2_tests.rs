@@ -396,7 +396,7 @@ fn gallery_uses_monitor_scale_once_and_restores_classic() {
             let body = egui::TextStyle::Body.resolve(ui.style());
             assert_eq!(body.size, 16.);
             assert!(ui.heading("Library").rect.height() > ui.label("Photo").rect.height());
-            assert!(ui.button("Open photo").rect.height() >= 34.);
+            assert!(ui.button("Open photo(s)").rect.height() >= 34.);
             #[cfg(windows)]
             if std::path::Path::new("C:/Windows/Fonts/segoeui.ttf").exists() {
                 ui.fonts(|f| assert_eq!(f.definitions().families[&body.family][0], "system"));
@@ -450,4 +450,21 @@ fn arcs_enter_crop_directly_from_masking() {
     click(&mut h, pos2(1225., 410.));
     assert!(h.state().crop_edit().is_none());
     assert_eq!(h.state().develop.working().crop.unwrap().width, 0.68);
+}
+
+#[test]
+fn back_button_fades_with_the_photo_title() {
+    let (mut app, _) = app_with_photos(1);
+    let ctx = egui::Context::default();
+    enable(&ctx, true);
+    for visible in [true, false] {
+        let output = ctx.run_ui(Default::default(), |ui| {
+            ui.set_opacity(f32::from(visible));
+            header(&mut app, ui, true);
+        });
+        let back = output.shapes.iter().any(|entry| {
+            matches!(&entry.shape, egui::Shape::Circle(c) if c.center.x < 90. && c.radius >= 15. && c.fill.a() > 0)
+        });
+        assert_eq!(back, visible);
+    }
 }

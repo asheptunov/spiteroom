@@ -219,7 +219,7 @@ fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
         if ui
             .add_enabled(
                 app.session.active_id().is_some(),
-                egui::Button::new("Open photo"),
+                egui::Button::new("Open photo(s)"),
             )
             .clicked()
         {
@@ -263,16 +263,31 @@ fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
     let gap = (inner.top() - outer.top()).max(0.);
     child.data_mut(|d| d.insert_temp(egui::Id::new("gallery padding"), gap));
     draw(&mut child);
+}
+
+// Only cover content that actually scrolled into the margin. Fade into the
+// workspace color, since the glass panel color leaves a visible band on it.
+fn fade_edges(ui: &egui::Ui, outer: egui::Rect, gap: f32, height: f32) {
     if gap < 1. {
         return;
     }
-    for y in [0., 1.] {
+    let inner = outer.shrink2(egui::vec2(0., gap));
+    let content = egui::Rect::from_min_size(
+        ui.max_rect().min + egui::vec2(0., gap),
+        egui::vec2(ui.available_width(), height),
+    );
+    let table = crate::v2::workspace_frame(ui.ctx()).fill;
+    for (occupied, points) in [
+        (content.top() < inner.top(), [outer.top(), inner.top()]),
+        (
+            content.bottom() > inner.bottom(),
+            [outer.bottom(), inner.bottom()],
+        ),
+    ] {
+        if !occupied {
+            continue;
+        }
         let mut mesh = egui::Mesh::default();
-        let points = if y == 0. {
-            [outer.top(), inner.top()]
-        } else {
-            [outer.bottom(), inner.bottom()]
-        };
         for (at, color) in [
             points[0],
             egui::lerp(points[0]..=points[1], 0.55),
@@ -280,15 +295,11 @@ fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
         ]
         .into_iter()
         .zip([
-            crate::v2::glass_color(ui.ctx(), 255),
-            if crate::v2::light(ui.ctx()) {
-                egui::Color32::from_gray(237).gamma_multiply(0.84)
-            } else {
-                egui::Color32::from_rgb(33, 33, 35).gamma_multiply(0.84)
-            },
+            table,
+            table.gamma_multiply(0.84),
             egui::Color32::TRANSPARENT,
         ]) {
-            for x in [inner.left(), inner.right()] {
+            for x in [content.left(), content.right()] {
                 mesh.colored_vertex(egui::pos2(x, at), color);
             }
         }
@@ -296,7 +307,7 @@ fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
         mesh.add_triangle(2, 1, 3);
         mesh.add_triangle(2, 3, 4);
         mesh.add_triangle(4, 3, 5);
-        ui.painter().add(mesh);
+        ui.painter_at(content).add(mesh);
     }
 }
 
