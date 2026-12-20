@@ -50,7 +50,7 @@ fn local_settings(amount: f32) -> DevelopSettings {
     }
 }
 
-pub(super) fn support(settings: &DevelopSettings, ds: usize) -> usize {
+pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -> usize {
     if settings.process_version == ProcessVersion::V1 || settings.ai_denoise.enabled {
         return 0;
     }
@@ -69,7 +69,14 @@ pub(super) fn support(settings: &DevelopSettings, ds: usize) -> usize {
         };
     }
     if denoise::effective_luma_amount(settings.luma_nr) > 0. || local > 0. {
-        dct::SUPPORT
+        // Reserve the entire filter footprint while Luminance is active.
+        // Native windows keep their geometry both across the 60% knee
+        // and when switching the same X-Trans edit between reconstructions.
+        if raw.metadata.cfa_dims() == (6, 6) && demosaic::supported(&raw.metadata) {
+            dct::WIDE_SUPPORT
+        } else {
+            dct::SUPPORT
+        }
     } else {
         0
     }

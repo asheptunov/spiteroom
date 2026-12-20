@@ -75,7 +75,7 @@ fn edge_x_trans_reduces_dark_flat_variation_and_keeps_coherent_detail() {
     };
     use dct::Spectrum::{EdgeXTrans, White};
     // Leave low settings and explicit detail/contrast retention alone.
-    for (amount, detail, contrast) in [(0.5, 0., 0.), (1., 1., 0.), (1., 0., 1.)] {
+    for (amount, detail, contrast) in [(0.5, 0., 0.), (0.6, 0., 0.), (1., 1., 0.), (1., 0., 1.)] {
         assert!(
             compare(White, amount, detail, contrast)
                 == compare(EdgeXTrans, amount, detail, contrast)
@@ -106,7 +106,7 @@ fn edge_x_trans_reduces_dark_flat_variation_and_keeps_coherent_detail() {
     let new = measure(EdgeXTrans);
     println!("Dark patch at 3 and 6 px, 6 and 24 px texture, previous {old:?}, current {new:?}");
     for i in 0..2 {
-        assert!(old[i] > 0. && new[i] < 0.95 * old[i]);
+        assert!(old[i] > 0. && new[i] < 0.90 * old[i]);
         assert!(old[i + 2] > 0. && new[i + 2] > 0.97 * old[i + 2]);
     }
 }
@@ -159,4 +159,61 @@ fn edge_x_trans_local_and_global_noise_match_inside_native_crops() {
             }
         }
     }
+}
+
+#[test]
+fn edge_x_trans_knee_reuses_the_same_native_window_and_preserves_mask_edges() {
+    let mut raw = chart();
+    let cpu = CpuRenderer::default();
+    let mut s = settings();
+    let window = (21, 19, 89, 87);
+    let (x, y, w, h) = window;
+    let params = viewport::params(&raw, &s, window).unwrap();
+    assert_eq!(params.region, Some((x - 11, y - 11, w + 22, h + 22)));
+    let head = cpu
+        .working_image_for_settings(&raw, &params, &s, None)
+        .unwrap();
+    let verify = |edit: &DevelopSettings| {
+        assert_eq!(viewport::params(&raw, edit, window).unwrap(), params);
+        let patch = viewport::render_checked(&cpu, &head, &raw, edit, window, None)
+            .unwrap()
+            .unwrap();
+        let full = cpu.render(&raw, edit, &RenderParams::full()).unwrap().image;
+        for (j, row) in patch.rgba.chunks_exact(w * 4).enumerate() {
+            let start = ((y + j) * W + x) * 4;
+            assert_eq!(row, &full.rgba[start..start + w * 4]);
+        }
+        patch.rgba
+    };
+    let mut previous: Option<Vec<u8>> = None;
+    for amount in [59., 60., 61.] {
+        s.luma_nr = amount;
+        let current = verify(&s);
+        if let Some(before) = previous {
+            assert!(current.iter().zip(before).all(|(a, b)| a.abs_diff(b) <= 1));
+        }
+        previous = Some(current);
+    }
+    s.luma_nr = 0.;
+    s.masks.push(Mask {
+        name: None,
+        components: vec![MaskComponent::new(MaskGeometry::Rect {
+            min: [0.10, 0.12],
+            max: [0.9, 0.92],
+            feather: 0.25,
+        })],
+        adjustments: LocalAdjustments {
+            noise: 100.,
+            ..Default::default()
+        },
+        opacity: 0.8,
+        invert: false,
+    });
+    verify(&s);
+    s.edge_demosaic = false;
+    assert_eq!(viewport::params(&raw, &s, window).unwrap(), params);
+    raw.metadata.cfa_pattern = "RGGB".into();
+    raw.metadata.black_levels = vec![0.; 4];
+    s.edge_demosaic = true;
+    assert_eq!(support(&raw, &s, 1), 7);
 }

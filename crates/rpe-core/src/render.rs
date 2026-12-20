@@ -792,7 +792,7 @@ fn padded_region(
     settings: &DevelopSettings,
     params: &RenderParams,
 ) -> (RenderParams, Option<viewport::Window>) {
-    let pad = spatial_support(settings, params.downsample);
+    let pad = spatial_support(raw, settings, params.downsample);
     match params.region {
         Some((rx, ry, w, h)) if pad > 0 => {
             let ds = params.downsample.max(1);
@@ -1875,9 +1875,9 @@ impl SharpenPass {
 /// then global sharpening sees their output. Their supports add even if
 /// some masks do not directly touch the requested area.
 /// Both paths include the support of upstream manual noise reduction.
-fn spatial_support(s: &DevelopSettings, downsample: usize) -> usize {
+fn spatial_support(raw: &DecodedRaw, s: &DevelopSettings, downsample: usize) -> usize {
     if s.uses_float_sharpen() {
-        return float_sharpen::support(s, downsample) + manual::support(s, downsample);
+        return float_sharpen::support(s, downsample) + manual::support(raw, s, downsample);
     }
     let global = match sharpen_sigma(&s.sharpen, downsample) {
         Some(sigma) if sigma >= MIN_SHARPEN_SIGMA => gaussian_half_width(sigma) + 1,
@@ -1894,7 +1894,7 @@ fn spatial_support(s: &DevelopSettings, downsample: usize) -> usize {
     } else {
         0
     };
-    global + local + manual::support(s, downsample)
+    global + local + manual::support(raw, s, downsample)
 }
 
 /// The sharpen pass's Gaussian sigma at `downsample` — the full-resolution

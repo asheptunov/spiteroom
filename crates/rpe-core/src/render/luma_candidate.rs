@@ -34,7 +34,7 @@ pub fn render_luma_candidate(
     let trim = params.region.map(|(x, y, w, h)| {
         let (_, _, width, height) = roi(raw);
         let (x, y, w, h) = clamp_region(width, height, x, y, w, h);
-        let pad = dct::SUPPORT + spatial_support(settings, 1);
+        let pad = dct::SUPPORT + spatial_support(raw, settings, 1);
         let (dx, dy) = (x.min(pad), y.min(pad));
         padded.region = Some((x - dx, y - dy, w + dx + pad, h + dy + pad));
         (dx, dy, w.max(1), h.max(1))
@@ -68,8 +68,9 @@ pub fn render_luma_candidate(
 }
 
 /// Like [render_luma_candidate] for a shared 1:1 working image of the same RAW.
-/// Returns the whole supplied window. Include at least seven sensor pixels of
-/// padding on each interior side, plus any sharpening support. For automatically
+/// Returns the whole supplied window. Reserve eleven sensor pixels for
+/// edge-aware X-Trans and seven otherwise. Include that much interior
+/// padding on each side, plus any sharpening support. For automatically
 /// padded, trimmed regional output, use the one-shot function above.
 pub fn render_luma_working(
     renderer: &CpuRenderer,
