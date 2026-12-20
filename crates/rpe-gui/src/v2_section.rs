@@ -26,9 +26,7 @@ pub(crate) fn section_action(
     });
     let shift = (clip.top() - slot.top()).clamp(0., (bottom - slot.bottom()).max(0.));
     let rect = slot.translate(vec2(0., shift));
-    if !rect.intersects(clip) {
-        return;
-    }
+    // Allocate the same child IDs even when the animated panel clips the header.
     let font = egui::FontId::proportional(18.);
     let color = ui.visuals().strong_text_color();
     let galley = ui.painter().layout_no_wrap(title.into(), font, color);

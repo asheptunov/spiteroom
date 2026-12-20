@@ -54,11 +54,10 @@ pub(crate) fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) ->
                 );
             }
             if r.dragged() {
+                // Read pointer state before taking the context data lock.
+                let delta = r.drag_delta().x;
                 ctx.data_mut(|d| {
-                    d.insert_temp(
-                        key,
-                        (width + 2. * r.drag_delta().x).clamp(285., available.x.max(285.)),
-                    )
+                    d.insert_temp(key, (width + 2. * delta).clamp(285., available.x.max(285.)))
                 });
             }
         });
@@ -71,8 +70,7 @@ pub(crate) fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) ->
 }
 
 pub(crate) fn cancel(ui: &mut Ui) -> bool {
-    ui.add(egui::Button::new("Cancel").stroke(Stroke::new(1.2, RED)))
-        .clicked()
+    ui.button("Cancel").clicked()
 }
 
 pub(crate) fn delete(ctx: &Context, n: usize) -> Option<DeleteChoice> {
@@ -103,10 +101,13 @@ pub(crate) fn delete(ctx: &Context, n: usize) -> Option<DeleteChoice> {
             }
             let destructive = egui::Button::new(
                 RichText::new("Delete from Disk")
-                    .color(Color32::WHITE)
+                    .color(if v2::light(ctx) {
+                        Color32::from_rgb(151, 20, 30)
+                    } else {
+                        RED
+                    })
                     .strong(),
             )
-            .fill(Color32::from_rgb(181, 38, 53))
             .stroke(Stroke::new(1., RED));
             if ui.add(destructive).clicked() {
                 choice = Some(DeleteChoice::Disk);
@@ -166,6 +167,13 @@ mod tests {
         h.set_size(vec2(840., 540.));
         h.run_steps(10);
         h.get_by_label("Delete from Disk");
+        let key = Id::new(("dialog width", "Delete 2 selected photos?"));
+        let grip = h.ctx.read_response(key).unwrap().rect.center();
+        crate::smoke_helpers::drag_pointer(&mut h, grip, grip + vec2(25., 0.));
+        assert!(h
+            .ctx
+            .data(|d| d.get_temp::<f32>(key))
+            .is_some_and(|w| w > 520.));
         h.get_by_label("Cancel").click();
         h.run_steps(3);
         assert!(h.state().overlays.delete_prompt.is_none());

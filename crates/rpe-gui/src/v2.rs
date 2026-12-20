@@ -7,7 +7,7 @@ use v2_glass::Side;
 mod controls;
 #[path = "v2_section.rs"]
 mod sections;
-pub(crate) use sections::{section, section_action};
+pub(crate) use sections::section;
 #[path = "v2_lenses.rs"]
 pub(crate) mod lenses;
 #[path = "v2_material.rs"]
@@ -18,7 +18,7 @@ pub(crate) use material::{appearance, glass_color, instant, light, motion};
 mod navigation;
 #[path = "v2_theme.rs"]
 mod theme;
-pub(crate) use controls::{icon, menu, segment, segment_icons, toggle};
+pub(crate) use controls::{icon, segment, segment_icons, toggle};
 pub(crate) fn field<'a>(text: &'a mut dyn egui::TextBuffer) -> egui::TextEdit<'a> {
     egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(11, 7))
 }
@@ -127,13 +127,17 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
             let first = ctx.graphics_mut(|g| g.entry(ui.layer_id()).next_idx());
             if photo {
                 v2_develop::canvas(app, &mut content);
+                crate::v2_library::albums::dialog(app, &ctx);
             } else {
                 v2_library::grid(app, &mut content);
             }
             if !full {
                 navigation::animate(app, ui, first, inner);
                 v2_glass::prepare(app, &ctx, photo);
-                header(app, ui, photo);
+                ui.scope(|ui| {
+                    ui.set_opacity(v2_glass::visibility(&ctx));
+                    header(app, ui, photo);
+                });
                 let labels = if !photo {
                     ["Browse", "Filter", "Properties", "Review & compare"]
                 } else {
@@ -144,6 +148,7 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
                 } else {
                     v2_library::gallery_actions(app)
                 };
+                crate::v2_develop::resets::availability(app, &ctx);
                 let clicked = v2_glass::show(
                     ui,
                     photo,
@@ -285,21 +290,6 @@ use measuring::grid;
 #[cfg(test)]
 #[path = "v2_tests.rs"]
 mod tests;
-pub(crate) fn header_edge(ui: &egui::Ui, bar: egui::Rect) {
-    let mut mesh = egui::Mesh::default();
-    for (offset, alpha) in [(0., 175), (12., 0)] {
-        for x in [bar.left(), bar.right()] {
-            mesh.colored_vertex(
-                egui::pos2(x, bar.bottom() + offset),
-                glass_color(ui.ctx(), alpha),
-            );
-        }
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(2, 1, 3);
-    ui.painter().add(mesh);
-}
-
 pub(crate) fn depart(ctx: &egui::Context) {
     if !crate::v2::enabled(ctx) || !crate::v2::motion(ctx) {
         return;
@@ -316,4 +306,13 @@ pub(crate) fn depart(ctx: &egui::Context) {
         }
         p.rect_filled(rect, 0, crate::v2::glass_color(ctx, (220. * t) as u8));
     }
+}
+
+pub(crate) fn menu(ui: &mut Ui) {
+    if !enabled(ui.ctx()) {
+        return;
+    }
+    ui.spacing_mut().button_padding = vec2(12., 5.);
+    ui.spacing_mut().item_spacing = vec2(6., 3.);
+    ui.spacing_mut().interact_size.y = 33.;
 }

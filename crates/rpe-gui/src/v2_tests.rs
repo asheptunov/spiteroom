@@ -174,7 +174,7 @@ fn appearance_controls_change_gallery_style_and_restore_classic() {
 fn larger_interface_keeps_photo_zoom_and_restores_classic_scale() {
     let (app, _) = app_with_photos(2);
     let mut h = gallery(app);
-    primary_clicks(&mut h, pos2(160., 125.), 2);
+    primary_clicks(&mut h, pos2(160., 175.), 2);
     h.get_by_label("File").click();
     h.run();
     h.get_by_label("Settings").click();
@@ -194,7 +194,7 @@ fn larger_interface_keeps_photo_zoom_and_restores_classic_scale() {
 fn side_buttons_restore_the_open_photo_and_branch_on_new_navigation() {
     let (app, _) = app_with_photos(4);
     let mut h = gallery(app);
-    primary_clicks(&mut h, pos2(165., 145.), 2);
+    primary_clicks(&mut h, pos2(165., 200.), 2);
     let id = h.state().session.active_id();
     let travel = |h: &mut Harness<'static, RpeApp>, button| {
         for pressed in [true, false] {
@@ -215,7 +215,7 @@ fn side_buttons_restore_the_open_photo_and_branch_on_new_navigation() {
     assert_eq!(h.state().session.module(), Module::Develop);
     assert_eq!(h.state().session.active_id(), id);
     travel(&mut h, egui::PointerButton::Extra1);
-    primary_clicks(&mut h, pos2(390., 145.), 2);
+    primary_clicks(&mut h, pos2(390., 200.), 2);
     h.run_steps(12);
     assert_ne!(h.state().session.active_id(), id);
     assert!(!navigation::can_forward(h.state(), &h.ctx));
@@ -225,7 +225,7 @@ fn side_buttons_restore_the_open_photo_and_branch_on_new_navigation() {
 fn size_shortcuts_do_not_zoom_the_photo() {
     let (app, _) = app_with_photos(1);
     let mut h = gallery(app);
-    primary_clicks(&mut h, pos2(165., 145.), 2);
+    primary_clicks(&mut h, pos2(165., 200.), 2);
     let mods = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
     for key in [egui::Key::Plus, egui::Key::Equals, egui::Key::Minus] {
         h.key_press_modifiers(mods, key);
@@ -251,7 +251,7 @@ fn empty_library_offers_import() {
 fn full_screen_and_original_hold_preserve_the_working_edit() {
     let (app, _) = app_with_photos(2);
     let mut h = gallery(app);
-    primary_clicks(&mut h, pos2(160., 125.), 2);
+    primary_clicks(&mut h, pos2(160., 175.), 2);
     h.state_mut().develop.working_mut().shadows = 36.;
     h.state_mut().stage_working(DevelopAction::Auto);
     h.step();
@@ -344,15 +344,15 @@ fn zoom_pan_and_fit_on_the_inset_canvas() {
 fn real_lens_drags_shadows_without_moving_the_active_rail() {
     let (app, _) = app_with_photos(2);
     let mut h = gallery(app);
-    primary_clicks(&mut h, pos2(160., 125.), 2);
-    h.event(egui::Event::PointerMoved(pos2(1225., 410.)));
+    primary_clicks(&mut h, pos2(160., 175.), 2);
+    primary_clicks(&mut h, pos2(1225., 410.), 1);
     h.run_steps(30);
     let rail = |h: &Harness<'static, RpeApp>| {
         h.get_by_role_and_label(egui::accesskit::Role::Slider, "Shadows")
             .rect()
     };
     let rect = rail(&h);
-    assert!(rect.right() < 1280. && rect.left() > 800.);
+    assert!(rect.right() < 1280. && rect.left() > 710.);
     let from = rect.center();
     let to = from + vec2(rect.width() * 0.2, 0.);
     let press = |pos, pressed| egui::Event::PointerButton {
@@ -422,7 +422,7 @@ fn gallery_uses_monitor_scale_once_and_restores_classic() {
 fn arcs_enter_crop_directly_from_masking() {
     let (app, _) = app_with_photos(2);
     let mut h = gallery(app);
-    primary_clicks(&mut h, pos2(160., 125.), 2);
+    primary_clicks(&mut h, pos2(160., 175.), 2);
     let click = |h: &mut Harness<'static, RpeApp>, pos| {
         h.event(egui::Event::PointerMoved(pos));
         for pressed in [true, false] {

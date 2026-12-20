@@ -126,12 +126,21 @@ pub(super) fn collection(
     ) {
         let m = ui.input(|i| i.modifiers);
         select_groups(app, groups, group, m.shift, m.command);
-        open = opens(ui, response, group.ids[0], true);
+        // Two collections can share a cover photo.
+        open = opens(ui, response, response.id.value() as i64, true);
     }
     response.context_menu(|ui| {
         crate::v2::menu(ui);
         if ui.button("Open collection").clicked() {
             open = true;
+            ui.close();
+        }
+        if ui.button("Rename collection…").clicked() {
+            app.review.add = Some(albums::Dialog::Name(
+                Some(group.filter),
+                group.name.clone(),
+                vec![],
+            ));
             ui.close();
         }
         let targets = if app.session.is_selected(group.ids[0]) {
@@ -152,7 +161,7 @@ pub(super) fn collection(
     if open {
         ui.data_mut(|d| d.insert_temp(Id::new("gallery activation rect"), response.rect));
         app.session.select_single(group.ids[0]);
-        app.set_library_filter(Some(LibraryFilter::Import(group.filter)));
+        albums::open(app, group);
     }
 }
 

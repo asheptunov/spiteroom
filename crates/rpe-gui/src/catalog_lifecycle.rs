@@ -1,5 +1,7 @@
 //! Startup resolution and catalog transitions, outside the frame renderer.
 use super::*;
+#[path = "catalog_schedule.rs"]
+pub(crate) mod schedule;
 use catalog_flow::{CatalogPreferences, CatalogRequest};
 
 pub(crate) fn startup(
@@ -23,13 +25,15 @@ pub(crate) fn open_path(path: &Path, create: bool) -> Result<(Catalog, OpenRepor
         ensure_catalog_parent(&path).map_err(|e| e.to_string())?;
         Catalog::open_with_report(&path).map_err(|e| e.to_string())
     } else {
-        rpe_catalog::management::open_existing(&path).map_err(|e| e.to_string())
+        rpe_catalog::management::open_scheduled(&path, schedule::backup(&path))
+            .map_err(|e| e.to_string())
     }
 }
 
 pub(crate) fn remember(app: &mut RpeApp) {
     if let Some(path) = app.session.catalog.path().map(Path::to_path_buf) {
         logging::log_line(format!("opened catalog: {}", path.display()));
+        schedule::deep(app, &path);
         if let Err(e) = app
             .catalog_flow
             .preferences

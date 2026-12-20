@@ -112,3 +112,34 @@ Use this checklist with motion and blur both enabled and disabled. Check narrow 
 - Confirm the clipping indicators on fractional DPI. Histogram bars and triangles now share pixel-rounded bounds.
 - Try the mask reorder preview. Dragging displays the thumbnail and animates the insertion line. Rows change order on release. Check long lists and scrolling the selected tool independently.
 - Verify motion at zero and at maximum. Image movement applies to a fitted photo, with a stationary canvas during precision tools and comparison.
+
+## Prism QA pass
+
+Track each row through implementation, automated verification and hands-on checks. Exercise the preview at 100% and 150%, reduced motion and blur off.
+
+| Area | Acceptance |
+|---|---|
+| Gallery | Center the first row and side gutters between lenses. Dim and soften scrolled edges. Keep Review centered between Add and Delete. Background menus support import and new collections. Rename collections and create from selected photos. |
+| Tags | Assign existing or new tags via context menu. Use a collapsible list, empty state, removable pills, stable inline rename and optional persistent confirmation. Share rating controls. |
+| Settings | Right-align startup and switch controls. Pad crumbs. Match sticky glass to background. Crossfade content. Capture one shortcut with live keycaps, Escape and validation. |
+| Catalog | Copy and refresh icons by paths, right-aligned folder and integrity actions. Separate schedules and backups with relative dates, restore and empty state. Check configurable backup and integrity cadence. |
+| Support | Recent check status, refresh, version and SHA. Label diagnostic exports. List dismissed and active reports, review, show folder, mark read or unread, track send attempts and delete. No automatic sending. |
+| Safety | Reproduce delete resize lock. Sweep modal close and Escape, toast close placement, neutral cancel, red outline deletes, opt-out warning policy. |
+| Lenses | Default click-to-open and no pin. Toggle on second click. Fix keyboard focus versus hover and red debug flashes. Save panel sizes and pins, restore auto sizing and reset layout. Fade title and navigation too. |
+| Editor | Stronger moving shadows, correct cropped previews. Disable unavailable navigation. Rate alignment, auto advance toggle and reset. Versions reset and inline creation. Disable unchanged resets. Accessible Before toggle. |
+| Scopes | Independent views, orientation switch, centered toggles, drag ordering and scalable waveform. |
+| Detail | AI, manual and sharpening sections in order. Download icon, concise copy, slim progress with totals and ETA, icon retry. Gate amount on success. |
+| Masks and crop | Stable name height. Mask properties for opacity and combine. Shared stacked sliders and label help. Review mutually exclusive modes and crop auto-apply. |
+| Color | One-line white balance and picker. Collapsible color grading and one-line bands. |
+| Transfer | Export close, singular count and quality. Selective copy and paste edits from editor, gallery and strip with keyboard bindings and multiple targets. |
+
+### Prism verification and remaining checks
+
+- Windows GUI suite passed 695 tests. Includes an actual resize drag through the delete dialog, layout round trip, multi-target edit transfer and preservation of excluded edits. The resize handler previously queried pointer input inside a context write lock.
+- Exercise the gallery with a long collection. First row and side gutters reserve lens space. Edges dim on scroll. Check perceived softness at both scale factors. Review expands centrally with Add and Delete on either side.
+- Personal collections and names are local settings keyed by catalog path. Moving a catalog or relinking files can break membership. Catalog backups do not include these preferences. A portable collection schema remains open.
+- Click a side lens again or click an expanded title to collapse. Top and bottom panels replace their handles. Double-click a grip to fit content. Pins and sizes persist separately for the grid and photo. Verify clip animations in a debug build and check hover after dismissing Crop and Masks with Escape.
+- In Settings, try capturing a chord and cancelling with Escape. Backup and deep integrity schedules run when opening a catalog. Quick checks and pre-migration backups are independent. Review dismissed reports without changing their state. Sending requires confirmation through Review. Sent receipts stay sent. Only tag rename and undoable edit resets support skipping warnings.
+- Select Copy edits with Ctrl+Shift+B on Windows or Command+Shift+B on macOS. Choose groups, select targets and paste with Ctrl+Shift+P or Command+Shift+P. The clipboard lasts for the session. Check a non-primary version and a rotated RAW preview. Embedded preview orientation and the white balance picker on highly stylized rendered RGB need visual checks.
+- Drag scope labels onto their destination scopes. Waveform resolution adapts in steps. Histogram bins stay fixed. Check readability at 150% and with motion and blur disabled.
+- Keep explicit crop confirmation while masking also limits access to Versions. Before is a toggle. Confirm this interaction with touch. Test AI download interruption and retry with a real model. No live crash submissions or destructive operations on a user catalog are part of these checks.

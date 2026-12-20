@@ -34,11 +34,17 @@ pub(super) fn show(
             vec2(42., outer.center().y - anchor.y),
         ),
         Side::Right | Side::Detail | Side::Crop if photo => (
-            if side == Side::Crop { 320. } else { 350. },
+            if side == Side::Crop {
+                320.
+            } else if side == Side::Right {
+                435.
+            } else {
+                350.
+            },
             Align2::RIGHT_CENTER,
             vec2(-42., outer.center().y - anchor.y),
         ),
-        Side::Left => (305., Align2::LEFT_CENTER, vec2(-23., 0.)),
+        Side::Left => (305., Align2::LEFT_CENTER, vec2(42., 0.)),
         Side::Top if photo => (
             320.,
             Align2::CENTER_TOP,
@@ -50,8 +56,12 @@ pub(super) fn show(
             vec2(0., outer.bottom() - 8. - anchor.y),
         ),
         Side::Top => (388., Align2::CENTER_TOP, vec2(0., -23.)),
-        Side::Right => (408., Align2::RIGHT_CENTER, vec2(23., 0.)),
-        Side::Bottom => (520., Align2::CENTER_BOTTOM, vec2(0., 23.)),
+        Side::Right => (408., Align2::RIGHT_CENTER, vec2(-42., 0.)),
+        Side::Bottom => (
+            520.,
+            Align2::CENTER_BOTTOM,
+            vec2(outer.center().x - anchor.x, 23.),
+        ),
         _ => unreachable!("actions have no panel"),
     };
     let bounds = outer.shrink(8.);
@@ -113,7 +123,24 @@ pub(super) fn show(
                 {
                     ui.set_opacity(0.);
                 }
-                ui.label(egui::RichText::new(label).heading().strong());
+                if ui
+                    .add(
+                        egui::Label::new(egui::RichText::new(label).heading().strong())
+                            .sense(egui::Sense::click()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Collapse panel")
+                    .clicked()
+                {
+                    s.dismiss(side);
+                    ctx.request_repaint();
+                }
+                if photo
+                    && side == Side::Versions
+                    && crate::v2::icon(ui, "Create version", "plus").clicked()
+                {
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("new version"), true));
+                }
                 if photo && side == Side::Masks {
                     let add = crate::v2::icon(ui, "Add mask", "plus");
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("mask-add-anchor"), add.id));
@@ -121,7 +148,7 @@ pub(super) fn show(
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if crate::v2::icon(ui, "Close", "close").clicked() {
                         s.dismiss(side);
-                        s.restore = Some(side);
+
                         ctx.request_repaint();
                     }
                     let pinned = s.pinned[side as usize];
@@ -252,7 +279,10 @@ fn resize(
                 ),
             );
         }
-        if r.double_clicked() {
+        if r.clone()
+            .on_hover_text("Drag to resize. Double-click to fit content.")
+            .double_clicked()
+        {
             ui.ctx().data_mut(|d| d.remove::<Vec2>(id));
             ui.ctx().request_repaint();
         }

@@ -68,7 +68,7 @@ impl Side {
             Self::Crop => "Crop & Rotate",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
-            Self::Previous if labels[0] == "Browse" => "Import",
+            Self::Previous if labels[0] == "Browse" => "Add",
             Self::Next if labels[0] == "Browse" => "Delete photos",
             Self::Previous => "Previous photo",
             Self::Next => "Next photo",
@@ -150,6 +150,8 @@ impl Reveal {
                         .unwrap_or(320.)
                 }) * 0.5
                     + 51.
+            } else if !photo {
+                320.
             } else {
                 350.
             };

@@ -21,9 +21,62 @@ fn target(app: &RpeApp) -> Id {
     ))
 }
 
+pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
+    let w = app.develop.working();
+    let d = DevelopSettings::default();
+    let mut detail = w.ai_denoise != d.ai_denoise
+        || w.sharpen != d.sharpen
+        || w.luma_nr != d.luma_nr
+        || w.color_nr != d.color_nr;
+    let mut adjust = w.exposure != d.exposure
+        || w.contrast != d.contrast
+        || w.highlights != d.highlights
+        || w.shadows != d.shadows
+        || w.whites != d.whites
+        || w.blacks != d.blacks
+        || w.vibrance != d.vibrance
+        || w.saturation != d.saturation
+        || w.dehaze != d.dehaze
+        || w.color_grade != d.color_grade
+        || w.profile != d.profile
+        || w.white_balance != d.white_balance;
+    if let Some(e) = app.mask_edit() {
+        adjust = false;
+        detail = false;
+        if let Some(m) = e.active.and_then(|i| w.masks.get(i)) {
+            let mut a = m.adjustments;
+            let base = LocalAdjustments::default();
+            detail =
+                a.sharpness != base.sharpness || a.noise != base.noise || a.dehaze != base.dehaze;
+            a.sharpness = base.sharpness;
+            a.noise = base.noise;
+            a.dehaze = base.dehaze;
+            adjust = a != base;
+        }
+    }
+    let enabled = [
+        (Side::Right, adjust),
+        (Side::Detail, detail),
+        (Side::Masks, !w.masks.is_empty()),
+        (Side::Versions, *w != d),
+        (Side::Crop, w.crop.is_some() || w.orientation.is_some()),
+    ];
+    ctx.data_mut(|data| {
+        for (side, active) in enabled {
+            data.insert_temp(key().with(side), active);
+        }
+    });
+}
 pub(crate) fn header(ui: &mut Ui, side: Side) {
-    if matches!(side, Side::Right | Side::Detail | Side::Masks | Side::Crop)
-        && ui.button(v2::destructive(ui, "Reset")).clicked()
+    if matches!(
+        side,
+        Side::Right | Side::Detail | Side::Masks | Side::Crop | Side::Versions
+    ) && ui
+        .add_enabled(
+            ui.data(|d| d.get_temp::<bool>(key().with(side)).unwrap_or(true)),
+            egui::Button::new(v2::destructive(ui, "Reset")),
+        )
+        .clicked()
     {
         ui.ctx()
             .data_mut(|d| d.insert_temp(key().with("request"), side));
@@ -32,6 +85,7 @@ pub(crate) fn header(ui: &mut Ui, side: Side) {
 
 pub(crate) fn photo_menu(app: &mut RpeApp, ui: &mut Ui, id: AssetId) {
     v2::menu(ui);
+    crate::transfer::menu(app, ui, id);
     if ui
         .button(if app.comparison().toggled_before {
             "Show after"
@@ -131,19 +185,46 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
                 "Remove every edit from this version, including crop, rotation and masks.",
             ),
         };
+        let preference = format!("skip_reset.v1.{:?}.{}", p.side, local.is_some());
+        if app
+            .settings_flow
+            .settings
+            .extra
+            .get(&preference)
+            .and_then(|v| v.as_bool())
+            == Some(true)
+        {
+            ctx.data_mut(|d| d.remove::<Pending>(key()));
+            reset(app, p.side, local);
+            return;
+        }
+        let mut skip = ctx.data(|d| d.get_temp::<bool>(key().with("skip")).unwrap_or_default());
         let mut cancel = false;
         let closed = dialog::surface(ctx, title, |ui| {
             ui.label(description);
             ui.weak("You can undo this change.");
+            v2::toggle(ui, &mut skip, "Don’t ask again for this reset");
             ui.add_space(12.);
             ui.horizontal(|ui| {
                 cancel = dialog::cancel(ui);
                 apply = ui.button(v2::destructive(ui, "Confirm reset")).clicked();
             });
         });
+        ctx.data_mut(|d| d.insert_temp(key().with("skip"), skip));
+        if apply && skip {
+            app.settings_flow
+                .settings
+                .extra
+                .insert(preference.clone(), true.into());
+            if let Err(err) = app.persist_settings() {
+                app.settings_flow.settings.extra.remove(&preference);
+                app.status = err;
+            }
+        }
         closed || cancel || apply
     };
     if close {
+        ctx.data_mut(|d| d.remove::<bool>(key().with("skip")));
         ctx.data_mut(|d| d.remove::<Pending>(key()));
         if apply {
             reset(app, p.side, local);
@@ -197,10 +278,10 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
             next.orientation = None;
         }
         Some(Side::Masks) => next.masks.clear(),
-        None => next = defaults,
+        None | Some(Side::Versions) => next = defaults,
         _ => return,
     }
-    if side.is_none() || side == Some(Side::Masks) {
+    if side.is_none() || matches!(side, Some(Side::Masks | Side::Versions)) {
         app.exit_mask_mode();
     }
     app.develop.replace_working(next, &mut app.canvas);
@@ -214,6 +295,20 @@ mod tests {
     use crate::smoke_helpers::app_in_develop;
     use egui_kittest::{kittest::Queryable, Harness};
 
+    #[test]
+    fn reset_availability_tracks_active_edits() {
+        let (mut app, _) = app_in_develop();
+        let ctx = Context::default();
+        let enabled = |side: Side| ctx.data(|d| d.get_temp::<bool>(key().with(side))).unwrap();
+        availability(&app, &ctx);
+        assert!(!enabled(Side::Versions));
+        app.develop.working_mut().contrast = 7.;
+        availability(&app, &ctx);
+        assert!(enabled(Side::Right) && enabled(Side::Versions) && !enabled(Side::Detail));
+        reset(&mut app, Some(Side::Versions), None);
+        availability(&app, &ctx);
+        assert!(!enabled(Side::Versions));
+    }
     #[test]
     fn panel_reset_requires_confirmation_and_keeps_other_sections() {
         let (mut app, _) = app_in_develop();

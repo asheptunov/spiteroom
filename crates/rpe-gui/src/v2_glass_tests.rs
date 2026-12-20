@@ -29,6 +29,13 @@ fn frame(ctx: &Context, time: f64, pos: Pos2) {
 fn all_panel_lenses_respond_to_hover_and_escape() {
     for side in PHOTO[..8].iter().copied() {
         let ctx = Context::default();
+        crate::v2::lenses::restore(
+            &ctx,
+            crate::v2::lenses::Options {
+                hover_open: true,
+                ..Default::default()
+            },
+        );
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(1000., 800.));
         let pos = side.anchor(rect, inset(rect, true));
         frame(&ctx, 0., rect.center());
@@ -50,7 +57,14 @@ fn all_panel_lenses_respond_to_hover_and_escape() {
 #[test]
 fn departure_grace_cancels_on_reentry_then_expires() {
     let ctx = Context::default();
-    let away = pos2(500., 400.);
+    crate::v2::lenses::restore(
+        &ctx,
+        crate::v2::lenses::Options {
+            hover_open: true,
+            ..Default::default()
+        },
+    );
+    let away = pos2(340., 400.);
     let edit = pos2(955., 400.);
     for (time, pos) in [
         (0., away),
@@ -88,7 +102,7 @@ fn all_pins_survive_other_panels_and_quick_exit() {
             ..Default::default()
         },
     );
-    frame(&ctx, 1., pos2(500., 400.));
+    frame(&ctx, 1., pos2(340., 400.));
     assert!(!state(&ctx).open(Side::Right));
 }
 #[test]

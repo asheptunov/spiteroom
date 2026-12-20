@@ -14,6 +14,7 @@ use super::*;
 /// Format: `"<Name> — <what it does>"`.
 pub(crate) fn slider_description(label: &str) -> Option<&'static str> {
     Some(match label {
+"Quality" => "Quality — controls JPEG fidelity and exported file size.",
         "Temp (K)" => "Temp (K) — white balance color temperature in Kelvin",
         // Shared by the global WB panel and the mask panel's relative shift;
         // the two never render together, so one entry serves both.
@@ -196,7 +197,7 @@ pub(crate) fn slider_with_response(
             s
         }
     });
-    let resp = if float.is_some() {
+    let resp = if float.is_some() || crate::v2::enabled(ui.ctx()) {
         crate::v2_develop::adjustment_row(ui, label, slider)
     } else {
         ui.add(slider.text(label))

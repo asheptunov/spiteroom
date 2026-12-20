@@ -2,6 +2,8 @@
 //! first collections: drill into one with the existing catalog filter.
 use super::*;
 use crate::v2_glass::{close, Side};
+#[path = "v2_library_albums.rs"]
+pub(crate) mod albums;
 #[path = "v2_library_history.rs"]
 mod history;
 pub(crate) use history::{capture, gallery_action, gallery_actions, record};
@@ -38,7 +40,8 @@ pub(crate) fn title(app: &RpeApp, _ctx: &egui::Context) -> (String, String, bool
         return ("Compare".into(), "Original previews".into(), true);
     }
     let scope = app.browse.library_filter();
-    let name = match scope {
+    let mut name = match scope {
+        Some(LibraryFilter::Album { name, .. }) => name.clone(),
         Some(LibraryFilter::Folder(rpe_catalog::FolderFilter::Known(path))) => path
             .file_name()
             .unwrap_or_default()
@@ -55,6 +58,11 @@ pub(crate) fn title(app: &RpeApp, _ctx: &egui::Context) -> (String, String, bool
         None if app.review.collections => "Collections".into(),
         None => "Library".into(),
     };
+    if let Some(LibraryFilter::Import(f)) = scope {
+        if let Some(alias) = albums::alias(app, *f) {
+            name = alias;
+        }
+    }
     let filtered = app.browse.cull_filter().is_active();
     let count = if scope.is_none() && !filtered {
         app.assets.len()
@@ -104,9 +112,11 @@ pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
         }
         app.review.pair = None;
     }
+    albums::dialog(app, ui.ctx());
     sweep::begin(app, ui);
     sweep::background(app, ui);
-    if app.assets.is_empty() {
+    let overview = app.review.collections && app.browse.library_filter().is_none();
+    if app.assets.is_empty() && !overview {
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * 0.5 - 38.).max(0.));
             ui.heading("Your library is empty");
@@ -118,6 +128,14 @@ pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
         return;
     }
     let visible = app.visible_assets_ordered();
+    if overview {
+        let mut collections = tiles::collections(&visible, &app.imports);
+        albums::extend(app, &visible, &mut collections);
+        if !collections.is_empty() {
+            spill(ui, |ui| tiles::overviews(app, ui, &collections));
+            return;
+        }
+    }
     if visible.is_empty() {
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * 0.5 - 38.).max(0.));
@@ -129,13 +147,8 @@ pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
         });
         return;
     }
-    if app.review.collections && app.browse.library_filter().is_none() {
-        let collections = tiles::collections(&visible, &app.imports);
-        spill(ui, |ui| tiles::overviews(app, ui, &collections));
-    } else {
-        let sections = app.group_sections(&visible);
-        spill(ui, |ui| tiles::gallery(app, ui, &sections));
-    }
+    let sections = app.group_sections(&visible);
+    spill(ui, |ui| tiles::gallery(app, ui, &sections));
 }
 
 pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
@@ -231,13 +244,17 @@ fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
     if n > 0 {
         review::marks(app, ui);
     }
-    app.library_metadata_panel(ui);
+    crate::v2::section(ui, "Tags", true, |ui| app.library_metadata_panel(ui));
     crate::v2::section(ui, "Manage tags", false, |ui| tags::show(app, ui));
 }
 
 fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
-    let inner = ui.max_rect();
     let outer = ui.clip_rect();
+    let inner = if ui.max_rect().top() > outer.top() + 24. {
+        crate::v2_glass::inset(outer, true).intersect(ui.max_rect())
+    } else {
+        ui.max_rect()
+    };
     let rect = egui::Rect::from_min_max(
         egui::pos2(inner.left(), outer.top()),
         egui::pos2(inner.right(), outer.bottom()),
@@ -256,11 +273,18 @@ fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
         } else {
             [outer.bottom(), inner.bottom()]
         };
-        for (at, color) in points.into_iter().zip([
+        for (at, color) in [
+            points[0],
+            egui::lerp(points[0]..=points[1], 0.55),
+            points[1],
+        ]
+        .into_iter()
+        .zip([
+            crate::v2::glass_color(ui.ctx(), 255),
             if crate::v2::light(ui.ctx()) {
-                egui::Color32::from_gray(237)
+                egui::Color32::from_gray(237).gamma_multiply(0.84)
             } else {
-                egui::Color32::from_rgb(33, 33, 35)
+                egui::Color32::from_rgb(33, 33, 35).gamma_multiply(0.84)
             },
             egui::Color32::TRANSPARENT,
         ]) {
@@ -270,6 +294,8 @@ fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
         }
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(2, 1, 3);
+        mesh.add_triangle(2, 3, 4);
+        mesh.add_triangle(4, 3, 5);
         ui.painter().add(mesh);
     }
 }

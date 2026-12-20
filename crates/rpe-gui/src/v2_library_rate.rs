@@ -269,6 +269,7 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
     let (rating, flag, label) = (asset.cull.rating, asset.cull.flag, asset.cull.label);
     let mut action = None;
     let multi = app.session.selection_len() > 1;
+    let library = app.session.module() == Module::Library;
     ui.spacing_mut().item_spacing.x = 1.;
     ui.spacing_mut().button_padding.x = 4.;
     ui.spacing_mut().interact_size.y = 36.;
@@ -283,7 +284,7 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
         13.
     };
     let spacing = if w > 440. { 14. } else { 8. };
-    let inset = if w > 440. { 14. } else { 6. };
+    let inset = 0.;
     let reserve = spacing
         * (if narrow {
             1.
@@ -293,7 +294,7 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
             3.
         });
     let width =
-        ((w - reserve - 2. * inset - 48. - if multi { 42. } else { 0. }) / count).clamp(18., 36.);
+        ((w - reserve - 2. * inset - 78. - if multi { 42. } else { 0. }) / count).clamp(18., 36.);
     ui.horizontal(|ui| {
         if multi {
             ui.label(format!("×{}", app.session.selection_len()))
@@ -324,19 +325,50 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
             swatches(ui, width, Some(label), &mut action);
         }
         ui.add_space(spacing);
-        ui.menu_button("…", |ui| {
-            if narrow {
-                ui.horizontal(|ui| flags(ui, 32., Some(flag), &mut action, false));
+        ui.add_enabled_ui(rating > 0 || multi, |ui| {
+            if crate::v2::icon(ui, "Clear rating", "restore").clicked() {
+                action = Some(Action::Rate(0));
             }
-            if compact {
-                ui.horizontal(|ui| swatches(ui, 32., Some(label), &mut action));
+        });
+        if !library {
+            let mut advance = Track::start(ui);
+            let enabled = app.review.advance && !app.review.queue.is_empty();
+            let clicked = control(ui, 34., "Auto-advance", enabled, &mut advance, |p, r, c| {
+                let center = r.center();
+                p.add(Shape::convex_polygon(
+                    vec![
+                        center + vec2(-5., -7.),
+                        center + vec2(6., 0.),
+                        center + vec2(-5., 7.),
+                    ],
+                    c,
+                    egui::Stroke::NONE,
+                ));
+                p.line_segment([center + vec2(8., -7.), center + vec2(8., 7.)], (1.6, c));
+            });
+            let advance_rect = advance.bounds;
+            advance.finish(ui, "advance");
+            if clicked {
+                if app.review.queue.is_empty() {
+                    app.review.queue = app.selection_order();
+                }
+                app.review.advance = !enabled;
             }
-            options(app, ui, active);
-        })
-        .response
-        .on_hover_text("Review options");
-        ui.add_space(inset);
+            ui.interact(
+                advance_rect,
+                ui.id().with("review options"),
+                egui::Sense::hover(),
+            )
+            .context_menu(|ui| options(app, ui, active));
+        }
     });
+    if narrow {
+        ui.horizontal(|ui| flags(ui, 32., Some(flag), &mut action, false));
+    }
+    if compact {
+        ui.horizontal(|ui| swatches(ui, 32., Some(label), &mut action));
+    }
+
     if let Some(action) = action {
         if !review_action(app, action) {
             apply(app, action);

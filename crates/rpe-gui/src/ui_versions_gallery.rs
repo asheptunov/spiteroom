@@ -7,17 +7,11 @@ use egui::{vec2, Button, Color32, Id, Rect, StrokeKind, Ui};
 pub(super) fn show(app: &mut RpeApp, ui: &mut Ui) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 6.;
-        let mut create = false;
-        v2::section_action(
-            ui,
-            "Versions",
-            true,
-            |ui| {
-                create = v2::icon(ui, "Create version", "plus").clicked();
-            },
-            |ui| versions(app, ui),
-        );
-        if create {
+        versions(app, ui);
+        if ui.ctx().data_mut(|d| {
+            d.remove_temp::<bool>(Id::new("new version"))
+                .unwrap_or(false)
+        }) {
             app.create_version();
         }
         v2::section(ui, "History", false, |ui| history(app, ui));
@@ -285,7 +279,7 @@ mod tests {
         assert!(h.query_by_label("Create snapshot").is_none());
         h.get_by_label("History").click();
         h.run();
-        h.get_by_label("Create version");
+        assert!(h.query_by_label("Create version").is_none());
         h.get_by_label(&save);
         assert!(h.query_by_label("Create snapshot").is_none());
         h.get_by_label("Snapshots").click();

@@ -4,6 +4,13 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 pub fn open_existing(path: &Path) -> Result<(Catalog, OpenReport)> {
+    open_scheduled(path, Some(chrono::Duration::days(1)))
+}
+/// Only the periodic backup is configurable. Migration snapshots and quick checks always run.
+pub fn open_scheduled(
+    path: &Path,
+    interval: Option<chrono::Duration>,
+) -> Result<(Catalog, OpenReport)> {
     // Opening without CREATE closes the missing-file race before schema setup.
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     validate(path)?;
@@ -11,7 +18,7 @@ pub fn open_existing(path: &Path) -> Result<(Catalog, OpenReport)> {
         conn,
         path: Some(path.to_path_buf()),
     };
-    let report = catalog.init_schema()?;
+    let report = catalog.init_with_schedule(interval)?;
     // Opening a destination must not turn malformed photo rows into an empty
     // Library when the GUI builds its snapshot.
     catalog.all_assets()?;
@@ -67,4 +74,26 @@ pub fn load_library_state(catalog: &Catalog) -> Result<Option<String>> {
             r.get(0)
         })
         .optional()?)
+}
+
+#[test]
+fn scheduled_open_respects_explicit_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("schedule.rpedb");
+    drop(create_catalog(&path).unwrap());
+    assert!(open_scheduled(&path, None)
+        .unwrap()
+        .1
+        .scheduled_backup
+        .is_none());
+    assert!(open_scheduled(&path, Some(chrono::Duration::days(7)))
+        .unwrap()
+        .1
+        .scheduled_backup
+        .is_none());
+    assert!(open_scheduled(&path, Some(chrono::Duration::zero()))
+        .unwrap()
+        .1
+        .scheduled_backup
+        .is_some());
 }

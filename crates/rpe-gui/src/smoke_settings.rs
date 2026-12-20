@@ -115,16 +115,7 @@ fn check_now_reports_up_to_date() {
     ));
     assert!(harness.state().update_flow.state.last_check.is_some());
     harness.run();
-    assert!(harness
-        .query_by_label(
-            format!(
-                "{} v{} is up to date.",
-                branding::APP_NAME,
-                rpe_update::Version::current()
-            )
-            .as_str(),
-        )
-        .is_some());
+    assert!(harness.query_by_label("Up to date").is_some());
 }
 
 /// Drives the Updates tab's `Available` rendering directly through the

@@ -103,6 +103,8 @@ pub(super) fn list(
                 ui.push_id(index, |ui| {
                     let row = ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.;
+                        ui.set_min_height(40.);
+                        ui.spacing_mut().interact_size.y = 34.;
                         let (rect, thumb) = ui.allocate_exact_size(
                             egui::vec2(48., 36.),
                             egui::Sense::click_and_drag(),

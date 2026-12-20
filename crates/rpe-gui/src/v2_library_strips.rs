@@ -27,20 +27,6 @@ pub(crate) fn photo_action(app: &mut RpeApp, side: Side) {
         let delta = if side == Side::Previous { -1 } else { 1 };
         if let Some(id) = neighbor(&app.review.order(app), active, delta) {
             app.session.select_single(id);
-        } else {
-            app.cull_toast.show(
-                crate::cull_toast::ToastMessage {
-                    glyph: if delta < 0 { "‹" } else { "›" }.into(),
-                    text: if delta < 0 {
-                        "No previous photo"
-                    } else {
-                        "No next photo"
-                    }
-                    .into(),
-                    ..Default::default()
-                },
-                std::time::Instant::now(),
-            );
         }
         return;
     }

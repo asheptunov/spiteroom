@@ -14,6 +14,21 @@ struct Frame {
     leaving: Option<f64>,
 }
 
+pub(super) fn motion_offset(ctx: &Context, inner: Rect, enabled: bool) -> Vec2 {
+    if enabled && v2::motion(ctx) {
+        let amount = v2::lenses::options(ctx).image_motion as f32 * 0.12;
+        let delta = ctx
+            .pointer_hover_pos()
+            .map_or(egui::Vec2::ZERO, |p| (p - inner.center()) / inner.size());
+        let animate = |key, v| ctx.animate_value_with_time(egui::Id::new(key), v, 0.16);
+        egui::vec2(
+            animate("depth x", delta.x * amount),
+            animate("depth y", delta.y * amount),
+        )
+    } else {
+        egui::Vec2::ZERO
+    }
+}
 fn key() -> Id {
     Id::new("gallery framing")
 }
@@ -224,6 +239,31 @@ pub(super) fn paint(
         };
     } else {
         ctx.data_mut(|d| d.insert_temp(key().with("last"), (asset, rect)));
+        if old.is_none()
+            && app
+                .preview_state
+                .preview()
+                .shown_crop_for(tex.id())
+                .is_none()
+        {
+            if let Some(crop) = app.develop.working().crop.filter(|c| !c.is_full_frame()) {
+                let img = Rect::from_min_size(
+                    rect.min,
+                    rect.size() / egui::vec2(crop.width, crop.height),
+                );
+                let fallback = Frame {
+                    asset,
+                    tex: tex.clone(),
+                    img,
+                    crop,
+                    offset: Vec2::ZERO,
+                    entering: None,
+                    leaving: None,
+                };
+                draw(ui, &fallback, crop, rect, 0.);
+                return Some(Rect::NOTHING);
+            }
+        }
         let mut f = old?;
         if f.crop.is_full_frame()
             && app

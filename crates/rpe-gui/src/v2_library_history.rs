@@ -42,7 +42,7 @@ pub(crate) fn gallery_action(app: &mut RpeApp, side: Side) {
         return;
     }
     match side {
-        Side::Previous => app.open_import_overlay(),
+        Side::Previous => app.review.add = Some(albums::Dialog::Add),
         Side::Next if gallery_actions(app)[3] => app.open_delete_prompt(),
         Side::Undo | Side::Redo => travel(app, side == Side::Undo),
         _ => {}

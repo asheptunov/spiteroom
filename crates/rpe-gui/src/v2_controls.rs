@@ -75,6 +75,56 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
         ));
     };
     match glyph {
+        "rows" | "columns" => {
+            for sign in [-1., 1.] {
+                let (delta, size) = if glyph == "rows" {
+                    (vec2(0., sign * 4.), vec2(16., 6.))
+                } else {
+                    (vec2(sign * 4., 0.), vec2(6., 16.))
+                };
+                p.rect_stroke(
+                    Rect::from_center_size(c + delta, size),
+                    1,
+                    stroke,
+                    StrokeKind::Inside,
+                );
+            }
+        }
+        "copy" => {
+            line(&[(-4., 3.), (-7., 3.), (-7., -8.), (3., -8.), (3., -5.)]);
+            p.rect_stroke(
+                Rect::from_center_size(c + vec2(2., 2.), vec2(10., 12.)),
+                2,
+                stroke,
+                StrokeKind::Inside,
+            );
+        }
+        "download" => {
+            line(&[(0., -8.), (0., 3.)]);
+            line(&[(-5., -2.), (0., 3.), (5., -2.)]);
+            line(&[(-7., 7.), (7., 7.)]);
+        }
+        "dropper" => {
+            line(&[
+                (-8., 8.),
+                (-6., 3.),
+                (3., -6.),
+                (6., -3.),
+                (-3., 6.),
+                (-8., 8.),
+            ]);
+            line(&[(0., -6.), (6., 0.)]);
+            p.line_segment([c + vec2(4., -4.), c + vec2(7., -7.)], Stroke::new(4., ink));
+        }
+        "refresh" | "retry" => {
+            p.add(Shape::line(
+                (0..=28)
+                    .map(|i| c + Vec2::angled(0.25 + i as f32 * 0.185) * 7.)
+                    .collect(),
+                stroke,
+            ));
+            line(&[(0., -4.), (5., -4.), (5., -9.)]);
+        }
         "prev" | "next" => {
             let d = if glyph == "prev" { 1. } else { -1. };
             line(&[(3. * d, -6.), (-3. * d, 0.), (3. * d, 6.)]);
@@ -237,14 +287,6 @@ pub(crate) fn toggle(
         Color32::WHITE,
     );
     r
-}
-pub(crate) fn menu(ui: &mut Ui) {
-    if !super::enabled(ui.ctx()) {
-        return;
-    }
-    ui.spacing_mut().button_padding = vec2(12., 5.);
-    ui.spacing_mut().item_spacing = vec2(6., 3.);
-    ui.spacing_mut().interact_size.y = 33.;
 }
 
 /// Keep the selection visible while the highlight moves between actual laid-out cells.

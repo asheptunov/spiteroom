@@ -14,6 +14,7 @@ struct Appearance {
     reduced: bool,
     instant: bool,
     lenses: v2::lenses::Options,
+    layout: crate::v2_glass::PanelLayout,
 }
 
 impl Appearance {
@@ -25,6 +26,7 @@ impl Appearance {
             reduced: !v2::motion(ctx),
             instant: v2::instant(ctx),
             lenses: v2::lenses::options(ctx),
+            layout: crate::v2_glass::PanelLayout::current(ctx),
         }
     }
 
@@ -32,6 +34,9 @@ impl Appearance {
         if data["version"].as_u64() != Some(VERSION) {
             return;
         }
+        serde_json::from_value::<crate::v2_glass::PanelLayout>(data["panels_v1"].clone())
+            .unwrap_or_default()
+            .restore(ctx);
         let theme = match data["theme"].as_str() {
             Some("system") => ThemePreference::System,
             Some("light") => ThemePreference::Light,
@@ -82,6 +87,9 @@ impl Appearance {
         if first || old.reduced != self.reduced {
             data["reduce_motion"] = json!(self.reduced);
         }
+        if self.layout != old.layout {
+            data["panels_v1"] = json!(self.layout);
+        }
         if old.lenses != self.lenses {
             data["lenses"] = json!(self.lenses);
         }
@@ -113,7 +121,7 @@ pub(crate) fn sync(app: &mut RpeApp, ctx: &Context) {
         return;
     };
     let now = Appearance::current(ctx);
-    if previous == now {
+    if previous == now || ctx.input(|i| i.pointer.primary_down()) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(key, now));

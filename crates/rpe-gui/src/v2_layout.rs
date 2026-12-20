@@ -1,0 +1,76 @@
+use super::*;
+// Indexed by context (gallery, editor), then Side. Keep active hover state ephemeral.
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct Layout {
+    pins: [[bool; 8]; 2],
+    sizes: [[Option<[f32; 2]>; 8]; 2],
+}
+fn layout_key() -> Id {
+    key().with("layout-v1")
+}
+impl Layout {
+    pub(crate) fn current(ctx: &Context) -> Self {
+        ctx.data(|d| d.get_temp(layout_key()).unwrap_or_default())
+    }
+    pub(crate) fn restore(mut self, ctx: &Context) {
+        self.pins[0][4..].fill(false);
+        self.pins[1][Side::Crop as usize] = false;
+        ctx.data_mut(|d| {
+            for (mode, sizes) in self.sizes.iter().enumerate() {
+                for (&side, size) in PHOTO.iter().zip(sizes) {
+                    let id = side.id().with(("panel dimensions", mode == 1));
+                    if let Some([x, y]) = size {
+                        d.insert_temp(id, vec2(x.clamp(180., 860.), y.clamp(90., 4000.)));
+                    } else {
+                        d.remove::<Vec2>(id);
+                    }
+                }
+            }
+            d.insert_temp(layout_key(), self);
+            d.remove::<bool>(key().with("mode"));
+        });
+    }
+}
+pub(super) fn enter(ctx: &Context, photo: bool, s: &mut Reveal) {
+    let mode = key().with("mode");
+    let changed = ctx.data_mut(|d| {
+        let last = d.get_temp::<bool>(mode);
+        d.insert_temp(mode, photo);
+        last != Some(photo)
+    });
+    if changed {
+        s.pinned = Layout::current(ctx).pins[usize::from(photo)];
+    }
+}
+pub(super) fn record(ctx: &Context, photo: bool, pins: [bool; 8]) {
+    let mode = usize::from(photo);
+    let mut layout = Layout::current(ctx);
+    layout.pins[mode] = pins;
+    ctx.data_mut(|d| {
+        for &side in &PHOTO[..8] {
+            layout.sizes[mode][side as usize] = d
+                .get_temp::<Vec2>(side.id().with(("panel dimensions", photo)))
+                .map(|v| [v.x, v.y]);
+        }
+        d.insert_temp(layout_key(), layout);
+    });
+}
+#[test]
+fn separate_layouts_restore_and_reset() {
+    let ctx = Context::default();
+    let mut s = Reveal::default();
+    let id = Side::Right.id().with(("panel dimensions", true));
+    ctx.data_mut(|d| d.insert_temp(id, vec2(435., 260.)));
+    s.pinned[2] = true;
+    record(&ctx, true, s.pinned);
+    let saved = Layout::current(&ctx);
+    Layout::default().restore(&ctx);
+    assert!(ctx.data(|d| d.get_temp::<Vec2>(id)).is_none());
+    saved.restore(&ctx);
+    enter(&ctx, false, &mut s);
+    assert!(!s.open(Side::Right));
+    enter(&ctx, true, &mut s);
+    assert!(s.open(Side::Right));
+    assert_eq!(ctx.data(|d| d.get_temp::<Vec2>(id)).unwrap().y, 260.);
+}

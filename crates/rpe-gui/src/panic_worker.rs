@@ -1,5 +1,7 @@
 //! Background panic discovery, queue reconciliation, and delivery.
 
+#[path = "panic_archive.rs"]
+mod archive;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -26,6 +28,8 @@ pub(super) enum Command {
         source_file: String,
         submission: Box<Submission>,
     },
+    ReviewArchive(String),
+    Archive(String, bool),
     Dismiss(String),
     Delete(String),
 }
@@ -33,10 +37,12 @@ pub(super) enum Command {
 pub(super) enum Event {
     Snapshot {
         pending: Vec<PanicLog>,
+        archive: Vec<String>,
         queued: usize,
         corrupt_records: usize,
         pruned_logs: usize,
     },
+    Archived(Box<PanicLog>),
     Delivered,
     RetryScheduled,
     PermanentlyFailed(String),
@@ -144,6 +150,12 @@ fn handle(
             source_file,
             submission,
         } => {
+            let source_file = if let Some(base) = source_file.strip_suffix(".dismissed") {
+                archive::edit(store, &source_file, true)?;
+                format!("{base}.json")
+            } else {
+                source_file
+            };
             let submission = *submission;
             store
                 .persist_queued(&source_file, &submission, Utc::now())
@@ -163,6 +175,15 @@ fn handle(
                 ctx,
             )?;
         }
+        Command::ReviewArchive(name) => {
+            send(
+                events,
+                ctx,
+                Event::Archived(Box::new(archive::read(store, name)?)),
+            );
+            return Ok(());
+        }
+        Command::Archive(name, restore) => archive::edit(store, &name, restore)?,
         Command::Dismiss(source_file) => store
             .dismiss(&source_file)
             .map_err(|error| error.to_string())?,
@@ -297,6 +318,7 @@ fn publish_snapshot(
         ctx,
         Event::Snapshot {
             pending: snapshot.pending,
+            archive: archive::files(store),
             queued: snapshot.queued.len(),
             corrupt_records: snapshot.corrupt_queue_records.len(),
             pruned_logs: snapshot.pruned_logs,

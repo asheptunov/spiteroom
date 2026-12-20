@@ -3,7 +3,7 @@ use super::*;
 use egui::{vec2, Align2, Color32, FontId, Rect, Stroke, StrokeKind};
 
 pub(super) struct Collection {
-    pub(super) filter: ImportFilter,
+    pub(super) filter: albums::Key,
     pub(super) ids: Vec<AssetId>,
     pub(super) name: String,
 }
@@ -23,7 +23,7 @@ pub(super) fn collections(visible: &[&Asset], imports: &[ImportInfo]) -> Vec<Col
                 .map(|info| import_name(info))
                 .unwrap_or_else(|| "Earlier photos".into());
             groups.push(Collection {
-                filter,
+                filter: albums::Key::Import(filter),
                 ids: Vec::new(),
                 name,
             });
@@ -57,8 +57,28 @@ pub(super) fn overviews(app: &mut RpeApp, ui: &mut egui::Ui, groups: &[Collectio
                 ui.horizontal(|ui| {
                     for group in groups.iter().skip(row * cols).take(cols) {
                         let subtitle = format!("{} photos", group.ids.len());
+                        if group.ids.is_empty() {
+                            let r = ui.add_sized(
+                                cell,
+                                egui::Button::new(format!("{}\nNo photos", group.name)),
+                            );
+                            if r.clicked() && select::opens(ui, &r, r.id.value() as i64, true) {
+                                albums::open(app, group);
+                            }
+                            r.context_menu(|ui| {
+                                if ui.button("Rename collection…").clicked() {
+                                    app.review.add = Some(albums::Dialog::Name(
+                                        Some(group.filter),
+                                        group.name.clone(),
+                                        vec![],
+                                    ));
+                                    ui.close();
+                                }
+                            });
+                            continue;
+                        }
                         let response = ui
-                            .push_id(("collection", group.ids[0]), |ui| {
+                            .push_id(("collection", &group.name, group.ids[0]), |ui| {
                                 tile(app, ui, group.ids[0], cell, Some((&group.name, &subtitle)))
                             })
                             .inner;

@@ -67,6 +67,7 @@ mod textures;
 mod thumb_cache;
 mod thumb_pool;
 mod thumbs;
+mod transfer;
 mod ui_about;
 mod ui_catalog;
 mod ui_crop;

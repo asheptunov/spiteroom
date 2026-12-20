@@ -38,14 +38,13 @@ pub(crate) fn deselect(app: &mut RpeApp) {
 }
 
 pub(super) fn background(app: &mut RpeApp, ui: &Ui) {
-    let clicked = ui
-        .interact(
-            ui.clip_rect(),
-            ui.id().with("empty gallery"),
-            egui::Sense::click(),
-        )
-        .clicked();
-    if clicked {
+    let clicked = ui.interact(
+        ui.clip_rect(),
+        ui.id().with("empty gallery"),
+        egui::Sense::click(),
+    );
+    clicked.context_menu(|ui| albums::background_menu(app, ui));
+    if clicked.clicked() {
         deselect(app);
         clear_activation(ui);
         ui.ctx().request_repaint();
@@ -128,10 +127,16 @@ pub(super) fn activate(
 fn apply(app: &mut RpeApp, s: &Sweep, items: Items<'_>) {
     let range = match items {
         Items::Collections(groups) => {
-            let Some(a) = groups.iter().position(|g| g.ids[0] == s.first) else {
+            let Some(a) = groups
+                .iter()
+                .position(|g| g.ids.first().copied() == Some(s.first))
+            else {
                 return;
             };
-            let Some(b) = groups.iter().position(|g| g.ids[0] == s.last) else {
+            let Some(b) = groups
+                .iter()
+                .position(|g| g.ids.first().copied() == Some(s.last))
+            else {
                 return;
             };
             if s.shift {

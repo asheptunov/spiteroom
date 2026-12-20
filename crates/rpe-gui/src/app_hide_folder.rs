@@ -93,13 +93,8 @@ impl RpeApp {
 
         let mut confirmed = false;
         let mut cancelled = false;
-        let mut keep_open = true;
-        egui::Window::new("Remove folder from catalog")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut keep_open)
-            .show(ctx, |ui| {
+        let keep_open =
+            !crate::ui_import_overlay::dialog::surface(ctx, "Remove folder from catalog", |ui| {
                 ui.label(format!(
                     "Remove “{label}” ({n} photo{}) from the catalog?",
                     if n == 1 { "" } else { "s" }
@@ -115,7 +110,10 @@ impl RpeApp {
                 );
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Remove from Catalog").clicked() {
+                    if ui
+                        .button(crate::v2::destructive(ui, "Remove from Catalog"))
+                        .clicked()
+                    {
                         confirmed = true;
                     }
                     if ui.button("Cancel").clicked() {
@@ -124,7 +122,7 @@ impl RpeApp {
                 });
             });
 
-        if !keep_open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !keep_open {
             cancelled = true;
         }
         if confirmed {

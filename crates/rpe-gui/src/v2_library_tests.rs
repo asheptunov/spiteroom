@@ -210,7 +210,7 @@ fn collection_range_and_toggle_target_all_member_photos() {
         .chunks(2)
         .enumerate()
         .map(|(n, chunk)| tiles::Collection {
-            filter: ImportFilter::Known(n as i64),
+            filter: albums::Key::Import(ImportFilter::Known(n as i64)),
             ids: chunk.to_vec(),
             name: format!("Group {n}"),
         })
@@ -321,7 +321,9 @@ fn standalone_navigation_honors_filtered_order_and_frozen_review() {
         flag: Some(Flag::Pick),
         ..Default::default()
     });
+    assert_eq!(photo_actions(&app)[2..], [false, true]);
     photo_action(&mut app, Side::Next);
+    assert_eq!(photo_actions(&app)[2..], [true, false]);
     assert_eq!(app.session.active_id(), Some(ids[3]));
     photo_action(&mut app, Side::Next);
     assert_eq!(app.session.active_id(), Some(ids[3]));

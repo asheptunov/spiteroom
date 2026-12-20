@@ -4,6 +4,8 @@ use super::*;
 use crate::v2_glass::{self, Side};
 use egui::{Color32, Context, Id, Ui};
 
+#[path = "v2_picker.rs"]
+pub(crate) mod picker;
 #[path = "v2_resets.rs"]
 pub(crate) mod resets;
 
@@ -109,19 +111,17 @@ pub(crate) fn comparison_controls(app: &mut RpeApp, ui: &mut Ui) {
         app.preview_state.before_after_mut().toggled_before = false;
     }
     if app.comparison().shell == ComparisonShell::Single {
-        if v2::icon(
-            ui,
-            if app.comparison().toggled_before {
+        ui.horizontal(|ui| {
+            let label = if app.comparison().toggled_before {
                 "Show after"
             } else {
                 "Show before"
-            },
-            "eye",
-        )
-        .clicked()
-        {
-            app.toggle_before();
-        }
+            };
+            let eye = v2::icon(ui, "Toggle original preview", "eye");
+            if ui.button(label).clicked() || eye.clicked() {
+                app.toggle_before();
+            }
+        });
     } else if app.comparison().shell == ComparisonShell::Wipe {
         ui.spacing_mut().slider_width = ui.available_width();
         ui.add(

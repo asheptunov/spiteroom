@@ -2,42 +2,120 @@
 use super::*;
 use egui::{vec2, Color32, ColorImage, Id, TextureHandle, TextureOptions, Ui};
 
+#[cfg(test)]
 const WIDTH: usize = 354;
 const HEIGHT: usize = 42;
 const SAMPLES: usize = 128;
 
+#[derive(Clone, Copy)]
+struct Views {
+    on: [bool; 3],
+    order: [usize; 3],
+    across: bool,
+}
 pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
-    let height = (HEIGHT as f32 + (ui.available_width() - 320.).max(0.) * 0.33)
-        .min((ui.ctx().content_rect().height() * 0.4).max(HEIGHT as f32));
-    let key = Id::new("scope waveform");
-    let mut wave = ui.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
+    let key = Id::new("scopes layout");
+    let mut views = ui.data(|d| d.get_temp::<Views>(key)).unwrap_or(Views {
+        on: [
+            app.preview_state.hist_view() == HistogramView::Luma,
+            app.preview_state.hist_view() == HistogramView::Rgb,
+            false,
+        ],
+        order: [0, 1, 2],
+        across: false,
+    });
     ui.spacing_mut().item_spacing = vec2(4., 4.);
     ui.spacing_mut().interact_size.y = 32.;
-    ui.spacing_mut().button_padding = vec2(8., 3.);
-    let current = (!wave).then(|| app.preview_state.hist_view());
-    if let Some(selected) = v2::segment(
-        ui,
-        key.with("view"),
-        current,
-        &[
-            (Some(HistogramView::Luma), "Luma"),
-            (Some(HistogramView::Rgb), "RGB"),
-            (None, "Waveform"),
-        ],
-    ) {
-        wave = selected.is_none();
-        if let Some(mode) = selected {
-            *app.preview_state.hist_view_mut() = mode;
+    ui.spacing_mut().button_padding = vec2(7., 3.);
+    let labels = ["Luma", "RGB", "Waveform"];
+    ui.horizontal(|ui| {
+        ui.add_space(((ui.available_width() - 286.) * 0.5).max(0.));
+        for (i, label) in labels.iter().enumerate() {
+            if ui.selectable_label(views.on[i], *label).clicked() {
+                views.on[i] = !views.on[i];
+                if i < 2 {
+                    app.preview_state.hist_view_mut().clone_from(&if i == 0 {
+                        HistogramView::Luma
+                    } else {
+                        HistogramView::Rgb
+                    });
+                }
+            }
+        }
+        if v2::icon(
+            ui,
+            if views.across {
+                "Stack scopes"
+            } else {
+                "Show scopes side by side"
+            },
+            if views.across { "rows" } else { "columns" },
+        )
+        .clicked()
+        {
+            views.across = !views.across;
+        }
+    });
+    let list: Vec<_> = views.order.into_iter().filter(|&i| views.on[i]).collect();
+    let n = list.len();
+    let height = (HEIGHT as f32 + (ui.available_width() - 320.).max(0.) * 0.33).min(
+        (ui.ctx().content_rect().height() * 0.7 / if views.across { 1. } else { n.max(1) as f32 }
+            - 25.)
+            .max(42.),
+    );
+    let mut swap = None;
+    let mut draw = |ui: &mut Ui, i: usize| {
+        ui.push_id(i, |ui| {
+            if n > 1 {
+                let r = ui
+                    .add(
+                        egui::Label::new(format!("{} scope", labels[i])).sense(egui::Sense::drag()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::Grab)
+                    .on_hover_text("Drag the label to another scope to swap positions");
+                if r.drag_started() {
+                    r.dnd_set_drag_payload(i);
+                }
+            }
+            chart(ui, app, i, height);
+        })
+        .response
+        .dnd_release_payload::<usize>()
+        .into_iter()
+        .for_each(|from| swap = Some((*from, i)));
+    };
+    if n == 0 {
+        ui.weak("Select a scope to display.");
+    } else if views.across && n > 1 {
+        ui.columns(n, |cols| {
+            for (&i, col) in list.iter().zip(cols) {
+                draw(col, i);
+            }
+        });
+    } else {
+        for &i in &list {
+            draw(ui, i);
         }
     }
-    ui.data_mut(|d| d.insert_temp(key, wave));
+    if let Some((a, b)) = swap {
+        if let (Some(x), Some(y)) = (
+            views.order.iter().position(|&i| i == a),
+            views.order.iter().position(|&i| i == b),
+        ) {
+            views.order.swap(x, y);
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(key, views));
+}
+fn chart(ui: &mut Ui, app: &mut RpeApp, index: usize, height: f32) {
+    let key = Id::new("scope waveform");
     let Some(id) = app.session.active_id() else {
         return;
     };
     let Some(asset) = app.asset(id) else { return };
     let version = app.develop.working_version.unwrap_or(-1);
     let preview = app.preview_state.preview();
-    if wave {
+    if index == 2 {
         if let (Some((w, h, bytes)), Some(texture)) = (
             preview.rgba_for(id, version, &asset.path),
             preview.texture_for(id, version, &asset.path),
@@ -46,6 +124,10 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
                 texture.id(),
                 preview.shown_generation(),
                 crate::v2::light(ui.ctx()),
+                ((ui.available_width() * ui.ctx().pixels_per_point() / 64.).ceil() as usize)
+                    .clamp(2, 24)
+                    * 64,
+                ((height * ui.ctx().pixels_per_point() / 16.).ceil() as usize).clamp(3, 32) * 16,
             );
             let cache_key = key.with("texture");
             let image = ui
@@ -57,7 +139,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
                         texture: ui.ctx().load_texture(
                             "Luma waveform",
                             {
-                                let mut img = sample(w, h, bytes);
+                                let mut img = sample(w, h, bytes, identity.3, identity.4);
                                 if identity.2 {
                                     for c in &mut img.pixels {
                                         if c.a() == 255 {
@@ -89,7 +171,11 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
         if let Some(end) = widgets_thumbs::draw_histogram_strip(
             ui,
             hist,
-            app.preview_state.hist_view(),
+            if index == 0 {
+                HistogramView::Luma
+            } else {
+                HistogramView::Rgb
+            },
             widgets_thumbs::clip_summary(hist),
             height,
         ) {
@@ -107,30 +193,30 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
 
 #[derive(Clone)]
 struct Wave {
-    identity: (egui::TextureId, u64, bool),
+    identity: (egui::TextureId, u64, bool, usize, usize),
     texture: TextureHandle,
 }
 
-// Fixed upper bound of 45,312 samples, regardless of preview dimensions.
+// Quantize texture sizes and cap sample count during live resizing.
 // Reuse the resulting single texture until the next proxy or refinement.
-fn sample(width: usize, height: usize, rgba: &[u8]) -> ColorImage {
-    let mut counts = vec![0u8; WIDTH * HEIGHT];
-    let rows = height.min(SAMPLES);
+fn sample(width: usize, height: usize, rgba: &[u8], cols: usize, lines: usize) -> ColorImage {
+    let mut counts = vec![0u16; cols * lines];
+    let rows = height.min((lines * 2).clamp(SAMPLES, 512));
     if width > 0 && height > 0 && width <= rgba.len() / 4 / height {
         for row in 0..rows {
             let y = (2 * row + 1) * height / (2 * rows);
-            for x in 0..WIDTH {
-                let col = (2 * x + 1) * width / (2 * WIDTH);
+            for x in 0..cols {
+                let col = (2 * x + 1) * width / (2 * cols);
                 let offset = 4 * (y * width + col);
                 let px = &rgba[offset..offset + 3];
                 // Display-referred Rec.709, matching RenderedImage's histogram.
                 let luma = 0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32;
-                let bin = (HEIGHT - 1) - (luma * (HEIGHT - 1) as f32 / 255.).round() as usize;
-                counts[bin * WIDTH + x] += 1;
+                let bin = (lines - 1) - (luma * (lines - 1) as f32 / 255.).round() as usize;
+                counts[bin * cols + x] += 1;
             }
         }
     }
-    let mut image = ColorImage::filled([WIDTH, HEIGHT], Color32::TRANSPARENT);
+    let mut image = ColorImage::filled([cols, lines], Color32::TRANSPARENT);
     for (i, n) in counts.into_iter().enumerate() {
         if n > 0 {
             let strength = (n as f32 * 12. / rows as f32).sqrt().min(1.);
@@ -139,7 +225,7 @@ fn sample(width: usize, height: usize, rgba: &[u8]) -> ColorImage {
                 (85. + 170. * strength) as u8,
                 (82. + 156. * strength) as u8,
             );
-        } else if [HEIGHT / 4, HEIGHT / 2, 3 * HEIGHT / 4].contains(&(i / WIDTH)) {
+        } else if [lines / 4, lines / 2, 3 * lines / 4].contains(&(i / cols)) {
             image.pixels[i] = Color32::from_gray(130).gamma_multiply(0.2);
         }
     }
@@ -152,13 +238,16 @@ mod tests {
     use egui_kittest::{kittest::Queryable, Harness};
     #[test]
     fn waveform_keeps_horizontal_position_and_inverts_brightness() {
-        let image = sample(2, 1, &[0, 0, 0, 255, 255, 255, 255, 255]);
+        let image = sample(2, 1, &[0, 0, 0, 255, 255, 255, 255, 255], WIDTH, HEIGHT);
         let on = |x: usize, y: usize| image.pixels[y * WIDTH + x].g() > 100;
         assert!(on(0, HEIGHT - 1));
         assert!(on(WIDTH - 1, 0));
         assert!(!on(0, 0));
         assert!(!on(WIDTH - 1, HEIGHT - 1));
-        assert_eq!(sample(1, 500, &[255; 2000]).pixels[0].g(), 255);
+        assert_eq!(
+            sample(1, 500, &[255; 2000], WIDTH, HEIGHT).pixels[0].g(),
+            255
+        );
     }
 
     #[test]
@@ -166,19 +255,18 @@ mod tests {
         let mut h = Harness::new_ui_state(show, crate::smoke_helpers::app_in_develop().0);
         h.set_size(vec2(354., 78.));
         h.run_steps(15);
-        for (label, wave) in [
-            ("Waveform", true),
-            ("RGB", false),
-            ("Waveform", true),
-            ("Luma", false),
-        ] {
+        for (label, index) in [("Waveform", 2), ("RGB", 1), ("Luma", 0)] {
+            let get = |h: &Harness<'_, RpeApp>| {
+                h.ctx
+                    .data(|d| d.get_temp::<Views>(Id::new("scopes layout")))
+                    .unwrap()
+                    .on
+            };
+            let mut expected = get(&h);
+            expected[index] = !expected[index];
             h.get_by_label(label).click();
             h.run_steps(15);
-            assert_eq!(
-                h.ctx
-                    .data(|d| d.get_temp::<bool>(Id::new("scope waveform"))),
-                Some(wave)
-            );
+            assert_eq!(get(&h), expected);
         }
     }
 }

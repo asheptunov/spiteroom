@@ -204,7 +204,8 @@ mod tests {
         h.set_size(egui::vec2(345., 800.));
         h.run_steps(8);
         h.get_by_label(&format!("Preview {primary}"));
-        h.get_by_label("Create version").click();
+        h.ctx
+            .data_mut(|d| d.insert_temp(Id::new("new version"), true));
         h.run_steps(8);
         assert_eq!(h.state().develop.develop_versions.len(), 2);
         h.get_by_label("Snapshots").click();

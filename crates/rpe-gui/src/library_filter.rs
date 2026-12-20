@@ -14,11 +14,16 @@ use rpe_catalog::{Asset, ColorLabel, Flag, FolderFilter, GroupBy, ImportFilter, 
 pub enum LibraryFilter {
     Folder(FolderFilter),
     Import(ImportFilter),
+    Album {
+        name: String,
+        ids: std::collections::BTreeSet<i64>,
+    },
 }
 
 impl LibraryFilter {
     pub fn matches(&self, asset: &Asset) -> bool {
         match self {
+            LibraryFilter::Album { ids, .. } => ids.contains(&asset.id),
             LibraryFilter::Folder(f) => f.matches(asset),
             LibraryFilter::Import(f) => f.matches(asset),
         }

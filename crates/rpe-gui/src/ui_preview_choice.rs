@@ -36,28 +36,32 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, clean: bool) -> bool {
     let preview = v2::enabled(ui.ctx());
     let old = preferred(app);
     let mut choice = old;
+    let mut clicked = false;
     ui.horizontal_wrapped(|ui| {
         ui.label("Default on startup");
-        egui::ComboBox::from_id_salt("startup interface")
-            .selected_text(if old { PREVIEW } else { CLASSIC })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut choice, false, CLASSIC);
-                ui.selectable_value(&mut choice, true, PREVIEW);
-            });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clicked = ui
+                .add_enabled(
+                    clean,
+                    egui::Button::new(if preview {
+                        "Switch to Classic UI"
+                    } else {
+                        "Try New UI Preview"
+                    }),
+                )
+                .clicked();
+
+            egui::ComboBox::from_id_salt("startup interface")
+                .selected_text(if old { PREVIEW } else { CLASSIC })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut choice, false, CLASSIC);
+                    ui.selectable_value(&mut choice, true, PREVIEW);
+                });
+        });
     });
     if old != choice {
         save(app, DEFAULT, choice);
     }
-    let clicked = ui
-        .add_enabled(
-            clean,
-            egui::Button::new(if preview {
-                "Switch to Classic UI"
-            } else {
-                "Try New UI Preview"
-            }),
-        )
-        .clicked();
     if !clean {
         ui.weak("Apply changes before switching interfaces.");
     }

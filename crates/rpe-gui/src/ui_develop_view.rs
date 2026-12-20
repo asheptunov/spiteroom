@@ -236,7 +236,17 @@ impl RpeApp {
                 .preview_state
                 .preview()
                 .full_size_for(active_id, version, &path)
-                .or_else(|| self.asset(active_id).map(asset_preview_full_size))
+                .or_else(|| {
+                    self.asset(active_id).map(|asset| {
+                        let full = asset_preview_full_size(asset);
+                        if gallery && !cropping {
+                            if let Some(c) = self.develop.working().crop {
+                                return full * egui::vec2(c.width, c.height);
+                            }
+                        }
+                        full
+                    })
+                })
                 .unwrap_or_else(|| after_tex.size_vec2());
             // Only present when at least one overlay is actually visible
             // this frame - the resolution already happened in

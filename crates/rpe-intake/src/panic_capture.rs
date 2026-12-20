@@ -49,7 +49,7 @@ impl PanicCapture {
         }
     }
 
-    pub(crate) fn is_supported(&self) -> bool {
+    pub fn is_supported(&self) -> bool {
         self.capture_version == CAPTURE_VERSION
             && self.app.build_sha.len() == 40
             && self

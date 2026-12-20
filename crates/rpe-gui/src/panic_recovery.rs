@@ -1,5 +1,8 @@
 //! Non-modal next-launch panic review and send UI.
 
+#[path = "panic_reports.rs"]
+mod reports;
+use reports::{metadata_row, readonly_text};
 use std::path::PathBuf;
 
 use chrono::Utc;
@@ -93,6 +96,7 @@ pub(crate) struct PanicRecoveryFlow {
     config: Option<WorkerConfig>,
     worker: Option<PanicWorker>,
     pending: Vec<PanicReview>,
+    archive: Vec<String>,
     review: Option<PanicReview>,
     queued: usize,
     busy: bool,
@@ -105,6 +109,7 @@ impl PanicRecoveryFlow {
             config: None,
             worker: None,
             pending: Vec::new(),
+            archive: Vec::new(),
             review: None,
             queued: 0,
             busy: false,
@@ -146,6 +151,7 @@ impl PanicRecoveryFlow {
         while let Some(event) = self.worker.as_ref().and_then(PanicWorker::poll) {
             match event {
                 Event::Snapshot {
+                    archive,
                     pending,
                     queued,
                     corrupt_records,
@@ -156,6 +162,7 @@ impl PanicRecoveryFlow {
                         .into_iter()
                         .map(|log| PanicReview::from_log(log, &redaction))
                         .collect();
+                    self.archive = archive;
                     self.queued = queued;
                     self.busy = false;
                     if corrupt_records > 0 {
@@ -167,6 +174,13 @@ impl PanicRecoveryFlow {
                             "Removed {pruned_logs} old crash log(s) to keep local storage bounded"
                         ));
                     }
+                }
+                Event::Archived(log) => {
+                    self.busy = false;
+                    self.review = Some(PanicReview::from_log(
+                        *log,
+                        &crate::diagnostics::redaction_context(),
+                    ));
                 }
                 Event::Delivered => {
                     self.message = Some("Crash report sent".into());
@@ -192,16 +206,6 @@ impl PanicRecoveryFlow {
         }
     }
 
-    pub(crate) fn can_review(&self) -> bool {
-        !self.pending.is_empty() && !self.busy
-    }
-
-    pub(crate) fn review_next(&mut self) {
-        if self.can_review() {
-            self.review = self.pending.first().cloned();
-        }
-    }
-
     fn notice_ui(&mut self, ctx: &egui::Context) {
         let Some(next) = self.pending.first().cloned() else {
             return;
@@ -214,22 +218,25 @@ impl PanicRecoveryFlow {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_max_width(320.0);
-                    ui.heading(format!("{} closed unexpectedly", crate::branding::APP_NAME));
+                    ui.horizontal(|ui| {
+                        ui.heading("Unexpected shutdown");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            dismiss = ui
+                                .add_enabled_ui(!self.busy, |ui| {
+                                    crate::v2::icon(ui, "Dismiss", "close").clicked()
+                                })
+                                .inner
+                        });
+                    });
                     ui.label("A crash report is available. Nothing has been sent.");
                     ui.horizontal(|ui| {
                         review = ui.button("Review…").clicked();
-                        dismiss = ui
-                            .add_enabled_ui(!self.busy, |ui| {
-                                crate::v2::icon(ui, "Dismiss", "close").clicked()
-                            })
-                            .inner;
+
                         delete = ui
                             .add_enabled(
                                 !self.busy,
-                                egui::Button::new(
-                                    egui::RichText::new("Delete").color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(170, 38, 49)),
+                                egui::Button::new(crate::v2::destructive(ui, "Delete"))
+                                    .stroke((1., egui::Color32::LIGHT_RED)),
                             )
                             .clicked();
                     });
@@ -254,72 +261,70 @@ impl PanicRecoveryFlow {
         let Some(review) = self.review.clone() else {
             return;
         };
-        let mut keep_open = true;
         let mut send_report = false;
-        let mut dismiss = false;
         let mut delete = false;
         let mut close = false;
-        egui::Window::new("Review Crash Report")
-            .order(egui::Order::Foreground)
-            .collapsible(false)
-            .resizable(true)
-            .default_width(680.0)
-            .max_height(700.0)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut keep_open)
-            .show(ctx, |ui| {
-                ui.label("Only the information shown below will be sent.");
-                ui.separator();
-                egui::Grid::new("panic_report_metadata")
-                    .num_columns(2)
-                    .spacing([16.0, 6.0])
-                    .show(ui, |ui| {
-                        metadata_row(ui, "Captured", &review.captured_at);
-                        metadata_row(ui, "App version", &review.app_version);
-                        metadata_row(ui, "Build", &review.build_sha);
-                        metadata_row(ui, "Platform", &review.platform);
-                        metadata_row(ui, "Architecture", &review.architecture);
-                    });
-                ui.separator();
-                ui.label("Summary");
-                readonly_text(ui, &review.summary, 2);
-                ui.label("Panic message and location");
-                readonly_text(ui, &review.panic_message, 6);
-                if let Some(problem) = &review.problem {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        format!("This log cannot be sent: {problem}"),
-                    );
-                }
-                if let Some(message) = &self.message {
-                    ui.label(message);
-                }
-                ui.horizontal(|ui| {
-                    send_report = ui
-                        .add_enabled(
-                            review.capture.is_some() && !self.busy,
-                            egui::Button::new("Send crash report"),
-                        )
-                        .clicked();
-                    dismiss = ui
-                        .add_enabled_ui(!self.busy, |ui| {
-                            crate::v2::icon(ui, "Dismiss", "close").clicked()
-                        })
-                        .inner;
-                    delete = ui
-                        .add_enabled(
-                            !self.busy,
-                            egui::Button::new(
-                                egui::RichText::new("Delete").color(egui::Color32::WHITE),
-                            )
-                            .fill(egui::Color32::from_rgb(170, 38, 49)),
-                        )
-                        .clicked();
-                    if ui.button("Close").clicked() {
-                        close = true;
-                    }
+        let modal = egui::Modal::new(egui::Id::new("crash report")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 70.).clamp(225., 540.));
+            ui.horizontal(|ui| {
+                ui.heading("Review Crash Report");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = crate::v2::icon(ui, "Close report", "close").clicked()
                 });
             });
+            egui::ScrollArea::vertical()
+                .max_height((ctx.content_rect().height() - 180.).max(80.))
+                .show(ui, |ui| {
+                    ui.label("Only the information shown below will be sent.");
+                    ui.separator();
+                    egui::Grid::new("panic_report_metadata")
+                        .num_columns(2)
+                        .spacing([16.0, 6.0])
+                        .show(ui, |ui| {
+                            metadata_row(ui, "Captured", &review.captured_at);
+                            metadata_row(ui, "App version", &review.app_version);
+                            metadata_row(ui, "Build", &review.build_sha);
+                            metadata_row(ui, "Platform", &review.platform);
+                            metadata_row(ui, "Architecture", &review.architecture);
+                        });
+                    ui.separator();
+                    ui.label("Summary");
+                    readonly_text(ui, &review.summary, 2);
+                    ui.label("Panic message and location");
+                    readonly_text(ui, &review.panic_message, 6);
+                    if let Some(problem) = &review.problem {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!("This log cannot be sent: {problem}"),
+                        );
+                    }
+                    if let Some(message) = &self.message {
+                        ui.label(message);
+                    }
+                });
+            ui.horizontal_wrapped(|ui| {
+                send_report = ui
+                    .add_enabled(
+                        !review.source_file.ends_with(".sent")
+                            && review.capture.is_some()
+                            && !self.busy,
+                        egui::Button::new("Send crash report"),
+                    )
+                    .clicked();
+                if ui.button(crate::ui_catalog::folder()).clicked() {
+                    if let Err(e) = open::that(crate::app_paths::logs_dir()) {
+                        self.message = Some(e.to_string())
+                    }
+                }
+                delete = ui
+                    .add_enabled(
+                        !self.busy,
+                        egui::Button::new(crate::v2::destructive(ui, "Delete"))
+                            .stroke((1., egui::Color32::LIGHT_RED)),
+                    )
+                    .clicked();
+            });
+        });
         if send_report {
             if let Some(submission) = review.submission() {
                 self.dispatch(Command::Send {
@@ -328,13 +333,14 @@ impl PanicRecoveryFlow {
                 });
                 self.review = None;
             }
-        } else if dismiss {
-            self.dispatch(Command::Dismiss(review.source_file));
-            self.review = None;
         } else if delete {
-            self.dispatch(Command::Delete(review.source_file));
+            self.dispatch(if review.source_file.ends_with(".json") {
+                Command::Delete(review.source_file)
+            } else {
+                Command::Archive(review.source_file, false)
+            });
             self.review = None;
-        } else if !keep_open || close {
+        } else if modal.should_close() || close {
             self.review = None;
         }
     }
@@ -349,23 +355,6 @@ impl PanicRecoveryFlow {
             None => self.message = Some("Crash recovery worker is unavailable".into()),
         }
     }
-}
-
-fn metadata_row(ui: &mut egui::Ui, label: &str, value: &str) {
-    ui.label(label);
-    ui.monospace(value);
-    ui.end_row();
-}
-
-fn readonly_text(ui: &mut egui::Ui, value: &str, rows: usize) {
-    let mut visible = value.to_owned();
-    ui.add(
-        egui::TextEdit::multiline(&mut visible)
-            .font(egui::TextStyle::Monospace)
-            .desired_width(f32::INFINITY)
-            .desired_rows(rows)
-            .interactive(false),
-    );
 }
 
 fn bounded_text(value: &str, max_bytes: usize) -> String {

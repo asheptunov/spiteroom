@@ -43,71 +43,77 @@ impl RpeApp {
                 });
             }
 
-            changed |= slider(
-                ui,
-                "Opacity",
-                &mut self.develop.working_mut().masks[idx].opacity,
-                0.0..=1.0,
-                1.0,
-                fine,
-            );
-
-            // --- component list (Lightroom's combine model) ---
-            ui.separator();
-            let gallery = crate::v2::enabled(ui.ctx());
-            ui.strong(if gallery { "Combine" } else { "Components" });
             let ncomp = self.develop.working().masks[idx].components.len();
             let ci = self
                 .mask_edit()
                 .as_ref()
                 .map_or(0, |e| e.active_component)
                 .min(ncomp.saturating_sub(1));
-            if !gallery || ncomp > 1 {
-                ui.horizontal_wrapped(|ui| {
-                    for c in 0..ncomp {
-                        let comp = &self.develop.working().masks[idx].components[c];
-                        let label = if c == 0 {
-                            geometry_label(&comp.geometry).to_string()
-                        } else {
-                            format!(
-                                "{} {}",
-                                combine_op_label(comp.op),
-                                geometry_label(&comp.geometry)
-                            )
-                        };
-                        if ui.selectable_label(ci == c, label).clicked() {
-                            comp_action = Some(ComponentAction::Select(c));
+            let gallery = crate::v2::enabled(ui.ctx());
+            let mut properties = |ui: &mut egui::Ui| {
+                changed |= slider(
+                    ui,
+                    "Opacity",
+                    &mut self.develop.working_mut().masks[idx].opacity,
+                    0.0..=1.0,
+                    1.0,
+                    fine,
+                );
+
+                // --- component list (Lightroom's combine model) ---
+                ui.separator();
+
+                ui.strong(if gallery { "Combine" } else { "Components" });
+                if !gallery || ncomp > 1 {
+                    ui.horizontal_wrapped(|ui| {
+                        for c in 0..ncomp {
+                            let comp = &self.develop.working().masks[idx].components[c];
+                            let label = if c == 0 {
+                                geometry_label(&comp.geometry).to_string()
+                            } else {
+                                format!(
+                                    "{} {}",
+                                    combine_op_label(comp.op),
+                                    geometry_label(&comp.geometry)
+                                )
+                            };
+                            if ui.selectable_label(ci == c, label).clicked() {
+                                comp_action = Some(ComponentAction::Select(c));
+                            }
+                        }
+                    });
+                }
+                // Each operation is a compact menu whose choices create a component
+                // with that operation preset. This keeps the Lightroom workflow
+                // discoverable without expanding the panel by one row per operation.
+                let mut menus = |ui: &mut egui::Ui| {
+                    for op in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
+                        if let Some(action) = self.component_operation_menu(
+                            ui,
+                            idx,
+                            op,
+                            subject_input.clone(),
+                            subject_busy,
+                            gallery,
+                        ) {
+                            comp_action = Some(action);
                         }
                     }
-                });
-            }
-            // Each operation is a compact menu whose choices create a component
-            // with that operation preset. This keeps the Lightroom workflow
-            // discoverable without expanding the panel by one row per operation.
-            let mut menus = |ui: &mut egui::Ui| {
-                for op in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
-                    if let Some(action) = self.component_operation_menu(
-                        ui,
-                        idx,
-                        op,
-                        subject_input.clone(),
-                        subject_busy,
-                        gallery,
-                    ) {
-                        comp_action = Some(action);
-                    }
+                };
+                if gallery {
+                    ui.horizontal_wrapped(menus);
+                } else {
+                    menus(ui);
+                }
+                if ncomp > 1 && ui.button("Remove component").clicked() {
+                    comp_action = Some(ComponentAction::Delete);
                 }
             };
             if gallery {
-                ui.horizontal_wrapped(menus);
+                crate::v2::section(ui, "Mask properties", true, properties)
             } else {
-                menus(ui);
-            }
-            if ncomp > 1 && ui.button("Remove component").clicked() {
-                comp_action = Some(ComponentAction::Delete);
-            }
-
-            // --- active component: combine op, invert, geometry controls ---
+                properties(ui);
+            } // --- active component: combine op, invert, geometry controls ---
             changed |= self.masking_active_component(ui, idx, ci, ncomp, fine);
 
             // --- local adjustments (reuse the develop slider widgets) ---

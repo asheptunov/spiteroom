@@ -33,27 +33,44 @@ impl RpeApp {
         let mut do_export = false;
         let mut cancel = false;
         egui::Window::new("Export")
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut keep_open)
             .show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 56.).clamp(180., 400.));
+                ui.horizontal(|ui| {
+                    ui.heading("Export");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if v2::icon(ui, "Close export", "close").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
                 egui::Grid::new("export_options")
                     .num_columns(2)
                     .spacing([16.0, 8.0])
                     .show(ui, |ui| {
-                        ui.label("Images");
+                        ui.label(if dialog.assets.len() == 1 {
+                            "Image"
+                        } else {
+                            "Images"
+                        });
                         ui.label(subject);
                         ui.end_row();
 
                         ui.label("Format");
                         ui.label("JPEG");
                         ui.end_row();
-
-                        ui.label("Quality");
-                        ui.add(egui::Slider::new(&mut dialog.quality, 1..=100));
-                        ui.end_row();
                     });
+                crate::v2_develop::adjustment_row(
+                    ui,
+                    "Quality",
+                    egui::Slider::new(&mut dialog.quality, 1..=100),
+                );
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                    cancel = true;
+                }
 
                 ui.separator();
                 ui.horizontal(|ui| {

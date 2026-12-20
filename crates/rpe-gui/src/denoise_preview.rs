@@ -56,6 +56,33 @@ pub(super) fn render_settings(
     effective
 }
 
+fn progress(ui: &mut egui::Ui, completed: u64, total: u64, unit: &str, scale: f64) {
+    let key = ui.id().with(("denoise", unit, total));
+    let now = ui.input(|i| i.time);
+    let (first, time, _) = ui.data_mut(|d| {
+        let p = d.get_temp_mut_or_insert_with(key, || (completed, now, completed));
+        if p.2 > completed {
+            *p = (completed, now, completed);
+        }
+        p.2 = completed;
+        *p
+    });
+    let elapsed = now - time;
+    let eta = if elapsed > 4. && completed > first {
+        format!(
+            " · about {:.0}s left",
+            elapsed * total.saturating_sub(completed) as f64 / (completed - first) as f64
+        )
+    } else {
+        String::new()
+    };
+    ui.label(format!(
+        "{:.0} / {:.0} {unit}{eta}",
+        completed as f64 / scale,
+        total as f64 / scale
+    ));
+    ui.add(egui::ProgressBar::new(completed as f32 / total.max(1) as f32).desired_height(5.));
+}
 pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
     if !crate::v2::enabled(ui.ctx()) && *status != DenoiseStatus::Off {
         ui.collapsing("Denoise model information", |ui| {
@@ -85,7 +112,12 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
             ui.collapsing("Denoise details", |ui| {
                 ui.label(&error.details);
             });
-            error.retryable && ui.button("Retry denoise").clicked()
+            error.retryable
+                && if crate::v2::enabled(ui.ctx()) {
+                    crate::v2::icon(ui, "Retry denoise", "retry").clicked()
+                } else {
+                    ui.button("Retry denoise").clicked()
+                }
         }
         DenoiseStatus::Pending => {
             ui.small("AI denoise not applied yet; showing manual noise reduction.");
@@ -94,7 +126,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
         DenoiseStatus::NeedsDownload => {
             let size = rpe_ai::denoise_store::download_bytes().div_ceil(1_000_000);
             ui.label(format!(
-                "Download AI denoise files (up to {size} MB) to use Denoise."
+                "Download up to {size} MB to use AI noise reduction."
             ));
             ui.small("Photos stay on this computer. The model works offline after download.");
             if rpe_ai::rtx_store::eligible() {
@@ -109,10 +141,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
             false
         }
         DenoiseStatus::Downloading { downloaded, total } => {
-            ui.add(
-                egui::ProgressBar::new(*downloaded as f32 / *total as f32)
-                    .text("Downloading denoise model"),
-            );
+            progress(ui, *downloaded, *total, "MB", 1_000_000.);
             false
         }
         DenoiseStatus::Loading => {
@@ -122,17 +151,18 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
         DenoiseStatus::Processing {
             completed,
             total,
-            provider,
+            provider: _,
         } => {
-            ui.add(
-                egui::ProgressBar::new(*completed as f32 / (*total).max(1) as f32)
-                    .text(format!("Denoise: {completed}/{total} tiles ({provider})")),
-            );
+            progress(ui, *completed as u64, *total as u64, "tiles", 1.);
             false
         }
         DenoiseStatus::Canceled => {
             ui.label("Denoise canceled; showing manual noise reduction.");
-            ui.button("Retry denoise").clicked()
+            if crate::v2::enabled(ui.ctx()) {
+                crate::v2::icon(ui, "Retry denoise", "retry").clicked()
+            } else {
+                ui.button("Retry denoise").clicked()
+            }
         }
         _ => false,
     }

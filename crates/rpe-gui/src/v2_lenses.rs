@@ -19,8 +19,8 @@ impl Default for Options {
             growth: 23,
             pull: 40,
             image_motion: 25,
-            hover_open: true,
-            auto_pin: true,
+            hover_open: false,
+            auto_pin: false,
             colorblind: false,
         }
     }
@@ -60,6 +60,10 @@ pub(crate) fn lens_settings(ui: &mut Ui) {
                 ui.add(egui::Slider::new(value, range).suffix(suffix))
             });
         });
+    }
+    if ui.button("Reset panel layout").clicked() {
+        crate::v2_glass::PanelLayout::default().restore(ui.ctx());
+        crate::v2_glass::close(ui.ctx());
     }
     restore(ui.ctx(), o);
 }

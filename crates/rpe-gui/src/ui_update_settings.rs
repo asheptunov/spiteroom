@@ -158,15 +158,36 @@ impl RpeApp {
             self.session.active_id(),
             "tag_editor's chips must reflect the same photo cull_targets() mutates"
         );
-        ui.label(egui::RichText::new("Tags").strong());
+        let gallery = v2::enabled(ui.ctx());
+        if !gallery {
+            ui.label(egui::RichText::new("Tags").strong());
+        }
 
         let tags = self
             .asset(id)
             .map(|a| a.cull.tags.clone())
             .unwrap_or_default();
         let mut to_remove = None;
+        if gallery && tags.is_empty() {
+            ui.weak("No tags on this photo.");
+        }
         ui.horizontal_wrapped(|ui| {
             for tag in &tags {
+                if gallery {
+                    egui::Frame::NONE
+                        .fill(ui.visuals().widgets.inactive.weak_bg_fill)
+                        .corner_radius(20)
+                        .inner_margin(egui::Margin::symmetric(8, 2))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(tag);
+                                if v2::icon(ui, &format!("Remove {tag}"), "close").clicked() {
+                                    to_remove = Some(tag.clone());
+                                }
+                            });
+                        });
+                    continue;
+                }
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.label(tag);

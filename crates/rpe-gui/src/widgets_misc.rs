@@ -19,24 +19,15 @@ pub(crate) fn comparison_badge(ui: &egui::Ui, pos: egui::Pos2, label: &str) {
     );
 }
 
+#[path = "ui_shortcut_capture.rs"]
+pub(crate) mod capture;
 pub(crate) fn settings_binding_cell(
     ui: &mut egui::Ui,
     row: &mut KeybindingEdit,
     binding_width: f32,
 ) {
     ui.horizontal(|ui| {
-        let id = ui.make_persistent_id(("shortcut", &row.id));
-        if !ui.memory(|m| m.has_focus(id)) {
-            let response = keycaps(ui, &row.chord, binding_width, true);
-            if response.on_hover_text("Edit shortcut").clicked() {
-                ui.memory_mut(|m| m.request_focus(id));
-            }
-        } else {
-            ui.add_sized(
-                [binding_width, 34.],
-                crate::v2::field(&mut row.chord).id(id).hint_text("Unbound"),
-            );
-        }
+        capture::field(ui, row, binding_width);
         if v2::icon(ui, "Clear binding", "close").clicked() {
             row.chord.clear();
         }

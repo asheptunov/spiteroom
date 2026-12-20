@@ -1,0 +1,206 @@
+//! A session-local clipboard for the active version. Never write to the system clipboard.
+use super::*;
+use egui::{Context, Id, Ui};
+use std::sync::Arc;
+#[derive(Clone)]
+struct Recipe {
+    source: Arc<DevelopSettings>,
+    selected: u32,
+}
+macro_rules! groups {
+ ($($label:literal => [$($field:ident),+]),+) => {
+ const LABELS:&[&str]=&[$($label),+];
+ impl Recipe {
+ fn apply(&self,to:&mut DevelopSettings){
+ let mut bit=1;
+ $(if self.selected & bit !=0 {$(to.$field=self.source.$field.clone();)+}bit<<=1;)+
+ debug_assert_eq!(bit,1<<LABELS.len());
+ }
+ fn changed(&self)->u32{
+ let defaults=DevelopSettings::default();
+ let mut flags=0;let mut bit=1;
+ $(if false $(|| self.source.$field!=defaults.$field)+ {flags|=bit;}bit<<=1;)+
+ debug_assert_eq!(bit,1<<LABELS.len());
+ flags
+ }
+ }
+ }
+}
+groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen],"Manual noise reduction"=>[color_nr,luma_nr],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks]}
+fn key() -> Id {
+    Id::new("develop clipboard")
+}
+fn draft() -> Id {
+    key().with("draft")
+}
+pub(crate) fn open(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<Recipe>(draft()).is_some())
+}
+fn source(app: &RpeApp, id: AssetId) -> Option<&DevelopSettings> {
+    if app.develop.working_id == Some(id) {
+        Some(app.develop.working())
+    } else {
+        app.asset(id).map(|a| &a.develop)
+    }
+}
+pub(crate) fn menu(app: &mut RpeApp, ui: &mut Ui, id: AssetId) {
+    let edited = source(app, id).is_some_and(|x| x != &DevelopSettings::default());
+    let ready = ui.ctx().data(|d| d.get_temp::<Recipe>(key()).is_some());
+    for (copy, label, enabled) in [(true, "Copy edits…", edited), (false, "Paste edits", ready)] {
+        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+            ui.close();
+            run(app, ui.ctx(), id, copy);
+        }
+    }
+}
+pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
+    if copy {
+        let Some(source) = source(app, id) else {
+            return;
+        };
+        let mut r = Recipe {
+            source: Arc::new(source.clone()),
+            selected: 0,
+        };
+        r.selected = r.changed();
+        if r.selected == 0 {
+            app.status = "This photo has no edits to copy.".into();
+            return;
+        }
+        ctx.data_mut(|d| d.insert_temp(draft(), r));
+    } else if let Some(recipe) = ctx.data(|d| d.get_temp::<Recipe>(key())) {
+        if app.mask_edit().is_some() || app.crop_edit().is_some() {
+            app.status = "Finish cropping or masking before pasting edits.".into();
+            return;
+        }
+        let targets = app.context_menu_targets(id);
+        let mut changed = 0;
+        for target in targets {
+            let Some(old) = source(app, target) else {
+                continue;
+            };
+            let mut next = old.clone();
+            recipe.apply(&mut next);
+            if &next == old {
+                continue;
+            }
+            if app.develop.working_id == Some(target) {
+                app.develop.replace_working(next, &mut app.canvas);
+                app.stage_working(DevelopAction::Auto);
+                app.commit_edit();
+                if app
+                    .asset(target)
+                    .is_none_or(|a| &a.develop != app.develop.working())
+                {
+                    return;
+                }
+            } else {
+                let result = app
+                    .session
+                    .catalog
+                    .active_develop_version(target)
+                    .and_then(|v| {
+                        app.session
+                            .catalog
+                            .commit_develop(v.id, &next, DevelopAction::Auto)
+                    });
+                if let Err(err) = result {
+                    app.status =
+                        format!("Applied edits to {changed} photos before saving failed. {err}");
+                    return;
+                }
+                if let Some(a) = app.asset_mut(target) {
+                    a.develop = next;
+                }
+            }
+            changed += 1;
+        }
+        app.status = format!("Updated {changed} photos.");
+    } else {
+        app.status = "Copy edits from a photo first.".into();
+    }
+}
+pub(crate) fn dialog(ctx: &Context) {
+    let Some(mut r) = ctx.data(|d| d.get_temp::<Recipe>(draft())) else {
+        return;
+    };
+    let mut cancel = false;
+    let mut copy = false;
+    let modal = egui::Modal::new(draft()).show(ctx, |ui| {
+        ui.set_width(345_f32.min((ctx.content_rect().width() - 64.).max(150.)));
+        ui.horizontal(|ui| {
+            ui.heading("Copy edits");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                cancel = v2::icon(ui, "Cancel", "close").clicked();
+            });
+        });
+        ui.weak("Pasting will replace only the selected settings.");
+        egui::ScrollArea::vertical()
+            .max_height((ctx.content_rect().height() - 210.).clamp(85., 480.))
+            .show(ui, |ui| {
+                for (i, label) in LABELS.iter().enumerate() {
+                    let bit = 1 << i;
+                    let mut on = r.selected & bit != 0;
+                    if v2::toggle(ui, &mut on, *label).changed() {
+                        r.selected ^= bit;
+                    }
+                }
+            });
+        ui.horizontal(|ui| {
+            cancel |= ui.button("Cancel").clicked();
+            copy = ui
+                .add_enabled(r.selected != 0, egui::Button::new("Copy edits"))
+                .clicked();
+        });
+    });
+    cancel |= modal.should_close();
+    ctx.data_mut(|d| {
+        if copy || cancel {
+            d.remove::<Recipe>(draft());
+            if copy && !cancel {
+                d.insert_temp(key(), r);
+            }
+        } else {
+            d.insert_temp(draft(), r);
+        }
+    });
+}
+#[test]
+fn selected_settings_preserve_unrelated_edits() {
+    let mut recipe = Recipe {
+        source: Arc::new(DevelopSettings {
+            exposure: 1.,
+            contrast: 20.,
+            ..Default::default()
+        }),
+        selected: 0,
+    };
+    recipe.selected = recipe.changed() & !(1 << 3);
+    let mut dst = DevelopSettings {
+        contrast: -5.,
+        ..Default::default()
+    };
+    recipe.apply(&mut dst);
+    assert_eq!((dst.exposure, dst.contrast), (1., -5.));
+}
+
+#[test]
+fn paste_updates_each_selected_photo() {
+    let (mut app, ids) = crate::smoke_helpers::app_with_photos(3);
+    app.session.select_all(&ids[1..]);
+    let ctx = egui::Context::default();
+    let mut recipe = Recipe {
+        source: Arc::new(DevelopSettings {
+            exposure: 1.,
+            ..Default::default()
+        }),
+        selected: 0,
+    };
+    recipe.selected = recipe.changed();
+    ctx.data_mut(|d| d.insert_temp(key(), recipe));
+    run(&mut app, &ctx, ids[1], false);
+    assert_eq!(source(&app, ids[0]).unwrap().exposure, 0.);
+    for id in &ids[1..] {
+        assert_eq!(source(&app, *id).unwrap().exposure, 1., "{}", app.status);
+    }
+}

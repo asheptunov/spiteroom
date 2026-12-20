@@ -90,7 +90,9 @@ impl RpeApp {
         // pointer — the rest of the non-tool gesture set (click-to-toggle,
         // drag-to-pan, the zoom/grab cursor) is superseded by the tool's own
         // handling.
-        if tool_owns_pointer {
+        if gallery && !popup && crate::v2_develop::picker::pick(self, ctx, &resp) {
+            // The neutral picker owns this gesture.
+        } else if tool_owns_pointer {
             if !popup {
                 self.zoom_on_scroll(ui, &resp);
             }
@@ -175,24 +177,11 @@ impl RpeApp {
             )
         };
 
-        let offset = if gallery
-            && fitted
-            && !tool_owns_pointer
-            && compare.shell == ComparisonShell::Single
-            && v2::motion(ctx)
-        {
-            let amount = v2::lenses::options(ctx).image_motion as f32 * 0.03;
-            let delta = ctx
-                .pointer_hover_pos()
-                .map_or(egui::Vec2::ZERO, |p| (p - inner.center()) / inner.size());
-            let animate = |key, v| ctx.animate_value_with_time(egui::Id::new(key), v, 0.16);
-            egui::vec2(
-                animate("depth x", delta.x * amount),
-                animate("depth y", delta.y * amount),
-            )
-        } else {
-            egui::Vec2::ZERO
-        };
+        let offset = framing::motion_offset(
+            ctx,
+            inner,
+            gallery && fitted && !tool_owns_pointer && compare.shell == ComparisonShell::Single,
+        );
         let img_rect = img_rect.translate(offset);
         if gallery {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("gallery current photo"), img_rect));
@@ -205,7 +194,7 @@ impl RpeApp {
             }
         }
         if gallery && (compare.shell != ComparisonShell::Split || before_tex.is_none()) {
-            framing::shadow(ui, img_rect.translate(-offset * 1.6));
+            framing::shadow(ui, img_rect.translate(-offset * 3.2));
         }
         let mut image = egui::Image::new(SizedTexture::new(after_tex.id(), img_rect.size()));
         // A straighten angle previews live: the full-frame image is drawn

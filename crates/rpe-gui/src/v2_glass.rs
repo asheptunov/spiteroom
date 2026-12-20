@@ -44,10 +44,16 @@ struct Reveal {
     leave: Option<f64>,
     moved: Option<(Pos2, f64)>,
     blocked: Option<Side>,
-    restore: Option<Side>,
+
     direct: bool,
 }
 
+#[path = "v2_layout.rs"]
+mod layout;
+pub(crate) use layout::Layout as PanelLayout;
+pub(crate) fn visibility(ctx: &Context) -> f32 {
+    ctx.data(|d| d.get_temp(key().with("visibility")).unwrap_or(1.))
+}
 fn key() -> Id {
     Id::new("v2 reveal")
 }
@@ -94,7 +100,7 @@ pub(crate) fn escape(ctx: &Context) -> bool {
         return false;
     };
     s.dismiss(side);
-    s.restore = Some(side);
+
     store(ctx, s);
     ctx.request_repaint();
     true
@@ -168,6 +174,7 @@ pub(crate) fn show(
     let enabled = |side: Side| side.action().is_none_or(|n| actions[n]);
     let ctx = ui.ctx().clone();
     let mut s = state(&ctx);
+    layout::enter(&ctx, photo, &mut s);
     let outer = ui.max_rect();
     let inner = inset(outer, true);
     let opts = crate::v2::lenses::options(&ctx);
@@ -198,7 +205,7 @@ pub(crate) fn show(
     let mut focus_side = None;
     for &side in sides {
         let label = side.label(labels, masking);
-        if s.open(side) && (!photo || matches!(side, Side::Top | Side::Bottom)) {
+        if s.open(side) && matches!(side, Side::Top | Side::Bottom) {
             continue;
         }
         let hit = Rect::from_center_size(
@@ -228,17 +235,17 @@ pub(crate) fn show(
                 over = Some(side);
             }
         }
-        if s.restore == Some(side) {
-            r.request_focus();
-            s.restore = None;
-        }
         if r.has_focus() {
-            focus_side = Some(side);
+            if ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_pressed()) {
+                r.surrender_focus();
+            } else if focus_side.is_none() {
+                focus_side = Some(side);
+            }
         }
     }
     let popup = ctx.any_popup_open() || egui::Popup::is_any_open(&ctx);
     if !popup {
-        if let Some(side) = clicked.filter(|p| p.action().is_none() && s.pinned[*p as usize]) {
+        if let Some(side) = clicked.filter(|p| p.action().is_none() && s.open(*p)) {
             s.dismiss(side);
             clicked = None;
         } else {
@@ -275,6 +282,7 @@ pub(crate) fn show(
         awake || focus_side.is_some() || s.active.is_some() || s.pinned.contains(&true),
         if crate::v2::motion(&ctx) { 0.2 } else { 0. },
     );
+    ctx.data_mut(|d| d.insert_temp(key().with("visibility"), alpha));
     for &side in sides {
         let label = side.label(labels, masking);
         let alpha = if matches!(
@@ -287,7 +295,7 @@ pub(crate) fn show(
         };
         let anchor = s.location(&ctx, side, outer, inner, photo);
         let open = side.action().is_none() && s.open(side);
-        let stays = photo && matches!(side.direction(), Side::Left | Side::Right);
+        let stays = matches!(side.direction(), Side::Left | Side::Right);
         let linear = ctx.animate_bool_with_time(
             side.id().with("grow"),
             open,
@@ -362,6 +370,7 @@ pub(crate) fn show(
         s.dismiss(side);
     }
     if !ctx.data_mut(|d| d.remove_temp::<bool>(key().with("reset")).unwrap_or(false)) {
+        layout::record(&ctx, photo, s.pinned);
         store(&ctx, s.clone());
     }
     if !photo && reveal > 0. {

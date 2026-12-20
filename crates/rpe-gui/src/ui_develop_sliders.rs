@@ -100,16 +100,19 @@ impl RpeApp {
             WhiteBalance::Custom { temperature, tint } => (true, temperature, tint),
         };
         if crate::v2::enabled(ui.ctx()) {
-            ui.label("White balance");
-            if let Some(next) = crate::v2::segment(
-                ui,
-                ui.id().with("wb"),
-                is_custom,
-                &[(false, "As shot"), (true, "Custom")],
-            ) {
-                changed = next != is_custom;
-                is_custom = next;
-            }
+            ui.horizontal(|ui| {
+                ui.label("White balance");
+                crate::v2_develop::picker::button(ui, id);
+                if let Some(next) = crate::v2::segment(
+                    ui,
+                    ui.id().with("wb"),
+                    is_custom,
+                    &[(false, "As shot"), (true, "Custom")],
+                ) {
+                    changed = next != is_custom;
+                    is_custom = next;
+                }
+            });
         } else {
             ui.horizontal(|ui| {
                 ui.label("White balance");
@@ -251,13 +254,20 @@ impl RpeApp {
         edited |= slider(ui, "Dehaze", &mut w.dehaze, -100.0..=100.0, d.dehaze, fine);
 
         ui.separator();
-        ui.strong("Color Grading");
-        edited |= color_grading_controls(
-            ui,
-            &mut w.color_grade,
-            self.preview_state.grade_band_mut(),
-            fine,
-        );
+        let mut grade = |ui: &mut egui::Ui| {
+            edited |= color_grading_controls(
+                ui,
+                &mut w.color_grade,
+                self.preview_state.grade_band_mut(),
+                fine,
+            );
+        };
+        if crate::v2::enabled(ui.ctx()) {
+            crate::v2::section(ui, "Color grading", true, grade)
+        } else {
+            ui.strong("Color Grading");
+            grade(ui);
+        }
 
         edited
     }
@@ -282,6 +292,22 @@ impl RpeApp {
             }
         };
         self.preview_state.set_sharpen_mask_view(false);
+        group(ui, "Manual noise reduction", &mut |ui| {
+            ui.add_enabled_ui(
+                denoise_status != crate::denoise_preview::DenoiseStatus::Applied,
+                |ui| {
+                    edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+                    edited |= slider(
+                        ui,
+                        "Luminance",
+                        &mut w.luma_nr,
+                        0.0..=100.0,
+                        d.luma_nr,
+                        fine,
+                    );
+                },
+            );
+        });
         group(ui, "Sharpening", &mut |ui| {
             edited |= slider(
                 ui,
@@ -323,22 +349,6 @@ impl RpeApp {
             });
             self.preview_state
                 .set_sharpen_mask_view(mask_gesture && masking_resp.is_pointer_button_down_on());
-        });
-        group(ui, "Manual noise reduction", &mut |ui| {
-            ui.add_enabled_ui(
-                denoise_status != crate::denoise_preview::DenoiseStatus::Applied,
-                |ui| {
-                    edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
-                    edited |= slider(
-                        ui,
-                        "Luminance",
-                        &mut w.luma_nr,
-                        0.0..=100.0,
-                        d.luma_nr,
-                        fine,
-                    );
-                },
-            );
         });
         edited
     }

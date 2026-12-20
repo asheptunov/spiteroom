@@ -82,37 +82,49 @@ impl RpeApp {
             ui,
             &path.file_stem().unwrap_or_default().to_string_lossy(),
         );
-        ui.label(path.display().to_string());
-        ui.label(format!("{} photos", self.assets.len()));
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Copy Path").clicked() {
+            ui.label(path.display().to_string());
+            if v2::icon(ui, "Copy path", "copy").clicked() {
                 ctx.copy_text(path.display().to_string());
             }
-            if ui.button("Show in Folder").clicked() {
+            if right(ui, folder()) {
                 if let Err(e) = platform::reveal_path(&path) {
                     self.catalog_flow.error = Some(e);
                 }
             }
-            if ui.button("Check Catalog Integrity…").clicked() {
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!(
+                "{} photos · Quick check on open",
+                self.assets.len()
+            ));
+            if right(ui, "Check integrity") {
                 self.open_integrity_overlay();
             }
         });
-        ui.separator();
-        crate::ui_settings_overlay::heading(ui, "Backups");
+        crate::catalog_lifecycle::schedule::row(ui, self, &path, "deep", "Deep integrity check");
+        crate::ui_settings_overlay::heading(ui, "Scheduled backups");
+        crate::catalog_lifecycle::schedule::row(ui, self, &path, "backup", "Backup frequency");
+        let directory = rpe_catalog::backup::backups_dir(&path);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(directory.display().to_string());
+            if v2::icon(ui, "Refresh backups", "refresh").clicked() {
+                self.refresh_catalog_backups();
+            }
+            if right(ui, folder()) {
+                if let Err(e) = open::that(&directory) {
+                    self.catalog_flow.error = Some(e.to_string());
+                }
+            }
+        });
         ui.label(if v2::enabled(ui.ctx()) {
             "Catalog backups save organization and edits. Back up original photos separately."
         } else {
             "Catalog backups contain organization and edits, not your original photo files."
         });
-        let directory = rpe_catalog::backup::backups_dir(&path);
-        ui.label(directory.display().to_string());
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Show Backup Folder").clicked() {
-                if let Err(e) = open::that(&directory) {
-                    self.catalog_flow.error = Some(e.to_string());
-                }
-            }
-            if ui.button("Back Up Now").clicked() {
+            ui.label("Manual backup");
+            if right(ui, "Back Up Now") {
                 match self.session.catalog.backup(BackupReason::Manual) {
                     Ok(info) => {
                         self.status = format!("Backed up to {}", info.path.display());
@@ -121,17 +133,10 @@ impl RpeApp {
                     Err(e) => self.catalog_flow.error = Some(format!("Backup failed: {e}")),
                 }
             }
-            if ui.button("Refresh").clicked() {
-                self.refresh_catalog_backups();
-            }
         });
-        if let Some(info) = self.catalog_flow.backups.first() {
-            ui.label(format!(
-                "Last successful backup: {}",
-                info.created_at_display()
-            ));
-        } else {
-            ui.weak("No backups found. Choose Back Up Now to create one.");
+        crate::ui_settings_overlay::heading(ui, "Backups");
+        if self.catalog_flow.backups.is_empty() {
+            ui.weak("No backups yet. Choose Back Up Now to create one.");
         }
         egui::ScrollArea::vertical()
             .max_height(250.0)
@@ -139,11 +144,12 @@ impl RpeApp {
                 for backup in &self.catalog_flow.backups {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(format!(
-                            "{} · {}",
+                            "{} ({}) · {}",
                             backup.created_at_display(),
+                            relative(chrono::Utc::now().naive_utc() - backup.created_at),
                             backup.reason.as_str()
                         ));
-                        if ui.button("Restore…").clicked() {
+                        if right(ui, "Restore…") {
                             self.catalog_flow.request =
                                 Some(CatalogRequest::Restore(backup.clone()));
                         }
@@ -206,4 +212,69 @@ impl RpeApp {
             }
         });
     }
+}
+
+fn right(ui: &mut egui::Ui, label: &str) -> bool {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.button(label).clicked()
+    })
+    .inner
+}
+pub(crate) fn folder() -> &'static str {
+    if cfg!(windows) {
+        "Show in Explorer"
+    } else if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else {
+        "Show in folder"
+    }
+}
+pub(crate) fn relative(age: chrono::Duration) -> String {
+    let s = age.num_seconds().unsigned_abs();
+    if s < 60 {
+        return "just now".into();
+    }
+    let (n, unit) = if s < 3600 {
+        (s / 60, "minute")
+    } else if s < 86400 {
+        (s / 3600, "hour")
+    } else {
+        (s / 86400, "day")
+    };
+    let what = format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    if age.num_seconds() < 0 {
+        format!("in {what}")
+    } else {
+        format!("{what} ago")
+    }
+}
+pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current: bool) -> bool {
+    let age = last
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| chrono::Utc::now() - d.to_utc());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+        ui.weak(format!("Build {}", env!("RPE_GIT_SHA")));
+    });
+    ui.horizontal_wrapped(|ui| {
+        if current && age.is_some_and(|d| d.num_hours() < 24) {
+            ui.strong("Up to date");
+        }
+        ui.weak(age.map_or_else(
+            || "No recent check".into(),
+            |d| format!("Last checked {}", crate::ui_catalog::relative(d)),
+        ));
+        if busy {
+            ui.spinner();
+        }
+        ui.add_enabled_ui(!busy, |ui| v2::icon(ui, "Check now", "refresh").clicked())
+            .inner
+    })
+    .inner
+}
+
+#[test]
+fn formats_time() {
+    assert_eq!(relative(chrono::Duration::minutes(1)), "1 minute ago");
+    assert_eq!(relative(chrono::Duration::hours(-3)), "in 3 hours");
 }

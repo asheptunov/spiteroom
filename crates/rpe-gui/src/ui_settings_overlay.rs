@@ -15,6 +15,7 @@ impl RpeApp {
             v2::depart(ctx);
             return;
         };
+        crate::widgets_misc::capture::update(ctx, &mut overlay);
         let gallery = v2::enabled(ctx);
         let debug_overlay = self.debug_overlay;
         let mut classic = false;
@@ -98,31 +99,12 @@ impl RpeApp {
                             ..
                         } = &mut self.update_flow;
 
-                        if gallery {
-                            ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                        }
-                        ui.add_space(6.);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.weak(format!(
-                                "Last checked: {}",
-                                update_state.last_check.as_deref().unwrap_or("never")
-                            ));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    check_for_updates = ui
-                                        .add_enabled(
-                                            !checker.is_busy(),
-                                            egui::Button::new("Check now"),
-                                        )
-                                        .clicked();
-                                    if checker.is_busy() {
-                                        ui.spinner();
-                                    }
-                                },
-                            );
-                        });
-                        ui.add_space(8.);
+                        check_for_updates = crate::ui_catalog::updates(
+                            ui,
+                            checker.is_busy(),
+                            update_state.last_check.as_deref(),
+                            matches!(last_check, Some(UpdateCheckOutcome::UpToDate)),
+                        );
                         v2::toggle(
                             ui,
                             &mut overlay.auto_check_updates,
@@ -144,13 +126,7 @@ impl RpeApp {
                         if let Some(outcome) = &*last_check {
                             ui.add_space(8.0);
                             match outcome {
-                                UpdateCheckOutcome::UpToDate => {
-                                    ui.label(format!(
-                                        "{} v{} is up to date.",
-                                        branding::APP_NAME,
-                                        rpe_update::Version::current()
-                                    ));
-                                }
+                                UpdateCheckOutcome::UpToDate => {}
                                 UpdateCheckOutcome::Available { version, release } => {
                                     // The result is a callout, not another line
                                     // of settings prose: a framed group with a
@@ -212,7 +188,10 @@ impl RpeApp {
 
                     SettingsTab::Developer => {
                         if gallery {
-                            diagnostics = full::action(ui, true, "Export Diagnostic Bundle…");
+                            ui.horizontal(|ui| {
+                                ui.label("Diagnostic bundles");
+                                diagnostics = full::action(ui, true, "Export Diagnostic Bundle…");
+                            });
                         }
                         let mut show_debug = debug_overlay;
                         if v2::toggle(ui, &mut show_debug, "Show debug overlay").changed() {

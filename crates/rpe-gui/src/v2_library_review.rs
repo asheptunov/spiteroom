@@ -2,16 +2,19 @@
 //! until review ends so a filter cannot drop an image during auto-advance.
 use super::*;
 
+type Bounds = (AssetId, usize, rpe_catalog::CullState, [bool; 2]);
 #[derive(Default)]
 pub(crate) struct Review {
+    pub(super) add: Option<albums::Dialog>,
     pub(super) changes: history::History,
     pub(super) tags: tags::Editor,
     pub(crate) collections: bool,
     pub(crate) pair: Option<[AssetId; 2]>,
-    pub(super) anchor: Option<ImportFilter>,
+    pub(super) anchor: Option<albums::Key>,
     pub(super) sweep: Option<sweep::Sweep>,
     queue: Vec<AssetId>,
     advance: bool,
+    bounds: std::cell::RefCell<Option<Bounds>>,
     undo: Vec<(AssetId, Action)>,
 }
 
@@ -28,8 +31,20 @@ impl Review {
             return false;
         };
         if self.queue.is_empty() {
-            // Resolving a filtered, grouped catalog sorts it. Only do that on click.
-            app.assets.len() > 1
+            let Some(a) = app.asset(id) else { return false };
+            let mut cache = self.bounds.borrow_mut();
+            if let Some((active, n, cull, edges)) = cache.as_ref() {
+                if *active == id && *n == app.assets.len() && *cull == a.cull {
+                    return edges[usize::from(delta > 0)];
+                }
+            }
+            let order = app.selection_order();
+            let edges = [
+                neighbor(&order, id, -1).is_some(),
+                neighbor(&order, id, 1).is_some(),
+            ];
+            *cache = Some((id, app.assets.len(), a.cull.clone(), edges));
+            edges[usize::from(delta > 0)]
         } else if delta < 0 {
             self.queue.first() != Some(&id)
         } else {
@@ -38,6 +53,8 @@ impl Review {
     }
 
     pub(super) fn finish(&mut self) {
+        self.bounds.get_mut().take();
+        self.advance = false;
         self.queue.clear();
         self.undo.clear();
     }
@@ -131,49 +148,8 @@ fn apply(app: &mut RpeApp, action: Action) {
 }
 
 pub(super) fn marks(app: &mut RpeApp, ui: &mut egui::Ui) {
-    let Some(a) = app.session.active_id().and_then(|id| app.asset(id)) else {
-        return;
-    };
-    let mut action = None;
-    ui.horizontal_wrapped(|ui| {
-        for n in 1..=5 {
-            if ui
-                .selectable_label(n <= a.cull.rating, format!("{n}★"))
-                .on_hover_text(format!("Rate {n} of 5"))
-                .clicked()
-            {
-                action = Some(Action::Rate(n));
-            }
-        }
-        if ui.button("Clear rating").clicked() {
-            action = Some(Action::Rate(0));
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        for (f, label) in [
-            (Flag::Pick, "Pick"),
-            (Flag::Reject, "Reject"),
-            (Flag::Unflagged, "Unflag"),
-        ] {
-            if ui.selectable_label(a.cull.flag == f, label).clicked() {
-                action = Some(Action::Flag(f));
-            }
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        for (l, label) in LABELS {
-            if ui.selectable_label(a.cull.label == l, label).clicked() {
-                action = Some(Action::Label(l));
-            }
-        }
-    });
-    if let Some(action) = action {
-        if !review_action(app, action) {
-            apply(app, action);
-        }
-    }
+    rate::evaluate(app, ui);
 }
-
 #[path = "v2_library_rate.rs"]
 mod rate;
 pub(super) use rate::{evaluate, filter_controls};
@@ -221,7 +197,7 @@ mod tests {
         app.review.collections = true;
         let groups = tiles::collections(&app.visible_assets_ordered(), &app.imports);
         assert_eq!(groups.len(), 1);
-        app.set_library_filter(Some(LibraryFilter::Import(groups[0].filter)));
+        albums::open(&mut app, &groups[0]);
         assert_eq!(app.visible_asset_ids().len(), 3);
         back(&mut app, &ctx);
         assert_eq!(title(&app, &ctx).0, "Collections");

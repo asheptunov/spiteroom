@@ -24,7 +24,7 @@ const BACKUP_EXT: &str = "bak";
 /// A file's schema tells load which defaults the user has actually seen, so a
 /// default shipped after they saved can yield to their own binding instead of
 /// invalidating the whole file (#420).
-const CONFIG_SCHEMA: u32 = 3;
+const CONFIG_SCHEMA: u32 = 4;
 
 /// Key binding ids that were given a *default key* after a given schema,
 /// newest first. A file at schema `n` has never shown the user any id listed
@@ -35,6 +35,7 @@ const CONFIG_SCHEMA: u32 = 3;
 /// contend for a key, so they do not belong here — `develop.label-purple` and
 /// `develop.label-none` arrived with these but have no default.
 const BINDINGS_SINCE: &[(u32, &[&str])] = &[
+    (4, &["app.copy-edits", "app.paste-edits"]),
     (
         3,
         &[
@@ -113,6 +114,8 @@ pub enum Action {
     /// Develop: hide the surrounding panels and show only the image.
     ToggleFullscreen,
     /// Library: add every visible photo to the multi-selection.
+    CopyEdits,
+    PasteEdits,
     SelectAll,
     /// Library: prompt to delete the selected photo(s) (Remove from Catalog /
     /// Delete from Disk).
@@ -160,6 +163,8 @@ impl Action {
             Action::OpenImport => "Import photos".into(),
             Action::CheckForUpdates => "Check for updates".into(),
             Action::ToggleFullscreen => "Toggle fullscreen".into(),
+            Action::CopyEdits => "Copy edits".into(),
+            Action::PasteEdits => "Paste edits".into(),
             Action::SelectAll => "Select all".into(),
             Action::DeletePhotos => "Delete photo(s)".into(),
             Action::RotateLeft => "Rotate left".into(),
@@ -180,6 +185,8 @@ impl Action {
             | Action::ToggleDebugOverlay
             | Action::OpenImport
             | Action::CheckForUpdates
+            | Action::CopyEdits
+            | Action::PasteEdits
             | Action::SelectAll
             | Action::DeletePhotos
             | Action::RotateLeft
@@ -241,6 +248,8 @@ impl fmt::Display for Action {
             Action::OpenImport => f.write_str("open-import"),
             Action::CheckForUpdates => f.write_str("check-for-updates"),
             Action::ToggleFullscreen => f.write_str("toggle-fullscreen"),
+            Action::CopyEdits => f.write_str("copy-edits"),
+            Action::PasteEdits => f.write_str("paste-edits"),
             Action::SelectAll => f.write_str("select-all"),
             Action::DeletePhotos => f.write_str("delete-photos"),
             Action::RotateLeft => f.write_str("rotate-left"),
@@ -283,6 +292,8 @@ impl FromStr for Action {
             "open-import" => return Ok(Action::OpenImport),
             "check-for-updates" => return Ok(Action::CheckForUpdates),
             "toggle-fullscreen" => return Ok(Action::ToggleFullscreen),
+            "copy-edits" => return Ok(Action::CopyEdits),
+            "paste-edits" => return Ok(Action::PasteEdits),
             "select-all" => return Ok(Action::SelectAll),
             "delete-photos" => return Ok(Action::DeletePhotos),
             "rotate-left" => return Ok(Action::RotateLeft),
@@ -586,6 +597,18 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::App,
         action: Action::OpenImport,
         default: Some(Chord::command_shift(Key::I)),
+    },
+    KeyBindingDef {
+        id: "app.copy-edits",
+        context: InputContext::App,
+        action: Action::CopyEdits,
+        default: Some(Chord::command_shift(Key::B)),
+    },
+    KeyBindingDef {
+        id: "app.paste-edits",
+        context: InputContext::App,
+        action: Action::PasteEdits,
+        default: Some(Chord::command_shift(Key::P)),
     },
     KeyBindingDef {
         id: "app.select-all",

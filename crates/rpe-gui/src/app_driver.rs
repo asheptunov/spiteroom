@@ -19,7 +19,8 @@ impl RpeApp {
         }
         let screen =
             gallery && (self.overlays.settings.is_some() || self.import_flow.overlay.is_some());
-        let modal = screen
+        let modal = crate::transfer::open(&ctx)
+            || screen
             || gallery
                 && (self.import_flow.overlay.is_some() || self.overlays.delete_prompt.is_some());
         if !modal
@@ -85,6 +86,7 @@ impl RpeApp {
         self.diagnostics_overlay_ui(&ctx);
         self.manage_tags_overlay_ui(&ctx);
         self.delete_overlay_ui(&ctx);
+        crate::transfer::dialog(&ctx);
         self.hide_folder_overlay_ui(&ctx);
         self.debug_overlay_ui(&ctx);
         self.catalog_settings_ui(&ctx);
@@ -150,6 +152,11 @@ impl RpeApp {
             if action == Action::CheckForUpdates {
                 self.start_update_check(ctx, false);
             }
+            if v2::enabled(ctx) && matches!(action, Action::CopyEdits | Action::PasteEdits) {
+                if let Some(id) = self.session.active_id() {
+                    crate::transfer::run(self, ctx, id, action == Action::CopyEdits);
+                }
+            }
             if action == Action::SelectAll {
                 let order = self.selection_order();
                 self.session.select_all(&order);
@@ -200,6 +207,7 @@ impl RpeApp {
                 continue;
             }
             match action {
+                Action::CopyEdits | Action::PasteEdits => {}
                 Action::Undo => self.undo(),
                 Action::Redo => self.redo(),
                 Action::CropCommit => self.set_develop_tool_mode(DevelopToolMode::Edit),

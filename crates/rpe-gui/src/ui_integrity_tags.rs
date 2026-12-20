@@ -25,36 +25,37 @@ impl RpeApp {
             return;
         };
 
-        let mut keep_open = true;
-        egui::Window::new("Catalog Integrity")
-            .collapsible(false)
-            .resizable(true)
-            .default_size(egui::vec2(640.0, 420.0))
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut keep_open)
-            .show(ctx, |ui| {
-                if report.is_clean() {
-                    ui.label("No integrity issues found.");
-                } else {
-                    ui.label(format!("{} finding(s):", report.findings.len()));
-                    ui.separator();
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        for f in &report.findings {
-                            let color = match f.severity {
-                                Severity::Error => egui::Color32::LIGHT_RED,
-                                Severity::Warning => egui::Color32::YELLOW,
-                            };
-                            let text = match f.asset_id {
-                                Some(id) => format!("asset {id}: {}", f.message),
-                                None => f.message.clone(),
-                            };
-                            ui.colored_label(color, text);
-                        }
-                    });
-                }
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::new("Catalog Integrity")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 60.).clamp(200., 520.));
+            ui.horizontal(|ui| {
+                ui.heading("Catalog Integrity");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = v2::icon(ui, "Close", "close").clicked()
+                });
             });
+            if report.is_clean() {
+                ui.label("No integrity issues found.");
+            } else {
+                ui.label(format!("{} finding(s):", report.findings.len()));
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for f in &report.findings {
+                        let color = match f.severity {
+                            Severity::Error => egui::Color32::LIGHT_RED,
+                            Severity::Warning => egui::Color32::YELLOW,
+                        };
+                        let text = match f.asset_id {
+                            Some(id) => format!("asset {id}: {}", f.message),
+                            None => f.message.clone(),
+                        };
+                        ui.colored_label(color, text);
+                    }
+                });
+            }
+        });
 
-        if !keep_open {
+        if close || modal.should_close() {
             self.overlays.integrity = None;
         }
     }
@@ -83,8 +84,14 @@ impl RpeApp {
             .resizable(false)
             .default_size(egui::vec2(420.0, 360.0))
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut keep_open)
+            .title_bar(false)
             .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("Manage tags");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        keep_open = !v2::icon(ui, "Close", "close").clicked();
+                    });
+                });
                 let overlay = self.overlays.manage_tags.as_mut().unwrap();
                 if let Some(err) = &overlay.error {
                     ui.colored_label(egui::Color32::LIGHT_RED, err);
@@ -210,28 +217,22 @@ impl RpeApp {
         };
 
         let mut choice: Option<bool> = None;
-        let mut keep_open = true;
-        egui::Window::new("Delete tag")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut keep_open)
-            .show(ctx, |ui| {
-                ui.label(format!(
-                    "Delete the tag \"{name}\" from every photo that has it?"
-                ));
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Delete").clicked() {
-                        choice = Some(true);
-                    }
-                    if ui.button("Cancel").clicked() {
-                        choice = Some(false);
-                    }
-                });
+        let keep_open = !crate::ui_import_overlay::dialog::surface(ctx, "Delete tag", |ui| {
+            ui.label(format!(
+                "Delete the tag \"{name}\" from every photo that has it?"
+            ));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(crate::v2::destructive(ui, "Delete")).clicked() {
+                    choice = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    choice = Some(false);
+                }
             });
+        });
 
-        if !keep_open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !keep_open {
             choice = choice.or(Some(false));
         }
 

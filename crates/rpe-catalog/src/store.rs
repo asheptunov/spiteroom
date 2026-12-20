@@ -189,13 +189,13 @@ impl Catalog {
     /// one and prune stale backups. Best-effort: a failure here must not
     /// block opening the catalog (only the mandatory pre-migration backup
     /// can do that).
-    fn maybe_scheduled_backup(&self) -> Option<BackupInfo> {
+    fn maybe_scheduled_backup(&self, interval: chrono::Duration) -> Option<BackupInfo> {
         let path = self.path.as_ref()?;
         let backups = backup::list_backups(path).ok()?;
         let newest_scheduled = backups.iter().find(|b| b.reason == BackupReason::Scheduled);
-        let stale = newest_scheduled.is_none_or(|b| {
-            chrono::Local::now().naive_local() - b.created_at > chrono::Duration::days(1)
-        });
+        let stale = interval.is_zero()
+            || newest_scheduled
+                .is_none_or(|b| chrono::Local::now().naive_local() - b.created_at >= interval);
         let taken = if stale {
             backup::perform_backup(&self.conn, path, BackupReason::Scheduled).ok()
         } else {
@@ -217,6 +217,12 @@ impl Catalog {
     /// mandatory pre-migration backup happens once, before the first step, for
     /// any on-disk catalog that already has an `assets` table.
     pub(crate) fn init_schema(&self) -> Result<OpenReport> {
+        self.init_with_schedule(Some(chrono::Duration::days(1)))
+    }
+    pub(crate) fn init_with_schedule(
+        &self,
+        interval: Option<chrono::Duration>,
+    ) -> Result<OpenReport> {
         self.conn
             .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
         let version: i32 = self
@@ -282,7 +288,7 @@ impl Catalog {
             return Err(CatalogError::IntegrityFailed(quick));
         }
 
-        report.scheduled_backup = self.maybe_scheduled_backup();
+        report.scheduled_backup = interval.and_then(|age| self.maybe_scheduled_backup(age));
         Ok(report)
     }
 

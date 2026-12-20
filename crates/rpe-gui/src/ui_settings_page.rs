@@ -29,9 +29,11 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
                 } else {
                     1.
                 };
-                if let Some(shape) = crate::v2_glass::frost::backdrop(ctx, bounds, 0, 0.13 * t) {
+                if let Some(shape) = crate::v2_glass::frost::backdrop(ctx, bounds, 0, 1. - 0.87 * t)
+                {
                     ui.painter().add(shape);
                 }
+                ui.set_opacity(t);
             }
             let left = bounds.left_top() + vec2(24., 21.);
             let mut nav = ui.new_child(
@@ -138,19 +140,15 @@ pub(super) fn crash_reports(
     ui.add_space(18.);
     heading(ui, "Crash reports");
     let path = crate::app_paths::logs_dir();
-    ui.weak(path.display().to_string());
-    if action(ui, true, "Open crash report folder") {
-        if let Err(e) = std::fs::create_dir_all(&path).and_then(|()| open::that(&path)) {
-            *error = Some(format!("Could not open crash report folder. {e}"));
+    ui.horizontal(|ui| {
+        ui.add(egui::Label::new(path.display().to_string()).truncate());
+        if action(ui, true, crate::ui_catalog::folder()) {
+            if let Err(e) = std::fs::create_dir_all(&path).and_then(|()| open::that(&path)) {
+                *error = Some(format!("Could not open crash report folder. {e}"));
+            }
         }
-    }
-    let ready = recovery.can_review();
-    if action(ui, ready, "Review crash reports…") {
-        recovery.review_next();
-    }
-    if !ready {
-        ui.weak("No crash reports awaiting review.");
-    }
+    });
+    recovery.reports(ui);
 }
 
 pub(super) fn keyboard(ui: &mut Ui, overlay: &mut SettingsOverlay, binding_width: f32) {
@@ -251,16 +249,7 @@ pub(super) fn keyboard(ui: &mut Ui, overlay: &mut SettingsOverlay, binding_width
                             vec2(ui.clip_rect().width(), h),
                         );
                         let p = ui.painter();
-                        p.rect_filled(
-                            bar,
-                            0,
-                            if v2::light(ui.ctx()) {
-                                Color32::from_rgb(230, 230, 228)
-                            } else {
-                                Color32::from_rgb(33, 33, 35)
-                            },
-                        );
-                        crate::v2::header_edge(ui, bar);
+
                         p.text(
                             bar.left_center() + vec2(4., 0.),
                             egui::Align2::LEFT_CENTER,
@@ -344,7 +333,20 @@ fn subnav(ui: &mut Ui, tab: SettingsTab, t: f32, open: bool) {
         let r = ui
             .horizontal(|ui| {
                 ui.add_space(20.);
-                let r = ui.add(egui::Button::new(name).frame(false));
+                let r = ui.add(
+                    egui::Button::new(name).frame(false).min_size(vec2(
+                        ui.painter()
+                            .layout_no_wrap(
+                                name.to_string(),
+                                egui::TextStyle::Button.resolve(ui.style()),
+                                Color32::WHITE,
+                            )
+                            .size()
+                            .x
+                            + 26.,
+                        31.,
+                    )),
+                );
                 let lit = if v2::motion(ui.ctx()) {
                     ui.ctx()
                         .animate_bool_with_time(r.id.with("hover"), r.hovered(), 0.12)
@@ -353,7 +355,7 @@ fn subnav(ui: &mut Ui, tab: SettingsTab, t: f32, open: bool) {
                 };
                 ui.painter().rect_filled(
                     r.rect,
-                    6,
+                    16,
                     ui.visuals()
                         .text_color()
                         .gamma_multiply(0.09 * lit + if active { 0.08 } else { 0. }),
