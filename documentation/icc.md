@@ -1,8 +1,45 @@
 # RGB output, display and soft proofing
 
-`rpe-icc` provides the headless transform boundary for #296. Current renders,
-exports and catalog settings are unchanged. The crate takes explicit profile
-bytes and packed floating-point rows. It does no file I/O or display discovery.
+`rpe-icc` provides the headless transform boundary for #296. The crate takes
+explicit profile bytes and packed floating-point rows. It does no file I/O or
+display discovery. Profile selection is scoped to one render. The catalog
+recipe and preview cache retain their original settings.
+
+## Export a JPEG from the CLI
+
+From the repository root, substitute your catalog, asset ID, local RGB ICC
+file and a new JPEG path. Use quotes for paths containing spaces.
+
+```sh
+cargo run -p rpe-cli --bin rpe -- --catalog "library.rpedb" render 1 --out "photo.jpg" --output-profile "output.icc" --intent relative
+```
+
+Both Windows and macOS accept native paths. The profile can have any file
+extension. The destination must end in `.jpg` or `.jpeg`, case insensitive.
+JPEG export uses quality 100 and requires a new filename. Relative
+colorimetric is the default. Use `--intent perceptual` for perceptual output.
+The CLI validates the profile before decoding the photo, converts its pixels,
+then embeds the original profile bytes in the JPEG. Invalid profiles fail
+without writing an untagged replacement. The original PNG command remains
+available. Omitting `--output-profile` uses the standard sRGB renderer.
+
+## Renderer boundary
+
+`CpuRenderer::render_with_output` accepts an optional AI plate and an
+optional `render::OutputTransform`. `render_working_with_output` accepts
+the cached head and an optional cancellation flag. The callback receives
+packed display RGB after global and masked color adjustments and before
+quantization. On the legacy path local and global sharpening still operate
+on the resulting 8-bit device channels. A path using floating-point
+sharpening should apply the conversion after that sharpening. Geometry
+uses the same orientation and crop as an ordinary render.
+
+Image workers may call the callback concurrently. Return
+`CoreError::OutputColor` on failure. A cancelled preview returns `Ok(None)`
+and a failed transform discards the image. The callback processes photo
+pixels only. Compute range-mask coverage and sharpening overlays without
+the transform, and composite UI overlays separately. Never apply a display
+or proof conversion to mask data. The source histogram stays in sensor space.
 
 ## Calling the transform
 
@@ -60,3 +97,7 @@ grid limit to 4,194,304 points. Preserve the original profile separately.
 Run `cargo test -p rpe-icc` at the repository root. Tests generate profiles in
 memory, including a reduced-gamut proof target, distinct intent LUTs, a
 linear transfer curve, sRGB and Display P3. No external profiles are shipped.
+Run `cargo test -p rpe-core --lib render::output::` for cancellation,
+fractional precision, mask and AI parity checks. Run
+`cargo test -p rpe-cli --test icc` for a synthetic DNG, decoded JPEG samples,
+multi-segment ICC embedding and destination validation.

@@ -62,6 +62,14 @@ pub struct BackupInfo {
 }
 
 impl BackupInfo {
+    /// Elapsed local wall-clock seconds, using the timestamp in the filename.
+    /// Treat future dates (e.g. a clock adjustment) as just created.
+    pub fn age_seconds(&self) -> i64 {
+        (chrono::Local::now().naive_local() - self.created_at)
+            .num_seconds()
+            .max(0)
+    }
+
     /// `created_at` at whole-second precision, for CLI/GUI display — the
     /// stored microseconds exist to break sort ties, not to be read by a
     /// human.

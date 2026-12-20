@@ -1,6 +1,6 @@
 ```
 $ rpe render --help
-Render an asset through the develop pipeline: report the plan + histogram, and optionally write the developed image to a PNG
+Show the render plan and histogram, and optionally save a PNG or JPEG
 
 Usage: rpe[EXE] render [OPTIONS] <ID>
 
@@ -8,10 +8,12 @@ Arguments:
   <ID>  
 
 Options:
-      --bins <BINS>        Number of histogram bins [default: 32]
-      --catalog <CATALOG>  Path to the catalog database [default: catalog.rpedb]
-      --out <OUT>          Write the developed image to this PNG path
-      --max-dim <MAX_DIM>  Cap the rendered image's longer side (downsamples for speed). With no value the image is rendered at full resolution
-  -h, --help               Print help
+      --bins <BINS>           Number of histogram bins [default: 32]
+      --catalog <CATALOG>     Path to the catalog database [default: catalog.rpedb]
+      --out <OUT>             Save the developed photo as a PNG or JPEG
+      --output-profile <ICC>  Convert to this local RGB ICC profile and embed it in the JPEG
+      --intent <INTENT>       Choose a rendering intent for the ICC profile. Defaults to relative colorimetric [possible values: relative, perceptual]
+      --max-dim <MAX_DIM>     Cap the rendered image's longer side (downsamples for speed). With no value the image is rendered at full resolution
+  -h, --help                  Print help
 
 ```

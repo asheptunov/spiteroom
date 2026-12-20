@@ -16,7 +16,7 @@ rpe-ai.workspace = true
 rpe-catalog.workspace = true
 clap.workspace = true
 anyhow.workspace = true
-chrono.workspace = true
+rpe-icc.workspace = true
 # `png` is additive over the workspace's image features so `rpe render --out`
 # can write developed previews to disk.
 image = { workspace = true, features = ["png"] }
@@ -28,6 +28,9 @@ image = { workspace = true, features = ["png"] }
 trash = { version = "5.2.6", default-features = false, features = ["coinit_apartmentthreaded"] }
 
 [dev-dependencies]
+# Generate a small DNG and ICC profiles without installed camera or display data.
+rawler.workspace = true
+moxcms.workspace = true
 serde_json.workspace = true
 # Diagnostic denoise profiling only; app runtime and model pins are unchanged.
 ort.workspace = true

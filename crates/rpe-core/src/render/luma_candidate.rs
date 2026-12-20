@@ -46,7 +46,7 @@ pub fn render_luma_candidate(
     filter(&mut working, &planes, settings, &renderer.calibration, raw);
     drop(planes);
     let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
-    let image = develop_working(&working, raw, settings, &pipeline, trim, None)
+    let image = develop_working(&working, raw, settings, &pipeline, trim, None, None)?
         .expect("uncancelled render");
     let mut plan = build_plan(settings, &renderer.calibration);
     if let Some(step) = plan
