@@ -128,6 +128,10 @@ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 }
 
 impl PreparedProfile<'_> {
+    pub(crate) fn has_tone_curve(&self) -> bool {
+        self.tone.is_some()
+    }
+
     /// Camera correction before the exposure and creative stages.
     pub fn apply_hue_sat(&self, rgb: [f32; 3]) -> [f32; 3] {
         self.camera.as_ref().map_or(rgb, |map| map.apply(rgb))

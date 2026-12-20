@@ -63,6 +63,43 @@ fn picker_lists_only_usable_registered_profiles_for_the_current_camera() {
 }
 
 #[test]
+fn registration_distinguishes_repair_from_a_different_profile_with_the_same_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let selected = dir.path().join("selected.dcp");
+    let store = ProfileStore::new(dir.path().join("profiles"));
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    assert!(matches!(
+        store.select(&mut settings, &input(), None, Some(true)),
+        Err(ProfileError::NoSelection)
+    ));
+    fs::write(&selected, fixture(true, "Test Camera")).unwrap();
+    let original = store.bind(&mut settings, &input(), &selected).unwrap();
+    assert!(!store.summary(original).unwrap().has_tone_curve);
+    store
+        .select(&mut settings, &input(), None, Some(true))
+        .unwrap();
+    store.bind(&mut settings, &input(), &selected).unwrap();
+    assert!(settings.dcp_camera_tone);
+    fs::write(&selected, synthetic::with_curve("Test Camera")).unwrap();
+    let before = settings.clone();
+    assert!(matches!(
+        store.select(&mut settings, &input(), Some(&selected), Some(true)),
+        Err(ProfileError::EmbeddedTone)
+    ));
+    assert_eq!(settings, before);
+    assert_eq!(store.compatible(&input()).unwrap().len(), 1);
+    let other = store.bind(&mut settings, &input(), &selected).unwrap();
+    assert_ne!(original, other);
+    assert!(store.summary(other).unwrap().has_tone_curve);
+    assert!(!settings.dcp_camera_tone);
+    assert!(matches!(
+        store.select(&mut settings, &input(), None, Some(true)),
+        Err(ProfileError::EmbeddedTone)
+    ));
+}
+
+#[test]
 fn explicit_bind_is_idempotent_and_portable() {
     let dir = tempfile::tempdir().unwrap();
     let selected = dir.path().join("Private source.dcp");

@@ -98,7 +98,7 @@ fn both_interfaces_check_a_mock_feed_against_the_required_version() {
             (
                 Some("v0.1.0"),
                 None,
-                "No newer public release was found. Try the build that last saved this catalog.",
+                "No newer public release was found. Try the application version that this catalog was last saved with.",
             ),
             (
                 None,

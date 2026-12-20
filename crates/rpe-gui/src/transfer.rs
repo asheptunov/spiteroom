@@ -32,7 +32,7 @@ macro_rules! groups {
  }
  }
 }
-groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone]}
+groups! {"Profile"=>[profile,dcp_camera_tone],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone]}
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.
@@ -42,6 +42,7 @@ impl Recipe {
             to.color_detail,
             to.color_smoothness,
             to.adaptive_tone,
+            to.float_sharpen,
         );
         self.apply_fields(to);
         if to.process_version != self.source.process_version {
@@ -51,6 +52,7 @@ impl Recipe {
                 to.color_detail,
                 to.color_smoothness,
                 to.adaptive_tone,
+                to.float_sharpen,
             ) = original;
         }
     }
@@ -211,6 +213,38 @@ pub(crate) fn dialog(ctx: &Context) {
         }
     });
 }
+#[test]
+fn float_sharpen_pastes_with_sharpening_only_between_v2_photos() {
+    let mut source = DevelopSettings::default();
+    source.upgrade_process();
+    source.float_sharpen = true;
+    let mut recipe = Recipe {
+        source: Arc::new(source),
+        selected: 0,
+    };
+    let sharpening = 1 << LABELS.iter().position(|&s| s == "Sharpening").unwrap();
+    assert_eq!(recipe.changed(), sharpening);
+    recipe.selected = sharpening;
+    let mut dst = DevelopSettings::default();
+    recipe.apply(&mut dst);
+    assert!(!dst.float_sharpen);
+    assert!(dst.upgrade_process());
+    recipe.apply(&mut dst);
+    assert!(dst.uses_float_sharpen());
+    let mut legacy = DevelopSettings::default();
+    legacy.sharpen.amount = 85.;
+    recipe.source = Arc::new(legacy);
+    recipe.apply(&mut dst);
+    assert!(dst.uses_float_sharpen());
+    assert_eq!(dst.sharpen.amount, 85.);
+    recipe.source = Arc::new(DevelopSettings {
+        process_version: rpe_core::ProcessVersion::V2,
+        ..Default::default()
+    });
+    recipe.apply(&mut dst);
+    assert!(!dst.float_sharpen);
+}
+
 #[test]
 fn manual_noise_pastes_tuning_only_between_v2_photos() {
     let mut source = DevelopSettings::default();

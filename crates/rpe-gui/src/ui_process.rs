@@ -30,6 +30,18 @@ fn target(app: &RpeApp) -> Option<DevelopVersionId> {
 
 const HELP: &str = "Review V2 noise reduction, DNG brightness and local camera profiles.";
 
+pub(crate) fn precision_sharpening(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
+    if settings.process_version != ProcessVersion::V2 {
+        return false;
+    }
+    let response = v2::toggle(ui, &mut settings.float_sharpen, "Precision sharpening");
+    let help = "Sharpen fine texture in the photo and masks while limiting halos around edges.";
+    if response.has_focus() && !response.hovered() {
+        response.show_tooltip_text(help);
+    }
+    response.on_hover_text(help).changed()
+}
+
 pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         match app.develop.working().process_version {

@@ -109,6 +109,88 @@ impl DenoiseApply<'_> {
 }
 
 impl EdgeGuard {
+    /// At a brightness step, a quarter-resolution block can sample more
+    /// of the bright surface at red sites than at blue sites. Use nearby
+    /// block means from the pixel's side of the edge to check the guided
+    /// result. Fade each tap by its distance from the pixel, so a block
+    /// entering the neighborhood cannot produce a four-pixel staircase.
+    fn across_light_step(
+        &self,
+        p: &DenoisePlanes,
+        (x, y): (usize, usize),
+        [l, cr, cb]: [f32; 3],
+        target: [f32; 2],
+        noise: f32,
+    ) -> Option<[f32; 2]> {
+        let (ix, iy) = (x / SCALE, y / SCALE);
+        let k = iy * p.qw + ix;
+        let threshold = (0.16 * l.max(0.) + 0.01).powi(2) + 36. * noise;
+        let d2 = |u: f32, v: f32| (u - v).powi(2);
+        let drift = d2(p.raw_cr[k], target[0]) + d2(p.raw_cb[k], target[1]);
+        // Broad chroma drift is reliable on clean captures. For a noisy
+        // source, require stronger evidence before replacing its denoised
+        // color with a much smaller neighborhood.
+        let floor = (self.sensitivity / 16.).clamp(0.1, 3.) * noise;
+        if drift < floor && d2(p.y[k], l) < threshold {
+            return None;
+        }
+        // A strong Color amount can spread a cast well beyond the
+        // immediate transition. Check coarse luminance around each scale.
+        let across = |radius: usize| {
+            let left = ix.saturating_sub(radius);
+            let right = (ix + radius).min(p.qw - 1);
+            let above = iy.saturating_sub(radius) * p.qw;
+            let below = (iy + radius).min(p.qh - 1) * p.qw;
+            [
+                iy * p.qw + left,
+                iy * p.qw + right,
+                above + ix,
+                below + ix,
+                above + left,
+                above + right,
+                below + left,
+                below + right,
+            ]
+            .into_iter()
+            .any(|i| d2(p.y[i], l) > threshold)
+        };
+        if !across(2) && !across(5) && !across(10) && !across(16) {
+            return None;
+        }
+        let u = (x as f32 - 1.5) / SCALE as f32;
+        let v = (y as f32 - 1.5) / SCALE as f32;
+        let mut support = 0.;
+        let mut sum = [0.; 2];
+        let mut different = 0.;
+        for j in iy.saturating_sub(2)..=(iy + 2).min(p.qh - 1) {
+            let wy = (1. - d2(j as f32, v) / 6.25).max(0.);
+            for i in ix.saturating_sub(2)..=(ix + 2).min(p.qw - 1) {
+                let k = j * p.qw + i;
+                let spatial = wy * (1. - d2(i as f32, u) / 6.25).max(0.);
+                let error = d2(p.y[k], l) / threshold;
+                different += spatial * (error - 1.).clamp(0., 1.);
+                let w = spatial * (1. - error * 3.).max(0.).powi(2);
+                support += w;
+                sum[0] += w * p.raw_cr[k];
+                sum[1] += w * p.raw_cb[k];
+            }
+        }
+        if support <= 1. {
+            return None;
+        }
+        let delta = [sum[0] / support - target[0], sum[1] / support - target[1]];
+        let motion = delta[0] * delta[0] + delta[1] * delta[1];
+        let dot = (cr - target[0]) * delta[0] + (cb - target[1]) * delta[1];
+        let strength = ((motion - floor) / (noise + floor)).clamp(0., 1.);
+        let weight = ((support - 1.) / 2.).min(1.)
+            * (1.5 * dot / (motion + floor)).clamp(0., 1.)
+            * different.max(strength).min(1.);
+        if weight <= 0. {
+            return None;
+        }
+        Some(std::array::from_fn(|i| target[i] + weight * delta[i]))
+    }
+
     /// The low-resolution regression is reliable on smooth surfaces but
     /// misses isoluminant boundaries. For a suspect prediction, gather local
     /// support in as-shot Y/Cr/Cb. Trust only coherent groups of samples.
@@ -124,11 +206,14 @@ impl EdgeGuard {
         // Approximate shot + read noise in white-balanced linear camera RGB.
         // This is a rejection scale, independent of the user's Color amount.
         let var = self.sensitivity * (0.00018 * l.max(0.) + 0.000002);
+        let (ix, iy) = (x / SCALE, y / SCALE);
+        if let Some(prediction) = self.across_light_step(p, (x, y), [l, cr, cb], target, var) {
+            return prediction;
+        }
         let discrepancy = sq(cr - target[0]) + sq(cb - target[1]);
         if discrepancy <= 4. * var {
             return target;
         }
-        let (ix, iy) = (x / SCALE, y / SCALE);
         let mut support = 0.;
         let mut opposite = 0.;
         let mut sum = [0.; 2];

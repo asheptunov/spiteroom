@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn warm_bright_edges_do_not_tint_a_dark_background() {
+    let calibration = Calibration::default();
+    let light = [0.76, 0.55, 0.34];
+    let dark = [0.021, 0.035, 0.019];
+    for edge in 47..51 {
+        // Vary the edge phase within the four-pixel sampling grid and let
+        // the straddling block contain a true mixture of the two surfaces.
+        let p = planes((3, 7, 96, 44), [1., 1.], &calibration, |x, _| {
+            let t = (edge as f32 - (x - 3) as f32).clamp(0., 4.) * 0.25;
+            std::array::from_fn(|i| dark[i] + (light[i] - dark[i]) * t)
+        });
+        for amount in [20., 40., 60., 100.] {
+            let old = DenoiseApply::prepare(&p, amount, 0., &calibration, None).unwrap();
+            let new = DenoiseApply::prepare(&p, amount, 0., &calibration, None)
+                .unwrap()
+                .protect_color_edges(Some(125));
+            let spill = |pass: &DenoiseApply<'_>| {
+                (edge..edge + 7)
+                    .map(|x| {
+                        let out = pass.apply_relative(x, 20, dark);
+                        (out[0] - out[1] - (dark[0] - dark[1])).abs()
+                    })
+                    .sum::<f32>()
+            };
+            let (before, after) = (spill(&old), spill(&new));
+            let out = new.apply_relative(edge, 20, dark);
+            assert!((out[0] + 2. * out[1] + out[2] - 0.11).abs() < 1e-5);
+            assert!(before > 0.005, "edge {edge} amount {amount}: {before}");
+            assert!(
+                after < before * 0.3,
+                "edge {edge} amount {amount}: {before} -> {after}"
+            );
+            // The color line comes from neighboring blocks. A single speck
+            // on the dark side must not survive the reconstruction.
+            if amount >= 60. {
+                let repaired = new.apply_relative(edge, 20, [0.035, 0.035, 0.005]);
+                assert!((repaired[0] - dark[0]).abs() < 0.003);
+            }
+        }
+    }
+}
+
+#[test]
 fn broad_chroma_smoothing_does_not_extend_a_halo_or_restore_single_specks() {
     let c = Calibration::default();
     let field = |x: usize| {
