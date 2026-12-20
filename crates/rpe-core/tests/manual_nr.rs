@@ -3,6 +3,7 @@
 //! A synthetic contrast measurement complements the real 1:1 crops in
 //! micro_samples, where noise itself can increase measured acutance.
 
+use rpe_core::render::{render_luma_candidate, render_luma_working};
 use rpe_core::{
     color, CpuRenderer, DecodedRaw, DevelopSettings, ImageMetadata, Orientation, Profile,
     RenderParams, RenderedImage, Renderer, Sharpen,
@@ -97,21 +98,25 @@ fn measure(image: &RenderedImage) -> [f64; 3] {
     [noise, 2.0 * amplitude[0] / n, 2.0 * amplitude[1] / n]
 }
 
+fn manual(luma_nr: f32) -> DevelopSettings {
+    DevelopSettings {
+        profile: Profile::Linear,
+        color_nr: 25.0,
+        luma_nr,
+        sharpen: Sharpen {
+            amount: 0.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
 #[test]
 fn manual_luminance_reduces_flat_noise_and_preserves_visible_structure() {
     let raw = chart();
     let renderer = CpuRenderer::default();
     let render = |luma_nr| {
-        let settings = DevelopSettings {
-            profile: Profile::Linear,
-            color_nr: 25.0,
-            luma_nr,
-            sharpen: Sharpen {
-                amount: 0.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+        let settings = manual(luma_nr);
         let output = renderer
             .render(&raw, &settings, &RenderParams::full())
             .unwrap();
@@ -137,4 +142,120 @@ fn manual_luminance_reduces_flat_noise_and_preserves_visible_structure() {
             assert!(a > 0.5 * fine, "mild denoising erased fine stripes");
         }
     }
+}
+
+#[test]
+fn candidate_retains_more_texture_at_matched_flat_noise() {
+    let renderer = CpuRenderer::default();
+    let raw = chart();
+    let head = renderer
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let legacy = |amount| {
+        renderer
+            .render_working(&head, &raw, &manual(amount), None)
+            .unwrap()
+    };
+    let candidate = |amount| render_luma_working(&renderer, &head, &raw, &manual(amount)).unwrap();
+    let original = legacy(0.0);
+    assert_eq!(original, candidate(0.0));
+    let [_, fine, coarse] = measure(&original);
+    for amount in [25.0, 50.0, 75.0, 100.0] {
+        let [sd, a, b] = measure(&candidate(amount));
+        println!(
+            "candidate {amount:3}: flat {sd:.3} L*, fine {:.1}%, coarse {:.1}%",
+            100.0 * a / fine,
+            100.0 * b / coarse
+        );
+    }
+
+    // Compare at equal noise reduction, regardless of slider calibration.
+    let [target, old_fine, old_coarse] = measure(&legacy(50.0));
+    let (mut low, mut high) = (0.0, 100.0);
+    for _ in 0..7 {
+        let mid = (low + high) / 2.0;
+        if measure(&candidate(mid))[0] > target {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    let [sd, a, b] = measure(&candidate(high));
+    println!("matched at {high:.2}: flat {sd:.3} vs {target:.3} L*, fine {:.1}% vs {:.1}%, coarse {:.1}% vs {:.1}%",
+        100.0*a/fine, 100.0*old_fine/fine, 100.0*b/coarse, 100.0*old_coarse/coarse);
+    assert!(sd <= target && sd >= target - 0.03);
+    assert!(
+        a > old_fine + 0.10 * fine,
+        "must gain at least ten percentage points"
+    );
+    assert!(b >= old_coarse, "must preserve broad texture");
+    assert_eq!(legacy(0.0), original);
+}
+
+#[test]
+fn candidate_keeps_a_noisy_high_contrast_edge() {
+    let renderer = CpuRenderer::default();
+    let mut raw = chart();
+    // Offset the dark-to-light step in the flat patch from the block grid.
+    let edge = 93;
+    for row in raw.samples.chunks_exact_mut(WIDTH) {
+        for (x, pixel) in row[..PATCH].iter_mut().enumerate() {
+            if x >= edge {
+                *pixel += 1800;
+            }
+        }
+    }
+    let edge_contrast = |amount| {
+        let image = render_luma_candidate(&renderer, &raw, &manual(amount), &RenderParams::full())
+            .unwrap()
+            .image;
+        image
+            .rgba
+            .chunks_exact(4 * WIDTH)
+            .map(|row| {
+                let green = |x: usize| f64::from(row[4 * x + 1]);
+                green(edge + 2) - green(edge - 3)
+            })
+            .sum::<f64>()
+            / PATCH as f64
+    };
+    let reference = edge_contrast(0.0);
+    let ratio = edge_contrast(100.0) / reference;
+    println!("edge contrast retained {:.1}%", ratio * 100.0);
+    assert!(reference > 50.0 && (0.95..=1.05).contains(&ratio));
+}
+
+#[test]
+fn candidate_regions_match_full_frame_and_require_manual_full_resolution() {
+    let renderer = CpuRenderer::default();
+    let mut raw = chart();
+    raw.metadata.wb_coeffs = [1.4, 1.0, 1.15, 1.0];
+    let mut settings = manual(70.0);
+    settings.sharpen = Sharpen::default();
+    let render = |s: &DevelopSettings, p| render_luma_candidate(&renderer, &raw, s, &p);
+    let full = render(&settings, RenderParams::full()).unwrap().image;
+    let head = renderer
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    assert_eq!(
+        full,
+        render_luma_working(&renderer, &head, &raw, &settings).unwrap()
+    );
+    for (x, y, w, h) in [
+        (21, 19, 192, 88),
+        (0, 3, 40, 74),
+        (WIDTH - 3, PATCH - 2, 3, 2),
+    ] {
+        let crop = render(&settings, RenderParams::for_region(x, y, w, h))
+            .unwrap()
+            .image;
+        assert_eq!((crop.width, crop.height), (w, h));
+        for (j, row) in crop.rgba.chunks_exact(w * 4).enumerate() {
+            let first = 4 * ((y + j) * WIDTH + x);
+            assert_eq!(row, &full.rgba[first..first + w * 4]);
+        }
+    }
+    assert!(render(&settings, RenderParams::for_max_dim(&raw, 100)).is_err());
+    settings.ai_denoise.enabled = true;
+    assert!(render(&settings, RenderParams::full()).is_err());
 }

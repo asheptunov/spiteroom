@@ -56,6 +56,10 @@ pub(crate) struct DenoisePlanes {
 }
 
 impl DenoisePlanes {
+    pub(crate) fn neutral_gains(&self) -> [f32; 2] {
+        self.wb
+    }
+
     /// Build raw planes and exact legacy Color-25 targets for `roi` (mosaic
     /// coords). `sample` block-averages linear camera RGB at a mosaic position;
     /// `wb` is the as-shot `[r, b]` gain relative to green. `None` means the
