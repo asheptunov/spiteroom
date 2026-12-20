@@ -59,6 +59,7 @@ use crate::raw::DecodedRaw;
 
 mod chroma;
 pub use chroma::render_chroma_working;
+pub mod haze;
 pub mod highlight_recovery;
 mod luma_candidate;
 mod manual;
@@ -2269,12 +2270,25 @@ impl DisplayPipeline {
         scene: Option<&scene_mapping::Mapping>,
     ) -> [f32; 3] {
         let camera = scene.map_or(camera, |s| s.apply(x, y, camera));
+        self.finish_linear(self.linear_rgb(camera), scene)
+    }
+
+    #[inline]
+    fn linear_rgb(&self, camera: [f32; 3]) -> [f32; 3] {
         let linear = [
             camera[0] * self.wb[0] * self.exposure_gain,
             camera[1] * self.wb[1] * self.exposure_gain,
             camera[2] * self.wb[2] * self.exposure_gain,
         ];
-        let mut srgb = color::mat3_apply(&self.cam2rgb, linear);
+        color::mat3_apply(&self.cam2rgb, linear)
+    }
+
+    #[inline]
+    fn finish_linear(
+        &self,
+        mut srgb: [f32; 3],
+        scene: Option<&scene_mapping::Mapping>,
+    ) -> [f32; 3] {
         let [knee, softness] = self.shoulder;
         if softness > 0.0 {
             srgb = srgb.map(|value| {
