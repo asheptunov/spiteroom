@@ -175,6 +175,9 @@ pub(crate) fn show(
     let ctx = ui.ctx().clone();
     let mut s = state(&ctx);
     layout::enter(&ctx, photo, &mut s);
+    if photo && !cropping && s.open(Side::Crop) {
+        s.dismiss(Side::Crop);
+    }
     let outer = ui.max_rect();
     let inner = inset(outer, true);
     let opts = crate::v2::lenses::options(&ctx);
@@ -245,8 +248,10 @@ pub(crate) fn show(
     }
     let popup = ctx.any_popup_open() || egui::Popup::is_any_open(&ctx);
     if !popup {
-        if let Some(side) = clicked.filter(|p| p.action().is_none() && s.open(*p)) {
-            s.dismiss(side);
+        if let Some(side) = clicked
+            .filter(|p| p.action().is_none() && s.open(*p) && !p.switches_tool(cropping, masking))
+        {
+            s.close_by_click(&ctx, side);
             clicked = None;
         } else {
             s.approach(&ctx, over, clicked.filter(|s| s.action().is_none()), now);

@@ -40,6 +40,15 @@ pub(super) const PHOTO: [Side; 12] = [
     Side::Next,
 ];
 impl Side {
+    pub(super) fn switches_tool(self, cropping: bool, masking: bool) -> bool {
+        (cropping
+            && matches!(
+                self,
+                Self::Right | Self::Detail | Self::Masks | Self::Versions | Self::Left
+            ))
+            || (masking && matches!(self, Self::Versions | Self::Left))
+    }
+
     pub(super) fn tooltip_only(self, hover_open: bool, cropping: bool, masking: bool) -> bool {
         !hover_open
             || self.action().is_some()

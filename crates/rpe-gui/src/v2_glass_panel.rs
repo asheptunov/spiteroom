@@ -132,7 +132,7 @@ pub(super) fn show(
                     .on_hover_text("Collapse panel")
                     .clicked()
                 {
-                    s.dismiss(side);
+                    s.close_by_click(ctx, side);
                     ctx.request_repaint();
                 }
                 if photo
@@ -147,7 +147,7 @@ pub(super) fn show(
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if crate::v2::icon(ui, "Close", "close").clicked() {
-                        s.dismiss(side);
+                        s.close_by_click(ctx, side);
 
                         ctx.request_repaint();
                     }
@@ -305,5 +305,14 @@ fn resize(
             ui.ctx().data_mut(|d| d.insert_temp(id, next));
             ui.ctx().request_repaint();
         }
+    }
+}
+
+impl Reveal {
+    pub(super) fn close_by_click(&mut self, ctx: &Context, side: Side) {
+        if side == Side::Crop {
+            ctx.data_mut(|d| d.insert_temp(Id::new("finish crop panel"), true));
+        }
+        self.dismiss(side);
     }
 }

@@ -37,9 +37,14 @@ pub(crate) fn photo_action(app: &mut RpeApp, side: Side) {
         Side::Undo => app.undo(),
         Side::Redo => app.redo(),
 
-        Side::Versions if app.crop_edit().is_none() => {
-            app.set_develop_tool_mode(DevelopToolMode::Versions)
+        Side::Right | Side::Detail if app.crop_edit().is_some() => app.confirm_crop(),
+        Side::Masks if app.crop_edit().is_some() => {
+            app.set_develop_tool_mode(DevelopToolMode::Mask)
         }
+        Side::Left if app.crop_edit().is_some() || app.mask_edit().is_some() => {
+            app.set_develop_tool_mode(DevelopToolMode::Edit)
+        }
+        Side::Versions => app.set_develop_tool_mode(DevelopToolMode::Versions),
         _ => {}
     }
 }
@@ -50,15 +55,13 @@ pub(super) fn show(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
         return;
     }
     if app.crop_edit().is_some() {
-        v2_develop::crop_choices(app, ui);
+        ui.weak("Select this tool to finish cropping.");
         return;
     }
     if side == Side::Versions {
         if app.mask_edit().is_some() {
-            if !ui.button("Finish masking and view versions").clicked() {
-                return;
-            }
-            app.set_develop_tool_mode(DevelopToolMode::Versions);
+            ui.weak("Select Versions to finish masking.");
+            return;
         }
         app.versions_controls(ui);
         crate::v2::section(ui, "Compare edits", false, |ui| {

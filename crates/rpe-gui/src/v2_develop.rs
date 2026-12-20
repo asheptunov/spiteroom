@@ -33,6 +33,12 @@ pub(crate) fn canvas(app: &mut RpeApp, ui: &mut Ui) {
 }
 
 pub(crate) fn finish(app: &mut RpeApp, ctx: &Context) {
+    if ctx
+        .data_mut(|d| d.remove_temp::<bool>(Id::new("finish crop panel")))
+        .unwrap_or(false)
+    {
+        app.confirm_crop();
+    }
     resets::confirm(app, ctx);
     app.write_through_crop();
     app.record_history(ctx);
@@ -146,7 +152,7 @@ fn editor(app: &mut RpeApp, id: AssetId, side: Side, ui: &mut Ui) {
         return;
     }
     if app.crop_edit().is_some() {
-        crop_choices(app, ui);
+        ui.weak("Select this tool to finish cropping.");
         return;
     }
     let local = if masking(app) {
@@ -168,24 +174,6 @@ fn editor(app: &mut RpeApp, id: AssetId, side: Side, ui: &mut Ui) {
         None
     };
     adjustments(app, id, ui, side, local);
-}
-
-pub(crate) fn crop_choices(app: &mut RpeApp, ui: &mut Ui) {
-    ui.label("Apply or cancel your crop before continuing.");
-    ui.horizontal(|ui| {
-        if ui
-            .button("Apply")
-            .on_hover_text("Apply crop and rotation")
-            .clicked()
-        {
-            app.set_develop_tool_mode(DevelopToolMode::Edit);
-            v2_glass::dismiss(ui.ctx(), Side::Crop);
-        }
-        if crate::ui_import_overlay::dialog::cancel(ui) {
-            app.cancel_crop();
-            v2_glass::dismiss(ui.ctx(), Side::Crop);
-        }
-    });
 }
 
 fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui, side: Side, local: Option<usize>) {

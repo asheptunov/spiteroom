@@ -349,17 +349,30 @@ fn masks_hover_and_click_preserve_target_until_selection() {
 }
 
 #[test]
-fn opening_left_tools_never_commits_a_live_crop() {
+fn explicit_tool_changes_keep_crop_and_allow_undo() {
+    for side in [
+        Side::Right,
+        Side::Detail,
+        Side::Masks,
+        Side::Versions,
+        Side::Left,
+    ] {
+        let (mut app, _) = app_with_photos(1);
+        app.set_develop_tool_mode(DevelopToolMode::Crop);
+        app.crop_edit_mut().unwrap().crop.width = 0.7;
+        photo_action(&mut app, side);
+        assert!(app.crop_edit().is_none());
+        assert_eq!(app.develop.working().crop.unwrap().width, 0.7);
+        app.undo();
+        assert!(app.develop.working().crop.is_none());
+    }
+}
+#[test]
+fn rendering_pinned_masks_never_commits_a_live_crop() {
     let (mut app, _) = app_with_photos(1);
     app.set_develop_tool_mode(DevelopToolMode::Crop);
-    for side in [Side::Masks, Side::Versions] {
-        photo_action(&mut app, side);
-        assert!(app.crop_edit().is_some());
-    }
-    let mut h = surface(app, Side::Masks);
+    let h = surface(app, Side::Masks);
     assert!(h.state().crop_edit().is_some());
-    click(&mut h, "Apply");
-    assert!(h.state().crop_edit().is_none());
 }
 
 #[test]

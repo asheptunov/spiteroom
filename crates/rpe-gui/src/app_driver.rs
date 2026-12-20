@@ -29,11 +29,16 @@ impl RpeApp {
                 && (egui::Popup::is_any_open(&ctx)
                     || ctx.any_popup_open()
                     || crate::ui_masking_list::cancel_rename(self)
-                    || (!self.preview_state.filmstrip().fullscreen() && v2_glass::escape(&ctx))
+                    || (!self.preview_state.filmstrip().fullscreen()
+                        && self.crop_edit().is_none()
+                        && v2_glass::escape(&ctx))
                     || (self.mask_edit().is_some()
                         && !self.preview_state.filmstrip().fullscreen()
                         && {
-                            if let Some(entered) = self.catalog_flow.mask_entry.take() {
+                            if self.mask_edit().is_some_and(|m| {
+                                m.painting || m.handle_drag.is_some() || m.body_drag.is_some()
+                            }) {
+                                let entered = self.develop.history.settled.clone();
                                 self.develop.replace_working(entered, &mut self.canvas);
                                 self.commit_edit();
                             }
@@ -210,8 +215,12 @@ impl RpeApp {
                 Action::CopyEdits | Action::PasteEdits => {}
                 Action::Undo => self.undo(),
                 Action::Redo => self.redo(),
-                Action::CropCommit => self.set_develop_tool_mode(DevelopToolMode::Edit),
+                Action::CropCommit => {
+                    v2_glass::dismiss(ctx, v2_glass::Side::Crop);
+                    self.set_develop_tool_mode(DevelopToolMode::Edit)
+                }
                 Action::CropCancel => {
+                    v2_glass::dismiss(ctx, v2_glass::Side::Crop);
                     self.cancel_crop();
                     self.set_develop_tool_mode(DevelopToolMode::Edit);
                 }

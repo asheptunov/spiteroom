@@ -235,7 +235,9 @@ impl RpeApp {
         // --- Crop workspace ---
         if self.tool_mode() == DevelopToolMode::Crop {
             ui.horizontal(|ui| {
-                if !crate::v2::enabled(ui.ctx()) {
+                if crate::v2::enabled(ui.ctx()) {
+                    return;
+                } else {
                     ui.label("Crop");
                 }
                 if self.crop_edit().is_some() {

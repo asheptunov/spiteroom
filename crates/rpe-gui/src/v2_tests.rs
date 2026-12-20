@@ -446,4 +446,8 @@ fn arcs_enter_crop_directly_from_masking() {
     click(&mut h, pos2(1221., 343.));
     assert!(h.state().crop_edit().is_some());
     assert!(h.state().mask_edit().is_none());
+    h.state_mut().crop_edit_mut().unwrap().crop.width = 0.68;
+    click(&mut h, pos2(1225., 410.));
+    assert!(h.state().crop_edit().is_none());
+    assert_eq!(h.state().develop.working().crop.unwrap().width, 0.68);
 }
