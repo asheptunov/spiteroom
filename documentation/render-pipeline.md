@@ -217,13 +217,37 @@ the camera transform. The optional look matrix and monochrome mix use
 working RGB. Negative and over-range channels survive matrix conversion.
 After the highlight shoulder, `WorkingSpace::encode_srgb` handles clipping
 and the transfer curve. The V1 tone LUT and chroma adjustments continue
-to operate in display sRGB. A new working space would require separate
-calibration and an explicit conversion to output primaries.
+to operate in display sRGB.
 
 `crates/rpe-core/tests/working_space.rs` checks the transform against
 24 D65-adapted ColorChecker patches before display clipping and the
 rendered output of a synthetic Bayer chart. This isolates color math
 from the accuracy of any particular camera profile.
+
+**Experimental wide-gamut math (#294).** `WorkingSpace::LinearProPhoto`
+provides linear ProPhoto (RIMM) primaries with a D50 white. It is available
+only to engine callers. Activating the new working space will need its
+own look calibration, parity measurements and process selection.
+The native XYZ matrix follows the [ProPhoto primaries in CSS Color 4](https://www.w3.org/TR/css-color-4/#predefined-prophoto-rgb).
+The output matrix composes that transform, linear Bradford adaptation from
+D50 to the engine's existing D65, and the inverse sRGB matrix.
+
+- `camera_matrix` expects the decoder's XYZ D65 → camera matrix. It adapts
+  working primaries to D65 before the existing row normalization and inversion.
+- `forward_matrix` takes a DCP ForwardMatrix for balanced reference camera
+  values. Its destination is already XYZ D50, so the ProPhoto path only
+  changes primaries. The caller must first handle illuminant interpolation,
+  analog balance, camera calibration and reference-camera white balance per
+  [DNG specification chapter 6](https://www.adobe.com/support/downloads/dng/dng_sdk.html).
+  Hue/saturation tables can then operate in linear ProPhoto.
+- `to_linear_srgb` preserves signed and over-range channels. At output,
+  `encode_srgb` moves an out-of-gamut color toward the neutral with the
+  same luminance until all channels fit. This preserves linear RGB hue
+  (ratios of channel differences), without a perceptual hue guarantee.
+  Luminances outside the display range go to black or white. This step
+  follows any highlight rolloff. The final transfer function is sRGB.
+
+**V1 matrix derivation.**
 The decoder gives an **XYZ→camera** matrix. To display we need the inverse, in
 sRGB primaries (`color::cam_to_srgb`):
 

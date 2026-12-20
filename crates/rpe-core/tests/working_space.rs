@@ -1,4 +1,4 @@
-//! Reference colors for the V1 camera → working → display transform.
+//! Reference colors for the V1 and experimental wide-gamut transforms.
 
 use rpe_core::{
     color::{self, mat3_apply, WorkingSpace},
@@ -236,5 +236,90 @@ fn v1_preserves_original_matrix_and_display_operations_bit_for_bit() {
             space.encode_srgb(rgb).map(f32::to_bits),
             old.map(f32::to_bits)
         );
+    }
+}
+
+const WIDE: WorkingSpace = WorkingSpace::LinearProPhoto;
+
+fn close(actual: [f32; 3], expected: [f32; 3]) {
+    for (a, e) in actual.into_iter().zip(expected) {
+        assert!((a - e).abs() < 2e-6, "{actual:?} vs {expected:?}");
+    }
+}
+
+#[test]
+fn prophoto_adapts_d65_camera_patches_and_retains_headroom() {
+    let camera = WIDE.camera_matrix(&IDENTITY);
+    close(
+        mat3_apply(&WIDE.to_xyz_matrix(), [1.; 3]),
+        [0.9642957, 1., 0.8251046],
+    );
+    for level in [-0.05, 0., 0.18, 1., 1.75] {
+        let rgb = mat3_apply(&camera, [level; 3]);
+        close(rgb, [level; 3]);
+        close(WIDE.to_linear_srgb(rgb), [level; 3]);
+    }
+
+    // Independent f64 values from Bradford adaptation of D65 XYZ to D50
+    // (xy 0.3457, 0.3585), then the inverse RIMM matrix. The cyan patch
+    // is inside ProPhoto despite the negative sRGB red component.
+    let rgb = mat3_apply(&camera, sensor(PATCHES[17].0));
+    close(rgb, [0.11797204, 0.22333297, 0.37491938]);
+    close(
+        WIDE.to_linear_srgb(rgb),
+        [-0.03747891, 0.24700193, 0.40035707],
+    );
+    let srgb = WorkingSpace::LinearSrgb.camera_matrix(&IDENTITY);
+    for (xyz, _, _) in PATCHES {
+        let input = sensor(xyz);
+        let wide = mat3_apply(&camera, input);
+        let reference = mat3_apply(&srgb, input);
+        close(WIDE.to_linear_srgb(wide), reference);
+        if reference.iter().all(|v| (0.0..=1.0).contains(v)) {
+            close(WIDE.encode_srgb(wide), reference.map(color::srgb_gamma));
+        }
+    }
+}
+
+#[test]
+fn dcp_forward_transform_targets_d50_without_a_second_adaptation() {
+    // Synthetic white-balanced DCP with RIMM camera primaries. Its
+    // ForwardMatrix is already in D50 and should cancel on entry.
+    let forward = [
+        [0.7977666, 0.1351813, 0.031347733],
+        [0.28807482, 0.7118352, 0.00008993694],
+        [0., 0., 0.8251046],
+    ];
+    let to_wide = WIDE.forward_matrix(&forward);
+    let to_srgb = WorkingSpace::LinearSrgb.forward_matrix(&forward);
+    for pixel in [[0.1, 0.4, 0.9], [1.; 3], [1.3, -0.2, 0.5]] {
+        close(mat3_apply(&to_wide, pixel), pixel);
+        close(mat3_apply(&to_srgb, pixel), WIDE.to_linear_srgb(pixel));
+        assert_eq!(WorkingSpace::LinearSrgb.to_linear_srgb(pixel), pixel);
+    }
+}
+
+#[test]
+fn gamut_mapping_preserves_linear_hue_and_luminance_at_both_bounds() {
+    // Independent intersections of the constant-Y hue ray with the sRGB cube.
+    for (pixel, expected) in [
+        ([1., 0., 0.], [1., 0.06233685, 0.15360458]),
+        ([0., 1., 0.], [0., 0.97121835, 0.2846261]),
+        ([0., 0., 1.], [0., 0.01555238, 0.07518227]),
+        ([1., 0.4, 0.08], [1., 0.4441212, 0.35221478]),
+        ([0.1, 0.8, 1.2], [0., 0.7729767, 0.91424674]),
+    ] {
+        let src = WIDE.to_linear_srgb(pixel);
+        let dst = WIDE.encode_srgb(pixel).map(color::srgb_linearize);
+        close(dst, expected);
+        let luma = |v| mat3_apply(&color::SRGB_TO_XYZ_D65, v)[1];
+        assert!((luma(src) - luma(dst)).abs() < 1e-6);
+        let cross = (dst[0] - dst[1]) * (src[2] - src[1]) - (src[0] - src[1]) * (dst[2] - dst[1]);
+        assert!(cross.abs() < 2e-6);
+    }
+    close(WIDE.encode_srgb([2.; 3]), [1.; 3]);
+    close(WIDE.encode_srgb([-0.1; 3]), [0.; 3]);
+    for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(WIDE.encode_srgb([v, 0.1, 0.2]), [0.; 3]);
     }
 }
