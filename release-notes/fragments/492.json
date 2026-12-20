@@ -5,5 +5,5 @@
   "area": "Develop",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "In V2, use Adaptive tone to recover highlights and lift shadows, and adjust Luminance Detail and Luminance Contrast to preserve texture."
+  "summary": "Turn on Adaptive tone in V2 to retain more texture when lifting shadows or recovering highlights."
 }

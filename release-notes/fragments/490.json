@@ -5,5 +5,5 @@
   "area": "Develop",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "Choose Use V2 above Profile to preview noise reduction at any zoom and preserve more fine detail when smoothing noise."
+  "summary": "In V2, preview noise reduction at any zoom and use Luminance Detail and Luminance Contrast to preserve texture in shadows."
 }
