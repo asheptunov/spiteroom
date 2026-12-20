@@ -133,6 +133,14 @@ overwrite an existing file.
   checks while retaining visible color and detail.
   Extra clipping counts pixels where only the engine hits that endpoint.
   These are display-value proxies and can include JPEG artifacts.
+- Texture gain measures fine contrast in an edit relative to that renderer's
+  own default. Subtract each pixel's 7×7 mean and fit edited residuals to
+  default residuals through zero. A gain of 1 preserves fine contrast.
+  Compare the gains with `texture_gain_error`, their absolute difference.
+  Both defaults must have luma between 10 and 245, local standard deviation
+  between 1.5 and 18, and absolute residual between 1 and 18. Fewer than
+  100 qualifying pixels leave gains blank. Noise can also contribute to
+  contrast, so read this alongside the edge and color measurements.
 - Halo widths estimate overshoot at horizontal or vertical steps selected
   from the Lightroom default. The scorer averages five samples along each
   edge, then checks for at least 32 levels of contrast and stable shoulders.

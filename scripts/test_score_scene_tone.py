@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from score_scene_tone import edges, measure, read_timings
+from score_scene_tone import edges, measure, read_timings, texture_statistics
 from tone_registration import Unsupported, mapped_strip, overlap, register, stage
 
 
@@ -61,6 +61,22 @@ class Alignment(unittest.TestCase):
                         register(base, Image.fromarray(bad))
                 with self.assertRaises(Unsupported):
                     register(base, Image.fromarray(np.roll(a, 4, axis=1)), True)
+
+    def test_texture_gain_excludes_flat_or_clipped_pixels_and_joins_strips(self):
+        y, x = np.indices((60, 45))
+        signal = (((x + y) % 2) * 10 - 5).astype(np.float32)
+        images = (90 + signal, 140 + signal / 2, 120 + 2 * signal, 105 + 3 * signal)
+        total = texture_statistics(*images, 0, 60)
+        self.assertEqual(total[0], 54 * 39)
+        self.assertAlmostEqual(total[1] / total[2], 0.5)
+        self.assertAlmostEqual(total[3] / total[4], 1.5)
+        parts = texture_statistics(*(a[:28] for a in images), 0, 25)
+        parts += texture_statistics(*(a[22:] for a in images), 3, 35)
+        np.testing.assert_allclose(parts, total)
+        for empty in (np.full_like(signal, 70.), 5 + signal, 250 + signal):
+            self.assertEqual(texture_statistics(empty, *images[1:], 0, 60)[0], 0)
+            self.assertEqual(texture_statistics(*images[:2], empty, images[3], 0, 60)[0], 0)
+        self.assertEqual(texture_statistics(*images, 0, 2)[0], 0)
 
     def test_known_halo_width_and_no_step(self):
         base = np.full((45, 80), 55., np.float32)
@@ -125,6 +141,11 @@ class Pipeline(unittest.TestCase):
         self.assertAlmostEqual(base["luma_mae"], 20., places=4)
         self.assertIsNone(base["response_mae"])
         self.assertIsNone(base["render_ms"])
+        self.assertNotIn("texture_gain_error", base)
+        self.assertGreaterEqual(edit["texture_samples"], 100)
+        self.assertAlmostEqual(edit["lr_texture_gain"], 1., places=4)
+        self.assertAlmostEqual(edit["engine_texture_gain"], 1., places=4)
+        self.assertAlmostEqual(edit["texture_gain_error"], 0., places=4)
         self.assertAlmostEqual(edit["response_mae"], 4., places=4)
         self.assertEqual(edit["render_ms"], 125.25)
 
