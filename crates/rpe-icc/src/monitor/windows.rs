@@ -174,4 +174,81 @@ mod tests {
         assert_eq!(text(&[0xd800, 0]), None);
         assert_eq!(text(&[65]), None);
     }
+
+    #[test]
+    fn color_directory_rejects_nested_files_and_bounds_installed_profiles() {
+        let dir = directory().expect("Windows color directory");
+        let file = |name: &str| format!(r"{}\{}", dir.trim_end_matches('\\'), name);
+        assert!(read_local(&file("nested\\other.icm")).is_none());
+        // The generic sRGB profile can be present even without an assignment.
+        let name = "sRGB Color Space Profile.icm";
+        let path = file(name);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            return;
+        };
+        if !meta.is_file()
+            || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            || !(1..=MAX_PROFILE_BYTES as u64).contains(&meta.len())
+        {
+            assert!(read_local(&path).is_none());
+            return;
+        }
+        let (label, bytes) = read_local(&path).expect("regular local color profile");
+        assert_eq!(label, name);
+        assert_eq!(bytes.len() as u64, meta.len());
+    }
+
+    #[test]
+    fn snapshot_can_be_read_after_the_hidden_window_is_destroyed() {
+        use crate::monitor::Snapshot;
+        use raw_window_handle::Win32WindowHandle;
+        use std::{num::NonZeroIsize, ptr::null_mut};
+        use windows_sys::Win32::{
+            System::LibraryLoader::GetModuleHandleW,
+            UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, GetSystemMetrics, IsWindowVisible, SM_CMONITORS,
+                WS_POPUP,
+            },
+        };
+        // SAFETY: no pointers or handles are passed to this query.
+        if unsafe { GetSystemMetrics(SM_CMONITORS) } == 0 {
+            return;
+        }
+        // SAFETY: STATIC is a predefined class. The only string is
+        // terminated, and no parent, callback data or menu is borrowed.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                null(),
+                WS_POPUP,
+                0,
+                0,
+                32,
+                32,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            )
+        };
+        let raw = RawWindowHandle::Win32(Win32WindowHandle::new(
+            NonZeroIsize::new(hwnd as isize).expect("hidden test window"),
+        ));
+        // SAFETY: the creating thread owns this HWND and only lends it
+        // to capture. The snapshot holds no reference to the window.
+        let (visible, snapshot, destroyed) = unsafe {
+            let visible = IsWindowVisible(hwnd);
+            let snapshot = Snapshot::capture(&WindowHandle::borrow_raw(raw));
+            (visible, snapshot, DestroyWindow(hwnd))
+        };
+        assert_eq!(visible, 0);
+        assert_ne!(destroyed, 0);
+        let snapshot = snapshot.expect("display containing the origin");
+        let result = std::thread::spawn(move || snapshot.read()).join().unwrap();
+        if let Some((label, bytes)) = result {
+            assert!(!label.is_empty());
+            assert!((1..=MAX_PROFILE_BYTES).contains(&bytes.len()));
+        }
+    }
 }
