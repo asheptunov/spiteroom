@@ -32,7 +32,7 @@ fn insert(cat: &Catalog, key: &str) -> (i64, i64) {
 }
 
 #[test]
-fn local_noise_saves_color_revision_and_history_restores_old_v2() {
+fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("color.rpedb");
     let cat = Catalog::open(&db).unwrap();
@@ -54,6 +54,7 @@ fn local_noise_saves_color_revision_and_history_restores_old_v2() {
     mask.adjustments.noise = 60.;
     edited.masks.push(mask);
     edited.mark_color_nr_edit();
+    edited.mark_luma_nr_edit();
     let saved = cat
         .commit_develop(version, &edited, DevelopAction::Auto)
         .unwrap()
@@ -72,6 +73,7 @@ fn local_noise_saves_color_revision_and_history_restores_old_v2() {
     );
     let restored = cat.restore_history(version, saved.id).unwrap().develop;
     assert!(restored.protect_color_fringes);
+    assert!(restored.smooth_mottling);
     assert_eq!(restored.masks[0].adjustments.noise, 60.);
 }
 
@@ -215,6 +217,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
         DevelopSettings {
             process_version: ProcessVersion::V2,
             protect_color_fringes: true,
+            smooth_mottling: true,
             ..original.clone()
         }
     );

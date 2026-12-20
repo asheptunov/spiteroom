@@ -72,6 +72,7 @@ impl Recipe {
                 && to.masks.iter().any(|mask| mask.adjustments.noise > 0.))
         {
             to.mark_color_nr_edit();
+            to.mark_luma_nr_edit();
         }
     }
 }
@@ -314,8 +315,10 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert!(dst.upgrade_process());
     assert_eq!((dst.color_detail, dst.color_smoothness), (50., 50.));
     dst.protect_color_fringes = false;
+    dst.smooth_mottling = false;
     recipe.apply(&mut dst);
     assert!(dst.protect_color_fringes);
+    assert!(dst.smooth_mottling);
     assert_eq!((dst.color_detail, dst.color_smoothness), (67., 22.));
     assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
 }
@@ -368,6 +371,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     let legacy = DevelopSettings {
         process_version: rpe_core::ProcessVersion::V2,
         protect_color_fringes: true,
+        smooth_mottling: true,
         adaptive_tone: true,
         ..Default::default()
     };

@@ -1,8 +1,4 @@
-//! `impl RpeApp` methods for the develop histogram, profile, white-balance, tone and detail sliders.
-//!
-//! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
-//! privacy, split out only to keep any one file and `impl` block under the
-//! architecture budgets.
+//! Develop histogram, profile, white balance, tone and detail controls.
 
 use super::*;
 #[path = "ui_denoise_controls.rs"]
@@ -327,7 +323,7 @@ impl RpeApp {
                             ),
                         ],
                     );
-                    edited |= slider(
+                    let mut luma_changed = slider(
                         ui,
                         "Luminance",
                         &mut w.luma_nr,
@@ -335,7 +331,7 @@ impl RpeApp {
                         d.luma_nr,
                         fine,
                     );
-                    edited |= tuning(
+                    luma_changed |= tuning(
                         ui,
                         w.luma_nr > 0.,
                         [
@@ -345,8 +341,11 @@ impl RpeApp {
                     );
                     if color_changed {
                         w.mark_color_nr_edit();
-                        edited = true;
                     }
+                    if luma_changed {
+                        w.mark_luma_nr_edit();
+                    }
+                    edited |= luma_changed || color_changed;
                 },
             );
         });

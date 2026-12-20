@@ -223,6 +223,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     expected.color_detail = 32.;
     expected.color_smoothness = 100.;
     assert!(settings().protect_color_fringes);
+    assert!(settings().smooth_mottling);
     assert_eq!(settings(), expected);
     rpe(&db)
         .args(["develop", "show", &id.to_string()])
