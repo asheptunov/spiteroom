@@ -47,32 +47,10 @@ impl RpeApp {
         }
     }
 
-    /// Profile picker (Camera / Monochrome / Linear base look).
+    /// Built-in profiles and the local V2 camera profile picker.
     pub(crate) fn develop_profile_controls(&mut self, ui: &mut egui::Ui) {
         crate::ui_process::controls(self, ui);
-        let profile_label = |p: Profile| match p {
-            Profile::Camera => "Camera default",
-            Profile::Monochrome => "Monochrome (B&W)",
-            Profile::Linear => "Linear (none)",
-            Profile::Dcp(_) => "Local camera profile",
-        };
-        let before = self.develop.working().profile;
-        let working = self.develop.working_mut();
-        ui.horizontal(|ui| {
-            ui.label("Profile");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                egui::ComboBox::from_id_salt("develop_profile")
-                    .selected_text(profile_label(working.profile))
-                    .show_ui(ui, |ui| {
-                        for p in Profile::ALL {
-                            ui.selectable_value(&mut working.profile, p, profile_label(p));
-                        }
-                    });
-            });
-        });
-        if self.develop.working().profile != before {
-            self.stage_working(DevelopAction::Auto);
-        }
+        crate::ui_dcp::controls(self, ui, platform::pick_camera_profile);
     }
 
     /// White balance: As-shot / Custom with Temp and Tint sliders.

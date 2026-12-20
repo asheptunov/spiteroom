@@ -109,6 +109,44 @@ impl ProfileStore {
         Ok(id)
     }
 
+    /// Read the display name from the verified copy. Names are never identifiers.
+    pub fn name(&self, id: ProfileId) -> Result<String> {
+        Ok(CameraProfile::parse(&self.load(id)?)?.name)
+    }
+
+    /// Check a saved selection against a destination photo before applying
+    /// it, including the photo's calibration and as-shot white.
+    pub fn validate(&self, id: ProfileId, input: &CameraInput) -> Result<String> {
+        let profile = parse(&self.load(id)?, input)?;
+        profile.transform(input)?;
+        Ok(profile.name)
+    }
+
+    /// Discover only verified, usable profiles in the catalog's own store.
+    /// Revalidate a choice on selection, as the files can change meanwhile.
+    pub fn compatible(&self, input: &CameraInput) -> Result<Vec<(ProfileId, String)>> {
+        match self.check_root() {
+            Err(ProfileError::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            other => other?,
+        }
+        let mut choices = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            let file = entry?.file_name();
+            let Some(id) = file
+                .to_str()
+                .and_then(|s| s.strip_suffix(".dcp"))
+                .and_then(|s| s.parse::<ProfileId>().ok())
+            else {
+                continue;
+            };
+            if let Ok(name) = self.validate(id, input) {
+                choices.push((id, name));
+            }
+        }
+        choices.sort_by_cached_key(|(id, name)| (name.to_lowercase(), id.to_string()));
+        Ok(choices)
+    }
+
     /// Prepare the renderer for the same file that was decoded into `raw`.
     /// Built-in looks cost no I/O and clear any previous snapshot.
     pub fn resolve(

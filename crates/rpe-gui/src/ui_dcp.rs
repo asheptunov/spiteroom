@@ -1,0 +1,259 @@
+//! Local camera profiles. The names and menu choices live only in the UI.
+//! A saved edit carries just the verified content ID.
+use crate::{egui, AssetId, DevelopAction, DevelopSettings, Profile, RpeApp};
+use egui::{Context, Id, Ui};
+use rpe_catalog::dcp::{ProfileError, ProfileStore};
+use rpe_core::{dcp::ProfileId, raw::probe_dcp_input, ProcessVersion};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+const HELP: &str = "Choose the starting colors and tones for this photo.";
+const IMPORT: &str = "Import DCP…";
+const NO_STORE: &str = "Open a saved catalog to use local camera profiles.";
+const NO_INPUT: &str = "Check that the original RAW photo is available.";
+
+fn store(app: &RpeApp) -> Result<ProfileStore, String> {
+    app.session
+        .catalog
+        .path()
+        .map(ProfileStore::for_catalog)
+        .ok_or_else(|| NO_STORE.into())
+}
+
+fn input(app: &RpeApp, target: AssetId) -> Result<rpe_core::dcp::CameraInput, String> {
+    let asset = app.asset(target).ok_or(NO_INPUT)?;
+    probe_dcp_input(&asset.path, asset.frame_index as usize).map_err(|_| NO_INPUT.into())
+}
+
+/// Validate against the destination RAW, including its DNG UniqueCameraModel.
+/// A saved or pasted profile must never trigger a process upgrade.
+pub(crate) fn check(app: &RpeApp, target: AssetId, next: &DevelopSettings) -> Result<(), String> {
+    if let Profile::Dcp(id) = next.profile {
+        if next.process_version != ProcessVersion::V2 {
+            return Err(ProfileError::RequiresV2.to_string());
+        }
+        store(app)?
+            .validate(id, &input(app, target)?)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn apply(app: &mut RpeApp, choice: Profile, selected: Option<&Path>) -> Result<(), String> {
+    let state = &app.develop;
+    let (Some(target), Some(version)) = (state.working_id, state.working_version) else {
+        return Err("Select a photo first.".into());
+    };
+    if app.session.active_id() != Some(target)
+        || state.history.asset != Some(target)
+        || state.history.version != Some(version)
+        || state.working() != &state.history.settled
+    {
+        return Err("Save your current edits before choosing a camera profile.".into());
+    }
+    let mut next = state.working().clone();
+    if let Some(file) = selected {
+        store(app)?
+            .bind(&mut next, &input(app, target)?, file)
+            .map_err(|e| e.to_string())?;
+    } else {
+        next.profile = choice;
+        check(app, target, &next)?;
+    }
+    if &next == state.working() {
+        // Reimporting a missing profile repairs the render without changing history.
+        app.preview_state.preview_mut().invalidate();
+        app.preview_state.before_preview_mut().invalidate();
+        app.status = "Camera profile available.".into();
+    } else {
+        let saved = app
+            .session
+            .catalog
+            .commit_develop(version, &next, DevelopAction::Auto)
+            .map_err(|_| "Couldn’t save the profile change. Check the catalog and try again.")?;
+        if let Some(entry) = saved {
+            app.accept_saved_edit(entry);
+            app.status = "Camera profile applied.".into();
+        }
+    }
+    Ok(())
+}
+
+fn clean(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn label(app: &RpeApp, ctx: &Context, profile: Profile) -> String {
+    match profile {
+        Profile::Camera => "Camera default".into(),
+        Profile::Monochrome => "Monochrome (B&W)".into(),
+        Profile::Linear => "Linear (none)".into(),
+        Profile::Dcp(id) => {
+            let key = Id::new(("profile name", app.session.catalog.path(), id));
+            if let Some(name) = ctx.data(|d| d.get_temp::<String>(key)) {
+                return name;
+            }
+            let name = store(app)
+                .ok()
+                .and_then(|s| s.name(id).ok())
+                .map(|s| clean(&s))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Local profile unavailable".into());
+            ctx.data_mut(|d| d.insert_temp(key, name.clone()));
+            name
+        }
+    }
+}
+
+type Choices = Arc<OnceLock<Result<Vec<(ProfileId, String)>, String>>>;
+
+// Scan once per popup, off the UI thread. Only a deliberate click can apply
+// a result and apply() revalidates the file against the current photo.
+fn local_menu(app: &RpeApp, ui: &mut Ui, key: Id, choice: &mut Profile) {
+    let Some(asset) = app.develop.working_id.and_then(|id| app.asset(id)) else {
+        return;
+    };
+    let Ok(store) = store(app) else {
+        ui.weak(NO_STORE);
+        return;
+    };
+    let ctx = ui.ctx().clone();
+    let choices = ctx.data(|d| d.get_temp::<Choices>(key)).unwrap_or_else(|| {
+        let choices = Choices::default();
+        ctx.data_mut(|d| d.insert_temp(key, choices.clone()));
+        let (path, frame) = (asset.path.clone(), asset.frame_index as usize);
+        let result = choices.clone();
+        std::thread::spawn(move || {
+            let list = probe_dcp_input(&path, frame)
+                .map_err(|_| NO_INPUT.to_owned())
+                .and_then(|input| store.compatible(&input).map_err(|e| e.to_string()));
+            let _ = result.set(list);
+            ctx.request_repaint();
+        });
+        choices
+    });
+    ui.separator();
+    match choices.get() {
+        Some(Ok(items)) if !items.is_empty() => {
+            ui.weak("For this camera");
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            for (i, (id, name)) in items.iter().enumerate() {
+                let mut text = clean(name);
+                if text.is_empty()
+                    || [i.wrapping_sub(1), i + 1]
+                        .iter()
+                        .any(|&j| items.get(j).is_some_and(|(_, n)| clean(n) == text))
+                {
+                    text.push_str(&format!(" ({})", &id.to_string()[..8]));
+                }
+                ui.selectable_value(choice, Profile::Dcp(*id), text);
+            }
+        }
+        Some(Ok(_)) => {
+            ui.weak("No local profiles for this camera.");
+        }
+        Some(Err(message)) => {
+            ui.weak(message);
+        }
+        None => {
+            // The popup's scroll viewport keeps its opening height. Reserve
+            // the first row now so it is visible when the scan completes.
+            ui.weak("For this camera");
+            ui.add_enabled(false, egui::Button::new("Finding profiles…"));
+        }
+    }
+}
+
+pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> Option<PathBuf>) {
+    let before = app.develop.working().profile;
+    let mut choice = before;
+    let v2 = app.develop.working().process_version == ProcessVersion::V2;
+    let key = ui.id().with((
+        "profiles",
+        app.session.catalog.path(),
+        app.develop.working_id,
+        app.develop.working_version,
+    ));
+    let error = key.with(("error", before.name()));
+    ui.horizontal(|ui| {
+        let field = ui.label("Profile").on_hover_text(HELP);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let combo = egui::ComboBox::from_id_salt("develop_profile")
+                .width(ui.available_width().min(192.))
+                .truncate()
+                .selected_text(label(app, ui.ctx(), choice))
+                .show_ui(ui, |ui| {
+                    for p in Profile::ALL {
+                        ui.selectable_value(&mut choice, p, label(app, ui.ctx(), p));
+                    }
+                    if v2 {
+                        local_menu(app, ui, key, &mut choice);
+                    } else {
+                        ui.weak("Use V2 to import DCP profiles.");
+                    }
+                });
+            if combo.inner.is_none() {
+                ui.ctx().data_mut(|d| d.remove::<Choices>(key));
+            }
+            combo.response.labelled_by(field.id).on_hover_text(HELP);
+        });
+    });
+    let mut selected = None;
+    if v2 && app.session.catalog.path().is_some() {
+        ui.horizontal(|ui| {
+            if ui
+                .button(IMPORT)
+                .on_hover_text("Copy a DCP file to the catalog folder and apply it to this photo.")
+                .clicked()
+            {
+                selected = picker();
+            }
+            if matches!(before, Profile::Dcp(_))
+                && ui
+                    .button("Clear profile")
+                    .on_hover_text("Return to camera default and keep the local file.")
+                    .clicked()
+            {
+                choice = Profile::Camera;
+            }
+        });
+        ui.weak("Import applies the profile to this photo and saves a copy beside the catalog.");
+    }
+    if selected.is_some() || choice != before {
+        ui.ctx().data_mut(|d| d.remove::<String>(error));
+        if selected.is_some() || matches!(choice, Profile::Dcp(_)) {
+            match apply(app, choice, selected.as_deref()) {
+                Ok(()) => {
+                    if selected.is_some() {
+                        // Registration can repair profiles used by other versions.
+                        crate::ui_versions::invalidate_thumbnails(ui.ctx());
+                    }
+                    if let Profile::Dcp(id) = app.develop.working().profile {
+                        let name = Id::new(("profile name", app.session.catalog.path(), id));
+                        ui.ctx().data_mut(|d| d.remove::<String>(name));
+                    }
+                }
+                Err(message) => {
+                    app.status = message.clone();
+                    ui.ctx().data_mut(|d| d.insert_temp(error, message));
+                }
+            }
+        } else {
+            app.develop.working_mut().profile = choice;
+            app.stage_working(DevelopAction::Auto);
+        }
+        ui.ctx().request_repaint();
+    }
+    if let Some(message) = ui.ctx().data(|d| d.get_temp::<String>(error)) {
+        ui.label(message);
+    }
+}
+
+#[cfg(test)]
+#[path = "ui_dcp_tests.rs"]
+mod tests;

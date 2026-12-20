@@ -12,6 +12,25 @@ use crate::dcp::{CameraInput, CameraWhite};
 /// Use DNG IFD 0 for the unique model and calibration data. Native formats
 /// use the decoder's make, model and as-shot white balance coefficients.
 pub fn dcp_input(path: &Path, metadata: &ImageMetadata) -> Result<CameraInput> {
+    read_input(path, |_, _| {
+        native_input(&metadata.make, &metadata.model, metadata.wb_coeffs)
+    })
+}
+
+/// Check a prospective profile edit before a decoded frame is available.
+/// Probe the actual source, even if the catalog still remembers a different
+/// native camera at the same path. DNG input comes entirely from the root IFD.
+pub fn probe_dcp_input(path: &Path, frame: usize) -> Result<CameraInput> {
+    read_input(path, |decoder, src| {
+        let metadata = super::probe_metadata(decoder, src, frame)?;
+        native_input(&metadata.make, &metadata.model, metadata.wb_coeffs)
+    })
+}
+
+fn read_input(
+    path: &Path,
+    native: impl FnOnce(&dyn rawler::decoders::Decoder, &RawSource) -> Result<CameraInput>,
+) -> Result<CameraInput> {
     catch_decoder_panic(path, || {
         let src = RawSource::new(path)?;
         let decoder = rawler::get_decoder(&src).map_err(|e| CoreError::Unsupported {
@@ -19,7 +38,7 @@ pub fn dcp_input(path: &Path, metadata: &ImageMetadata) -> Result<CameraInput> {
             reason: e.to_string(),
         })?;
         if !matches!(decoder.format_hint(), FormatHint::DNG) {
-            return native_input(&metadata.make, &metadata.model, metadata.wb_coeffs);
+            return native(decoder.as_ref(), &src);
         }
         let root = decoder
             .ifd(WellKnownIFD::Root)
@@ -173,6 +192,10 @@ mod tests {
         }))
         .unwrap();
         let input = dcp_input(&path, &metadata).unwrap();
+        let probed = probe_dcp_input(&path, 0).unwrap();
+        assert_eq!(probed.unique_camera_model, input.unique_camera_model);
+        assert_eq!(probed.baseline_exposure, input.baseline_exposure);
+        assert!(probe_dcp_input(&dir.path().join("missing.arw"), 0).is_err());
         assert_eq!(input.unique_camera_model, "Vendor Camera");
         assert_eq!(input.calibration_signature, "Unit");
         assert_eq!(input.calibration[0][1], [2., 2.5, 3.]);

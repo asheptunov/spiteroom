@@ -7,6 +7,12 @@ struct Recipe {
     source: Arc<DevelopSettings>,
     selected: u32,
 }
+impl Recipe {
+    fn includes_local_profile(&self) -> bool {
+        // Profile is the first toggle in groups! below.
+        self.selected & 1 != 0 && matches!(self.source.profile, Profile::Dcp(_))
+    }
+}
 macro_rules! groups {
  ($($label:literal => [$($field:ident),+]),+) => {
  const LABELS:&[&str]=&[$($label),+];
@@ -85,6 +91,8 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
         }
         let targets = app.context_menu_targets(id);
         let mut changed = 0;
+        let mut skipped = 0;
+        let mut reason = String::new();
         for target in targets {
             let Some(old) = source(app, target) else {
                 continue;
@@ -93,6 +101,15 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
             recipe.apply(&mut next);
             if &next == old {
                 continue;
+            }
+            // Keep a photo unchanged if its requested profile cannot be applied.
+            // Copying only sliders does not depend on the source profile.
+            if recipe.includes_local_profile() {
+                if let Err(error) = crate::ui_dcp::check(app, target, &next) {
+                    skipped += 1;
+                    reason = error;
+                    continue;
+                }
             }
             if app.develop.working_id == Some(target) {
                 app.develop.replace_working(next, &mut app.canvas);
@@ -125,7 +142,11 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
             }
             changed += 1;
         }
-        app.status = format!("Updated {changed} photos.");
+        app.status = if skipped == 0 {
+            format!("Updated {changed} photos.")
+        } else {
+            format!("Updated {changed}. Skipped {skipped}. {reason} Copy without Profile to paste the other edits.")
+        };
     } else {
         app.status = "Copy edits from a photo first.".into();
     }
@@ -145,6 +166,9 @@ pub(crate) fn dialog(ctx: &Context) {
             });
         });
         ui.weak("Pasting will replace only the selected settings.");
+        if r.includes_local_profile() {
+            ui.weak("Only V2 photos from a matching camera can use this profile.");
+        }
         egui::ScrollArea::vertical()
             .max_height((ctx.content_rect().height() - 210.).clamp(85., 480.))
             .show(ui, |ui| {

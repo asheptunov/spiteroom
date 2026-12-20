@@ -14,7 +14,7 @@ mod dng;
 pub use dng::dng_baseline_exposure;
 #[path = "raw_dcp.rs"]
 mod dcp;
-pub use dcp::dcp_input;
+pub use dcp::{dcp_input, probe_dcp_input};
 
 /// Lower-cased set of file extensions we recognize as decodable RAWs, sourced
 /// directly from the decoder backend so the catalog stays in lockstep with what
@@ -133,13 +133,21 @@ fn probe_inner(path: &Path, frame: usize) -> Result<ImageMetadata> {
         path: path.to_path_buf(),
         reason: e.to_string(),
     })?;
+    probe_metadata(decoder.as_ref(), &src, frame)
+}
+
+fn probe_metadata(
+    decoder: &dyn rawler::decoders::Decoder,
+    src: &RawSource,
+    frame: usize,
+) -> Result<ImageMetadata> {
     let params = RawDecodeParams { image_index: frame };
     let md = decoder
-        .raw_metadata(&src, &params)
+        .raw_metadata(src, &params)
         .map_err(|e| CoreError::Decode(e.to_string()))?;
     // dummy=true: fills dimensions/cfa/levels/wb but skips pixel decompression.
     let raw = decoder
-        .raw_image(&src, &params, true)
+        .raw_image(src, &params, true)
         .map_err(|e| CoreError::Decode(e.to_string()))?;
     Ok(map_metadata(&md, &raw))
 }

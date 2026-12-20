@@ -144,10 +144,11 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
         changes.push(("adaptive_tone", format!("Adaptive tone {state}")));
     }
     if previous.profile != current.profile {
-        changes.push((
-            "profile",
-            format!("Profile changed to {}", current.profile.name()),
-        ));
+        let label = match current.profile {
+            rpe_core::Profile::Dcp(_) => "Applied local camera profile".to_string(),
+            profile => format!("Profile changed to {}", profile.name()),
+        };
+        changes.push(("profile", label));
     }
     if previous.white_balance != current.white_balance {
         use rpe_core::WhiteBalance;
