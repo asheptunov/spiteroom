@@ -87,6 +87,7 @@ pub fn render_luma_working(
         cam: working.cam.clone(),
         denoise: None,
         ai_plate: None,
+        highlight_cache: working.highlight_cache.clone(),
         ..*working
     };
     filter(&mut filtered, planes, settings, &renderer.calibration, raw);

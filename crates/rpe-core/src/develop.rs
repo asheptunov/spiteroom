@@ -899,6 +899,10 @@ pub struct DevelopSettings {
     #[serde(default = "legacy_process")]
     pub process_version: ProcessVersion,
 
+    /// Opt-in so edits saved before scene-relative recovery keep their pixels.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adaptive_tone: bool,
+
     /// Base look (`#[serde(default)]` so catalogs predating the field load as
     /// [`Profile::Camera`] without a schema bump).
     #[serde(default)]
@@ -977,6 +981,7 @@ impl Default for DevelopSettings {
         DevelopSettings {
             version: DEVELOP_SCHEMA_VERSION,
             process_version: ProcessVersion::default(),
+            adaptive_tone: false,
             profile: Profile::default(),
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
@@ -1003,6 +1008,10 @@ impl Default for DevelopSettings {
 }
 
 impl DevelopSettings {
+    pub fn uses_adaptive_tone(&self) -> bool {
+        self.process_version == ProcessVersion::V2 && self.adaptive_tone
+    }
+
     /// Explicit opt-in. Callers should commit the resulting edit once through
     /// their normal history path so undo can restore the previous process.
     pub fn upgrade_process(&mut self) -> bool {

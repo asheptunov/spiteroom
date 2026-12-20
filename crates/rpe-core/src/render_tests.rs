@@ -2261,14 +2261,20 @@ fn coarse_heads_safely_skip_full_resolution_nr() {
 #[test]
 fn range_masks_and_final_output_share_the_denoised_camera_pixel() {
     for process in [ProcessVersion::V1, ProcessVersion::V2] {
-        check_denoised_range(process);
+        check_denoised_range(process, false);
     }
+    check_denoised_range(ProcessVersion::V2, true);
 }
 
-fn check_denoised_range(process: ProcessVersion) {
+fn check_denoised_range(process: ProcessVersion, adaptive: bool) {
     let raw = noisy_detail_raw();
     let mut plain = nr_settings(25.0, 0.0);
     plain.process_version = process;
+    if adaptive {
+        plain.adaptive_tone = true;
+        plain.highlights = -85.;
+        plain.shadows = 60.;
+    }
     let mut strong = plain.clone();
     strong.luma_nr = 100.;
     let plain_image = render(&raw, &plain, &RenderParams::full()).image;
@@ -2471,6 +2477,59 @@ fn step_raw() -> DecodedRaw {
             }
         },
     )
+}
+
+#[test]
+fn adaptive_tone_keeps_legacy_edits_and_matches_local_sliders_at_each_scale() {
+    let raw = noisy_detail_raw();
+    let cpu = CpuRenderer::default();
+    let mut s = nr_settings(25., 35.);
+    s.exposure = -0.8;
+    s.whites = 20.;
+    s.blacks = -10.;
+    s.highlights = -80.;
+    s.shadows = 60.;
+    assert!(!s.to_json().unwrap().contains("adaptive_tone"));
+    let base = render(&raw, &s, &RenderParams::full()).image;
+    s.adaptive_tone = true;
+    assert_eq!(base, render(&raw, &s, &RenderParams::full()).image);
+    s.upgrade_process();
+    assert_eq!(
+        DevelopSettings::from_json(&s.to_json().unwrap()).unwrap(),
+        s
+    );
+    let mut masked = s.clone();
+    masked.masks = vec![full_mask(LocalAdjustments {
+        highlights: s.highlights,
+        shadows: s.shadows,
+        ..Default::default()
+    })];
+    masked.highlights = 0.;
+    masked.shadows = 0.;
+    for ds in [1, 2, 4] {
+        let params = RenderParams {
+            downsample: ds,
+            region: None,
+        };
+        let head = cpu.working_image(&raw, &params, None).unwrap();
+        let show = |edit| cpu.render_working(&head, &raw, edit, None).unwrap();
+        let previous = DevelopSettings {
+            adaptive_tone: false,
+            ..s.clone()
+        };
+        let before = show(&previous);
+        let full = show(&s);
+        assert!(full != before);
+        assert!(full == show(&masked), "local and global differ at 1/{ds}");
+        assert_eq!(before, show(&previous));
+        let expected = crop_rendered(full, 12 / ds, 8 / ds, 32 / ds, 32 / ds);
+        let region = RenderParams {
+            downsample: ds,
+            region: Some((12, 8, 32, 32)),
+        };
+        assert_eq!(expected, render(&raw, &s, &region).image);
+        assert_eq!(expected, render(&raw, &masked, &region).image);
+    }
 }
 
 #[test]

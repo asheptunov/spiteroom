@@ -203,6 +203,62 @@ fn region_aligned_to_an_odd_sensor_origin_uses_evidence_outside_crop() {
 }
 
 #[test]
+fn adaptive_highlights_only_repair_physical_clips_and_match_export_tiles() {
+    use rpe_core::Renderer;
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let raw = patch(pattern, [1.5, 0.625, 0.5]);
+        let mut unclipped = patch(pattern, [1.5, 0.625, 0.5]);
+        // Nearly identical normalization but all photosites below saturation.
+        unclipped.metadata.white_level += 1;
+        let mut settings = DevelopSettings {
+            profile: Profile::Linear,
+            exposure: -2.,
+            color_nr: 0.,
+            adaptive_tone: true,
+            process_version: ProcessVersion::V2,
+            sharpen: Sharpen {
+                amount: 0.,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for ds in [1, 2, 3, 6] {
+            let full = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let tile = RenderParams {
+                downsample: ds,
+                region: Some((42, 30, 36, 36)),
+            };
+            let cached = head(&raw, ds, None);
+            let center = ((48 / ds) * cached.width + 60 / ds) * 4;
+            settings.highlights = 0.;
+            let base = cpu.render_working(&cached, &raw, &settings, None).unwrap();
+            settings.highlights = -100.;
+            let output = cpu.render_working(&cached, &raw, &settings, None).unwrap();
+            let reference = cpu.render(&unclipped, &settings, &full).unwrap().image;
+            assert!(output.rgba[center] > reference.rgba[center] + 6);
+            let crop = cpu.render(&raw, &settings, &tile).unwrap().image;
+            for row in 0..crop.height {
+                let start = ((30 / ds + row) * output.width + 42 / ds) * 4;
+                let n = crop.width * 4;
+                assert_eq!(
+                    &crop.rgba[row * n..(row + 1) * n],
+                    &output.rgba[start..start + n]
+                );
+            }
+            settings.highlights = 0.;
+            assert_eq!(
+                cpu.render_working(&cached, &raw, &settings, None).unwrap(),
+                base
+            );
+        }
+    }
+}
+
+#[test]
 fn exposure_reveals_recovered_values_without_changing_v1() {
     let raw = patch("RGGB", [1.5, 0.625, 0.5]);
     let input = head(&raw, 2, None);

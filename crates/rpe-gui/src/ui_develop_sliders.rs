@@ -177,6 +177,15 @@ impl RpeApp {
             fine,
         );
         edited |= exposure_changed;
+        if w.process_version == rpe_core::ProcessVersion::V2 {
+            let response = crate::v2::toggle(ui, &mut w.adaptive_tone, "Adaptive tone");
+            edited |= response.changed();
+            let help = "Use the whole photo’s brightness to adjust Highlights and Shadows before bright colors clip.";
+            if response.has_focus() {
+                ui.weak(help);
+            }
+            response.on_hover_text(help);
+        }
         edited |= slider(
             ui,
             "Contrast",

@@ -139,6 +139,10 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
             format!("Rendering process changed to {:?}", current.process_version),
         ));
     }
+    if previous.adaptive_tone != current.adaptive_tone {
+        let state = if current.adaptive_tone { "on" } else { "off" };
+        changes.push(("adaptive_tone", format!("Adaptive tone {state}")));
+    }
     if previous.profile != current.profile {
         changes.push((
             "profile",

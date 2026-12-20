@@ -215,6 +215,7 @@ pub fn prepare<'a>(
         cam: source,
         denoise: None,
         ai_plate: None,
+        highlight_cache: working.highlight_cache.clone(),
         ..*working
     }))
 }

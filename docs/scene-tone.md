@@ -1,6 +1,10 @@
 # Compare scene-relative tone response (#492)
 
-This offline experiment measures what moving a slider changes. It subtracts
+In Develop, choose **Use V2** above Profile and enable **Adaptive tone**
+below Exposure. Existing V1 and V2 edits keep their previous tone response
+until you opt in. Undo or turn the switch off to restore that response.
+
+The comparison measures what moving a slider changes. It subtracts
 each renderer's default from its own edited preview before comparing with
 the corresponding Lightroom difference. The active V1 process is unchanged.
 
@@ -22,11 +26,24 @@ match. Each photo has equal weight. The last column counts regressions
 relative to V1. The comparison assumes matching framing and orientation.
 An embedded lens correction or different profile can still affect results.
 
-The candidate estimates two log intensity anchors on a white-balanced
-camera preview and applies a shared gain to the three linear channels.
-This preserves channel ratios before clipping. The gain is pointwise once
-the anchors are fixed. It cannot distinguish texture from a local change
-in illumination. Compare regional contrast, halos, hue shifts, saturation
-and timing separately before considering a new process. Full-resolution,
-region, mask and AI inputs are intentionally excluded from this experiment.
-Keep full-resolution parity and native noise tests separate.
+The second column of errors uses the live V2 pipeline with Adaptive tone
+enabled. The default may differ because V2 also applies DNG exposure and
+preview noise reduction. To isolate the gain with V1 defaults, use
+`scene_tone::preview` on a whole-frame coarse head without masks or AI.
+
+Both global and masked adjustments use as-shot log brightness percentiles
+from the same bounded grid over the whole active frame. A region never
+computes its own range. The linear gain follows denoising and precedes
+the user's white balance, exposure and display clipping. Multiplying all
+three channels by the same value preserves their ratios. The current gain
+remains pointwise after the percentiles are fixed. Very similar brightness
+values receive the same gain even in different surroundings.
+
+Pulling Highlights down also blends in a reconstruction for saturated sensor
+blocks. A partial clip needs at least two nearby donors with consistent
+color ratios. A fully clipped block gets a neutral estimate without invented
+texture. No evidence means no partial repair. The first negative adjustment
+builds a sparse map, reused on subsequent edits to the same head.
+Run `cargo test -p rpe-core --test highlight_recovery` for synthetic
+one-, two- and three-channel clips and native or reduced crop checks.
+Check real photos separately at 100% for color fringes and lost texture.

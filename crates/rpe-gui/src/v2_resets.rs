@@ -34,6 +34,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.luma_contrast != d.luma_contrast
         || w.color_nr != d.color_nr;
     let mut adjust = w.exposure != d.exposure
+        || w.adaptive_tone != d.adaptive_tone
         || w.contrast != d.contrast
         || w.highlights != d.highlights
         || w.shadows != d.shadows

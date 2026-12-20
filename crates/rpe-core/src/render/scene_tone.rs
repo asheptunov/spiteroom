@@ -74,7 +74,7 @@ impl Anchors {
         }
     }
 
-    fn curve(self, highlights: f32, shadows: f32) -> Curve {
+    pub(super) fn curve(self, highlights: f32, shadows: f32) -> Curve {
         Curve {
             anchors: self,
             lift: (shadows * 0.01).clamp(-1., 1.) * (0.53 + 1.65 * self.contrast),

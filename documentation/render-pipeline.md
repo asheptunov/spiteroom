@@ -173,6 +173,14 @@ no pattern is hard-coded. Two reconstruction paths, chosen by
   to a full pattern period for non-Bayer sensors so every color is covered).
   Fast, parallel-friendly, and artifact-free — ideal for an interactive preview.
 
+### Adaptive tone
+
+V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction
+the renderer can reconstruct saturated sensor channels and apply a
+frame-relative linear gain. This applies to local adjustments and global
+edits, including pixel-derived mask coverage. Missing or disabled
+`adaptive_tone` retains the display-domain Highlights and Shadows curve.
+
 ### Color and Luminance noise reduction
 
 Develop's Detail panel exposes **Color** (0–100, default 25) and **Luminance**

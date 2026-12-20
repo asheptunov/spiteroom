@@ -32,6 +32,7 @@ pub fn render_chroma_working(
         cam: working.cam.clone(),
         denoise: None,
         ai_plate: None,
+        highlight_cache: working.highlight_cache.clone(),
         ..*working
     };
     filtered

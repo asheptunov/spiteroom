@@ -64,6 +64,7 @@ mod luma_candidate;
 mod manual;
 use manual::ManualNr;
 pub mod preview_nr;
+mod scene_mapping;
 pub mod scene_tone;
 pub use luma_candidate::{render_luma_candidate, render_luma_working};
 
@@ -429,6 +430,7 @@ pub struct WorkingImage {
     /// Whole-ROI, pre-edit scene measurements shared across slider drags.
     /// Computed on the sensor grid, independent of this head's region or scale.
     scene_anchors: scene_tone::Anchors,
+    highlight_cache: scene_mapping::Cache,
     /// Full-roi quarter-resolution denoise planes for full-resolution heads.
     /// Amount-dependent filtering/application remains in the tail.
     denoise: Option<denoise::DenoisePlanes>,
@@ -642,10 +644,17 @@ impl CpuRenderer {
         } else {
             None
         };
-        let pipeline = DisplayPipeline::new(raw, settings, &self.calibration);
-        let pre_local = mask
-            .coverage_needs_pixels()
-            .then(|| pre_local_pixels(working, settings, denoise.as_ref(), &pipeline));
+        let pre_local = if mask.coverage_needs_pixels() {
+            let pipeline = DisplayPipeline::new(working, raw, settings, &self.calibration, cancel)?;
+            Some(pre_local_pixels(
+                working,
+                settings,
+                denoise.as_ref(),
+                &pipeline,
+            ))
+        } else {
+            None
+        };
         if is_cancelled(cancel) {
             return None;
         }
@@ -1073,10 +1082,12 @@ struct ToneCurve {
 
 impl ToneCurve {
     fn from_settings(s: &DevelopSettings, calib: &Calibration) -> Option<ToneCurve> {
-        ToneCurve::from_sliders(
-            [s.contrast, s.highlights, s.shadows, s.whites, s.blacks],
-            calib,
-        )
+        let (highlights, shadows) = if s.uses_adaptive_tone() {
+            (0., 0.)
+        } else {
+            (s.highlights, s.shadows)
+        };
+        ToneCurve::from_sliders([s.contrast, highlights, shadows, s.whites, s.blacks], calib)
     }
 
     /// The curve for raw slider values `[contrast, highlights, shadows,
@@ -1391,6 +1402,7 @@ impl GradePass {
 /// [`ColorAdjust`] with the profile terms neutral: masks *scope* the global
 /// slider math, they never fork it.
 struct LocalPass<'a> {
+    scene: Option<scene_mapping::Mapping>,
     /// `[0,1]` coverage per working pixel (see [`crate::mask`]).
     coverage: Vec<f32>,
     opacity: f32,
@@ -1437,10 +1449,19 @@ impl<'a> LocalPass<'a> {
         if a.is_identity() || m.opacity <= 0.0 {
             return None;
         }
-        let tone = ToneCurve::from_sliders(
-            [a.contrast, a.highlights, a.shadows, a.whites, a.blacks],
-            calib,
-        );
+        let scene = scene_mapping::Mapping::prepare(
+            working,
+            raw,
+            settings,
+            Some((a.highlights, a.shadows)),
+            cancel,
+        )?;
+        let (hi, sh) = if scene.is_some() {
+            (0., 0.)
+        } else {
+            (a.highlights, a.shadows)
+        };
+        let tone = ToneCurve::from_sliders([a.contrast, hi, sh, a.whites, a.blacks], calib);
         // Dehaze is the global slider's own math (see `DisplayPipeline::new`),
         // not a local variant: it is a value-domain veil term plus a chroma
         // gain, so it folds into this LUT and into `ColorAdjust`'s already
@@ -1493,6 +1514,7 @@ impl<'a> LocalPass<'a> {
         };
         let coverage = resolve_mask_coverage(m, working, raw, settings, pre_local);
         Some(LocalPass {
+            scene,
             coverage,
             opacity: m.opacity.clamp(0.0, 1.0),
             wb: (a.temp != 0.0 || a.tint != 0.0).then(|| local_wb_gains(a.temp, a.tint)),
@@ -2043,6 +2065,7 @@ fn build_working(
         ),
         cam,
         scene_anchors,
+        highlight_cache: Default::default(),
         denoise,
         ai_plate: None,
     })
@@ -2153,6 +2176,7 @@ fn ai_camera_pixel(
 /// pixel-aware mask coverage. Keeping it in one object guarantees Auto Mask
 /// compares pixels from the same edit state the final render uses.
 struct DisplayPipeline {
+    scene: Option<scene_mapping::Mapping>,
     wb: [f32; 3],
     exposure_gain: f32,
     working_space: color::WorkingSpace,
@@ -2164,7 +2188,13 @@ struct DisplayPipeline {
 }
 
 impl DisplayPipeline {
-    fn new(raw: &DecodedRaw, settings: &DevelopSettings, calib: &Calibration) -> Self {
+    fn new(
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        calib: &Calibration,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Self> {
         // Shared by the display pass and range-mask coverage, including cached previews.
         let look = BaseLook::for_profile(settings.profile, calib);
         let mut wb = effective_wb(raw, settings, calib);
@@ -2212,7 +2242,8 @@ impl DisplayPipeline {
             });
         let color_adjust =
             ColorAdjust::from_settings(settings, base_chroma, look.chroma_by_luma, calib);
-        DisplayPipeline {
+        Some(DisplayPipeline {
+            scene: scene_mapping::Mapping::prepare(working, raw, settings, None, cancel)?,
             wb,
             exposure_gain,
             working_space,
@@ -2221,7 +2252,16 @@ impl DisplayPipeline {
             tone_lut,
             color_adjust,
             grade: GradePass::from_grade(&settings.color_grade),
-        }
+        })
+    }
+
+    #[inline]
+    fn at(&self, x: usize, y: usize, camera: [f32; 3]) -> [f32; 3] {
+        self.apply(
+            self.scene
+                .as_ref()
+                .map_or(camera, |scene| scene.apply(x, y, camera)),
+        )
     }
 
     #[inline]
@@ -2264,28 +2304,17 @@ fn pre_local_pixels(
     denoise: Option<&ManualNr<'_>>,
     pipeline: &DisplayPipeline,
 ) -> Vec<[f32; 3]> {
-    match denoise {
-        Some(pass) => (0..working.width * working.height)
-            .map(|i| {
-                pipeline.apply(denoised_camera_pixel(
-                    working,
-                    pass,
-                    i % working.width,
-                    i / working.width,
-                ))
-            })
-            .collect(),
-        None => (0..working.width * working.height)
-            .map(|i| {
-                pipeline.apply(ai_camera_pixel(
-                    working,
-                    settings,
-                    i % working.width,
-                    i / working.width,
-                ))
-            })
-            .collect(),
-    }
+    (0..working.width * working.height)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = (i % working.width, i / working.width);
+            let cam = match denoise {
+                Some(pass) => denoised_camera_pixel(working, pass, x, y),
+                None => ai_camera_pixel(working, settings, x, y),
+            };
+            pipeline.at(x, y, cam)
+        })
+        .collect()
 }
 
 /// The display-referred develop up to (excluding) sharpening and geometry:
@@ -2305,7 +2334,7 @@ fn develop_display(
     let out_h = working.height;
     let denoise = ManualNr::prepare(working, raw, settings, calib, None, cancel)?;
 
-    let pipeline = DisplayPipeline::new(raw, settings, calib);
+    let pipeline = DisplayPipeline::new(working, raw, settings, calib, cancel)?;
 
     // If any mask uses a range refinement or an Auto Mask brush stroke,
     // precompute the pre-local display-referred value per pixel so
@@ -2349,7 +2378,8 @@ fn develop_display(
                     let cam = $camera;
                     let ox = $x;
                     let px = $pixel;
-                    let mut disp = pipeline.apply(cam);
+                    let global = pipeline.at(ox, oy, cam);
+                    let mut disp = global;
                     for pass in &locals {
                         let c = pass.coverage[oy * out_w + ox] * pass.opacity;
                         if c > 0.0 {
@@ -2358,9 +2388,19 @@ fn develop_display(
                             // doc), so it blends the mask's own denoised pixel
                             // in by coverage rather than folding into the LUT
                             // math `pass.apply` runs below.
-                            if let Some(noise) = &pass.noise {
+                            if let Some(scene) = &pass.scene {
+                                let local_cam = pass.noise.as_ref().map_or(cam, |noise| {
+                                    denoised_camera_pixel(working, noise, ox, oy)
+                                });
+                                let local_disp = pipeline.apply(scene.apply(ox, oy, local_cam));
+                                // Preserve earlier mask contributions. At full
+                                // coverage a lone local edit equals the global one.
+                                disp = std::array::from_fn(|i| {
+                                    (disp[i] + (local_disp[i] - global[i]) * c).clamp(0., 1.)
+                                });
+                            } else if let Some(noise) = &pass.noise {
                                 let noise_cam = denoised_camera_pixel(working, noise, ox, oy);
-                                let noise_disp = pipeline.apply(noise_cam);
+                                let noise_disp = pipeline.at(ox, oy, noise_cam);
                                 disp = std::array::from_fn(|i| {
                                     disp[i] + (noise_disp[i] - disp[i]) * c
                                 });
