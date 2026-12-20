@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "In V2, turn on Precision sharpening to bring out fine texture with fewer halos around edges."
+  "summary": "Precision sharpening brings out fine detail with fewer halos in V2, and clipping warnings stay hidden while you preview the sharpening mask."
 }

@@ -16,6 +16,9 @@ impl RpeApp {
             return;
         };
 
+        // A shortcut can hide Detail during a drag. Only its live rail can
+        // request the sharpening mask again this frame.
+        self.preview_state.set_sharpen_mask_view(false);
         // Fullscreen shows only the image: skip the filmstrip and the controls
         // sidebar so the CentralPanel below fills the window.
         if !self.preview_state.filmstrip().fullscreen() {
@@ -206,6 +209,8 @@ impl RpeApp {
             );
         }
 
+        let showing_mask =
+            crate::develop_preview::native::showing_sharpening_mask(self.preview_state.preview());
         let rendering = self.preview_state.preview().is_rendering()
             || (compare.needs_before() && self.preview_state.before_preview().is_rendering());
         let err = self
@@ -265,17 +270,10 @@ impl RpeApp {
                     })
                 })
                 .unwrap_or_else(|| after_tex.size_vec2());
-            // Only present when at least one overlay is actually visible
-            // this frame - the resolution already happened in
-            // `develop_controls` earlier this same frame. Whether a real
-            // render has landed (the fallback embedded-JPEG texture has no
-            // matching RGBA buffer to classify) is settled inside the
-            // painter, by `clip_split` returning `None` for the buffer.
-            let clip_source = self.preview_state.clip().any_visible().then_some((
-                active_id,
-                version,
-                path.as_path(),
-            ));
+            // Black and white mask weights are not clipped photo pixels.
+            // Keep sticky warnings armed for the first photo frame.
+            let clip_source = (!showing_mask && self.preview_state.clip().any_visible())
+                .then_some((active_id, version, path.as_path()));
             let clip_generation = self.preview_state.preview().shown_generation();
             self.paint_photo(
                 gallery,
@@ -298,7 +296,7 @@ impl RpeApp {
             ui.centered_and_justified(|ui| ui.label("Rendering…"));
         }
 
-        if managed && !mask_view {
+        if managed && !showing_mask {
             self.preview_state.screen.badge(ui, area);
         }
         if rendering && !gallery {
