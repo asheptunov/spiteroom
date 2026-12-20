@@ -62,12 +62,18 @@ fn worker_uses_each_amount_with_dcp_and_preserves_manual_nr_at_zero_or_off() {
     let jobs = vec![full, half, zero, off];
     let (tx, rx) = mpsc::channel();
     let mut worker = Exporter::default();
-    worker.start_with_plate(&Context::default(), jobs.clone(), JPEG, move |head, _| {
-        assert_eq!((head.width, head.height), (32, 16));
-        let plate = AiPlate::new(32, 16, vec![[2000; 3]; 32 * 16]).unwrap();
-        tx.send(plate.clone()).unwrap();
-        Ok(plate)
-    });
+    worker.start_with_plate(
+        &Context::default(),
+        jobs.clone(),
+        JPEG,
+        None,
+        move |head, _| {
+            assert_eq!((head.width, head.height), (32, 16));
+            let plate = AiPlate::new(32, 16, vec![[2000; 3]; 32 * 16]).unwrap();
+            tx.send(plate.clone()).unwrap();
+            Ok(plate)
+        },
+    );
     let result = wait(&mut worker);
     assert!(result.failed.is_empty(), "{:?}", result.failed);
     assert_eq!(result.exported.len(), 4);
@@ -100,6 +106,7 @@ fn missing_model_reports_the_source_preserves_existing_file_and_continues_batch(
         &Context::default(),
         vec![ai.clone(), manual.clone()],
         JPEG,
+        None,
         move |head, metadata| denoise_job::export_plate(&worker_gate, &models, head, metadata),
     );
     let result = wait(&mut worker);
@@ -121,6 +128,7 @@ fn mismatched_plate_stops_before_encoding() {
     let result = run_export(
         &ai,
         JPEG,
+        None,
         |p| phases.push(p),
         |_, _| Ok(AiPlate::new(1, 1, vec![[0; 3]]).unwrap()),
     );
@@ -144,6 +152,7 @@ fn verified_model_export_matches_render_with_the_generated_plate() {
         &Context::default(),
         vec![ai.clone()],
         JPEG,
+        None,
         move |head, metadata| {
             let plate = denoise_job::export_plate(&gate, Path::new(&models), head, metadata)?;
             tx.send(plate.clone()).unwrap();

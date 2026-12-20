@@ -10,9 +10,7 @@
 use rpe_catalog::AssetId;
 
 /// Configuration for a pending export, shown as a modal overlay (File →
-/// Export). Holds the options the user tunes before committing. Today that's
-/// just JPEG quality, but it's structured so new options (format, resize,
-/// output sharpening…) slot in here without touching the rest of the UI.
+/// Export). Quality and output color apply to this batch only.
 pub struct ExportDialog {
     /// The assets to export, snapshotted when the overlay opens (the whole
     /// multi-selection, or the active photo alone) so a later selection change
@@ -20,6 +18,7 @@ pub struct ExportDialog {
     pub assets: Vec<AssetId>,
     /// JPEG quality, 1–100.
     pub quality: u8,
+    pub(crate) output: crate::ui_export_profile::Selection,
 }
 
 impl ExportDialog {

@@ -20,6 +20,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 
+use crate::ui_export_profile::Output;
 use egui::Context;
 use rpe_core::{
     decode, export, AiPlate, DevelopSettings, ExportFormat, ImageMetadata, RenderParams,
@@ -172,9 +173,10 @@ impl Exporter {
         ctx: &Context,
         jobs: Vec<ExportJob>,
         format: ExportFormat,
+        profile: Option<Output>,
         gate: Arc<denoise_job::DenoiseGate>,
     ) {
-        self.start_with_plate(ctx, jobs, format, move |head, metadata| {
+        self.start_with_plate(ctx, jobs, format, profile, move |head, metadata| {
             denoise_job::export_plate(&gate, &rpe_ai::denoise_store::models_dir(), head, metadata)
         });
     }
@@ -184,6 +186,7 @@ impl Exporter {
         ctx: &Context,
         jobs: Vec<ExportJob>,
         format: ExportFormat,
+        profile: Option<Output>,
         infer: impl Fn(&WorkingImage, &ImageMetadata) -> Result<AiPlate, String> + Send + 'static,
     ) {
         if self.in_flight.is_some() || jobs.is_empty() {
@@ -201,7 +204,7 @@ impl Exporter {
                     let _ = tx.send(ExportMsg::Progress(Progress { done, total, phase }));
                     ctx.request_repaint();
                 };
-                match run_export(&job, format, report, &infer) {
+                match run_export(&job, format, profile.as_ref(), report, &infer) {
                     Ok(()) => outcome.exported.push(job.dest),
                     Err(e) => outcome.failed.push((job.src, e)),
                 }
@@ -246,6 +249,7 @@ impl Exporter {
 fn run_export(
     job: &ExportJob,
     format: ExportFormat,
+    profile: Option<&Output>,
     mut report: impl FnMut(ExportPhase),
     infer: impl FnOnce(&WorkingImage, &ImageMetadata) -> Result<AiPlate, String>,
 ) -> Result<(), String> {
@@ -256,7 +260,7 @@ fn run_export(
         rpe_catalog::dcp::renderer_for(job.catalog.as_deref(), &decoded, &job.src, &job.settings)
             .map_err(|e| e.to_string())?;
     let mut head = renderer
-        .working_image(&decoded, &RenderParams::full(), None)
+        .working_image_for_settings(&decoded, &RenderParams::full(), &job.settings, None)
         .ok_or("Could not prepare the full-resolution photo.")?;
     // Only an applied plate may bypass manual NR. Keep the ordinary path
     // free of model access and avoid copying masks unless normalizing zero.
@@ -269,16 +273,34 @@ fn run_export(
     } else if settings.ai_denoise.enabled {
         settings.to_mut().ai_denoise.enabled = false;
     }
-    let image = renderer
-        .render_working_checked(&head, &decoded, &settings, None)
-        .map_err(|e| e.to_string())?
-        .ok_or("Could not render the photo.")?;
+    let image = match profile {
+        Some(p) => renderer.render_working_with_output(
+            &head,
+            &decoded,
+            &settings,
+            Some(&|src, dst| p.convert(src, dst)),
+            None,
+        ),
+        None => renderer.render_working_checked(&head, &decoded, &settings, None),
+    }
+    .map_err(|e| e.to_string())?
+    .ok_or("Could not render the photo.")?;
     drop(head);
     report(ExportPhase::Encoding);
-    let bytes = export::encode(&image, format).map_err(|e| e.to_string())?;
+    let bytes = match (profile, format) {
+        (Some(p), ExportFormat::Jpeg { quality }) => {
+            export::encode_profiled_jpeg(&image, quality, p.bytes())
+        }
+        (None, _) => export::encode(&image, format),
+    }
+    .map_err(|e| e.to_string())?;
     report(ExportPhase::Writing);
     std::fs::write(&job.dest, bytes).map_err(|e| format!("writing {}: {e}", job.dest.display()))
 }
+
+#[cfg(test)]
+#[path = "export_profile_tests.rs"]
+mod profile_tests;
 
 /// An Exporter with a hand-driven worker end, so tests control exactly when
 /// each phase/outcome arrives without spawning a thread or rendering a RAW.
@@ -329,14 +351,14 @@ mod tests {
             settings,
         };
         let jpeg = ExportFormat::Jpeg { quality: 94 };
-        run_export(&job, jpeg, |_| {}, |_, _| unreachable!()).unwrap();
+        run_export(&job, jpeg, None, |_| {}, |_, _| unreachable!()).unwrap();
         assert_eq!(
             std::fs::read(&job.dest).unwrap(),
             export::encode(&image, jpeg).unwrap()
         );
         std::fs::remove_file(dir.path().join("dcp-profiles").join(format!("{id}.dcp"))).unwrap();
         std::fs::write(&job.dest, b"prior file").unwrap();
-        assert!(run_export(&job, jpeg, |_| {}, |_, _| unreachable!())
+        assert!(run_export(&job, jpeg, None, |_| {}, |_, _| unreachable!())
             .unwrap_err()
             .contains("missing"));
         assert_eq!(std::fs::read(&job.dest).unwrap(), b"prior file");
