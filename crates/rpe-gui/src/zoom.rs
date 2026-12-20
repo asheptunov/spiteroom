@@ -138,6 +138,28 @@ impl PreviewZoom {
         Some((1.0 / scale).floor().max(1.0) as usize)
     }
 
+    /// Visible output pixels at native resolution. Layout is in UI points,
+    /// while the image rect already includes zoom and display scaling.
+    pub(crate) fn visible_window(&self) -> Option<(rpe_core::render::viewport::Window, Vec2)> {
+        if !self.zoomed || self.render_downsample() != Some(1) {
+            return None;
+        }
+        let frame = self.frame?;
+        let rect = self.rect_in(frame);
+        let visible = rect.intersect(frame.viewport);
+        if !visible.is_positive() {
+            return None;
+        }
+        let scale = frame.full / rect.size();
+        let start = (visible.min - rect.min) * scale;
+        let end = (visible.max - rect.min) * scale;
+        let x = start.x.floor() as usize;
+        let y = start.y.floor() as usize;
+        let w = (end.x.ceil().min(frame.full.x) as usize).checked_sub(x)?;
+        let h = (end.y.ceil().min(frame.full.y) as usize).checked_sub(y)?;
+        Some(((x, y, w, h), frame.full))
+    }
+
     /// Device pixels per image pixel of the current view.
     fn device_scale(&self) -> Option<f32> {
         let frame = self.frame?;

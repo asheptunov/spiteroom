@@ -5,9 +5,10 @@ use crate::denoise_preview::{render_settings, DenoiseCache};
 /// Per-asset worker caches: the decoded RAW (decode is the costly one-time step)
 /// and up to two demosaic heads — the proxy- and full-resolution
 /// [`WorkingImage`]s — reused across edits so a slider drag only re-runs the
-/// cheap tail. Keys include scale and the selected mosaic reconstruction.
+/// cheap tail. Keys include resolution, padded region and demosaic mode.
 #[derive(Default)]
 pub(super) struct Caches {
+    pub(super) native: native::Cache,
     pub(super) decoded: Option<(AssetId, PathBuf, DecodedRaw)>,
     pub(super) heads: Vec<(AssetId, usize, WorkingImage)>,
     pub(super) ai: DenoiseCache,
@@ -27,6 +28,7 @@ impl Caches {
             let decoded = decode(path).map_err(|e| e.to_string())?;
             self.decoded = Some((id, path.to_path_buf(), decoded));
             self.heads.clear();
+            self.native = Default::default();
             self.source_stamp = stamp;
         }
         Ok(())
@@ -62,14 +64,7 @@ pub(super) fn worker_loop_cached(
     loop {
         if caches.ai.poll() {
             if let Some(req) = &latest {
-                let _ = tx.send(Response {
-                    generation: req.generation,
-                    result: Err(String::new()),
-                    render_ms: 0.0,
-                    finished: true,
-                    denoise: caches.ai.status.clone(),
-                    status_only: true,
-                });
+                let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));
                 ctx.request_repaint();
                 if caches.ai.plate.is_some() {
                     pending = latest.clone();
@@ -149,16 +144,34 @@ pub(super) fn worker_loop_cached(
         let proxy_ds =
             full_ds.max(RenderParams::for_max_dim(caches.decoded(), PROXY_MAX_DIM).downsample);
 
+        let size = rpe_core::render::viewport::full_size(caches.decoded(), &req.settings);
+        let target = native::target(&req, caches.decoded(), full_ds, proxy_ds);
+        // Limit demosaic storage to the proxy and one refinement. The UI
+        // proves recipe identity, the worker confirms the source didn't change.
+        if target.is_some() {
+            caches.heads.retain(|(_, ds, _)| *ds == proxy_ds);
+        } else {
+            caches.native = Default::default();
+        }
+        let reuse =
+            target.is_some() && req.reuse_base.is_some() && req.reuse_base == caches.native.base;
+
         // Proxy pass: a fast, low-res render for instant feedback while dragging.
-        if proxy_ds != full_ds {
+        if proxy_ds != full_ds && !reuse {
             let started = Instant::now();
-            // Keep the transient proxy inexpensive. The settled fit pass
-            // streams the same sensor reconstruction as 1:1 and export.
-            let edge = std::mem::take(&mut req.settings.edge_demosaic);
+            // Only a transient proxy can skip edge reconstruction. Native
+            // zoom keeps this whole image for pans, scopes and sampling.
+            let edge = req.settings.edge_demosaic;
+            let transient = req.window.is_none() && req.settings.uses_edge_demosaic();
+            if transient {
+                req.settings.edge_demosaic = false;
+            }
             let proxy = render_pass(&renderer, &mut caches, &req, proxy_ds);
             req.settings.edge_demosaic = edge;
             match proxy {
                 Some(result) => {
+                    caches.native.base = (result.is_ok() && !transient).then_some(req.generation);
+                    let result = result.map(|output| native::Frame::Whole(output, size));
                     if tx
                         .send(Response {
                             generation: req.generation,
@@ -192,7 +205,16 @@ pub(super) fn worker_loop_cached(
         // Full pass: the settled, full-quality render (or the only pass when the
         // target was already coarse enough that no proxy was worthwhile).
         let started = Instant::now();
-        match render_pass(&renderer, &mut caches, &req, full_ds) {
+        let result = if let Some(target) = target {
+            let raw = &caches.decoded.as_ref().expect("decoded ensured").2;
+            caches.native.render(&renderer, raw, &req, target)
+        } else {
+            render_pass(&renderer, &mut caches, &req, full_ds).map(|result| {
+                caches.native.base = result.is_ok().then_some(req.generation);
+                result.map(|output| native::Frame::Whole(output, size))
+            })
+        };
+        match result {
             Some(result) => {
                 if tx
                     .send(Response {
@@ -230,14 +252,7 @@ pub(super) fn worker_loop_cached(
                 caches
                     .ai
                     .begin(head, &caches.decoded.as_ref().expect("decoded").2.metadata);
-                let _ = tx.send(Response {
-                    generation: req.generation,
-                    result: Err(String::new()),
-                    render_ms: 0.0,
-                    finished: true,
-                    denoise: caches.ai.status.clone(),
-                    status_only: true,
-                });
+                let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));
                 ctx.request_repaint();
             }
         }
@@ -248,7 +263,7 @@ pub(super) fn worker_loop_cached(
 /// demosaic head for that resolution, then run only the settings-dependent tail.
 /// Returns `None` if the request was cancelled mid-render. The decoded RAW must
 /// already be cached; the `Result` carries any render error. The returned
-/// `usize` echoes `ds` so the UI can recover full-resolution dimensions.
+/// `usize` echoes `ds` for the resolution sufficiency check in the UI.
 pub(super) fn render_pass(
     renderer: &CpuRenderer,
     caches: &mut Caches,
@@ -354,11 +369,7 @@ pub(super) fn render_pass_with_ai(
     // Only an explicit screen profile needs a second tail on the cached head.
     // Never apply a display or proof transform to sharpening or mask overlays.
     let screen = if let Some(transform) = req.screen.as_ref().filter(|_| !req.sharpen_mask) {
-        let convert = |src: &[f32], dst: &mut [f32]| {
-            transform
-                .apply(src, dst)
-                .map_err(|e| rpe_core::CoreError::OutputColor(e.to_string()))
-        };
+        let convert = screen::converter(transform);
         match renderer.render_working_with_output(head, decoded, &settings, Some(&convert), cancel)
         {
             Ok(result) => Some(result?.rgba),

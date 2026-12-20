@@ -22,6 +22,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Changed
 
 - Develop: V2 manual noise reduction reduces color spill where bright subjects meet darker backgrounds.
+- Develop: At 1:1, see noise reduction changes sooner when you adjust Luminance or Color on large photos.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.

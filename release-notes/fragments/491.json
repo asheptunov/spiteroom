@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "491",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "At 1:1, see noise reduction changes sooner when you adjust Luminance or Color on large photos."
+}

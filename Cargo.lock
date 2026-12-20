@@ -4051,6 +4051,7 @@ dependencies = [
  "criterion",
  "flate2",
  "image",
+ "memory-stats",
  "rawler",
  "rayon",
  "roxmltree",
