@@ -125,6 +125,26 @@ impl RpeApp {
         }
     }
 
+    /// Accept a saved History item only after the catalog transaction succeeds.
+    pub(crate) fn accept_saved_edit(&mut self, entry: rpe_catalog::DevelopHistoryEntry) {
+        let previous = self.develop.history.settled.clone();
+        self.develop
+            .replace_working(entry.develop.clone(), &mut self.canvas);
+        if self.develop.working() != &previous {
+            self.develop.history.undo.push(previous);
+            self.develop.history.redo.clear();
+        }
+        self.develop.history.settled = self.develop.working().clone();
+        self.develop.history.pending_action = DevelopAction::Auto;
+        if let Some(asset_id) = self.develop.working_id {
+            let working = self.develop.working().clone();
+            if let Some(asset) = self.asset_mut(asset_id) {
+                asset.develop = working;
+            }
+        }
+        self.develop.develop_history.insert(0, entry);
+    }
+
     pub(crate) fn restore_snapshot_entry(&mut self, snapshot_id: DevelopSnapshotId) {
         let Some(version_id) = self.develop.working_version else {
             self.status = "Couldn't restore snapshot: no active Develop version.".to_string();
@@ -136,22 +156,7 @@ impl RpeApp {
             .restore_snapshot(version_id, snapshot_id)
         {
             Ok(entry) => {
-                let previous = self.develop.history.settled.clone();
-                self.develop
-                    .replace_working(entry.develop.clone(), &mut self.canvas);
-                if self.develop.working() != &previous {
-                    self.develop.history.undo.push(previous);
-                    self.develop.history.redo.clear();
-                }
-                self.develop.history.settled = self.develop.working().clone();
-                self.develop.history.pending_action = DevelopAction::Auto;
-                if let Some(asset_id) = self.develop.working_id {
-                    let working = self.develop.working().clone();
-                    if let Some(asset) = self.asset_mut(asset_id) {
-                        asset.develop = working;
-                    }
-                }
-                self.develop.develop_history.insert(0, entry);
+                self.accept_saved_edit(entry);
                 self.status = "Develop snapshot restored.".to_string();
             }
             Err(error) => {
@@ -171,23 +176,8 @@ impl RpeApp {
         };
         match self.session.catalog.restore_history(version_id, history_id) {
             Ok(entry) => {
-                let previous = self.develop.history.settled.clone();
-                self.develop
-                    .replace_working(entry.develop.clone(), &mut self.canvas);
-                if self.develop.working() != &previous {
-                    self.develop.history.undo.push(previous);
-                    self.develop.history.redo.clear();
-                }
-                self.develop.history.settled = self.develop.working().clone();
-                self.develop.history.pending_action = DevelopAction::Auto;
+                self.accept_saved_edit(entry);
                 self.develop.pending_restore = None;
-                if let Some(asset_id) = self.develop.working_id {
-                    let working = self.develop.working().clone();
-                    if let Some(asset) = self.asset_mut(asset_id) {
-                        asset.develop = working;
-                    }
-                }
-                self.develop.develop_history.insert(0, entry);
                 self.status = "Develop History state restored.".to_string();
             }
             Err(error) => {

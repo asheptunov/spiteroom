@@ -71,8 +71,9 @@ impl RpeApp {
 
         ui.separator();
         if ui.button("Reset develop").clicked() {
-            self.develop
-                .replace_working(DevelopSettings::default(), &mut self.canvas);
+            let mut next = self.develop.working().clone();
+            next.reset();
+            self.develop.replace_working(next, &mut self.canvas);
             self.stage_working(DevelopAction::Reset);
             self.commit_edit();
         }

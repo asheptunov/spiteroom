@@ -23,7 +23,10 @@ fn target(app: &RpeApp) -> Id {
 
 pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
     let w = app.develop.working();
-    let d = DevelopSettings::default();
+    let d = DevelopSettings {
+        process_version: w.process_version,
+        ..Default::default()
+    };
     let mut detail = w.ai_denoise != d.ai_denoise
         || w.sharpen != d.sharpen
         || w.luma_nr != d.luma_nr
@@ -234,7 +237,10 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
 
 pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) {
     let mut next = app.develop.working().clone();
-    let defaults = DevelopSettings::default();
+    let defaults = DevelopSettings {
+        process_version: next.process_version,
+        ..Default::default()
+    };
     match side {
         Some(Side::Right | Side::Detail) if local.is_some() => {
             let Some(mask) = local.and_then(|i| next.masks.get_mut(i)) else {
@@ -331,6 +337,27 @@ mod tests {
         }
         assert_eq!(h.state().develop.working().exposure, 0.);
         assert_eq!(h.state().develop.working().luma_nr, 12.);
+    }
+
+    #[test]
+    fn panel_and_full_resets_preserve_rendering_process() {
+        let (mut app, _) = app_in_develop();
+        assert!(app.develop.working_mut().upgrade_process());
+        app.commit_edit();
+        for target in [Some(Side::Right), Some(Side::Versions), None] {
+            app.develop.working_mut().contrast = 42.;
+            reset(&mut app, target, None);
+            assert_eq!(app.develop.working().contrast, 0.);
+            assert_eq!(
+                app.develop.working().process_version,
+                rpe_core::ProcessVersion::V2
+            );
+        }
+        let ctx = Context::default();
+        availability(&app, &ctx);
+        assert!(!ctx
+            .data(|d| d.get_temp::<bool>(key().with(Side::Versions)))
+            .unwrap());
     }
 
     #[test]

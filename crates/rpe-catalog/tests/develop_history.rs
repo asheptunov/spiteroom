@@ -109,6 +109,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
     let db = tmp.path().join("process.rpedb");
     let cat = Catalog::open(&db).unwrap();
     let (id, version) = insert(&cat, "opt-in");
+    assert!(rpe_catalog::compatibility::needs_process_upgrade(&cat).unwrap());
     let original = DevelopSettings {
         shadows: 73.,
         exposure: 0.8,
@@ -124,6 +125,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
     assert_eq!(peek(&db).unwrap().schema_version, 8);
 
     let upgrade = cat.upgrade_process(version).unwrap().unwrap();
+    assert!(!rpe_catalog::compatibility::needs_process_upgrade(&cat).unwrap());
     assert_eq!(upgrade.action_key, "process_version");
     assert_eq!(
         upgrade.develop,

@@ -49,6 +49,7 @@ impl RpeApp {
 
     /// Profile picker (Camera / Monochrome / Linear base look).
     pub(crate) fn develop_profile_controls(&mut self, ui: &mut egui::Ui) {
+        crate::ui_process::controls(self, ui);
         let profile_label = |p: Profile| match p {
             Profile::Camera => "Camera default",
             Profile::Monochrome => "Monochrome (B&W)",

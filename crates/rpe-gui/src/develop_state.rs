@@ -78,6 +78,8 @@ pub struct DevelopVersionState {
     pub selected_history: Option<DevelopHistoryId>,
     /// Entry whose restore failed and remains available for an immediate retry.
     pub pending_restore: Option<DevelopHistoryId>,
+    /// The confirmation belongs to one photo and one Develop version.
+    pub(crate) process_prompt: Option<crate::ui_process::Prompt>,
     /// Snapshot currently being renamed, together with the text typed for it.
     /// One field rather than an id plus a loose `String` on `RpeApp`: the two
     /// were halves of one fact, and nothing stopped the buffer being read
@@ -246,6 +248,7 @@ impl DevelopVersionState {
     /// (`sync_working` and `finish_version_change`) and had to be extended by
     /// hand whenever a field joined the cluster.
     pub fn clear_version_selection(&mut self) {
+        self.process_prompt = None;
         self.selected_history = None;
         self.pending_restore = None;
         self.snapshot_rename.cancel();

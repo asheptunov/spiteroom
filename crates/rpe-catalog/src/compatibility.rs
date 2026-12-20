@@ -62,6 +62,15 @@ fn valid_version(s: &str) -> bool {
             .all(|n| n.parse::<u64>().is_ok_and(|x| x.to_string() == n))
 }
 
+/// Check before asking the user to opt in. The edit transaction repeats
+/// this check before writing, even if the catalog has changed since.
+pub fn needs_process_upgrade(catalog: &crate::Catalog) -> Result<bool> {
+    let version: i32 = catalog
+        .conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok(version < PROCESS_BASELINE.0)
+}
+
 /// Called before any writes in the edit transaction. The first read pins
 /// the snapshot for the backup. If another writer commits first, SQLite
 /// rejects promotion of this stale read transaction to a writer.

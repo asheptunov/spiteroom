@@ -20,6 +20,7 @@ impl RpeApp {
         let screen =
             gallery && (self.overlays.settings.is_some() || self.import_flow.overlay.is_some());
         let modal = self.catalog_flow.upgrade.is_some()
+            || self.develop.process_prompt.is_some()
             || crate::transfer::open(&ctx)
             || screen
             || gallery
@@ -93,6 +94,7 @@ impl RpeApp {
         self.manage_tags_overlay_ui(&ctx);
         self.delete_overlay_ui(&ctx);
         crate::transfer::dialog(&ctx);
+        crate::ui_process::dialog(self, &ctx);
         self.hide_folder_overlay_ui(&ctx);
         self.debug_overlay_ui(&ctx);
         self.catalog_settings_ui(&ctx);
