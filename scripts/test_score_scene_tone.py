@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from score_scene_tone import edges, measure, read_timings, texture_statistics
-from tone_registration import Unsupported, mapped_strip, overlap, register, stage
+from tone_registration import HALF, Unsupported, mapped_strip, overlap, radial, register, stage
 
 
 def chart():
@@ -46,6 +46,94 @@ class Alignment(unittest.TestCase):
                 reference = lr.strip(*box)
                 self.assertGreater(np.mean(aligned == reference), .8)
                 self.assertLess(np.mean(before == reference), .3)
+
+    def test_distinct_patches_rescue_sparse_matches_without_ignoring_bad_edits(self):
+        rng = np.random.default_rng(492)
+        detail = rng.integers(10, 240, (240, 320), dtype=np.uint8)
+        chart = detail.repeat(5, 0).repeat(5, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chart.png"
+            Image.fromarray(chart).convert("RGB").save(path)
+            with stage(path) as base:
+                self.assertGreater(len(base.reserve), 10)
+                used = list(base.anchors)
+                for x, y, patch in base.reserve:
+                    self.assertTrue(all(max(abs(x - i), abs(y - j)) >= 2 * HALF
+                                        for i, j, _ in used))
+                    used.append((x, y, patch))
+                # A strong tone adjustment clips the original high-contrast details.
+                clipped = chart.copy()
+                for x, y, _ in base.anchors:
+                    clipped[y - HALF:y + HALF, x - HALF:x + HALF] = 255
+                shifted = np.roll(clipped, (7, -4), axis=(0, 1))
+                result = register(base, Image.fromarray(shifted))
+                self.assertEqual((result["dx"], result["dy"]), (-4, 7))
+                self.assertGreater(result["inliers"], 10)
+                self.assertEqual(register(base, Image.fromarray(clipped), True)["dx"], 0)
+                with self.assertRaises(Unsupported):
+                    register(base, Image.fromarray(shifted), True)
+                # A handful of contradictory primary matches must not
+                # disappear among many undisturbed backup patches.
+                dispute = clipped.copy()
+                for i, (x, y, _) in enumerate(base.anchors[:6]):
+                    zone = np.s_[y - HALF:y + HALF, x - HALF:x + HALF]
+                    dispute[zone] = np.roll(chart[zone], 6 * (i % 2), axis=1)
+                with self.assertRaises(Unsupported):
+                    register(base, Image.fromarray(dispute))
+                with self.assertRaises(Unsupported):
+                    register(base, Image.fromarray(dispute), True)
+                bend = clipped.copy()
+                bend[:600] = np.roll(bend[:600], 11, axis=1)
+                with self.assertRaises(Unsupported):
+                    register(base, Image.fromarray(bend))
+                cluster = np.zeros_like(clipped)
+                cluster[500:700, 700:900] = clipped[500:700, 700:900]
+                with self.assertRaises(Unsupported):
+                    register(base, Image.fromarray(cluster))
+
+    def test_dense_radial_leave_one_out_and_rejection_controls(self):
+        size = (6000, 4000)
+        grid = np.stack(np.meshgrid(np.linspace(-2700., 2700., 10),
+                                    np.linspace(-1750., 1750., 10)), axis=-1).reshape(-1, 2)
+        r2 = np.sum((grid / 3000.) ** 2, axis=1)
+
+        def observations(q):
+            offsets = grid * (-.03 + .014 * r2 + q * r2 ** 2)[:, None] + [1., -1.]
+            return np.column_stack((grid + np.asarray(size) / 2,
+                                    np.rint(offsets), np.full(len(grid), .9)))
+
+        hits = observations(.007)
+        with self.assertRaises(Unsupported):
+            radial(size, hits)
+        fit = radial(size, hits, dense=True)
+        self.assertAlmostEqual(fit["quartic"], .007, delta=.001)
+        self.assertLess(fit["held_out_max_px"], 1.)
+        bad = hits.copy()
+        bad[0, 2] += 7
+        for invalid in (bad, hits[::4], observations(.013)):
+            with self.assertRaises(Unsupported):
+                radial(size, invalid, dense=True)
+
+    def test_higher_order_positive_expansion_and_mapping(self):
+        class Coordinates:
+            size = (500, 400)
+            alignment = dict(model="radial", scale=-.01, curve=.013, quartic=.009,
+                             dx=.4, dy=-.4)
+
+            def strip(self, x, y, w, h):
+                return np.stack(np.meshgrid(np.arange(x, x + w), np.arange(y, y + h)), axis=-1)
+
+        frame = Coordinates()
+        rect = overlap(frame.size, frame)
+        result, = mapped_strip(frame.size, frame.alignment, rect, frame)
+        x, y, w, h = rect
+        self.assertEqual(result.shape, (h, w, 2))
+        for i, j in ((0, 0), (w - 1, h - 1), (w // 2, h // 2)):
+            point = np.array([x + i, y + j])
+            offset = point - np.asarray(frame.size) / 2
+            r2 = sum((offset / 250.) ** 2)
+            expected = point + [.4, -.4] + offset * (-.01 + .013 * r2 + .009 * r2 ** 2)
+            np.testing.assert_array_equal(result[j, i], np.rint(expected))
 
     def test_refuse_unreliable_geometry(self):
         a = chart()

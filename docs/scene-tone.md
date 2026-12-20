@@ -103,8 +103,19 @@ translation plus a single radial correction. With position `p` relative to
 the reference center and radius `r` in units of half the longer dimension,
 the extra displacement is `p × (scale + curve × r²)`. At least ten matches
 must span the frame and both inner and outer radii. Each match must be
-predicted within two pixels per axis when left out of the fit. The CSV
-records the model, parameters, agreement, correlation and maximum held-out
+predicted within two pixels per axis when left out of the fit.
+
+If matches are sparse or concentrated, a second 12×12 grid supplies
+additional nonoverlapping patches. The retry keeps all original matches.
+An inconsistent translation still requires a radial fit between renderers
+and remains a rejection within one renderer's edit series. On a dense
+retry, a lens model that misses the two-pixel limit can also use a
+`quartic × r⁴` term inside the scale. This needs at least 30 matches
+spanning 60% of both dimensions, including the center and outer radii.
+The same two-pixel limit applies to every match. Unsupported scaling and
+lens corrections with too little evidence still fail registration.
+
+The CSV records the model, parameters, agreement, correlation and maximum held-out
 error. Nearest native samples preserve clipping and avoid interpolating
 edge values. The radial map can repeat or skip engine samples, so inspect
 those frames separately when judging small differences.
@@ -134,7 +145,7 @@ overwrite an existing file.
   Extra clipping counts pixels where only the engine hits that endpoint.
   These are display-value proxies and can include JPEG artifacts.
 - Texture gain measures fine contrast in an edit relative to that renderer's
-  own default. Subtract each pixel's 7�7 mean and fit edited residuals to
+  own default. Subtract each pixel's 7×7 mean and fit edited residuals to
   default residuals through zero. A gain of 1 preserves fine contrast.
   Compare the gains with `texture_gain_error`, their absolute difference.
   Both defaults must have luma between 10 and 245, local standard deviation
