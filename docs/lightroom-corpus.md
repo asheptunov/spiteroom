@@ -39,6 +39,10 @@ watermark or re-import. Export the default batch first, then each adjustment int
 Keep Luminance Detail 50 and Contrast 0, Color Detail 50 and Smoothness 50. Check a 1:1 crop.
 Each camera may have a different native resolution.
 
+For the optional extended set, add `highlights-50` and `shadows+50` for all photos.
+Start each from default and adjust only the named control. Add `nr-color-0` for the
+noise subset, starting from `nr-0` with Color Noise Reduction set to zero.
+
 ## Verify locally
 
 Run from the repository root with Python 3.8+ and Pillow for JPEG checks and tests.
@@ -49,12 +53,16 @@ python scripts/test_lightroom_corpus.py
 python scripts/lightroom_corpus.py "PATH_TO_SET" --raw-only
 python scripts/lightroom_corpus.py "PATH_TO_SET" --case default
 python scripts/lightroom_corpus.py "PATH_TO_SET"
+python scripts/lightroom_corpus.py "PATH_TO_SET" --extended --settings
 ```
 
 Repeat `--case` to compare a subset. The inventory check verifies IDs, split, ISO, subset and
 nonempty RAWs. The export check decodes RGB JPEGs and compares pixel dimensions across selected
-cases per ID. It cannot verify slider settings, color space, absolute native size or RAW integrity.
-Inspect these separately before accepting a reference.
+cases per ID. The standard eight batches remain sufficient unless you pass `--extended`.
+Use `--settings` with JPEGs that retain Lightroom Classic's Camera Raw XMP attributes.
+It checks the source stem, Adobe Color look, white balance mode, crop flag, Basic tone,
+sharpening Amount and active NR controls. Missing metadata fails this optional check.
+Inspect color space, absolute native size, output sharpening and RAW integrity separately.
 
 ## Compare tone batches
 
@@ -65,6 +73,7 @@ prints per-image results and equal-weight means of each photo's CLI scores by ca
 ```sh
 cargo build --release -p rpe-cli
 python scripts/score_lightroom_tone.py "PATH_TO_SET" --rpe target/release/rpe --case default
+python scripts/score_lightroom_tone.py "PATH_TO_SET" --rpe target/release/rpe --case highlights-50 --case shadows+50
 ```
 
 To inspect a single recovery export directly, run the existing CLI.

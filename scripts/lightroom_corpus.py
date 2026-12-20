@@ -5,9 +5,15 @@ from collections import Counter
 from pathlib import Path
 import re
 import sys
+from xml.etree import ElementTree
 
 CASES = ("default", "highlights-100", "shadows+100", "recovery",
          "nr-0", "nr-25", "nr-50", "nr-100")
+EXTRA = ("highlights-50", "shadows+50", "nr-color-0")
+TONE = {
+    "default": (0, 0), "highlights-100": (-100, 0), "shadows+100": (0, 100),
+    "recovery": (-100, 100), "highlights-50": (-50, 0), "shadows+50": (0, 50),
+}
 FIELDS = {"id", "camera", "iso", "split", "scene", "nr"}
 RAW = {".arw", ".raf", ".dng", ".cr2", ".cr3", ".nef", ".rw2", ".orf", ".pef", ".srw"}
 
@@ -54,7 +60,40 @@ def index(folder, extensions, expected, errors):
     return files
 
 
-def jpeg_size(path):
+def verify_settings(packet, key, case):
+    """Check Lightroom Classic's attribute-form Camera Raw XMP on the JPEG."""
+    crs = "{http://ns.adobe.com/camera-raw-settings/1.0/}"
+    if not packet:
+        raise ValueError("missing Lightroom XMP")
+    root = ElementTree.fromstring(packet)
+    develop = root.find(f".//*[@{crs}RawFileName]")
+    if develop is None or Path(develop.get(crs + "RawFileName")).stem.upper() != key:
+        raise ValueError("missing or mismatched XMP source ID")
+    if root.find(f".//{crs}Look//*[@{crs}Name='Adobe Color']") is None:
+        raise ValueError("expected Adobe Color look")
+    nr = case.startswith("nr-")
+    highlights, shadows = TONE.get(case, (0, 0))
+    luma = int(case.split("-")[1]) if nr and case != "nr-color-0" else 0
+    expected = {
+        "Highlights2012": highlights, "Shadows2012": shadows,
+        "Whites2012": 0, "Blacks2012": 0, "Exposure2012": 0, "Contrast2012": 0,
+        "Sharpness": 0 if nr else 40, "LuminanceSmoothing": luma,
+        "ColorNoiseReduction": 0 if case == "nr-color-0" else 25,
+    }
+    if luma:
+        expected.update(LuminanceNoiseReductionDetail=50, LuminanceNoiseReductionContrast=0)
+    if case != "nr-color-0":
+        expected.update(ColorNoiseReductionDetail=50, ColorNoiseReductionSmoothness=50)
+    for name, value in expected.items():
+        actual = develop.get(crs + name)
+        if actual is None or float(actual) != value:
+            raise ValueError(f"expected {name} = {value}, got {actual}")
+    for name, value in (("WhiteBalance", "As Shot"), ("HasCrop", "False")):
+        if develop.get(crs + name) != value:
+            raise ValueError(f"expected {name} = {value}")
+
+
+def jpeg_size(path, settings_case=None):
     from PIL import Image
 
     with Image.open(path) as image:
@@ -62,11 +101,13 @@ def jpeg_size(path):
             raise ValueError("expected RGB JPEG")
         if image.getexif().get(274, 1) != 1:
             raise ValueError("bake rotation into exported pixels")
+        if settings_case:
+            verify_settings(image.info.get("xmp"), path.stem.upper(), settings_case)
         image.load()  # Detect truncated scans even when the header is intact.
         return image.size
 
 
-def check(root, cases):
+def check(root, cases, *, settings=False):
     rows = read_manifest(root / "manifest.csv")
     errors = []
     index(root / "RAW", RAW, set(rows), errors)
@@ -84,7 +125,7 @@ def check(root, cases):
         print(f"{case}: {len(files)}/{len(expected)} paired")
         for key, path in files.items():
             try:
-                size = jpeg_size(path)
+                size = jpeg_size(path, case if settings else None)
             except (OSError, ValueError, SyntaxError) as exc:
                 errors.append(f"{case}/{key}: {exc}")
                 continue
@@ -98,10 +139,15 @@ def main():
     parser.add_argument("root", type=Path)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--raw-only", action="store_true", help="check manifest and RAW inventory")
-    group.add_argument("--case", choices=CASES, action="append", help="repeat to check a subset")
+    group.add_argument("--case", choices=CASES + EXTRA, action="append", help="repeat to check a subset")
+    group.add_argument("--extended", action="store_true", help="also require midpoint and Color 0 batches")
+    parser.add_argument("--settings", action="store_true", help="require Lightroom Classic XMP on each JPEG")
     args = parser.parse_args()
+    if args.raw_only and args.settings:
+        parser.error("--settings needs JPEG exports")
     try:
-        errors = check(args.root, [] if args.raw_only else args.case or CASES)
+        cases = CASES + EXTRA if args.extended else args.case or CASES
+        errors = check(args.root, [] if args.raw_only else cases, settings=args.settings)
     except (csv.Error, ValueError, OSError, ImportError) as exc:
         parser.error(str(exc))
     for error in errors:

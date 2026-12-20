@@ -7,13 +7,11 @@ from statistics import mean
 import subprocess
 import sys
 
-from lightroom_corpus import RAW, check, index, read_manifest
+from lightroom_corpus import RAW, TONE, check, index, read_manifest
 
 EDITS = {
-    "default": (),
-    "highlights-100": ("highlights=-100",),
-    "shadows+100": ("shadows=100",),
-    "recovery": ("highlights=-100", "shadows=100"),
+    case: tuple(f"{key}={v}" for key, v in zip(("highlights", "shadows"), pair) if v)
+    for case, pair in TONE.items()
 }
 
 
@@ -63,7 +61,7 @@ def main():
     parser.add_argument("--case", choices=EDITS, action="append", help="repeat for a subset")
     args = parser.parse_args()
     try:
-        score(args.root, args.case or EDITS, args.rpe)
+        score(args.root, args.case or ("default", "highlights-100", "shadows+100", "recovery"), args.rpe)
     except (OSError, ValueError, ImportError) as exc:
         sys.exit(str(exc))
 

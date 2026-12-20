@@ -5,8 +5,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from lightroom_corpus import CASES, check
-from score_lightroom_tone import score
+from lightroom_corpus import CASES, EXTRA, check, verify_settings
+from score_lightroom_tone import EDITS, score
 
 
 class CorpusTest(unittest.TestCase):
@@ -45,6 +45,41 @@ class CorpusTest(unittest.TestCase):
         self.assertEqual(len(errors), 3)
         for fragment in ("dimensions", "unexpected", "nr-25/SR001"):
             self.assertTrue(any(fragment in error for error in errors))
+
+    def test_optional_cases(self):
+        self.assertEqual(len(check(self.root, EXTRA)), 3)
+        for case in EXTRA:
+            folder = self.root / "Exports" / case
+            folder.mkdir()
+            Image.new("RGB", (24, 16)).save(folder / "SR001.jpg")
+            if not case.startswith("nr-"):
+                Image.new("RGB", (16, 24)).save(folder / "SR002.jpg")
+        self.assertEqual(check(self.root, CASES + EXTRA), [])
+        self.assertEqual(EDITS["highlights-50"], ("highlights=-50",))
+        self.assertEqual(EDITS["shadows+50"], ("shadows=50",))
+        self.assertIn("missing Lightroom XMP", check(self.root, ["nr-0"], settings=True)[0])
+
+    def test_lightroom_settings(self):
+        packet = b'''<x xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/">
+          <d c:RawFileName="SR001.RAF" c:WhiteBalance="As Shot" c:HasCrop="False"
+             c:Highlights2012="0" c:Shadows2012="+50" c:Exposure2012="0.00"
+             c:Whites2012="0" c:Blacks2012="0" c:Contrast2012="0"
+             c:Sharpness="40" c:LuminanceSmoothing="0" c:ColorNoiseReduction="25"
+             c:ColorNoiseReductionDetail="50" c:ColorNoiseReductionSmoothness="50">
+            <c:Look><d c:Name="Adobe Color"/></c:Look>
+          </d></x>'''
+        verify_settings(packet, "SR001", "shadows+50")
+        with self.assertRaisesRegex(ValueError, "source ID"):
+            verify_settings(packet, "SR002", "shadows+50")
+        with self.assertRaisesRegex(ValueError, "Shadows2012"):
+            verify_settings(packet, "SR001", "default")
+        nr = packet.replace(b'"+50"', b'"0"').replace(b'"40"', b'"0"')
+        verify_settings(nr, "SR001", "nr-0")
+        with self.assertRaisesRegex(ValueError, "ColorNoiseReduction"):
+            verify_settings(nr, "SR001", "nr-color-0")
+        verify_settings(nr.replace(b'"25"', b'"0"'), "SR001", "nr-color-0")
+        with self.assertRaisesRegex(ValueError, "LuminanceNoiseReductionDetail"):
+            verify_settings(nr.replace(b'Smoothing="0"', b'Smoothing="25"'), "SR001", "nr-25")
 
     def test_bad_inputs(self):
         (self.root / "RAW/SR002.dng").write_bytes(b"duplicate")
