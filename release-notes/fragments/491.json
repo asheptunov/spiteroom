@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "At 1:1, see noise reduction changes sooner when you adjust Luminance or Color on large photos."
+  "summary": "See noise reduction changes sooner at 1:1 and when adjusting Color or Color Smoothness in Fit view."
 }
