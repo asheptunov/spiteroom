@@ -162,6 +162,10 @@ impl RpeApp {
     }
 
     pub(crate) fn catalog_transition_ui(&mut self, ctx: &egui::Context) {
+        if self.catalog_flow.upgrade.is_some() {
+            crate::catalog_upgrade::modal(ctx, &mut self.catalog_flow.upgrade);
+            return;
+        }
         if self.catalog_flow.request.is_none() {
             return;
         }
@@ -254,8 +258,11 @@ pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current
         .map(|d| chrono::Utc::now() - d.to_utc());
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-        ui.weak(format!("Build {}", env!("RPE_GIT_SHA")));
+        ui.weak(crate::catalog_upgrade::build_label());
     });
+    if rpe_catalog::compatibility::KIND == "development" {
+        ui.weak("This development build may create catalogs that older releases can’t open.");
+    }
     ui.horizontal_wrapped(|ui| {
         if current && age.is_some_and(|d| d.num_hours() < 24) {
             ui.strong("Up to date");

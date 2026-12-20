@@ -70,6 +70,15 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
             return;
         }
     }
+    let candidate = match &request {
+        CatalogRequest::Open(path) => Some(path),
+        CatalogRequest::Restore(backup) => Some(&backup.path),
+        CatalogRequest::New(_) => None,
+    };
+    if let Some(notice) = candidate.and_then(|path| crate::catalog_upgrade::Notice::inspect(path)) {
+        app.catalog_flow.upgrade = Some(notice);
+        return;
+    }
     if let Err(error) = catalog_flow::prepare_switch(app) {
         app.status = error;
         return;

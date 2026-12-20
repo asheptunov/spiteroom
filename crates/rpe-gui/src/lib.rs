@@ -27,6 +27,7 @@ mod app_version;
 mod branding;
 mod catalog_flow;
 mod catalog_lifecycle;
+mod catalog_upgrade;
 mod recovery_screen;
 use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
 #[cfg(test)]
@@ -206,7 +207,10 @@ pub fn run() -> eframe::Result<()> {
     };
 
     let gallery = std::env::args().any(|a| a == "--v2")
-        || matches!(&state,RpeAppState::Open(app) if ui_preview_choice::preferred(app));
+        || match &state {
+            RpeAppState::Open(app) => ui_preview_choice::preferred(app),
+            RpeAppState::Recovery(_) => ui_preview_choice::startup(&settings::Settings::load()),
+        };
     let options = eframe::NativeOptions {
         // See `platform::renderer` for the cross-platform backend rationale.
         renderer: platform::renderer(gallery),

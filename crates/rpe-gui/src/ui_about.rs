@@ -30,6 +30,7 @@ impl RpeApp {
                     ui.add_space(4.0);
                     ui.heading(branding::APP_NAME);
                     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.weak(crate::catalog_upgrade::build_label());
 
                     ui.add_space(8.0);
                     ui.label(branding::ARTWORK_CREDIT);

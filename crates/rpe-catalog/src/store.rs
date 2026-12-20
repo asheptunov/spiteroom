@@ -224,8 +224,6 @@ impl Catalog {
         &self,
         interval: Option<chrono::Duration>,
     ) -> Result<OpenReport> {
-        self.conn
-            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
         let version: i32 = self
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -233,6 +231,8 @@ impl Catalog {
         if version > SCHEMA_VERSION {
             return Err(CatalogError::SchemaTooNew(version, SCHEMA_VERSION));
         }
+        self.conn
+            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
         if version < SCHEMA_VERSION {
             let has_assets: bool = self.conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='assets')",
@@ -290,6 +290,7 @@ impl Catalog {
             return Err(CatalogError::IntegrityFailed(quick));
         }
 
+        crate::compatibility::attach(&self.conn, version)?;
         report.scheduled_backup = interval.and_then(|age| self.maybe_scheduled_backup(age));
         Ok(report)
     }

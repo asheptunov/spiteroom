@@ -102,7 +102,10 @@ jobs:
           wix extension add -acceptEula wix7 -g "WixToolset.UI.wixext/$wix"
           wix extension list -acceptEula wix7 -g
       - name: Build GUI
-        run: cargo build -p rpe-gui --release
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "push") { $env:RPE_OFFICIAL_TAG = "$env:GITHUB_REF_NAME" }
+          cargo build -p rpe-gui --release
       - name: Verify embedded git SHA
         shell: pwsh
         run: |
@@ -180,6 +183,7 @@ jobs:
       - name: Build arm64 GUI binary
         id: gui
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then export RPE_OFFICIAL_TAG="$GITHUB_REF_NAME"; fi
           cargo build -p rpe-gui --release --target aarch64-apple-darwin
           target_dir="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
           binary="$target_dir/aarch64-apple-darwin/release/rpe-gui"

@@ -19,7 +19,8 @@ impl RpeApp {
         }
         let screen =
             gallery && (self.overlays.settings.is_some() || self.import_flow.overlay.is_some());
-        let modal = crate::transfer::open(&ctx)
+        let modal = self.catalog_flow.upgrade.is_some()
+            || crate::transfer::open(&ctx)
             || screen
             || gallery
                 && (self.import_flow.overlay.is_some() || self.overlays.delete_prompt.is_some());

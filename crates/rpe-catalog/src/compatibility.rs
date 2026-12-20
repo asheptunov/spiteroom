@@ -1,0 +1,122 @@
+//! Optional cross-version hints. SQLite user_version remains authoritative.
+//! Set the minimum to the first shipping X.Y.Z during release preparation.
+//! Keep it unchanged across maintenance releases of the same schema.
+use crate::{Result, SCHEMA_VERSION};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use std::path::Path;
+pub const KIND: &str = env!("RPE_BUILD_KIND");
+pub const COMMIT: &str = env!("RPE_GIT_SHA");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+// None means the schema has no public reader yet. During the first
+// release bump replace None with Some("X.Y.Z") using that exact tag version.
+const BASELINE: (i32, Option<&str>) = (8, None);
+const _: () = assert!(
+    BASELINE.0 == SCHEMA_VERSION,
+    "Declare a reader baseline for the new catalog format"
+);
+const _: () = assert!(
+    option_env!("RPE_OFFICIAL_TAG").is_none() || BASELINE.1.is_some(),
+    "Specify the first public reader version in compatibility.rs before shipping"
+);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Requirement {
+    pub schema: i32,
+    pub minimum: Option<String>,
+    pub writer: Option<String>,
+    pub kind: Option<String>,
+    pub commit: Option<String>,
+}
+/// An old reader need not understand any of the photo tables. Bound and
+/// validate the optional metadata independently from the SQLite version.
+pub fn newer(path: &Path) -> Option<Requirement> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let schema: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).ok()?;
+    if schema <= SCHEMA_VERSION {
+        return None;
+    }
+    let mut info = Requirement {
+        schema,
+        minimum: None,
+        writer: None,
+        kind: None,
+        commit: None,
+    };
+    let _=db.query_row("SELECT minimum_version,writer_version,writer_kind,writer_commit FROM catalog_compatibility WHERE id=1 AND format=1 AND schema_version=?1",[schema],|r|{
+        let text=|index:usize|r.get::<_,String>(index).ok().filter(|s|s.len()<=64);
+        let version=|index|text(index).filter(|s|valid_version(s));
+        info.minimum=version(0);
+        info.writer=version(1);
+        info.kind=text(2).filter(|s|matches!(s.as_str(),"development"|"official"));
+        info.commit=text(3).filter(|s|s.len()>=7 && s.bytes().all(|b|b.is_ascii_hexdigit()));
+        Ok(())
+    });
+    Some(info)
+}
+fn valid_version(s: &str) -> bool {
+    s.split('.').count() == 3
+        && s.split('.')
+            .all(|n| n.parse::<u64>().is_ok_and(|x| x.to_string() == n))
+}
+
+pub(crate) fn attach(db: &Connection, previous: i32) -> Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS catalog_compatibility(
+        id INTEGER PRIMARY KEY CHECK(id=1), format INTEGER NOT NULL,
+        schema_version INTEGER NOT NULL,minimum_version TEXT,
+        writer_version TEXT NOT NULL,writer_kind TEXT NOT NULL,writer_commit TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS gui_library_state(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL);")?;
+    let existing = db
+        .query_row(
+            "SELECT format FROM catalog_compatibility WHERE id=1",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?;
+    if existing.is_some_and(|format| format != 1) {
+        return Ok(());
+    }
+    if previous != SCHEMA_VERSION || existing.is_none() {
+        db.execute(
+            "INSERT OR REPLACE INTO catalog_compatibility VALUES(1,1,?1,?2,?3,?4,?5)",
+            params![SCHEMA_VERSION, BASELINE.1, VERSION, KIND, COMMIT],
+        )?;
+    } else if let Some(minimum) = BASELINE.1 {
+        db.execute("UPDATE catalog_compatibility SET minimum_version=?1 WHERE id=1 AND minimum_version IS NULL",[minimum])?;
+    }
+    // Only actual changes advance the writer. Connection-local triggers
+    // participate in the caller's transaction and never travel in backups.
+    db.execute_batch("CREATE TEMP TABLE current_writer(version TEXT,kind TEXT,sha TEXT)")?;
+    db.execute(
+        "INSERT INTO current_writer VALUES(?1,?2,?3)",
+        params![VERSION, KIND, COMMIT],
+    )?;
+    let mut sql = String::new();
+    for table in [
+        "assets",
+        "imports",
+        "tags",
+        "asset_tags",
+        "develop_versions",
+        "develop_version_sequences",
+        "develop_history",
+        "develop_snapshots",
+        "asset_active_versions",
+        "collections",
+        "collection_assets",
+        "collection_aliases",
+        "gui_library_state",
+    ] {
+        for op in ["INSERT", "DELETE", "UPDATE"] {
+            sql.push_str(&format!("CREATE TEMP TRIGGER stamp_{table}_{op} AFTER {op} ON main.{table}
+            BEGIN UPDATE catalog_compatibility SET writer_version=(SELECT version FROM current_writer),
+                writer_kind=(SELECT kind FROM current_writer),writer_commit=(SELECT sha FROM current_writer)
+            WHERE id=1 AND EXISTS(SELECT 1 FROM current_writer WHERE version<>writer_version OR kind<>writer_kind OR sha<>writer_commit); END;"));
+        }
+    }
+    db.execute_batch(&sql)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "compatibility_tests.rs"]
+mod tests;

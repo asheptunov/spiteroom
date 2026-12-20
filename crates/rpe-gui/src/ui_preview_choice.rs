@@ -8,8 +8,12 @@ const CLASSIC: &str = "Classic UI";
 const PREVIEW: &str = "New UI Preview";
 
 pub(crate) fn preferred(app: &RpeApp) -> bool {
-    app.settings_flow
-        .settings
+    startup(&app.settings_flow.settings)
+}
+// Classic remains the default for pre-2.0 releases. Only a saved choice
+// or an explicit --v2 launch opts into the preview, including recovery.
+pub(crate) fn startup(prefs: &settings::Settings) -> bool {
+    prefs
         .extra
         .get(DEFAULT)
         .and_then(|v| v.as_bool())
@@ -101,6 +105,15 @@ pub(crate) fn toast(app: &mut RpeApp, ctx: &Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn default_is_classic_including_old_preferences() {
+        assert!(!startup(&settings::Settings::default()));
+        let mut prefs = settings::Settings::default();
+        prefs.extra.insert(DISMISS.into(), true.into());
+        assert!(!startup(&prefs));
+        prefs.extra.insert(DEFAULT.into(), true.into());
+        assert!(startup(&prefs));
+    }
     #[test]
     fn startup_and_current_ui_are_independent() {
         let (mut app, _) = crate::smoke_helpers::app_with_photos(1);

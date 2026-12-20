@@ -7,6 +7,7 @@
 
 pub mod backup;
 pub mod collections;
+pub mod compatibility;
 pub mod error;
 pub mod import;
 pub mod integrity;

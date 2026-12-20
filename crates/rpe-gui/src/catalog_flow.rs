@@ -44,6 +44,7 @@ pub(crate) enum CatalogRequest {
 #[derive(Default)]
 pub(crate) struct CatalogFlow {
     pub albums: rpe_catalog::collections::Collections,
+    pub upgrade: Option<Box<crate::catalog_upgrade::Notice>>,
     pub settings_open: bool,
     pub request: Option<CatalogRequest>,
     pub approved: bool,
