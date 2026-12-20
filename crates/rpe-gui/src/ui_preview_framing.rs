@@ -290,6 +290,30 @@ fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
     Rect::from_min_max(a.min.lerp(b.min, t), a.max.lerp(b.max, t))
 }
 
+/// A click outside Compare closes the popup. Egui may close it on the
+/// press, while the canvas receives the matching release one frame later.
+pub(super) fn popup_owns_gesture(ctx: &egui::Context) -> bool {
+    let key = egui::Id::new("photo popup gesture");
+    let open = egui::Popup::is_any_open(ctx) || ctx.any_popup_open();
+    let (pressed, down, released) = ctx.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.pointer.primary_released(),
+        )
+    });
+    ctx.data_mut(|d| {
+        if pressed {
+            d.insert_temp(key, open);
+        }
+        let held = d.get_temp::<bool>(key).unwrap_or(false);
+        if !down && !released {
+            d.remove::<bool>(key);
+        }
+        open || held
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

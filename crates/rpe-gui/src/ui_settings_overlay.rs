@@ -12,6 +12,7 @@ use crate::{ui_update_notice, update_notice};
 impl RpeApp {
     pub(crate) fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
         let Some(mut overlay) = self.overlays.settings.take() else {
+            v2::depart(ctx);
             return;
         };
         let gallery = v2::enabled(ctx);
@@ -25,10 +26,8 @@ impl RpeApp {
         let mut reset = false;
         let mut toggle_debug: Option<bool> = None;
         let mut check_for_updates = false;
-        // Defer installation until we release the update flow borrow.
-
         let mut install_update: Option<rpe_update::Release> = None;
-        let binding_width = (overlay.max_binding_chars() as f32 * 8.0).max(150.0);
+        let binding_width = (overlay.max_binding_chars() as f32 * 8.0).max(216.0);
 
         let body = |ui: &mut egui::Ui| {
             let old = overlay.tab;
@@ -317,8 +316,6 @@ impl RpeApp {
             self.start_update_install(ctx, release);
         }
 
-        // Everything below runs after the window closure, so the overlay is
-        // re-borrowed from its field between the `&mut self` calls above.
         let mut close_overlay = false;
         if reset {
             if let Some(overlay) = &mut self.overlays.settings {
@@ -392,6 +389,9 @@ impl RpeApp {
         }
 
         if close_overlay {
+            if gallery {
+                full::closed(ctx);
+            }
             self.overlays.settings = None;
         }
     }

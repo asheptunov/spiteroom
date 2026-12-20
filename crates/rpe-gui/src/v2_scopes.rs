@@ -7,6 +7,8 @@ const HEIGHT: usize = 42;
 const SAMPLES: usize = 128;
 
 pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
+    let height = (HEIGHT as f32 + (ui.available_width() - 320.).max(0.) * 0.33)
+        .min((ui.ctx().content_rect().height() * 0.4).max(HEIGHT as f32));
     let key = Id::new("scope waveform");
     let mut wave = ui.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
     ui.spacing_mut().item_spacing = vec2(4., 4.);
@@ -77,7 +79,8 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
                 });
             ui.add(
                 egui::Image::new(&image.texture)
-                    .fit_to_exact_size(vec2(ui.available_width(), HEIGHT as f32))
+                    .maintain_aspect_ratio(false)
+                    .fit_to_exact_size(vec2(ui.available_width(), height))
                     .alt_text("Luma waveform"),
             );
             return;
@@ -88,7 +91,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
             hist,
             app.preview_state.hist_view(),
             widgets_thumbs::clip_summary(hist),
-            HEIGHT as f32,
+            height,
         ) {
             match end {
                 ClipEnd::Low => app.preview_state.clip_mut().toggle_sticky_low(),
@@ -97,10 +100,8 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
         }
         return;
     }
-    let (rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), HEIGHT as f32),
-        egui::Sense::hover(),
-    );
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
     ui.painter().rect_filled(rect, 4., Color32::TRANSPARENT);
 }
 

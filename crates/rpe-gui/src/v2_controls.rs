@@ -129,15 +129,16 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
         "up" => line(&[(-6., 3.), (0., -3.), (6., 3.)]),
         "down" => line(&[(-6., -3.), (0., 3.), (6., -3.)]),
         "eye" => {
-            line(&[
-                (-9., 0.),
-                (-4., -5.),
-                (4., -5.),
-                (9., 0.),
-                (4., 5.),
-                (-4., 5.),
-                (-9., 0.),
-            ]);
+            for sign in [-1., 1.] {
+                line(
+                    &(0..=24)
+                        .map(|i| {
+                            let t = i as f32 / 12. - 1.;
+                            (9. * t, sign * 5.6 * (1. - t * t))
+                        })
+                        .collect::<Vec<_>>(),
+                );
+            }
             p.circle_filled(c, 3., ink);
         }
         "invert" => {
@@ -253,6 +254,16 @@ pub(crate) fn segment<T: Copy + PartialEq>(
     current: T,
     choices: &[(T, &str)],
 ) -> Option<T> {
+    segment_icons(ui, id, current, choices, None)
+}
+pub(crate) fn segment_icons<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: Id,
+    current: T,
+    choices: &[(T, &str)],
+    glyph: Option<fn(&Ui, egui::Pos2, T)>,
+) -> Option<T> {
+    let extra = if glyph.is_some() { 24. } else { 0. };
     let bg = ui.painter().add(Shape::Noop);
     let mut clicked = None;
     let origin = ui.next_widget_position();
@@ -276,7 +287,8 @@ pub(crate) fn segment<T: Copy + PartialEq>(
                     .layout_no_wrap((*label).into(), font.clone(), Color32::WHITE)
                     .size()
                     .x
-                    + 26.
+                    + 22.
+                    + extra
             })
             .collect::<Vec<_>>();
         let spare =
@@ -284,11 +296,17 @@ pub(crate) fn segment<T: Copy + PartialEq>(
                 .clamp(0., 36.);
         for (&(value, label), width) in choices.iter().zip(desired) {
             let hover = ui.painter().add(Shape::Noop);
-            let r = ui.add(
-                egui::Button::new(label)
-                    .min_size(vec2(width + spare, 36.))
-                    .frame(false),
+            let (rect, r) = ui.allocate_exact_size(vec2(width + spare, 36.), egui::Sense::click());
+            let label_rect = ui.painter().text(
+                rect.center() + vec2(extra * 0.5, 0.),
+                egui::Align2::CENTER_CENTER,
+                label,
+                font.clone(),
+                ui.visuals().text_color(),
             );
+            if let Some(draw) = glyph {
+                draw(ui, label_rect.left_center() - vec2(15., 0.), value);
+            }
             let glow = ui.ctx().animate_bool_with_time(
                 r.id.with("hover"),
                 r.hovered() || r.has_focus(),

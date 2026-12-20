@@ -188,18 +188,18 @@ impl RpeApp {
         let Some(mut dialog) = self.support_flow.diagnostics_dialog.take() else {
             return;
         };
-        let mut keep_open = true;
         let mut save = false;
         let mut cancel = false;
-
-        egui::Window::new("Diagnostic Bundle Preview")
-            .collapsible(false)
-            .resizable(true)
-            .default_width(680.0)
-            .max_height(680.0)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut keep_open)
+        let bounds = ctx.content_rect();
+        let modal = egui::Modal::new(egui::Id::new("diagnostic preview"))
             .show(ctx, |ui| {
+                ui.set_width((bounds.width() - 60.).clamp(280., 510.));
+                ui.horizontal(|ui| {
+                    ui.heading("Diagnostic Bundle Preview");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        cancel = crate::v2::icon(ui, "Close diagnostic preview", "close").clicked();
+                    });
+                });
                 ui.label(
                     "Review the privacy-redacted information below. Nothing is uploaded; Save locally writes only the checked sections.",
                 );
@@ -212,7 +212,7 @@ impl RpeApp {
 
                 egui::ScrollArea::vertical()
                     .id_salt("diagnostics_preview_sections")
-                    .max_height(470.0)
+                    .max_height((bounds.height()-270.).clamp(80.,420.))
                     .show(ui, |ui| {
                         for section in &dialog.preview.sections {
                             let available = section.contents.is_some();
@@ -278,6 +278,9 @@ impl RpeApp {
                 });
             });
 
+        if cancel || modal.should_close() {
+            return;
+        }
         if save {
             if let Some(path) = self.diagnostics_destination() {
                 let path = diagnostics::bundle_path(path);
@@ -292,9 +295,7 @@ impl RpeApp {
                 }
             }
         }
-        if keep_open && !cancel {
-            self.support_flow.diagnostics_dialog = Some(dialog);
-        }
+        self.support_flow.diagnostics_dialog = Some(dialog);
     }
 
     pub(crate) fn open_settings_overlay(&mut self) {

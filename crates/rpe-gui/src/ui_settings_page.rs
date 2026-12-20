@@ -17,23 +17,38 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
             ui.set_min_size(bounds.size());
             ui.set_max_size(bounds.size());
             let light = v2::light(ctx);
-            ui.painter().rect_filled(
-                bounds,
-                0,
-                if light {
-                    Color32::from_rgb(230, 230, 228)
+            let bg = if light {
+                Color32::from_rgb(230, 230, 228)
+            } else {
+                Color32::from_rgb(33, 33, 35)
+            };
+            ui.painter().rect_filled(bounds, 0, bg);
+            if title == "Settings" {
+                let t = if v2::motion(ctx) {
+                    ctx.animate_bool_with_time(Id::new("settings veil"), true, 0.2)
                 } else {
-                    Color32::from_rgb(33, 33, 35)
-                },
+                    1.
+                };
+                if let Some(shape) = crate::v2_glass::frost::backdrop(ctx, bounds, 0, 0.13 * t) {
+                    ui.painter().add(shape);
+                }
+            }
+            let left = bounds.left_top() + vec2(24., 21.);
+            let mut nav = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(Rect::from_min_size(left + vec2(10., 3.), vec2(32., 32.))),
             );
-            let margin = if bounds.width() < 620. { 12. } else { 24. };
-            let mut page =
-                ui.new_child(UiBuilder::new().max_rect(bounds.shrink2(vec2(margin, 14.))));
-            page.horizontal(|ui| {
-                back = v2::icon(ui, "Back", "prev").clicked();
-                ui.heading(title);
-            });
-            page.add_space(14.);
+            back = v2::icon(&mut nav, "Back", "prev").clicked();
+            let mut row = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(Rect::from_min_size(left, vec2(bounds.width() - 48., 38.)))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            row.add_space(86.);
+            row.label(egui::RichText::new(title).heading().strong());
+            let mut content = bounds.shrink2(vec2(24., 14.));
+            content.min.y = left.y + 52.;
+            let mut page = ui.new_child(UiBuilder::new().max_rect(content));
             body(&mut page);
         });
     // Escape belongs to the innermost dialog, then the current page.
@@ -44,7 +59,7 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
             && ctx.memory(|m| m.top_modal_layer().is_none())
             && (mouse_back
                 || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))));
-    if close {
+    if close && title != "Settings" {
         ctx.data_mut(|d| d.insert_temp(Id::new("return screen"), title == "Settings"));
     }
     close
@@ -78,8 +93,18 @@ pub(super) fn sections(ui: &mut Ui, tab: &mut SettingsTab) -> Ui {
             .show(&mut rail, |ui| {
                 for (id, name) in rows {
                     ui.selectable_value(tab, id, name);
-                    if *tab == id {
-                        subnav(ui, id);
+                    let open = *tab == id;
+                    let t = if v2::motion(ui.ctx()) {
+                        ui.ctx().animate_bool_with_time(
+                            ui.id().with(("expand", id as u8)),
+                            open,
+                            0.16,
+                        )
+                    } else {
+                        f32::from(open)
+                    };
+                    if t > 0. {
+                        subnav(ui, id, t, open);
                     }
                 }
             });
@@ -189,9 +214,12 @@ pub(super) fn keyboard(ui: &mut Ui, overlay: &mut SettingsOverlay, binding_width
                                 ui.label(&primary.action);
                                 settings_binding_cell(ui, primary, binding_width);
                                 settings_binding_cell(ui, alternate, binding_width);
-                                ui.monospace(crate::widgets_misc::display_chord(
+                                crate::widgets_misc::keycaps(
+                                    ui,
                                     &primary.default_chord,
-                                ));
+                                    binding_width,
+                                    false,
+                                );
                                 ui.monospace(&primary.id);
                                 ui.end_row();
                             } else {
@@ -199,9 +227,12 @@ pub(super) fn keyboard(ui: &mut Ui, overlay: &mut SettingsOverlay, binding_width
                                 ui.label(&row.action);
                                 settings_binding_cell(ui, row, binding_width);
                                 ui.label("");
-                                ui.monospace(crate::widgets_misc::display_chord(
+                                crate::widgets_misc::keycaps(
+                                    ui,
                                     &row.default_chord,
-                                ));
+                                    binding_width,
+                                    false,
+                                );
                                 ui.monospace(&row.id);
                                 ui.end_row();
                             }
@@ -244,29 +275,37 @@ pub(super) fn keyboard(ui: &mut Ui, overlay: &mut SettingsOverlay, binding_width
 }
 #[derive(Clone, Default)]
 struct Outline {
-    tab: u8,
     names: Vec<String>,
     active: usize,
+    clicked: Option<usize>,
 }
 fn outline() -> Id {
     Id::new("settings outline")
 }
 pub(super) fn begin(ui: &Ui, tab: SettingsTab) {
+    let scrolling = ui.input(|i| {
+        i.raw
+            .events
+            .iter()
+            .any(|e| matches!(e, egui::Event::MouseWheel { .. }))
+            || i.pointer.primary_down()
+    });
     ui.ctx().data_mut(|d| {
-        d.insert_temp(
-            outline(),
-            Outline {
-                tab: tab as u8,
-                ..Default::default()
-            },
-        )
+        d.insert_temp(outline(), tab as u8);
+        let o = d.get_temp_mut_or_default::<Outline>(outline().with(tab as u8));
+        o.names.clear();
+        o.active = 0;
+        if scrolling {
+            o.clicked = None;
+        }
     });
 }
 pub(crate) fn heading(ui: &mut Ui, name: &str) -> egui::Response {
     let h = ui.heading(name);
     let visible = h.rect.top() <= ui.clip_rect().top() + 8.;
     let jump = ui.ctx().data_mut(|d| {
-        let o = d.get_temp_mut_or_default::<Outline>(outline());
+        let tab = d.get_temp::<u8>(outline()).unwrap_or_default();
+        let o = d.get_temp_mut_or_default::<Outline>(outline().with(tab));
         if visible {
             o.active = o.names.len();
         }
@@ -278,45 +317,71 @@ pub(crate) fn heading(ui: &mut Ui, name: &str) -> egui::Response {
     }
     h
 }
-fn subnav(ui: &mut Ui, tab: SettingsTab) {
-    let Some(o) = ui.ctx().data(|d| d.get_temp::<Outline>(outline())) else {
+fn subnav(ui: &mut Ui, tab: SettingsTab, t: f32, open: bool) {
+    let Some(o) = ui
+        .ctx()
+        .data(|d| d.get_temp::<Outline>(outline().with(tab as u8)))
+    else {
         return;
     };
-    if o.tab != tab as u8 || o.names.len() < 2 {
+    if o.names.len() < 2 {
         return;
     }
-    ui.scope(|ui| {
-        ui.spacing_mut().interact_size = vec2(24., 31.);
-        ui.spacing_mut().item_spacing.y = 0.;
-        for (i, name) in o.names.iter().enumerate() {
-            let active = i == o.active;
-            let r = ui
-                .horizontal(|ui| {
-                    ui.add_space(20.);
-                    let text = egui::RichText::new(name);
-                    if ui
-                        .add(
-                            egui::Button::new(if active { text.strong() } else { text.weak() })
-                                .frame(false),
-                        )
-                        .clicked()
-                    {
-                        ui.ctx()
-                            .data_mut(|d| d.insert_temp(outline().with(name), true));
-                    }
-                })
-                .response
-                .rect;
-            let color = if active {
-                ui.visuals().strong_text_color()
-            } else {
-                ui.visuals().weak_text_color().gamma_multiply(0.45)
-            };
-            ui.painter().vline(
-                r.left() + 10.,
-                r.y_range(),
-                (if active { 3. } else { 1. }, color),
-            );
-        }
-    });
+    let height = o.names.len() as f32 * 31.;
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height * t), egui::Sense::hover());
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+    child.set_clip_rect(ui.clip_rect().intersect(rect));
+    child.set_opacity(t);
+    if !open {
+        child.disable();
+    }
+    let ui = &mut child;
+    ui.spacing_mut().interact_size = vec2(24., 31.);
+    ui.spacing_mut().item_spacing.y = 0.;
+    for (i, name) in o.names.iter().enumerate() {
+        let active = i == o.clicked.unwrap_or(o.active);
+        let r = ui
+            .horizontal(|ui| {
+                ui.add_space(20.);
+                let r = ui.add(egui::Button::new(name).frame(false));
+                let lit = if v2::motion(ui.ctx()) {
+                    ui.ctx()
+                        .animate_bool_with_time(r.id.with("hover"), r.hovered(), 0.12)
+                } else {
+                    f32::from(r.hovered())
+                };
+                ui.painter().rect_filled(
+                    r.rect,
+                    6,
+                    ui.visuals()
+                        .text_color()
+                        .gamma_multiply(0.09 * lit + if active { 0.08 } else { 0. }),
+                );
+                if r.clicked() {
+                    ui.ctx().data_mut(|d| {
+                        d.get_temp_mut_or_default::<Outline>(outline().with(tab as u8))
+                            .clicked = Some(i);
+                        d.insert_temp(outline().with(name), true);
+                    });
+                }
+            })
+            .response
+            .rect;
+        let color = if active {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color().gamma_multiply(0.45)
+        };
+        ui.painter().vline(
+            r.left() + 10.,
+            r.y_range(),
+            (if active { 3. } else { 1. }, color),
+        );
+    }
+}
+
+pub(super) fn closed(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("return screen"), true));
+    ctx.request_repaint();
 }

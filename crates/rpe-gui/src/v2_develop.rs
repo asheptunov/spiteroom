@@ -72,7 +72,7 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut Ui) {
 }
 
 pub(crate) fn comparison_controls(app: &mut RpeApp, ui: &mut Ui) {
-    if let Some(shell) = v2::segment(
+    if let Some(shell) = v2::segment_icons(
         ui,
         ui.id().with("compare"),
         app.comparison().shell,
@@ -81,18 +81,44 @@ pub(crate) fn comparison_controls(app: &mut RpeApp, ui: &mut Ui) {
             (ComparisonShell::Wipe, "Wipe"),
             (ComparisonShell::Split, "Split"),
         ],
+        Some(|ui, c, shell| {
+            let p = ui.painter();
+            let stroke = egui::Stroke::new(1.2, ui.visuals().text_color());
+            let frame = |x, w| {
+                p.rect_stroke(
+                    egui::Rect::from_center_size(c + egui::vec2(x, 0.), egui::vec2(w, 12.)),
+                    2,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                )
+            };
+            if shell == ComparisonShell::Split {
+                frame(-5.5, 7.);
+                frame(5.5, 7.);
+            } else {
+                frame(0., 18.);
+            }
+            if shell != ComparisonShell::Single {
+                for y in [-6., -2., 2.] {
+                    p.line_segment([c + egui::vec2(0., y), c + egui::vec2(0., y + 2.)], stroke);
+                }
+            }
+        }),
     ) {
         app.set_comparison_shell(shell);
         app.preview_state.before_after_mut().toggled_before = false;
     }
     if app.comparison().shell == ComparisonShell::Single {
-        if ui
-            .button(if app.comparison().toggled_before {
+        if v2::icon(
+            ui,
+            if app.comparison().toggled_before {
                 "Show after"
             } else {
                 "Show before"
-            })
-            .clicked()
+            },
+            "eye",
+        )
+        .clicked()
         {
             app.toggle_before();
         }
@@ -145,6 +171,7 @@ fn editor(app: &mut RpeApp, id: AssetId, side: Side, ui: &mut Ui) {
 }
 
 pub(crate) fn crop_choices(app: &mut RpeApp, ui: &mut Ui) {
+    ui.label("Apply or cancel your crop before continuing.");
     ui.horizontal(|ui| {
         if ui
             .button("Apply")
@@ -179,15 +206,7 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui, side: Side, local: Op
         return;
     }
     for title in ["Light", "Color"] {
-        let section = egui::CollapsingHeader::new(
-            egui::RichText::new(title)
-                .text_style(egui::TextStyle::Button)
-                .strong()
-                .size(18.),
-        )
-        .id_salt(("adjustments", title))
-        .default_open(title != "Color")
-        .show_unindented(ui, |ui| {
+        v2::section(ui, title, title != "Color", |ui| {
             if let Some(idx) = local {
                 if app.masking_local_adjustments(ui, idx, fine, title) {
                     app.stage_working(DevelopAction::Mask);
@@ -205,53 +224,6 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui, side: Side, local: Op
                 app.stage_working(DevelopAction::Auto);
             }
         });
-        if let Some(body) = section.body_response {
-            let header = section.header_response.rect;
-            let top = ui.clip_rect().top();
-            if header.top() < top && body.rect.bottom() > top {
-                let sticky = header.translate(egui::vec2(
-                    0.,
-                    (top.min(body.rect.bottom() - header.height())) - header.top(),
-                ));
-                let rect = egui::Rect::from_min_size(
-                    sticky.min,
-                    egui::vec2(ui.available_width(), sticky.height()),
-                );
-                let rect = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), rect.y_range());
-                ui.painter()
-                    .rect_filled(rect, 0, v2::glass_color(ui.ctx(), 234));
-                v2::header_edge(ui, rect);
-                let mut sticky_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(egui::Rect::from_min_max(
-                            egui::pos2(header.left(), rect.top()),
-                            rect.max,
-                        ))
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                sticky_ui.add_space(ui.spacing().icon_width + ui.spacing().icon_spacing);
-                sticky_ui.label(
-                    egui::RichText::new(title)
-                        .text_style(egui::TextStyle::Button)
-                        .strong()
-                        .size(18.),
-                );
-                let r = ui.interact(
-                    rect,
-                    section.header_response.id.with("sticky"),
-                    egui::Sense::click(),
-                );
-                if r.clicked() {
-                    if let Some(mut state) = egui::collapsing_header::CollapsingState::load(
-                        ui.ctx(),
-                        section.header_response.id,
-                    ) {
-                        state.toggle(ui);
-                        state.store(ui.ctx());
-                    }
-                }
-            }
-        }
     }
 }
 

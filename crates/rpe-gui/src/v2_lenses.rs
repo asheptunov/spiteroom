@@ -5,6 +5,10 @@ pub(crate) struct Options {
     pub size: u8,
     pub depth: u8,
     pub growth: u8,
+    pub pull: u8,
+    pub image_motion: u8,
+    pub hover_open: bool,
+    pub auto_pin: bool,
     pub colorblind: bool,
 }
 impl Default for Options {
@@ -13,6 +17,10 @@ impl Default for Options {
             size: 45,
             depth: 4,
             growth: 23,
+            pull: 40,
+            image_motion: 25,
+            hover_open: true,
+            auto_pin: true,
             colorblind: false,
         }
     }
@@ -23,6 +31,8 @@ pub(crate) fn options(ctx: &Context) -> Options {
 pub(crate) fn restore(ctx: &Context, mut o: Options) {
     o.size = o.size.clamp(38, 54);
     o.depth = o.depth.min(12);
+    o.pull = o.pull.min(100);
+    o.image_motion = o.image_motion.min(100);
     o.growth = o.growth.min(35);
     ctx.data_mut(|d| d.insert_temp(Id::new("lens options"), o));
 }
@@ -35,9 +45,13 @@ pub(crate) fn lens_settings(ui: &mut Ui) {
         .on_hover_text("Adds distinguishing marks to color labels.");
     ui.add_space(8.);
     crate::ui_settings_overlay::heading(ui, "Lenses");
+    super::toggle(ui, &mut o.hover_open, "Open panels on hover");
+    super::toggle(ui, &mut o.auto_pin, "Pin panels on click");
     for (name, value, range, suffix) in [
         ("Button size", &mut o.size, 38..=54, " pt"),
         ("Arc depth", &mut o.depth, 0..=12, " pt"),
+        ("Magnetic pull", &mut o.pull, 0..=100, "%"),
+        ("Image motion", &mut o.image_motion, 0..=100, "%"),
         ("Magnetic growth", &mut o.growth, 0..=35, "%"),
     ] {
         ui.horizontal(|ui| {

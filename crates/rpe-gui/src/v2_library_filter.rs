@@ -47,9 +47,7 @@ fn direction(ui: &mut egui::Ui, order: &mut SortOrder) {
 pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
     ui.spacing_mut().button_padding.x = 6.;
     ui.spacing_mut().item_spacing.x = 4.;
-    egui::CollapsingHeader::new("Filter")
-        .default_open(true)
-        .show(ui, |ui| filters(app, ui));
+    crate::v2::section(ui, "Filter", true, |ui| filters(app, ui));
     if ui
         .add_enabled(
             app.browse.cull_filter().is_active(),
@@ -60,7 +58,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
         app.set_cull_filter(CullFilter::default());
     }
     ui.separator();
-    ui.collapsing("Sort", |ui| {
+    crate::v2::section(ui, "Sort", false, |ui| {
         let (mut key, mut order) = app.browse.sort();
         ui.horizontal_wrapped(|ui| {
             for k in SortKey::ALL {
@@ -74,7 +72,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
     });
     if !app.review.collections || app.browse.library_filter().is_some() {
         ui.separator();
-        ui.collapsing("Group", |ui| {
+        crate::v2::section(ui, "Group", false, |ui| {
             let (mut key, mut order) = app.browse.grouping();
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut key, None, "None");

@@ -134,6 +134,7 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
         let mut cancel = false;
         let closed = dialog::surface(ctx, title, |ui| {
             ui.label(description);
+            ui.weak("You can undo this change.");
             ui.add_space(12.);
             ui.horizontal(|ui| {
                 cancel = dialog::cancel(ui);

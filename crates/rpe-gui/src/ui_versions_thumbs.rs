@@ -165,7 +165,22 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
             ui.visuals().weak_text_color(),
         );
     }
-    response
+    let glow = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.hovered() || response.has_focus(),
+        if crate::v2::motion(ui.ctx()) {
+            0.12
+        } else {
+            0.
+        },
+    );
+    ui.painter().rect_stroke(
+        rect.expand(1.),
+        6,
+        (1.5, ui.visuals().strong_text_color().gamma_multiply(glow)),
+        egui::StrokeKind::Inside,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[cfg(test)]
@@ -199,7 +214,7 @@ mod tests {
         h.run_steps(8);
         for label in [
             "Preview Sunlight",
-            "Rename  (Sunlight)",
+            "Sunlight",
             "Delete  (Sunlight)",
             "Restore  (Sunlight)",
         ] {

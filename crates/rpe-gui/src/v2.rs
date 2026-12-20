@@ -5,6 +5,9 @@ use egui::{vec2, Color32, Id, Rect, Ui, UiBuilder};
 use v2_glass::Side;
 #[path = "v2_controls.rs"]
 mod controls;
+#[path = "v2_section.rs"]
+mod sections;
+pub(crate) use sections::{section, section_action};
 #[path = "v2_lenses.rs"]
 pub(crate) mod lenses;
 #[path = "v2_material.rs"]
@@ -15,7 +18,7 @@ pub(crate) use material::{appearance, glass_color, instant, light, motion};
 mod navigation;
 #[path = "v2_theme.rs"]
 mod theme;
-pub(crate) use controls::{icon, menu, segment, toggle};
+pub(crate) use controls::{icon, menu, segment, segment_icons, toggle};
 pub(crate) fn field<'a>(text: &'a mut dyn egui::TextBuffer) -> egui::TextEdit<'a> {
     egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(11, 7))
 }
@@ -141,23 +144,31 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
                 } else {
                     v2_library::gallery_actions(app)
                 };
-                let clicked = v2_glass::show(ui, photo, labels, masking, actions, |side, ui| {
-                    if app.session.module()
-                        != if photo {
-                            Module::Develop
-                        } else {
-                            Module::Library
+                let clicked = v2_glass::show(
+                    ui,
+                    photo,
+                    labels,
+                    masking,
+                    app.crop_edit().is_some(),
+                    actions,
+                    |side, ui| {
+                        if app.session.module()
+                            != if photo {
+                                Module::Develop
+                            } else {
+                                Module::Library
+                            }
+                        {
+                            return;
                         }
-                    {
-                        return;
-                    }
-                    match side {
-                        Side::Top | Side::Right | Side::Detail | Side::Crop if photo => {
-                            v2_develop::panel(app, side, ui)
+                        match side {
+                            Side::Top | Side::Right | Side::Detail | Side::Crop if photo => {
+                                v2_develop::panel(app, side, ui)
+                            }
+                            _ => v2_library::panel(app, side, ui),
                         }
-                        _ => v2_library::panel(app, side, ui),
-                    }
-                });
+                    },
+                );
                 if let Some(side) = clicked {
                     if photo {
                         v2_library::photo_action(app, side);
@@ -209,7 +220,7 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
         let mut at = |offset: f32, label: &str, glyph: &str, alpha: f32| {
             let mut button = ui.new_child(
                 UiBuilder::new()
-                    .id_salt(label)
+                    .id_salt(("workspace nav", label))
                     .max_rect(Rect::from_min_size(left + vec2(offset, 3.), vec2(32., 32.))),
             );
             button.set_opacity(alpha);
@@ -221,7 +232,7 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
         if back && at(10. * (1. - t), "Back", "prev", 1.) {
             navigation::back(app, &navctx);
         }
-        if t > 0. && at(if back { 10. + 31. * t } else { 10. }, "Forward", "next", t) && forward {
+        if t > 0.12 && at(if back { 10. + 31. * t } else { 10. }, "Forward", "next", t) && forward {
             navigation::forward(app, ui.ctx());
         }
     }
@@ -287,4 +298,22 @@ pub(crate) fn header_edge(ui: &egui::Ui, bar: egui::Rect) {
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(2, 1, 3);
     ui.painter().add(mesh);
+}
+
+pub(crate) fn depart(ctx: &egui::Context) {
+    if !crate::v2::enabled(ctx) || !crate::v2::motion(ctx) {
+        return;
+    }
+    let t = ctx.animate_bool_with_time(egui::Id::new("settings veil"), false, 0.2);
+    if t > 0. && crate::v2_glass::frost::enabled(ctx) {
+        let p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            Id::new("departing settings"),
+        ));
+        let rect = ctx.content_rect();
+        if let Some(shape) = crate::v2_glass::frost::backdrop(ctx, rect, 0, t) {
+            p.add(shape);
+        }
+        p.rect_filled(rect, 0, crate::v2::glass_color(ctx, (220. * t) as u8));
+    }
 }

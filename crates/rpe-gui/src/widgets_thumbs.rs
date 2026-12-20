@@ -85,6 +85,11 @@ pub(crate) fn draw_histogram_strip(
         egui::vec2(ui.available_width(), height),
         egui::Sense::click(),
     );
+    let ppp = ui.ctx().pixels_per_point();
+    let rect = egui::Rect::from_min_max(
+        (rect.min * ppp).round() / ppp,
+        (rect.max * ppp).round() / ppp,
+    );
     let painter = ui.painter_at(rect);
     if !crate::v2::enabled(ui.ctx()) {
         painter.rect_filled(rect, 4., egui::Color32::from_gray(20));
@@ -138,7 +143,7 @@ pub(crate) fn draw_histogram_strip(
     }
 
     // Corner triangles: bottom-left = shadow/low, top-right = highlight/high.
-    let rect = rect.shrink(0.5).translate(egui::vec2(0., 0.5));
+
     let s = CLIP_TRIANGLE_SIZE.min(rect.width()).min(rect.height());
     let low_rect = egui::Rect::from_min_max(
         egui::pos2(rect.left(), rect.bottom() - s),

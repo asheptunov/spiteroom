@@ -166,3 +166,13 @@ fn bundle_input_selection() -> BTreeSet<SectionName> {
         .unwrap()
         .included_sections()
 }
+
+#[test]
+fn escape_dismisses_preview_without_saving() {
+    let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
+    app.open_diagnostics_with_input(bundle_input());
+    let mut h = diagnostics_harness(app);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.state().support_flow.diagnostics_dialog.is_none());
+}

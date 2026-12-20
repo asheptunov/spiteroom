@@ -67,18 +67,23 @@ pub(crate) fn color_grading_controls(
     band: &mut GradeBand,
     fine: bool,
 ) -> bool {
-    ui.horizontal(|ui| {
-        for (candidate, label) in [
-            (GradeBand::Shadows, "Shadows"),
-            (GradeBand::Midtones, "Midtones"),
-            (GradeBand::Highlights, "Highlights"),
-            (GradeBand::Global, "Global"),
-        ] {
-            if ui.selectable_label(*band == candidate, label).clicked() {
-                *band = candidate;
-            }
+    let bands = [
+        (GradeBand::Shadows, "Shadows"),
+        (GradeBand::Midtones, "Midtones"),
+        (GradeBand::Highlights, "Highlights"),
+        (GradeBand::Global, "Global"),
+    ];
+    if crate::v2::enabled(ui.ctx()) {
+        if let Some(next) = crate::v2::segment(ui, ui.id().with("grade"), *band, &bands) {
+            *band = next;
         }
-    });
+    } else {
+        ui.horizontal(|ui| {
+            for (candidate, label) in bands {
+                ui.selectable_value(band, candidate, label);
+            }
+        });
+    }
 
     let mut changed = false;
     let wheel = match band {

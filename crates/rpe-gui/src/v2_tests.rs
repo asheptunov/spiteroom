@@ -304,6 +304,11 @@ fn zoom_pan_and_fit_on_the_inset_canvas() {
     );
     h.set_size(vec2(1000., 800.));
     h.run();
+    let photo = crate::ui_preview::photo_rect(&h.ctx).unwrap();
+    let table = pos2(photo.left() - 12., photo.center().y);
+    assert!(table.x > v2_glass::inset(h.ctx.content_rect(), true).left());
+    primary_clicks(&mut h, table, 1);
+    assert!(h.state().preview_state.zoom().is_fit());
     h.key_press(egui::Key::Space);
     h.run();
     let percent = |app: &RpeApp| app.preview_state.zoom().percent().unwrap();

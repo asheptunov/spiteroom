@@ -83,6 +83,7 @@ pub(super) fn install(ctx: &Context) {
         &mut style.visuals.widgets.open,
     ] {
         state.corner_radius = 18.into();
+        state.bg_stroke.width = 1.;
     }
     ctx.set_style_of(Theme::Light, style);
     if let Some(theme) = ctx.data(|d| d.get_temp::<ThemePreference>(Id::new("scheme preference"))) {

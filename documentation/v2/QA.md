@@ -89,3 +89,26 @@ Use a disposable catalog with two imports, nested folders, shared tags and a RAW
 | Detail | Try AI denoise on a supported RAW and an unsupported image. Check progress and switching photos mid-job. Manual noise controls should disable only when AI denoise applies. |
 | Reset and help | Hover sliders for a single readable tooltip. Cancel and confirm each panel reset, then undo. Compare with Reset all adjustments from the photo context menu. Check other masks, versions and photos. |
 | Crop | From masking, hover Crop without leaving the mask. Click once to frame the whole image. Try switching lenses mid-crop and check both Apply and Cancel. Verify the mask remains available. |
+
+## Interaction QA pass
+
+Use this checklist with motion and blur both enabled and disabled. Check narrow panels and 100% and 150% displays.
+
+- Settings and Import — align title and Back, preserve mouse history across screen changes, animate frosted Settings.
+- Diagnostics and delete — compact resizable windows, reliable circular close, Escape, fixed footer outside scrolling content.
+- Keyboard — matching outlined keycaps and fonts, no missing symbols, literal equals, blank unbound, circular clear, stable hover. Animate nested links and track clicks even at scroll limits.
+- Lenses — magnetic pull down to zero, symmetric arcs, common anchors, no navigation flash. Hover names on actions and exclusive tools, click-only mode, optional pin, explicit crop prompt.
+- Editor — genuine sticky sections with right caret, no backing stripe, shared gutter, stable hover and width, dropdown alignment, Detail hierarchy, segmented WB and grading, check wheel spacing.
+- Reset — next to pin, explain undo, compact warning. Resize panels and scopes, align clipping triangles to pixels.
+- Photo — subtle adjustable motion and shadow, preserve zoom outside panels.
+- Masks — feather preview during adjustment, segmented channel, compact combine menus, stable rename pill, eye and invert, thumbnail selection, animated reorder, confirm delete, fixed list and coverage, title add and separate properties.
+- Versions and snapshots — matching thumbnail names, sticky headings, inline add, comparison symbols.
+
+### Verification notes
+
+- Windows QA covered the eight-photo gallery, frosted Interface screen, keycap rendering and Develop navigation. Recheck the gutter at 150% and test long custom shortcuts.
+- Test the right and left edges to resize Scopes, top and bottom for editing panels. Double-click a grip to restore the default. Sizes last for the session. Confirmation dialogs resize horizontally. Check small screens with wrapped footer actions.
+- Check the transient red outline when returning to a photo. The navigation button IDs and fade cutoff changed, but the flash needs independent reproduction.
+- Confirm the clipping indicators on fractional DPI. Histogram bars and triangles now share pixel-rounded bounds.
+- Try the mask reorder preview. Dragging displays the thumbnail and animates the insertion line. Rows change order on release. Check long lists and scrolling the selected tool independently.
+- Verify motion at zero and at maximum. Image movement applies to a fitted photo, with a stationary canvas during precision tools and comparison.

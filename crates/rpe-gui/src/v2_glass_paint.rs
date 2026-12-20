@@ -83,7 +83,7 @@ pub(super) fn lens(
     let (shift, scale) = magnet(pointer - c, crate::v2::motion(ui.ctx()));
     let o = crate::v2::lenses::options(ui.ctx());
     let scale = o.size as f32 / 45. * (1. + (scale - 1.) * o.growth as f32 / 23.);
-    let c = c + shift;
+    let c = c + shift * (o.pull as f32 / 100.);
     let light = (pointer - c + vec2(-6., -16.)).normalized();
     let p = ui.painter();
     let intensity = alpha * (0.42 + 0.58 * strength);

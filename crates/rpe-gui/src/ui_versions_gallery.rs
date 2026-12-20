@@ -7,11 +7,21 @@ use egui::{vec2, Button, Color32, Id, Rect, StrokeKind, Ui};
 pub(super) fn show(app: &mut RpeApp, ui: &mut Ui) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 6.;
-        egui::CollapsingHeader::new("Versions")
-            .default_open(true)
-            .show(ui, |ui| versions(app, ui));
-        ui.collapsing("History", |ui| history(app, ui));
-        ui.collapsing("Snapshots", |ui| snapshots(app, ui));
+        let mut create = false;
+        v2::section_action(
+            ui,
+            "Versions",
+            true,
+            |ui| {
+                create = v2::icon(ui, "Create version", "plus").clicked();
+            },
+            |ui| versions(app, ui),
+        );
+        if create {
+            app.create_version();
+        }
+        v2::section(ui, "History", false, |ui| history(app, ui));
+        v2::section(ui, "Snapshots", false, |ui| snapshots(app, ui));
     });
 }
 
@@ -19,10 +29,10 @@ fn space(ui: &Ui, buttons: u8) -> f32 {
     (ui.available_width() - (32. + ui.spacing().item_spacing.x) * f32::from(buttons)).max(16.)
 }
 
-fn selected(ui: &Ui, photo: Rect, row: Rect) {
+fn selected(ui: &Ui, photo: Rect) {
     let ink = ui.visuals().strong_text_color();
     ui.painter().rect_stroke(
-        row.expand(2.),
+        photo.expand(2.),
         10,
         (1.4, ink.gamma_multiply(0.75)),
         StrokeKind::Inside,
@@ -95,15 +105,12 @@ fn versions(app: &mut RpeApp, ui: &mut Ui) {
                     }
                 } else {
                     let label = ui
-                        .add_sized(
-                            [space(ui, 2), 34.],
-                            Button::new(&name).frame(false).truncate(),
-                        )
+                        .add_sized([space(ui, 2), 34.], Button::new(&name).truncate())
                         .on_hover_text(&name);
-                    if !active && (preview.clicked() || label.clicked()) {
+                    if !active && preview.clicked() {
                         activate = Some(id);
                     }
-                    if v2::icon(ui, &format!("Rename  ({name})"), "pencil").clicked() {
+                    if label.clicked() {
                         app.begin_rename_version(id, &name);
                         ui.data_mut(|d| d.insert_temp(edit.with("focus"), true));
                     }
@@ -114,12 +121,9 @@ fn versions(app: &mut RpeApp, ui: &mut Ui) {
                 preview.rect
             });
             if active {
-                selected(ui, row.inner, row.response.rect);
+                selected(ui, row.inner);
             }
         });
-    }
-    if v2::icon(ui, "Create version", "plus").clicked() {
-        app.create_version();
     }
     if let Some(id) = activate {
         app.select_version(id);
@@ -158,9 +162,10 @@ fn snapshots(app: &mut RpeApp, ui: &mut Ui) {
                         None => {}
                     }
                 } else {
-                    ui.add_sized([space(ui, 3), 34.], egui::Label::new(&name).truncate())
+                    let label = ui
+                        .add_sized([space(ui, 2), 34.], Button::new(&name).truncate())
                         .on_hover_text(&name);
-                    if v2::icon(ui, &format!("Rename  ({name})"), "pencil").clicked() {
+                    if label.clicked() {
                         app.develop.snapshot_rename.begin(id, &name);
                         ui.data_mut(|d| d.insert_temp(edit.with("focus"), true));
                     }
@@ -292,7 +297,7 @@ mod tests {
         assert_eq!(h.state().snapshot_name_input, "Draft");
         assert_eq!(h.state().develop.develop_snapshots.len(), 1);
         for action in ["Cancel rename", "Save name"] {
-            h.get_by_label(&format!("Rename  ({primary})")).click();
+            h.get_by_label(&primary).click();
             h.run();
             *h.state_mut().develop.version_rename.buffer_for(id) = "Dawn".to_owned();
             h.get_by_label(&format!("{action}  ({primary})")).click();
@@ -300,7 +305,7 @@ mod tests {
         }
         h.get_by_label("Preview Dawn");
         let name = h.state().develop.develop_snapshots[0].name.clone();
-        h.get_by_label(&format!("Rename  ({name})")).click();
+        h.get_by_label(&name).click();
         h.run();
         h.get_by_label(&format!("Cancel rename  ({name})")).click();
         h.run();

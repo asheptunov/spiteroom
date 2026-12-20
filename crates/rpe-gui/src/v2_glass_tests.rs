@@ -15,6 +15,7 @@ fn frame(ctx: &Context, time: f64, pos: Pos2) {
                 true,
                 ["Photos", "Scopes", "Adjust", "Rate"],
                 false,
+                false,
                 [true; 4],
                 |_, ui| {
                     ui.label("Control");
@@ -123,4 +124,40 @@ fn four_arcs_have_matching_clearance_and_horizontal_history() {
     }
     assert_eq!(at(Side::Undo).y, at(Side::Redo).y);
     assert_eq!(at(Side::Masks).x - at(Side::Left).x, 4.);
+}
+#[test]
+fn gallery_arc_and_click_only() {
+    let ctx = Context::default();
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(1000., 800.));
+    let at = |side| Reveal::default().location(&ctx, side, r, inset(r, true), false);
+    assert_eq!(at(Side::Bottom).y, at(Side::Next).y);
+    assert!(at(Side::Bottom).y < at(Side::Previous).y);
+    crate::v2::lenses::restore(
+        &ctx,
+        crate::v2::lenses::Options {
+            hover_open: false,
+            ..Default::default()
+        },
+    );
+    for time in [0., 0.1, 0.4] {
+        frame(&ctx, time, at(Side::Right));
+    }
+    assert!(!state(&ctx).open(Side::Right));
+}
+#[test]
+fn exclusive_edits_require_a_click() {
+    for side in [
+        Side::Left,
+        Side::Masks,
+        Side::Versions,
+        Side::Right,
+        Side::Detail,
+        Side::Crop,
+        Side::Next,
+        Side::Undo,
+    ] {
+        assert!(side.tooltip_only(true, true, false));
+    }
+    assert!(!Side::Right.tooltip_only(true, false, true));
+    assert!(Side::Versions.tooltip_only(true, false, true));
 }

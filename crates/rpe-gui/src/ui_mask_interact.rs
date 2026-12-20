@@ -85,7 +85,15 @@ impl RpeApp {
         img_rect: egui::Rect,
         area: egui::Rect,
     ) {
-        if let Some(pos) = resp.hover_pos().or_else(|| resp.interact_pointer_pos()) {
+        let preview = ui.ctx().data_mut(|d| {
+            d.remove_temp::<bool>(egui::Id::new("brush-preview"))
+                .unwrap_or(false)
+        });
+        let center = preview.then(|| area.intersect(img_rect).center());
+        if let Some(pos) = center
+            .or_else(|| resp.hover_pos())
+            .or_else(|| resp.interact_pointer_pos())
+        {
             if area.contains(pos) {
                 if let Some(edit) = self.mask_edit() {
                     let long_edge = img_rect.width().max(img_rect.height());
@@ -102,6 +110,15 @@ impl RpeApp {
                     } else {
                         ui.painter_at(area)
                     };
+                    let core = r * (1. - edit.brush.feather.clamp(0., 1.));
+                    if r - core > 1.5 && core > 0.5 {
+                        painter.circle_stroke(
+                            pos,
+                            core,
+                            (2., egui::Color32::from_black_alpha(135)),
+                        );
+                        painter.circle_stroke(pos, core, (1., color.gamma_multiply(0.85)));
+                    }
                     painter.circle_stroke(pos, r, egui::Stroke::new(1.5_f32, color));
                     painter.circle_stroke(
                         pos,
@@ -110,7 +127,9 @@ impl RpeApp {
                     );
                 }
             }
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            if !preview {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
         }
     }
 

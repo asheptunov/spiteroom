@@ -11,29 +11,7 @@ pub(crate) fn photo_rect(ctx: &egui::Context) -> Option<egui::Rect> {
     ctx.data(|d| d.get_temp(egui::Id::new("gallery current photo")))
 }
 
-/// A click outside Compare closes the popup. Egui may close it on the
-/// press, while the canvas receives the matching release one frame later.
-fn popup_owns_gesture(ctx: &egui::Context) -> bool {
-    let key = egui::Id::new("photo popup gesture");
-    let open = egui::Popup::is_any_open(ctx) || ctx.any_popup_open();
-    let (pressed, down, released) = ctx.input(|i| {
-        (
-            i.pointer.primary_pressed(),
-            i.pointer.primary_down(),
-            i.pointer.primary_released(),
-        )
-    });
-    ctx.data_mut(|d| {
-        if pressed {
-            d.insert_temp(key, open);
-        }
-        let held = d.get_temp::<bool>(key).unwrap_or(false);
-        if !down && !released {
-            d.remove::<bool>(key);
-        }
-        open || held
-    })
-}
+use framing::popup_owns_gesture;
 
 impl RpeApp {
     /// Draw the develop preview and the zoom readout strip beneath it. The
@@ -123,7 +101,12 @@ impl RpeApp {
                     if dragging {
                         self.preview_state.zoom_mut().pan(resp.drag_delta());
                     }
-                    if resp.clicked() {
+                    if resp.clicked()
+                        && (!gallery
+                            || resp.interact_pointer_pos().is_some_and(|p| {
+                                photo_rect(ctx).is_some_and(|rect| rect.contains(p))
+                            }))
+                    {
                         self.preview_state
                             .zoom_mut()
                             .toggle(resp.interact_pointer_pos());
@@ -192,6 +175,25 @@ impl RpeApp {
             )
         };
 
+        let offset = if gallery
+            && fitted
+            && !tool_owns_pointer
+            && compare.shell == ComparisonShell::Single
+            && v2::motion(ctx)
+        {
+            let amount = v2::lenses::options(ctx).image_motion as f32 * 0.03;
+            let delta = ctx
+                .pointer_hover_pos()
+                .map_or(egui::Vec2::ZERO, |p| (p - inner.center()) / inner.size());
+            let animate = |key, v| ctx.animate_value_with_time(egui::Id::new(key), v, 0.16);
+            egui::vec2(
+                animate("depth x", delta.x * amount),
+                animate("depth y", delta.y * amount),
+            )
+        } else {
+            egui::Vec2::ZERO
+        };
+        let img_rect = img_rect.translate(offset);
         if gallery {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("gallery current photo"), img_rect));
             if let Some(frame) = framing::paint(self, ui, inner, img_rect, after_tex) {
@@ -203,7 +205,7 @@ impl RpeApp {
             }
         }
         if gallery && (compare.shell != ComparisonShell::Split || before_tex.is_none()) {
-            framing::shadow(ui, img_rect);
+            framing::shadow(ui, img_rect.translate(-offset * 1.6));
         }
         let mut image = egui::Image::new(SizedTexture::new(after_tex.id(), img_rect.size()));
         // A straighten angle previews live: the full-frame image is drawn

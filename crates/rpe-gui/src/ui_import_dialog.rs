@@ -14,13 +14,21 @@ pub(crate) fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) ->
             Color32::from_rgba_unmultiplied(51, 30, 34, 250)
         })
         .stroke(Stroke::new(1.5, RED));
+    let key = Id::new(("dialog width", title));
+    let width = ctx
+        .data(|d| d.get_temp::<f32>(key))
+        .unwrap_or(if title.starts_with("Delete") {
+            520.
+        } else {
+            360.
+        });
     let mut close = false;
     let modal = egui::Modal::new(Id::new("delete dialog"))
         .frame(frame)
         .backdrop_color(Color32::from_black_alpha(159))
         .show(ctx, |ui| {
             let available = ctx.content_rect().shrink(34.).size().max(vec2(180., 140.));
-            ui.set_width(available.x.min(548.));
+            ui.set_width(available.x.min(width));
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).heading().strong().color(RED));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -28,9 +36,31 @@ pub(crate) fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) ->
                 });
             });
             ui.add_space(9.);
-            egui::ScrollArea::vertical()
-                .max_height((available.y - 56.).max(80.))
-                .show(ui, body);
+            body(ui);
+            let grip = egui::Rect::from_center_size(
+                ui.min_rect().right_bottom() + vec2(6., 6.),
+                vec2(18., 18.),
+            );
+            let r = ui
+                .interact(grip, key, egui::Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            for offset in [0., 5.] {
+                ui.painter().line_segment(
+                    [
+                        grip.right_top() + vec2(0., offset),
+                        grip.left_bottom() + vec2(offset, 0.),
+                    ],
+                    Stroke::new(1., RED),
+                );
+            }
+            if r.dragged() {
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        key,
+                        (width + 2. * r.drag_delta().x).clamp(285., available.x.max(285.)),
+                    )
+                });
+            }
         });
     if let Some(pointer) = ctx.pointer_hover_pos() {
         let mut shapes = Vec::new();
@@ -52,6 +82,7 @@ pub(crate) fn delete(ctx: &Context, n: usize) -> Option<DeleteChoice> {
         if n == 1 { "" } else { "s" }
     );
     let close = surface(ctx, &title, |ui| {
+        egui::ScrollArea::vertical().max_height((ctx.content_rect().height()-230.).max(68.)).auto_shrink([false,true]).show(ui,|ui|{
         ui.label(
             RichText::new(
                 "Both options remove the selected photos and their edits from this catalog. You can’t undo this in Spiteroom.",
@@ -61,6 +92,7 @@ pub(crate) fn delete(ctx: &Context, n: usize) -> Option<DeleteChoice> {
         ui.add_space(5.);
         ui.label("Remove from Catalog keeps the original files in place.");
         ui.label("Delete from Disk moves the originals to the Trash or Recycle Bin. It skips unavailable drives and keeps shared files until the last frame is removed.");
+        });
         ui.add_space(14.);
         ui.horizontal_wrapped(|ui| {
             if cancel(ui) {

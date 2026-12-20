@@ -55,6 +55,10 @@ pub(super) fn show(
         _ => unreachable!("actions have no panel"),
     };
     let bounds = outer.shrink(8.);
+    let dims = side.id().with(("panel dimensions", photo));
+    let scope = photo && side == Side::Top;
+    let previous = ctx.data(|d| d.get_temp::<Vec2>(dims));
+    let width = previous.map_or(width, |v| v.x);
     let compact = photo && matches!(side, Side::Top | Side::Bottom);
     let margin = if compact && side == Side::Bottom {
         10
@@ -62,7 +66,11 @@ pub(super) fn show(
         16
     };
     let w = f32::min(width, bounds.width() - 2. * margin as f32).max(1.);
-    let h = (bounds.height() - 32.).max(1.);
+    let max_h = (bounds.height() - 32.).max(1.);
+    let h = previous.map_or(max_h, |v| v.y.min(max_h));
+    if scope {
+        ctx.data_mut(|d| d.insert_temp(side.id().with("scope width"), w));
+    }
     let id = side.id().with("panel");
     let area = egui::Area::new(id)
         .order(egui::Order::Middle)
@@ -106,8 +114,9 @@ pub(super) fn show(
                     ui.set_opacity(0.);
                 }
                 ui.label(egui::RichText::new(label).heading().strong());
-                if photo {
-                    crate::v2_develop::resets::header(ui, side);
+                if photo && side == Side::Masks {
+                    let add = crate::v2::icon(ui, "Add mask", "plus");
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("mask-add-anchor"), add.id));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if crate::v2::icon(ui, "Close", "close").clicked() {
@@ -127,14 +136,19 @@ pub(super) fn show(
                         s.active = if pinned { Some(side) } else { None };
                         s.leave = None;
                     }
+                    if photo {
+                        crate::v2_develop::resets::header(ui, side);
+                    }
                 });
             });
             ui.add_space(3.);
-            if compact || (side == Side::Left && photo) {
+            if compact || (matches!(side, Side::Left | Side::Masks) && photo) {
                 contents(side, ui);
             } else {
+                ui.spacing_mut().scroll.floating_allocated_width = 15.;
+                ui.spacing_mut().scroll.bar_width = 8.;
                 egui::ScrollArea::vertical()
-                    .auto_shrink([false, true])
+                    .auto_shrink([false, previous.is_none()])
                     .id_salt(side)
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
@@ -177,8 +191,89 @@ pub(super) fn show(
                 paint::rim(&mut shapes, rect, pointer, t);
             }
             painter.set(bg, Shape::Vec(shapes));
+            if open && t >= 1. && (scope || !(compact || photo && side == Side::Left)) {
+                resize(ui, dims, rect, side, scope, width, previous, max_h);
+            }
         }
     })
     .response
     .rect
+}
+#[allow(clippy::too_many_arguments)]
+fn resize(
+    ui: &mut Ui,
+    id: Id,
+    rect: Rect,
+    side: Side,
+    scope: bool,
+    minimum: f32,
+    previous: Option<Vec2>,
+    max_h: f32,
+) {
+    let horizontal = scope;
+    let actual = rect.size() - Vec2::splat(32.);
+    for sign in [-1., 1.] {
+        let center = rect.center()
+            + if horizontal {
+                vec2(sign * (rect.width() * 0.5 - 5.), 0.)
+            } else {
+                vec2(0., sign * (rect.height() * 0.5 - 5.))
+            };
+        let size = if horizontal {
+            vec2(13., (rect.height() - 38.).max(12.))
+        } else {
+            vec2((rect.width() - 38.).max(12.), 13.)
+        };
+        let grip = Rect::from_center_size(center, size);
+        let r = ui
+            .interact(grip, id.with(sign > 0.), egui::Sense::drag())
+            .on_hover_cursor(if horizontal {
+                egui::CursorIcon::ResizeHorizontal
+            } else {
+                egui::CursorIcon::ResizeVertical
+            });
+        let line = if horizontal {
+            vec2(0., 12.)
+        } else {
+            vec2(12., 0.)
+        };
+        if sign > 0. || r.hovered() || r.dragged() {
+            ui.painter().line_segment(
+                [center - line, center + line],
+                Stroke::new(
+                    2.,
+                    ui.visuals()
+                        .text_color()
+                        .gamma_multiply(if r.hovered() || r.dragged() {
+                            0.8
+                        } else {
+                            0.25
+                        }),
+                ),
+            );
+        }
+        if r.double_clicked() {
+            ui.ctx().data_mut(|d| d.remove::<Vec2>(id));
+            ui.ctx().request_repaint();
+        }
+        if r.dragged() {
+            let mut next = previous.unwrap_or(actual);
+            if horizontal {
+                let max_width = (ui.ctx().content_rect().width() - 200.).clamp(320., 860.);
+                next.x = (actual.x + 2. * sign * r.drag_delta().x).clamp(320., max_width);
+                next.y = max_h;
+            } else {
+                next.x = minimum;
+                let factor = if matches!(side, Side::Top | Side::Bottom) {
+                    1.
+                } else {
+                    2.
+                };
+                next.y =
+                    (actual.y + factor * sign * r.drag_delta().y).clamp(max_h.min(148.), max_h);
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(id, next));
+            ui.ctx().request_repaint();
+        }
+    }
 }

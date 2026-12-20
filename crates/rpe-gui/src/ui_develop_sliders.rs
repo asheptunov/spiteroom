@@ -58,13 +58,15 @@ impl RpeApp {
         let working = self.develop.working_mut();
         ui.horizontal(|ui| {
             ui.label("Profile");
-            egui::ComboBox::from_id_salt("develop_profile")
-                .selected_text(profile_label(working.profile))
-                .show_ui(ui, |ui| {
-                    for p in Profile::ALL {
-                        ui.selectable_value(&mut working.profile, p, profile_label(p));
-                    }
-                });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("develop_profile")
+                    .selected_text(profile_label(working.profile))
+                    .show_ui(ui, |ui| {
+                        for p in Profile::ALL {
+                            ui.selectable_value(&mut working.profile, p, profile_label(p));
+                        }
+                    });
+            });
         });
         if self.develop.working().profile != before {
             self.stage_working(DevelopAction::Auto);
@@ -97,17 +99,30 @@ impl RpeApp {
             WhiteBalance::AsShot => (false, label_temp, label_tint),
             WhiteBalance::Custom { temperature, tint } => (true, temperature, tint),
         };
-        ui.horizontal(|ui| {
+        if crate::v2::enabled(ui.ctx()) {
             ui.label("White balance");
-            if ui.selectable_label(!is_custom, "As shot").clicked() && is_custom {
-                is_custom = false;
-                changed = true;
+            if let Some(next) = crate::v2::segment(
+                ui,
+                ui.id().with("wb"),
+                is_custom,
+                &[(false, "As shot"), (true, "Custom")],
+            ) {
+                changed = next != is_custom;
+                is_custom = next;
             }
-            if ui.selectable_label(is_custom, "Custom").clicked() && !is_custom {
-                is_custom = true;
-                changed = true;
-            }
-        });
+        } else {
+            ui.horizontal(|ui| {
+                ui.label("White balance");
+                if ui.selectable_label(!is_custom, "As shot").clicked() && is_custom {
+                    is_custom = false;
+                    changed = true;
+                }
+                if ui.selectable_label(is_custom, "Custom").clicked() && !is_custom {
+                    is_custom = true;
+                    changed = true;
+                }
+            });
+        }
         // Temp/tint show in both modes (Lightroom always shows the numbers); in
         // As-shot they display the camera's reading. Editing either converts to
         // Custom, seeded from the as-shot label already loaded into temp/tint.
@@ -259,70 +274,72 @@ impl RpeApp {
         // white = sharpened, black = suppressed.
         let d = DevelopSettings::default();
         let w = self.develop.working_mut();
-        if gallery {
-            ui.separator();
-            ui.strong("Sharpening");
-        }
-        edited |= slider(
-            ui,
-            "Amount",
-            &mut w.sharpen.amount,
-            0.0..=150.0,
-            d.sharpen.amount,
-            fine,
-        );
-        edited |= slider(
-            ui,
-            "Radius",
-            &mut w.sharpen.radius,
-            0.5..=3.0,
-            d.sharpen.radius,
-            fine,
-        );
-        edited |= slider(
-            ui,
-            "Detail",
-            &mut w.sharpen.detail,
-            0.0..=100.0,
-            d.sharpen.detail,
-            fine,
-        );
-        let (masking_changed, masking_resp) = slider_with_response(
-            ui,
-            "Masking",
-            &mut w.sharpen.masking,
-            0.0..=100.0,
-            d.sharpen.masking,
-            fine,
-        );
-        edited |= masking_changed;
-        let mask_gesture = ui.input(|i| {
-            self.settings_flow
-                .keymap
-                .gesture_active(MouseGesture::SharpenMaskPreview, i.modifiers)
+        let group = |ui: &mut egui::Ui, title: &str, body: &mut dyn FnMut(&mut egui::Ui)| {
+            if gallery {
+                crate::v2::section(ui, title, true, body)
+            } else {
+                body(ui)
+            }
+        };
+        self.preview_state.set_sharpen_mask_view(false);
+        group(ui, "Sharpening", &mut |ui| {
+            edited |= slider(
+                ui,
+                "Amount",
+                &mut w.sharpen.amount,
+                0.0..=150.0,
+                d.sharpen.amount,
+                fine,
+            );
+            edited |= slider(
+                ui,
+                "Radius",
+                &mut w.sharpen.radius,
+                0.5..=3.0,
+                d.sharpen.radius,
+                fine,
+            );
+            edited |= slider(
+                ui,
+                "Detail",
+                &mut w.sharpen.detail,
+                0.0..=100.0,
+                d.sharpen.detail,
+                fine,
+            );
+            let (masking_changed, masking_resp) = slider_with_response(
+                ui,
+                "Masking",
+                &mut w.sharpen.masking,
+                0.0..=100.0,
+                d.sharpen.masking,
+                fine,
+            );
+            edited |= masking_changed;
+            let mask_gesture = ui.input(|i| {
+                self.settings_flow
+                    .keymap
+                    .gesture_active(MouseGesture::SharpenMaskPreview, i.modifiers)
+            });
+            self.preview_state
+                .set_sharpen_mask_view(mask_gesture && masking_resp.is_pointer_button_down_on());
         });
-        self.preview_state
-            .set_sharpen_mask_view(mask_gesture && masking_resp.is_pointer_button_down_on());
-
-        if gallery {
-            ui.separator();
-            ui.strong("Manual noise reduction");
-        }
-        ui.add_enabled_ui(
-            denoise_status != crate::denoise_preview::DenoiseStatus::Applied,
-            |ui| {
-                edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
-                edited |= slider(
-                    ui,
-                    "Luminance",
-                    &mut w.luma_nr,
-                    0.0..=100.0,
-                    d.luma_nr,
-                    fine,
-                );
-            },
-        );
-
+        group(ui, "Manual noise reduction", &mut |ui| {
+            ui.add_enabled_ui(
+                denoise_status != crate::denoise_preview::DenoiseStatus::Applied,
+                |ui| {
+                    edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+                    edited |= slider(
+                        ui,
+                        "Luminance",
+                        &mut w.luma_nr,
+                        0.0..=100.0,
+                        d.luma_nr,
+                        fine,
+                    );
+                },
+            );
+        });
         edited
     }
 }

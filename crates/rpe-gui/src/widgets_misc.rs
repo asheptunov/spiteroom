@@ -26,39 +26,30 @@ pub(crate) fn settings_binding_cell(
 ) {
     ui.horizontal(|ui| {
         let id = ui.make_persistent_id(("shortcut", &row.id));
-        if v2::enabled(ui.ctx()) && !row.chord.is_empty() && !ui.memory(|m| m.has_focus(id)) {
-            let display = display_chord(&row.chord);
-            if ui
-                .add_sized(
-                    [binding_width, ui.spacing().interact_size.y],
-                    egui::Button::new(display),
-                )
-                .on_hover_text("Edit shortcut")
-                .clicked()
-            {
+        if !ui.memory(|m| m.has_focus(id)) {
+            let response = keycaps(ui, &row.chord, binding_width, true);
+            if response.on_hover_text("Edit shortcut").clicked() {
                 ui.memory_mut(|m| m.request_focus(id));
             }
         } else {
-            ui.add(
-                crate::v2::field(&mut row.chord)
-                    .id(id)
-                    .desired_width(binding_width)
-                    .hint_text("Unbound"),
+            ui.add_sized(
+                [binding_width, 34.],
+                crate::v2::field(&mut row.chord).id(id).hint_text("Unbound"),
             );
         }
-        if ui
-            .small_button("x")
-            .on_hover_text("Clear binding")
-            .clicked()
-        {
+        if v2::icon(ui, "Clear binding", "close").clicked() {
             row.chord.clear();
         }
         if ui
-            .small_button("Reset")
+            .add_sized([64., 32.], egui::Button::new("Reset"))
             .on_hover_text("Restore this binding to its default")
             .clicked()
         {
-            row.chord = row.default_chord.clone();
+            row.chord = if row.default_chord == "None" {
+                String::new()
+            } else {
+                row.default_chord.clone()
+            };
         }
     });
 }
@@ -237,24 +228,77 @@ pub(crate) fn fmt_bytes(b: u64) -> String {
         format!("{:.1} MB", b / MB)
     }
 }
-pub(crate) fn display_chord(chord: &str) -> String {
-    chord
-        .split('+')
-        .map(|part| match part.trim() {
-            "Shift" => "⇧",
-            "Ctrl" | "Control" if cfg!(target_os = "macos") => "⌃",
-            "Cmd" | "Command" if cfg!(target_os = "macos") => "⌘",
-            "Alt" if cfg!(target_os = "macos") => "⌥",
-            "Plus" => "+",
-            "Minus" => "−",
-            "Enter" => "↵",
-            "Left" | "ArrowLeft" => "←",
-            "Right" | "ArrowRight" => "→",
-            "Up" | "ArrowUp" => "↑",
-            "Down" | "ArrowDown" => "↓",
-            "Backspace" => "⌫",
-            p => p,
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+
+fn key_label(key: &str) -> &str {
+    match key.trim() {
+        "None" => "",
+        "Plus" => "+",
+        "Minus" => "-",
+        "Equals" => "=",
+        "ArrowLeft" => "Left",
+        "ArrowRight" => "Right",
+        "ArrowUp" => "Up",
+        "ArrowDown" => "Down",
+        other => other,
+    }
+}
+pub(crate) fn keycaps(
+    ui: &mut egui::Ui,
+    chord: &str,
+    width: f32,
+    editable: bool,
+) -> egui::Response {
+    use egui::{vec2, Align2, FontId, Rect, Sense, StrokeKind};
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(width, 34.),
+        if editable {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let p = ui.painter_at(rect);
+    if editable {
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                true,
+                if chord.is_empty() { "Unbound" } else { chord },
+            )
+        });
+        let hover = response.hovered() || response.has_focus();
+        p.rect_filled(
+            rect,
+            9,
+            if hover {
+                ui.visuals().widgets.hovered.bg_fill
+            } else {
+                ui.visuals().faint_bg_color
+            },
+        );
+    }
+    let mut x = rect.left() + 4.;
+    let ink = ui.visuals().text_color();
+    for label in chord.split('+').map(key_label).filter(|x| !x.is_empty()) {
+        let galley = p.layout_no_wrap(label.to_owned(), FontId::proportional(13.), ink);
+        let size = vec2((galley.size().x + 12.).max(26.), 25.);
+        let cap = Rect::from_center_size(egui::pos2(x + size.x * 0.5, rect.center().y), size);
+        p.rect_stroke(cap, 6, (1., ink.gamma_multiply(0.52)), StrokeKind::Inside);
+        p.galley(
+            Align2::CENTER_CENTER
+                .anchor_size(cap.center(), galley.size())
+                .min,
+            galley,
+            ink,
+        );
+        x += size.x + 4.;
+    }
+    response
+}
+
+#[test]
+fn shortcuts_use_literal_keys_and_hide_unassigned_defaults() {
+    assert_eq!(key_label("Equals"), "=");
+    assert_eq!(key_label("None"), "");
+    assert_eq!(key_label("Shift"), "Shift");
 }

@@ -160,6 +160,7 @@ pub(crate) fn show(
     photo: bool,
     labels: [&str; 4],
     masking: bool,
+    cropping: bool,
     actions: [bool; 4],
     mut contents: impl FnMut(Side, &mut Ui),
 ) -> Option<Side> {
@@ -168,7 +169,8 @@ pub(crate) fn show(
     let ctx = ui.ctx().clone();
     let mut s = state(&ctx);
     let outer = ui.max_rect();
-    let inner = inset(outer, photo);
+    let inner = inset(outer, true);
+    let opts = crate::v2::lenses::options(&ctx);
     let (now, pointer, pressed, down, touch) = ctx.input(|i| {
         (
             i.time,
@@ -193,7 +195,6 @@ pub(crate) fn show(
     let reveal = arc_progress(&ctx, photo);
     let mut over = None;
     let mut clicked = None;
-    let mut focused = false;
     let mut focus_side = None;
     for &side in sides {
         let label = side.label(labels, masking);
@@ -206,8 +207,11 @@ pub(crate) fn show(
         );
         if !enabled(side) {
             // A disabled lens should still shield the image from click-to-zoom.
-            ui.interact(hit, side.id(), egui::Sense::click())
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, false, label));
+            let r = ui.interact(hit, side.id(), egui::Sense::click());
+            if r.hovered() {
+                focus_side = Some(side);
+            }
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, false, label));
             continue;
         }
         let r = ui
@@ -217,8 +221,8 @@ pub(crate) fn show(
         if r.clicked() {
             clicked = Some(side);
         }
-        if r.hovered() && !touch && !down && side.action().is_none() {
-            if side == Side::Crop {
+        if r.hovered() && !touch && !down {
+            if side.tooltip_only(opts.hover_open, cropping, masking) {
                 focus_side = Some(side);
             } else {
                 over = Some(side);
@@ -229,7 +233,6 @@ pub(crate) fn show(
             s.restore = None;
         }
         if r.has_focus() {
-            focused = true;
             focus_side = Some(side);
         }
     }
@@ -241,12 +244,10 @@ pub(crate) fn show(
         } else {
             s.approach(&ctx, over, clicked.filter(|s| s.action().is_none()), now);
         }
-        if photo {
-            if let Some(side) =
-                clicked.filter(|s| matches!(s.direction(), Side::Left | Side::Right))
-            {
+        if opts.auto_pin {
+            if let Some(side) = clicked.filter(|s| s.action().is_none()) {
                 // On compact windows two full strips would obscure one another.
-                if outer.width() < 1040. {
+                if outer.width() < 1040. && matches!(side.direction(), Side::Left | Side::Right) {
                     for other in PHOTO[..8]
                         .iter()
                         .copied()
@@ -271,7 +272,7 @@ pub(crate) fn show(
     });
     let alpha = ctx.animate_bool_with_time(
         key().with("awake"),
-        awake || focused || s.active.is_some() || s.pinned.contains(&true),
+        awake || focus_side.is_some() || s.active.is_some() || s.pinned.contains(&true),
         if crate::v2::motion(&ctx) { 0.2 } else { 0. },
     );
     for &side in sides {

@@ -40,6 +40,13 @@ pub(super) const PHOTO: [Side; 12] = [
     Side::Next,
 ];
 impl Side {
+    pub(super) fn tooltip_only(self, hover_open: bool, cropping: bool, masking: bool) -> bool {
+        !hover_open
+            || self.action().is_some()
+            || self == Self::Crop
+            || (cropping && matches!(self.direction(), Self::Left | Self::Right))
+            || (masking && matches!(self, Self::Versions | Self::Left))
+    }
     pub(super) fn direction(self) -> Self {
         match self {
             Self::Masks | Self::Versions => Self::Left,
@@ -114,7 +121,7 @@ impl Reveal {
         let o = crate::v2::lenses::options(ctx);
         let mut delta = at - center;
         if !photo && side == Side::Bottom {
-            delta = vec2(-67., 4.);
+            delta = vec2(-67., -4.);
         }
         if !photo && side == Side::Previous {
             delta = Vec2::ZERO;
@@ -138,7 +145,11 @@ impl Reveal {
             let distance: f32 = if !photo && side.direction() == Side::Top {
                 250.
             } else if side.direction() == Side::Top {
-                211.
+                ctx.data(|d| {
+                    d.get_temp::<f32>(Side::Top.id().with("scope width"))
+                        .unwrap_or(320.)
+                }) * 0.5
+                    + 51.
             } else {
                 350.
             };

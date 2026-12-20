@@ -43,9 +43,14 @@ impl Place {
     }
 }
 
+#[derive(Clone)]
+enum Destination {
+    Workspace(Place, Rect),
+    Screen(bool),
+}
 #[derive(Clone, Default)]
 struct Trail {
-    forward: Vec<(Place, Rect)>,
+    forward: Vec<Destination>,
     current: Option<Place>,
     sources: Vec<Rect>,
     transition: Option<Motion>,
@@ -82,7 +87,7 @@ fn travel(app: &mut RpeApp, ctx: &Context, forward: bool) {
     let old = Place::read(app);
     let mut restored = None;
     if forward {
-        if let Some((next, source)) = trail.forward.pop() {
+        if let Some(Destination::Workspace(next, source)) = trail.forward.pop() {
             restored = Some(source);
             next.restore(app);
         }
@@ -108,7 +113,9 @@ fn travel(app: &mut RpeApp, ctx: &Context, forward: bool) {
             src
         } else {
             let source = trail.sources.pop().unwrap_or(src);
-            trail.forward.push((old.clone(), source));
+            trail
+                .forward
+                .push(Destination::Workspace(old.clone(), source));
             if old.photo.is_none() && old.pair.is_none() && old.filter.is_some() {
                 let tiles = v2_glass::outgoing(ctx);
                 ctx.data_mut(|d| d.insert_temp(k.with("collage"), std::sync::Arc::new(tiles)));
@@ -129,11 +136,19 @@ fn travel(app: &mut RpeApp, ctx: &Context, forward: bool) {
 }
 
 pub(super) fn back(app: &mut RpeApp, ctx: &Context) {
-    ctx.data_mut(|d| d.remove::<bool>(Id::new("return screen")));
     travel(app, ctx, false);
 }
 pub(super) fn forward(app: &mut RpeApp, ctx: &Context) {
-    if let Some(settings) = ctx.data_mut(|d| d.remove_temp::<bool>(Id::new("return screen"))) {
+    let screen = ctx.data_mut(|d| {
+        let trail = d.get_temp_mut_or_default::<Trail>(key(app));
+        if let Some(Destination::Screen(settings)) = trail.forward.last().cloned() {
+            trail.forward.pop();
+            Some(settings)
+        } else {
+            None
+        }
+    });
+    if let Some(settings) = screen {
         if settings {
             app.open_settings_overlay();
         } else {
@@ -150,13 +165,13 @@ pub(super) fn begin(app: &mut RpeApp, ctx: &Context) {
     let now = ctx.input(|i| i.time);
     let source = v2_library::source(ctx);
     ctx.data_mut(|d| {
-        if d.get_temp::<Trail>(k)
-            .and_then(|t| t.current)
-            .is_some_and(|old| !current.same_view(&old))
-        {
-            d.remove::<bool>(Id::new("return screen"));
-        }
+        let screen = d.remove_temp::<bool>(Id::new("return screen"));
         let trail = d.get_temp_mut_or_default::<Trail>(k);
+        if let Some(settings) = screen {
+            trail.forward.clear();
+            trail.forward.push(Destination::Screen(settings));
+            trail.current = Some(current.clone());
+        }
         if let Some(old) = &trail.current {
             if !current.same_view(old) {
                 trail.forward.clear();
@@ -273,4 +288,19 @@ pub(super) fn animate(app: &mut RpeApp, ui: &Ui, first: egui::layers::ShapeIdx, 
             }
         }
     }
+}
+
+#[test]
+fn settings_forward_survives_back_through_photo() {
+    let (mut app, ids) = crate::smoke_helpers::app_with_photos(1);
+    let ctx = Context::default();
+    app.session.select_single(ids[0]);
+    app.session.enter_module(Module::Develop);
+    ctx.data_mut(|d| d.insert_temp(Id::new("return screen"), true));
+    begin(&mut app, &ctx);
+    back(&mut app, &ctx);
+    forward(&mut app, &ctx);
+    assert_eq!(app.session.module(), Module::Develop);
+    forward(&mut app, &ctx);
+    assert!(app.overlays.settings.is_some());
 }

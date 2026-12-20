@@ -75,7 +75,7 @@ pub(super) fn show(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
             app.set_develop_tool_mode(DevelopToolMode::Versions);
         }
         app.versions_controls(ui);
-        ui.collapsing("Compare edits", |ui| {
+        crate::v2::section(ui, "Compare edits", false, |ui| {
             v2_develop::comparison_controls(app, ui)
         });
     } else {

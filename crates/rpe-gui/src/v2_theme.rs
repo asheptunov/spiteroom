@@ -117,6 +117,9 @@ fn apply(s: &mut Style, heading: FontFamily) {
     ]);
     s.drag_value_text_style = Body;
     s.spacing.interact_size.y = 34.;
+    // Keep floating scrollbars off controls, including the expanded hover rim.
+    s.spacing.scroll.floating_allocated_width = 15.;
+    s.spacing.scroll.bar_width = 8.;
     s.spacing.item_spacing = vec2(8., 6.);
     s.spacing.button_padding = vec2(13., 7.);
     s.spacing.slider_rail_height = 3.;
@@ -145,6 +148,6 @@ fn apply(s: &mut Style, heading: FontFamily) {
         state.fg_stroke.color = Color32::from_gray(247);
         state.bg_stroke = Stroke::new(1., Color32::from_white_alpha(alpha));
     }
-    w.hovered.bg_stroke = Stroke::new(1.5, Color32::from_white_alpha(150));
-    w.active.bg_stroke = Stroke::new(1.5, Color32::WHITE);
+    w.hovered.bg_stroke = Stroke::new(1.0, Color32::from_white_alpha(150));
+    w.active.bg_stroke = Stroke::new(1.0, Color32::WHITE);
 }

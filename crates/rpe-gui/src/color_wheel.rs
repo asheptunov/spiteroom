@@ -45,7 +45,7 @@ pub fn color_wheel(
                 let angle = i as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
                 let point = center + egui::vec2(angle.cos(), -angle.sin()) * radius;
                 let rgb = rpe_core::color::hsv_to_rgb(angle.to_degrees(), 1.0, 1.0);
-                let color: egui::Color32 = egui::Rgba::from_rgb(rgb[0], rgb[1], rgb[2]).into();
+                let color: egui::Color32 = wheel_color(rgb);
                 mesh.colored_vertex(point, color);
             }
             for i in 0..SEGMENTS {
@@ -70,6 +70,19 @@ pub fn color_wheel(
     .inner
 }
 
+// The wheel shows HSV display values. Linear-light conversion here previously
+// lifted the intermediate channels twice and compressed the primary hues.
+fn wheel_color(rgb: [f32; 3]) -> egui::Color32 {
+    let [r, g, b] = rgb.map(|v| (v * 255.).round() as u8);
+    egui::Color32::from_rgb(r, g, b)
+}
+#[test]
+fn intermediate_wheel_channels_follow_display_values() {
+    assert_eq!(
+        wheel_color([1., 0.5, 0.]),
+        egui::Color32::from_rgb(255, 128, 0)
+    );
+}
 #[cfg(test)]
 mod tests {
     use super::*;

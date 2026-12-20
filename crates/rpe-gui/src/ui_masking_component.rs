@@ -176,11 +176,9 @@ impl RpeApp {
             if crate::v2::enabled(ui.ctx()) {
                 let title =
                     geometry_label(&self.develop.working().masks[idx].components[ci].geometry);
-                egui::CollapsingHeader::new(format!("{title} properties"))
-                    .default_open(true)
-                    .show_unindented(ui, |ui| {
-                        changed |= self.mask_tool_controls(ui, idx, ci, fine);
-                    });
+                crate::v2::section(ui, &format!("{title} properties"), true, |ui| {
+                    changed |= self.mask_tool_controls(ui, idx, ci, fine);
+                });
             } else {
                 changed |= self.mask_tool_controls(ui, idx, ci, fine);
             }

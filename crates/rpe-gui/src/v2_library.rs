@@ -232,7 +232,7 @@ fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
         review::marks(app, ui);
     }
     app.library_metadata_panel(ui);
-    ui.collapsing("Manage tags", |ui| tags::show(app, ui));
+    crate::v2::section(ui, "Manage tags", false, |ui| tags::show(app, ui));
 }
 
 fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {

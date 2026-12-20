@@ -14,8 +14,11 @@ pub(super) fn list(
     subject: &Subject,
     action: &mut Option<MaskAction>,
 ) {
-    ui.horizontal_wrapped(|ui| {
-        let add = icon(ui, "Add mask", "plus");
+    if let Some(add) = ui
+        .ctx()
+        .data(|d| d.get_temp::<egui::Id>(egui::Id::new("mask-add-anchor")))
+        .and_then(|id| ui.ctx().read_response(id))
+    {
         egui::Popup::menu(&add).show(|ui| {
             crate::v2::menu(ui);
             for (label, geometry) in [
@@ -59,23 +62,7 @@ pub(super) fn list(
                 });
             }
         });
-        if app.mask_edit().is_some()
-            && ui
-                .button("Done")
-                .on_hover_text("Finish masking and keep changes")
-                .clicked()
-        {
-            app.exit_mask_mode();
-            return;
-        }
-        let mut enabled = app.mask_edit().is_none_or(|e| e.show_overlay);
-        if toggle(ui, &mut enabled, "Show coverage").changed() {
-            app.enter_mask_mode();
-            if let Some(edit) = app.mask_edit_mut() {
-                edit.show_overlay = enabled;
-            }
-        }
-    });
+    }
     if let Some(status) = app.subject.status() {
         ui.horizontal(|ui| {
             ui.spinner();
@@ -91,104 +78,219 @@ pub(super) fn list(
     }
     let mut hover = None;
     let mut held = None;
-    for index in 0..count {
-        let selected = active == Some(index) && app.mask_edit().is_some();
-        let mask = &app.develop.working().masks[index];
-        let title = format!("{} · {}", index + 1, mask_kind_label(mask));
-        let inverted = mask.invert;
-        ui.push_id(index, |ui| {
-            let row = ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.;
-                let (rect, thumb) =
-                    ui.allocate_exact_size(egui::vec2(48., 36.), egui::Sense::click());
-                overlay::thumbnail(app, ui, index, rect);
-                let thumb = thumb.on_hover_text("Select mask or collapse its controls");
-                thumb.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::Button,
-                        true,
-                        selected,
-                        format!("Select {title}"),
-                    )
+    let key = ui.id().with((
+        "mask-delete",
+        app.session.active_id(),
+        app.develop.working_version,
+        count,
+    ));
+    let mut pending = ui.data(|d| d.get_temp::<usize>(key));
+    let drag_id = key.with("reorder");
+    let mut drag = ui.data(|d| d.get_temp::<usize>(drag_id));
+    let mut target = None;
+    let pointer = ui.ctx().pointer_latest_pos();
+    ui.spacing_mut().scroll.floating_allocated_width = 15.;
+    egui::ScrollArea::vertical()
+        .id_salt("mask list")
+        .auto_shrink([false, true])
+        .max_height((ui.available_height() * 0.46).max(58.))
+        .show(ui, |ui| {
+            for index in 0..count {
+                let selected = active == Some(index) && app.mask_edit().is_some();
+                let mask = &app.develop.working().masks[index];
+                let title = format!("{} · {}", index + 1, mask_kind_label(mask));
+                let inverted = mask.invert;
+                ui.push_id(index, |ui| {
+                    let row = ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.;
+                        let (rect, thumb) = ui.allocate_exact_size(
+                            egui::vec2(48., 36.),
+                            egui::Sense::click_and_drag(),
+                        );
+                        overlay::thumbnail(app, ui, index, rect);
+                        if thumb.drag_started() {
+                            drag = Some(index);
+                        }
+                        if thumb.dragged() {
+                            let offset = thumb.drag_delta();
+                            if let Some(pos) = pointer {
+                                let ghost =
+                                    egui::Rect::from_center_size(pos + offset * 0.1, rect.size());
+                                let mut ghost_ui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .layer_id(egui::LayerId::new(
+                                            egui::Order::Tooltip,
+                                            thumb.id,
+                                        ))
+                                        .max_rect(ghost),
+                                );
+                                ghost_ui.set_opacity(0.85);
+                                overlay::thumbnail(app, &ghost_ui, index, ghost);
+                            }
+                        }
+                        let glow = ui.ctx().animate_bool_with_time(
+                            thumb.id.with("highlight"),
+                            thumb.hovered() || selected,
+                            if crate::v2::motion(ui.ctx()) {
+                                0.12
+                            } else {
+                                0.
+                            },
+                        );
+                        ui.painter().rect_stroke(
+                            rect.expand(1.),
+                            6,
+                            (1.5, ui.visuals().strong_text_color().gamma_multiply(glow)),
+                            egui::StrokeKind::Inside,
+                        );
+                        let thumb = thumb
+                            .on_hover_cursor(egui::CursorIcon::Grab)
+                            .on_hover_text("Select mask or drag to reorder");
+                        thumb.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Button,
+                                true,
+                                selected,
+                                format!("Select {title}"),
+                            )
+                        });
+                        let clicked = thumb.clicked();
+                        thumb
+                            .context_menu(|ui| menu(app, ui, index, subject, action, &mut pending));
+                        if clicked {
+                            if selected {
+                                app.exit_mask_mode();
+                            } else {
+                                *action = Some(MaskAction::Select(index));
+                            }
+                        }
+                        let renaming = app.mask_edit().is_some_and(|e| {
+                            e.review.rename.as_ref().is_some_and(|r| r.0 == index)
+                        });
+                        if renaming {
+                            rename_field(app, ui, index);
+                            return;
+                        }
+                        if pending == Some(index) {
+                            ui.colored_label(ui.visuals().error_fg_color, "Delete mask?");
+                            if icon(ui, "Confirm deletion", "check").clicked() {
+                                delete(app, index, action);
+                                pending = None;
+                            }
+                            if icon(ui, "Cancel deletion", "close").clicked() {
+                                pending = None;
+                            }
+                            return;
+                        }
+                        let label = ui
+                            .add_sized(
+                                [(ui.available_width() - 111.).max(36.), 34.],
+                                egui::Button::selectable(selected, title.clone()).truncate(),
+                            )
+                            .on_hover_text("Rename mask");
+                        label
+                            .context_menu(|ui| menu(app, ui, index, subject, action, &mut pending));
+                        if label.clicked() {
+                            start_rename(app, index);
+                        }
+                        if icon(
+                            ui,
+                            if inverted {
+                                "Remove inversion"
+                            } else {
+                                "Invert mask"
+                            },
+                            "invert",
+                        )
+                        .clicked()
+                        {
+                            invert(app, index);
+                        }
+                        let eye = icon(ui, &format!("Hold to hide mask {}", index + 1), "eye");
+                        if eye.is_pointer_button_down_on() {
+                            app.enter_mask_mode();
+                            held = Some(index);
+                        }
+                        if icon(
+                            ui,
+                            &format!("Delete mask {} and its adjustments", index + 1),
+                            "trash",
+                        )
+                        .clicked()
+                        {
+                            pending = Some(index);
+                        }
+                    });
+                    if row.response.contains_pointer() {
+                        hover = Some(index);
+                    }
+                    if let (Some(from), Some(pos)) = (drag, pointer) {
+                        let r = row
+                            .response
+                            .rect
+                            .expand2(egui::vec2(0., ui.spacing().item_spacing.y / 2.));
+                        let over = r.contains(pos);
+                        if over {
+                            target = Some(index);
+                        }
+                        let t = ui.ctx().animate_bool_with_time(
+                            ui.id().with(("drop", index)),
+                            over,
+                            if crate::v2::motion(ui.ctx()) {
+                                0.12
+                            } else {
+                                0.
+                            },
+                        );
+                        if from != index {
+                            ui.painter().hline(
+                                r.x_range(),
+                                if from < index { r.bottom() } else { r.top() },
+                                (2., ui.visuals().selection.stroke.color.gamma_multiply(t)),
+                            );
+                        }
+                    }
                 });
-                let clicked = thumb.clicked();
-                thumb.context_menu(|ui| menu(app, ui, index, subject, action));
-                let arrow = icon(
-                    ui,
-                    &format!("Toggle controls for {title}"),
-                    if selected { "up" } else { "down" },
-                );
-                if arrow.clicked() || clicked {
-                    if selected {
-                        app.exit_mask_mode();
-                    } else {
-                        *action = Some(MaskAction::Select(index));
-                    }
-                }
-                let renaming = app
-                    .mask_edit()
-                    .is_some_and(|e| e.review.rename.as_ref().is_some_and(|r| r.0 == index));
-                if renaming {
-                    rename_field(app, ui, index);
-                    return;
-                }
-                let label = ui
-                    .add_sized(
-                        [(ui.available_width() - 111.).max(36.), 32.],
-                        egui::Button::selectable(selected, title.clone()).truncate(),
-                    )
-                    .on_hover_text("Rename mask");
-                label.context_menu(|ui| menu(app, ui, index, subject, action));
-                let pencil = icon(ui, "Rename mask", "pencil");
-                if label.clicked() || pencil.clicked() {
-                    start_rename(app, index);
-                }
-                let eye = icon(ui, &format!("Hold to hide mask {}", index + 1), "eye");
-                if eye.is_pointer_button_down_on() {
-                    app.enter_mask_mode();
-                    held = Some(index);
-                }
-                if icon(
-                    ui,
-                    &format!("Delete mask {} and its adjustments", index + 1),
-                    "trash",
-                )
-                .clicked()
-                {
-                    delete(app, index, action);
-                }
-            });
-            if row.response.contains_pointer() {
-                hover = Some(index);
-            }
-            if selected && app.mask_edit().is_some() && editor {
-                ui.horizontal(|ui| {
-                    if index > 0 && icon(ui, "Move mask up", "up").clicked() {
-                        *action = Some(MaskAction::Move(index, index - 1));
-                    }
-                    if index + 1 < count && icon(ui, "Move mask down", "down").clicked() {
-                        *action = Some(MaskAction::Move(index, index + 1));
-                    }
-                    if icon(
-                        ui,
-                        if inverted {
-                            "Remove inversion"
-                        } else {
-                            "Invert mask"
-                        },
-                        "invert",
-                    )
-                    .clicked()
-                    {
-                        invert(app, index);
-                    }
-                    if inverted {
-                        ui.small("Inverted");
-                    }
-                });
-                app.masking_active_mask_editor(ui, index, subject, app.subject.is_busy(), action);
             }
         });
+    if let Some(from) = drag {
+        if ui.input(|i| i.pointer.primary_released()) {
+            if let Some(to) = target.filter(|to| *to != from) {
+                *action = Some(MaskAction::Move(from, to));
+            }
+        } else if ui.input(|i| i.pointer.primary_down()) {
+            ui.data_mut(|d| d.insert_temp(drag_id, from));
+        }
+        if !ui.input(|i| i.pointer.primary_down()) {
+            ui.data_mut(|d| d.remove::<usize>(drag_id));
+        }
+    }
+    ui.data_mut(|d| {
+        if let Some(i) = pending.filter(|_| action.is_none()) {
+            d.insert_temp(key, i);
+        } else {
+            d.remove::<usize>(key);
+        }
+    });
+    let mut enabled = app.mask_edit().is_none_or(|e| e.show_overlay);
+    if ui
+        .add_enabled_ui(count > 0, |ui| toggle(ui, &mut enabled, "Show coverage"))
+        .inner
+        .changed()
+    {
+        app.enter_mask_mode();
+        if let Some(edit) = app.mask_edit_mut() {
+            edit.show_overlay = enabled;
+        }
+    }
+    if let Some(index) = active.filter(|&i| i < count && editor && app.mask_edit().is_some()) {
+        egui::ScrollArea::vertical()
+            .id_salt("mask settings")
+            .auto_shrink([false, true])
+            .max_height(ui.available_height().max(64.))
+            .show(ui, |ui| {
+                app.masking_active_mask_editor(ui, index, subject, app.subject.is_busy(), action);
+            });
     }
     if let Some(edit) = app.mask_edit_mut() {
         if edit.review.hover != hover || edit.review.held != held {
@@ -213,65 +315,9 @@ fn invert(app: &mut RpeApp, index: usize) {
     app.stage_working(DevelopAction::Mask);
 }
 
-fn menu(
-    app: &mut RpeApp,
-    ui: &mut Ui,
-    index: usize,
-    subject: &Subject,
-    action: &mut Option<MaskAction>,
-) {
-    crate::v2::menu(ui);
-    if ui.button("Select mask").clicked() {
-        *action = Some(MaskAction::Select(index));
-        ui.close();
-    }
-    if ui.button("Rename mask").clicked() {
-        start_rename(app, index);
-        ui.close();
-    }
-    if ui.button("Invert mask").clicked() {
-        invert(app, index);
-        ui.close();
-    }
-    let n = app.develop.working().masks.len();
-    if index > 0 && ui.button("Move up").clicked() {
-        *action = Some(MaskAction::Move(index, index - 1));
-        ui.close();
-    }
-    if index + 1 < n && ui.button("Move down").clicked() {
-        *action = Some(MaskAction::Move(index, index + 1));
-        ui.close();
-    }
-    ui.separator();
-    for op in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
-        if let Some(ComponentAction::Add(g, op)) = app.component_operation_menu(
-            ui,
-            index,
-            op,
-            subject.clone(),
-            app.subject.is_busy(),
-            false,
-        ) {
-            app.enter_mask_mode();
-            if let Some(edit) = app.mask_edit_mut() {
-                edit.active = Some(index);
-                edit.active_component = 0;
-                edit.show_overlay = true;
-                edit.preview_before = false;
-            }
-            app.add_component(g, op);
-            ui.close();
-        }
-    }
-    ui.separator();
-    if ui
-        .button(RichText::new("Delete mask and adjustments").color(ui.visuals().error_fg_color))
-        .clicked()
-    {
-        delete(app, index, action);
-        ui.close();
-    }
-}
+#[path = "ui_mask_menu.rs"]
+mod actions;
+use actions::menu;
 
 fn delete(app: &mut RpeApp, index: usize, action: &mut Option<MaskAction>) {
     app.enter_mask_mode();
@@ -299,11 +345,13 @@ fn rename_field(app: &mut RpeApp, ui: &mut Ui, index: usize) {
     if *row != index {
         return;
     }
-    let response = ui.add(
-        egui::TextEdit::singleline(draft)
+    let width = (ui.available_width() - 74.).max(36.);
+    let response = ui.add_sized(
+        [width, 34.],
+        crate::v2::field(draft)
             .hint_text("Mask name")
             .char_limit(80)
-            .desired_width((ui.available_width() - 100.).max(40.)),
+            .desired_width((width - 22.).max(1.)),
     );
     if ui.ctx().memory(|m| m.focused().is_none()) && !response.lost_focus() {
         response.request_focus();
@@ -376,6 +424,32 @@ mod tests {
             .clear();
         finish_rename(&mut app, true);
         assert_eq!(mask_kind_label(&app.develop.working().masks[0]), original);
+    }
+
+    #[test]
+    fn deleting_a_mask_requires_confirmation() {
+        use egui_kittest::{kittest::Queryable, Harness};
+        let (mut app, _) = app_in_develop();
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_linear_geometry());
+        let mut h = Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::new("gallery"), true));
+                app.mask_sections(ui, true, true);
+            },
+            app,
+        );
+        h.set_size(egui::vec2(360., 800.));
+        h.run_steps(5);
+        for (choice, remaining) in [("Cancel deletion", 1), ("Confirm deletion", 0)] {
+            h.get_by_label("Delete mask 1 and its adjustments").click();
+            h.run_steps(4);
+            assert_eq!(h.state().develop.working().masks.len(), 1);
+            h.get_by_label(choice).click();
+            h.run_steps(4);
+            assert_eq!(h.state().develop.working().masks.len(), remaining);
+        }
     }
 
     #[test]

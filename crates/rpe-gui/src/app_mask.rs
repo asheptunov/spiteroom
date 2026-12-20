@@ -157,8 +157,7 @@ impl RpeApp {
         let choices = |ui: &mut egui::Ui| {
             crate::v2::menu(ui);
             ui.set_min_width(150.0);
-            ui.label("Choose a mask component");
-            ui.separator();
+
             for (name, geometry, option_hint) in [
                 (
                     "Brush",
@@ -207,9 +206,9 @@ impl RpeApp {
         };
         if venn {
             let label = combine_op_label(op);
-            let button = ui.add(egui::Button::new(format!("       {label}")));
+            let button = ui.add(egui::Button::new(format!("         {label}")));
             let p = ui.painter();
-            let center = egui::pos2(button.rect.left() + 17., button.rect.center().y);
+            let center = egui::pos2(button.rect.left() + 21., button.rect.center().y);
             let ink = ui.visuals().text_color();
             let left = center - egui::vec2(4., 0.);
             let right = center + egui::vec2(4., 0.);
