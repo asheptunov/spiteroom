@@ -122,12 +122,17 @@ class Pipeline(unittest.TestCase):
         altered = self.chart.copy()
         altered[:48, :, 2] = 255
         altered[-24:, :, 0] = 0
+        altered[:12, :] = 255
+        altered[-6:, :] = 0
         self.save(self.chart, altered)
         base, edit = self.rows()
         self.assertEqual(base["chroma_rms"], 0)
         self.assertGreater(edit["response_chroma_rms"], 10.)
         self.assertEqual(edit["extra_white_pct"], 10.)
         self.assertEqual(edit["extra_black_pct"], 5.)
+        self.assertEqual(edit["extra_all_white_pct"], 2.5)
+        self.assertEqual(edit["extra_all_black_pct"], 1.25)
+        self.assertEqual(edit["lr_all_black_pct"], 0.)
 
     def test_reject_wrong_series_and_incomplete_input(self):
         self.save(self.chart, self.chart[1:])

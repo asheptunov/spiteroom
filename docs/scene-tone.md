@@ -119,6 +119,9 @@ overwrite an existing file.
   the two color differences R−Y and B−Y. Response scores compare signed
   changes from each renderer's own default. Default response is blank.
 - Black and white percentages count pixels with any channel at 0 or 255.
+  The `all_black_pct` and `all_white_pct` columns require all three channels
+  to reach the same endpoint. A saturated red can trip both single-channel
+  checks while retaining visible color and detail.
   Extra clipping counts pixels where only the engine hits that endpoint.
   These are display-value proxies and can include JPEG artifacts.
 - Halo widths estimate overshoot at horizontal or vertical steps selected

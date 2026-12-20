@@ -108,11 +108,13 @@ def compare(ref0, engine0, ref, engine):
             sums["chroma"] += np.sum((delta - diff) ** 2, dtype=np.float64) / 2
             sums["response_chroma"] += np.sum((delta - old - response) ** 2, dtype=np.float64) / 2
         for name, endpoint in (("black", 0), ("white", 255)):
-            lr = (a[mid] == endpoint).any(axis=2)
-            out = (b[mid] == endpoint).any(axis=2)
-            sums["lr_" + name] += np.count_nonzero(lr)
-            sums[name] += np.count_nonzero(out)
-            sums["extra_" + name] += np.count_nonzero(out & ~lr)
+            ref_hit, engine_hit = a[mid] == endpoint, b[mid] == endpoint
+            for key, reduce in ((name, np.any), ("all_" + name, np.all)):
+                lr = reduce(ref_hit, axis=2)
+                out = reduce(engine_hit, axis=2)
+                sums["lr_" + key] += np.count_nonzero(lr)
+                sums[key] += np.count_nonzero(out)
+                sums["extra_" + key] += np.count_nonzero(out & ~lr)
     metrics = dict(overlap_pct=100 * coverage, pixels=n, edge_samples=len(widths))
     for name, total in sums.items():
         if "chroma" in name:
@@ -215,7 +217,9 @@ def report(rows):
             groups[row["engine"], row["split"], camera, row["case"]].append(row)
     fields = ("correlation", "overlap_pct", "luma_mae", "response_mae", "chroma_rms",
               "response_chroma_rms", "black_pct", "white_pct", "lr_black_pct", "lr_white_pct",
-              "extra_black_pct", "extra_white_pct", "edge_samples", "lr_halo_p95_px", "engine_halo_p95_px",
+              "extra_black_pct", "extra_white_pct", "all_black_pct", "all_white_pct",
+              "lr_all_black_pct", "lr_all_white_pct", "extra_all_black_pct", "extra_all_white_pct",
+              "edge_samples", "lr_halo_p95_px", "engine_halo_p95_px",
               "extra_halo_p95_px", "render_ms", "evaluation_ms")
     print("engine split camera case accepted/total", *fields)
     for group, subset in sorted(groups.items()):
