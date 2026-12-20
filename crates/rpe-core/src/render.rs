@@ -59,6 +59,7 @@ use crate::raw::DecodedRaw;
 
 mod chroma;
 pub use chroma::render_chroma_working;
+pub mod highlight_recovery;
 mod luma_candidate;
 mod manual;
 use manual::ManualNr;
