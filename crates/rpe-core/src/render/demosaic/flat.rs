@@ -6,6 +6,8 @@ use super::smoothstep;
 #[derive(Default)]
 pub(super) struct Kernel {
     planes: [Vec<(isize, f32)>; 3],
+    weights: [f32; 3],
+    corner: usize,
     adjacent: Vec<(isize, isize)>,
     lines: [[Vec<isize>; 2]; 2],
 }
@@ -19,14 +21,19 @@ pub(super) struct Estimate {
 
 impl Kernel {
     pub fn new(pitch: isize, at: impl Fn(isize, isize) -> usize) -> Self {
-        let mut result = Self::default();
         let r = super::RADIUS;
+        let mut result = Self {
+            corner: (r * (pitch + 1)) as usize,
+            ..Self::default()
+        };
         let tent = |d: isize| (r + 1 - d.abs()) as f32;
         for y in -r..=r {
             for x in -r..=r {
                 let color = at(x, y);
                 let offset = y * pitch + x;
-                result.planes[color].push((offset, tent(x) * tent(y)));
+                let weight = tent(x) * tent(y);
+                result.planes[color].push((offset, weight));
+                result.weights[color] += weight;
                 if color != 1 {
                     if y == 0 {
                         result.lines[0][color / 2].push(offset);
@@ -49,6 +56,17 @@ impl Kernel {
     }
 
     pub fn estimate(&self, data: &[f32], i: usize, own: usize) -> Estimate {
+        // The active sensor area is a rectangle. Two opposite corners
+        // inside it guarantee that every tap is present, even in the
+        // halo of a requested crop. Keep summation order identical.
+        if data[i - self.corner] != super::OUTSIDE && data[i + self.corner] != super::OUTSIDE {
+            self.measure::<true>(data, i, own)
+        } else {
+            self.measure::<false>(data, i, own)
+        }
+    }
+
+    fn measure<const FULL: bool>(&self, data: &[f32], i: usize, own: usize) -> Estimate {
         let at = |offset| data[i.wrapping_add_signed(offset)];
         let mut estimate = Estimate::default();
         let mut var = [0.0f32; 3];
@@ -64,13 +82,22 @@ impl Kernel {
             let (mut weight, mut sum, mut square) = (0., 0., 0.);
             for &(offset, w) in plane {
                 let value = at(offset);
-                if value != super::OUTSIDE {
+                if FULL || value != super::OUTSIDE {
                     sum += w * value;
                     square += w * value * value;
-                    weight += w;
-                    lo = lo.min(value);
-                    hi = hi.max(value);
+                    if !FULL {
+                        weight += w;
+                    }
+                    if value < lo {
+                        lo = value;
+                    }
+                    if value > hi {
+                        hi = value;
+                    }
                 }
+            }
+            if FULL {
+                weight = self.weights[c];
             }
             let m = sum / weight;
             estimate.mean[c] = m;
@@ -87,10 +114,15 @@ impl Kernel {
         let (mut energy, mut count) = (0., 0.);
         for &(a, b) in &self.adjacent {
             let (u, v) = (at(a), at(b));
-            if u != super::OUTSIDE && v != super::OUTSIDE {
+            if FULL || (u != super::OUTSIDE && v != super::OUTSIDE) {
                 energy += (u - v).powi(2);
-                count += 1.;
+                if !FULL {
+                    count += 1.;
+                }
             }
+        }
+        if FULL {
+            count = self.adjacent.len() as f32;
         }
         let ratio = (energy + 1e-6) / (2. * count * var[1] + 1e-6);
         estimate.flat = (1. - smoothstep(0.023, 0.045, deviation)) * smoothstep(0.24, 0.64, ratio);
@@ -144,5 +176,55 @@ impl Kernel {
         let mut target = [means[axis][0], green, means[axis][1]];
         target[own] = data[i];
         (target, weight)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interior_statistics_match_the_boundary_path_bit_for_bit() {
+        let cfa = b"GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
+        let radius = super::super::RADIUS;
+        let pitch = 2 * radius + 1;
+        let center = (pitch * pitch / 2) as usize;
+        for phase in 0..36 {
+            let at = |dx: isize, dy: isize| {
+                let x = (phase % 6 + dx).rem_euclid(6);
+                let y = (phase / 6 + dy).rem_euclid(6);
+                match cfa[(6 * y + x) as usize] {
+                    b'R' => 0,
+                    b'G' => 1,
+                    _ => 2,
+                }
+            };
+            let kernel = Kernel::new(pitch, at);
+            let own = at(0, 0);
+            let bits = |e: Estimate| {
+                (
+                    e.mean.map(f32::to_bits),
+                    e.span.map(f32::to_bits),
+                    e.flat.to_bits(),
+                )
+            };
+            for amplitude in [0., 0.006, 0.04, 0.3] {
+                let mut data: Vec<_> = (0..pitch * pitch)
+                    .map(|i| {
+                        let u = ((i * 29 + i * i * 17) % 103) as f32 / 51. - 1.;
+                        0.002 + u * amplitude
+                    })
+                    .collect();
+                for edge in [false, true] {
+                    if edge {
+                        data[..pitch as usize].fill(super::super::OUTSIDE);
+                    }
+                    assert_eq!(
+                        bits(kernel.estimate(&data, center, own)),
+                        bits(kernel.measure::<false>(&data, center, own))
+                    );
+                }
+            }
+        }
     }
 }

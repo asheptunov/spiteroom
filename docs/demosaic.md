@@ -67,6 +67,12 @@ camera RGB in bands of up to 32 sensor rows before applying preview edits.
 This uses an extra RGB strip per worker without a native-resolution image
 or native denoise planes. Exposure and tone drags reuse the finished head.
 
+All strips share the sample offsets for one sensor pattern and row stride.
+On X-Trans, two opposite corners inside the rectangular render area guarantee
+that all 9×9 samples are available. Those neighborhoods use precomputed
+weight sums. Others skip missing samples and sum the remaining weights.
+Both paths accumulate samples in the same order, including in zoom windows.
+
 The diagnostic `rpe_core::render::demosaic::working_image` explicitly
 requests the edge-aware head regardless of the edit. It requires a
 full-resolution Bayer or X-Trans mosaic. Cancellation yields `Ok(None)`.
