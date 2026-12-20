@@ -73,6 +73,45 @@ def edges(base, ref, engine, offset, count):
     return widths
 
 
+def texture_statistics(lr0, lr, engine0, engine, offset, count):
+    """Accumulate two within-renderer detail slopes over common textured pixels."""
+    start = max(3, offset)
+    stop = min(len(lr0) - 3, offset + count)
+    if start >= stop or lr0.shape[1] < 7:
+        return np.zeros(5)
+
+    def box(image):
+        # Valid 7x7 centers only. The existing halo padding supplies adjacent
+        # rows across strip boundaries. Double precision keeps flat patches flat.
+        part = image[start - 3:stop + 3]
+        sums = np.pad(part, ((1, 0), (1, 0))).cumsum(0, dtype=np.float64)
+        sums = (sums[7:] - sums[:-7]).cumsum(1)
+        return (sums[:, 7:] - sums[:, :-7]) / 49
+
+    def detail(image):
+        return image[start:stop, 3:-3] - box(image)
+
+    def baseline(image):
+        mean = box(image)
+        variance = box(image ** 2) - mean ** 2
+        center = image[start:stop, 3:-3]
+        residual = center - mean
+        use = ((center > 10) & (center < 245) &
+               (variance > 1.5 ** 2) & (variance < 18 ** 2) &
+               (np.abs(residual) > 1) & (np.abs(residual) < 18))
+        return residual, use
+
+    a, left = baseline(lr0)
+    b, right = baseline(engine0)
+    keep = left & right
+    n = np.count_nonzero(keep)
+    if not n:
+        return np.zeros(5)
+    a, b = a[keep], b[keep]
+    return np.array([n, np.sum(a * detail(lr)[keep]), np.sum(a * a),
+                     np.sum(b * detail(engine)[keep]), np.sum(b * b)])
+
+
 def compare(ref0, engine0, ref, engine):
     """Accumulate errors on the full native overlap in bounded strips."""
     x, y, w, h = overlap(ref.size, engine0)
@@ -81,6 +120,7 @@ def compare(ref0, engine0, ref, engine):
     if coverage < .9:
         raise Unsupported("less than 90% native overlap")
     sums = defaultdict(float)
+    texture = np.zeros(5)
     widths = []
     baseline = ref is ref0
     step = max(1, min(256, 1_000_000 // w))
@@ -97,6 +137,8 @@ def compare(ref0, engine0, ref, engine):
         ya, yb = luma(a), luma(b)
         ya0, yb0 = (ya, yb) if baseline else (luma(a0), luma(b0))
         widths.extend(edges(ya0, ya, yb, pad, count))
+        if not baseline:
+            texture += texture_statistics(ya0, ya, yb0, yb, pad, count)
         mid = slice(pad, pad + count)
         diff = (yb - ya)[mid]
         response = diff - (yb0 - ya0)[mid]
@@ -125,6 +167,14 @@ def compare(ref0, engine0, ref, engine):
             metrics[name + "_pct"] = 100 * total / n
     if baseline:
         metrics.update(response_mae=None, response_chroma_rms=None)
+    else:
+        n_samples, lr_cross, lr_energy, engine_cross, engine_energy = texture
+        metrics["texture_samples"] = int(n_samples)
+        if n_samples >= 100:
+            target = float(lr_cross / lr_energy)
+            actual = float(engine_cross / engine_energy)
+            metrics.update(lr_texture_gain=target, engine_texture_gain=actual,
+                           texture_gain_error=abs(actual - target))
     if len(widths) >= MIN_EDGES:
         lr, out = np.asarray(widths).T
         for key, values in (("lr", lr), ("engine", out), ("extra", np.maximum(0, out - lr))):
@@ -220,7 +270,8 @@ def report(rows):
               "extra_black_pct", "extra_white_pct", "all_black_pct", "all_white_pct",
               "lr_all_black_pct", "lr_all_white_pct", "extra_all_black_pct", "extra_all_white_pct",
               "edge_samples", "lr_halo_p95_px", "engine_halo_p95_px",
-              "extra_halo_p95_px", "render_ms", "evaluation_ms")
+              "extra_halo_p95_px", "texture_samples", "lr_texture_gain",
+              "engine_texture_gain", "texture_gain_error", "render_ms", "evaluation_ms")
     print("engine split camera case accepted/total", *fields)
     for group, subset in sorted(groups.items()):
         ok = [r for r in subset if r["status"] == "ok"]
