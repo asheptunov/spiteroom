@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rawler::decoders::{FormatHint, WellKnownIFD};
+use rawler::decoders::{Decoder, FormatHint, WellKnownIFD};
 use rawler::formats::tiff::Value;
 use rawler::rawsource::RawSource;
 use rawler::tags::DngTag;
@@ -23,22 +23,28 @@ pub fn dng_baseline_exposure(path: &Path) -> Result<Option<f32>> {
             path: path.to_path_buf(),
             reason: e.to_string(),
         })?;
-        if !matches!(decoder.format_hint(), FormatHint::DNG) {
-            return Ok(None);
-        }
-        let tags = decoder
-            .ifd(WellKnownIFD::VirtualDngRootTags)
-            .map_err(|e| CoreError::Decode(e.to_string()))?;
-        let entry = tags
-            .as_ref()
-            .and_then(|ifd| ifd.get_entry(DngTag::BaselineExposure));
-        let Some(Value::SRational(values)) = entry.map(|entry| &entry.value) else {
-            return Ok(None);
-        };
-        Ok(match values.as_slice() {
-            [r] if r.d != 0 => Some(r.n as f32 / r.d as f32),
-            _ => None,
-        })
+        baseline_ev(decoder.as_ref())
+    })
+}
+
+/// Reuse the active decoder on the render path. Rawler 0.7.2 copies
+/// BaselineExposure to this IFD and leaves the mosaic unscaled.
+pub(super) fn baseline_ev(decoder: &dyn Decoder) -> Result<Option<f32>> {
+    if !matches!(decoder.format_hint(), FormatHint::DNG) {
+        return Ok(None);
+    }
+    let tags = decoder
+        .ifd(WellKnownIFD::VirtualDngRootTags)
+        .map_err(|e| CoreError::Decode(e.to_string()))?;
+    let entry = tags
+        .as_ref()
+        .and_then(|ifd| ifd.get_entry(DngTag::BaselineExposure));
+    let Some(Value::SRational(values)) = entry.map(|entry| &entry.value) else {
+        return Ok(None);
+    };
+    Ok(match values.as_slice() {
+        [r] if r.d != 0 => Some(r.n as f32 / r.d as f32),
+        _ => None,
     })
 }
 

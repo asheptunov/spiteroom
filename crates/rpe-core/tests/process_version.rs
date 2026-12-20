@@ -38,6 +38,7 @@ fn process_version_round_trips_legacy_edits_and_pixels() {
         width: 32,
         height: 16,
         samples: (0..512).map(|i| i * 8).collect(),
+        dng_baseline_ev: None,
         as_shot_estimate: Default::default(),
     };
     let renderer = CpuRenderer::default();

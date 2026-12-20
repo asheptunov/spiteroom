@@ -150,6 +150,7 @@ fn mask_before_hold_switches_rendered_output_without_mutating_the_session() {
         width: 16,
         height: 16,
         samples: vec![1000; 16 * 16],
+        dng_baseline_ev: None,
         as_shot_estimate: Default::default(),
     };
     let render = |settings: &DevelopSettings| {

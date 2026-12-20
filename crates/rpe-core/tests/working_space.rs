@@ -191,6 +191,7 @@ fn linear_profile_renders_synthetic_bayer_colorchecker() {
         width: 24,
         height: 16,
         samples,
+        dng_baseline_ev: None,
         as_shot_estimate: Default::default(),
     };
     let settings = DevelopSettings {

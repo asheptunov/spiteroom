@@ -45,6 +45,7 @@ fn noisy_chart(amplitude: f64) -> DecodedRaw {
         width: WIDTH,
         height: PATCH,
         samples,
+        dng_baseline_ev: None,
         as_shot_estimate: Default::default(),
         metadata: ImageMetadata {
             make: "Synthetic".into(),

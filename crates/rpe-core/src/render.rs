@@ -1895,6 +1895,27 @@ struct BaseLook {
     mono: Option<[f32; 3]>,
 }
 
+impl DecodedRaw {
+    /// V2 linear-light gain. Pass the resolved profile's exposure, including
+    /// any monochrome compensation, once. Linear bypasses the entire look.
+    /// File compensation never changes the user's slider or sensor samples.
+    pub fn v2_exposure_gain(&self, settings: &DevelopSettings, profile_ev: f32) -> f32 {
+        let base = match settings.profile {
+            Profile::Linear => return 2.0f32.powf(settings.exposure),
+            Profile::Camera | Profile::Monochrome => profile_ev + settings.exposure,
+        };
+        if let Some(ev) = self.dng_baseline_ev {
+            let gain = 2.0f32.powf(base + ev);
+            // An extreme signed rational can overflow or underflow the
+            // multiplier. Ignore that tag as we do an invalid denominator.
+            if gain.is_normal() {
+                return gain;
+            }
+        }
+        2.0f32.powf(base)
+    }
+}
+
 impl BaseLook {
     fn for_profile(profile: Profile, calib: &Calibration) -> BaseLook {
         let camera = || BaseLook {

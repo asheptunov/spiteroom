@@ -52,6 +52,9 @@ pub struct DecodedRaw {
     pub height: usize,
     /// One sample per photosite (CFA/Bayer mosaic), already in u16.
     pub samples: Vec<u16>,
+    /// File-level DNG BaselineExposure in stops. Kept separate from the
+    /// untouched sensor samples, profile compensation and user adjustments.
+    pub dng_baseline_ev: Option<f32>,
     /// Lazily computed [`Self::as_shot_temp_tint`] (the CCT-model grid search
     /// is ~ms of work; renders re-run per slider tick, so cache per image).
     pub as_shot_estimate: OnceLock<(f32, f32)>,
@@ -183,6 +186,8 @@ fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
         width: raw.width,
         height: raw.height,
         samples,
+        // Optional render metadata must never prevent decoding a legacy edit.
+        dng_baseline_ev: dng::baseline_ev(decoder.as_ref()).unwrap_or(None),
         as_shot_estimate: OnceLock::new(),
     })
 }

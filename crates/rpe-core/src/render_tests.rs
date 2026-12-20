@@ -236,6 +236,7 @@ fn synth_raw(
         width: w,
         height: h,
         samples,
+        dng_baseline_ev: None,
         as_shot_estimate: Default::default(),
     }
 }

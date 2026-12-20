@@ -44,6 +44,7 @@ fn caches(width: usize, supported: bool) -> Caches {
                 samples: (0..width * 32)
                     .map(|i| 1800 + ((i * 37) % 900) as u16)
                     .collect(),
+                dng_baseline_ev: None,
                 as_shot_estimate: Default::default(),
             },
         )),

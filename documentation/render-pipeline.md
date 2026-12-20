@@ -75,8 +75,14 @@ default look — every constant of which lives in **`Calibration`**
 (`calibration.rs`) and was **fit against Lightroom reference exports** by
 `examples/calibrate.rs` — is:
 
-- **Baseline exposure** (`base_exposure_ev`) — a linear gain folded in with the
-  user's exposure slider, analogous to a DNG profile's `BaselineExposure`.
+- **Profile exposure** (`base_exposure_ev`) is the fitted Camera compensation.
+  Monochrome adds its own offset. V1 combines the resolved profile exposure
+  with the user's slider. The V2 gain helper also adds the signed DNG
+  `BaselineExposure` (50730) once, before exponentiating the sum in stops.
+  The Linear profile uses only the slider. Missing or malformed tags leave
+  the gain unchanged. Rawler 0.7.2 returns unscaled samples, and decode
+  stores the tag on `DecodedRaw` without changing any edit. The embedded
+  profile's separate `BaselineExposureOffset` (51109) is ignored.
 - **Base tone curve** (`base_curve`) — a monotone cubic spline through fixed
   knot positions (`BASE_CURVE_XS`), applied per display-referred channel (so it
   also carries the gentle saturation a camera look has).
