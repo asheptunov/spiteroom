@@ -11,8 +11,10 @@ fn settings(amount: f32) -> DevelopSettings {
     s
 }
 
-fn request(s: DevelopSettings) -> Request {
+pub(super) fn request(s: DevelopSettings) -> Request {
     Request {
+        window: None,
+        reuse_base: None,
         screen: None,
         catalog: None,
         generation: 1,
@@ -29,7 +31,7 @@ fn request(s: DevelopSettings) -> Request {
     }
 }
 
-fn caches(width: usize, supported: bool) -> Caches {
+pub(super) fn caches(width: usize, supported: bool) -> Caches {
     let mut metadata = crate::smoke_helpers::fake_asset().metadata;
     metadata.width = width as u32;
     metadata.height = 32;
@@ -122,7 +124,7 @@ fn real_model_worker_keeps_full_image_and_applies_latest_edits_when_configured()
     tx.send(req.clone()).unwrap();
     let first = responses.recv_timeout(Duration::from_secs(15)).unwrap();
     assert!(first.finished && !first.status_only);
-    assert_eq!(first.result.as_ref().unwrap().0.width, 32);
+    assert_eq!(first.result.unwrap().whole().0.width, 32);
     assert_ne!(first.denoise, DenoiseStatus::Applied);
     req.cancel.store(true, Ordering::Relaxed);
     req.retry_ai = false;
@@ -310,11 +312,11 @@ fn worker_delivers_proxy_then_full_resolution_despite_missing_model() {
     tx.send(request(settings(50.0))).unwrap();
     let proxy = rx.recv_timeout(Duration::from_secs(30)).unwrap();
     assert!(!proxy.finished);
-    assert!(proxy.result.unwrap().2 > 1);
+    assert!(proxy.result.unwrap().whole().2 > 1);
     let full = rx.recv_timeout(Duration::from_secs(30)).unwrap();
     assert!(full.finished);
     assert!(matches!(full.denoise, DenoiseStatus::Unavailable(_)));
-    let (image, _, ds, _, _) = full.result.unwrap();
+    let (image, _, ds, _, _) = full.result.unwrap().whole();
     assert_eq!(ds, 1);
     assert_eq!(image.width, 1024);
     drop(tx);
@@ -348,7 +350,10 @@ fn proxy_does_not_finish_request_and_failure_remains_visible_after_full_image() 
         responses
             .send(Response {
                 generation: sent.generation,
-                result: Ok((image, hist, downsample, None, None)),
+                result: Ok(native::Frame::Whole(
+                    (image, hist, downsample, None, None),
+                    (2, 2),
+                )),
                 render_ms: 1.0,
                 finished,
                 status_only: false,
@@ -465,6 +470,7 @@ fn detail_panel_shows_reason_with_an_image_and_retry_preserves_edits() {
     let (mut preview, _requests, responses) = super::tests::headless();
     preview.generation = 1;
     preview.requested = Some(RequestKey {
+        window: None,
         catalog: None,
         id,
         version,
@@ -483,7 +489,7 @@ fn detail_panel_shows_reason_with_an_image_and_retry_preserves_edits() {
     responses
         .send(Response {
             generation: 1,
-            result: Ok((image, hist, 1, None, None)),
+            result: Ok(native::Frame::Whole((image, hist, 1, None, None), (2, 2))),
             render_ms: 1.0,
             finished: true,
             status_only: false,

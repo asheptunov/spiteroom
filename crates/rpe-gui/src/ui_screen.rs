@@ -7,9 +7,10 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 
-struct Named {
-    label: String,
-    profile: Profile,
+pub(crate) struct Named {
+    pub(crate) label: String,
+    pub(crate) profile: Profile,
+    pub(crate) bytes: Vec<u8>,
 }
 
 #[derive(Clone, Default)]
@@ -39,7 +40,7 @@ enum Change {
     ClearProof,
 }
 
-fn profile_error(error: rpe_icc::Error) -> String {
+pub(crate) fn profile_error(error: rpe_icc::Error) -> String {
     use rpe_icc::Error;
     match error {
         Error::TooLarge => "Choose an RGB profile of 8 MiB or less.",
@@ -47,14 +48,14 @@ fn profile_error(error: rpe_icc::Error) -> String {
             "Choose a display profile. Use output profiles for soft proofing."
         }
         Error::MissingTable(_) => {
-            "This profile can’t use that color mapping. Try another proof intent or profile."
+            "This profile can’t use that color mapping. Try another intent or profile."
         }
         _ => "Couldn’t use this file. Choose a valid RGB ICC or ICM profile.",
     }
     .into()
 }
 
-fn load(path: PathBuf) -> Result<Arc<Named>, String> {
+pub(crate) fn load(path: PathBuf) -> Result<Arc<Named>, String> {
     let label = path
         .file_name()
         .unwrap_or_default()
@@ -69,7 +70,11 @@ fn load(path: PathBuf) -> Result<Arc<Named>, String> {
         .read_to_end(&mut bytes)
         .map_err(|_| "Couldn’t read this profile.")?;
     let profile = Profile::from_bytes(&bytes).map_err(profile_error)?;
-    Ok(Arc::new(Named { label, profile }))
+    Ok(Arc::new(Named {
+        label,
+        profile,
+        bytes,
+    }))
 }
 
 impl Choice {
@@ -106,6 +111,10 @@ impl Choice {
 }
 
 impl Screen {
+    pub(crate) fn proof(&self) -> Option<(Arc<Named>, bool)> {
+        Some((self.current.proof.clone()?, self.current.perceptual))
+    }
+
     pub(crate) fn active(&self) -> bool {
         self.current.display.is_some() || self.current.proof_enabled
     }
@@ -269,22 +278,7 @@ fn panel(screen: &mut Screen, ui: &mut Ui, picker: &impl Fn() -> Option<PathBuf>
             change = Some(Change::ClearProof);
         }
     });
-    let mut perceptual = choice.perceptual;
-    ui.horizontal(|ui| {
-        let help = "Choose how the proof profile maps colors into its available range.";
-        let label = ui.label("Proof intent").on_hover_text(help);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            crate::v2::dropdown("proof intent")
-                .selected_text(if perceptual { "Perceptual" } else { "Relative" })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut perceptual, false, "Relative");
-                    ui.selectable_value(&mut perceptual, true, "Perceptual");
-                })
-                .response
-                .labelled_by(label.id)
-                .on_hover_text(help);
-        });
-    });
+    let perceptual = intent_picker(ui, "Proof intent", choice.perceptual);
     if perceptual != choice.perceptual {
         change = Some(Change::Perceptual(perceptual));
     }
@@ -295,6 +289,25 @@ fn panel(screen: &mut Screen, ui: &mut Ui, picker: &impl Fn() -> Option<PathBuf>
         ui.colored_label(ui.visuals().error_fg_color, error);
         ui.label("The previous preview settings are still active.");
     }
+}
+
+pub(crate) fn intent_picker(ui: &mut Ui, title: &str, mut perceptual: bool) -> bool {
+    ui.horizontal(|ui| {
+        let help = "Choose how the profile maps colors into its available range.";
+        let label = ui.label(title).on_hover_text(help);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            crate::v2::dropdown(title)
+                .selected_text(if perceptual { "Perceptual" } else { "Relative" })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut perceptual, false, "Relative");
+                    ui.selectable_value(&mut perceptual, true, "Perceptual");
+                })
+                .response
+                .labelled_by(label.id)
+                .on_hover_text(help);
+        });
+    });
+    perceptual
 }
 
 #[cfg(test)]

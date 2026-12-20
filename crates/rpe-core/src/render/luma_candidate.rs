@@ -40,7 +40,7 @@ pub fn render_luma_candidate(
         (dx, dy, w.max(1), h.max(1))
     });
     let mut working = renderer
-        .working_image(raw, &padded, None)
+        .working_image_for_settings(raw, &padded, settings, None)
         .expect("uncancelled render");
     let planes = working.denoise.take().expect("1:1 head");
     filter(&mut working, &planes, settings, &renderer.calibration, raw);
@@ -83,6 +83,11 @@ pub fn render_luma_working(
             .render_working_checked(working, raw, settings, None)?
             .expect("uncancelled render"));
     }
+    // Match the head before baking the filter. A late replacement would
+    // discard the filtered samples when switching reconstruction.
+    let head =
+        demosaic::matching(renderer, working, raw, settings, None).expect("uncancelled render");
+    let working = head.as_ref();
     let planes = working.denoise.as_ref().expect("1:1 head");
     let mut filtered = WorkingImage {
         cam: working.cam.clone(),
@@ -120,12 +125,13 @@ fn filter(
             }
         });
     drop(color);
+    let spectrum = dct::Spectrum::new(work, raw, settings.process_version);
     dct::smooth(
         &mut work.cam,
         width,
         (x0, y0),
         planes.neutral_gains(),
         manual::Luminance::new(settings, None),
-        raw.metadata.cfa_dims() == (6, 6),
+        spectrum,
     );
 }

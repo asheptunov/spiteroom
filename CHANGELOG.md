@@ -9,23 +9,27 @@ SemVer with `vX.Y.Z` Git tags.
 ### Added
 
 - Develop: In V2, import a DCP profile and apply it to photos taken with the matching camera model.
-- Develop: Use Display and soft proof to preview how an RGB output profile changes colors without changing your edits.
+- Develop: Preview colors with Display and soft proof, then choose Use proof profile in Export to convert JPEGs and embed the profile.
 - Develop: In V2, use Color Detail to preserve fine color edges and Color Smoothness to reduce larger patches of color noise.
 - Develop: Choose Use V2 above Profile to preview noise reduction at any zoom and preserve more fine detail when smoothing noise.
 - Develop: In V2, use Adaptive tone to recover highlights and lift shadows, and adjust Luminance Detail and Luminance Contrast to preserve texture.
 - Develop: In V2, use Camera tone to brighten photos when an imported DCP profile has no tone curve.
+- Develop: In V2, use Adaptive Dehaze to bring out distant detail while preserving contrast in clearer areas.
+- Develop: In V2, turn on Recover fine detail to reduce false color along fine edges in Bayer and X-Trans RAW photos.
 - Develop: In V2, turn on Precision sharpening to bring out fine texture with fewer halos around edges.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 
 ### Changed
 
 - Develop: V2 manual noise reduction reduces color spill where bright subjects meet darker backgrounds.
+- Develop: At 1:1, see noise reduction changes sooner when you adjust Luminance or Color on large photos.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
 
 ### Fixed
 
+- Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 
 ## 0.5.0 - 2026-12-05

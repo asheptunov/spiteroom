@@ -35,6 +35,8 @@ fn dcp_worker_reuses_the_head_but_checks_profiles_for_each_edit() {
     });
     let run = |generation, ds, sharpen_mask| {
         tx.send(Request {
+            window: None,
+            reuse_base: None,
             screen: None,
             catalog: Some(catalog.clone()),
             generation,
@@ -53,7 +55,7 @@ fn dcp_worker_reuses_the_head_but_checks_profiles_for_each_edit() {
         let reply = responses.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(reply.generation, generation);
         assert!(reply.finished);
-        reply.result
+        reply.result.map(native::Frame::whole)
     };
     for (n, ds) in [(1, 2), (2, 1)] {
         let (image, _, scale, mask, _) = run(n, ds, false).unwrap();
@@ -176,6 +178,101 @@ fn a_burst_of_edits_bumps_generation_and_cancels_the_previous() {
 }
 
 #[test]
+fn edge_demosaic_replaces_cached_heads_and_keeps_ai_input_standard() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chart.dng");
+    std::fs::write(&path, rpe_core::test_support::dcp_pair().0).unwrap();
+    let renderer = CpuRenderer::default();
+    let mut caches = Caches::default();
+    caches.ensure_decoded(ID, &path).unwrap();
+    let mut req = Request {
+        window: None,
+        reuse_base: None,
+        screen: None,
+        catalog: None,
+        generation: 1,
+        id: ID,
+        path,
+        settings: DevelopSettings::default(),
+        downsample: None,
+        sharpen_mask: false,
+        mask_overlay: None,
+        cancel: Arc::new(AtomicBool::new(false)),
+        retry_ai: false,
+        download_ai: false,
+        cancel_ai: false,
+    };
+    req.settings.upgrade_process();
+    for enabled in [false, true, false, true] {
+        req.settings.edge_demosaic = enabled;
+        for ds in [2, 1] {
+            let (img, _, _, _, _) = render_pass(&renderer, &mut caches, &req, ds)
+                .unwrap()
+                .unwrap();
+            let raw = &caches.decoded.as_ref().unwrap().2;
+            let head = &caches.heads.iter().find(|(_, d, _)| *d == ds).unwrap().2;
+            assert!(head.matches_demosaic(raw, &req.settings));
+            let expected = renderer
+                .working_image_for_settings(
+                    raw,
+                    &RenderParams {
+                        downsample: ds,
+                        region: None,
+                    },
+                    &req.settings,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(head.camera_rgb(), expected.camera_rgb());
+            assert!(
+                renderer
+                    .render_working(&expected, raw, &req.settings, None)
+                    .unwrap()
+                    == img
+            );
+        }
+        assert_eq!(caches.heads.len(), 2);
+    }
+    let address = caches
+        .heads
+        .iter()
+        .find(|(_, ds, _)| *ds == 1)
+        .unwrap()
+        .2
+        .camera_rgb()
+        .as_ptr();
+    req.settings.exposure = 0.5;
+    render_pass(&renderer, &mut caches, &req, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        address,
+        caches
+            .heads
+            .iter()
+            .find(|(_, ds, _)| *ds == 1)
+            .unwrap()
+            .2
+            .camera_rgb()
+            .as_ptr()
+    );
+    req.settings.ai_denoise.enabled = true;
+    req.settings.ai_denoise.amount = 60.;
+    for ds in [2, 1] {
+        worker::render_pass_with_ai(&renderer, &mut caches, &req, ds, |_, _, _, _| None)
+            .unwrap()
+            .unwrap();
+        let raw = &caches.decoded.as_ref().unwrap().2;
+        assert!(caches
+            .heads
+            .iter()
+            .all(|(_, _, h)| h.matches_demosaic(raw, &req.settings)));
+    }
+    req.cancel.store(true, Ordering::Relaxed);
+    assert!(render_pass(&renderer, &mut caches, &req, 1).is_none());
+}
+
+#[test]
 fn process_change_and_undo_invalidate_preview_with_identical_sliders() {
     let ctx = Context::default();
     let (mut preview, requests, _responses) = headless();
@@ -276,7 +373,7 @@ fn stale_responses_are_ignored() {
     resp_tx
         .send(Response {
             generation: 2,
-            result: Ok((img, hist, 1, None, None)),
+            result: Ok(native::Frame::Whole((img, hist, 1, None, None), (1, 1))),
             render_ms: 1.0,
             finished: true,
             status_only: false,
@@ -298,6 +395,7 @@ fn accepted_response_exposes_matching_scalar_mask_coverage() {
     let path = PathBuf::from("unused.raw");
     preview.generation = 1;
     preview.requested = Some(RequestKey {
+        window: None,
         catalog: None,
         id: ID,
         version: 1,
@@ -316,19 +414,22 @@ fn accepted_response_exposes_matching_scalar_mask_coverage() {
     responses
         .send(Response {
             generation: 1,
-            result: Ok((
-                image,
-                histogram,
-                1,
-                Some((
-                    2,
-                    RenderedMaskCoverage {
-                        width: 2,
-                        height: 1,
-                        coverage: vec![0.25, 0.75],
-                    },
-                )),
-                None,
+            result: Ok(native::Frame::Whole(
+                (
+                    image,
+                    histogram,
+                    1,
+                    Some((
+                        2,
+                        RenderedMaskCoverage {
+                            width: 2,
+                            height: 1,
+                            coverage: vec![0.25, 0.75],
+                        },
+                    )),
+                    None,
+                ),
+                (2, 1),
             )),
             render_ms: 1.0,
             finished: true,
@@ -379,6 +480,8 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
         }
         req_tx
             .send(Request {
+                window: None,
+                reuse_base: None,
                 screen: None,
                 catalog: None,
                 generation: gen,
@@ -409,7 +512,7 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
             resp.render_ms >= 0.0,
             "every delivered response carries a real render duration"
         );
-        if let Ok((img, _, _, _, _)) = &resp.result {
+        if let Ok(native::Frame::Whole((img, _, _, _, _), _)) = &resp.result {
             if resp.generation == LAST {
                 let longest = img.width.max(img.height);
                 gen_last.push(longest);
@@ -479,6 +582,8 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         ..Default::default()
     };
     let request = |mask_overlay| Request {
+        window: None,
+        reuse_base: None,
         screen: None,
         catalog: None,
         generation: 1,
@@ -533,7 +638,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
             rgba: vec![0, 0, 0, 255],
         };
         let hist = img.histogram(HISTOGRAM_BINS);
-        Ok((img, hist, 1, None, None))
+        Ok(native::Frame::Whole((img, hist, 1, None, None), (1, 1)))
     };
 
     // Proxy pass lands first, then the full pass — both for the same
@@ -572,6 +677,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
 fn request_key_is_path_sensitive() {
     let settings = DevelopSettings::default();
     let old = RequestKey {
+        window: None,
         catalog: None,
         id: 7,
         version: 1,
@@ -582,6 +688,7 @@ fn request_key_is_path_sensitive() {
         mask_overlay: None,
     };
     let new = RequestKey {
+        window: None,
         catalog: None,
         id: 7,
         version: 1,
@@ -599,6 +706,7 @@ fn request_key_is_path_sensitive() {
 fn request_key_is_mask_overlay_sensitive() {
     let settings = DevelopSettings::default();
     let base = RequestKey {
+        window: None,
         catalog: None,
         id: 7,
         version: 1,
@@ -628,6 +736,7 @@ fn request_key_is_version_sensitive() {
     let settings = DevelopSettings::default();
     let path = PathBuf::from("/photos/shared.arw");
     let primary = RequestKey {
+        window: None,
         catalog: None,
         id: 7,
         version: 1,
@@ -638,6 +747,7 @@ fn request_key_is_version_sensitive() {
         mask_overlay: None,
     };
     let alternative = RequestKey {
+        window: None,
         catalog: None,
         id: 7,
         version: 2,
@@ -669,6 +779,7 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
     // Simulate a finished render for version 1.
     lp.generation = 1;
     lp.requested = Some(RequestKey {
+        window: None,
         catalog: None,
         id: ID,
         version: 1,
@@ -687,7 +798,7 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
     resp_tx
         .send(Response {
             generation: 1,
-            result: Ok((img, hist, 4, None, None)),
+            result: Ok(native::Frame::Whole((img, hist, 4, None, None), (8, 8))),
             render_ms: 1.0,
             finished: true,
             status_only: false,
@@ -744,7 +855,7 @@ fn pending_uncrop_cannot_mislabel_an_already_cropped_refinement() {
     responses
         .send(Response {
             generation: preview.generation,
-            result: Ok((image, hist, 1, None, None)),
+            result: Ok(native::Frame::Whole((image, hist, 1, None, None), (1, 1))),
             render_ms: 1.,
             finished: true,
             status_only: false,

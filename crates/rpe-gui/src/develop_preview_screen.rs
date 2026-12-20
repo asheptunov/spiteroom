@@ -12,12 +12,22 @@ pub(crate) fn set_screen(preview: &mut LivePreview, transform: Option<rpe_icc::T
     preview.texture = None;
     preview.shown = None;
     preview.shown_rgba = None;
-    preview.shown_geometry = None;
+    preview.native = Default::default();
     preview.shown_downsample = None;
     preview.shown_mask_overlay = None;
     preview.histogram = None;
     preview.status.error = None;
     preview.status.screen = transform;
+}
+
+pub(super) fn converter(
+    transform: &rpe_icc::Transform,
+) -> impl Fn(&[f32], &mut [f32]) -> rpe_core::Result<()> + Sync + '_ {
+    move |src, dst| {
+        transform
+            .apply(src, dst)
+            .map_err(|e| rpe_core::CoreError::OutputColor(e.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -55,7 +65,7 @@ mod tests {
             responses
                 .send(Response {
                     generation,
-                    result: Ok((image, hist, 1, None, None)),
+                    result: Ok(native::Frame::Whole((image, hist, 1, None, None), (1, 1))),
                     render_ms: 1.,
                     finished: true,
                     status_only: false,

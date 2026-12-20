@@ -32,6 +32,38 @@ fn insert(cat: &Catalog, key: &str) -> (i64, i64) {
 }
 
 #[test]
+fn edge_demosaic_round_trips_through_history_reopen_and_restore() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("detail.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let (asset, version) = insert(&cat, "detail");
+    let off = cat.upgrade_process(version).unwrap().unwrap().develop;
+    let on = DevelopSettings {
+        edge_demosaic: true,
+        ..off.clone()
+    };
+    let enabled = cat
+        .commit_develop(version, &on, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    assert_eq!(enabled.action_key, "edge_demosaic");
+    assert_eq!(enabled.label, "Recover fine detail on");
+    drop(cat);
+
+    let cat = Catalog::open(&db).unwrap();
+    assert_eq!(cat.primary_version(asset).unwrap().develop, on);
+    let disabled = cat
+        .commit_develop(version, &off, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    assert_eq!(disabled.label, "Recover fine detail off");
+    assert_eq!(
+        cat.restore_history(version, enabled.id).unwrap().develop,
+        on
+    );
+}
+
+#[test]
 fn legacy_process_survives_history_restore_copy_and_reopen() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("legacy.rpedb");

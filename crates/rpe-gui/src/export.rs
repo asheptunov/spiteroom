@@ -17,10 +17,17 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::thread;
 
+use crate::ui_export_profile::Output;
 use egui::Context;
-use rpe_core::{decode, export, DevelopSettings, ExportFormat, RenderParams, Renderer};
+use rpe_core::{
+    decode, export, AiPlate, DevelopSettings, ExportFormat, ImageMetadata, RenderParams,
+    WorkingImage,
+};
+
+use crate::{denoise_job, denoise_preview};
 
 /// A stage of the export pipeline, reported by the worker as it starts each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,7 +89,23 @@ impl ExportOutcome {
         match (self.exported.as_slice(), self.failed.as_slice()) {
             ([one], []) => format!("exported {}", one.display()),
             (ok, []) => format!("exported {} image(s)", ok.len()),
-            (ok, bad) => format!("exported {}, {} failed", ok.len(), bad.len()),
+            (ok, [(src, reason), rest @ ..]) => {
+                let name = src.file_name().unwrap_or_default().to_string_lossy();
+                let failure = if name.is_empty() {
+                    format!("Export failed. {reason}")
+                } else {
+                    format!("Could not export {name}. {reason}")
+                };
+                if ok.is_empty() && rest.is_empty() {
+                    failure
+                } else {
+                    format!(
+                        "Exported {}, {} failed. {failure}",
+                        ok.len(),
+                        rest.len() + 1
+                    )
+                }
+            }
         }
     }
 }
@@ -145,7 +168,27 @@ impl Exporter {
 
     /// Spawn a worker that exports every job in `jobs` (with `format`) in order.
     /// A no-op if one is already running — the caller gates on [`is_busy`].
-    pub fn start(&mut self, ctx: &Context, jobs: Vec<ExportJob>, format: ExportFormat) {
+    pub fn start(
+        &mut self,
+        ctx: &Context,
+        jobs: Vec<ExportJob>,
+        format: ExportFormat,
+        profile: Option<Output>,
+        gate: Arc<denoise_job::DenoiseGate>,
+    ) {
+        self.start_with_plate(ctx, jobs, format, profile, move |head, metadata| {
+            denoise_job::export_plate(&gate, &rpe_ai::denoise_store::models_dir(), head, metadata)
+        });
+    }
+
+    fn start_with_plate(
+        &mut self,
+        ctx: &Context,
+        jobs: Vec<ExportJob>,
+        format: ExportFormat,
+        profile: Option<Output>,
+        infer: impl Fn(&WorkingImage, &ImageMetadata) -> Result<AiPlate, String> + Send + 'static,
+    ) {
         if self.in_flight.is_some() || jobs.is_empty() {
             return;
         }
@@ -161,7 +204,7 @@ impl Exporter {
                     let _ = tx.send(ExportMsg::Progress(Progress { done, total, phase }));
                     ctx.request_repaint();
                 };
-                match run_export(&job, format, report) {
+                match run_export(&job, format, profile.as_ref(), report, &infer) {
                     Ok(()) => outcome.exported.push(job.dest),
                     Err(e) => outcome.failed.push((job.src, e)),
                 }
@@ -206,21 +249,58 @@ impl Exporter {
 fn run_export(
     job: &ExportJob,
     format: ExportFormat,
+    profile: Option<&Output>,
     mut report: impl FnMut(ExportPhase),
+    infer: impl FnOnce(&WorkingImage, &ImageMetadata) -> Result<AiPlate, String>,
 ) -> Result<(), String> {
     report(ExportPhase::Decoding);
     let decoded = decode(&job.src).map_err(|e| e.to_string())?;
     report(ExportPhase::Rendering);
-    let out =
+    let renderer =
         rpe_catalog::dcp::renderer_for(job.catalog.as_deref(), &decoded, &job.src, &job.settings)
-            .map_err(|e| e.to_string())?
-            .render(&decoded, &job.settings, &RenderParams::full())
             .map_err(|e| e.to_string())?;
+    let mut head = renderer
+        .working_image_for_settings(&decoded, &RenderParams::full(), &job.settings, None)
+        .ok_or("Could not prepare the full-resolution photo.")?;
+    // Only an applied plate may bypass manual NR. Keep the ordinary path
+    // free of model access and avoid copying masks unless normalizing zero.
+    let mut settings = std::borrow::Cow::Borrowed(&job.settings);
+    if denoise_preview::requested(&settings) {
+        let plate = infer(&head, &decoded.metadata)?;
+        if !renderer.set_ai_plate(&mut head, Some(plate)) {
+            return Err("AI denoise returned the wrong image size.".into());
+        }
+    } else if settings.ai_denoise.enabled {
+        settings.to_mut().ai_denoise.enabled = false;
+    }
+    let image = match profile {
+        Some(p) => renderer.render_working_with_output(
+            &head,
+            &decoded,
+            &settings,
+            Some(&|src, dst| p.convert(src, dst)),
+            None,
+        ),
+        None => renderer.render_working_checked(&head, &decoded, &settings, None),
+    }
+    .map_err(|e| e.to_string())?
+    .ok_or("Could not render the photo.")?;
+    drop(head);
     report(ExportPhase::Encoding);
-    let bytes = export::encode(&out.image, format).map_err(|e| e.to_string())?;
+    let bytes = match (profile, format) {
+        (Some(p), ExportFormat::Jpeg { quality }) => {
+            export::encode_profiled_jpeg(&image, quality, p.bytes())
+        }
+        (None, _) => export::encode(&image, format),
+    }
+    .map_err(|e| e.to_string())?;
     report(ExportPhase::Writing);
     std::fs::write(&job.dest, bytes).map_err(|e| format!("writing {}: {e}", job.dest.display()))
 }
+
+#[cfg(test)]
+#[path = "export_profile_tests.rs"]
+mod profile_tests;
 
 /// An Exporter with a hand-driven worker end, so tests control exactly when
 /// each phase/outcome arrives without spawning a thread or rendering a RAW.
@@ -235,8 +315,13 @@ pub(crate) fn hand_driven() -> (Exporter, mpsc::Sender<ExportMsg>) {
 }
 
 #[cfg(test)]
+#[path = "export_denoise_tests.rs"]
+mod denoise_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use rpe_core::Renderer;
 
     #[test]
     fn dcp_export_matches_the_resolved_render_and_stops_before_writing_when_missing() {
@@ -266,14 +351,14 @@ mod tests {
             settings,
         };
         let jpeg = ExportFormat::Jpeg { quality: 94 };
-        run_export(&job, jpeg, |_| {}).unwrap();
+        run_export(&job, jpeg, None, |_| {}, |_, _| unreachable!()).unwrap();
         assert_eq!(
             std::fs::read(&job.dest).unwrap(),
             export::encode(&image, jpeg).unwrap()
         );
         std::fs::remove_file(dir.path().join("dcp-profiles").join(format!("{id}.dcp"))).unwrap();
         std::fs::write(&job.dest, b"prior file").unwrap();
-        assert!(run_export(&job, jpeg, |_| {})
+        assert!(run_export(&job, jpeg, None, |_| {}, |_, _| unreachable!())
             .unwrap_err()
             .contains("missing"));
         assert_eq!(std::fs::read(&job.dest).unwrap(), b"prior file");
@@ -352,7 +437,10 @@ mod tests {
         };
         tx.send(ExportMsg::Finished(outcome)).unwrap();
         let o = exporter.poll().expect("outcome");
-        assert_eq!(o.summary(), "exported 2, 1 failed");
+        assert_eq!(
+            o.summary(),
+            "Exported 2, 1 failed. Could not export c.arw. boom"
+        );
     }
 
     #[test]

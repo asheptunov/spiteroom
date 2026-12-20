@@ -263,6 +263,48 @@ fn precision_sharpening_uses_the_bound_profile_for_pixels_and_overlay() {
 }
 
 #[test]
+fn camera_tone_and_precision_overlay_follow_a_reconstruction_switch() {
+    let mut raw = raw();
+    for (i, pixel) in raw.samples.iter_mut().enumerate() {
+        let (x, y) = (i % raw.width, i / raw.width);
+        *pixel = (360 + ((x * 3 + y * 7 + x * y) % 17) * 16) as u16;
+    }
+    let cpu = renderer(&raw);
+    let mut settings = edit();
+    settings.dcp_camera_tone = true;
+    settings.float_sharpen = true;
+    settings.sharpen.amount = 75.;
+    settings.sharpen.masking = 35.;
+    settings.luma_nr = 40.;
+    for ds in [1, 2] {
+        let params = RenderParams {
+            downsample: ds,
+            region: None,
+        };
+        settings.edge_demosaic = false;
+        let cached = cpu.working_image(&raw, &params, None).unwrap();
+        let previous = cpu
+            .render_sharpen_mask(&cached, &raw, &settings, None)
+            .unwrap();
+        settings.edge_demosaic = true;
+        let current = cpu
+            .working_image_for_settings(&raw, &params, &settings, None)
+            .unwrap();
+        let mask = cpu
+            .render_sharpen_mask(&current, &raw, &settings, None)
+            .unwrap();
+        assert!(mask != previous);
+        assert!(
+            cpu.render_sharpen_mask(&cached, &raw, &settings, None)
+                .unwrap()
+                == mask
+        );
+        let photo = cpu.render(&raw, &settings, &params).unwrap().image;
+        assert!(cpu.render_working(&cached, &raw, &settings, None).unwrap() == photo);
+    }
+}
+
+#[test]
 fn adaptive_recovery_with_profile_matches_mask_zoom_and_export() {
     let raw = raw();
     let cpu = renderer(&raw);
@@ -363,5 +405,85 @@ fn full_and_cached_paths_apply_file_profile_and_user_exposure_once() {
                     .image
             );
         }
+    }
+}
+
+#[test]
+fn profiled_output_rebuilds_stale_heads_with_local_noise_and_haze() {
+    let mut raw = raw();
+    for (i, v) in raw.samples.iter_mut().enumerate() {
+        *v = (120 + (i % raw.width) * 29 + (i * 17 % 47)) as u16;
+    }
+    let cpu = renderer(&raw);
+    let mut mask = Mask::from_geometry(MaskGeometry::raster_from_coverage(2, 2, &[0., 1., 0., 1.]));
+    mask.adjustments.dehaze = -30.;
+    mask.adjustments.noise = 70.;
+    mask.adjustments.sharpness = 25.;
+    let mut settings = DevelopSettings {
+        dcp_camera_tone: true,
+        edge_demosaic: true,
+        float_sharpen: true,
+        spatial_dehaze: true,
+        dehaze: 45.,
+        adaptive_tone: true,
+        highlights: -65.,
+        shadows: 80.,
+        luma_nr: 35.,
+        masks: vec![mask],
+        ..edit()
+    };
+    settings.sharpen.amount = 60.;
+    let convert = |src: &[f32], dst: &mut [f32]| {
+        for (source, target) in src.iter().zip(dst) {
+            *target = source * 0.75;
+        }
+        Ok(())
+    };
+    for downsample in [1, 2] {
+        let params = RenderParams {
+            downsample,
+            region: None,
+        };
+        let stale = cpu.working_image(&raw, &params, None).unwrap();
+        let preview = cpu
+            .render_working_with_output(&stale, &raw, &settings, Some(&convert), None)
+            .unwrap()
+            .unwrap();
+        let export = cpu
+            .render_with_output(&raw, &settings, &params, None, Some(&convert))
+            .unwrap()
+            .image;
+        assert_eq!(preview, export);
+        let original = cpu.render(&raw, &settings, &params).unwrap().image;
+        assert_ne!(preview, original);
+        assert_eq!(
+            original,
+            cpu.render_working(&stale, &raw, &settings, None).unwrap()
+        );
+    }
+}
+
+#[test]
+fn adaptive_dehaze_uses_the_bound_profile_in_preview_and_export() {
+    let mut raw = raw();
+    for (i, v) in raw.samples.iter_mut().enumerate() {
+        *v = 150 + (i % raw.width) as u16 * 36;
+    }
+    let cpu = renderer(&raw);
+    let params = RenderParams::full();
+    let head = cpu.working_image(&raw, &params, None).unwrap();
+    for amount in [-55., 55.] {
+        let s = DevelopSettings {
+            spatial_dehaze: true,
+            dehaze: amount,
+            ..edit()
+        };
+        let restored = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
+        let preview = cpu.render_working(&head, &raw, &restored, None).unwrap();
+        assert_eq!(preview, cpu.render(&raw, &s, &params).unwrap().image);
+        assert_ne!(preview, cpu.render(&raw, &edit(), &params).unwrap().image);
+        assert!(CpuRenderer::default()
+            .render_working(&head, &raw, &s, None)
+            .is_none());
     }
 }

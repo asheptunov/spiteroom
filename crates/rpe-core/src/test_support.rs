@@ -7,6 +7,10 @@ use std::path::PathBuf;
 
 use crate::develop::{DevelopSettings, Profile, WhiteBalance};
 
+/// Fuji X-Trans 6×6 repeat, row-major, starting at a decoder-reported phase.
+/// The two mixed rows have opposite R/B ordering across their halves.
+pub const XTRANS: &str = "GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
+
 /// The dev-local `samples/` fixture directory at the workspace root, populated
 /// by `scripts/fetch-sample.sh` from the private `test-fixtures` release.
 pub fn samples_dir() -> PathBuf {

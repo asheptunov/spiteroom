@@ -126,21 +126,9 @@ impl RpeApp {
             });
             return;
         }
-        // While cropping, render the full frame (crop disabled) so the rect
-        // can be dragged back out to the original bounds; commit re-applies
-        // it. The downsample still follows the live zoom — only once a real
-        // render has reported full resolution: sizing off the embedded-JPEG
-        // stand-in would kick off a needlessly fine render on every photo
-        // switch.
-        //
-        // Every preview cache lookup below is also keyed on `version` —
-        // the active Develop version, not just the asset — so switching
-        // versions of the same photo never shows the previous version's
-        // stale render/histogram/before-texture (#276). `sync_working`
-        // guarantees `working_version` matches `active_id` by the time
-        // this runs; fall back to a version that can't match any cache
-        // entry if it's somehow unset yet (first frame after a load
-        // error), rather than aliasing version 0 with a real version.
+        // Disable the crop in the renderer while its overlay edits the full
+        // frame. Request an explicit zoom only once we know native dimensions.
+        // A fallback version must never alias another Develop version (#276).
         let version = self.develop.working_version.unwrap_or(-1);
         let cropping = self.crop_edit().is_some();
         let full_frame;
@@ -168,6 +156,20 @@ impl RpeApp {
                     .and_then(crate::ui_masking_list::display_index)
             })
             .flatten();
+        // The one gate for #245: a comparison shell reaches the renderer
+        // only from Edit/Versions. See [`Self::comparison`].
+        let compare = self.comparison();
+        // Comparison panes and interactive overlays use whole-frame coordinates.
+        // Keep both participants on their original matching render path.
+        let visible = if cropping
+            || self.mask_edit().is_some()
+            || compare.needs_before()
+            || self.preview_state.clip().any_visible()
+        {
+            None
+        } else {
+            self.preview_state.zoom().visible_window()
+        };
         self.preview_state.preview_mut().update(
             ctx,
             active_id,
@@ -175,6 +177,7 @@ impl RpeApp {
             &path,
             settings,
             PreviewOptions {
+                visible,
                 catalog: self.session.catalog.path(),
                 downsample,
                 sharpen_mask: mask_view,
@@ -183,9 +186,6 @@ impl RpeApp {
         );
 
         let mask_before_settings = self.mask_before_settings();
-        // The one gate for #245: a comparison shell reaches the renderer
-        // only from Edit/Versions. See [`Self::comparison`].
-        let compare = self.comparison();
         let before_settings =
             mask_before_settings.unwrap_or_else(|| before_compare_settings(self.develop.working()));
         if compare.needs_before() {

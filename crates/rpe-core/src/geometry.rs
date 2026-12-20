@@ -183,6 +183,38 @@ pub fn apply_orientation_scalar(
     (out, out_w, out_h)
 }
 
+/// Shared output-pixel mapping. Evaluate at global pixel centers even
+/// when rendering a small window so subpixel rounding matches export.
+pub(crate) struct CropSampler {
+    pub size: (usize, usize),
+    center: (f32, f32),
+    rotation: (f32, f32),
+}
+
+impl CropSampler {
+    pub fn new(width: usize, height: usize, crop: &Crop) -> Self {
+        let (w, h) = (width as f32, height as f32);
+        let crop_w = (crop.width * w).max(1.);
+        let crop_h = (crop.height * h).max(1.);
+        Self {
+            size: (crop_w.round() as usize, crop_h.round() as usize),
+            center: (crop.x * w + crop_w / 2., crop.y * h + crop_h / 2.),
+            rotation: crop.angle.to_radians().sin_cos(),
+        }
+    }
+
+    #[inline]
+    pub fn source(&self, x: usize, y: usize) -> (f32, f32) {
+        let (sin, cos) = self.rotation;
+        let dx = x as f32 + 0.5 - self.size.0 as f32 / 2.;
+        let dy = y as f32 + 0.5 - self.size.1 as f32 / 2.;
+        // R(-angle) rotates the framing clockwise for positive angles.
+        let sx = self.center.0 + (cos * dx + sin * dy);
+        let sy = self.center.1 + (-sin * dx + cos * dy);
+        (sx - 0.5, sy - 0.5)
+    }
+}
+
 /// Apply the crop rectangle and straighten angle, returning the cropped buffer
 /// and its dimensions. The crop is interpreted in normalized `[0,1]` coordinates
 /// of the (already oriented) input; `angle` rotates the framing about the crop
@@ -195,36 +227,15 @@ pub fn apply_crop_straighten(
     crop: &Crop,
 ) -> (Vec<u8>, usize, usize) {
     debug_assert_eq!(rgba.len(), width * height * 4);
-    let w = width as f32;
-    let h = height as f32;
-
-    // Crop rectangle in source pixels.
-    let crop_w = (crop.width * w).max(1.0);
-    let crop_h = (crop.height * h).max(1.0);
-    let center_x = crop.x * w + crop_w / 2.0;
-    let center_y = crop.y * h + crop_h / 2.0;
-
-    let out_w = crop_w.round().max(1.0) as usize;
-    let out_h = crop_h.round().max(1.0) as usize;
-
-    // Rotate the *output* sample offset back into source space. Positive angle
-    // rotates the framing clockwise, so the source is sampled at the inverse.
-    let theta = crop.angle.to_radians();
-    let (sin, cos) = theta.sin_cos();
-
+    let sampler = CropSampler::new(width, height, crop);
+    let (out_w, out_h) = sampler.size;
     let mut out = vec![0u8; out_w * out_h * 4];
     out.par_chunks_mut(out_w * 4)
         .enumerate()
         .for_each(|(oy, row)| {
             for ox in 0..out_w {
-                // Output pixel center, relative to the crop center.
-                let dx = ox as f32 + 0.5 - out_w as f32 / 2.0;
-                let dy = oy as f32 + 0.5 - out_h as f32 / 2.0;
-                // Sample at R(-angle)·offset so a positive angle rotates the
-                // framing clockwise (Lightroom's straighten convention).
-                let src_x = center_x + (cos * dx + sin * dy);
-                let src_y = center_y + (-sin * dx + cos * dy);
-                let px = sample_bilinear(rgba, width, height, src_x - 0.5, src_y - 0.5);
+                let (fx, fy) = sampler.source(ox, oy);
+                let px = sample_bilinear(rgba, width, height, fx, fy);
                 row[ox * 4..ox * 4 + 4].copy_from_slice(&px);
             }
         });
@@ -241,24 +252,13 @@ pub fn apply_crop_straighten_scalar(
     crop: &Crop,
 ) -> (Vec<f32>, usize, usize) {
     debug_assert_eq!(values.len(), width * height);
-    let w = width as f32;
-    let h = height as f32;
-    let crop_w = (crop.width * w).max(1.0);
-    let crop_h = (crop.height * h).max(1.0);
-    let center_x = crop.x * w + crop_w / 2.0;
-    let center_y = crop.y * h + crop_h / 2.0;
-    let out_w = crop_w.round().max(1.0) as usize;
-    let out_h = crop_h.round().max(1.0) as usize;
-    let (sin, cos) = crop.angle.to_radians().sin_cos();
-
+    let sampler = CropSampler::new(width, height, crop);
+    let (out_w, out_h) = sampler.size;
     let mut out = vec![0.0; out_w * out_h];
     out.par_chunks_mut(out_w).enumerate().for_each(|(oy, row)| {
         for (ox, value) in row.iter_mut().enumerate() {
-            let dx = ox as f32 + 0.5 - out_w as f32 / 2.0;
-            let dy = oy as f32 + 0.5 - out_h as f32 / 2.0;
-            let src_x = center_x + (cos * dx + sin * dy);
-            let src_y = center_y + (-sin * dx + cos * dy);
-            *value = sample_bilinear_scalar(values, width, height, src_x - 0.5, src_y - 0.5);
+            let (fx, fy) = sampler.source(ox, oy);
+            *value = sample_bilinear_scalar(values, width, height, fx, fy);
         }
     });
     (out, out_w, out_h)
@@ -296,7 +296,13 @@ pub fn remap_crop(crop: Crop, delta: Orientation) -> Crop {
 /// Bilinear sample at fractional pixel `(fx, fy)` (pixel *centers* at integer
 /// coords), clamping to the image edge so out-of-bounds reads repeat the border
 /// rather than introducing black.
-fn sample_bilinear(rgba: &[u8], width: usize, height: usize, fx: f32, fy: f32) -> [u8; 4] {
+pub(crate) fn sample_bilinear(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+    fx: f32,
+    fy: f32,
+) -> [u8; 4] {
     let x0 = fx.floor();
     let y0 = fy.floor();
     let tx = fx - x0;

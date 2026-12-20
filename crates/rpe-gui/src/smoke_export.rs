@@ -60,13 +60,25 @@ fn export_settings_use_working_for_active_and_saved_for_the_rest() {
     app.session.set_active(ids[0]);
     // Live, unsaved edit on the active photo.
     app.develop.working_mut().exposure = 1.5;
+    app.develop.working_mut().ai_denoise.enabled = true;
+    app.develop.working_mut().ai_denoise.amount = 35.;
     // A different saved recipe on the other photo.
-    let other = DevelopSettings {
+    let mut other = DevelopSettings {
         contrast: 40.0,
         ..DevelopSettings::default()
     };
+    other.ai_denoise.enabled = true;
+    other.ai_denoise.amount = 80.;
     app.session.catalog.update_develop(ids[1], &other).unwrap();
     app.reload_assets();
+    assert_eq!(
+        app.export_settings_for(ids[0]).unwrap().ai_denoise.amount,
+        35.
+    );
+    assert_eq!(
+        app.export_settings_for(ids[1]).unwrap().ai_denoise,
+        other.ai_denoise
+    );
 
     assert_eq!(
         app.export_settings_for(ids[0]).unwrap().exposure,

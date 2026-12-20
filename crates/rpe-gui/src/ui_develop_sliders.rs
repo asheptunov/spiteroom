@@ -246,6 +246,7 @@ impl RpeApp {
             d.saturation,
             fine,
         );
+        edited |= crate::ui_process::adaptive_dehaze(ui, w);
         edited |= slider(ui, "Dehaze", &mut w.dehaze, -100.0..=100.0, d.dehaze, fine);
 
         ui.separator();
@@ -272,6 +273,7 @@ impl RpeApp {
     pub(crate) fn develop_detail_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
         let gallery = crate::v2::enabled(ui.ctx());
         let (denoise_status, mut edited) = denoise::show(self, ui, fine);
+        edited |= crate::ui_process::recover_detail(self, ui);
         // --- Detail (sharpening) ---
         // Lightroom's Detail panel, with its raw-file defaults pre-applied
         // (capture sharpening). Holding the mask-preview modifier (Alt) while
