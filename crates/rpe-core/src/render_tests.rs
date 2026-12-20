@@ -2166,6 +2166,42 @@ fn nr_boundaries_keep_full_and_region_renders_byte_identical() {
 }
 
 #[test]
+fn v2_preview_applies_global_and_local_noise_on_the_same_grid() {
+    let raw = noisy_detail_raw();
+    let mut strong = nr_settings(60., 60.);
+    strong.upgrade_process();
+    let mut none = nr_settings(0., 0.);
+    none.upgrade_process();
+    let mut local = none.clone();
+    local.masks.push(full_mask(LocalAdjustments {
+        noise: 60.,
+        ..Default::default()
+    }));
+    for downsample in [2, 4, 8] {
+        let params = RenderParams {
+            downsample,
+            region: None,
+        };
+        let full = render(&raw, &strong, &params).image;
+        assert_ne!(full, render(&raw, &none, &params).image);
+        assert_eq!(full, render(&raw, &local, &params).image);
+        let tile = RenderParams {
+            downsample,
+            region: Some((16, 8, 32, 24)),
+        };
+        let expected = crop_rendered(
+            full,
+            16 / downsample,
+            8 / downsample,
+            32 / downsample,
+            24 / downsample,
+        );
+        assert_eq!(expected, render(&raw, &strong, &tile).image);
+        assert_eq!(expected, render(&raw, &local, &tile).image);
+    }
+}
+
+#[test]
 fn coarse_heads_safely_skip_full_resolution_nr() {
     let raw = noisy_detail_raw();
     let params = RenderParams {

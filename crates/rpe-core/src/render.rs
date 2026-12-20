@@ -1407,7 +1407,7 @@ struct LocalPass<'a> {
     /// Local Noise: prepared against this mask's own amount (`a.noise` for
     /// both color and luminance — there's no per-mask two-slider split).
     /// `None` when the slider is at rest *or* this render has no denoise
-    /// planes (coarse/preview heads). Applied per-pixel like the LUT/color
+    /// planes on V1. Applied per-pixel like the LUT/color
     /// fields, but needs the camera pixel and (x, y), not just `disp`, so it
     /// is blended in by the caller before calling [`Self::apply`].
     noise: Option<ManualNr<'a>>,
@@ -2112,8 +2112,7 @@ fn crop_rendered(
 
 /// One camera-pixel path shared by range-mask derivation and final output.
 /// Full-resolution heads apply the settings-dependent denoise tail in
-/// full-roi coordinates; coarser heads have no prepared planes and pass
-/// through their block-demosaiced camera pixel.
+/// full-roi coordinates. Coarse V2 heads sample the filtered preview.
 #[inline]
 fn denoised_camera_pixel(
     working: &WorkingImage,
@@ -2546,9 +2545,13 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
             stage: NoiseReduction,
             status: Implemented,
             note: format!(
-                "Color {:.1}, Luminance {:.1} (full-resolution only)",
+                "Color {:.1}, Luminance {:.1} ({})",
                 denoise::effective_color_amount(settings.color_nr),
-                denoise::effective_luma_amount(settings.luma_nr)
+                denoise::effective_luma_amount(settings.luma_nr),
+                match settings.process_version {
+                    ProcessVersion::V1 => "full-resolution only",
+                    ProcessVersion::V2 => "scale-aware preview and full resolution",
+                }
             ),
         },
         RenderStep {

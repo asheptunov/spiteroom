@@ -2,10 +2,22 @@
 use super::*;
 use luma_candidate::dct;
 
-pub(super) struct ManualNr<'a> {
-    pass: denoise::DenoiseApply<'a>,
-    luma: Option<Vec<f32>>,
-    wb: [f32; 2],
+pub(super) enum ManualNr<'a> {
+    Native {
+        pass: denoise::DenoiseApply<'a>,
+        luma: Option<Vec<f32>>,
+        wb: [f32; 2],
+    },
+    Preview(Vec<[f32; 3]>),
+}
+
+fn local_settings(amount: f32) -> DevelopSettings {
+    DevelopSettings {
+        process_version: ProcessVersion::V2,
+        color_nr: amount,
+        luma_nr: amount,
+        ..Default::default()
+    }
 }
 
 pub(super) fn support(settings: &DevelopSettings, ds: usize) -> usize {
@@ -15,8 +27,18 @@ pub(super) fn support(settings: &DevelopSettings, ds: usize) -> usize {
     let local = settings
         .masks
         .iter()
-        .any(|m| m.opacity > 0. && m.adjustments.noise > 0.);
-    if ds <= 1 && (denoise::effective_luma_amount(settings.luma_nr) > 0. || local) {
+        .filter(|m| m.opacity > 0.)
+        .map(|m| m.adjustments.noise)
+        .fold(0.0_f32, f32::max);
+    if ds > 1 {
+        let global = preview_nr::support(settings, ds);
+        return if local > 0. {
+            global.max(preview_nr::support(&local_settings(local), ds))
+        } else {
+            global
+        };
+    }
+    if denoise::effective_luma_amount(settings.luma_nr) > 0. || local > 0. {
         dct::SUPPORT
     } else {
         0
@@ -40,7 +62,16 @@ impl<'a> ManualNr<'a> {
             return Some(None);
         }
         let Some(planes) = head.denoise.as_ref() else {
-            return Some(None);
+            if settings.process_version == ProcessVersion::V1 {
+                return Some(None);
+            }
+            let mask = local.map(local_settings);
+            return Some(
+                match preview_nr::prepare(head, raw, mask.as_ref().unwrap_or(settings), cancel)? {
+                    std::borrow::Cow::Borrowed(_) => None,
+                    std::borrow::Cow::Owned(filtered) => Some(Self::Preview(filtered.cam)),
+                },
+            );
         };
         let color = local.unwrap_or(settings.color_nr);
         let luma = local.unwrap_or(settings.luma_nr);
@@ -84,25 +115,29 @@ impl<'a> ManualNr<'a> {
                 (pass, delta)
             }
         };
-        Some(Some(Self { pass, luma, wb }))
+        Some(Some(Self::Native { pass, luma, wb }))
     }
 
     #[inline]
     pub(super) fn pixel(&self, head: &WorkingImage, x: usize, y: usize) -> [f32; 3] {
         let index = y * head.width + x;
-        let p = self.pass.apply_relative(
+        let (pass, luma, wb) = match self {
+            Self::Preview(pixels) => return pixels[index],
+            Self::Native { pass, luma, wb } => (pass, luma, wb),
+        };
+        let p = pass.apply_relative(
             head.origin.0 as usize + x,
             head.origin.1 as usize + y,
             head.cam[index],
         );
-        let Some(delta) = &self.luma else {
+        let Some(delta) = luma else {
             return p;
         };
         let d = delta[index];
         [
-            (p[0] - d / self.wb[0]).max(0.),
+            (p[0] - d / wb[0]).max(0.),
             (p[1] - d).max(0.),
-            (p[2] - d / self.wb[1]).max(0.),
+            (p[2] - d / wb[1]).max(0.),
         ]
     }
 }
