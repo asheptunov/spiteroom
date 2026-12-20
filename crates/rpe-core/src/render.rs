@@ -2261,15 +2261,18 @@ impl DisplayPipeline {
 
     #[inline]
     fn at(&self, x: usize, y: usize, camera: [f32; 3]) -> [f32; 3] {
-        self.apply(
-            self.scene
-                .as_ref()
-                .map_or(camera, |scene| scene.apply(x, y, camera)),
-        )
+        self.apply(x, y, camera, self.scene.as_ref())
     }
 
     #[inline]
-    fn apply(&self, camera: [f32; 3]) -> [f32; 3] {
+    fn apply(
+        &self,
+        x: usize,
+        y: usize,
+        camera: [f32; 3],
+        scene: Option<&scene_mapping::Mapping>,
+    ) -> [f32; 3] {
+        let camera = scene.map_or(camera, |s| s.apply(x, y, camera));
         let linear = [
             camera[0] * self.wb[0] * self.exposure_gain,
             camera[1] * self.wb[1] * self.exposure_gain,
@@ -2285,6 +2288,9 @@ impl DisplayPipeline {
                     value
                 }
             });
+        }
+        if let Some(scene) = scene {
+            srgb = scene.protect(srgb);
         }
         let mut display = self.working_space.encode_srgb(srgb);
         if let Some(lut) = &self.tone_lut {
@@ -2396,7 +2402,7 @@ fn develop_display(
                                 let local_cam = pass.noise.as_ref().map_or(cam, |noise| {
                                     denoised_camera_pixel(working, noise, ox, oy)
                                 });
-                                let local_disp = pipeline.apply(scene.apply(ox, oy, local_cam));
+                                let local_disp = pipeline.apply(ox, oy, local_cam, Some(scene));
                                 // Preserve earlier mask contributions. At full
                                 // coverage a lone local edit equals the global one.
                                 disp = std::array::from_fn(|i| {

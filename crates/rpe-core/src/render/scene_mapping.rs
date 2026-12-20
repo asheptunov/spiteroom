@@ -91,4 +91,46 @@ impl Mapping {
         };
         self.curve.apply(rgb)
     }
+
+    #[inline]
+    pub(super) fn protect(&self, rgb: [f32; 3]) -> [f32; 3] {
+        roll_off(rgb, self.mix)
+    }
+}
+
+/// Roll the brightest channel off with a common gain and unit slope at
+/// the knee. Even fully saturated neutrals stay ordered as exposure rises.
+#[inline]
+fn roll_off(rgb: [f32; 3], recovery: f32) -> [f32; 3] {
+    let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+    if recovery > 0. && peak > 0.85 {
+        let excess = peak - 0.85;
+        let gain = (0.85 + excess / (1. + recovery * excess / 0.15)) / peak;
+        return rgb.map(|v| v * gain);
+    }
+    rgb
+}
+
+#[cfg(test)]
+mod tests {
+    use super::roll_off;
+
+    #[test]
+    fn rolloff_is_continuous_and_preserves_neutral_and_colored_ramps() {
+        let mut last = -1.;
+        for i in 0..=800 {
+            let v = i as f32 / 100.;
+            let color = [v, v / 2., v / 4.];
+            let out = roll_off(color, 1.);
+            assert_eq!(out[0], out[1] * 2.);
+            assert_eq!(out[0], out[2] * 4.);
+            assert!(out[0] > last && out[0] < 1.);
+            assert_eq!(roll_off([v; 3], 1.), [out[0]; 3]);
+            assert_eq!(roll_off(color, 0.), color);
+            if v <= 0.85 {
+                assert_eq!(out, color);
+            }
+            last = out[0];
+        }
+    }
 }

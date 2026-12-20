@@ -77,6 +77,8 @@ impl Anchors {
     pub(super) fn curve(self, highlights: f32, shadows: f32) -> Curve {
         Curve {
             anchors: self,
+            toe_end: (self.low - 0.8).min(self.high - 2.7),
+            toe_lift: (shadows * 0.01).clamp(0., 1.),
             lift: (shadows * 0.01).clamp(-1., 1.) * (0.53 + 1.65 * self.contrast),
             recover: (highlights * 0.01).clamp(-1., 1.) * (0.37 + 0.8 * self.contrast),
         }
@@ -88,6 +90,8 @@ impl Anchors {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Curve {
     anchors: Anchors,
+    toe_end: f32,
+    toe_lift: f32,
     lift: f32,
     recover: f32,
 }
@@ -110,7 +114,11 @@ impl Curve {
     fn gain(&self, ev: f32) -> f32 {
         let bright = smoothstep(self.anchors.high - 2.7, self.anchors.high + 1.2, ev);
         let dark = 1. - smoothstep(self.anchors.low - 0.8, self.anchors.low + 3.8, ev);
-        (bright * self.recover + dark * self.lift).exp2()
+        // A bounded extra stop below both ramps lets dark detail survive
+        // the base look's toe. Its slope never overlaps either ramp. No
+        // additive lift, so a zero sample stays zero and hue is unchanged.
+        let toe = 1. - smoothstep(self.toe_end - 5., self.toe_end, ev);
+        (bright * self.recover + dark * self.lift + toe * self.toe_lift).exp2()
     }
 }
 
@@ -231,6 +239,19 @@ mod tests {
         assert_eq!(r, 2. * g);
         assert_eq!(r, -4. * b);
         assert_eq!(curve.apply([0.; 3]), [0.; 3]);
+    }
+
+    #[test]
+    fn lifting_deep_shadows_preserves_zero_and_signed_color_ratios() {
+        let anchors = Anchors::fit(vec![-6., -6., -1., -1.], [1.; 3]);
+        let lift = anchors.curve(0., 100.);
+        assert_eq!(lift.apply([0.; 3]), [0.; 3]);
+        assert!(lift.gain(-14.) > lift.gain(-7.));
+        assert_eq!(anchors.curve(-100., 0.).gain(-14.), 1.);
+        let [r, g, b] = lift.apply([0.0004, 0.0002, -0.0001]);
+        assert!(r > 0.0004);
+        assert_eq!(r, 2. * g);
+        assert_eq!(r, -4. * b);
     }
 
     #[test]

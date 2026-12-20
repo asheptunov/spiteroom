@@ -35,9 +35,18 @@ Both global and masked adjustments use as-shot log brightness percentiles
 from the same bounded grid over the whole active frame. A region never
 computes its own range. The linear gain follows denoising and precedes
 the user's white balance, exposure and display clipping. Multiplying all
-three channels by the same value preserves their ratios. The current gain
-remains pointwise after the percentiles are fixed. Very similar brightness
-values receive the same gain even in different surroundings.
+three channels by the same value preserves their ratios at this stage.
+The gain remains pointwise after the percentiles are fixed. Very similar
+brightness values receive the same gain even in different surroundings.
+
+Below both ramps, positive Shadows adds up to one more stop over five
+stops of scene brightness. This preserves ratios and leaves black at zero.
+After the profile matrix and exposure shoulder, negative Highlights adds
+a smooth roll-off above
+85% linear peak intensity. It scales all output channels together. These
+steps precede display encoding and use the combined global and local slider
+settings. A channel can still reach an endpoint after the profile curve,
+color adjustments, sharpening or 8-bit rounding.
 
 Pulling Highlights down also blends in a reconstruction for saturated sensor
 blocks. A partial clip needs at least two nearby donors with consistent
