@@ -153,14 +153,19 @@ impl CameraTransform<'_> {
     /// Diagnostic SDR rendering of one demosaiced sensor pixel. Omitted
     /// tables and tone curves are identity. No editor base look is added.
     pub fn render_srgb(&self, camera: [f32; 3]) -> [f32; 3] {
+        WorkingSpace::LinearProPhoto.encode_srgb(self.linear_with_gain(camera, 1.))
+    }
+
+    /// Apply additional linear user exposure after the camera correction.
+    pub(crate) fn linear_with_gain(&self, camera: [f32; 3], exposure: f32) -> [f32; 3] {
         let rgb = self.linear_prophoto(camera);
         // Sample the SDR camera correction at the top plane in highlights.
         // Restore headroom before baseline EV, which can be negative.
         let peak = rgb.into_iter().fold(1., f32::max);
         let corrected = self.prepared.apply_hue_sat(rgb.map(|v| v / peak));
-        let exposed = corrected.map(|v| v * peak * self.gain);
+        let exposed = corrected.map(|v| v * peak * self.gain * exposure);
         let look = self.prepared.apply_look(exposed);
-        WorkingSpace::LinearProPhoto.encode_srgb(self.prepared.apply_tone(look))
+        self.prepared.apply_tone(look)
     }
 }
 

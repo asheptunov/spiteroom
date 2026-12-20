@@ -10,6 +10,11 @@ mod gallery;
 #[path = "ui_versions_thumbs.rs"]
 mod thumbs;
 
+/// A profile can disappear or be reimported without changing recipes or history IDs.
+pub(crate) fn invalidate_thumbnails(ctx: &egui::Context) {
+    thumbs::invalidate(ctx);
+}
+
 impl RpeApp {
     /// The version picker (Primary + alternatives, #276) followed by the
     /// active version's durable History or named Snapshots.

@@ -45,7 +45,8 @@ pub struct Candidate<'a> {
     raw: &'a DecodedRaw,
     head: &'a WorkingImage,
     settings: &'a DevelopSettings,
-    pipeline: DisplayPipeline,
+    pipeline: DisplayPipeline<'a>,
+    scene: Option<scene_mapping::Mapping>,
     denoise: Option<ManualNr<'a>>,
     sharpen: Option<SharpenPass>,
     field: Field,
@@ -89,7 +90,7 @@ impl<'a> Candidate<'a> {
     /// Accept global adjustments and Dehaze-only local masks. Returns None
     /// on cancellation, bad source data or unsupported mixed local edits.
     pub fn prepare(
-        cpu: &CpuRenderer,
+        cpu: &'a CpuRenderer,
         head: &'a WorkingImage,
         raw: &'a DecodedRaw,
         settings: &'a DevelopSettings,
@@ -110,7 +111,8 @@ impl<'a> Candidate<'a> {
         let mut base = settings.clone();
         base.dehaze = 0.;
         let calib = &cpu.calibration;
-        let pipeline = DisplayPipeline::new(head, raw, &base, calib, cancel)?;
+        let pipeline = DisplayPipeline::new(raw, &base, cpu).ok()?;
+        let scene = scene_mapping::Mapping::prepare(head, raw, &base, None, cancel)?;
         let field = measure(raw, &pipeline, cancel)?;
         let denoise = ManualNr::prepare(head, raw, settings, calib, None, cancel)?;
         let sharpen = SharpenPass::for_render(settings, calib, head);
@@ -121,6 +123,7 @@ impl<'a> Candidate<'a> {
             head,
             settings,
             pipeline,
+            scene,
             denoise,
             sharpen,
             field,
@@ -139,7 +142,7 @@ impl<'a> Candidate<'a> {
             Some(pass) => denoised_camera_pixel(head, pass, x, y),
             None => ai_camera_pixel(head, self.settings, x, y),
         };
-        let scene = self.pipeline.scene.as_ref();
+        let scene = self.scene.as_ref();
         let camera = scene.map_or(camera, |s| s.apply(x, y, camera));
         let uv = [
             (head.origin.0 + x as f32 + 0.5) * self.scale[0],
@@ -152,7 +155,11 @@ impl<'a> Candidate<'a> {
         let linear = self
             .field
             .apply(uv, self.pipeline.linear_rgb(camera), optical);
-        display_response(self.pipeline.finish_linear(linear, scene), amount * 0.01)
+        display_response(
+            self.pipeline
+                .adjust(self.pipeline.finish_linear(linear, scene)),
+            amount * 0.01,
+        )
     }
 
     /// Render a global amount (-100..=100). A full-coverage local mask

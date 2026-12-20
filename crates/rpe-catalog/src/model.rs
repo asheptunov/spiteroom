@@ -144,10 +144,11 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
         changes.push(("adaptive_tone", format!("Adaptive tone {state}")));
     }
     if previous.profile != current.profile {
-        changes.push((
-            "profile",
-            format!("Profile changed to {}", current.profile.name()),
-        ));
+        let label = match current.profile {
+            rpe_core::Profile::Dcp(_) => "Applied local camera profile".to_string(),
+            profile => format!("Profile changed to {}", profile.name()),
+        };
+        changes.push(("profile", label));
     }
     if previous.white_balance != current.white_balance {
         use rpe_core::WhiteBalance;
@@ -192,6 +193,8 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
     float_change!("saturation", "Saturation", saturation);
     float_change!("dehaze", "Dehaze", dehaze);
     float_change!("color_noise_reduction", "Color Noise Reduction", color_nr);
+    float_change!("color_detail", "Color Detail", color_detail);
+    float_change!("color_smoothness", "Color Smoothness", color_smoothness);
     float_change!(
         "luminance_noise_reduction",
         "Luminance Noise Reduction",
@@ -544,7 +547,7 @@ mod tests {
     #[test]
     fn auto_labels_every_single_field_and_uses_generic_for_compound_changes() {
         type Mutator = fn(&mut DevelopSettings);
-        let numeric: [(&str, Mutator); 31] = [
+        let numeric: [(&str, Mutator); 33] = [
             ("exposure", |s| s.exposure = 1.25),
             ("contrast", |s| s.contrast = 1.0),
             ("highlights", |s| s.highlights = 1.0),
@@ -557,6 +560,8 @@ mod tests {
             ("color_noise_reduction", |s| s.color_nr = 1.0),
             ("luminance_noise_reduction", |s| s.luma_nr = 1.0),
             ("luminance_detail", |s| s.luma_detail = 1.0),
+            ("color_detail", |s| s.color_detail = 1.0),
+            ("color_smoothness", |s| s.color_smoothness = 1.0),
             ("luminance_contrast", |s| s.luma_contrast = 1.0),
             ("sharpen_amount", |s| s.sharpen.amount = 1.0),
             ("sharpen_radius", |s| s.sharpen.radius = 2.0),

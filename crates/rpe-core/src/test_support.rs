@@ -226,9 +226,75 @@ pub fn lr_sweep_cases(family: Option<&str>) -> Vec<(String, DevelopSettings)> {
     out
 }
 
+/// Synthetic RGGB DNG and matching standalone camera profile, for testing
+/// real file selection, rendering and export without installed profiles.
+pub fn dcp_pair() -> (Vec<u8>, Vec<u8>) {
+    use rawler::formats::tiff::{Rational, SRational, TiffWriter, Value};
+    use rawler::tags::{DngTag, TiffCommonTag as Tag};
+    use std::io::Cursor;
+    let mut raw = Cursor::new(Vec::new());
+    let mut writer = TiffWriter::new(&mut raw).unwrap();
+    let samples = (0..32 * 16).map(|n| 8000 + n * 36).collect::<Vec<u16>>();
+    let offset = writer.write_data_u16_le(&samples).unwrap();
+    let identity = Value::SRational(
+        [1, 0, 0, 0, 1, 0, 0, 0, 1]
+            .map(|n| SRational::new(n, 1))
+            .into(),
+    );
+    let mut root = writer.new_directory();
+    root.add_tag(DngTag::DNGVersion, Value::Byte(vec![1, 4, 0, 0]));
+    root.add_tag(DngTag::UniqueCameraModel, "Test Camera");
+    root.add_tag(
+        DngTag::AsShotNeutral,
+        Value::Rational(vec![Rational::new(1, 1); 3]),
+    );
+    root.add_tag(DngTag::ColorMatrix1, identity.clone());
+    root.add_tag(Tag::ImageWidth, 32u32);
+    root.add_tag(Tag::ImageLength, 16u32);
+    root.add_tag(Tag::BitsPerSample, 16u16);
+    root.add_tag(Tag::SamplesPerPixel, 1u16);
+    root.add_tag(Tag::PhotometricInt, 32803u16);
+    root.add_tag(Tag::CFARepeatPatternDim, Value::Short(vec![2, 2]));
+    root.add_tag(Tag::CFAPattern, Value::Byte(vec![0, 1, 1, 2]));
+    root.add_tag(Tag::Compression, 1u16);
+    root.add_tag(Tag::StripOffsets, offset);
+    root.add_tag(Tag::StripByteCounts, samples.len() as u32 * 2);
+    root.add_tag(Tag::RowsPerStrip, 16u32);
+    writer.build(root).unwrap();
+
+    let mut profile = Cursor::new(Vec::new());
+    let writer = TiffWriter::new(&mut profile).unwrap();
+    let mut root = writer.new_directory();
+    root.add_tag(DngTag::UniqueCameraModel, "Test Camera");
+    root.add_tag(DngTag::ProfileName, "Synthetic profile");
+    root.add_tag(DngTag::ColorMatrix1, identity);
+    root.add_tag(DngTag::CalibrationIlluminant1, 21u16);
+    root.add_tag(
+        DngTag::BaselineExposureOffset,
+        Value::SRational(vec![SRational::new(-1, 1)]),
+    );
+    writer.build(root).unwrap();
+    let mut bytes = profile.into_inner();
+    let magic = if bytes[0] == b'I' { b"RC" } else { b"CR" };
+    bytes[2..4].copy_from_slice(magic);
+    (raw.into_inner(), bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synthetic_camera_profile_matches_the_mosaic() {
+        let (dng, dcp) = dcp_pair();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("image.dng");
+        std::fs::write(&path, dng).unwrap();
+        let raw = crate::decode(&path).unwrap();
+        let input = crate::raw::dcp_input(&path, &raw.metadata).unwrap();
+        let p = crate::dcp::CameraProfile::parse(&dcp).unwrap();
+        assert_eq!(p.transform(&input).unwrap().baseline_ev, -1.);
+    }
 
     #[test]
     fn sweep_families_partition_the_full_table() {

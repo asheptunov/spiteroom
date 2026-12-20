@@ -173,6 +173,7 @@ impl RpeApp {
             &path,
             settings,
             PreviewOptions {
+                catalog: self.session.catalog.path(),
                 downsample,
                 sharpen_mask: mask_view,
                 mask_overlay,
@@ -196,6 +197,7 @@ impl RpeApp {
                 &path,
                 &before_settings,
                 PreviewOptions {
+                    catalog: self.session.catalog.path(),
                     downsample,
                     ..Default::default()
                 },
@@ -215,7 +217,14 @@ impl RpeApp {
                     .flatten()
             })
             .map(str::to_string);
-        // Show the live render; until it lands, fall back to the embedded JPEG.
+        // Never present an old texture or the embedded JPEG as a failed DCP edit.
+        let profile_needed = matches!(settings.profile, Profile::Dcp(_))
+            || (compare.needs_before() && matches!(before_settings.profile, Profile::Dcp(_)));
+        if let Some(e) = err.as_deref().filter(|_| profile_needed) {
+            ui.centered_and_justified(|ui| ui.colored_label(egui::Color32::LIGHT_RED, e));
+            return;
+        }
+        // Show the embedded preview while the first render is in flight.
         let fallback = self.images.preview(ctx, active_id, &path);
         let after_tex = self
             .preview_state

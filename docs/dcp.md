@@ -1,6 +1,6 @@
 # Standalone camera profiles
 
-These are the ingestion and color mapping steps of #295. `rpe_core::dcp::CameraProfile::read` opens a
+The engine supports local V2 camera profiles. `rpe_core::dcp::CameraProfile::read` opens a
 single local file. `CameraProfile::parse` accepts the same data in memory. Neither
 operation installs profiles, scans directories, changes catalog settings or renders
 pixels. Keep third-party profiles outside the repository.
@@ -20,6 +20,81 @@ fn inspect(path: &std::path::Path, unique_model: &str) -> rpe_core::Result<()> {
 Supply the full DNG UniqueCameraModel. Comparison trims outer whitespace and
 ignores ASCII case. The model name alone in a RAW catalog may omit the make.
 Check compatibility before using a profile. Never infer compatibility from the filename.
+
+## Choose a profile in Develop
+
+Open a RAW photo in a saved catalog. Select **Use V2…** if the active version
+still uses V1. Review the catalog compatibility warning before confirming.
+Select **Import DCP…** and choose a standalone camera profile that matches
+the RAW. This applies it to the current version and saves a local copy.
+Use **Profile** to switch among compatible profiles. **Clear profile** returns
+to Camera default and keeps the local copy for history and other photos.
+
+When pasting edits that include a local profile, incompatible cameras and V1
+versions are skipped. Exclude the profile to copy the other adjustments.
+If the stored file goes missing, import the same original again. Keep the
+`dcp-profiles` folder with the catalog when moving it between machines.
+
+A DCP describes a camera transform and can include a look and tone curve.
+Additional creative adjustments from an XMP profile are not included. Compare
+brightness and saturation after switching profiles, especially when the DCP
+has no tone curve. Spiteroom ships no third-party profile files.
+
+## Bind a local profile to one edit
+
+Use the following commands from the workspace root, substituting the catalog,
+asset ID and local profile file. The first V2 edit backs up the catalog and
+updates its compatibility level. Older builds may no longer open it.
+
+```sh
+cargo run -p rpe-cli -- --catalog photos.rpedb develop set 42 --upgrade-v2 --dcp "/path/to/profile.dcp"
+cargo run -p rpe-cli -- --catalog photos.rpedb develop show 42
+cargo run -p rpe-cli -- --catalog photos.rpedb render 42 --max-dim 1600 --out preview.png
+```
+
+For a photo already on V2, omit `--upgrade-v2`. To clear the local profile
+and keep the other edits, run
+`cargo run -p rpe-cli -- --catalog photos.rpedb develop set 42 --profile camera`.
+The default render process for new edits is unchanged.
+
+GUI and CLI use `rpe_catalog::dcp::ProfileStore::for_catalog(catalog_path)`.
+Pass the actual database path the application opened. The store is a sibling
+`dcp-profiles` directory. Catalogs in that folder share it. For a session with
+no database, supply a trusted application-owned directory to `ProfileStore::new`.
+Never take the directory or the profile selection path from saved edit data.
+
+```rust
+// The user has already enabled V2 and selected a profile file.
+let store = rpe_catalog::dcp::ProfileStore::for_catalog(catalog_path);
+let input = rpe_core::raw::dcp_input(raw_path, &raw.metadata)?;
+store.bind(&mut settings, &input, selected_profile_path)?;
+// Commit settings through the usual edit history after successful binding.
+
+// On load, build a renderer for this RAW and the saved settings.
+let renderer = rpe_catalog::dcp::renderer_for(Some(catalog_path), &raw, raw_path, &settings)?;
+let image = renderer.render_working_checked(&head, &raw, &settings, cancel)?;
+```
+
+Registration copies the selected bytes into the store under their lowercase
+SHA-256 digest plus `.dcp`. It validates the model and as-shot transform first.
+Keep the profile files private and observe their distribution terms when
+moving a catalog folder. History and snapshots carry only the profile ID.
+Selecting a built-in profile or resetting edits clears the current reference.
+It leaves the file available for undo or other photographs.
+
+Resolve again when the RAW or profile changes and on export. Use the same
+decoded file for the input path, metadata and cached working image. Resolution
+checks the stored digest, compatibility and transform. Display errors to the
+user and stop that render. If a file is missing, select the original DCP again.
+If the stored copy changed, move it out of the store before re-registering the
+original. Registration never overwrites an existing file. Built-in profiles
+need no lookup. The existing preview API returns `None` for cancellation or a
+profile error. The checked API distinguishes these cases.
+
+The DCP supplies the base look. Its file and profile compensation apply once,
+with user exposure before the look table. Custom white balance follows the
+editor's existing as-shot-relative gains. Tone sliders, color, local edits,
+sharpening and geometry then follow the common display path.
 
 ## Supported data
 
@@ -136,3 +211,9 @@ does not establish color accuracy or the right to redistribute a profile.
 Run `cargo test -p rpe-core --lib --test dcp --test dcp_transform` from the repository root. The tests construct
 synthetic little- and big-endian profiles and malformed cases. They do not require
 Lightroom, private RAWs or installed camera profiles.
+
+For edit round trips, cached and full rendering, and local storage failures,
+run `cargo test -p rpe-core --test dcp_binding` and
+`cargo test -p rpe-catalog --test dcp_store`.
+Use `cargo test -p rpe-cli --test dcp --test cli_trycmd` and
+`cargo test -p rpe-gui --lib dcp` for CLI, preview and export checks.

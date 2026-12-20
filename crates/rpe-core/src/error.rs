@@ -3,6 +3,9 @@ use std::path::PathBuf;
 /// Errors surfaced by the engine core.
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
+    #[error("camera profile: {0}")]
+    Profile(String),
+
     #[error("file not found: {0}")]
     NotFound(PathBuf),
 

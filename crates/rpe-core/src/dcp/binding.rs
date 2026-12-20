@@ -1,0 +1,122 @@
+//! A saved profile ID is data, never a filesystem path or a display name.
+use std::{fmt, str::FromStr};
+
+use serde::{Deserialize, Serialize};
+
+use super::{CameraInput, CameraProfile, CameraTransform, CameraWhite};
+use crate::{CoreError, DecodedRaw, ImageMetadata, Result};
+
+/// SHA-256 of the complete standalone DCP. Catalog IDs are strictly canonical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ProfileId([u8; 32]);
+
+impl ProfileId {
+    pub fn from_sha256(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl fmt::Display for ProfileId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for b in self.0 {
+            write!(f, "{b:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for ProfileId {
+    type Err = &'static str;
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        const INVALID: &str = "expected a 64-character lowercase camera profile ID";
+        if value.len() != 64
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err(INVALID);
+        }
+        let mut bytes = [0; 32];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&value[2 * i..2 * i + 2], 16).map_err(|_| INVALID)?;
+        }
+        Ok(Self(bytes))
+    }
+}
+
+impl TryFrom<String> for ProfileId {
+    type Error = &'static str;
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl From<ProfileId> for String {
+    fn from(value: ProfileId) -> Self {
+        value.to_string()
+    }
+}
+
+/// Immutable per-RAW snapshot. Share it across renders of the same decoded file.
+/// The outer storage layer verifies the file digest before constructing this.
+#[derive(Debug)]
+pub struct ResolvedProfile {
+    id: ProfileId,
+    profile: CameraProfile,
+    input: CameraInput,
+    metadata: ImageMetadata,
+}
+
+impl ResolvedProfile {
+    /// The caller supplies a verified profile and characterization from the
+    /// same source as `raw`. These are retained separately from saved edits.
+    pub fn new(
+        id: ProfileId,
+        profile: CameraProfile,
+        input: CameraInput,
+        raw: &DecodedRaw,
+    ) -> Result<Self> {
+        if input.baseline_exposure != raw.dng_baseline_ev {
+            return Err(CoreError::Profile(
+                "The source exposure changed. Reload the photo.".into(),
+            ));
+        }
+        profile.transform(&input)?;
+        Ok(Self {
+            id,
+            profile,
+            input,
+            metadata: raw.metadata.clone(),
+        })
+    }
+
+    pub fn id(&self) -> ProfileId {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.profile.name
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        id: ProfileId,
+        raw: &DecodedRaw,
+        custom_wb: Option<[f32; 3]>,
+    ) -> Result<CameraTransform<'_>> {
+        if self.id != id
+            || self.metadata != raw.metadata
+            || self.input.baseline_exposure != raw.dng_baseline_ev
+        {
+            return Err(CoreError::Profile(
+                "Reload the selected profile for this photo.".into(),
+            ));
+        }
+        let mut input = self.input.clone();
+        if let Some(gains) = custom_wb {
+            input.white = CameraWhite::Neutral(gains.map(f32::recip));
+        }
+        self.profile.transform(&input)
+    }
+}

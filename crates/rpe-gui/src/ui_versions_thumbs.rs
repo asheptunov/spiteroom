@@ -2,7 +2,7 @@
 //! request behind the worker. Drop the decoded source after an idle interval.
 use super::*;
 use egui::{Context, Id, TextureHandle, Ui};
-use rpe_core::{CpuRenderer, RenderParams, Renderer};
+use rpe_core::{RenderParams, Renderer};
 use std::{
     collections::VecDeque,
     sync::{
@@ -21,7 +21,14 @@ struct Bank {
 
 type Shared = Arc<Mutex<Bank>>;
 
+pub(super) fn invalidate(ctx: &Context) {
+    // The worker holds a weak reference. Replacing the bank also prevents
+    // late failures from repopulating the new cache after registration.
+    ctx.data_mut(|d| d.remove::<Shared>(Id::new("versions thumbnails")));
+}
+
 struct Job {
+    catalog: Option<PathBuf>,
     ctx: Context,
     key: Id,
     path: PathBuf,
@@ -40,10 +47,16 @@ fn worker(bank: std::sync::Weak<Mutex<Bank>>) -> SyncSender<Job> {
                 }
                 let raw = source.as_ref()?.1.as_ref()?;
                 let params = RenderParams::for_max_dim(raw, 144);
-                let img = CpuRenderer::default()
-                    .render(raw, &job.recipe, &params)
-                    .ok()?
-                    .image;
+                let img = rpe_catalog::dcp::renderer_for(
+                    job.catalog.as_deref(),
+                    raw,
+                    &job.path,
+                    &job.recipe,
+                )
+                .ok()?
+                .render(raw, &job.recipe, &params)
+                .ok()?
+                .image;
                 Some(crate::textures::rgba_to_texture(
                     &job.ctx,
                     "version preview",
@@ -65,7 +78,18 @@ fn worker(bank: std::sync::Weak<Mutex<Bank>>) -> SyncSender<Job> {
     tx
 }
 
-fn request(ui: &Ui, key: Id, path: &Path, recipe: &DevelopSettings) -> Option<TextureHandle> {
+enum Thumbnail {
+    Ready(TextureHandle),
+    Unavailable,
+}
+
+fn request(
+    ui: &Ui,
+    key: Id,
+    catalog: Option<&Path>,
+    path: &Path,
+    recipe: &DevelopSettings,
+) -> Option<Thumbnail> {
     let bank = ui.ctx().data_mut(|d| {
         d.get_temp_mut_or_default::<Shared>(Id::new("versions thumbnails"))
             .clone()
@@ -74,12 +98,13 @@ fn request(ui: &Ui, key: Id, path: &Path, recipe: &DevelopSettings) -> Option<Te
     if let Some(index) = b.images.iter().position(|(id, _)| *id == key) {
         let entry = b.images.remove(index)?;
         b.images.push_front(entry.clone());
-        return entry.1;
+        return Some(entry.1.map_or(Thumbnail::Unavailable, Thumbnail::Ready));
     }
     if !b.pending.is_empty() {
         return None;
     }
     let job = Job {
+        catalog: catalog.map(Path::to_owned),
         ctx: ui.ctx().clone(),
         key,
         path: path.to_owned(),
@@ -141,6 +166,10 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
     });
     let key = Id::new((
         epoch,
+        match recipe.profile {
+            Profile::Dcp(id) => Some(id),
+            _ => None,
+        },
         app.session.catalog.path(),
         &asset.path,
         snapshot,
@@ -149,7 +178,9 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
     ));
     ui.painter()
         .rect_filled(rect, 5, egui::Color32::from_black_alpha(65));
-    if let Some(tex) = request(ui, key, &asset.path, recipe) {
+    let thumb = request(ui, key, app.session.catalog.path(), &asset.path, recipe);
+    let unavailable = matches!(thumb, Some(Thumbnail::Unavailable));
+    if let Some(Thumbnail::Ready(tex)) = thumb {
         let size = tex.size_vec2();
         let scale = (rect.width() / size.x).min(rect.height() / size.y);
         let fit = egui::Rect::from_center_size(rect.center(), size * scale);
@@ -160,7 +191,7 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            "…",
+            if unavailable { "!" } else { "…" },
             egui::FontId::proportional(14.),
             ui.visuals().weak_text_color(),
         );
@@ -180,13 +211,34 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
         (1.5, ui.visuals().strong_text_color().gamma_multiply(glow)),
         egui::StrokeKind::Inside,
     );
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if unavailable {
+        response
+            .on_hover_text("Preview unavailable. Open this version to check the photo and profile.")
+    } else {
+        response
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use egui_kittest::{kittest::Queryable, Harness};
+
+    #[test]
+    fn dcp_recovery_discards_failed_thumbnails_and_detaches_pending_jobs() {
+        let ctx = Context::default();
+        let key = Id::new("versions thumbnails");
+        let bank = Shared::default();
+        bank.lock().unwrap().images.push_back((Id::new(1), None));
+        let worker = Arc::downgrade(&bank);
+        ctx.data_mut(|d| d.insert_temp(key, bank));
+        assert!(worker.upgrade().is_some());
+        crate::ui_versions::invalidate_thumbnails(&ctx);
+        assert!(worker.upgrade().is_none());
+        assert!(ctx.data(|d| d.get_temp::<Shared>(key)).is_none());
+    }
+
     #[test]
     fn versions_and_snapshots_have_labelled_previews_and_actions() {
         let (mut app, _) = crate::smoke_helpers::app_in_develop();

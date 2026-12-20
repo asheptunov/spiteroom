@@ -248,6 +248,7 @@ impl RpeApp {
                                 self.subject.start(
                                     ui.ctx(),
                                     path.clone(),
+                                    self.session.catalog.path(),
                                     self.develop.working().clone(),
                                     subject_select::SubjectTarget {
                                         asset: *id,

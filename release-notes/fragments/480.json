@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "480",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, use Color Detail to preserve fine color edges and Color Smoothness to reduce larger patches of color noise."
+}
