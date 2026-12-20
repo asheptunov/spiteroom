@@ -191,6 +191,10 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
     float_change!("blacks", "Blacks", blacks);
     float_change!("vibrance", "Vibrance", vibrance);
     float_change!("saturation", "Saturation", saturation);
+    if previous.spatial_dehaze != current.spatial_dehaze {
+        let state = if current.spatial_dehaze { "on" } else { "off" };
+        changes.push(("spatial_dehaze", format!("Adaptive Dehaze {state}")));
+    }
     float_change!("dehaze", "Dehaze", dehaze);
     float_change!("color_noise_reduction", "Color Noise Reduction", color_nr);
     float_change!("color_detail", "Color Detail", color_detail);
@@ -547,7 +551,7 @@ mod tests {
     #[test]
     fn auto_labels_every_single_field_and_uses_generic_for_compound_changes() {
         type Mutator = fn(&mut DevelopSettings);
-        let numeric: [(&str, Mutator); 33] = [
+        let numeric: [(&str, Mutator); 34] = [
             ("exposure", |s| s.exposure = 1.25),
             ("contrast", |s| s.contrast = 1.0),
             ("highlights", |s| s.highlights = 1.0),
@@ -557,6 +561,7 @@ mod tests {
             ("vibrance", |s| s.vibrance = 1.0),
             ("saturation", |s| s.saturation = 1.0),
             ("dehaze", |s| s.dehaze = 1.0),
+            ("spatial_dehaze", |s| s.spatial_dehaze = true),
             ("color_noise_reduction", |s| s.color_nr = 1.0),
             ("luminance_noise_reduction", |s| s.luma_nr = 1.0),
             ("luminance_detail", |s| s.luma_detail = 1.0),

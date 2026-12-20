@@ -240,6 +240,15 @@ impl RpeApp {
             d.saturation,
             fine,
         );
+        if w.process_version == rpe_core::ProcessVersion::V2 {
+            let response = crate::v2::toggle(ui, &mut w.spatial_dehaze, "Adaptive Dehaze");
+            edited |= response.changed();
+            let help = "Adjust Dehaze to the amount of haze in each area of the photo, including inside masks.";
+            if response.has_focus() {
+                ui.weak(help);
+            }
+            response.on_hover_text(help);
+        }
         edited |= slider(ui, "Dehaze", &mut w.dehaze, -100.0..=100.0, d.dehaze, fine);
 
         ui.separator();

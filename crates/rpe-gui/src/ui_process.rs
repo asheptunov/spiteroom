@@ -175,6 +175,37 @@ mod tests {
     }
 
     #[test]
+    fn adaptive_dehaze_is_keyboard_accessible_and_undoable_in_v2() {
+        let (app, _) = app_in_develop();
+        let mut h = Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                if app.color_controls(ui, false) {
+                    app.stage_working(rpe_catalog::DevelopAction::Auto);
+                }
+                app.record_history(ui.ctx());
+            },
+            app,
+        );
+        h.set_size(egui::vec2(480., 550.));
+        h.run();
+        assert!(h.query_by_label("Adaptive Dehaze").is_none());
+        h.state_mut().develop.working_mut().upgrade_process();
+        h.state_mut().commit_edit();
+        h.run();
+        h.get_by_label("Adaptive Dehaze").focus();
+        h.run();
+        h.key_press(egui::Key::Space);
+        h.run();
+        assert!(h.state().develop.working().uses_spatial_dehaze());
+        h.state_mut().undo();
+        assert!(!h.state().develop.working().uses_spatial_dehaze());
+        assert_eq!(
+            h.state().develop.working().process_version,
+            ProcessVersion::V2
+        );
+    }
+
+    #[test]
     fn adaptive_tone_is_an_undoable_v2_choice() {
         let (app, _) = app_in_develop();
         let mut h = Harness::new_ui_state(

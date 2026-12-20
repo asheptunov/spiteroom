@@ -1,7 +1,6 @@
 //! Offline #495 comparison. See docs/spatial-haze.md for the exact protocol.
 use rpe_core::{
-    decode, render::haze::Candidate, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams,
-    RenderedImage,
+    decode, CpuRenderer, DecodedRaw, DevelopSettings, ProcessVersion, RenderParams, RenderedImage,
 };
 use std::{env, error::Error, fs, path::Path, time::Instant};
 
@@ -96,6 +95,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .working_image(&raw, &RenderParams::for_max_dim(&raw, size), None)
         .ok_or("head failed")?;
     let settings = DevelopSettings {
+        process_version: ProcessVersion::V2,
         dehaze: amount,
         ..Default::default()
     };
@@ -105,13 +105,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok_or("baseline failed")?;
     let baseline_time = start.elapsed();
     let start = Instant::now();
-    let plan = Candidate::prepare(&cpu, &head, &raw, &settings, None).ok_or("analysis failed")?;
-    let prepare = start.elapsed();
-    let start = Instant::now();
-    let trial = plan.render(amount, None).ok_or("candidate failed")?;
+    let trial = cpu
+        .render_working(
+            &head,
+            &raw,
+            &DevelopSettings {
+                spatial_dehaze: true,
+                ..settings
+            },
+            None,
+        )
+        .ok_or("Spatial Dehaze failed")?;
     let render = start.elapsed();
-    println!("amount={amount} map={:?} airlight={:?} baseline={baseline_time:?} prepare={prepare:?} render={render:?}",
-        plan.field().dimensions(),plan.field().airlight());
+    println!("amount={amount} baseline={baseline_time:?} spatial={render:?}");
     if (trial.width, trial.height) != (baseline.width, baseline.height)
         || (amount == 0. && trial != baseline)
     {

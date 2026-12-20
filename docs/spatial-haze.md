@@ -1,7 +1,9 @@
 # Spatial Dehaze comparison (#495)
 
-This is an offline candidate. Existing edits, previews and exports still
-use the calibrated Dehaze slider. There is no new saved setting.
+In Develop, choose Use V2 and turn on Adaptive Dehaze above Dehaze.
+The switch changes how the global and masked Dehaze sliders work.
+Existing edits keep their saved behavior. At zero global and masked
+Dehaze the renderer skips the analysis.
 
 ## Reproduce the comparison
 
@@ -22,32 +24,28 @@ working image and otherwise default edits, then writes `baseline.png` for
 the current slider and `candidate.png` for the spatial method. Zero must
 match byte for byte. A geometry mismatch also fails the run.
 
-The probe reports map dimensions, linear atmospheric RGB, elapsed time
-and counts of output pixels with any RGB channel at 0 or 255. A count
-alone cannot distinguish a legitimate endpoint from lost detail. Read
-it alongside the pictures. The baseline time covers the ordinary render
-from the shared head. Add preparation and render for the candidate's first
-frame. Later slider changes can reuse preparation. Both exclude RAW decode,
-head creation and PNG encoding. Compare multiple runs with the same
-thread count and build profile before drawing latency conclusions.
+The probe reports elapsed time for both methods and the number of pixels
+with any channel at 0 or 255. Check for lost detail in the images before
+drawing conclusions about clipping. Both timings include the full render
+from a shared working image. Neither includes decoding or PNG encoding.
 
 ## Model and limits
 
-`render::haze::Candidate::prepare` takes a renderer, a working image,
-its original RAW, fixed settings and an optional cancellation flag.
-Call `render(amount, cancel)` to replace the global Dehaze amount. Rebuild
-when any other edit or the working image changes. The candidate accepts
-Dehaze-only masks and rejects mixed local adjustments. Coverage and opacity
-scale each local contribution in slider units. Opposing contributions
-cancel before the final clamp. Range and automatic masks derive coverage
-from the globally corrected image.
+Each render builds one field shared by global and masked adjustments.
+Coverage and opacity scale local contributions in slider units. Opposing
+contributions cancel before the final clamp. Range masks and automatic
+brushes derive coverage from the globally corrected display image.
+Local noise reduction and scene mapping reuse the same haze correction.
+The remaining local adjustments follow in display space.
 
 The estimate samples at most 256 × 256 complete CFA blocks on the full
 active sensor area. Sampling uses the current white balance, exposure and
 camera transform. It runs before spatial denoising, adaptive tone and
 the display shoulder, so changes to those operations do not redefine the
 estimate. The output uses the normal denoised and scene-adjusted pixels,
-then applies scattering in linear sRGB before the shoulder. Full-resolution
+then applies scattering before display encoding. The field and the
+per-pixel transform use the same RGB primaries and luminance weights.
+Camera profiles imported from DCP files use linear ProPhoto RGB. Full-resolution
 crops and coarser heads use the same normalized sensor coordinates. Haze
 needs no native-sized scratch frame or extra crop padding. Ordinary
 sharpening, noise reduction and mask rasterization retain their own costs.
@@ -63,7 +61,7 @@ black, saturated colors and bright skies. Positive amounts invert part
 of the veil with transmission bounded below by 0.52. Negative amounts
 add scattering, including a small contribution on initially clear scenes.
 
-The render trial uses one quarter of the positive optical correction and
+The renderer uses one quarter of the positive optical correction and
 one thirty-second of the negative correction. A separate display response
 controls midtone brightness and color strength. A shared RGB gain limits
 chroma at the output boundary. This reduces the tendency of the physical
@@ -75,4 +73,4 @@ miss structures between sensor samples or suppress a genuine effect in
 a nearly flat frame. The synthetic chart tests stability and behavior,
 not photographic preference or Lightroom parity. Check real paired
 renders for sky tint, false edges, distant detail and contrast in
-already clear subjects before considering activation.
+already clear subjects when judging the result.

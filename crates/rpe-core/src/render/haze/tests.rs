@@ -2,6 +2,8 @@ use super::super::tests::{synth_raw, XTRANS};
 use super::*;
 use crate::{LocalAdjustments, MaskComponent, MaskGeometry, Sharpen};
 
+const Y: [f32; 3] = color::WorkingSpace::LinearSrgb.to_xyz_matrix()[1];
+
 fn scene() -> Field {
     let samples: Vec<_> = (0..96)
         .flat_map(|y| {
@@ -20,23 +22,23 @@ fn scene() -> Field {
             })
         })
         .collect();
-    Field::fit(192, 96, &samples, None).unwrap()
+    Field::fit(192, 96, Y, &samples, None).unwrap()
 }
 
 #[test]
 fn uniform_scene_has_no_spurious_recovery() {
     let samples = vec![[0.35, 0.42, 0.52]; 32 * 24];
-    let field = Field::fit(32, 24, &samples, None).unwrap();
+    let field = Field::fit(32, 24, Y, &samples, None).unwrap();
     assert_eq!(field.apply([0.5, 0.5], samples[0], 100.), samples[0]);
     let negative = field.apply([0.5, 0.5], samples[0], -100.);
     assert!(negative[0] > samples[0][0]);
     assert_eq!(negative, field.apply([0., 0.], samples[0], -100.));
-    assert!(Field::fit(0, 4, &[], None).is_none());
-    assert!(Field::fit(257, 1, &[[0.1; 3]; 257], None).is_none());
-    assert!(Field::fit(1, 1, &[[f32::NAN; 3]], None).is_none());
-    assert!(Field::fit(1, 1, &[], None).is_none());
-    assert!(Field::fit(1, 1, &[[0.; 3]], Some(&AtomicBool::new(true))).is_none());
-    let tiny = Field::fit(1, 1, &[[0.; 3]], None).unwrap();
+    assert!(Field::fit(0, 4, Y, &[], None).is_none());
+    assert!(Field::fit(257, 1, Y, &[[0.1; 3]; 257], None).is_none());
+    assert!(Field::fit(1, 1, Y, &[[f32::NAN; 3]], None).is_none());
+    assert!(Field::fit(1, 1, Y, &[], None).is_none());
+    assert!(Field::fit(1, 1, Y, &[[0.; 3]], Some(&AtomicBool::new(true))).is_none());
+    let tiny = Field::fit(1, 1, Y, &[[0.; 3]], None).unwrap();
     assert_eq!(tiny.apply([1., 1.], [0.; 3], 100.), [0.; 3]);
 }
 
@@ -104,7 +106,7 @@ fn a_branch_does_not_leave_a_bright_rim_in_unclipped_haze() {
             })
         })
         .collect();
-    let field = Field::fit(192, 96, &samples, None).unwrap();
+    let field = Field::fit(192, 96, Y, &samples, None).unwrap();
     for amount in [-100., 100.] {
         let far = field.apply([0.25, 0.5], sky, amount);
         let mut worst = 0f32;
@@ -147,6 +149,8 @@ fn signed_response_is_continuous_monotone_and_bounded() {
 
 fn edits() -> DevelopSettings {
     DevelopSettings {
+        process_version: ProcessVersion::V2,
+        spatial_dehaze: true,
         color_nr: 0.,
         sharpen: Sharpen {
             amount: 0.,
@@ -196,31 +200,44 @@ fn bounded_whole_sensor_anchors_match_native_crop_and_preview() {
                 None,
             )
             .unwrap();
-        let plan = Candidate::prepare(&cpu, &head, &raw, &s, None).unwrap();
-        let region = Candidate::prepare(&cpu, &crop, &raw, &s, None).unwrap();
-        let preview = Candidate::prepare(&cpu, &coarse, &raw, &s, None).unwrap();
-        for other in [&region, &preview] {
-            assert_eq!(plan.field().dimensions(), other.field().dimensions());
-            assert_eq!(plan.field().airlight(), other.field().airlight());
+        let analysis = |head, base: &DevelopSettings| {
+            let settings = DevelopSettings {
+                dehaze: 75.,
+                ..base.clone()
+            };
+            let p = DisplayPipeline::new(&raw, &settings, &cpu).unwrap();
+            Pass::prepare(head, &raw, &settings, &p, None)
+                .unwrap()
+                .unwrap()
+                .field
+        };
+        let field = analysis(&head, &s);
+        for other in [&crop, &coarse] {
+            let other = analysis(other, &s);
+            assert_eq!(field.dimensions(), other.dimensions());
+            assert_eq!(field.airlight(), other.airlight());
             assert_eq!(
-                plan.field().apply([0.7, 0.6], [0.4; 3], 100.),
-                other.field().apply([0.7, 0.6], [0.4; 3], 100.)
+                field.apply([0.7, 0.6], [0.4; 3], 100.),
+                other.apply([0.7, 0.6], [0.4; 3], 100.)
             );
         }
-        assert!(plan.field().dimensions().0 <= 256);
-        for amount in [-75., 75.] {
-            let full = plan.render(amount, None).unwrap();
+        assert!(field.dimensions().0 <= 256);
+        for dehaze in [-75., 75.] {
+            let settings = DevelopSettings {
+                dehaze,
+                ..s.clone()
+            };
+            let render = |h| cpu.render_working(h, &raw, &settings, None).unwrap();
             assert_eq!(
-                crop_rendered(full, 734, 132, 87, 71),
-                region.render(amount, None).unwrap()
+                crop_rendered(render(&head), 734, 132, 87, 71),
+                render(&crop)
             );
         }
         let darker = DevelopSettings {
             exposure: -0.6,
             ..s.clone()
         };
-        let changed = Candidate::prepare(&cpu, &crop, &raw, &darker, None).unwrap();
-        assert_ne!(changed.field().airlight(), plan.field().airlight());
+        assert_ne!(analysis(&crop, &darker).airlight(), field.airlight());
     }
 }
 
@@ -239,13 +256,36 @@ fn no_default_change_and_local_coverage_matches_global_for_either_sign() {
         .unwrap();
     let s = edits();
     let stop = AtomicBool::new(true);
-    assert!(Candidate::prepare(&cpu, &head, &raw, &s, Some(&stop)).is_none());
-    let plan = Candidate::prepare(&cpu, &head, &raw, &s, None).unwrap();
-    assert!(plan.render(80., Some(&stop)).is_none());
-    let before = cpu.render_working(&head, &raw, &s, None).unwrap();
-    assert_eq!(before, plan.render(0., None).unwrap());
+    let render = |edits: &DevelopSettings| cpu.render_working(&head, &raw, edits, None).unwrap();
+    let legacy = DevelopSettings {
+        spatial_dehaze: false,
+        ..s.clone()
+    };
+    let before = render(&legacy);
+    assert_eq!(before, render(&s));
     for amount in [-100., 100.] {
-        let global = plan.render(amount, None).unwrap();
+        let active = DevelopSettings {
+            dehaze: amount,
+            ..s.clone()
+        };
+        assert!(cpu
+            .render_working(&head, &raw, &active, Some(&stop))
+            .is_none());
+        let global = render(&active);
+        assert_ne!(
+            global,
+            render(&DevelopSettings {
+                dehaze: amount,
+                ..legacy.clone()
+            })
+        );
+        let mut v1 = DevelopSettings {
+            process_version: ProcessVersion::V1,
+            ..active.clone()
+        };
+        let old = render(&v1);
+        v1.spatial_dehaze = false;
+        assert_eq!(old, render(&v1));
         assert_ne!(global.rgba, before.rgba);
         let mut local = s.clone();
         local.masks.push(Mask {
@@ -262,16 +302,24 @@ fn no_default_change_and_local_coverage_matches_global_for_either_sign() {
             opacity: 1.,
             invert: false,
         });
-        let scoped = Candidate::prepare(&cpu, &head, &raw, &local, None)
-            .unwrap()
-            .render(0., None)
-            .unwrap();
+        let scoped = render(&local);
         for (i, px) in scoped.rgba.chunks_exact(4).enumerate() {
             let expected = if i % 120 < 60 { &before } else { &global };
             assert_eq!(px, &expected.rgba[i * 4..i * 4 + 4]);
         }
         local.masks[0].adjustments.exposure = 1.;
-        assert!(Candidate::prepare(&cpu, &head, &raw, &local, None).is_none());
+        local.masks[0].adjustments.noise = 45.;
+        let mixed = render(&local);
+        assert_ne!(mixed, scoped);
+        local.dehaze = -amount;
+        let cancelled = render(&local);
+        local.dehaze = 0.;
+        local.masks[0].adjustments.dehaze = 0.;
+        let no_haze = render(&local);
+        for y in 0..88 {
+            let row = 4 * (120 * y + 60)..4 * (120 * y + 120);
+            assert_eq!(cancelled.rgba[row.clone()], no_haze.rgba[row]);
+        }
     }
     assert_eq!(before, cpu.render_working(&head, &raw, &s, None).unwrap());
 }

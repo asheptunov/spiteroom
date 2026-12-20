@@ -4,14 +4,14 @@ use super::{denoise, is_cancelled, smoothstep, AtomicBool};
 
 pub(super) const LIMIT: usize = 256;
 
-fn luminance([r, g, b]: [f32; 3]) -> f32 {
-    0.2126 * r + 0.7152 * g + 0.0722 * b
+fn luminance([r, g, b]: [f32; 3], weights: [f32; 3]) -> f32 {
+    weights[0] * r + weights[1] * g + weights[2] * b
 }
 
 /// Estimate atmospheric light from a band of bright, low-chroma samples.
 /// Winsorize isolated speculars. Limit the inferred tint: a colorful object
 /// in this band should not cast its complement over the entire frame.
-fn atmosphere(samples: &[[f32; 3]], guide: &[f32]) -> ([f32; 3], f32) {
+fn atmosphere(samples: &[[f32; 3]], guide: &[f32], weights: [f32; 3]) -> ([f32; 3], f32) {
     let mut sorted = guide.to_vec();
     sorted.sort_unstable_by(f32::total_cmp);
     let q = |pct: usize| sorted[(sorted.len() - 1) * pct / 100];
@@ -30,7 +30,7 @@ fn atmosphere(samples: &[[f32; 3]], guide: &[f32]) -> ([f32; 3], f32) {
         }
     }
     let mean = weighted.map(|v| v / total.max(1e-6));
-    let gray = luminance(mean);
+    let gray = luminance(mean, weights);
     let air =
         mean.map(|v| (gray.clamp(0.65, 1.) + 0.20 * (v - gray).clamp(-0.25, 0.25)).clamp(0.60, 1.));
     (air, confidence)
@@ -45,6 +45,7 @@ pub struct Field {
     air: [f32; 3],
     inverse_air: [f32; 3],
     inverse_luma: f32,
+    weights: [f32; 3],
     veil: Vec<f32>,
 }
 
@@ -80,11 +81,12 @@ fn median3(
 }
 
 impl Field {
-    /// Fit a bounded, row-major, linear sRGB thumbnail of the entire source.
+    /// Fit a bounded, row-major, working-space RGB thumbnail of the entire source.
     /// Each dimension must be in 1..=256. Invalid or cancelled inputs return None.
     pub fn fit(
         width: usize,
         height: usize,
+        weights: [f32; 3],
         samples: &[[f32; 3]],
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
@@ -97,8 +99,12 @@ impl Field {
             return None;
         }
         let samples: Vec<_> = samples.iter().map(|p| p.map(|v| v.clamp(0., 1.))).collect();
-        let guide: Vec<_> = samples.iter().copied().map(luminance).collect();
-        let (air, confidence) = atmosphere(&samples, &guide);
+        let guide: Vec<_> = samples
+            .iter()
+            .copied()
+            .map(|rgb| luminance(rgb, weights))
+            .collect();
+        let (air, confidence) = atmosphere(&samples, &guide, weights);
         let inverse_air = air.map(f32::recip);
         // Robust lower envelope of the local dark channel. Unlike a hard
         // patch minimum, one dark or hot sample has bounded influence.
@@ -127,16 +133,19 @@ impl Field {
             height,
             air,
             inverse_air,
-            inverse_luma: luminance(air).recip(),
+            weights,
+            inverse_luma: luminance(air, weights).recip(),
             veil,
         })
     }
 
+    #[cfg(test)]
     pub fn dimensions(&self) -> (usize, usize) {
         (self.width, self.height)
     }
 
-    /// Estimated atmospheric light in linear sRGB.
+    /// Estimated atmospheric light in working-space RGB.
+    #[cfg(test)]
     pub fn airlight(&self) -> [f32; 3] {
         self.air
     }
@@ -158,7 +167,7 @@ impl Field {
         top + (row(y1) - top) * ty
     }
 
-    /// Apply once to a linear sRGB triple, before the highlight shoulder.
+    /// Apply once to a working-space RGB triple, before the highlight shoulder.
     /// Pass normalized sensor-ROI pixel centers and the signed slider amount
     /// (-100..=100), including any coverage-weighted local contributions.
     #[inline]
@@ -170,7 +179,12 @@ impl Field {
         // The full-resolution signal always wins at slender foreground
         // branches and saturated skies, even if the coarse map missed them.
         let peak = rgb[0].max(rgb[1]).max(rgb[2]);
-        let protect = 1. - smoothstep(0.66, 0.95, peak.max(luminance(rgb) * self.inverse_luma));
+        let protect = 1.
+            - smoothstep(
+                0.66,
+                0.95,
+                peak.max(luminance(rgb, self.weights) * self.inverse_luma),
+            );
         let prior = self.at(uv).min(0.72 * dark(rgb, self.inverse_air)) * protect;
         let gain = if strength > 0. {
             // J = (I - A(1-t))/t, expressed as I + (I-A)(1-t)/t.

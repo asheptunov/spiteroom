@@ -238,3 +238,28 @@ fn full_and_cached_paths_apply_file_profile_and_user_exposure_once() {
         }
     }
 }
+
+#[test]
+fn adaptive_dehaze_uses_the_bound_profile_in_preview_and_export() {
+    let mut raw = raw();
+    for (i, v) in raw.samples.iter_mut().enumerate() {
+        *v = 150 + (i % raw.width) as u16 * 36;
+    }
+    let cpu = renderer(&raw);
+    let params = RenderParams::full();
+    let head = cpu.working_image(&raw, &params, None).unwrap();
+    for amount in [-55., 55.] {
+        let s = DevelopSettings {
+            spatial_dehaze: true,
+            dehaze: amount,
+            ..edit()
+        };
+        let restored = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
+        let preview = cpu.render_working(&head, &raw, &restored, None).unwrap();
+        assert_eq!(preview, cpu.render(&raw, &s, &params).unwrap().image);
+        assert_ne!(preview, cpu.render(&raw, &edit(), &params).unwrap().image);
+        assert!(CpuRenderer::default()
+            .render_working(&head, &raw, &s, None)
+            .is_none());
+    }
+}
