@@ -8,6 +8,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- Develop: In V2, import a DCP profile and apply it to photos taken with the matching camera model.
 - Develop: Choose Use V2 above Profile to preview noise reduction at any zoom and preserve more fine detail when smoothing noise.
 - Develop: In V2, use Adaptive tone to recover highlights and lift shadows, and adjust Luminance Detail and Luminance Contrast to preserve texture.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
