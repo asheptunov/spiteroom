@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "498",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, turn on Precision sharpening to bring out fine texture with fewer halos around edges."
+}

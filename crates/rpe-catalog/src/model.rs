@@ -143,12 +143,19 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
         let state = if current.adaptive_tone { "on" } else { "off" };
         changes.push(("adaptive_tone", format!("Adaptive tone {state}")));
     }
+    if previous.float_sharpen != current.float_sharpen {
+        let state = if current.float_sharpen { "on" } else { "off" };
+        changes.push(("float_sharpen", format!("Precision sharpening {state}")));
+    }
     if previous.profile != current.profile {
         let label = match current.profile {
             rpe_core::Profile::Dcp(_) => "Applied local camera profile".to_string(),
             profile => format!("Profile changed to {}", profile.name()),
         };
         changes.push(("profile", label));
+    } else if previous.dcp_camera_tone != current.dcp_camera_tone {
+        let state = if current.dcp_camera_tone { "on" } else { "off" };
+        changes.push(("dcp_camera_tone", format!("Camera tone {state}")));
     }
     if previous.white_balance != current.white_balance {
         use rpe_core::WhiteBalance;
@@ -489,186 +496,5 @@ impl Asset {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rpe_core::{Crop, Mask, MaskGeometry, Orientation, Profile, WhiteBalance};
-
-    #[test]
-    fn explicit_actions_have_stable_truthful_labels() {
-        let previous = DevelopSettings::default();
-        let current = DevelopSettings {
-            exposure: 1.0,
-            ..Default::default()
-        };
-        let cases = [
-            (DevelopAction::Crop, "crop", "Crop adjusted"),
-            (DevelopAction::RotateLeft, "rotate_left", "Rotated left"),
-            (DevelopAction::RotateRight, "rotate_right", "Rotated right"),
-            (DevelopAction::Mirror, "mirror", "Mirrored photo"),
-            (DevelopAction::Reset, "reset", "Develop settings reset"),
-            (DevelopAction::Undo, "undo", "Undo"),
-            (DevelopAction::Redo, "redo", "Redo"),
-            (
-                DevelopAction::RestoreHistory(7),
-                "restore_history",
-                "Restored History state",
-            ),
-            (
-                DevelopAction::ExternalUpdate,
-                "external_update",
-                "Develop settings updated",
-            ),
-        ];
-        for (action, key, label) in cases {
-            assert_eq!(
-                action.describe(&previous, &current),
-                (key, label.to_string())
-            );
-        }
-
-        assert_eq!(
-            DevelopAction::Mask.describe(&previous, &current),
-            ("mask", "Mask adjusted".to_string())
-        );
-        let with_mask = DevelopSettings {
-            masks: vec![Mask::from_geometry(MaskGeometry::Brush { strokes: vec![] })],
-            ..Default::default()
-        };
-        assert_eq!(
-            DevelopAction::Mask.describe(&previous, &with_mask).1,
-            "Added mask"
-        );
-        assert_eq!(
-            DevelopAction::Mask.describe(&with_mask, &previous).1,
-            "Removed mask"
-        );
-    }
-
-    #[test]
-    fn auto_labels_every_single_field_and_uses_generic_for_compound_changes() {
-        type Mutator = fn(&mut DevelopSettings);
-        let numeric: [(&str, Mutator); 33] = [
-            ("exposure", |s| s.exposure = 1.25),
-            ("contrast", |s| s.contrast = 1.0),
-            ("highlights", |s| s.highlights = 1.0),
-            ("shadows", |s| s.shadows = 1.0),
-            ("whites", |s| s.whites = 1.0),
-            ("blacks", |s| s.blacks = 1.0),
-            ("vibrance", |s| s.vibrance = 1.0),
-            ("saturation", |s| s.saturation = 1.0),
-            ("dehaze", |s| s.dehaze = 1.0),
-            ("color_noise_reduction", |s| s.color_nr = 1.0),
-            ("luminance_noise_reduction", |s| s.luma_nr = 1.0),
-            ("luminance_detail", |s| s.luma_detail = 1.0),
-            ("color_detail", |s| s.color_detail = 1.0),
-            ("color_smoothness", |s| s.color_smoothness = 1.0),
-            ("luminance_contrast", |s| s.luma_contrast = 1.0),
-            ("sharpen_amount", |s| s.sharpen.amount = 1.0),
-            ("sharpen_radius", |s| s.sharpen.radius = 2.0),
-            ("sharpen_detail", |s| s.sharpen.detail = 1.0),
-            ("sharpen_masking", |s| s.sharpen.masking = 1.0),
-            ("grade_shadows_hue", |s| s.color_grade.shadows.hue = 1.0),
-            ("grade_shadows_sat", |s| s.color_grade.shadows.sat = 1.0),
-            ("grade_shadows_luma", |s| s.color_grade.shadows.luma = 1.0),
-            ("grade_midtones_hue", |s| s.color_grade.midtones.hue = 1.0),
-            ("grade_midtones_sat", |s| s.color_grade.midtones.sat = 1.0),
-            ("grade_midtones_luma", |s| s.color_grade.midtones.luma = 1.0),
-            ("grade_highlights_hue", |s| {
-                s.color_grade.highlights.hue = 1.0
-            }),
-            ("grade_highlights_sat", |s| {
-                s.color_grade.highlights.sat = 1.0
-            }),
-            ("grade_highlights_luma", |s| {
-                s.color_grade.highlights.luma = 1.0
-            }),
-            ("grade_global_hue", |s| s.color_grade.global.hue = 1.0),
-            ("grade_global_sat", |s| s.color_grade.global.sat = 1.0),
-            ("grade_global_luma", |s| s.color_grade.global.luma = 1.0),
-            ("grade_blending", |s| s.color_grade.blending = 1.0),
-            ("grade_balance", |s| s.color_grade.balance = 1.0),
-        ];
-        for (key, mutate) in numeric {
-            let previous = DevelopSettings::default();
-            let mut current = previous.clone();
-            mutate(&mut current);
-            assert_eq!(DevelopAction::Auto.describe(&previous, &current).0, key);
-        }
-
-        let previous = DevelopSettings::default();
-        let profile = DevelopSettings {
-            profile: Profile::Monochrome,
-            ..previous.clone()
-        };
-        assert_eq!(
-            DevelopAction::Auto.describe(&previous, &profile).0,
-            "profile"
-        );
-
-        let custom = DevelopSettings {
-            white_balance: WhiteBalance::Custom {
-                temperature: 5_000.0,
-                tint: 2.0,
-            },
-            ..previous.clone()
-        };
-        assert_eq!(
-            DevelopAction::Auto.describe(&previous, &custom),
-            ("white_balance", "White balance changed".to_string())
-        );
-        let warmer = DevelopSettings {
-            white_balance: WhiteBalance::Custom {
-                temperature: 5_100.0,
-                tint: 2.0,
-            },
-            ..custom.clone()
-        };
-        assert_eq!(
-            DevelopAction::Auto.describe(&custom, &warmer).1,
-            "Temperature 5100"
-        );
-        let tinted = DevelopSettings {
-            white_balance: WhiteBalance::Custom {
-                temperature: 5_000.0,
-                tint: -1.25,
-            },
-            ..custom.clone()
-        };
-        assert_eq!(
-            DevelopAction::Auto.describe(&custom, &tinted).1,
-            "Tint -1.25"
-        );
-
-        let crop = DevelopSettings {
-            crop: Some(Crop::default()),
-            ..previous.clone()
-        };
-        assert_eq!(DevelopAction::Auto.describe(&previous, &crop).0, "crop");
-        let oriented = DevelopSettings {
-            orientation: Some(Orientation::Rotate90),
-            ..previous.clone()
-        };
-        assert_eq!(
-            DevelopAction::Auto.describe(&previous, &oriented).0,
-            "orientation"
-        );
-        let masked = DevelopSettings {
-            masks: vec![Mask::from_geometry(MaskGeometry::Brush { strokes: vec![] })],
-            ..previous.clone()
-        };
-        assert_eq!(DevelopAction::Auto.describe(&previous, &masked).0, "mask");
-
-        let compound = DevelopSettings {
-            exposure: 1.0,
-            contrast: 2.0,
-            ..previous.clone()
-        };
-        assert_eq!(
-            DevelopAction::Auto.describe(&previous, &compound),
-            (
-                "develop_adjustments",
-                "Develop adjustments changed".to_string()
-            )
-        );
-    }
-}
+#[path = "model_tests.rs"]
+mod tests;

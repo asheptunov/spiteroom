@@ -59,6 +59,7 @@ use crate::raw::DecodedRaw;
 
 mod chroma;
 pub use chroma::render_chroma_working;
+mod float_sharpen;
 pub mod highlight_recovery;
 mod luma_candidate;
 mod manual;
@@ -649,15 +650,8 @@ impl CpuRenderer {
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedImage> {
         let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
-        let image = develop_display(working, raw, settings, &pipeline, None, cancel).ok()??;
-        let mask = match SharpenPass::for_mask(settings, &self.calibration, working) {
-            Some(pass) => pass.mask_image(&image, cancel)?,
-            // Amount 0: the pass is off, nothing would be sharpened.
-            None => RenderedImage {
-                rgba: [0, 0, 0, 255].repeat(image.width * image.height),
-                ..image
-            },
-        };
+        let mask =
+            develop_display(working, raw, settings, &pipeline, true, None, cancel).ok()??;
         Some(apply_geometry(mask, raw.metadata.orientation, settings))
     }
 
@@ -1559,9 +1553,11 @@ impl<'a> LocalPass<'a> {
             [1.0; 4],
             calib,
         );
-        let sharpen = (a.sharpness > 0.0)
-            .then(|| SharpenPass::for_local(a.sharpness, calib, working))
-            .flatten();
+        let sharpen = if settings.uses_float_sharpen() {
+            float_sharpen::local(a.sharpness, calib, working)
+        } else {
+            SharpenPass::for_local(a.sharpness, calib, working)
+        };
         let noise = if a.noise > 0.0 {
             ManualNr::prepare(working, raw, settings, calib, Some(a.noise), cancel)?
         } else {
@@ -1846,7 +1842,8 @@ impl SharpenPass {
 
 /// The total neighborhood (in output pixels) the settings-dependent spatial
 /// passes read at `downsample` — what a region render must over-render by for
-/// its pixels to match a whole-frame render. That's the global sharpening
+/// its pixels to match a whole-frame render. Float sharpening adds the
+/// supports of sequential passes. The legacy path uses the global sharpening
 /// pass (Gaussian kernel half-width, matching [`gaussian_blur`], plus one for
 /// the masking gradient) *and* any mask's Local Sharpness, which reads the
 /// same kind of neighborhood at [`LOCAL_SHARPEN_RADIUS`] regardless of the
@@ -1854,10 +1851,11 @@ impl SharpenPass {
 /// pass would run at this resolution (same gating as
 /// [`SharpenPass::for_render`]/[`SharpenPass::for_local`]). A new spatial pass
 /// adds its support here rather than inventing another region mechanism.
-/// (Chroma NR Color/Luminance NR — global or per-mask — are region-safe by
-/// construction: their planes cover the full roi — so they contribute
-/// nothing.)
+/// Both paths include the support of upstream manual noise reduction.
 fn spatial_support(s: &DevelopSettings, downsample: usize) -> usize {
+    if s.uses_float_sharpen() {
+        return float_sharpen::support(s, downsample) + manual::support(s, downsample);
+    }
     let global = match sharpen_sigma(&s.sharpen, downsample) {
         Some(sigma) if sigma >= MIN_SHARPEN_SIGMA => gaussian_half_width(sigma) + 1,
         _ => 0,
@@ -2141,14 +2139,10 @@ fn develop_working(
     output: Option<&OutputTransform<'_>>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
-    let Some(mut image) = develop_display(working, raw, settings, pipeline, output, cancel)? else {
+    let Some(mut image) = develop_display(working, raw, settings, pipeline, false, output, cancel)?
+    else {
         return Ok(None);
     };
-    if let Some(pass) = SharpenPass::for_render(settings, pipeline.calib, working) {
-        if pass.apply(&mut image, cancel).is_none() {
-            return Ok(None);
-        }
-    }
     if let Some((tx, ty, tw, th)) = trim {
         image = crop_rendered(image, tx, ty, tw, th);
     }
@@ -2259,7 +2253,7 @@ impl<'a> DisplayPipeline<'a> {
     ) -> Result<Self> {
         // Shared by the display pass and range-mask coverage, including cached previews.
         let calib = &renderer.calibration;
-        let look = BaseLook::for_profile(settings.profile, calib);
+        let mut look = BaseLook::for_profile(settings.profile, calib);
         let mut wb = effective_wb(raw, settings, calib);
         let dcp = if let Profile::Dcp(id) = settings.profile {
             if settings.process_version != ProcessVersion::V2 {
@@ -2278,6 +2272,13 @@ impl<'a> DisplayPipeline<'a> {
         } else {
             None
         };
+        // Keep DCP color, white balance and highlight handling intact. A
+        // profile's own curve always wins, even for a hand-edited recipe.
+        let camera_tone =
+            settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
+        if camera_tone {
+            look.tone = Some(MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve));
+        }
         wb[0] *= look.wb_trim[0];
         wb[2] *= look.wb_trim[1];
         let dehaze = settings.dehaze / 100.0;
@@ -2286,6 +2287,10 @@ impl<'a> DisplayPipeline<'a> {
         let base_chroma = look.chroma * (1.0 + calib.dehaze_chroma * dehaze);
         let exposure_gain = match settings.process_version {
             ProcessVersion::V1 => 2.0f32.powf(look.exposure_ev + settings.exposure),
+            // The DCP transform already owns file and profile compensation.
+            ProcessVersion::V2 if camera_tone => {
+                2.0f32.powf(calib.base_exposure_ev + settings.exposure)
+            }
             ProcessVersion::V2 => raw.v2_exposure_gain(settings, look.exposure_ev),
         };
         // The V1 look matrix and monochrome weights are calibrated in these primaries.
@@ -2410,17 +2415,16 @@ fn pre_local_pixels(
         .collect()
 }
 
-/// The display-referred develop up to (excluding) sharpening and geometry:
-/// white balance + exposure, color-space, base profile, tone, color. The
-/// cheap per-edit work; all the calibration-hot math lives in the helpers it
-/// calls ([`effective_wb`], [`ToneCurve`], [`ColorAdjust`]). Split out so the
-/// sharpen-mask overlay can develop the same pixels the photo render sees.
+/// The display-referred develop before geometry, including sharpening.
+/// The mask overlay reads exactly the same pre-global-sharpen pixels as
+/// the photo render, including the effects of any local passes.
 /// Returns `None` if `cancel` is tripped mid-flight.
 fn develop_display(
     working: &WorkingImage,
     raw: &DecodedRaw,
     settings: &DevelopSettings,
     pipeline: &DisplayPipeline<'_>,
+    overlay: bool,
     output: Option<&OutputTransform<'_>>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
@@ -2471,6 +2475,51 @@ fn develop_display(
         }
     }
 
+    drop(pre_local_disp);
+    let pixel = |ox: usize, oy: usize| {
+        let cam = match &denoise {
+            Some(pass) => denoised_camera_pixel(working, pass, ox, oy),
+            None => ai_camera_pixel(working, settings, ox, oy),
+        };
+        let global = pipeline.apply(ox, oy, cam, scene.as_ref());
+        let mut disp = global;
+        for pass in &locals {
+            let c = pass.coverage[oy * out_w + ox] * pass.opacity;
+            if c > 0.0 {
+                // Local Noise is an absolute replacement of this
+                // region's denoise strength (see `LocalAdjustments::noise`
+                // doc), so it blends the mask's own denoised pixel
+                // in by coverage rather than folding into the LUT
+                // math `pass.apply` runs below.
+                if let Some(scene) = &pass.scene {
+                    let local_cam = pass
+                        .noise
+                        .as_ref()
+                        .map_or(cam, |noise| denoised_camera_pixel(working, noise, ox, oy));
+                    let local_disp = pipeline.apply(ox, oy, local_cam, Some(scene));
+                    // Preserve earlier mask contributions. At full
+                    // coverage a lone local edit equals the global one.
+                    disp = std::array::from_fn(|i| {
+                        (disp[i] + (local_disp[i] - global[i]) * c).clamp(0., 1.)
+                    });
+                } else if let Some(noise) = &pass.noise {
+                    let noise_cam = denoised_camera_pixel(working, noise, ox, oy);
+                    let noise_disp = pipeline.apply(ox, oy, noise_cam, scene.as_ref());
+                    disp = std::array::from_fn(|i| disp[i] + (noise_disp[i] - disp[i]) * c);
+                }
+                disp = pass.apply(disp, c);
+            }
+        }
+
+        disp
+    };
+    if settings.uses_float_sharpen()
+        && (overlay || settings.sharpen.amount > 0. || locals.iter().any(|p| p.sharpen.is_some()))
+    {
+        let global = float_sharpen::global(settings, calib, working);
+        return float_sharpen::render(working, &locals, global, overlay, pixel, output, cancel);
+    }
+
     let mut rgba = vec![0u8; out_w * out_h * 4];
     rgba.par_chunks_mut(out_w * 4)
         .enumerate()
@@ -2480,58 +2529,8 @@ fn develop_display(
                 if is_cancelled(cancel) {
                     return Ok(());
                 }
-                macro_rules! develop_pixel {
-                    ($camera:expr, $x:expr, $pixel:expr) => {{
-                        let cam = $camera;
-                        let ox = $x;
-                        let px = $pixel;
-                        let global = pipeline.apply(ox, oy, cam, scene.as_ref());
-                        let mut disp = global;
-                        for pass in &locals {
-                            let c = pass.coverage[oy * out_w + ox] * pass.opacity;
-                            if c > 0.0 {
-                                // Local Noise is an absolute replacement of this
-                                // region's denoise strength (see `LocalAdjustments::noise`
-                                // doc), so it blends the mask's own denoised pixel
-                                // in by coverage rather than folding into the LUT
-                                // math `pass.apply` runs below.
-                                if let Some(scene) = &pass.scene {
-                                    let local_cam = pass.noise.as_ref().map_or(cam, |noise| {
-                                        denoised_camera_pixel(working, noise, ox, oy)
-                                    });
-                                    let local_disp = pipeline.apply(ox, oy, local_cam, Some(scene));
-                                    // Preserve earlier mask contributions. At full
-                                    // coverage a lone local edit equals the global one.
-                                    disp = std::array::from_fn(|i| {
-                                        (disp[i] + (local_disp[i] - global[i]) * c).clamp(0., 1.)
-                                    });
-                                } else if let Some(noise) = &pass.noise {
-                                    let noise_cam = denoised_camera_pixel(working, noise, ox, oy);
-                                    let noise_disp =
-                                        pipeline.apply(ox, oy, noise_cam, scene.as_ref());
-                                    disp = std::array::from_fn(|i| {
-                                        disp[i] + (noise_disp[i] - disp[i]) * c
-                                    });
-                                }
-                                disp = pass.apply(disp, c);
-                            }
-                        }
-                        color_row.push(ox, disp, px);
-                    }};
-                }
-                match denoise.as_ref() {
-                    Some(pass) => {
-                        for ox in 0..out_w {
-                            let cam = denoised_camera_pixel(working, pass, ox, oy);
-                            develop_pixel!(cam, ox, &mut row[ox * 4..ox * 4 + 4]);
-                        }
-                    }
-                    None => {
-                        for ox in 0..out_w {
-                            let cam = ai_camera_pixel(working, settings, ox, oy);
-                            develop_pixel!(cam, ox, &mut row[ox * 4..ox * 4 + 4]);
-                        }
-                    }
+                for (ox, px) in row.chunks_exact_mut(4).enumerate() {
+                    color_row.push(ox, pixel(ox, oy), px);
                 }
                 color_row.finish(row)
             },
@@ -2549,7 +2548,7 @@ fn develop_display(
     // fields `locals` already folded in above), so it runs as its own
     // post-pass here: sharpen a scratch copy at this mask's amount, then
     // blend it back in by coverage — same shape as the global capture-sharpen
-    // pass in `develop_working`, just scoped and run one mask earlier.
+    // pass below, just scoped and run one mask earlier.
     for pass in &locals {
         if let Some(sharpen) = &pass.sharpen {
             let mut sharpened = image.clone();
@@ -2574,6 +2573,20 @@ fn develop_display(
         return Ok(None);
     }
 
+    if overlay {
+        return Ok(match SharpenPass::for_mask(settings, calib, working) {
+            Some(pass) => pass.mask_image(&image, cancel),
+            None => Some(RenderedImage {
+                rgba: [0, 0, 0, 255].repeat(out_w * out_h),
+                ..image
+            }),
+        });
+    }
+    if let Some(pass) = SharpenPass::for_render(settings, calib, working) {
+        if pass.apply(&mut image, cancel).is_none() {
+            return Ok(None);
+        }
+    }
     Ok(Some(image))
 }
 

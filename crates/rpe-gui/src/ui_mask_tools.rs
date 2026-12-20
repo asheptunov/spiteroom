@@ -98,7 +98,7 @@ fn controls(ui: &mut egui::Ui, range: &mut RangeMask, fine: bool) -> bool {
     let mut changed = false;
     let mut channel = range.channel;
     if crate::v2::enabled(ui.ctx()) {
-        if let Some(next) = crate::v2::segment(
+        if let Some(next) = crate::v2::channels(
             ui,
             ui.id().with("channel"),
             channel,

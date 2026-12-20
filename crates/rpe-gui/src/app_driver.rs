@@ -30,6 +30,7 @@ impl RpeApp {
                 && ctx.input(|i| i.key_pressed(egui::Key::Escape))
                 && (egui::Popup::is_any_open(&ctx)
                     || ctx.any_popup_open()
+                    || crate::v2_develop::picker::cancel(&ctx)
                     || crate::ui_masking_list::cancel_rename(self)
                     || (!self.preview_state.filmstrip().fullscreen()
                         && self.crop_edit().is_none()

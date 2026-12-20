@@ -12,6 +12,107 @@ fn identity(src: &[f32], dst: &mut [f32]) -> Result<()> {
     Ok(())
 }
 
+fn sharpened_strips() -> (DecodedRaw, DevelopSettings) {
+    // Two complete strips and a short final one, with detail across both seams.
+    let raw = synth_raw(64, 273, 4095, [1.; 4], None, |x, y| {
+        (430 + ((x * 29 + y * 11) % 700)) as u16
+    });
+    let mut mask = Mask::from_geometry(crate::develop::MaskGeometry::Linear {
+        start: [0., 0.],
+        end: [1., 0.],
+    });
+    mask.adjustments.sharpness = 90.;
+    let mut settings = DevelopSettings {
+        process_version: ProcessVersion::V2,
+        float_sharpen: true,
+        masks: vec![mask],
+        color_nr: 0.,
+        ..Default::default()
+    };
+    settings.sharpen.amount = 120.;
+    settings.sharpen.masking = 12.;
+    settings.sharpen.radius = 2.3;
+    (raw, settings)
+}
+
+#[test]
+fn float_transform_sees_both_sharpening_passes_once_per_final_row() {
+    let (raw, settings) = sharpened_strips();
+    let cpu = CpuRenderer::default();
+    let full = RenderParams::full();
+    let base = cpu.render(&raw, &settings, &full).unwrap().image;
+    let mut local = settings.clone();
+    local.sharpen.amount = 0.;
+    let mut global = settings.clone();
+    global.masks.clear();
+    for alternative in [local, global] {
+        assert_ne!(base, cpu.render(&raw, &alternative, &full).unwrap().image);
+    }
+    let rows = AtomicUsize::new(0);
+    let fractional = AtomicBool::new(false);
+    let convert = |src: &[f32], dst: &mut [f32]| {
+        rows.fetch_add(1, Ordering::Relaxed);
+        for (s, d) in src.chunks_exact(3).zip(dst.chunks_exact_mut(3)) {
+            if (s[1] * 255.).fract() > 0.01 {
+                fractional.store(true, Ordering::Relaxed);
+            }
+            d.copy_from_slice(&[s[1], 0.25, 0.75]);
+        }
+        Ok(())
+    };
+    let render = |params| {
+        cpu.render_with_output(&raw, &settings, &params, None, Some(&convert))
+            .unwrap()
+            .image
+    };
+    let converted = render(full);
+    assert_eq!(rows.load(Ordering::Relaxed), base.height);
+    assert!(fractional.load(Ordering::Relaxed));
+    for (a, b) in base
+        .rgba
+        .chunks_exact(4)
+        .zip(converted.rgba.chunks_exact(4))
+    {
+        assert_eq!(b, [a[1], 64, 191, 255]);
+    }
+    assert_eq!(
+        crop_rendered(converted, 11, 120, 31, 149),
+        render(RenderParams::for_region(11, 120, 31, 149))
+    );
+}
+
+#[test]
+fn float_transform_failure_or_cancellation_in_last_strip_discards_the_frame() {
+    let (raw, settings) = sharpened_strips();
+    let cpu = CpuRenderer::default();
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    for fail in [true, false] {
+        let rows = AtomicUsize::new(0);
+        let cancel = AtomicBool::new(false);
+        let convert = |src: &[f32], dst: &mut [f32]| {
+            if rows.fetch_add(1, Ordering::Relaxed) == 256 {
+                if fail {
+                    return Err(CoreError::OutputColor("last strip".into()));
+                }
+                cancel.store(true, Ordering::Relaxed);
+            }
+            identity(src, dst)
+        };
+        let result =
+            cpu.render_working_with_output(&head, &raw, &settings, Some(&convert), Some(&cancel));
+        assert!(rows.load(Ordering::Relaxed) > 256);
+        if fail {
+            assert!(
+                matches!(result,Err(CoreError::OutputColor(message)) if message == "last strip")
+            );
+        } else {
+            assert!(result.unwrap().is_none());
+        }
+    }
+}
+
 #[test]
 fn identity_matches_both_processes_regions_and_ai() {
     let raw = mosaic();

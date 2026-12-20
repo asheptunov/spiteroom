@@ -5,6 +5,9 @@ use rpe_catalog::{Catalog, NewAsset};
 use rpe_core::{ProcessVersion, Profile};
 use std::{fs, path::Path};
 
+#[path = "../../rpe-catalog/tests/support/dcp_fixture.rs"]
+mod synthetic;
+
 fn cli(path: &Path) -> Command {
     let mut cmd = Command::cargo_bin("rpe").unwrap();
     cmd.arg("--catalog").arg(path);
@@ -64,6 +67,29 @@ fn local_camera_profile_requires_v2_and_never_falls_back_when_missing() {
         .failure();
     assert_eq!(settings().process_version, ProcessVersion::V1);
     set()
+        .args(["--upgrade-v2", "--camera-tone", "true"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Select a local camera profile"));
+    for (bytes, reason) in [
+        (synthetic::fixture(true, "Other Camera"), "for this camera"),
+        (
+            synthetic::with_curve("Test Camera"),
+            "already has a tone curve",
+        ),
+    ] {
+        let invalid = dir.path().join("unsuitable.dcp");
+        fs::write(&invalid, bytes).unwrap();
+        set()
+            .args(["--upgrade-v2", "--camera-tone", "true", "--dcp"])
+            .arg(&invalid)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(reason));
+    }
+    assert_eq!(settings().process_version, ProcessVersion::V1);
+    assert!(!dir.path().join("dcp-profiles").exists());
+    set()
         .args(["--upgrade-v2", "--dcp"])
         .arg(&selected)
         .assert()
@@ -84,6 +110,17 @@ fn local_camera_profile_requires_v2_and_never_falls_back_when_missing() {
     fs::remove_file(&selected).unwrap();
     render().assert().success();
     let developed = fs::read(&output).unwrap();
+    assert!(!settings().dcp_camera_tone);
+    set().args(["--camera-tone", "true"]).assert().success();
+    assert!(settings().dcp_camera_tone);
+    cli(&catalog)
+        .args(["develop", "show", &id])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("camera tone   : on"));
+    render().assert().success();
+    let toned = fs::read(&output).unwrap();
+    assert_ne!(toned, developed);
     fs::remove_file(&output).unwrap();
     fs::remove_file(
         dir.path()
@@ -96,11 +133,29 @@ fn local_camera_profile_requires_v2_and_never_falls_back_when_missing() {
         .failure()
         .stderr(predicate::str::contains("missing"));
     assert!(!output.exists());
+    fs::remove_file(&path).unwrap();
+    set().args(["--camera-tone", "false"]).assert().success();
+    assert!(!settings().dcp_camera_tone);
+    fs::write(&path, dng).unwrap();
+    set()
+        .args(["--camera-tone", "true"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("missing"));
+    assert!(!settings().dcp_camera_tone);
     fs::write(&selected, dcp).unwrap();
     set().arg("--dcp").arg(&selected).assert().success();
     render().assert().success();
     assert_eq!(fs::read(&output).unwrap(), developed);
+    set()
+        .args(["--camera-tone", "true", "--dcp"])
+        .arg(&selected)
+        .assert()
+        .success();
+    render().assert().success();
+    assert_eq!(fs::read(&output).unwrap(), toned);
     set().args(["--profile", "camera"]).assert().success();
+    assert!(!settings().dcp_camera_tone);
     assert_eq!(settings().profile, Profile::Camera);
     assert_eq!(settings().process_version, ProcessVersion::V2);
     render().assert().success();

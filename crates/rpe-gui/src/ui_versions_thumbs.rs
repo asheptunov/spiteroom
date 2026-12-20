@@ -167,7 +167,7 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
     let key = Id::new((
         epoch,
         match recipe.profile {
-            Profile::Dcp(id) => Some(id),
+            Profile::Dcp(id) => Some((id, recipe.dcp_camera_tone)),
             _ => None,
         },
         app.session.catalog.path(),
@@ -176,18 +176,20 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
         salt,
         revision,
     ));
-    ui.painter()
-        .rect_filled(rect, 5, egui::Color32::from_black_alpha(65));
     let thumb = request(ui, key, app.session.catalog.path(), &asset.path, recipe);
     let unavailable = matches!(thumb, Some(Thumbnail::Unavailable));
-    if let Some(Thumbnail::Ready(tex)) = thumb {
+    // Keep the full hit area but fit both outlines to the visible image.
+    let rect = if let Some(Thumbnail::Ready(tex)) = thumb {
         let size = tex.size_vec2();
         let scale = (rect.width() / size.x).min(rect.height() / size.y);
         let fit = egui::Rect::from_center_size(rect.center(), size * scale);
         egui::Image::new(SizedTexture::new(tex.id(), fit.size()))
             .corner_radius(4)
             .paint_at(ui, fit);
+        fit
     } else {
+        ui.painter()
+            .rect_filled(rect, 5, egui::Color32::from_black_alpha(65));
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
@@ -195,7 +197,8 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
             egui::FontId::proportional(14.),
             ui.visuals().weak_text_color(),
         );
-    }
+        rect
+    };
     let glow = ui.ctx().animate_bool_with_time(
         response.id.with("hover"),
         response.hovered() || response.has_focus(),
@@ -207,11 +210,12 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
     );
     ui.painter().rect_stroke(
         rect.expand(1.),
-        6,
+        5,
         (1.5, ui.visuals().strong_text_color().gamma_multiply(glow)),
         egui::StrokeKind::Inside,
     );
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response =
+        egui::Response { rect, ..response }.on_hover_cursor(egui::CursorIcon::PointingHand);
     if unavailable {
         response
             .on_hover_text("Preview unavailable. Open this version to check the photo and profile.")

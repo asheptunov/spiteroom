@@ -71,8 +71,8 @@ optional `render::OutputTransform`. `render_working_with_output` accepts
 the cached head and an optional cancellation flag. The callback receives
 packed display RGB after global and masked color adjustments and before
 quantization. On the legacy path local and global sharpening still operate
-on the resulting 8-bit device channels. A path using floating-point
-sharpening should apply the conversion after that sharpening. Geometry
+on the resulting 8-bit device channels. With Precision sharpening, local
+and global sharpening both finish before conversion to device RGB. Geometry
 uses the same orientation and crop as an ordinary render.
 
 Image workers may call the callback concurrently. Return

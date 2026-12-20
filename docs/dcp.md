@@ -30,6 +30,20 @@ the RAW. This applies it to the current version and saves a local copy.
 Use **Profile** to switch among compatible profiles. **Clear profile** returns
 to Camera default and keeps the local copy for history and other photos.
 
+**Camera tone** appears for local profiles without an embedded tone curve.
+It starts off. Turn it on to use the base exposure and contrast curve from
+Camera default while keeping the local profile's color transform. Changing
+or clearing the profile resets Camera tone. Reimporting the same profile
+preserves it. Copy **Profile** to include this choice when pasting edits.
+
+The saved V2 setting `dcp_camera_tone` defaults to false and is omitted when
+off. When enabled, `Calibration.base_exposure_ev` adds to Exposure before
+the profile's look table. The transform applies file and profile compensation
+once. The display stage applies `Calibration.base_curve` before slider curves.
+Camera default's color matrix, white balance trim, chroma adjustments and
+highlight shoulder stay out of this path. An embedded profile curve always
+disables both additions, even if an edit explicitly sets the flag.
+
 When pasting edits that include a local profile, incompatible cameras and V1
 versions are skipped. Exclude the profile to copy the other adjustments.
 If the stored file goes missing, import the same original again. Keep the
@@ -52,8 +66,11 @@ cargo run -p rpe-cli -- --catalog photos.rpedb develop show 42
 cargo run -p rpe-cli -- --catalog photos.rpedb render 42 --max-dim 1600 --out preview.png
 ```
 
-For a photo already on V2, omit `--upgrade-v2`. To clear the local profile
-and keep the other edits, run
+For a photo already on V2, omit `--upgrade-v2`. Add `--camera-tone true` to
+`develop set` when importing a profile or to enable it for the existing
+selection. This requires a matching local profile without an embedded tone
+curve. Use `--camera-tone false` to disable it even if the photo or profile
+is offline. To clear the local profile and keep the other edits, run
 `cargo run -p rpe-cli -- --catalog photos.rpedb develop set 42 --profile camera`.
 The default render process for new edits is unchanged.
 

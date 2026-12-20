@@ -117,7 +117,7 @@ impl Notice {
                 }
             }
             Some(UpdateCheckOutcome::UpToDate) => {
-                ui.label("No newer public release was found. Try the build that last saved this catalog.");
+                ui.label("No newer public release was found. Try the application version that this catalog was last saved with.");
             }
             Some(UpdateCheckOutcome::Failed(_)) => {
                 ui.label("Couldn’t check for updates. Check your connection and try again.");

@@ -2,7 +2,7 @@
 //! A saved edit carries just the verified content ID.
 use crate::{egui, AssetId, DevelopAction, DevelopSettings, Profile, RpeApp};
 use egui::{Context, Id, Ui};
-use rpe_catalog::dcp::{ProfileError, ProfileStore};
+use rpe_catalog::dcp::{ProfileError, ProfileStore, ProfileSummary};
 use rpe_core::{dcp::ProfileId, raw::probe_dcp_input, ProcessVersion};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -57,7 +57,7 @@ fn apply(app: &mut RpeApp, choice: Profile, selected: Option<&Path>) -> Result<(
             .bind(&mut next, &input(app, target)?, file)
             .map_err(|e| e.to_string())?;
     } else {
-        next.profile = choice;
+        next.set_profile(choice);
         check(app, target, &next)?;
     }
     if &next == state.working() {
@@ -88,25 +88,32 @@ fn clean(name: &str) -> String {
         .to_owned()
 }
 
+fn summary_key(app: &RpeApp, id: ProfileId) -> Id {
+    Id::new(("profile summary", app.session.catalog.path(), id))
+}
+
+fn summary(app: &RpeApp, ctx: &Context, id: ProfileId) -> Option<ProfileSummary> {
+    let key = summary_key(app, id);
+    if let Some(cached) = ctx.data(|d| d.get_temp::<Option<ProfileSummary>>(key)) {
+        return cached;
+    }
+    let mut info = store(app).ok().and_then(|s| s.summary(id).ok());
+    if let Some(info) = &mut info {
+        info.name = clean(&info.name);
+    }
+    ctx.data_mut(|d| d.insert_temp(key, info.clone()));
+    info
+}
+
 fn label(app: &RpeApp, ctx: &Context, profile: Profile) -> String {
     match profile {
         Profile::Camera => "Camera default".into(),
         Profile::Monochrome => "Monochrome (B&W)".into(),
         Profile::Linear => "Linear (none)".into(),
-        Profile::Dcp(id) => {
-            let key = Id::new(("profile name", app.session.catalog.path(), id));
-            if let Some(name) = ctx.data(|d| d.get_temp::<String>(key)) {
-                return name;
-            }
-            let name = store(app)
-                .ok()
-                .and_then(|s| s.name(id).ok())
-                .map(|s| clean(&s))
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "Local profile unavailable".into());
-            ctx.data_mut(|d| d.insert_temp(key, name.clone()));
-            name
-        }
+        Profile::Dcp(id) => summary(app, ctx, id)
+            .map(|s| s.name)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Local profile unavailable".into()),
     }
 }
 
@@ -223,6 +230,24 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
             }
         });
         ui.weak("Import applies the profile to this photo and saves a copy beside the catalog.");
+        if let Profile::Dcp(id) = before {
+            if summary(app, ui.ctx(), id).is_some_and(|info| !info.has_tone_curve) {
+                let response = crate::v2::toggle(
+                    ui,
+                    &mut app.develop.working_mut().dcp_camera_tone,
+                    "Camera tone",
+                );
+                if response.changed() {
+                    app.stage_working(DevelopAction::Auto);
+                }
+                let help =
+                    "Use the brightness and contrast of Camera default with this profile’s colors.";
+                if response.has_focus() {
+                    ui.weak(help);
+                }
+                response.on_hover_text(help);
+            }
+        }
     }
     if selected.is_some() || choice != before {
         ui.ctx().data_mut(|d| d.remove::<String>(error));
@@ -234,8 +259,9 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
                         crate::ui_versions::invalidate_thumbnails(ui.ctx());
                     }
                     if let Profile::Dcp(id) = app.develop.working().profile {
-                        let name = Id::new(("profile name", app.session.catalog.path(), id));
-                        ui.ctx().data_mut(|d| d.remove::<String>(name));
+                        let key = summary_key(app, id);
+                        ui.ctx()
+                            .data_mut(|d| d.remove::<Option<ProfileSummary>>(key));
                     }
                 }
                 Err(message) => {
@@ -244,7 +270,7 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
                 }
             }
         } else {
-            app.develop.working_mut().profile = choice;
+            app.develop.working_mut().set_profile(choice);
             app.stage_working(DevelopAction::Auto);
         }
         ui.ctx().request_repaint();

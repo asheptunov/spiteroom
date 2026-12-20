@@ -12,10 +12,13 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, use Color Detail to preserve fine color edges and Color Smoothness to reduce larger patches of color noise.
 - Develop: Choose Use V2 above Profile to preview noise reduction at any zoom and preserve more fine detail when smoothing noise.
 - Develop: In V2, use Adaptive tone to recover highlights and lift shadows, and adjust Luminance Detail and Luminance Contrast to preserve texture.
+- Develop: In V2, use Camera tone to brighten photos when an imported DCP profile has no tone curve.
+- Develop: In V2, turn on Precision sharpening to bring out fine texture with fewer halos around edges.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 
 ### Changed
 
+- Develop: V2 manual noise reduction reduces color spill where bright subjects meet darker backgrounds.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.

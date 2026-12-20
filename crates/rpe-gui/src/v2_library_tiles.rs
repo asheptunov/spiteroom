@@ -44,6 +44,7 @@ fn size(ui: &egui::Ui) -> (usize, egui::Vec2) {
 pub(super) fn overviews(app: &mut RpeApp, ui: &mut egui::Ui, groups: &[Collection]) {
     let (cols, cell) = size(ui);
     let pad = padding(ui);
+    let outer = ui.clip_rect();
     let stride = cell.y + ui.spacing().item_spacing.y;
     let rows = groups.len().div_ceil(cols);
     sweep::scroll(ui)
@@ -86,6 +87,7 @@ pub(super) fn overviews(app: &mut RpeApp, ui: &mut egui::Ui, groups: &[Collectio
                     }
                 });
             }
+            super::fade_edges(ui, outer, pad, stride * rows as f32);
         });
 }
 
@@ -100,6 +102,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
     let mut offsets = Vec::new();
     let gap = ui.spacing().item_spacing.y;
     let pad = padding(ui);
+    let outer = ui.clip_rect();
     let mut y = pad;
     for (key, ids) in sections {
         if app.browse.grouping().0.is_some() {
@@ -178,6 +181,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                     },
                 );
             }
+            super::fade_edges(ui, outer, pad, y - pad);
         });
 }
 
