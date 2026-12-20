@@ -1,0 +1,158 @@
+use super::*;
+use std::{fs, path::Path, sync::atomic::Ordering, time::Duration};
+
+const JPEG: ExportFormat = ExportFormat::Jpeg { quality: 94 };
+
+fn job(dir: &Path, name: &str, amount: f32) -> ExportJob {
+    let src = dir.join(format!("{name}.dng"));
+    fs::write(&src, rpe_core::test_support::dcp_pair().0).unwrap();
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    settings.luma_nr = 100.;
+    settings.color_nr = 100.;
+    settings.ai_denoise.enabled = true;
+    settings.ai_denoise.amount = amount;
+    ExportJob {
+        src,
+        dest: dir.join(format!("{name}.jpg")),
+        catalog: None,
+        settings,
+    }
+}
+
+/// Reference the CLI's one-shot path separately from the GUI's split render.
+fn expected(job: &ExportJob, plate: Option<AiPlate>) -> Vec<u8> {
+    let raw = decode(&job.src).unwrap();
+    let mut settings = job.settings.clone();
+    settings.ai_denoise.enabled = plate.is_some();
+    let renderer =
+        rpe_catalog::dcp::renderer_for(job.catalog.as_deref(), &raw, &job.src, &settings).unwrap();
+    let out = renderer
+        .render_with_ai_plate(&raw, &settings, &RenderParams::full(), plate)
+        .unwrap();
+    export::encode(&out.image, JPEG).unwrap()
+}
+
+fn wait(exporter: &mut Exporter) -> ExportOutcome {
+    let rx = exporter.in_flight.as_ref().unwrap();
+    loop {
+        if let ExportMsg::Finished(result) = rx.recv_timeout(Duration::from_secs(120)).unwrap() {
+            return result;
+        }
+    }
+}
+
+#[test]
+fn worker_uses_each_amount_with_dcp_and_preserves_manual_nr_at_zero_or_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut full = job(dir.path(), "full", 100.);
+    let profile = dir.path().join("source.dcp");
+    fs::write(&profile, rpe_core::test_support::dcp_pair().1).unwrap();
+    let db = dir.path().join("catalog.rpedb");
+    let raw = decode(&full.src).unwrap();
+    let input = rpe_core::raw::dcp_input(&full.src, &raw.metadata).unwrap();
+    rpe_catalog::dcp::ProfileStore::for_catalog(&db)
+        .bind(&mut full.settings, &input, &profile)
+        .unwrap();
+    full.catalog = Some(db);
+    let half = job(dir.path(), "half", 50.);
+    let zero = job(dir.path(), "zero", 0.);
+    let mut off = job(dir.path(), "off", 75.);
+    off.settings.ai_denoise.enabled = false;
+    let jobs = vec![full, half, zero, off];
+    let (tx, rx) = mpsc::channel();
+    let mut worker = Exporter::default();
+    worker.start_with_plate(&Context::default(), jobs.clone(), JPEG, move |head, _| {
+        assert_eq!((head.width, head.height), (32, 16));
+        let plate = AiPlate::new(32, 16, vec![[2000; 3]; 32 * 16]).unwrap();
+        tx.send(plate.clone()).unwrap();
+        Ok(plate)
+    });
+    let result = wait(&mut worker);
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    assert_eq!(result.exported.len(), 4);
+    let plates: Vec<_> = rx.into_iter().collect();
+    assert_eq!(plates.len(), 2, "skip inference at zero or off");
+    for (i, job) in jobs.iter().enumerate() {
+        let output = fs::read(&job.dest).unwrap();
+        assert_eq!(output, expected(job, plates.get(i).cloned()));
+        if i < 2 {
+            assert_ne!(output, expected(job, None));
+            let mut without_manual = job.clone();
+            without_manual.settings.color_nr = 0.;
+            without_manual.settings.luma_nr = 0.;
+            assert_eq!(output, expected(&without_manual, plates.get(i).cloned()));
+        }
+    }
+}
+
+#[test]
+fn missing_model_reports_the_source_preserves_existing_file_and_continues_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let ai = job(dir.path(), "failed", 60.);
+    let manual = job(dir.path(), "manual", 0.);
+    fs::write(&ai.dest, b"prior jpeg").unwrap();
+    let models = dir.path().join("missing");
+    let gate = Arc::new(denoise_job::DenoiseGate::default());
+    let worker_gate = gate.clone();
+    let mut worker = Exporter::default();
+    worker.start_with_plate(
+        &Context::default(),
+        vec![ai.clone(), manual.clone()],
+        JPEG,
+        move |head, metadata| denoise_job::export_plate(&worker_gate, &models, head, metadata),
+    );
+    let result = wait(&mut worker);
+    assert_eq!(result.exported, vec![manual.dest.clone()]);
+    assert_eq!(result.failed.len(), 1);
+    assert_eq!(result.failed[0].0, ai.src);
+    assert!(result.summary().contains("failed.dng"));
+    assert!(result.summary().contains("denoise model"));
+    assert_eq!(fs::read(ai.dest).unwrap(), b"prior jpeg");
+    assert_eq!(fs::read(&manual.dest).unwrap(), expected(&manual, None));
+    assert!(!gate.load(Ordering::Acquire));
+}
+
+#[test]
+fn mismatched_plate_stops_before_encoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let ai = job(dir.path(), "wrong_size", 100.);
+    let mut phases = Vec::new();
+    let result = run_export(
+        &ai,
+        JPEG,
+        |p| phases.push(p),
+        |_, _| Ok(AiPlate::new(1, 1, vec![[0; 3]]).unwrap()),
+    );
+    assert!(result.unwrap_err().contains("size"));
+    assert_eq!(phases, [ExportPhase::Decoding, ExportPhase::Rendering]);
+    assert!(!ai.dest.exists());
+}
+
+#[test]
+fn verified_model_export_matches_render_with_the_generated_plate() {
+    let Some(models) = std::env::var_os("RPE_DENOISE_MODELS_DIR") else {
+        assert!(std::env::var_os("RPE_DENOISE_REQUIRE_MODEL").is_none());
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let ai = job(dir.path(), "real", 100.);
+    let gate = Arc::new(denoise_job::DenoiseGate::default());
+    let (tx, rx) = mpsc::channel();
+    let mut worker = Exporter::default();
+    worker.start_with_plate(
+        &Context::default(),
+        vec![ai.clone()],
+        JPEG,
+        move |head, metadata| {
+            let plate = denoise_job::export_plate(&gate, Path::new(&models), head, metadata)?;
+            tx.send(plate.clone()).unwrap();
+            Ok(plate)
+        },
+    );
+    let result = wait(&mut worker);
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    let output = fs::read(&ai.dest).unwrap();
+    assert_eq!(output, expected(&ai, Some(rx.recv().unwrap())));
+    assert_ne!(output, expected(&ai, None));
+}

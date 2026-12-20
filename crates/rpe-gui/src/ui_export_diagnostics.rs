@@ -180,7 +180,8 @@ impl RpeApp {
             return false;
         }
         self.status = format!("exporting {} image(s)…", jobs.len());
-        self.export_flow.exporter.start(ctx, jobs, format);
+        let gate = develop_preview::denoise_gate(self.preview_state.preview());
+        self.export_flow.exporter.start(ctx, jobs, format, gate);
         true
     }
 
