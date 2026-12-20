@@ -30,6 +30,8 @@ pub enum AdaptiveToneVersion {
     #[default]
     Global,
     LocalContrast,
+    /// Keep local contrast and recover near-white X-Trans channels progressively.
+    LocalContrastV2,
 }
 
 impl AdaptiveToneVersion {
@@ -1092,13 +1094,16 @@ impl DevelopSettings {
             self.adaptive_tone_version = AdaptiveToneVersion::Global;
         } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
             self.adaptive_tone = true;
-            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrast;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV2;
         }
     }
 
     pub fn uses_local_tone(&self) -> bool {
         self.uses_adaptive_tone()
-            && self.adaptive_tone_version == AdaptiveToneVersion::LocalContrast
+            && matches!(
+                self.adaptive_tone_version,
+                AdaptiveToneVersion::LocalContrast | AdaptiveToneVersion::LocalContrastV2
+            )
     }
 
     pub fn uses_edge_demosaic(&self) -> bool {

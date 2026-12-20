@@ -66,16 +66,23 @@ settings. A channel can still reach an endpoint after the profile curve,
 color adjustments, sharpening or 8-bit rounding.
 
 Pulling Highlights down also blends in a reconstruction for saturated sensor
-blocks. A partial clip needs at least two nearby donors with consistent
-color ratios. A fully clipped block gets a neutral estimate without invented
-texture. No evidence means no partial repair. The first negative adjustment
-builds a sparse map, reused on subsequent edits to the same head.
-At the right and bottom edges of an active area, a partial sensor block
-can be too small to contain all three colors. Newly enabled Adaptive tone
-uses the last complete block inside the photo for that edge. Earlier edits
-keep skipping those blocks, even when undo reuses the same preview.
-Run `cargo test -p rpe-core --test highlight_recovery` for synthetic
-one-, two- and three-channel clips, odd active areas, white balance sweeps,
+blocks. A fully clipped block gets a neutral estimate without invented
+texture. Partial clips use color ratios from at least two consistent nearby
+donors. The first negative adjustment builds a sparse map, reused on
+subsequent edits to the same head. Local contrast revisions use the last
+complete block inside the photo for the right and bottom edges.
+
+On X-Trans photos, a bright area can stop just below sensor white. Without
+reliable donors, newly enabled Adaptive tone edits gradually raise
+near-saturated channels toward a neutral estimate based on As Shot white
+balance. The weakest remaining measurement limits that correction. At masked
+sensor margins, a bright inner block can replace contaminated edge samples.
+The estimate cannot distinguish all near-white colors or recover lost texture.
+Existing edits keep their original reconstruction, even when undo reuses
+the same preview.
+
+Run `cargo test -p rpe-core --test highlight_recovery --test xtrans_highlights`
+for synthetic clips, quantized ramps, odd active areas, white balance sweeps,
 gradient masks and native or reduced crop checks.
 Check real photos separately at 100% for color fringes and lost texture.
 

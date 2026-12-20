@@ -254,7 +254,14 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     assert!(!rpe_catalog::compatibility::needs_process_upgrade(&cat).unwrap());
     let version = cat.primary_version(asset).unwrap().id;
     let initial = cat.develop_history(version).unwrap()[0].id;
-    // Pasting a pointwise version alters the revision alone.
+    // Pasting either earlier version alters the revision alone.
+    let mut previous = local.clone();
+    previous.adaptive_tone_version = rpe_core::AdaptiveToneVersion::LocalContrast;
+    let prior = cat
+        .commit_develop(version, &previous, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    assert_eq!(prior.action_key, "adaptive_tone");
     let mut legacy = local.clone();
     legacy.adaptive_tone_version = rpe_core::AdaptiveToneVersion::Global;
     let event = cat
@@ -265,6 +272,10 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     drop(cat);
     let cat = Catalog::open(&db).unwrap();
     assert_eq!(cat.primary_version(asset).unwrap().develop, legacy);
+    assert_eq!(
+        cat.restore_history(version, prior.id).unwrap().develop,
+        previous
+    );
     assert_eq!(
         cat.restore_history(version, initial).unwrap().develop,
         local

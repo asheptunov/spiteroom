@@ -5,6 +5,9 @@
 use super::{is_cancelled, roi, AtomicBool, DecodedRaw, Frame, WorkingImage};
 use rayon::prelude::*;
 
+#[path = "progressive.rs"]
+mod progressive;
+
 type Rgb = [f32; 3];
 
 /// Number of **sensor blocks**, not pixels. At 1:1 one block spans a CFA
@@ -38,6 +41,7 @@ struct Run {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fix {
     Neutral(Rgb),
+    Boundary { target: Rgb, weight: f32 },
     // Zero ratios mark measured channels that must remain untouched.
     Partial { reference: usize, ratio: Rgb },
 }
@@ -216,6 +220,17 @@ impl Sensor<'_> {
     }
 }
 
+pub(super) fn as_shot_wb(raw: &DecodedRaw) -> Rgb {
+    let coeffs = raw.metadata.wb_coeffs;
+    [coeffs[0], coeffs[1], coeffs[2]].map(|v| {
+        if v.is_finite() && v > 0. {
+            v.clamp(0.1, 10.)
+        } else {
+            1.
+        }
+    })
+}
+
 impl Plan {
     /// Build using the same RAW as the working head. Cancellation discards
     /// the incomplete map. This never modifies the original samples or head.
@@ -252,14 +267,7 @@ impl Plan {
                 pos
             }
         };
-        let coeffs = raw.metadata.wb_coeffs;
-        let wb = [coeffs[0], coeffs[1], coeffs[2]].map(|v| {
-            if v.is_finite() && v > 0. {
-                v.clamp(0.1, 10.)
-            } else {
-                1.
-            }
-        });
+        let wb = as_shot_wb(raw);
         let peak = wb[0].max(wb[1]).max(wb[2]);
         let sensor = Sensor {
             frame,
@@ -285,7 +293,10 @@ impl Plan {
                         return None;
                     }
                     let x = left + origin(x0 - offset.0 + i * step * ds, w);
-                    if let Some(fix) = sensor.repair(x, y, &mut counts) {
+                    if let Some(fix) = sensor
+                        .repair(x, y, &mut counts)
+                        .or_else(|| sensor.edge_estimate(x, y))
+                    {
                         if let Some(last) = row.last_mut().filter(|r| r.end == i && r.fix == fix) {
                             last.end += 1;
                         } else {
@@ -322,17 +333,31 @@ impl Plan {
     /// Coordinates are local to the working head used to build this plan.
     #[inline]
     pub fn apply(&self, x: usize, y: usize, camera: Rgb) -> Rgb {
+        self.apply_with_wb(x, y, camera, None)
+    }
+
+    pub(super) fn apply_with_wb(&self, x: usize, y: usize, camera: Rgb, wb: Option<Rgb>) -> Rgb {
+        let fallback = || wb.map_or(camera, |wb| progressive::recover(camera, wb));
         let row = &self.rows[(y + self.offset.1) / self.step];
         if row.is_empty() {
-            return camera;
+            return fallback();
         }
         let column = (x + self.offset.0) / self.step;
         let index = row.partition_point(|r| r.end <= column);
         let Some(run) = row.get(index).filter(|r| r.start <= column) else {
-            return camera;
+            return fallback();
         };
         match run.fix {
             Fix::Neutral(neutral) => neutral,
+            Fix::Boundary { target, weight } => {
+                let floor = fallback();
+                if wb.is_none() {
+                    return floor;
+                }
+                let low = camera[0].min(camera[1]).min(camera[2]);
+                let mix = weight * super::smoothstep(0., 0.05, 0.96 - low);
+                std::array::from_fn(|i| floor[i] + mix * (target[i] - floor[i]))
+            }
             Fix::Partial { reference, ratio } => std::array::from_fn(|c| {
                 if ratio[c] == 0. {
                     camera[c]

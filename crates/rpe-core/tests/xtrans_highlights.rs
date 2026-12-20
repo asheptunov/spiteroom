@@ -1,0 +1,400 @@
+//! Synthetic continuous near-white CFA ramps. All values generated here.
+use rpe_core::{
+    color, test_support::XTRANS, AdaptiveToneVersion as Rev, CpuRenderer, DecodedRaw,
+    DevelopSettings, ProcessVersion, Profile, RenderParams, RenderedImage, Renderer, Sharpen,
+};
+
+const W: usize = 1152;
+const H: usize = 72;
+type Rgb = [f32; 3];
+
+fn raw(wb: Rgb, steps: u16, signal: impl Fn(usize, usize) -> Rgb) -> DecodedRaw {
+    let metadata = serde_json::from_value(serde_json::json!({
+       "make":"Synthetic","model":"Ramps","orientation":"Normal","width":W,"height":H,
+       "cfa_pattern": XTRANS, "bits_per_sample":14,
+       "white_level": steps+64, "black_levels": ([64.;4]),
+       "wb_coeffs": [wb[0],wb[1],wb[2],1.],
+       "color_matrix":color::invert3(&color::SRGB_TO_XYZ_D65).unwrap()
+    }))
+    .unwrap();
+    let samples = (0..W * H)
+        .map(|idx| {
+            let (x, y) = (idx % W, idx / W);
+            let c = match XTRANS.as_bytes()[y % 6 * 6 + x % 6] {
+                b'R' => 0,
+                b'G' => 1,
+                _ => 2,
+            };
+            64 + (signal(x, y)[c].min(1.) * steps as f32).round() as u16
+        })
+        .collect();
+    DecodedRaw {
+        width: W,
+        height: H,
+        metadata,
+        samples,
+        dng_baseline_ev: None,
+        as_shot_estimate: Default::default(),
+    }
+}
+
+fn edit(revision: Rev) -> DevelopSettings {
+    DevelopSettings {
+        adaptive_tone: true,
+        adaptive_tone_version: revision,
+        highlights: -100.,
+        profile: Profile::Linear,
+        process_version: ProcessVersion::V2,
+        exposure: -1.0,
+        color_nr: 0.,
+        luma_nr: 0.,
+        sharpen: Sharpen {
+            amount: 0.,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ceiling {
+    Exact,
+    Below,
+    Mixed,
+    RedOnly,
+    Low,
+}
+
+fn ramp(wb: Rgb, steps: u16, style: Ceiling) -> DecodedRaw {
+    raw(wb, steps, |x, y| {
+        let t = 2.35 - 1.70 * x as f32 / W as f32;
+        let cap = match style {
+            Ceiling::Exact => [1.; 3],
+            Ceiling::Below => [0.992, 0.997, 0.990],
+            Ceiling::Mixed => {
+                if (x + 3 * y).is_multiple_of(5) {
+                    [1.; 3]
+                } else {
+                    [0.995, 0.998, 0.991]
+                }
+            }
+            Ceiling::RedOnly => [1., 0.9995, 0.991],
+            Ceiling::Low => [0.975; 3],
+        };
+        std::array::from_fn(|i| (t / wb[i]).min(cap[i]))
+    })
+}
+
+#[derive(Debug)]
+struct RampStats {
+    jump: i32,
+    chroma: i32,
+    backward: i32,
+}
+
+fn stats(img: &RenderedImage) -> RampStats {
+    let mut jump = 0;
+    let mut chroma = 0;
+    let mut backward = 0;
+    for y in 2..img.height - 2 {
+        let mut previous: Option<[i32; 3]> = None;
+        for x in 2..img.width - 2 {
+            let pos = (y * img.width + x) * 4;
+            let [r, g, b] = std::array::from_fn(|i| img.rgba[pos + i] as i32);
+            let span = r.max(g).max(b) - r.min(g).min(b);
+            chroma = chroma.max(span);
+            if let Some([r0, g0, b0]) = previous {
+                for (a, b) in [(r0, r), (g0, g), (b0, b)] {
+                    jump = jump.max(i32::abs(b - a));
+                    backward = backward.max(b - a);
+                }
+            }
+            previous = Some([r, g, b]);
+        }
+    }
+    RampStats {
+        jump,
+        chroma,
+        backward,
+    }
+}
+
+#[test]
+fn as_shot_neutrals_stay_continuous_across_quantized_sensor_ceilings() {
+    let cpu = CpuRenderer::default();
+    for (style, steps, wb) in [
+        (Ceiling::Exact, 4096, [2., 1., 2.]),
+        (Ceiling::Below, 4096, [1.85, 1., 2.05]),
+        (Ceiling::Mixed, 1024, [1.85, 1., 2.05]),
+        (Ceiling::RedOnly, 15360, [1.85, 1., 2.05]),
+        (Ceiling::Low, 1024, [2., 1., 2.]),
+        (Ceiling::Below, 256, [2.25, 1., 1.47]),
+    ] {
+        let plate = ramp(wb, steps, style);
+        for ds in [1, 2, 3, 5, 6, 8] {
+            let mut a = edit(Rev::LocalContrast);
+            let mut b = edit(Rev::LocalContrastV2);
+            let p = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            if steps == 15360 {
+                a.edge_demosaic = true;
+                b.edge_demosaic = true;
+            }
+            let head = cpu
+                .working_image_for_settings(&plate, &p, &b, None)
+                .unwrap();
+            let orig = cpu.render_working(&head, &plate, &a, None).unwrap();
+            let candidate = cpu.render_working(&head, &plate, &b, None).unwrap();
+            let prior = stats(&orig);
+            let now = stats(&candidate);
+            assert!(
+                now.jump <= 2 && now.backward <= 1,
+                "{style:?} 1/{ds} {now:?}"
+            );
+            assert!(
+                now.chroma <= if style == Ceiling::Low { 6 } else { 2 },
+                "{style:?} 1/{ds} {now:?}"
+            );
+            assert!(prior.chroma > 45);
+            assert_eq!(cpu.render_working(&head, &plate, &a, None).unwrap(), orig);
+        }
+    }
+}
+
+#[test]
+fn masked_recovery_matches_native_window_with_manual_noise_reduction() {
+    use rpe_core::{render::viewport, Mask, MaskGeometry};
+    let cpu = CpuRenderer::default();
+    for style in [Ceiling::Exact, Ceiling::Mixed, Ceiling::RedOnly] {
+        let plate = ramp([1.85, 1., 2.05], 4096, style);
+        for edge in [false, true] {
+            let mut s = edit(Rev::LocalContrastV2);
+            s.edge_demosaic = edge;
+            s.highlights = 0.;
+            s.color_nr = 25.;
+            s.luma_nr = 35.;
+            let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+                start: [0.3, 0.5],
+                end: [0.5, 0.5],
+            });
+            mask.adjustments.highlights = -100.;
+            s.masks.push(mask);
+            let full = cpu.render(&plate, &s, &RenderParams::full()).unwrap().image;
+            // Before and beyond the feather band, the masked output must
+            // match the corresponding global slider settings.
+            let mut global = s.clone();
+            global.masks.clear();
+            for (highlights, x) in [(0., W / 5), (-100., 3 * W / 5)] {
+                global.highlights = highlights;
+                let expected = cpu
+                    .render(&plate, &global, &RenderParams::full())
+                    .unwrap()
+                    .image;
+                let k = (W * (H / 2) + x) * 4;
+                assert_eq!(&full.rgba[k..k + 3], &expected.rgba[k..k + 3]);
+            }
+            let window = (281, 13, 439, 41);
+            let params = viewport::params(&plate, &s, window).unwrap();
+            let head = cpu
+                .working_image_for_settings(&plate, &params, &s, None)
+                .unwrap();
+            let roi = viewport::render_checked(&cpu, &head, &plate, &s, window, None)
+                .unwrap()
+                .unwrap();
+            for row in 0..roi.height {
+                let k = ((row + window.1) * W + window.0) * 4;
+                let n = roi.width * 4;
+                assert_eq!(&full.rgba[k..k + n], &roi.rgba[row * n..(row + 1) * n]);
+            }
+        }
+    }
+}
+
+#[test]
+fn genuinely_saturated_colors_and_dark_channels_remain_unchanged() {
+    let cpu = CpuRenderer::default();
+    for rgb in [
+        [1., 0.12, 0.06],
+        [0.25, 1., 0.4],
+        [1., 0.42, 1.],
+        [0.1, 1., 1.],
+        [1., 1., 0.3],
+        [0.9, 0.87, 0.85],
+        [1., 0.88, 1.],
+        [0.40, 0.999, 0.83],
+    ] {
+        let plate = raw([1.85, 1., 2.05], 4096, |_, _| rgb);
+        for ds in [1, 5] {
+            let p = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let head = cpu.working_image(&plate, &p, None).unwrap();
+            let a = cpu
+                .render_working(&head, &plate, &edit(Rev::LocalContrast), None)
+                .unwrap();
+            let b = cpu
+                .render_working(&head, &plate, &edit(Rev::LocalContrastV2), None)
+                .unwrap();
+            assert!(a == b, "genuine {rgb:?} changed at 1/{ds}");
+        }
+    }
+}
+
+#[test]
+fn red_and_blue_roll_off_independently_while_green_stays_saturated() {
+    let cpu = CpuRenderer::default();
+    for wb in [[2., 1., 2.], [1.85, 1., 2.05], [2.4, 1., 1.5]] {
+        for variant in 0..4 {
+            let plate = raw(wb, 4096, |x, y| {
+                let t = x as f32 / (W - 1) as f32;
+                let g = if variant == 0 || x % 6 == 3 {
+                    1.
+                } else {
+                    0.998
+                };
+                let r = (1.08 - 0.70 * t).min(if variant == 1 || y % 6 == 2 {
+                    1.
+                } else {
+                    0.998
+                });
+                let b = (1.15 - 0.78 * t).min(if variant == 3 { 1. } else { 0.992 });
+                [r, g, b]
+            });
+            for ds in [1, 3, 6] {
+                let p = RenderParams {
+                    downsample: ds,
+                    region: None,
+                };
+                let head = cpu.working_image(&plate, &p, None).unwrap();
+                let b = cpu
+                    .render_working(&head, &plate, &edit(Rev::LocalContrastV2), None)
+                    .unwrap();
+                assert!(
+                    stats(&b).jump <= 3,
+                    "{wb:?} {variant} 1/{ds} {:?}",
+                    stats(&b)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn odd_active_edges_ignore_black_margins_even_below_white() {
+    let cpu = CpuRenderer::default();
+    for style in 0..3 {
+        let mut plate = raw([2., 1., 1.5], 4096, |x, y| {
+            if (3..1144).contains(&x) && (5..66).contains(&y) {
+                [if style == 1 { 0.995 } else { 1. }; 3]
+            } else {
+                [if style == 2 { 1. } else { 0. }; 3]
+            }
+        });
+        plate.metadata.crop_area = Some([3, 5, 1141, 61]);
+        for ds in [1, 2, 3, 6, 8] {
+            let p = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let head = cpu.working_image(&plate, &p, None).unwrap();
+            let candidate = cpu
+                .render_working(&head, &plate, &edit(Rev::LocalContrastV2), None)
+                .unwrap();
+            let edge = |im: &RenderedImage| {
+                let refpix = &im.rgba[(im.height / 2 * im.width + im.width / 2) * 4..][..3];
+                let cast = im
+                    .rgba
+                    .chunks_exact(4)
+                    .map(|p| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]))
+                    .max()
+                    .unwrap();
+                let luma = im
+                    .rgba
+                    .chunks_exact(4)
+                    .map(|p| p[1].abs_diff(refpix[1]))
+                    .max()
+                    .unwrap();
+                (cast, luma)
+            };
+            assert_eq!(edge(&candidate), (0, 0), "{style} {ds}");
+        }
+    }
+}
+
+#[test]
+fn trusted_donors_take_priority_over_the_neutral_bound() {
+    let cpu = CpuRenderer::default();
+    for wb in [[1.; 3], [1.85, 1., 2.05]] {
+        for color in [
+            [1.5, 0.625, 0.5],
+            [1.5, 1.125, 0.625],
+            [0.25, 1.25, 1.5],
+            [1.0, 1.3, 0.9],
+        ] {
+            let plate = raw(wb, 4096, |x, y| {
+                if (552..600).contains(&x) && (12..60).contains(&y) {
+                    color
+                } else {
+                    color.map(|v| v * 0.5)
+                }
+            });
+            let head = cpu
+                .working_image(&plate, &RenderParams::full(), None)
+                .unwrap();
+            let plan =
+                rpe_core::render::highlight_recovery::Plan::build(&head, &plate, None).unwrap();
+            let center = head.camera_rgb()[W * 36 + 576];
+            let repaired = plan.apply(576, 36, center);
+            assert!(repaired
+                .into_iter()
+                .zip(color)
+                .all(|(actual, target)| (actual - target).abs() < 0.001));
+            let prior = cpu
+                .render_working(&head, &plate, &edit(Rev::LocalContrast), None)
+                .unwrap();
+            let candidate = cpu
+                .render_working(&head, &plate, &edit(Rev::LocalContrastV2), None)
+                .unwrap();
+            let k = (W * 36 + 576) * 4;
+            assert_eq!(&prior.rgba[k..k + 3], &candidate.rgba[k..k + 3]);
+        }
+    }
+}
+
+#[test]
+fn only_new_negative_highlights_use_the_new_bound() {
+    let cpu = CpuRenderer::default();
+    let plate = ramp([1.85, 1., 2.05], 4096, Ceiling::Below);
+    let p = RenderParams {
+        downsample: 6,
+        region: None,
+    };
+    let head = cpu.working_image(&plate, &p, None).unwrap();
+    let render = |s: &DevelopSettings| cpu.render_working(&head, &plate, s, None).unwrap();
+
+    let prior = edit(Rev::LocalContrast);
+    let mut loaded = DevelopSettings::from_json(&prior.to_json().unwrap()).unwrap();
+    loaded.set_adaptive_tone(true);
+    assert_eq!(loaded, prior);
+    loaded.exposure -= 0.25;
+    assert_eq!(loaded.adaptive_tone_version, Rev::LocalContrast);
+    assert!(stats(&render(&loaded)).chroma > 45);
+    loaded.exposure = prior.exposure;
+    let before = render(&loaded);
+    loaded.set_adaptive_tone(false);
+    assert_eq!(loaded.adaptive_tone_version, Rev::Global);
+    loaded.set_adaptive_tone(true);
+    assert_eq!(loaded.adaptive_tone_version, Rev::LocalContrastV2);
+    assert!(stats(&render(&loaded)).chroma <= 2);
+    assert!(stats(&before).chroma > 45);
+    assert_eq!(render(&prior), before);
+    for h in [0., 50., 100.] {
+        loaded.highlights = h;
+        let mut old = prior.clone();
+        old.highlights = h;
+        assert_eq!(render(&old), render(&loaded));
+    }
+}

@@ -73,6 +73,7 @@ pub(super) struct Mapping {
     curve: Curve,
     guide: Option<Guide>,
     reconstruction: Option<Arc<Plan>>,
+    wb: Option<[f32; 3]>,
     mix: f32,
 }
 
@@ -99,11 +100,20 @@ impl Mapping {
         }
         let mix = smoothstep(0., 1., -h * 0.01);
         let curve = head.highlight_cache.anchors(raw, cancel)?.curve(h, b);
+        // X-Trans channels can plateau a few codes short of nominal white.
+        // A shared plan may contain no exact clips at all on such a head.
+        let (_, _, width, height) = super::roi(raw);
+        let wb = (mix > 0.
+            && s.adaptive_tone_version == crate::AdaptiveToneVersion::LocalContrastV2
+            && raw.metadata.cfa_dims() == (6, 6)
+            && width >= 6
+            && height >= 6)
+            .then(|| super::highlight_recovery::as_shot_wb(raw));
         let mut reconstruction = None;
         if mix > 0. {
             let plan = Cache::resolve(head, raw, s.uses_local_tone(), cancel)?;
             let counts = plan.counts();
-            if counts.all != 0 || counts.recovered_partial != 0 {
+            if wb.is_some() || counts.all != 0 || counts.recovered_partial != 0 {
                 reconstruction = Some(plan);
             }
         }
@@ -119,6 +129,7 @@ impl Mapping {
             None
         };
         Some(Some(Self {
+            wb,
             guide,
             curve,
             reconstruction,
@@ -130,7 +141,7 @@ impl Mapping {
     pub(super) fn apply(&self, x: usize, y: usize, camera: [f32; 3]) -> [f32; 3] {
         let rgb = match &self.reconstruction {
             Some(plan) => {
-                let recovered = plan.apply(x, y, camera);
+                let recovered = plan.apply_with_wb(x, y, camera, self.wb);
                 std::array::from_fn(|i| camera[i] + self.mix * (recovered[i] - camera[i]))
             }
             None => camera,
