@@ -1,0 +1,266 @@
+//! Native zoom is a window onto the exported image, including all sensor
+//! padding, orientation, display edits and local mask coordinates.
+use rpe_core::{
+    color,
+    render::viewport::{self, Window},
+    BrushStroke, CoreError, CpuRenderer, Crop, DecodedRaw, DevelopSettings, LocalAdjustments, Mask,
+    MaskGeometry, Orientation, ProcessVersion, RangeMask, RenderParams, RenderedImage, Renderer,
+    Sharpen,
+};
+use std::sync::atomic::AtomicBool;
+
+fn mosaic() -> DecodedRaw {
+    let (w, h) = (192usize, 128usize);
+    let metadata = serde_json::from_value(serde_json::json!({
+        "make":"Synthetic","model":"Viewport","orientation":"Normal","width":w,"height":h,
+        "cfa_pattern":"RGGB","bits_per_sample":16,"white_level":65535,
+        "black_levels":([0.;4]),"wb_coeffs":([1.;4]),
+        "crop_area":[4,6,183,119],
+        "color_matrix":color::invert3(&color::SRGB_TO_XYZ_D65).unwrap()
+    }))
+    .unwrap();
+    DecodedRaw {
+        width: w,
+        height: h,
+        metadata,
+        dng_baseline_ev: None,
+        as_shot_estimate: Default::default(),
+        samples: (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                if x > 90 && x < 110 && i % 2 == 1 {
+                    65535
+                } else {
+                    ((x * 73 + y * 123 + x * y * 47) % 29417) as u16
+                }
+            })
+            .collect(),
+    }
+}
+fn settings() -> DevelopSettings {
+    DevelopSettings {
+        process_version: ProcessVersion::V2,
+        color_nr: 0.,
+        sharpen: Sharpen {
+            amount: 0.,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn compare(raw: &DecodedRaw, s: &DevelopSettings, rectangles: &[Window]) {
+    let renderer = CpuRenderer::default();
+    let full = renderer
+        .render(raw, s, &RenderParams::full())
+        .unwrap()
+        .image;
+    assert_eq!(viewport::full_size(raw, s), (full.width, full.height));
+    for &window in rectangles {
+        let params = viewport::params(raw, s, window).unwrap();
+        let head = renderer.working_image(raw, &params, None).unwrap();
+        let small = viewport::render_checked(&renderer, &head, raw, s, window, None)
+            .unwrap()
+            .unwrap();
+        compare_rows(&full, &small, window);
+    }
+}
+fn compare_rows(full: &RenderedImage, small: &RenderedImage, (x, y, w, h): Window) {
+    assert_eq!((w, h), (small.width, small.height));
+    for j in 0..h {
+        let start = ((y + j) * full.width + x) * 4;
+        assert_eq!(
+            &small.rgba[j * w * 4..(j + 1) * w * 4],
+            &full.rgba[start..start + w * 4],
+            "row {j} of ({x},{y},{w},{h})"
+        );
+    }
+}
+
+#[test]
+fn all_orientations_straighten_and_edge_windows_preserve_exact_geometry() {
+    let mut raw = mosaic();
+    let mut s = settings();
+    assert_eq!(viewport::full_size(&raw, &s), (183, 119));
+    for exif in 1..=8 {
+        raw.metadata.orientation = Orientation::from_exif(exif);
+        for crop in [
+            None,
+            Some(Crop {
+                x: 0.047,
+                y: 0.052,
+                width: 0.895,
+                height: 0.883,
+                angle: -23.1,
+            }),
+        ] {
+            s.crop = crop;
+            s.orientation = Some(Orientation::Rotate90);
+            let (w, h) = viewport::full_size(&raw, &s);
+            compare(
+                &raw,
+                &s,
+                &[
+                    (0, 0, 17, 13),
+                    (35, 61, 24, 19),
+                    (w - 12, h - 9, 12, 9),
+                    (w - 1, 0, 1, 1),
+                ],
+            );
+        }
+    }
+}
+
+#[test]
+fn adaptive_tone_manual_nr_and_stacked_masked_sharpening_match_export() {
+    let raw = mosaic();
+    let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+        min: [0.15, 0.2],
+        max: [0.85, 0.92],
+        feather: 0.08,
+    });
+    mask.components[0].range = Some(RangeMask {
+        low: 0.05,
+        high: 0.8,
+        feather: 0.13,
+        ..Default::default()
+    });
+    mask.adjustments = LocalAdjustments {
+        noise: 63.,
+        sharpness: 97.,
+        exposure: 0.5,
+        shadows: 50.,
+        ..Default::default()
+    };
+    let mut second = mask.clone();
+    second.adjustments.noise = 0.;
+    second.adjustments.highlights = -62.;
+    second.components[0].range = None;
+    for precision in [false, true] {
+        let mut s = DevelopSettings {
+            highlights: -80.,
+            shadows: 45.,
+            adaptive_tone: true,
+            color_nr: 61.,
+            luma_nr: 55.,
+            luma_detail: 68.,
+            luma_contrast: 35.,
+            float_sharpen: precision,
+            sharpen: Sharpen {
+                amount: 110.,
+                radius: 2.3,
+                detail: 50.,
+                masking: 30.,
+            },
+            masks: vec![mask.clone(), second.clone()],
+            ..settings()
+        };
+        compare(
+            &raw,
+            &s,
+            &[(77, 45, 19, 16), (96, 45, 26, 16), (0, 0, 27, 17)],
+        );
+        s.crop = Some(Crop {
+            x: 0.08,
+            y: 0.11,
+            width: 0.7,
+            height: 0.8,
+            angle: 4.2,
+        });
+        s.orientation = Some(Orientation::MirrorHorizontalRotate90);
+        compare(&raw, &s, &[(36, 47, 18, 23)]);
+    }
+}
+
+#[test]
+fn cached_window_is_reusable_for_edits_and_rejects_stale_heads() {
+    let raw = mosaic();
+    let cpu = CpuRenderer::default();
+    let mut s = settings();
+    let window = (33, 23, 31, 22);
+    let params = viewport::params(&raw, &s, window).unwrap();
+    assert_eq!(params, RenderParams::for_region(33, 23, 31, 22));
+    let head = cpu.working_image(&raw, &params, None).unwrap();
+    let stopped = AtomicBool::new(true);
+    assert!(
+        viewport::render_checked(&cpu, &head, &raw, &s, window, Some(&stopped))
+            .unwrap()
+            .is_none()
+    );
+    for value in [1., -1.] {
+        s.exposure = value;
+        assert_eq!(viewport::params(&raw, &s, window), Some(params));
+        let image = viewport::render_checked(&cpu, &head, &raw, &s, window, None)
+            .unwrap()
+            .unwrap();
+        let full = cpu.render(&raw, &s, &RenderParams::full()).unwrap().image;
+        compare_rows(&full, &image, window);
+    }
+    s.luma_nr = 50.;
+    assert_ne!(viewport::params(&raw, &s, window), Some(params));
+    assert!(viewport::render_checked(&cpu, &head, &raw, &s, window, None).is_err());
+    s.luma_nr = 0.;
+    s.profile = rpe_core::Profile::Dcp(rpe_core::dcp::ProfileId::from_sha256([2; 32]));
+    assert!(matches!(
+        viewport::render_checked(&cpu, &head, &raw, &s, window, None),
+        Err(CoreError::Profile(_))
+    ));
+}
+
+#[test]
+fn falls_back_for_invalid_windows_ai_and_auto_mask() {
+    let raw = mosaic();
+    let mut s = settings();
+    for bad in [
+        (0, 0, 0, 1),
+        (0, 1, 1, 0),
+        (184, 0, 1, 1),
+        (0, 0, 181, 120),
+        (5, 0, usize::MAX, 1),
+    ] {
+        assert!(viewport::params(&raw, &s, bad).is_none());
+    }
+    let w = (51, 43, 34, 24);
+    s.crop = Some(Crop {
+        angle: f32::NAN,
+        ..Default::default()
+    });
+    assert!(!viewport::supports(&s));
+    s.crop = None;
+    s.ai_denoise.enabled = true;
+    assert!(viewport::params(&raw, &s, w).is_none());
+    s.ai_denoise.enabled = false;
+    s.masks.push(Mask::from_geometry(MaskGeometry::Brush {
+        strokes: vec![BrushStroke {
+            points: vec![],
+            size: 0.1,
+            feather: 0.5,
+            flow: 1.,
+            density: 1.,
+            erase: false,
+            auto_mask: true,
+        }],
+    }));
+    assert!(viewport::params(&raw, &s, w).is_none());
+}
+
+#[test]
+fn native_xtrans_noise_matches_full_render_after_multiple_zoom_changes() {
+    let mut raw = mosaic();
+    raw.metadata.cfa_pattern = "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG".into();
+    let mut s = DevelopSettings {
+        luma_nr: 77.,
+        color_nr: 60.,
+        highlights: -70.,
+        adaptive_tone: true,
+        sharpen: Sharpen {
+            amount: 57.,
+            ..Default::default()
+        },
+        ..settings()
+    };
+    let windows = [(41, 32, 19, 18), (100, 51, 19, 18), (41, 32, 19, 18)];
+    compare(&raw, &s, &windows);
+    s.process_version = ProcessVersion::V1;
+    compare(&raw, &s, &windows);
+}

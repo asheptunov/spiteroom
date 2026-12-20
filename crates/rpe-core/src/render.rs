@@ -67,6 +67,7 @@ use manual::ManualNr;
 pub mod preview_nr;
 mod scene_mapping;
 pub mod scene_tone;
+pub mod viewport;
 pub use luma_candidate::{render_luma_candidate, render_luma_working};
 
 /// Cheap cooperative-cancel check: `true` once the (optional) flag is tripped.
@@ -731,35 +732,7 @@ impl CpuRenderer {
         // build_working) because it needs the settings, and the head must
         // stay settings-free for the GUI's edit-invariant cache.
         let pipeline = DisplayPipeline::new(raw, settings, self)?;
-        let pad = spatial_support(settings, params.downsample);
-        let (params, trim) = match params.region {
-            Some((rx, ry, w, h)) if pad > 0 => {
-                let ds = params.downsample.max(1);
-                // Pad backward by whole output pixels (multiples of ds) so the
-                // padded render's downsample grid stays aligned with the
-                // unpadded one; the forward pad needs no such care (trim cuts
-                // whatever it adds).
-                let back_x = rx.min(pad * ds) / ds * ds;
-                let back_y = ry.min(pad * ds) / ds * ds;
-                let padded = RenderParams {
-                    downsample: params.downsample,
-                    region: Some((
-                        rx - back_x,
-                        ry - back_y,
-                        w + back_x + pad * ds,
-                        h + back_y + pad * ds,
-                    )),
-                };
-                // Trim in output pixels: skip the back-pad, keep the extent
-                // the unpadded render would have produced.
-                let (_, _, roi_w, roi_h) = roi(raw);
-                let (_, _, rw, rh) = clamp_region(roi_w, roi_h, rx, ry, w, h);
-                let out_w = (rw / ds).max(1);
-                let out_h = (rh / ds).max(1);
-                (padded, Some((back_x / ds, back_y / ds, out_w, out_h)))
-            }
-            _ => (*params, None),
-        };
+        let (params, trim) = padded_region(raw, settings, params);
         let mut working =
             build_working(raw, &params, None, &self.calibration).expect("uncancelled render");
         if plate.is_some() && !self.set_ai_plate(&mut working, plate) {
@@ -776,6 +749,45 @@ impl CpuRenderer {
             plan: build_plan(settings, &self.calibration),
             histogram,
         })
+    }
+}
+
+/// Expand a sensor region for all spatial passes. Trim in sensor order,
+/// after sharpening and before orientation. Shared by one-shot and cached
+/// viewport renders so new filters cannot drift between the two.
+fn padded_region(
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    params: &RenderParams,
+) -> (RenderParams, Option<viewport::Window>) {
+    let pad = spatial_support(settings, params.downsample);
+    match params.region {
+        Some((rx, ry, w, h)) if pad > 0 => {
+            let ds = params.downsample.max(1);
+            // Pad backward by whole output pixels (multiples of ds) so the
+            // padded render's downsample grid stays aligned with the
+            // unpadded one; the forward pad needs no such care (trim cuts
+            // whatever it adds).
+            let back_x = rx.min(pad * ds) / ds * ds;
+            let back_y = ry.min(pad * ds) / ds * ds;
+            let padded = RenderParams {
+                downsample: params.downsample,
+                region: Some((
+                    rx - back_x,
+                    ry - back_y,
+                    w + back_x + pad * ds,
+                    h + back_y + pad * ds,
+                )),
+            };
+            // Trim in output pixels: skip the back-pad, keep the extent
+            // the unpadded render would have produced.
+            let (_, _, roi_w, roi_h) = roi(raw);
+            let (_, _, rw, rh) = clamp_region(roi_w, roi_h, rx, ry, w, h);
+            let out_w = (rw / ds).max(1);
+            let out_h = (rh / ds).max(1);
+            (padded, Some((back_x / ds, back_y / ds, out_w, out_h)))
+        }
+        _ => (*params, None),
     }
 }
 
@@ -1814,15 +1826,9 @@ impl SharpenPass {
 
 /// The total neighborhood (in output pixels) the settings-dependent spatial
 /// passes read at `downsample` — what a region render must over-render by for
-/// its pixels to match a whole-frame render. Float sharpening adds the
-/// supports of sequential passes. The legacy path uses the global sharpening
-/// pass (Gaussian kernel half-width, matching [`gaussian_blur`], plus one for
-/// the masking gradient) *and* any mask's Local Sharpness, which reads the
-/// same kind of neighborhood at [`LOCAL_SHARPEN_RADIUS`] regardless of the
-/// mask's own coverage — the support is the larger of the two, 0 when neither
-/// pass would run at this resolution (same gating as
-/// [`SharpenPass::for_render`]/[`SharpenPass::for_local`]). A new spatial pass
-/// adds its support here rather than inventing another region mechanism.
+/// its pixels to match a whole-frame render. Local passes act sequentially,
+/// then global sharpening sees their output. Their supports add even if
+/// some masks do not directly touch the requested area.
 /// Both paths include the support of upstream manual noise reduction.
 fn spatial_support(s: &DevelopSettings, downsample: usize) -> usize {
     if s.uses_float_sharpen() {
@@ -1832,21 +1838,18 @@ fn spatial_support(s: &DevelopSettings, downsample: usize) -> usize {
         Some(sigma) if sigma >= MIN_SHARPEN_SIGMA => gaussian_half_width(sigma) + 1,
         _ => 0,
     };
-    let local = if s
-        .masks
-        .iter()
-        .any(|m| m.opacity > 0.0 && m.adjustments.sharpness > 0.0)
-    {
-        let sigma = LOCAL_SHARPEN_RADIUS / downsample.max(1) as f32;
-        if sigma >= MIN_SHARPEN_SIGMA {
-            gaussian_half_width(sigma) + 1
-        } else {
-            0
-        }
+    let sigma = LOCAL_SHARPEN_RADIUS / downsample.max(1) as f32;
+    let local = if sigma >= MIN_SHARPEN_SIGMA {
+        let count = s
+            .masks
+            .iter()
+            .filter(|m| m.opacity > 0. && m.adjustments.sharpness > 0.)
+            .count();
+        count * (gaussian_half_width(sigma) + 1)
     } else {
         0
     };
-    global.max(local) + manual::support(s, downsample)
+    global + local + manual::support(s, downsample)
 }
 
 /// The sharpen pass's Gaussian sigma at `downsample` — the full-resolution
