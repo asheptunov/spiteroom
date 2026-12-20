@@ -16,6 +16,7 @@ struct Plan {
     // Target variance of each spatial kernel, in preview pixels squared.
     y_var: f32,
     c_var: f32,
+    edge_variance: f32,
     luminance: f32,
     color: f32,
 }
@@ -30,10 +31,12 @@ impl Plan {
         // The 1:1 luma filter works within eight-pixel blocks. In the
         // flat limit Color approximates two radius-r box filters on the
         // quarter-size grid. Scale their variances into preview units.
-        let r = (3.0 * (color / 25.0).max(1.0)).round();
+        let tuning = denoise::ChromaTuning::new(s, None);
+        let r = (3.0 * (color / 25.0).max(1.0)).round() * tuning.smoothness.exp2();
         let scale = (ds as f32).recip().powi(2);
         Some(Self {
             y_var: 6.0 * scale,
+            edge_variance: tuning.variance,
             c_var: (2.0 * 16.0 / 3.0) * r * (r + 1.0) * scale,
             luminance: luma + 0.35 * (1.0 - luma) * smoothstep(0.0, 0.25, luma),
             color: (color / 25.0).min(1.0),
@@ -84,13 +87,14 @@ fn low_pass(
     y: usize,
     step: usize,
     noise_scale: f32,
+    edge_variance: f32,
 ) -> Pixel {
     let height = source.len() / width;
     let [l, r, b] = source[y * width + x];
     // Use brighter-pixel headroom and a wider range for sparse R/B samples.
     // Fade out each tap from one to two thresholds without per-tap division.
     let y_scale = ((0.015 + 0.05 * l) * noise_scale).powi(2).recip();
-    let c_scale = ((0.045 + 0.25 * l) * noise_scale).powi(2).recip();
+    let c_scale = (((0.045 + 0.25 * l) * noise_scale).powi(2) * edge_variance).recip();
     let mut sum = [0.0; 3];
     let columns = [x.saturating_sub(step), x, (x + step).min(width - 1)];
     let rows = [y.saturating_sub(step), y, (y + step).min(height - 1)];
@@ -112,8 +116,9 @@ fn low_pass(
     sum
 }
 
-// The low-pass pyramid depends on the as-shot gains and Color radius.
-// Luminance, Detail, Contrast and the Color blend are applied afterwards.
+// The pyramid depends on as-shot gains, the Color radius (including
+// Smoothness), and the Color Detail threshold. Luminance controls and
+// the Color blend are applied afterwards.
 // Retain one target on a fit head, independent of the number of slider edits.
 #[derive(Default)]
 pub(super) struct Cache(Mutex<Option<Arc<Pyramid>>>);
@@ -141,6 +146,7 @@ impl std::fmt::Debug for Cache {
 struct Pyramid {
     gains: [f32; 2],
     color_variance: f32,
+    edge_variance: f32,
     target: Vec<Pixel>,
     fine: Option<Vec<f32>>,
 }
@@ -163,7 +169,10 @@ impl Cache {
         {
             let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(saved) = slot.as_ref() {
-                if gains == saved.gains && (plan.color == 0. || plan.c_var == saved.color_variance)
+                if gains == saved.gains
+                    && (plan.color == 0.
+                        || (plan.c_var == saved.color_variance
+                            && plan.edge_variance == saved.edge_variance))
                 {
                     return Some(Arc::clone(saved));
                 }
@@ -221,7 +230,8 @@ fn build(
                 }
                 for (x, pixel) in row.iter_mut().enumerate() {
                     let [l, r, b] = source[y * width + x];
-                    let [dy, dr, db] = low_pass(&source, width, x, y, step, noise_scale);
+                    let [dy, dr, db] =
+                        low_pass(&source, width, x, y, step, noise_scale, plan.edge_variance);
                     *pixel = [l + y_amount * dy, r + c_amount * dr, b + c_amount * db];
                 }
                 Some(())
@@ -245,6 +255,7 @@ fn build(
     Some(Pyramid {
         gains,
         color_variance: if plan.color == 0. { 0. } else { plan.c_var },
+        edge_variance: plan.edge_variance,
         target: source,
         fine,
     })

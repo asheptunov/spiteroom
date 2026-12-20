@@ -2197,6 +2197,11 @@ fn v2_luma_retention_ignores_disabled_manual_filters_and_leaves_masks_independen
             ..Default::default()
         }));
         compare(&edit);
+        edit.color_nr = 0.;
+        let masked = render(&raw, &edit, &params).image;
+        edit.color_detail = 90.;
+        edit.color_smoothness = 12.;
+        assert_eq!(masked, render(&raw, &edit, &params).image);
     }
 }
 
@@ -2239,6 +2244,8 @@ fn v2_preview_applies_global_and_local_noise_on_the_same_grid() {
         let mut tuned = strong.clone();
         tuned.luma_detail = 80.;
         tuned.luma_contrast = 65.;
+        tuned.color_detail = 85.;
+        tuned.color_smoothness = 93.;
         assert_eq!(
             crop(render(&raw, &tuned, &params).image),
             render(&raw, &tuned, &tile).image

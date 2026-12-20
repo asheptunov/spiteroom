@@ -285,7 +285,39 @@ impl RpeApp {
             ui.add_enabled_ui(
                 denoise_status != crate::denoise_preview::DenoiseStatus::Applied,
                 |ui| {
+                    let tuning =
+                        |ui: &mut egui::Ui, enabled, controls: [(&str, &mut f32, f32); 2]| {
+                            if w.process_version != rpe_core::ProcessVersion::V2 {
+                                return false;
+                            }
+                            ui.add_enabled_ui(enabled, |ui| {
+                                // Leave room beside the Classic rails for the full labels.
+                                if !gallery {
+                                    ui.spacing_mut().slider_width =
+                                        (ui.available_width() - SLIDER_LABEL_RESERVE - 42.)
+                                            .max(48.);
+                                }
+                                let mut changed = false;
+                                for (label, value, default) in controls {
+                                    changed |= noise_tuning_slider(ui, label, value, default, fine);
+                                }
+                                changed
+                            })
+                            .inner
+                        };
                     edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+                    edited |= tuning(
+                        ui,
+                        w.color_nr > 0.,
+                        [
+                            ("Color Detail", &mut w.color_detail, d.color_detail),
+                            (
+                                "Color Smoothness",
+                                &mut w.color_smoothness,
+                                d.color_smoothness,
+                            ),
+                        ],
+                    );
                     edited |= slider(
                         ui,
                         "Luminance",
@@ -294,31 +326,14 @@ impl RpeApp {
                         d.luma_nr,
                         fine,
                     );
-                    if w.process_version == rpe_core::ProcessVersion::V2 {
-                        ui.add_enabled_ui(w.luma_nr > 0., |ui| {
-                            // Leave room beside the Classic rails for the full labels.
-                            if !gallery {
-                                ui.spacing_mut().slider_width =
-                                    (ui.available_width() - SLIDER_LABEL_RESERVE - 42.).max(48.);
-                            }
-                            edited |= slider(
-                                ui,
-                                "Luminance Detail",
-                                &mut w.luma_detail,
-                                0.0..=100.0,
-                                d.luma_detail,
-                                fine,
-                            );
-                            edited |= slider(
-                                ui,
-                                "Luminance Contrast",
-                                &mut w.luma_contrast,
-                                0.0..=100.0,
-                                d.luma_contrast,
-                                fine,
-                            );
-                        });
-                    }
+                    edited |= tuning(
+                        ui,
+                        w.luma_nr > 0.,
+                        [
+                            ("Luminance Detail", &mut w.luma_detail, d.luma_detail),
+                            ("Luminance Contrast", &mut w.luma_contrast, d.luma_contrast),
+                        ],
+                    );
                 },
             );
         });

@@ -32,14 +32,26 @@ macro_rules! groups {
  }
  }
 }
-groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen],"Manual noise reduction"=>[color_nr,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone]}
+groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone]}
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.
-        let original = (to.luma_detail, to.luma_contrast, to.adaptive_tone);
+        let original = (
+            to.luma_detail,
+            to.luma_contrast,
+            to.color_detail,
+            to.color_smoothness,
+            to.adaptive_tone,
+        );
         self.apply_fields(to);
         if to.process_version != self.source.process_version {
-            (to.luma_detail, to.luma_contrast, to.adaptive_tone) = original;
+            (
+                to.luma_detail,
+                to.luma_contrast,
+                to.color_detail,
+                to.color_smoothness,
+                to.adaptive_tone,
+            ) = original;
         }
     }
 }
@@ -206,6 +218,8 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     source.luma_nr = 65.;
     source.luma_detail = 81.;
     source.luma_contrast = 25.;
+    source.color_detail = 67.;
+    source.color_smoothness = 22.;
     let mut recipe = Recipe {
         source: Arc::new(source),
         selected: 0,
@@ -218,7 +232,9 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
         (65., 50., 0.)
     );
     assert!(dst.upgrade_process());
+    assert_eq!((dst.color_detail, dst.color_smoothness), (50., 50.));
     recipe.apply(&mut dst);
+    assert_eq!((dst.color_detail, dst.color_smoothness), (67., 22.));
     assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
 }
 

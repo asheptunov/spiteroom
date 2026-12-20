@@ -117,7 +117,12 @@ impl<'a> ManualNr<'a> {
             ),
             ProcessVersion::V2 => {
                 let pass = denoise::DenoiseApply::prepare(planes, color, 0., calib, cancel)?
-                    .protect_color_edges(raw.metadata.iso);
+                    .tune_color(
+                        raw.metadata.iso,
+                        denoise::ChromaTuning::new(settings, local),
+                        calib,
+                        cancel,
+                    )?;
                 let controls = Luminance::new(settings, local);
                 let delta = if controls.amount > 0. {
                     let origin = (head.origin.0 as usize, head.origin.1 as usize);

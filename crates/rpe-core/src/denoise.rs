@@ -20,6 +20,7 @@ use rayon::prelude::*;
 use crate::calibration::Calibration;
 
 mod chroma;
+pub(crate) use chroma::Tuning as ChromaTuning;
 
 /// Full-res pixels per quarter-res plane sample (per axis).
 const SCALE: usize = 4;

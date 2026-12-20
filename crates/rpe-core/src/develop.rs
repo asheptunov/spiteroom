@@ -35,12 +35,12 @@ fn default_color_nr() -> f32 {
     25.0
 }
 
-fn default_luma_detail() -> f32 {
+fn default_nr_midpoint() -> f32 {
     50.0
 }
 
-fn is_default_luma_detail(value: &f32) -> bool {
-    *value == default_luma_detail()
+fn is_default_nr_midpoint(value: &f32) -> bool {
+    *value == default_nr_midpoint()
 }
 
 fn is_default_luma_contrast(value: &f32) -> bool {
@@ -952,6 +952,19 @@ pub struct DevelopSettings {
     #[serde(default = "default_color_nr")]
     pub color_nr: f32,
 
+    /// V2 protection for small color transitions under Color NR, 0..=100.
+    #[serde(
+        default = "default_nr_midpoint",
+        skip_serializing_if = "is_default_nr_midpoint"
+    )]
+    pub color_detail: f32,
+    /// V2 suppression of broad color mottling, 0..=100.
+    #[serde(
+        default = "default_nr_midpoint",
+        skip_serializing_if = "is_default_nr_midpoint"
+    )]
+    pub color_smoothness: f32,
+
     /// Detail-panel Luminance noise reduction, 0..=100. Zero preserves the
     /// pre-control render and is the serde default for older catalogs.
     #[serde(default)]
@@ -960,8 +973,8 @@ pub struct DevelopSettings {
     /// V2 fine texture retention, 0..=100. Defaults preserve the original
     /// V2 filter, and are omitted so a V1 round trip keeps its JSON shape.
     #[serde(
-        default = "default_luma_detail",
-        skip_serializing_if = "is_default_luma_detail"
+        default = "default_nr_midpoint",
+        skip_serializing_if = "is_default_nr_midpoint"
     )]
     pub luma_detail: f32,
     /// V2 broad tonal variation retained during luminance NR, 0..=100.
@@ -1001,8 +1014,10 @@ impl Default for DevelopSettings {
             sharpen: Sharpen::default(),
             ai_denoise: AiDenoise::default(),
             color_nr: default_color_nr(),
+            color_detail: default_nr_midpoint(),
+            color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
-            luma_detail: default_luma_detail(),
+            luma_detail: default_nr_midpoint(),
             luma_contrast: 0.0,
             crop: None,
             orientation: None,
@@ -1076,6 +1091,10 @@ impl DevelopSettings {
             "sharpen_masking" => self.sharpen.masking = v,
             "ai_denoise_amount" => self.ai_denoise.amount = v,
             "color_nr" => self.color_nr = v,
+            "color_detail" if self.process_version == ProcessVersion::V2 => self.color_detail = v,
+            "color_smoothness" if self.process_version == ProcessVersion::V2 => {
+                self.color_smoothness = v
+            }
             "luma_nr" => self.luma_nr = v,
             "luma_detail" if self.process_version == ProcessVersion::V2 => self.luma_detail = v,
             "luma_contrast" if self.process_version == ProcessVersion::V2 => self.luma_contrast = v,
