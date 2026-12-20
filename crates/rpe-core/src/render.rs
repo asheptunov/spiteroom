@@ -60,6 +60,8 @@ use crate::raw::DecodedRaw;
 mod chroma;
 pub use chroma::render_chroma_working;
 mod luma_candidate;
+mod manual;
+use manual::ManualNr;
 pub mod scene_tone;
 pub use luma_candidate::{render_luma_candidate, render_luma_working};
 
@@ -630,18 +632,10 @@ impl CpuRenderer {
         mask: &Mask,
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedMaskCoverage> {
-        let denoise = match (!settings.ai_denoise.enabled)
-            .then_some(working.denoise.as_ref())
-            .flatten()
-        {
-            Some(planes) => Some(denoise::DenoiseApply::prepare(
-                planes,
-                settings.color_nr,
-                settings.luma_nr,
-                &self.calibration,
-                cancel,
-            )?),
-            None => None,
+        let denoise = if mask.coverage_needs_pixels() {
+            ManualNr::prepare(working, raw, settings, &self.calibration, None, cancel)?
+        } else {
+            None
         };
         let pipeline = DisplayPipeline::new(raw, settings, &self.calibration);
         let pre_local = mask
@@ -1415,7 +1409,7 @@ struct LocalPass<'a> {
     /// planes (coarse/preview heads). Applied per-pixel like the LUT/color
     /// fields, but needs the camera pixel and (x, y), not just `disp`, so it
     /// is blended in by the caller before calling [`Self::apply`].
-    noise: Option<denoise::DenoiseApply<'a>>,
+    noise: Option<ManualNr<'a>>,
 }
 
 impl<'a> LocalPass<'a> {
@@ -1488,15 +1482,7 @@ impl<'a> LocalPass<'a> {
             .then(|| SharpenPass::for_local(a.sharpness, calib, working))
             .flatten();
         let noise = if a.noise > 0.0 {
-            match (!settings.ai_denoise.enabled)
-                .then_some(working.denoise.as_ref())
-                .flatten()
-            {
-                Some(planes) => Some(denoise::DenoiseApply::prepare(
-                    planes, a.noise, a.noise, calib, cancel,
-                )?),
-                None => None,
-            }
+            ManualNr::prepare(working, raw, settings, calib, Some(a.noise), cancel)?
         } else {
             None
         };
@@ -1808,7 +1794,7 @@ fn spatial_support(s: &DevelopSettings, downsample: usize) -> usize {
     } else {
         0
     };
-    global.max(local)
+    global.max(local) + manual::support(s, downsample)
 }
 
 /// The sharpen pass's Gaussian sigma at `downsample` — the full-resolution
@@ -2109,17 +2095,11 @@ fn crop_rendered(
 #[inline]
 fn denoised_camera_pixel(
     working: &WorkingImage,
-    denoise: &denoise::DenoiseApply<'_>,
+    denoise: &ManualNr<'_>,
     x: usize,
     y: usize,
 ) -> [f32; 3] {
-    let cam = working.cam[y * working.width + x];
-    debug_assert_eq!(working.downsample, 1);
-    denoise.apply_relative(
-        working.origin.0 as usize + x,
-        working.origin.1 as usize + y,
-        cam,
-    )
+    denoise.pixel(working, x, y)
 }
 
 #[inline]
@@ -2256,7 +2236,7 @@ impl DisplayPipeline {
 fn pre_local_pixels(
     working: &WorkingImage,
     settings: &DevelopSettings,
-    denoise: Option<&denoise::DenoiseApply<'_>>,
+    denoise: Option<&ManualNr<'_>>,
     pipeline: &DisplayPipeline,
 ) -> Vec<[f32; 3]> {
     match denoise {
@@ -2298,19 +2278,7 @@ fn develop_display(
 ) -> Option<RenderedImage> {
     let out_w = working.width;
     let out_h = working.height;
-    let denoise = match (!settings.ai_denoise.enabled)
-        .then_some(working.denoise.as_ref())
-        .flatten()
-    {
-        Some(planes) => Some(denoise::DenoiseApply::prepare(
-            planes,
-            settings.color_nr,
-            settings.luma_nr,
-            calib,
-            cancel,
-        )?),
-        None => None,
-    };
+    let denoise = ManualNr::prepare(working, raw, settings, calib, None, cancel)?;
 
     let pipeline = DisplayPipeline::new(raw, settings, calib);
 

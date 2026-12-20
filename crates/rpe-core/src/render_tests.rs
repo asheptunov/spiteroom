@@ -2130,7 +2130,18 @@ fn one_cached_head_renders_distinct_nr_amounts_and_matches_fresh() {
 fn nr_boundaries_keep_full_and_region_renders_byte_identical() {
     let raw = noisy_detail_raw();
     let (rx, ry, rw, rh) = (17, 11, 29, 31);
+    let mut local = nr_settings(0., 0.);
+    local.upgrade_process();
+    local.masks.push(full_mask(LocalAdjustments {
+        noise: 63.,
+        ..Default::default()
+    }));
+    let mut sharpened = nr_settings(60., 35.);
+    sharpened.upgrade_process();
+    sharpened.sharpen.amount = 40.;
     for settings in [
+        local,
+        sharpened,
         nr_settings(0.0, 0.0),
         nr_settings(25.0, 0.0),
         nr_settings(100.0, 0.0),
@@ -2167,9 +2178,17 @@ fn coarse_heads_safely_skip_full_resolution_nr() {
 
 #[test]
 fn range_masks_and_final_output_share_the_denoised_camera_pixel() {
+    for process in [ProcessVersion::V1, ProcessVersion::V2] {
+        check_denoised_range(process);
+    }
+}
+
+fn check_denoised_range(process: ProcessVersion) {
     let raw = noisy_detail_raw();
-    let plain = nr_settings(25.0, 0.0);
-    let strong = nr_settings(25.0, 100.0);
+    let mut plain = nr_settings(25.0, 0.0);
+    plain.process_version = process;
+    let mut strong = plain.clone();
+    strong.luma_nr = 100.;
     let plain_image = render(&raw, &plain, &RenderParams::full()).image;
     let strong_image = render(&raw, &strong, &RenderParams::full()).image;
 
@@ -2201,6 +2220,14 @@ fn range_masks_and_final_output_share_the_denoised_camera_pixel() {
         high: center + half_width,
         feather: 0.0,
     });
+    let cpu = CpuRenderer::default();
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let overlay = cpu
+        .render_mask_coverage(&head, &raw, &strong, &mask, None)
+        .unwrap();
+    assert_eq!(overlay.coverage[pixel_index], 1.);
     let mut ranged = strong;
     ranged.masks = vec![mask];
     let ranged_image = render(&raw, &ranged, &RenderParams::full()).image;
@@ -2208,6 +2235,39 @@ fn range_masks_and_final_output_share_the_denoised_camera_pixel() {
         ranged_image.rgba[pixel_index * 4 + channel] > strong_image.rgba[pixel_index * 4 + channel],
         "range selection derived from the denoised pixel must affect that same output pixel"
     );
+}
+
+#[test]
+fn process_upgrade_changes_native_nr_without_changing_the_head_or_ai() {
+    let raw = noisy_detail_raw();
+    let cpu = CpuRenderer::default();
+    let params = RenderParams::full();
+    let head = cpu.working_image(&raw, &params, None).unwrap();
+    let cached = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
+    let mut legacy = nr_settings(60., 60.);
+    let old = cached(&legacy);
+    let mut upgraded = legacy.clone();
+    upgraded.upgrade_process();
+    let new = cached(&upgraded);
+    assert_ne!(new.rgba, old.rgba);
+    assert_eq!(new, render(&raw, &upgraded, &params).image);
+    assert_eq!(old, cached(&legacy));
+    let mut local = nr_settings(0., 0.);
+    local.upgrade_process();
+    local.masks.push(full_mask(LocalAdjustments {
+        noise: 60.,
+        ..Default::default()
+    }));
+    assert_eq!(new, cached(&local));
+    let stop = AtomicBool::new(true);
+    assert!(cpu
+        .render_working(&head, &raw, &upgraded, Some(&stop))
+        .is_none());
+    legacy.ai_denoise.enabled = true;
+    local.ai_denoise.enabled = true;
+    upgraded.ai_denoise.enabled = true;
+    assert_eq!(cached(&legacy), cached(&upgraded));
+    assert_eq!(cached(&legacy), cached(&local));
 }
 
 #[test]

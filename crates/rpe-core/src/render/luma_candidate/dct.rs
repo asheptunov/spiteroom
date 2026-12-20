@@ -9,7 +9,7 @@ use crate::render::smoothstep;
 
 const N: usize = 8;
 const STEP: usize = N / 2;
-pub(super) const SUPPORT: usize = N - 1;
+pub(in crate::render) const SUPPORT: usize = N - 1;
 type Block = [[f32; N]; N];
 
 // Complementary overlap weights sum to one per axis. Tapering the edges of
@@ -96,11 +96,30 @@ pub(super) fn smooth(
     amount: f32,
     box_demosaic: bool,
 ) {
-    let height = camera.len() / width;
     let y: Vec<f32> = camera
         .par_iter()
         .map(|p| (red * p[0] + 2.0 * p[1] + blue * p[2]) * 0.25)
         .collect();
+    let removed =
+        correction(&y, width, origin, amount, box_demosaic, None).expect("uncancelled comparison");
+    camera.par_iter_mut().zip(removed).for_each(|(p, d)| {
+        p[0] = (p[0] - d / red).max(0.0);
+        p[1] = (p[1] - d).max(0.0);
+        p[2] = (p[2] - d / blue).max(0.0);
+    });
+}
+
+/// One scalar delta per pixel. The source head remains immutable and its
+/// full-resolution RGB samples need not be copied for each local mask.
+pub(in crate::render) fn correction(
+    y: &[f32],
+    width: usize,
+    origin: (usize, usize),
+    amount: f32,
+    box_demosaic: bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Option<Vec<f32>> {
+    let height = y.len() / width;
     let forward = basis();
     let scales = inverse_noise_scales(&forward, box_demosaic);
     // Training sweeps show the useful range starts early. Ease in the extra
@@ -116,14 +135,17 @@ pub(super) fn smooth(
     // One full-resolution Y plane and a bounded strip per worker. Neighboring
     // strips recompute shared blocks so no threads accumulate to the same pixel.
     const ROWS: usize = 64;
-    camera
+    let mut result = vec![0.; y.len()];
+    result
         .par_chunks_mut(ROWS * width)
         .enumerate()
-        .for_each(|(band, pixels)| {
+        .try_for_each(|(band, removed)| {
             let top = band * ROWS;
-            let rows = pixels.len() / width;
-            let mut removed = vec![0.0; pixels.len()];
+            let rows = removed.len() / width;
             for by in starts(origin.1 + top, rows) {
+                if crate::render::is_cancelled(cancel) {
+                    return None;
+                }
                 for bx in starts(origin.0, width) {
                     let input = std::array::from_fn(|j| {
                         let sy =
@@ -148,12 +170,10 @@ pub(super) fn smooth(
                     }
                 }
             }
-            // Subtract an equal neutralized-space delta to preserve chroma.
-            for (p, delta) in pixels.iter_mut().zip(removed) {
-                let d = delta * blend;
-                p[0] = (p[0] - d / red).max(0.0);
-                p[1] = (p[1] - d).max(0.0);
-                p[2] = (p[2] - d / blue).max(0.0);
+            for delta in removed {
+                *delta *= blend;
             }
-        });
+            Some(())
+        })?;
+    Some(result)
 }

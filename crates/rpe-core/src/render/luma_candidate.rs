@@ -4,7 +4,7 @@
 use super::*;
 use crate::denoise::{DenoiseApply, DenoisePlanes};
 
-mod dct;
+pub(super) mod dct;
 
 fn validate(ds: usize, s: &DevelopSettings) -> Result<()> {
     if ds != 1 || s.ai_denoise.enabled || !s.masks.is_empty() {
