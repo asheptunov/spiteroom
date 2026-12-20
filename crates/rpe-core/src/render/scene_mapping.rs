@@ -1,5 +1,6 @@
 //! Linear scene gain applied after manual or AI noise reduction and before
 //! user white balance. Every pass uses the coordinates of its own head.
+use super::scene_tone::local::{Field, Guide};
 use super::{
     highlight_recovery::Plan, is_cancelled, scene_tone::Curve, smoothstep, AtomicBool, DecodedRaw,
     DevelopSettings, WorkingImage,
@@ -12,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 pub(super) struct Cache {
     plan: OnceLock<Arc<Plan>>,
     anchors: OnceLock<super::scene_tone::Anchors>,
+    field: OnceLock<Arc<Field>>,
 }
 
 impl PartialEq for Cache {
@@ -62,6 +64,7 @@ impl Cache {
 
 pub(super) struct Mapping {
     curve: Curve,
+    guide: Option<Guide>,
     reconstruction: Option<Arc<Plan>>,
     mix: f32,
 }
@@ -97,7 +100,19 @@ impl Mapping {
                 reconstruction = Some(plan);
             }
         }
+        let guide = if s.uses_local_tone() && (h < 0. || b > 0.) {
+            Some(Guide::prepare(
+                head,
+                raw,
+                &head.highlight_cache.field,
+                curve,
+                cancel,
+            )?)
+        } else {
+            None
+        };
         Some(Some(Self {
+            guide,
             curve,
             reconstruction,
             mix,
@@ -113,7 +128,10 @@ impl Mapping {
             }
             None => camera,
         };
-        self.curve.apply(rgb)
+        match &self.guide {
+            Some(guide) => guide.apply(self.curve, x, y, rgb),
+            None => self.curve.apply(rgb),
+        }
     }
 
     #[inline]
@@ -163,9 +181,19 @@ mod tests {
         cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(cache.anchors.get().is_some());
         assert!(cache.plan.get().is_none());
+        assert!(cache.field.get().is_none());
+        edit.set_adaptive_tone(false);
+        edit.set_adaptive_tone(true);
+        let stopped = AtomicBool::new(true);
+        assert!(super::Mapping::prepare(&head, &raw, &edit, None, Some(&stopped)).is_none());
+        assert!(cache.field.get().is_none());
+        edit.shadows = -80.;
+        cpu.render_working(&head, &raw, &edit, None).unwrap();
+        assert!(cache.field.get().is_none());
         edit.highlights = -20.;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(cache.plan.get().is_some());
+        assert!(cache.field.get().is_some());
     }
 
     #[test]

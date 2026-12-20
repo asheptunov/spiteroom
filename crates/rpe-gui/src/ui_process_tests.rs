@@ -99,9 +99,11 @@ fn adaptive_tone_is_an_undoable_v2_choice() {
     h.run();
     h.get_by_label("Adaptive tone").click();
     h.run();
-    assert!(h.state().develop.working().uses_adaptive_tone());
+    assert!(h.state().develop.working().uses_local_tone());
     h.state_mut().undo();
     assert!(!h.state().develop.working().uses_adaptive_tone());
+    h.state_mut().redo();
+    assert!(h.state().develop.working().uses_local_tone());
     assert_eq!(
         h.state().develop.working().process_version,
         ProcessVersion::V2

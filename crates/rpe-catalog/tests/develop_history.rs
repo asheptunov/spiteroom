@@ -96,6 +96,16 @@ fn legacy_process_survives_history_restore_copy_and_reopen() {
 
 #[test]
 fn unknown_process_cannot_be_overwritten_or_copied() {
+    let mut future = serde_json::to_value(DevelopSettings::default()).unwrap();
+    future["process_version"] = serde_json::json!("v999");
+    verify_unsupported_recipe(future.to_string());
+    let mut next = DevelopSettings::default();
+    next.upgrade_process();
+    next.set_adaptive_tone(true);
+    verify_unsupported_recipe(next.to_json().unwrap().replace("local_contrast", "future"));
+}
+
+fn verify_unsupported_recipe(future: String) {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("future.rpedb");
     let cat = Catalog::open(&db).unwrap();
@@ -105,9 +115,6 @@ fn unknown_process_cannot_be_overwritten_or_copied() {
         .create_snapshot(version_id, rpe_catalog::SnapshotSource::Current, "original")
         .unwrap();
     let raw = Connection::open(&db).unwrap();
-    let mut future = serde_json::to_value(DevelopSettings::default()).unwrap();
-    future["process_version"] = serde_json::json!("v999");
-    let future = future.to_string();
     raw.execute(
         "UPDATE develop_versions SET current_develop_json = ?1",
         [&future],
@@ -227,6 +234,41 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
         )
         .unwrap();
     assert_eq!(schema, 9);
+}
+
+#[test]
+fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("tone-import.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let mut local = DevelopSettings::default();
+    local.upgrade_process();
+    local.set_adaptive_tone(true);
+    let mut invalid = local.clone();
+    invalid.process_version = rpe_core::ProcessVersion::V1;
+    assert!(cat.insert_asset(&new_asset("invalid", invalid)).is_err());
+    assert!(rpe_catalog::compatibility::needs_process_upgrade(&cat).unwrap());
+    let asset = cat
+        .insert_asset(&new_asset("valid", local.clone()))
+        .unwrap();
+    assert!(!rpe_catalog::compatibility::needs_process_upgrade(&cat).unwrap());
+    let version = cat.primary_version(asset).unwrap().id;
+    let initial = cat.develop_history(version).unwrap()[0].id;
+    // Pasting a pointwise version alters the revision alone.
+    let mut legacy = local.clone();
+    legacy.adaptive_tone_version = rpe_core::AdaptiveToneVersion::Global;
+    let event = cat
+        .commit_develop(version, &legacy, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.action_key, "adaptive_tone");
+    drop(cat);
+    let cat = Catalog::open(&db).unwrap();
+    assert_eq!(cat.primary_version(asset).unwrap().develop, legacy);
+    assert_eq!(
+        cat.restore_history(version, initial).unwrap().develop,
+        local
+    );
 }
 
 #[test]

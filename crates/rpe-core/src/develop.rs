@@ -23,6 +23,21 @@ pub enum ProcessVersion {
     V2,
 }
 
+/// Existing Adaptive tone edits have no version and use a pointwise gain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdaptiveToneVersion {
+    #[default]
+    Global,
+    LocalContrast,
+}
+
+impl AdaptiveToneVersion {
+    fn is_global(&self) -> bool {
+        *self == Self::Global
+    }
+}
+
 // Keep unversioned catalogs pinned even when new photos get a different default.
 fn legacy_process() -> ProcessVersion {
     ProcessVersion::V1
@@ -906,6 +921,8 @@ pub struct DevelopSettings {
     /// Opt-in so edits saved before scene-relative recovery keep their pixels.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adaptive_tone: bool,
+    #[serde(default, skip_serializing_if = "AdaptiveToneVersion::is_global")]
+    pub adaptive_tone_version: AdaptiveToneVersion,
 
     /// Reconstruct fine edges from the RAW mosaic on V2. Keep the choice
     /// while AI denoise is in use so disabling AI restores the same edit.
@@ -1017,6 +1034,7 @@ impl Default for DevelopSettings {
             version: DEVELOP_SCHEMA_VERSION,
             process_version: ProcessVersion::default(),
             adaptive_tone: false,
+            adaptive_tone_version: AdaptiveToneVersion::default(),
             edge_demosaic: false,
             spatial_dehaze: false,
             profile: Profile::default(),
@@ -1064,6 +1082,23 @@ impl DevelopSettings {
 
     pub fn uses_adaptive_tone(&self) -> bool {
         self.process_version == ProcessVersion::V2 && self.adaptive_tone
+    }
+
+    /// New opt-ins use local contrast. Setting an already enabled recipe to
+    /// true must leave the saved result alone, including pre-versioned edits.
+    pub fn set_adaptive_tone(&mut self, enabled: bool) {
+        if !enabled {
+            self.adaptive_tone = false;
+            self.adaptive_tone_version = AdaptiveToneVersion::Global;
+        } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
+            self.adaptive_tone = true;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrast;
+        }
+    }
+
+    pub fn uses_local_tone(&self) -> bool {
+        self.uses_adaptive_tone()
+            && self.adaptive_tone_version == AdaptiveToneVersion::LocalContrast
     }
 
     pub fn uses_edge_demosaic(&self) -> bool {
@@ -1151,11 +1186,16 @@ impl DevelopSettings {
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        self.check_profile()?;
+        self.check_render_options()?;
         serde_json::to_string(self)
     }
 
-    fn check_profile(&self) -> Result<(), serde_json::Error> {
+    fn check_render_options(&self) -> Result<(), serde_json::Error> {
+        if !self.adaptive_tone_version.is_global() && !self.uses_adaptive_tone() {
+            return Err(serde::de::Error::custom(
+                "Local contrast requires Adaptive tone on V2",
+            ));
+        }
         if matches!(self.profile, Profile::Dcp(_)) && self.process_version != ProcessVersion::V2 {
             return Err(serde::de::Error::custom(
                 "A local camera profile requires V2",
@@ -1166,7 +1206,7 @@ impl DevelopSettings {
 
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         let mut d: DevelopSettings = serde_json::from_str(s)?;
-        d.check_profile()?;
+        d.check_render_options()?;
         // Anchor back-fill (#270): components serialized before anchors
         // existed hold coordinates in the frame of the crop they were saved
         // with — which for a stored catalog is exactly the settings' own crop.

@@ -456,6 +456,35 @@ mod tests {
     }
 
     #[test]
+    fn adaptive_tone_history_distinguishes_old_and_new_enables() {
+        let (mut app, _) = app_in_develop();
+        let edit = app.develop.working_mut();
+        edit.upgrade_process();
+        edit.adaptive_tone = true;
+        edit.shadows = 80.;
+        let legacy = edit.clone();
+        app.commit_edit();
+        app.develop.working_mut().exposure = 0.5;
+        app.commit_edit();
+        app.undo();
+        assert_eq!(app.develop.working(), &legacy);
+        app.redo();
+        assert!(app.develop.working().uses_adaptive_tone());
+        assert!(!app.develop.working().uses_local_tone());
+        reset(&mut app, Some(Side::Right), None);
+        app.develop.working_mut().set_adaptive_tone(true);
+        app.commit_edit();
+        assert!(app.develop.working().uses_local_tone());
+        reset(&mut app, Some(Side::Right), None);
+        assert!(!app.develop.working().adaptive_tone);
+        assert!(app.develop.working().to_json().is_ok());
+        app.undo();
+        assert!(app.develop.working().uses_local_tone());
+        app.redo();
+        assert!(!app.develop.working().adaptive_tone);
+    }
+
+    #[test]
     fn panel_and_full_resets_preserve_rendering_process() {
         let (mut app, _) = app_in_develop();
         assert!(app.develop.working_mut().upgrade_process());
