@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
+use crate::ui_export_profile::Output;
 use egui::Context;
 use rpe_core::{decode, export, DevelopSettings, ExportFormat, RenderParams, Renderer};
 
@@ -145,7 +146,13 @@ impl Exporter {
 
     /// Spawn a worker that exports every job in `jobs` (with `format`) in order.
     /// A no-op if one is already running — the caller gates on [`is_busy`].
-    pub fn start(&mut self, ctx: &Context, jobs: Vec<ExportJob>, format: ExportFormat) {
+    pub fn start(
+        &mut self,
+        ctx: &Context,
+        jobs: Vec<ExportJob>,
+        format: ExportFormat,
+        profile: Option<Output>,
+    ) {
         if self.in_flight.is_some() || jobs.is_empty() {
             return;
         }
@@ -161,7 +168,7 @@ impl Exporter {
                     let _ = tx.send(ExportMsg::Progress(Progress { done, total, phase }));
                     ctx.request_repaint();
                 };
-                match run_export(&job, format, report) {
+                match run_export(&job, format, profile.as_ref(), report) {
                     Ok(()) => outcome.exported.push(job.dest),
                     Err(e) => outcome.failed.push((job.src, e)),
                 }
@@ -206,21 +213,42 @@ impl Exporter {
 fn run_export(
     job: &ExportJob,
     format: ExportFormat,
+    profile: Option<&Output>,
     mut report: impl FnMut(ExportPhase),
 ) -> Result<(), String> {
     report(ExportPhase::Decoding);
     let decoded = decode(&job.src).map_err(|e| e.to_string())?;
     report(ExportPhase::Rendering);
-    let out =
+    let renderer =
         rpe_catalog::dcp::renderer_for(job.catalog.as_deref(), &decoded, &job.src, &job.settings)
-            .map_err(|e| e.to_string())?
-            .render(&decoded, &job.settings, &RenderParams::full())
             .map_err(|e| e.to_string())?;
+    let params = RenderParams::full();
+    let out = match profile {
+        Some(p) => renderer.render_with_output(
+            &decoded,
+            &job.settings,
+            &params,
+            None,
+            Some(&|src, dst| p.convert(src, dst)),
+        ),
+        None => renderer.render(&decoded, &job.settings, &params),
+    }
+    .map_err(|e| e.to_string())?;
     report(ExportPhase::Encoding);
-    let bytes = export::encode(&out.image, format).map_err(|e| e.to_string())?;
+    let bytes = match (profile, format) {
+        (Some(p), ExportFormat::Jpeg { quality }) => {
+            export::encode_profiled_jpeg(&out.image, quality, p.bytes())
+        }
+        (None, _) => export::encode(&out.image, format),
+    }
+    .map_err(|e| e.to_string())?;
     report(ExportPhase::Writing);
     std::fs::write(&job.dest, bytes).map_err(|e| format!("writing {}: {e}", job.dest.display()))
 }
+
+#[cfg(test)]
+#[path = "export_profile_tests.rs"]
+mod profile_tests;
 
 /// An Exporter with a hand-driven worker end, so tests control exactly when
 /// each phase/outcome arrives without spawning a thread or rendering a RAW.
@@ -266,14 +294,14 @@ mod tests {
             settings,
         };
         let jpeg = ExportFormat::Jpeg { quality: 94 };
-        run_export(&job, jpeg, |_| {}).unwrap();
+        run_export(&job, jpeg, None, |_| {}).unwrap();
         assert_eq!(
             std::fs::read(&job.dest).unwrap(),
             export::encode(&image, jpeg).unwrap()
         );
         std::fs::remove_file(dir.path().join("dcp-profiles").join(format!("{id}.dcp"))).unwrap();
         std::fs::write(&job.dest, b"prior file").unwrap();
-        assert!(run_export(&job, jpeg, |_| {})
+        assert!(run_export(&job, jpeg, None, |_| {})
             .unwrap_err()
             .contains("missing"));
         assert_eq!(std::fs::read(&job.dest).unwrap(), b"prior file");

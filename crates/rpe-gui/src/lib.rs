@@ -78,6 +78,7 @@ mod ui_develop_controls;
 mod ui_develop_sliders;
 mod ui_develop_view;
 mod ui_export_diagnostics;
+mod ui_export_profile;
 mod ui_filmstrip;
 mod ui_filter_bar;
 mod ui_import_overlay;

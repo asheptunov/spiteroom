@@ -46,6 +46,21 @@ while a render is pending, and clear it. Compare two exports of the
 same edit before and after. Restart and confirm sRGB and proofing off.
 Run `cargo test -p rpe-gui --lib screen` for the headless checks.
 
+## Export JPEGs from the app
+
+File → Export starts in sRGB each time. Choose **Choose profile…** to
+convert the whole batch to a local RGB ICC or ICM profile. Alternatively,
+select **Use proof profile** to copy the current proof profile and its
+intent, even when the proof preview is off. The display profile is never
+copied. Check **Output intent** and the name before exporting.
+
+The app validates the profile in the background, converts each photo
+once before quantizing and embeds the selected profile bytes in each
+JPEG. Anyone receiving the file can read the embedded profile, including
+its metadata. Cancelling a replacement preserves the selection. If a
+replacement fails, choose another profile or confirm the current one.
+Select **Use sRGB** to clear a custom profile.
+
 ## Export a JPEG from the CLI
 
 From the repository root, substitute your catalog, asset ID, local RGB ICC

@@ -68,14 +68,24 @@ impl RpeApp {
                     "Quality",
                     egui::Slider::new(&mut dialog.quality, 1..=100),
                 );
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                // A combo can close while painting. This Escape belongs to it.
+                let popup_open = egui::Popup::is_any_open(ctx);
+                dialog.output.controls(
+                    ui,
+                    self.preview_state.screen.proof(),
+                    platform::pick_rgb_profile,
+                );
+                if !popup_open
+                    && !egui::Popup::is_any_open(ctx)
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                {
                     cancel = true;
                 }
 
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(!busy, egui::Button::new("Export…"))
+                        .add_enabled(!busy && dialog.output.ready(), egui::Button::new("Export…"))
                         .on_hover_text("Choose a destination and render the full-resolution file")
                         .clicked()
                     {
@@ -104,7 +114,8 @@ impl RpeApp {
             // Hand the jobs to the exporter; keep the overlay open if the user
             // backs out of the destination picker so their options survive.
             let ctx = ctx.clone();
-            if self.start_export(&ctx, &assets, format) {
+            let profile = dialog.output.selected.clone();
+            if self.start_export(&ctx, &assets, format, profile) {
                 self.export_flow.dialog = None;
             }
         } else if !keep_open || cancel {
@@ -129,7 +140,13 @@ impl RpeApp {
     /// destination folder and land as `<stem>.jpg` (uniquified so nothing is
     /// overwritten). Returns whether a job was actually started (false if the
     /// user cancelled the picker or nothing resolved).
-    fn start_export(&mut self, ctx: &egui::Context, ids: &[AssetId], format: ExportFormat) -> bool {
+    fn start_export(
+        &mut self,
+        ctx: &egui::Context,
+        ids: &[AssetId],
+        format: ExportFormat,
+        profile: Option<ui_export_profile::Output>,
+    ) -> bool {
         let jobs = match ids {
             [] => return false,
             [only] => {
@@ -180,7 +197,7 @@ impl RpeApp {
             return false;
         }
         self.status = format!("exporting {} image(s)…", jobs.len());
-        self.export_flow.exporter.start(ctx, jobs, format);
+        self.export_flow.exporter.start(ctx, jobs, format, profile);
         true
     }
 
