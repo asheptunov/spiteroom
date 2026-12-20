@@ -99,14 +99,18 @@ pub(crate) fn interface_size(ui: &mut Ui) {
     });
 }
 
+pub(crate) fn workspace_frame(ctx: &egui::Context) -> egui::Frame {
+    egui::Frame::NONE.fill(if light(ctx) {
+        Color32::from_gray(225)
+    } else {
+        Color32::from_rgb(33, 33, 35)
+    })
+}
+
 pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
     navigation::begin(app, ui.ctx());
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(if light(ui.ctx()) {
-            Color32::from_gray(225)
-        } else {
-            Color32::from_rgb(33, 33, 35)
-        }))
+        .frame(workspace_frame(ui.ctx()))
         .show_inside(ui, |ui| {
             let ctx = ui.ctx().clone();
             let photo = app.session.module() == Module::Develop;

@@ -1,10 +1,19 @@
 //! Startup recovery and confirmed backup restoration.
 use super::*;
 
-/// Shown in place of the normal app when the catalog fails to open. Lists
-/// known backups (read directly off disk — no open catalog is needed) and
-/// offers to restore one and retry.
+use crate::catalog_upgrade::{dialog, TITLE};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Workspace,
+    Notice,
+    Backups,
+}
+
+/// Keep the workspace empty until a catalog opens successfully.
 pub(crate) struct RecoveryScreen {
+    page: Page,
+    create_error: Option<String>,
     catalog_path: PathBuf,
     pub(crate) error: String,
     pub(crate) backups: Vec<BackupInfo>,
@@ -27,6 +36,8 @@ impl RecoveryScreen {
             Err(error) => (Vec::new(), Some(format!("Couldn't list backups: {error}"))),
         };
         Self {
+            page: Page::Notice,
+            create_error: None,
             upgrade: crate::catalog_upgrade::Notice::inspect(&catalog_path),
             catalog_path,
             error,
@@ -37,93 +48,166 @@ impl RecoveryScreen {
     }
 
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui) -> RecoveryOutcome {
+        let ctx = ui.ctx().clone();
         let mut outcome = RecoveryOutcome::None;
-        egui::ScrollArea::vertical().show(ui, |ui| {ui.vertical_centered(|ui| {
-            ui.set_max_width(ui.available_width().min(680.));
-            ui.add_space(24.0);
-            branding::masthead(ui, 280.0);
-            ui.add_space(16.0);
-            if let Some(notice)=&mut self.upgrade{
-                notice.show(ui);
-                ui.add_space(12.);
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Retry").clicked() {
-                    match catalog_lifecycle::open_path(&self.catalog_path, false) {
-                        Ok((cat, _)) => outcome = RecoveryOutcome::Recovered(cat),
-                        Err(e) => *self=Self::new(self.catalog_path.clone(),e),
+        let mut surface = egui::CentralPanel::default();
+        if v2::enabled(&ctx) {
+            surface = surface.frame(v2::workspace_frame(&ctx));
+        }
+        surface.show_inside(ui, |ui| {
+            let rect = ui.max_rect();
+            ui.painter().text(
+                rect.left_top() + egui::vec2(24., 40.),
+                egui::Align2::LEFT_CENTER,
+                "Library",
+                egui::TextStyle::Heading.resolve(ui.style()),
+                ui.visuals().strong_text_color(),
+            );
+            if self.page == Page::Workspace {
+                ui.vertical_centered(|ui| {
+                    ui.add_space((rect.height() * 0.5 - 85.).max(62.));
+                    ui.spacing_mut().interact_size.y = 34.;
+                    if ui.button("Open catalog…").clicked() {
+                        outcome = self.pick(false);
                     }
-                }
-                for label in ["Locate Catalog…", "Open Another…", "New Catalog…"] {
-                    if ui.button(label).clicked() {
-                        let create = label == "New Catalog…";
-                        if let Some(path) = platform::pick_catalog(create) {
-                            let result = if create { rpe_catalog::management::create_catalog(&path).map_err(|e| e.to_string()) }
-                                else { catalog_lifecycle::open_path(&path, false) };
-                            match result {
-                                Ok((cat, _)) => outcome = RecoveryOutcome::Recovered(cat),
-                                Err(e) if !create && crate::catalog_upgrade::Notice::inspect(&path).is_some()=> *self=Self::new(path,e),
-                                Err(e) => self.restore_error = Some(e),
-                            }
+                    if ui.button("New catalog…").clicked() {
+                        outcome = self.pick(true);
+                    }
+                    if ui.button("Recovery options").clicked() {
+                        self.page = Page::Notice;
+                    }
+                    if ui.button("Quit").clicked() {
+                        outcome = RecoveryOutcome::Quit;
+                    }
+                });
+            }
+        });
+        match self.page {
+            Page::Workspace => {}
+            Page::Notice => {
+                if dialog(&ctx, TITLE, |ui| {
+                    if let Some(notice) = &mut self.upgrade {
+                        notice.show(ui, true);
+                    } else {
+                        ui.label(&self.error);
+                        if ui.button("Retry").clicked() {
+                            let path = self.catalog_path.clone();
+                            outcome = self.open(path, false);
                         }
                     }
-                }
-            });
-            if self.upgrade.is_none(){
-                ui.heading("Catalog couldn't be opened");
-                ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
-            }
-            ui.weak(self.catalog_path.display().to_string());
-            ui.add_space(16.0);
-
-            if self.backups.is_empty() {
-                ui.label("No backups were found next to this catalog.");
-            } else {
-                let guidance=if self.upgrade.is_some() {"Open a compatible backup as a separate catalog. The original will stay in place."}else{"Choose a backup to restore."};
-ui.label(guidance);
-                ui.add_space(8.0);
-                egui::ScrollArea::vertical()
-                    .max_height(300.0)
-                    .show(ui, |ui| {
-                        for backup in &self.backups {
-                            ui.horizontal(|ui| {
-                                ui.label(format!("{} · {}",backup.reason.as_str(),backup.created_at_display())).on_hover_text(backup.path.display().to_string());
-                                if self.upgrade.is_some(){
-                                    if ui.button("Open a copy").clicked(){
-                                        match open_copy(&self.catalog_path,&backup.path){
-                                            Ok(cat)=>outcome=RecoveryOutcome::Recovered(cat),
-                                            Err(e)=>self.restore_error=Some(e),
-                                        }
-                                    }
-                                }else if ui.button("Restore from this backup").clicked() {
-                                    self.confirm = Some(backup.clone());
-                                }
-                            });
+                    if let Some(e) = &self.create_error {
+                        ui.colored_label(ui.visuals().error_fg_color, e);
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Open another catalog…").clicked() {
+                            outcome = self.pick(false);
+                        }
+                        if ui.button("New catalog…").clicked() {
+                            outcome = self.pick(true);
+                        }
+                        if (!self.backups.is_empty() || self.restore_error.is_some())
+                            && ui.button("Backups").clicked()
+                        {
+                            self.page = Page::Backups;
                         }
                     });
-            }
-
-            if let Some(err) = &self.restore_error {
-                ui.add_space(8.0);
-                ui.colored_label(egui::Color32::LIGHT_RED, err);
-            }
-            if let Some(backup) = self.confirm.clone() {
-                ui.label(format!("Restore backup from {} to {}? Later changes will be replaced; the current database will be preserved.", backup.created_at_display(), self.catalog_path.display()));
-                if ui.button(crate::v2::destructive(ui,"Confirm restore")).clicked() {
-                    match restore_and_reopen(&self.catalog_path, &backup.path) {
-                        Ok(cat) => outcome = RecoveryOutcome::Recovered(cat),
-                        Err(msg) => self.restore_error = Some(msg),
-                    }
-                    self.confirm = None;
+                }) {
+                    self.page = Page::Workspace;
                 }
-                if ui.button("Cancel restore").clicked() { self.confirm = None; }
             }
+            Page::Backups => outcome = self.backup_dialog(&ctx),
+        }
+        outcome
+    }
 
-            ui.add_space(16.0);
-            if ui.button("Quit").clicked() {
-                outcome = RecoveryOutcome::Quit;
+    fn pick(&mut self, create: bool) -> RecoveryOutcome {
+        let Some(path) = platform::pick_catalog(create) else {
+            return RecoveryOutcome::None;
+        };
+        self.open(path, create)
+    }
+
+    fn open(&mut self, path: PathBuf, create: bool) -> RecoveryOutcome {
+        let result = if create {
+            rpe_catalog::management::create_catalog(&path).map_err(|e| e.to_string())
+        } else {
+            catalog_lifecycle::open_path(&path, false)
+        };
+        match result {
+            Ok((cat, _)) => RecoveryOutcome::Recovered(cat),
+            Err(error) => {
+                if create {
+                    self.create_error = Some(error);
+                    self.page = Page::Notice;
+                } else {
+                    *self = Self::new(path, error);
+                }
+                RecoveryOutcome::None
             }
-        });});
+        }
+    }
+
+    fn backup_dialog(&mut self, ctx: &egui::Context) -> RecoveryOutcome {
+        let mut outcome = RecoveryOutcome::None;
+        let mut back = false;
+        let copying = self.upgrade.is_some();
+        if let Some(backup) = self.confirm.clone() {
+            let close = dialog(ctx, "Restore backup?", |ui| {
+                let date = backup.created_at_display();
+                ui.label(format!("Restore the backup from {date}? You’ll lose later changes. Spiteroom will keep a copy of the current catalog."));
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        self.confirm = None;
+                    }
+                    if ui.button(v2::destructive(ui, "Restore")).clicked() {
+                        match restore_and_reopen(&self.catalog_path, &backup.path) {
+                            Ok(cat) => outcome = RecoveryOutcome::Recovered(cat),
+                            Err(e) => self.restore_error = Some(e),
+                        }
+                        self.confirm = None;
+                    }
+                });
+            });
+            if close {
+                self.confirm = None;
+            }
+            return outcome;
+        }
+        let close = dialog(ctx, "Catalog backups", |ui| {
+            if copying {
+                ui.label("Open a backup as a separate catalog. Your original will stay in place.");
+            }
+            if let Some(e) = &self.restore_error {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("backup list")
+                .max_height((ctx.content_rect().height() - 285.).clamp(72., 320.))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for backup in &self.backups {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(backup.created_at_display())
+                                .on_hover_text(backup.path.display().to_string());
+                            ui.weak(backup.reason.as_str());
+                            if copying {
+                                if ui.button("Open a copy").clicked() {
+                                    match open_copy(&self.catalog_path, &backup.path) {
+                                        Ok(cat) => outcome = RecoveryOutcome::Recovered(cat),
+                                        Err(e) => self.restore_error = Some(e),
+                                    }
+                                }
+                            } else if ui.button("Restore…").clicked() {
+                                self.confirm = Some(backup.clone());
+                            }
+                        });
+                    }
+                });
+            back = ui.button("Back").clicked();
+        });
+        if close || back {
+            self.page = Page::Notice;
+        }
         outcome
     }
 }
