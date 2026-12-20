@@ -180,6 +180,88 @@ fn fully_clipped_is_flat_and_neutral_in_as_shot_light() {
 }
 
 #[test]
+fn fully_saturated_odd_active_edges_keep_as_shot_neutral_at_every_scale() {
+    for pattern in ["RGGB", XTRANS] {
+        let mut raw = mosaic(pattern, |x, y| {
+            if (3..116).contains(&x) && (5..90).contains(&y) {
+                [1.; 3]
+            } else {
+                [0.; 3]
+            }
+        });
+        raw.metadata.crop_area = Some([3, 5, 113, 85]);
+        raw.metadata.wb_coeffs = [2., 1., 1.5, 1.];
+        for ds in [1, 2, 3, 5, 6] {
+            let input = head(&raw, ds, None);
+            let plan = Plan::build(&input, &raw, None).unwrap();
+            for (i, &camera) in input.camera_rgb().iter().enumerate() {
+                let (x, y) = (i % input.width, i / input.width);
+                let [r, g, b] = plan.apply(x, y, camera);
+                assert_eq!([2. * r, g, 1.5 * b], [2.; 3], "{pattern} 1/{ds} at {x},{y}");
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_or_incomplete_highlights_cannot_borrow_saturation_from_the_border() {
+    for pattern in ["RGGB", XTRANS] {
+        let mut raw = mosaic(pattern, |x, y| {
+            if x == 115 || y == 89 || !(3..116).contains(&x) || !(5..90).contains(&y) {
+                [1.; 3]
+            } else {
+                [0.5; 3]
+            }
+        });
+        for area in [[3, 5, 113, 85], [115, 5, 1, 85], [3, 89, 113, 1]] {
+            raw.metadata.crop_area = Some(area);
+            let input = head(&raw, 1, None);
+            let plan = Plan::build(&input, &raw, None).unwrap();
+            assert_eq!(plan.counts().all, 0);
+            assert_eq!(plan.counts().recovered_partial, 0);
+        }
+    }
+}
+
+#[test]
+fn old_and_new_edge_recovery_remain_distinct_on_the_same_cached_head() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let mut raw = mosaic(pattern, |_, _| [1.; 3]);
+        raw.metadata.crop_area = Some([1, 3, 113, 85]);
+        raw.metadata.wb_coeffs = [2., 1., 1.5, 1.];
+        let old = DevelopSettings {
+            profile: Profile::Linear,
+            process_version: ProcessVersion::V2,
+            adaptive_tone: true,
+            highlights: -100.,
+            exposure: -3.,
+            color_nr: 0.,
+            sharpen: Sharpen {
+                amount: 0.,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut new = old.clone();
+        new.set_adaptive_tone(false);
+        new.set_adaptive_tone(true);
+        let input = head(&raw, 1, None);
+        let render = |s| cpu.render_working(&input, &raw, s, None).unwrap();
+        let previous = render(&old);
+        let fixed = render(&new);
+        let last = fixed.rgba.len() - 4;
+        assert_ne!(&previous.rgba[..4], &previous.rgba[last..]);
+        assert!(fixed.rgba.chunks_exact(4).all(|p| p == &fixed.rgba[..4]));
+        assert_eq!(previous, render(&old));
+        assert_eq!(fixed, render(&new));
+        let corner = head(&raw, 1, Some((106, 78, 7, 7)));
+        let crop = cpu.render_working(&corner, &raw, &new, None).unwrap();
+        assert!(crop.rgba.chunks_exact(4).all(|p| p == &fixed.rgba[..4]));
+    }
+}
+
+#[test]
 fn region_aligned_to_an_odd_sensor_origin_uses_evidence_outside_crop() {
     for pattern in ["RGGB", XTRANS] {
         let raw = patch(pattern, [1.5, 0.625, 0.5]);
@@ -293,4 +375,96 @@ fn exposure_reveals_recovered_values_without_changing_v1() {
     assert!((render(&candidate, -2.) - 0.375).abs() < 0.01);
     assert!((render(&input, -1.) - 0.5).abs() < 0.01);
     assert_eq!(input, head(&raw, 2, None));
+}
+
+#[test]
+fn colored_clips_under_a_gradient_match_global_endpoints_and_native_crops() {
+    use rpe_core::{render::viewport, Mask, MaskGeometry, Renderer, WhiteBalance};
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let mut raw = patch(pattern, [1.5, 1.125, 0.625]);
+        raw.metadata.wb_coeffs = [1.8, 1., 1.35, 1.];
+        let mut gradient = Mask::from_geometry(MaskGeometry::Linear {
+            start: [0.42, 0.5],
+            end: [0.58, 0.5],
+        });
+        gradient.adjustments.highlights = -100.;
+        for (exposure, white_balance) in [
+            (-3., WhiteBalance::AsShot),
+            (
+                -1.,
+                WhiteBalance::Custom {
+                    temperature: 3200.,
+                    tint: -30.,
+                },
+            ),
+            (
+                0.5,
+                WhiteBalance::Custom {
+                    temperature: 7600.,
+                    tint: 25.,
+                },
+            ),
+        ] {
+            let mut s = DevelopSettings {
+                process_version: ProcessVersion::V2,
+                profile: Profile::Linear,
+                edge_demosaic: true,
+                exposure,
+                white_balance,
+                color_nr: 0.,
+                sharpen: Sharpen {
+                    amount: 0.,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            s.set_adaptive_tone(true);
+            let full = |edit: &DevelopSettings| {
+                cpu.render(&raw, edit, &RenderParams::full()).unwrap().image
+            };
+            let base = full(&s);
+            s.highlights = -100.;
+            let recovered = full(&s);
+            assert_ne!(base.rgba, recovered.rgba);
+            s.highlights = 0.;
+            s.masks.push(gradient.clone());
+            let masked = full(&s);
+            for y in 0..H {
+                for x in 0..W {
+                    for c in 0..3 {
+                        let i = (y * W + x) * 4 + c;
+                        let (a, b, v) = (base.rgba[i], recovered.rgba[i], masked.rgba[i]);
+                        let expected = if x < 49 {
+                            a
+                        } else if x > 70 {
+                            b
+                        } else {
+                            v.clamp(a.min(b), a.max(b))
+                        };
+                        assert!(
+                            v.abs_diff(expected) <= 1,
+                            "{pattern} {x},{y} {c}: {a}/{v}/{b}"
+                        );
+                    }
+                }
+            }
+            let window = (37, 33, 45, 27);
+            let params = viewport::params(&raw, &s, window).unwrap();
+            let head = cpu
+                .working_image_for_settings(&raw, &params, &s, None)
+                .unwrap();
+            let cropped = viewport::render_checked(&cpu, &head, &raw, &s, window, None)
+                .unwrap()
+                .unwrap();
+            for row in 0..cropped.height {
+                let start = ((row + window.1) * W + window.0) * 4;
+                let stride = window.2 * 4;
+                assert_eq!(
+                    &masked.rgba[start..start + stride],
+                    &cropped.rgba[row * stride..(row + 1) * stride]
+                );
+            }
+        }
+    }
 }

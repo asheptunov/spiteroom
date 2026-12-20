@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock};
 #[derive(Clone, Debug, Default)]
 pub(super) struct Cache {
     plan: OnceLock<Arc<Plan>>,
+    global_plan: OnceLock<Arc<Plan>>,
     anchors: OnceLock<super::scene_tone::Anchors>,
     field: OnceLock<Arc<Field>>,
 }
@@ -46,15 +47,21 @@ impl Cache {
     fn resolve(
         head: &WorkingImage,
         raw: &DecodedRaw,
+        cover_edges: bool,
         cancel: Option<&AtomicBool>,
     ) -> Option<Arc<Plan>> {
-        let cache = &head.highlight_cache.plan;
+        // Undo and redo may switch revisions on the same settings-free head.
+        let cache = if cover_edges {
+            &head.highlight_cache.plan
+        } else {
+            &head.highlight_cache.global_plan
+        };
         if let Some(plan) = cache.get() {
             return Some(Arc::clone(plan));
         }
         // A cancelled scan leaves the cache cold. Concurrent renders may
         // finish independently, but only one result is retained.
-        let plan = Plan::build(head, raw, cancel)?;
+        let plan = Plan::build_for_tone(head, raw, cover_edges, cancel)?;
         if is_cancelled(cancel) {
             return None;
         }
@@ -94,7 +101,7 @@ impl Mapping {
         let curve = head.highlight_cache.anchors(raw, cancel)?.curve(h, b);
         let mut reconstruction = None;
         if mix > 0. {
-            let plan = Cache::resolve(head, raw, cancel)?;
+            let plan = Cache::resolve(head, raw, s.uses_local_tone(), cancel)?;
             let counts = plan.counts();
             if counts.all != 0 || counts.recovered_partial != 0 {
                 reconstruction = Some(plan);

@@ -224,6 +224,15 @@ impl Plan {
         raw: &DecodedRaw,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
+        Self::build_for_tone(head, raw, true, cancel)
+    }
+
+    pub(super) fn build_for_tone(
+        head: &WorkingImage,
+        raw: &DecodedRaw,
+        cover_edges: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Self> {
         if is_cancelled(cancel) {
             return None;
         }
@@ -232,6 +241,17 @@ impl Plan {
         let block = ds.max(frame.cfa_period());
         let step = if ds == 1 { block } else { 1 };
         let (left, top, w, h) = roi(raw);
+        // The last CFA cell may straddle the active area. For new edits,
+        // slide its evidence window inward to the last complete cell. Keep
+        // the output grid fixed and never borrow masked sensor margins.
+        // Sensor::contains still rejects an active area smaller than a cell.
+        let origin = |pos: usize, size: usize| {
+            if cover_edges {
+                pos.min(size.saturating_sub(block))
+            } else {
+                pos
+            }
+        };
         let coeffs = raw.metadata.wb_coeffs;
         let wb = [coeffs[0], coeffs[1], coeffs[2]].map(|v| {
             if v.is_finite() && v > 0. {
@@ -259,12 +279,12 @@ impl Plan {
             .enumerate()
             .map(|(j, row)| {
                 let mut counts = Counts::default();
-                let y = top + y0 - offset.1 + j * step * ds;
+                let y = top + origin(y0 - offset.1 + j * step * ds, h);
                 for i in 0..columns {
                     if i % 128 == 0 && is_cancelled(cancel) {
                         return None;
                     }
-                    let x = left + x0 - offset.0 + i * step * ds;
+                    let x = left + origin(x0 - offset.0 + i * step * ds, w);
                     if let Some(fix) = sensor.repair(x, y, &mut counts) {
                         if let Some(last) = row.last_mut().filter(|r| r.end == i && r.fix == fix) {
                             last.end += 1;

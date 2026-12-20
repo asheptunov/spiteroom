@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "493",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "With As Shot white balance, new Adaptive tone edits reduce color casts in blown highlights along the right and bottom edges."
+}

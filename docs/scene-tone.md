@@ -70,8 +70,13 @@ blocks. A partial clip needs at least two nearby donors with consistent
 color ratios. A fully clipped block gets a neutral estimate without invented
 texture. No evidence means no partial repair. The first negative adjustment
 builds a sparse map, reused on subsequent edits to the same head.
+At the right and bottom edges of an active area, a partial sensor block
+can be too small to contain all three colors. Newly enabled Adaptive tone
+uses the last complete block inside the photo for that edge. Earlier edits
+keep skipping those blocks, even when undo reuses the same preview.
 Run `cargo test -p rpe-core --test highlight_recovery` for synthetic
-one-, two- and three-channel clips and native or reduced crop checks.
+one-, two- and three-channel clips, odd active areas, white balance sweeps,
+gradient masks and native or reduced crop checks.
 Check real photos separately at 100% for color fringes and lost texture.
 
 ## Measure full-size exported photos
