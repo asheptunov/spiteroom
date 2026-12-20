@@ -32,7 +32,7 @@ macro_rules! groups {
  }
  }
 }
-groups! {"Profile"=>[profile,dcp_camera_tone],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone],"Recover fine detail"=>[edge_demosaic]}
+groups! {"Profile"=>[profile,dcp_camera_tone],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze,spatial_dehaze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone],"Recover fine detail"=>[edge_demosaic]}
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.
@@ -43,6 +43,7 @@ impl Recipe {
             to.color_smoothness,
             to.adaptive_tone,
             to.edge_demosaic,
+            to.spatial_dehaze,
             to.float_sharpen,
         );
         self.apply_fields(to);
@@ -54,6 +55,7 @@ impl Recipe {
                 to.color_smoothness,
                 to.adaptive_tone,
                 to.edge_demosaic,
+                to.spatial_dehaze,
                 to.float_sharpen,
             ) = original;
         }

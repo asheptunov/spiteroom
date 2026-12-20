@@ -202,6 +202,10 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
     float_change!("blacks", "Blacks", blacks);
     float_change!("vibrance", "Vibrance", vibrance);
     float_change!("saturation", "Saturation", saturation);
+    if previous.spatial_dehaze != current.spatial_dehaze {
+        let state = if current.spatial_dehaze { "on" } else { "off" };
+        changes.push(("spatial_dehaze", format!("Adaptive Dehaze {state}")));
+    }
     float_change!("dehaze", "Dehaze", dehaze);
     float_change!("color_noise_reduction", "Color Noise Reduction", color_nr);
     float_change!("color_detail", "Color Detail", color_detail);

@@ -298,7 +298,7 @@ impl<'a> DenoiseApply<'a> {
 
 /// Separable box mean with radius `r` (window `2r+1`, clamped at borders and
 /// normalized by the actual window size). O(n) via running sums.
-fn box_blur(
+pub(crate) fn box_blur(
     src: &[f32],
     w: usize,
     h: usize,
@@ -378,7 +378,7 @@ fn box_blur(
 /// can see. Locally fits `q ≈ a·guide + b` over each `(2r+1)²` window; where
 /// the guide varies well above `eps` the fit follows it (edges survive),
 /// where it's flat the output collapses to the window mean (noise dies).
-fn guided_filter(
+pub(crate) fn guided_filter(
     guide: &[f32],
     src: &[f32],
     w: usize,

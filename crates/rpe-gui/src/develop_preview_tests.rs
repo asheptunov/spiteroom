@@ -184,6 +184,7 @@ fn edge_demosaic_replaces_cached_heads_and_keeps_ai_input_standard() {
     let mut caches = Caches::default();
     caches.ensure_decoded(ID, &path).unwrap();
     let mut req = Request {
+        screen: None,
         catalog: None,
         generation: 1,
         id: ID,
@@ -201,7 +202,7 @@ fn edge_demosaic_replaces_cached_heads_and_keeps_ai_input_standard() {
     for enabled in [false, true, false, true] {
         req.settings.edge_demosaic = enabled;
         for ds in [2, 1] {
-            let (img, _, _, _) = render_pass(&renderer, &mut caches, &req, ds)
+            let (img, _, _, _, _) = render_pass(&renderer, &mut caches, &req, ds)
                 .unwrap()
                 .unwrap();
             let raw = &caches.decoded.as_ref().unwrap().2;

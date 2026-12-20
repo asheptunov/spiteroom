@@ -61,6 +61,7 @@ mod chroma;
 pub use chroma::render_chroma_working;
 pub mod demosaic;
 mod float_sharpen;
+mod haze;
 pub mod highlight_recovery;
 mod luma_candidate;
 mod manual;
@@ -680,12 +681,14 @@ impl CpuRenderer {
         let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
         let pre_local = if mask.coverage_needs_pixels() {
             let scene = scene_mapping::Mapping::prepare(working, raw, settings, None, cancel)?;
+            let haze = haze::Pass::prepare(working, raw, settings, &pipeline, cancel)?;
             Some(pre_local_pixels(
                 working,
                 settings,
                 denoise.as_ref(),
                 &pipeline,
                 scene.as_ref(),
+                haze.as_ref(),
             ))
         } else {
             None
@@ -1459,6 +1462,7 @@ impl GradePass {
 /// [`ColorAdjust`] with the profile terms neutral: masks *scope* the global
 /// slider math, they never fork it.
 struct LocalPass<'a> {
+    spatial_dehaze: f32,
     scene: Option<scene_mapping::Mapping>,
     /// `[0,1]` coverage per working pixel (see [`crate::mask`]).
     coverage: Vec<f32>,
@@ -1528,7 +1532,11 @@ impl<'a> LocalPass<'a> {
         // exposure is folded into the LUT's front and there is no base look,
         // so `exposure → dehaze → tone` reproduces the global order, and a
         // full-coverage mask matches the global slider bit for bit.
-        let dehaze = a.dehaze / 100.0;
+        let (dehaze, spatial_dehaze) = if settings.uses_spatial_dehaze() {
+            (0., a.dehaze)
+        } else {
+            (a.dehaze / 100., 0.)
+        };
         let dehaze_amount =
             (dehaze * Calibration::signed(calib.dehaze_strength, dehaze)).clamp(-0.9, 0.9);
         let lut = (a.exposure != 0.0 || tone.is_some() || dehaze_amount != 0.0).then(|| {
@@ -1573,6 +1581,7 @@ impl<'a> LocalPass<'a> {
         };
         let coverage = resolve_mask_coverage(m, working, raw, settings, pre_local);
         Some(LocalPass {
+            spatial_dehaze,
             scene,
             coverage,
             opacity: m.opacity.clamp(0.0, 1.0),
@@ -2294,7 +2303,11 @@ impl<'a> DisplayPipeline<'a> {
         }
         wb[0] *= look.wb_trim[0];
         wb[2] *= look.wb_trim[1];
-        let dehaze = settings.dehaze / 100.0;
+        let dehaze = if settings.uses_spatial_dehaze() {
+            0.
+        } else {
+            settings.dehaze / 100.0
+        };
         let dehaze_amount =
             (dehaze * Calibration::signed(calib.dehaze_strength, dehaze)).clamp(-0.9, 0.9);
         let base_chroma = look.chroma * (1.0 + calib.dehaze_chroma * dehaze);
@@ -2355,18 +2368,28 @@ impl<'a> DisplayPipeline<'a> {
     }
 
     #[inline]
-    fn base_display(&self, camera: [f32; 3], scene: Option<&scene_mapping::Mapping>) -> [f32; 3] {
+    fn linear_rgb(&self, camera: [f32; 3]) -> [f32; 3] {
         if let Some(dcp) = &self.dcp {
-            return dcp.render_with_gain(camera, self.exposure_gain, |rgb| {
-                scene.map_or(rgb, |s| s.protect(rgb))
-            });
+            return dcp.linear_with_gain(camera, self.exposure_gain);
         }
         let linear = [
             camera[0] * self.wb[0] * self.exposure_gain,
             camera[1] * self.wb[1] * self.exposure_gain,
             camera[2] * self.wb[2] * self.exposure_gain,
         ];
-        let mut srgb = color::mat3_apply(&self.cam2rgb, linear);
+        color::mat3_apply(&self.cam2rgb, linear)
+    }
+
+    #[inline]
+    fn finish_linear(
+        &self,
+        mut srgb: [f32; 3],
+        scene: Option<&scene_mapping::Mapping>,
+    ) -> [f32; 3] {
+        if self.dcp.is_some() {
+            return color::WorkingSpace::LinearProPhoto
+                .encode_srgb(scene.map_or(srgb, |s| s.protect(srgb)));
+        }
         let [knee, softness] = self.shoulder;
         if softness > 0.0 {
             srgb = srgb.map(|value| {
@@ -2390,9 +2413,16 @@ impl<'a> DisplayPipeline<'a> {
         y: usize,
         camera: [f32; 3],
         scene: Option<&scene_mapping::Mapping>,
+        haze: Option<haze::Sample<'_>>,
     ) -> [f32; 3] {
         let camera = scene.map_or(camera, |s| s.apply(x, y, camera));
-        let mut display = self.base_display(camera, scene);
+        let rgb = self.linear_rgb(camera);
+        let linear = haze.map_or(rgb, |h| h.linear(rgb));
+        let display = self.adjust(self.finish_linear(linear, scene));
+        haze.map_or(display, |h| h.display(display))
+    }
+    #[inline]
+    fn adjust(&self, mut display: [f32; 3]) -> [f32; 3] {
         if let Some(lut) = &self.tone_lut {
             for channel in &mut display {
                 *channel = lut[(*channel * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
@@ -2414,6 +2444,7 @@ fn pre_local_pixels(
     denoise: Option<&ManualNr<'_>>,
     pipeline: &DisplayPipeline<'_>,
     scene: Option<&scene_mapping::Mapping>,
+    haze: Option<&haze::Pass>,
 ) -> Vec<[f32; 3]> {
     (0..working.width * working.height)
         .into_par_iter()
@@ -2423,7 +2454,7 @@ fn pre_local_pixels(
                 Some(pass) => denoised_camera_pixel(working, pass, x, y),
                 None => ai_camera_pixel(working, settings, x, y),
             };
-            pipeline.apply(x, y, cam, scene)
+            pipeline.apply(x, y, cam, scene, haze.map(|h| h.sample(x, y, 0.)))
         })
         .collect()
 }
@@ -2451,6 +2482,9 @@ fn develop_display(
     let Some(scene) = scene_mapping::Mapping::prepare(working, raw, settings, None, cancel) else {
         return Ok(None);
     };
+    let Some(haze) = haze::Pass::prepare(working, raw, settings, pipeline, cancel) else {
+        return Ok(None);
+    };
     // If any mask uses a range refinement or an Auto Mask brush stroke,
     // precompute the pre-local display-referred value per pixel so
     // `LocalPass::build` can gate coverage on it. Mirrors the `disp` computed
@@ -2464,6 +2498,7 @@ fn develop_display(
             denoise.as_ref(),
             pipeline,
             scene.as_ref(),
+            haze.as_ref(),
         )
     });
 
@@ -2494,7 +2529,17 @@ fn develop_display(
             Some(pass) => denoised_camera_pixel(working, pass, ox, oy),
             None => ai_camera_pixel(working, settings, ox, oy),
         };
-        let global = pipeline.apply(ox, oy, cam, scene.as_ref());
+        // Sum masked Dehaze in slider units before clamping. Local
+        // noise and scene mapping must use the same transmission.
+        let sample = haze.as_ref().map(|h| {
+            let delta = locals
+                .iter()
+                .filter(|p| p.spatial_dehaze != 0.)
+                .map(|p| p.spatial_dehaze * p.opacity * p.coverage[oy * out_w + ox])
+                .sum();
+            h.sample(ox, oy, delta)
+        });
+        let global = pipeline.apply(ox, oy, cam, scene.as_ref(), sample);
         let mut disp = global;
         for pass in &locals {
             let c = pass.coverage[oy * out_w + ox] * pass.opacity;
@@ -2509,7 +2554,7 @@ fn develop_display(
                         .noise
                         .as_ref()
                         .map_or(cam, |noise| denoised_camera_pixel(working, noise, ox, oy));
-                    let local_disp = pipeline.apply(ox, oy, local_cam, Some(scene));
+                    let local_disp = pipeline.apply(ox, oy, local_cam, Some(scene), sample);
                     // Preserve earlier mask contributions. At full
                     // coverage a lone local edit equals the global one.
                     disp = std::array::from_fn(|i| {
@@ -2517,7 +2562,7 @@ fn develop_display(
                     });
                 } else if let Some(noise) = &pass.noise {
                     let noise_cam = denoised_camera_pixel(working, noise, ox, oy);
-                    let noise_disp = pipeline.apply(ox, oy, noise_cam, scene.as_ref());
+                    let noise_disp = pipeline.apply(ox, oy, noise_cam, scene.as_ref(), sample);
                     disp = std::array::from_fn(|i| disp[i] + (noise_disp[i] - disp[i]) * c);
                 }
                 disp = pass.apply(disp, c);
