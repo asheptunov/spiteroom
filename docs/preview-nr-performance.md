@@ -73,3 +73,38 @@ headless probe does not simulate gestures or measure native refinements.
 Record CPU, thread count, build flags and system load for comparisons. The
 probe has no pass/fail speed threshold. The existing `preview_nr_latency`
 example isolates synthetic fit-preview slider drags without RAW files.
+
+## Measure the Develop worker during a drag
+
+The headless GUI test runs a sequence of Luminance and Color changes. It
+checks that the last edit matches a settled reference byte for byte at fit
+and at 1:1, then returns to fit. The standard test uses a synthetic Bayer strip.
+For a full-sized RAW, set `RPE_PREVIEW_PROBE_RAW` for the test process.
+
+```sh
+RPE_PREVIEW_PROBE_RAW="/path/to/photo.arw" cargo test --release -p rpe-gui --lib slider_drag_settles -- --nocapture
+```
+
+In PowerShell, set `$env:RPE_PREVIEW_PROBE_RAW` to the path before running the
+same Cargo command and remove the variable afterward. Use an image large
+enough for a separate native window. The probe uses V2 with Recover fine
+detail, Luminance 35 and Color 60. Fit uses a fourfold reduction. The centered
+native window covers up to 1920 × 1080 pixels plus the usual pan margin.
+
+Each real-photo drag queues five requests 40 ms apart before the final edit.
+Times start at the final request. `first_ms` ends at the first accepted
+whole-photo texture, or at the native texture when the base is reused.
+`settled_ms` ends at the final fit or native texture. Polling
+at about 2 ms includes worker scheduling and CPU-side texture preparation.
+GPU upload and presentation are outside the measurement. Compare repeated
+runs at the same thread count and record other machine load. Keep local
+photographs, paths and results outside the repository.
+
+The first native adjustment matters separately from repeated edits.
+Recover fine detail processes every sensor sample when building a fresh
+whole-photo preview. If the matching fit image has at most 4,194,304 pixels,
+the worker retains up to 48 MiB of camera RGB for that image and averages
+complete blocks into a temporary zoom background. This can change rounding
+in the reduced background. The 1:1 window still uses the sensor samples, and
+the temporary image never replaces the original fit image in the cache.
+Larger fit images and unsupported modes use the regular proxy path.

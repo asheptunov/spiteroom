@@ -221,6 +221,62 @@ impl Cache {
     }
 }
 
+/// Edge-aware reduction reconstructs every sensor sample even for a tiny
+/// whole-photo base. Reuse a matching fit head on zoom instead of repeating
+/// that work twice (first edit, then return to fit). Keep at most one such
+/// head, capped at 48 MiB of camera RGB, alongside the native patch.
+pub(super) fn base_scale(caches: &worker::Caches, req: &Request, proxy: usize) -> usize {
+    if !req.settings.uses_edge_demosaic() {
+        return proxy;
+    }
+    let Some((_, _, raw)) = &caches.decoded else {
+        return proxy;
+    };
+    caches
+        .heads
+        .iter()
+        .filter(|(id, ds, head)| {
+            *id == req.id
+                && *ds > 1
+                && *ds <= proxy
+                && head.width.saturating_mul(head.height) <= 4 * 1024 * 1024
+                && head.matches_demosaic(raw, &req.settings)
+        })
+        .map(|(_, ds, _)| *ds)
+        .max()
+        .unwrap_or(proxy)
+}
+
+/// Only the zoom background may use a regrouped fit image. Discard it
+/// immediately so a later fit request always uses the exact sensor reduction.
+pub(super) fn base_pass(
+    renderer: &CpuRenderer,
+    caches: &mut worker::Caches,
+    req: &Request,
+    proxy: usize,
+) -> Option<RenderPassResult> {
+    let derived = match caches.heads.as_slice() {
+        [(id, _, head)]
+            if *id == req.id
+                && req.window.is_some()
+                && req.settings.uses_edge_demosaic()
+                && viewport::supports(&req.settings)
+                && !req.sharpen_mask
+                && req.mask_overlay.is_none() =>
+        {
+            head.zoom_background(proxy, Some(&req.cancel))
+        }
+        _ => None,
+    };
+    let Some((scale, reduced)) = derived else {
+        return worker::render_pass(renderer, caches, req, proxy);
+    };
+    caches.heads.push((req.id, scale, reduced));
+    let result = worker::render_pass(renderer, caches, req, scale);
+    caches.heads.retain(|(_, ds, _)| *ds != scale);
+    result
+}
+
 pub(super) fn target(
     req: &Request,
     raw: &DecodedRaw,
@@ -312,3 +368,7 @@ impl LivePreview {
 #[cfg(test)]
 #[path = "develop_preview_native_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "develop_preview_drag_tests.rs"]
+mod drag_tests;

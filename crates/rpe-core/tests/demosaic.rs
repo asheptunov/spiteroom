@@ -1,5 +1,7 @@
 //! Native synthetic CFA charts and byte-exact crop comparisons for #497.
 
+#[path = "demosaic/background.rs"]
+mod background;
 #[path = "demosaic/signed.rs"]
 mod signed;
 

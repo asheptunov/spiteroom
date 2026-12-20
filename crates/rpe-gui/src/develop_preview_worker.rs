@@ -149,7 +149,8 @@ pub(super) fn worker_loop_cached(
         // Limit demosaic storage to the proxy and one refinement. The UI
         // proves recipe identity, the worker confirms the source didn't change.
         if target.is_some() {
-            caches.heads.retain(|(_, ds, _)| *ds == proxy_ds);
+            let scale = native::base_scale(&caches, &req, proxy_ds);
+            caches.heads.retain(|(_, ds, _)| *ds == scale);
         } else {
             caches.native = Default::default();
         }
@@ -166,7 +167,7 @@ pub(super) fn worker_loop_cached(
             if transient {
                 req.settings.edge_demosaic = false;
             }
-            let proxy = render_pass(&renderer, &mut caches, &req, proxy_ds);
+            let proxy = native::base_pass(&renderer, &mut caches, &req, proxy_ds);
             req.settings.edge_demosaic = edge;
             match proxy {
                 Some(result) => {
