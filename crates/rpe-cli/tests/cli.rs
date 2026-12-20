@@ -155,6 +155,92 @@ fn info_missing_asset_fails() {
 }
 
 #[test]
+fn develop_v2_requires_consent_and_round_trips_detail_settings() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("test.rpedb");
+    let id = insert_missing_asset(
+        &Catalog::open(&db).unwrap(),
+        &dir.path().join("test.arw"),
+        "detail-settings",
+        "2026-07-16T10:00:00",
+    );
+    let settings = || {
+        Catalog::open(&db)
+            .unwrap()
+            .get(id)
+            .unwrap()
+            .unwrap()
+            .develop
+    };
+    let set = || {
+        let mut command = rpe(&db);
+        command.args(["develop", "set", &id.to_string()]);
+        command
+    };
+    set()
+        .args(["--exposure", "1", "--adaptive-tone", "true"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--upgrade-v2"));
+    for value in ["-1", "101", "NaN", "inf"] {
+        set()
+            .args(["--upgrade-v2", "--color-detail", value])
+            .assert()
+            .failure();
+    }
+    assert_eq!(settings(), DevelopSettings::default());
+    set()
+        .args([
+            "--upgrade-v2",
+            "--adaptive-tone",
+            "true",
+            "--recover-fine-detail",
+            "true",
+            "--adaptive-dehaze",
+            "true",
+            "--precision-sharpening",
+            "true",
+            "--luma-detail",
+            "0",
+            "--luma-contrast",
+            "12.5",
+            "--color-detail",
+            "32",
+            "--color-smoothness",
+            "100",
+        ])
+        .assert()
+        .success();
+    let mut expected = DevelopSettings::default();
+    expected.upgrade_process();
+    expected.set_adaptive_tone(true);
+    assert!(settings().uses_local_tone());
+    expected.edge_demosaic = true;
+    expected.spatial_dehaze = true;
+    expected.float_sharpen = true;
+    expected.luma_detail = 0.;
+    expected.luma_contrast = 12.5;
+    expected.color_detail = 32.;
+    expected.color_smoothness = 100.;
+    assert_eq!(settings(), expected);
+    rpe(&db)
+        .args(["develop", "show", &id.to_string()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Recover fine detail on"))
+        .stdout(predicate::str::contains("Luminance Contrast 12.5"))
+        .stdout(predicate::str::contains("Color Smoothness 100"));
+    set()
+        .args(["--adaptive-tone", "false", "--color-detail", "50"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Adaptive tone on").not());
+    expected.set_adaptive_tone(false);
+    expected.color_detail = 50.;
+    assert_eq!(settings(), expected);
+}
+
+#[test]
 fn develop_noise_reduction_set_show_and_catalog_reload() {
     let dir = tempdir().unwrap();
     let cat_path = dir.path().join("t.rpedb");

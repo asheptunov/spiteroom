@@ -22,6 +22,27 @@ Return to the same area in a full-size export with output sharpening off.
 Fit view downsamples the image and can hide changes visible at 1:1. V1 edits
 keep their previous noise reduction behavior.
 
+## Reproduce a V2 edit from the command line
+
+Use a test catalog and replace 42 with its asset ID. The first V2 edit raises
+the catalog's reader requirement after a backup. Omit `--upgrade-v2` for an
+existing V2 edit. On V1, the new options fail without that explicit upgrade.
+
+```sh
+rpe --catalog test.rpedb develop set 42 --upgrade-v2 --ai-denoise false --sharpen-amount 0 --recover-fine-detail true --luma-nr 50 --color-nr 25
+rpe --catalog test.rpedb develop set 42 --luma-detail 60 --luma-contrast 10 --color-detail 50 --color-smoothness 55
+rpe --catalog test.rpedb develop show 42
+rpe --catalog test.rpedb render 42 --out detail.png
+```
+
+Each detail slider accepts 0 through 100. Use `true` or `false` for
+`--recover-fine-detail`, `--adaptive-tone`, `--adaptive-dehaze` and
+`--precision-sharpening`. Changing one leaves the others alone.
+`develop show` lists enabled switches and nondefault slider values.
+Enabling Adaptive tone on an edit where it was off selects the local contrast
+revision. Reapplying `true` to a saved edit preserves its original revision.
+Keep the remaining settings identical across comparison renders.
+
 ## Compare the batches
 
 Use the `nr=yes` photos with sharpening off, AI denoising off and no output sharpening.

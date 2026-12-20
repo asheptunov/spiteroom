@@ -11,6 +11,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 mod color_output;
 mod denoise_render;
+mod develop_v2;
 use rpe_catalog::{
     group, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, ImportFilter, QuerySpec,
     RelinkOptions, RelinkSearch, RelinkTarget, RollPolicy, SortKey, SortOrder,
@@ -261,6 +262,8 @@ enum DevelopAction {
         /// Use V2 for this edit. The first use updates the catalog after a backup.
         #[arg(long)]
         upgrade_v2: bool,
+        #[command(flatten)]
+        v2: develop_v2::Options,
         #[arg(long)]
         exposure: Option<f32>,
         #[arg(long)]
@@ -946,6 +949,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             dcp,
             camera_tone,
             upgrade_v2,
+            v2,
             exposure,
             contrast,
             highlights,
@@ -988,6 +992,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             if upgrade_v2 {
                 d.upgrade_process();
             }
+            v2.apply(&mut d)?;
             if let Some(p) = profile {
                 d.set_profile(p);
             }
@@ -1281,6 +1286,7 @@ fn print_develop(d: &DevelopSettings) {
     }
     if d.process_version == rpe_core::ProcessVersion::V2 {
         println!("  process       : V2");
+        develop_v2::show(d);
     }
     if d.profile != Profile::default() {
         println!("  profile       : {}", d.profile);

@@ -18,6 +18,22 @@ Options:
           Use Camera default brightness and contrast with a V2 local profile that has no tone curve [possible values: true, false]
       --upgrade-v2
           Use V2 for this edit. The first use updates the catalog after a backup
+      --adaptive-tone <ADAPTIVE_TONE>
+          Use scene-dependent Highlights and Shadows in V2 [possible values: true, false]
+      --recover-fine-detail <RECOVER_FINE_DETAIL>
+          Recover fine detail during V2 RAW reconstruction [possible values: true, false]
+      --adaptive-dehaze <ADAPTIVE_DEHAZE>
+          Vary Dehaze across the photo in V2 [possible values: true, false]
+      --precision-sharpening <PRECISION_SHARPENING>
+          Sharpen before rounding output pixels in V2 [possible values: true, false]
+      --luma-detail <LUMA_DETAIL>
+          Luminance Detail for V2 manual noise reduction, 0-100
+      --luma-contrast <LUMA_CONTRAST>
+          Luminance Contrast for V2 manual noise reduction, 0-100
+      --color-detail <COLOR_DETAIL>
+          Color Detail for V2 manual noise reduction, 0-100
+      --color-smoothness <COLOR_SMOOTHNESS>
+          Color Smoothness for V2 manual noise reduction, 0-100
       --exposure <EXPOSURE>
           
       --contrast <CONTRAST>
