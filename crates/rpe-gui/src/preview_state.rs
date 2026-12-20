@@ -48,6 +48,8 @@ pub type ClipSource<'a> = Option<(usize, usize, &'a [u8])>;
 /// [`crate::develop_state::DevelopVersionState`].
 #[derive(Default)]
 pub struct PreviewState {
+    /// Session-only Develop screen preferences. Never part of a photo recipe.
+    pub(crate) screen: crate::ui_screen::Screen,
     /// Live-rendered develop preview (renders on a background thread).
     preview: LivePreview,
     /// Separate render lane for comparison views that need the unedited source.

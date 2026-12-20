@@ -1,0 +1,182 @@
+use super::*;
+use crate::{smoke_helpers::app_with_photos, RpeApp};
+use egui_kittest::{kittest::Queryable, Harness};
+use moxcms::{ColorProfile, ProfileClass};
+use std::time::{Duration, Instant};
+
+fn harness(path: Option<PathBuf>, gallery: bool) -> Harness<'static, RpeApp> {
+    let (app, _) = app_with_photos(1);
+    let mut h = Harness::new_ui_state(
+        move |ui, app: &mut RpeApp| {
+            controls(&mut app.preview_state, ui, || path.clone());
+            poll(&mut app.preview_state, ui.ctx());
+            app.record_history(ui.ctx());
+        },
+        app,
+    );
+    v2::enable(&h.ctx, gallery);
+    h.set_size(egui::vec2(320., 710.));
+    h.run();
+    h.get_by_label("Display and soft proof").click();
+    h.run();
+    h
+}
+
+fn settle(h: &mut Harness<'_, RpeApp>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    h.step();
+    while h.state().preview_state.screen.pending.is_some() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+        h.step();
+    }
+    h.run();
+}
+
+#[test]
+fn keyboard_display_and_proof_are_screen_only_in_both_workspaces() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("test.icc");
+    std::fs::write(&file, ColorProfile::new_display_p3().encode().unwrap()).unwrap();
+    for gallery in [false, true] {
+        let mut h = harness(Some(file.clone()), gallery);
+        let recipe = h.state().develop.working().to_json().unwrap();
+        let history = h.state().develop.develop_history.len();
+        h.get_by_label("sRGB (default)");
+        h.get_by_label("Manual display conversion").click();
+        h.run();
+        h.get_by_label("Choose display profile…").focus();
+        h.run();
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert!(h.state().preview_state.screen.current.display.is_some());
+        h.get_by_label("Choose proof profile…").click();
+        settle(&mut h);
+        assert!(h.state().preview_state.screen.current.proof_enabled);
+        h.get_by_label("Show soft proof").click();
+        settle(&mut h);
+        assert!(!h.state().preview_state.screen.current.proof_enabled);
+        assert!(h.state().preview_state.screen.active());
+        h.get_by_label("Use sRGB").click();
+        settle(&mut h);
+        assert!(!h.state().preview_state.screen.active());
+        h.get_by_label("Show soft proof").click();
+        settle(&mut h);
+        assert!(h.state().preview_state.screen.active());
+        h.get_by_label("Clear proof").click();
+        settle(&mut h);
+        assert!(!h.state().preview_state.screen.active());
+        assert_eq!(h.state().develop.working().to_json().unwrap(), recipe);
+        assert_eq!(h.state().develop.develop_history.len(), history);
+    }
+}
+
+#[test]
+fn preselecting_the_proof_intent_keeps_the_idle_preview() {
+    let mut screen = Screen::default();
+    screen.request(&Context::default(), Change::Perceptual(true));
+    assert!(screen.current.perceptual);
+    assert!(screen.pending.is_none());
+    assert!(!screen.active());
+}
+
+#[test]
+fn profile_help_and_picker_work_at_two_scales_with_keyboard_and_pointer() {
+    for (scale, visuals) in [(0.85, egui::Visuals::dark()), (1.3, egui::Visuals::light())] {
+        let mut h = harness(None, true);
+        h.ctx.set_visuals(visuals);
+        h.ctx.set_zoom_factor(scale);
+        h.set_size(egui::vec2(350., 900.));
+        h.run();
+        h.get_by_label("Manual display conversion").focus();
+        h.run();
+        h.key_press(egui::Key::Space);
+        h.run();
+        h.get_by_label("Choose display profile…").click();
+        h.run();
+        h.get_by_label("sRGB (default)");
+        h.get_by_label("Choose proof profile…");
+        assert!(!h.state().preview_state.screen.active());
+    }
+}
+
+#[test]
+fn cancelled_or_invalid_selection_preserves_the_last_good_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("valid.icc");
+    std::fs::write(&path, ColorProfile::new_display_p3().encode().unwrap()).unwrap();
+    let mut h = harness(None, false);
+    h.get_by_label("Choose proof profile…").click();
+    h.run();
+    assert!(!h.state().preview_state.screen.active());
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .preview_state
+        .screen
+        .request(&ctx, Change::Proof(path.clone()));
+    settle(&mut h);
+    let proof = h
+        .state()
+        .preview_state
+        .screen
+        .current
+        .proof
+        .clone()
+        .unwrap();
+    std::fs::write(&path, b"bad").unwrap();
+    h.state_mut()
+        .preview_state
+        .screen
+        .request(&ctx, Change::Proof(path));
+    settle(&mut h);
+    h.get_by_label("Couldn’t use this file. Choose a valid RGB ICC or ICM profile.");
+    h.get_by_label("The previous preview settings are still active.");
+    assert!(Arc::ptr_eq(
+        &proof,
+        h.state()
+            .preview_state
+            .screen
+            .current
+            .proof
+            .as_ref()
+            .unwrap()
+    ));
+    let (tx, rx) = mpsc::channel();
+    h.state_mut().preview_state.screen.pending = Some(rx);
+    h.step();
+    h.get_by_label("Cancel").click();
+    h.step();
+    h.run();
+    assert!(tx.send(Ok((Choice::default(), None))).is_err());
+    assert!(h.state().preview_state.screen.active());
+}
+
+#[test]
+fn proof_to_display_is_one_transform_and_output_profiles_cannot_drive_the_screen() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("screen.icm");
+    std::fs::write(&file, ColorProfile::new_display_p3().encode().unwrap()).unwrap();
+    let (choice, display) = Choice::default()
+        .prepare(Change::Display(file.clone()))
+        .unwrap();
+    let mut printer = ColorProfile::new_srgb();
+    printer.cicp = None;
+    printer.profile_class = ProfileClass::OutputDevice;
+    std::fs::write(&file, printer.encode().unwrap()).unwrap();
+    assert!(Choice::default()
+        .prepare(Change::Display(file.clone()))
+        .is_err());
+    let (choice, _) = choice.prepare(Change::Proof(file)).unwrap();
+    let (choice, combined) = choice.prepare(Change::Perceptual(true)).unwrap();
+    assert!(choice.perceptual);
+    let mut expected = [0.; 3];
+    let mut result = [0.; 3];
+    display
+        .unwrap()
+        .apply(&[1., 0., 0.], &mut expected)
+        .unwrap();
+    combined.unwrap().apply(&[1., 0., 0.], &mut result).unwrap();
+    for (a, b) in expected.into_iter().zip(result) {
+        assert!((a - b).abs() < 0.002, "{a} vs {b}");
+    }
+}

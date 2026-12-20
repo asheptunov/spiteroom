@@ -102,6 +102,8 @@ impl RpeApp {
         active_id: AssetId,
         gallery: bool,
     ) {
+        crate::ui_screen::poll(&mut self.preview_state, ctx);
+        let managed = self.preview_state.screen.active();
         let Some((path, original_missing)) = self
             .asset(active_id)
             .map(|a| (a.path.clone(), effective_missing(a)))
@@ -218,14 +220,19 @@ impl RpeApp {
             })
             .map(str::to_string);
         // Never present an old texture or the embedded JPEG as a failed DCP edit.
-        let profile_needed = matches!(settings.profile, Profile::Dcp(_))
+        let profile_needed = managed
+            || matches!(settings.profile, Profile::Dcp(_))
             || (compare.needs_before() && matches!(before_settings.profile, Profile::Dcp(_)));
         if let Some(e) = err.as_deref().filter(|_| profile_needed) {
             ui.centered_and_justified(|ui| ui.colored_label(egui::Color32::LIGHT_RED, e));
             return;
         }
         // Show the embedded preview while the first render is in flight.
-        let fallback = self.images.preview(ctx, active_id, &path);
+        let fallback = if managed {
+            None
+        } else {
+            self.images.preview(ctx, active_id, &path)
+        };
         let after_tex = self
             .preview_state
             .preview()
@@ -240,6 +247,7 @@ impl RpeApp {
                 .or_else(|| fallback.clone())
         });
 
+        let area = ui.max_rect();
         if let Some(after_tex) = after_tex {
             let full = self
                 .preview_state
@@ -290,6 +298,9 @@ impl RpeApp {
             ui.centered_and_justified(|ui| ui.label("Rendering…"));
         }
 
+        if managed && !mask_view {
+            self.preview_state.screen.badge(ui, area);
+        }
         if rendering && !gallery {
             egui::Area::new(egui::Id::new("render_status"))
                 .anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 12.0))

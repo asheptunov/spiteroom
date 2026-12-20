@@ -4065,6 +4065,7 @@ name = "rpe-diagnostics"
 version = "0.5.0"
 dependencies = [
  "crc32fast",
+ "memory-stats",
  "regex",
  "serde",
  "serde_json",
@@ -4082,13 +4083,14 @@ dependencies = [
  "egui",
  "egui_kittest",
  "image",
- "memory-stats",
+ "moxcms",
  "open",
  "rfd",
  "rpe-ai",
  "rpe-catalog",
  "rpe-core",
  "rpe-diagnostics",
+ "rpe-icc",
  "rpe-intake",
  "rpe-update",
  "serde",

@@ -374,8 +374,8 @@ impl RpeApp {
         rows.push(("Memory".into(), String::new()));
         rows.push((
             "mem".into(),
-            match memory_stats::memory_stats() {
-                Some(stats) => format!("{:.1} MiB", stats.physical_mem as f64 / (1024.0 * 1024.0)),
+            match rpe_diagnostics::process_rss_bytes() {
+                Some(bytes) => format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0)),
                 None => "n/a".into(),
             },
         ));

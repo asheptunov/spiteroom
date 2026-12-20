@@ -90,6 +90,7 @@ mod ui_move_mask;
 mod ui_preview;
 mod ui_preview_choice;
 mod ui_process;
+mod ui_screen;
 mod ui_settings_overlay;
 mod ui_thumbs;
 mod ui_update_notice;

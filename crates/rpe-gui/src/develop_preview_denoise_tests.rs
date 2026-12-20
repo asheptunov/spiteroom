@@ -13,6 +13,7 @@ fn settings(amount: f32) -> DevelopSettings {
 
 fn request(s: DevelopSettings) -> Request {
     Request {
+        screen: None,
         catalog: None,
         generation: 1,
         id: 1,
@@ -60,6 +61,37 @@ fn failure() -> DenoiseStatus {
         "Injected inference failure; choose Retry.",
         true,
     ))
+}
+
+#[test]
+fn screen_transform_is_applied_only_to_the_photo_texture() {
+    let renderer = CpuRenderer::default();
+    let mut caches = caches(64, true);
+    let mut req = request(DevelopSettings::default());
+    let profile =
+        rpe_icc::Profile::from_bytes(&moxcms::ColorProfile::new_display_p3().encode().unwrap())
+            .unwrap();
+    let transform =
+        rpe_icc::Transform::display(&profile, rpe_icc::Intent::RelativeColorimetric).unwrap();
+    for ds in [2, 1] {
+        req.screen = None;
+        let (base, hist, _, _, screen) = render_pass(&renderer, &mut caches, &req, ds)
+            .unwrap()
+            .unwrap();
+        assert!(screen.is_none());
+        req.screen = Some(transform.clone());
+        let (original, managed_hist, _, _, screen) = render_pass(&renderer, &mut caches, &req, ds)
+            .unwrap()
+            .unwrap();
+        assert_eq!(original, base);
+        assert_eq!(hist.r, managed_hist.r);
+        assert_ne!(screen.unwrap(), original.rgba);
+    }
+    req.sharpen_mask = true;
+    let (_, _, _, _, screen) = render_pass(&renderer, &mut caches, &req, 1)
+        .unwrap()
+        .unwrap();
+    assert!(screen.is_none());
 }
 
 #[test]
@@ -138,7 +170,7 @@ fn full_resolution_fallback_matches_manual_noise_reduction_for_missing_and_unsup
         let mut caches = caches(64, supported);
         let req = request(settings(50.0));
         let saved = req.settings.to_json().unwrap();
-        let (fallback, _, ds, _) = render_pass(&renderer, &mut caches, &req, 1)
+        let (fallback, _, ds, _, _) = render_pass(&renderer, &mut caches, &req, 1)
             .unwrap()
             .unwrap();
         assert_eq!(ds, 1);
@@ -150,13 +182,13 @@ fn full_resolution_fallback_matches_manual_noise_reduction_for_missing_and_unsup
         );
         let mut ordinary = request(req.settings.clone());
         ordinary.settings.ai_denoise.enabled = false;
-        let (expected, _, _, _) = render_pass(&renderer, &mut caches, &ordinary, 1)
+        let (expected, _, _, _, _) = render_pass(&renderer, &mut caches, &ordinary, 1)
             .unwrap()
             .unwrap();
         assert_eq!(fallback.rgba, expected.rgba);
         let mut changed = request(req.settings.clone());
         changed.settings.exposure = 1.0;
-        let (edited, _, _, _) = render_pass(&renderer, &mut caches, &changed, 1)
+        let (edited, _, _, _, _) = render_pass(&renderer, &mut caches, &changed, 1)
             .unwrap()
             .unwrap();
         assert_ne!(fallback.rgba, edited.rgba);
@@ -168,13 +200,13 @@ fn zero_amount_bypasses_ai_and_matches_ai_off() {
     let renderer = CpuRenderer::default();
     let mut caches = caches(64, false);
     let req = request(settings(0.0));
-    let (zero, _, _, _) = render_pass(&renderer, &mut caches, &req, 1)
+    let (zero, _, _, _, _) = render_pass(&renderer, &mut caches, &req, 1)
         .unwrap()
         .unwrap();
     assert_eq!(caches.ai.status, DenoiseStatus::Off);
     let mut off = request(req.settings.clone());
     off.settings.ai_denoise.enabled = false;
-    let (ordinary, _, _, _) = render_pass(&renderer, &mut caches, &off, 1)
+    let (ordinary, _, _, _, _) = render_pass(&renderer, &mut caches, &off, 1)
         .unwrap()
         .unwrap();
     assert_eq!(zero.rgba, ordinary.rgba);
@@ -212,7 +244,7 @@ fn inference_failure_falls_back_and_cancellation_does_not_publish_it() {
     let renderer = CpuRenderer::default();
     let mut caches = caches(64, true);
     let req = request(settings(100.0));
-    let (image, _, _, _) =
+    let (image, _, _, _, _) =
         worker::render_pass_with_ai(&renderer, &mut caches, &req, 1, |ai, _, _, _| {
             ai.status = failure();
             None
@@ -221,7 +253,7 @@ fn inference_failure_falls_back_and_cancellation_does_not_publish_it() {
         .unwrap();
     let mut off = request(req.settings.clone());
     off.settings.ai_denoise.enabled = false;
-    let (expected, _, _, _) = render_pass(&renderer, &mut caches, &off, 1)
+    let (expected, _, _, _, _) = render_pass(&renderer, &mut caches, &off, 1)
         .unwrap()
         .unwrap();
     assert_eq!(image.rgba, expected.rgba);
@@ -240,7 +272,7 @@ fn successful_ai_plate_is_applied_and_removed_when_ai_becomes_unavailable() {
     let renderer = CpuRenderer::default();
     let mut caches = caches(64, true);
     let req = request(settings(100.0));
-    let (ai, _, _, _) =
+    let (ai, _, _, _, _) =
         worker::render_pass_with_ai(&renderer, &mut caches, &req, 1, |cache, _, _, head| {
             cache.status = DenoiseStatus::Applied;
             AiPlate::new(
@@ -251,7 +283,7 @@ fn successful_ai_plate_is_applied_and_removed_when_ai_becomes_unavailable() {
         })
         .unwrap()
         .unwrap();
-    let (fallback, _, _, _) =
+    let (fallback, _, _, _, _) =
         worker::render_pass_with_ai(&renderer, &mut caches, &req, 1, |cache, _, _, _| {
             cache.status = failure();
             None
@@ -261,7 +293,7 @@ fn successful_ai_plate_is_applied_and_removed_when_ai_becomes_unavailable() {
     assert_ne!(ai.rgba, fallback.rgba);
     let mut off = request(req.settings.clone());
     off.settings.ai_denoise.enabled = false;
-    let (ordinary, _, _, _) = render_pass(&renderer, &mut caches, &off, 1)
+    let (ordinary, _, _, _, _) = render_pass(&renderer, &mut caches, &off, 1)
         .unwrap()
         .unwrap();
     assert_eq!(fallback.rgba, ordinary.rgba);
@@ -282,7 +314,7 @@ fn worker_delivers_proxy_then_full_resolution_despite_missing_model() {
     let full = rx.recv_timeout(Duration::from_secs(30)).unwrap();
     assert!(full.finished);
     assert!(matches!(full.denoise, DenoiseStatus::Unavailable(_)));
-    let (image, _, ds, _) = full.result.unwrap();
+    let (image, _, ds, _, _) = full.result.unwrap();
     assert_eq!(ds, 1);
     assert_eq!(image.width, 1024);
     drop(tx);
@@ -316,7 +348,7 @@ fn proxy_does_not_finish_request_and_failure_remains_visible_after_full_image() 
         responses
             .send(Response {
                 generation: sent.generation,
-                result: Ok((image, hist, downsample, None)),
+                result: Ok((image, hist, downsample, None, None)),
                 render_ms: 1.0,
                 finished,
                 status_only: false,
@@ -451,7 +483,7 @@ fn detail_panel_shows_reason_with_an_image_and_retry_preserves_edits() {
     responses
         .send(Response {
             generation: 1,
-            result: Ok((image, hist, 1, None)),
+            result: Ok((image, hist, 1, None, None)),
             render_ms: 1.0,
             finished: true,
             status_only: false,

@@ -330,6 +330,23 @@ pub(super) fn render_pass_with_ai(
         }
     };
     let hist = image.histogram(HISTOGRAM_BINS);
+    // Retain the original sRGB render for scopes, clipping and sampled edits.
+    // Only an explicit screen profile needs a second tail on the cached head.
+    // Never apply a display or proof transform to sharpening or mask overlays.
+    let screen = if let Some(transform) = req.screen.as_ref().filter(|_| !req.sharpen_mask) {
+        let convert = |src: &[f32], dst: &mut [f32]| {
+            transform
+                .apply(src, dst)
+                .map_err(|e| rpe_core::CoreError::OutputColor(e.to_string()))
+        };
+        match renderer.render_working_with_output(head, decoded, &settings, Some(&convert), cancel)
+        {
+            Ok(result) => Some(result?.rgba),
+            Err(error) => return Some(Err(error.to_string())),
+        }
+    } else {
+        None
+    };
     let mask_overlay = if req.sharpen_mask {
         None
     } else if let Some(index) = req.mask_overlay {
@@ -345,5 +362,5 @@ pub(super) fn render_pass_with_ai(
     } else {
         None
     };
-    Some(Ok((image, hist, ds, mask_overlay)))
+    Some(Ok((image, hist, ds, mask_overlay, screen)))
 }

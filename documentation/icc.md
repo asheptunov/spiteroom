@@ -2,8 +2,49 @@
 
 `rpe-icc` provides the headless transform boundary for #296. The crate takes
 explicit profile bytes and packed floating-point rows. It does no file I/O or
-display discovery. Profile selection is scoped to one render. The catalog
-recipe and preview cache retain their original settings.
+display discovery. The CLI selects a profile for a single export. Develop
+keeps its own display and soft-proof selections in memory for the session.
+
+## Preview a display or proof profile
+
+Open **Display and soft proof** near Profile in Develop. In the New UI
+Preview, expand **Color** first. The initial display is sRGB and proofing
+is off.
+
+1. Select **Choose proof profile…** to simulate an RGB output profile on
+   the current display. Use **Show soft proof** to compare the preview
+   with the original colors. **Clear proof** removes the proof profile.
+2. Use **Proof intent** to select relative colorimetric or perceptual
+   mapping into the proof profile. A profile missing the requested
+   mapping leaves the previous selection in place.
+3. Enable **Manual display conversion** and choose the display profile
+   only for a window whose colors are unmanaged. Select **Use sRGB** to
+   return to the default while keeping the proof selection.
+
+Windows uses a native file dialog and macOS uses an Open panel for ICC
+and ICM files. Neither path reads the OS-assigned monitor profile or
+tracks monitor changes. Check display management separately on each
+platform before using manual conversion. On Windows check whether
+automatic color management is active for this window. On macOS check
+the window's color space and ColorSync conversion. Leave sRGB selected
+if unsure. A second display conversion can distort the preview.
+
+Both sides of a comparison use the same transform. The preview worker
+reuses the decoded RAW and demosaic head. A managed preview renders a
+second color pass for the photo texture, adding processing time and
+one temporary full-size RGBA buffer at the requested resolution. Scopes,
+the white balance picker and clipping indicators use the edited sRGB
+values. Mask coverage and the sharpening overlay stay unconverted.
+Choices leave saved edits, history, Library thumbnails and exports
+unchanged. The profile is held in memory, so choose the file again
+after changing it on disk.
+
+For verification on each desktop, use a test catalog and try a valid
+profile, cancel a replacement, then choose a malformed file. Check the
+current selection, zoom to 100%, compare both sides, change the proof
+while a render is pending, and clear it. Compare two exports of the
+same edit before and after. Restart and confirm sRGB and proofing off.
+Run `cargo test -p rpe-gui --lib screen` for the headless checks.
 
 ## Export a JPEG from the CLI
 

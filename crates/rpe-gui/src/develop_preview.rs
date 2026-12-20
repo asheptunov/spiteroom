@@ -61,6 +61,7 @@ type RenderPassOutput = (
     RgbHistogram,
     usize,
     Option<(usize, RenderedMaskCoverage)>,
+    Option<Vec<u8>>, // screen-only texture pixels
 );
 type RenderPassResult = Result<RenderPassOutput, String>;
 
@@ -72,6 +73,7 @@ type RenderPassResult = Result<RenderPassOutput, String>;
 /// lands, not from this struct.
 #[derive(Clone)]
 struct Request {
+    screen: Option<rpe_icc::Transform>,
     catalog: Option<PathBuf>,
     generation: u64,
     id: AssetId,
@@ -134,9 +136,7 @@ struct RequestKey {
 pub struct LivePreview {
     worker: Option<Worker>,
     texture: Option<TextureHandle>,
-    /// Raw RGBA bytes + dims backing `texture` (matches `texture`/`shown`).
-    /// Retained so overlays (clipping) can classify the exact same buffer the
-    /// user is looking at, without a second render call.
+    /// Edited sRGB pixels for clipping, scopes and the white balance picker.
     shown_rgba: Option<(usize, usize, Vec<u8>)>,
     /// Exact effective coverage delivered with the currently shown photo.
     shown_mask_overlay: Option<(usize, RenderedMaskCoverage)>,
@@ -174,6 +174,7 @@ pub struct LivePreview {
 
 #[derive(Default)]
 struct PreviewStatus {
+    screen: Option<rpe_icc::Transform>,
     error: Option<String>,
     denoise: DenoiseStatus,
     retry_ai: bool,
@@ -196,11 +197,7 @@ impl LivePreview {
     /// render. `sharpen_mask` swaps the photo for the sharpening mask overlay
     /// while held. Call once per frame from the develop view.
     ///
-    /// `version` (added for #276, alongside `id`) is why this crosses
-    /// clippy's default argument-count threshold; the two together are the
-    /// full cache identity (see `RequestKey`) and splitting them into a
-    /// wrapper type would only move the same five call sites' worth of
-    /// destructuring elsewhere, not reduce it.
+    /// Asset and version together identify a cached edit.
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -238,6 +235,7 @@ impl LivePreview {
             }
             let cancel = Arc::new(AtomicBool::new(false));
             let req = Request {
+                screen: self.status.screen.clone(),
                 catalog: desired.catalog.clone(),
                 generation: self.generation,
                 id,
@@ -260,6 +258,7 @@ impl LivePreview {
                     // while the matching photo/coverage pair is in flight.
                     self.shown_mask_overlay = None;
                     self.status = PreviewStatus {
+                        screen: self.status.screen.clone(),
                         ai_gate: self.status.ai_gate.clone(),
                         denoise: if denoise_requested(settings) {
                             DenoiseStatus::Pending
@@ -480,6 +479,7 @@ impl LivePreview {
         self.invalidate();
         self.status = PreviewStatus {
             retry_ai: true,
+            screen: self.status.screen.clone(),
             download_ai: download,
             ai_gate: self.status.ai_gate.clone(),
             ..Default::default()
@@ -510,7 +510,7 @@ impl LivePreview {
             self.status.denoise = resp.denoise;
             self.last_render_ms = Some(resp.render_ms);
             match resp.result {
-                Ok((img, hist, downsample, mask_overlay)) => {
+                Ok((img, hist, downsample, mask_overlay, screen)) => {
                     // One reused texture slot (single active asset); the old
                     // handle drops when replaced, so it's intentionally not
                     // keyed per asset like the thumbnail store is.
@@ -518,7 +518,7 @@ impl LivePreview {
                         ctx,
                         "develop-preview",
                         [img.width, img.height],
-                        &img.rgba,
+                        screen.as_deref().unwrap_or(&img.rgba),
                     ));
                     self.shown_rgba = Some((img.width, img.height, img.rgba));
                     self.shown_mask_overlay = mask_overlay;
@@ -581,8 +581,11 @@ pub(crate) fn set_denoise_gate(
     preview.status.ai_gate = gate;
 }
 
+#[path = "develop_preview_screen.rs"]
+mod screen;
 #[path = "develop_preview_worker.rs"]
 mod worker;
+pub(crate) use screen::set_screen;
 use worker::worker_loop;
 #[cfg(test)]
 use worker::{render_pass, Caches};
