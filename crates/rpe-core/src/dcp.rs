@@ -4,8 +4,10 @@
 mod directory;
 mod mapping;
 mod tone;
+mod transform;
 
 pub use mapping::PreparedProfile;
+pub use transform::{CameraInput, CameraTransform, CameraWhite};
 
 use std::io::Read;
 use std::path::Path;

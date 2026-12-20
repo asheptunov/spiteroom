@@ -20,14 +20,28 @@ pub struct PreparedProfile<'a> {
 }
 
 impl CameraProfile {
-    /// Interpolate in reciprocal temperature, clamping outside the endpoints.
-    /// Input is correlated color temperature in kelvin, independent of UI labels.
-    pub fn prepare(&self, temperature_kelvin: f32) -> Result<PreparedProfile<'_>> {
+    // Neutral inversion needs just the weight, without allocating a table
+    // or solving a spline on each iteration.
+    pub(super) fn weight(&self, temperature_kelvin: f32) -> Result<f32> {
         if !temperature_kelvin.is_finite() || temperature_kelvin <= 0.0 {
             return Err(invalid("expected a positive finite color temperature"));
         }
+        let Some(second) = &self.secondary else {
+            return Ok(0.);
+        };
+        let a = kelvin(self.primary.illuminant)?.recip();
+        let b = kelvin(second.illuminant)?.recip();
+        if a == b {
+            return Err(invalid("indistinguishable illuminant temperatures"));
+        }
+        Ok(((temperature_kelvin.recip() - a) / (b - a)).clamp(0., 1.))
+    }
+
+    /// Interpolate in reciprocal temperature, clamping outside the endpoints.
+    /// Input is correlated color temperature in kelvin, independent of UI labels.
+    pub fn prepare(&self, temperature_kelvin: f32) -> Result<PreparedProfile<'_>> {
         let first = &self.primary;
-        let mut weight = 0.;
+        let weight = self.weight(temperature_kelvin)?;
         let mut color_matrix = first.color_matrix;
         let mut forward_matrix = first.forward_matrix;
         let mut camera = first.hue_sat_map.as_ref().map(Cow::Borrowed);
@@ -35,12 +49,6 @@ impl CameraProfile {
             table.validate()?;
         }
         if let Some(second) = &self.secondary {
-            let a = kelvin(first.illuminant)?.recip();
-            let b = kelvin(second.illuminant)?.recip();
-            if a == b {
-                return Err(invalid("indistinguishable illuminant temperatures"));
-            }
-            weight = ((temperature_kelvin.recip() - a) / (b - a)).clamp(0., 1.);
             color_matrix = mix_matrix(first.color_matrix, second.color_matrix, weight);
             forward_matrix = match (first.forward_matrix, second.forward_matrix) {
                 (Some(a), Some(b)) => Some(mix_matrix(a, b, weight)),
@@ -111,7 +119,7 @@ fn kelvin(code: u16) -> Result<f32> {
     })
 }
 
-fn mix_matrix(a: Matrix, b: Matrix, t: f32) -> Matrix {
+pub(super) fn mix_matrix(a: Matrix, b: Matrix, t: f32) -> Matrix {
     std::array::from_fn(|i| mix(a[i], b[i], t))
 }
 

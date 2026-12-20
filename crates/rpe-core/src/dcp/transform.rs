@@ -1,0 +1,235 @@
+//! DNG chapter 6, three-channel mosaic cameras. Operates on a demosaiced
+//! sensor sample after levels normalization and before white balance.
+use super::{invalid, mapping::mix_matrix, CameraProfile, Matrix, PreparedProfile, Result};
+use crate::color::{cct_to_xyz, invert3, mat3_apply, mat3_mul, WorkingSpace};
+use crate::metadata::IDENTITY_COLOR_MATRIX as IDENTITY;
+
+#[derive(Clone, Copy, Debug)]
+pub enum CameraWhite {
+    /// Relative camera response to the selected neutral, before white balance.
+    Neutral([f32; 3]),
+    /// CIE 1931 chromaticity of the selected white.
+    Xy([f32; 2]),
+}
+
+/// Per-file characterization. See [`crate::raw::dcp_input`] for the file probe.
+#[derive(Clone, Debug)]
+pub struct CameraInput {
+    pub unique_camera_model: String,
+    pub white: CameraWhite,
+    pub analog_balance: [f32; 3],
+    pub calibration_signature: String,
+    /// CameraCalibration1 and CameraCalibration2 in profile illuminant order.
+    pub calibration: [Matrix; 2],
+    pub baseline_exposure: Option<f32>,
+}
+
+impl CameraInput {
+    /// Ordinary native RAWs have no DNG per-unit calibration tags.
+    pub fn new(unique_camera_model: String, white: CameraWhite) -> Self {
+        Self {
+            unique_camera_model,
+            white,
+            analog_balance: [1.; 3],
+            calibration_signature: String::new(),
+            calibration: [IDENTITY; 2],
+            baseline_exposure: None,
+        }
+    }
+
+    fn to_reference(&self, profile: &CameraProfile, weight: f32) -> Result<Matrix> {
+        positive(self.analog_balance)?;
+        let cc = if profile.calibration_signature.as_deref().unwrap_or_default()
+            == self.calibration_signature
+        {
+            mix_matrix(self.calibration[0], self.calibration[1], weight)
+        } else {
+            IDENTITY
+        };
+        inverse(&mat3_mul(&diagonal(self.analog_balance), &cc))
+    }
+}
+
+/// Prepared once per file, profile and selected white.
+pub struct CameraTransform<'a> {
+    /// Temperature used to interpolate the profile, in kelvin.
+    pub temperature: f32,
+    /// Camera neutral, scaled so the first saturated channel reaches one.
+    pub neutral: [f32; 3],
+    /// File BaselineExposure plus profile BaselineExposureOffset in EV.
+    pub baseline_ev: f32,
+    pub prepared: PreparedProfile<'a>,
+    matrix: Matrix,
+    gain: f32,
+}
+
+impl CameraProfile {
+    /// Convert the selected white to both camera and XYZ coordinates, then
+    /// precompose calibration, white balance and linear ProPhoto conversion.
+    pub fn transform(&self, input: &CameraInput) -> Result<CameraTransform<'_>> {
+        if input.unique_camera_model.trim().is_empty()
+            || !self.matches_camera(&input.unique_camera_model)
+        {
+            return Err(invalid("profile does not match the camera model"));
+        }
+        let temperature = match input.white {
+            CameraWhite::Xy(xy) => cct(xyz(xy)?),
+            CameraWhite::Neutral(v) => self.neutral_temperature(input, normalize(v)?)?,
+        };
+        let prepared = self.prepare(temperature)?;
+        let reference = input.to_reference(self, prepared.secondary_weight)?;
+        let neutral = normalize(match input.white {
+            CameraWhite::Xy(xy) => mat3_apply(
+                &inverse(&reference)?,
+                mat3_apply(&prepared.color_matrix, xyz(xy)?),
+            ),
+            CameraWhite::Neutral(v) => v,
+        })?;
+        let to_d50 = match prepared.forward_matrix {
+            Some(fm) => {
+                // The reference neutral must be computed *after* undoing
+                // analog balance and per-unit calibration. Neither of these
+                // matrices generally commutes with diagonal white balance.
+                let n = positive(mat3_apply(&reference, neutral))?;
+                let balance = mat3_mul(&diagonal(n.map(f32::recip)), &reference);
+                // Correct small rounding errors in the tabulated D50 white.
+                let white = positive(mat3_apply(&fm, [1.; 3]))?;
+                let correction = diagonal(ratio(d50(), white));
+                mat3_mul(&mat3_mul(&correction, &fm), &balance)
+            }
+            None => {
+                let xyz = mat3_mul(&inverse(&prepared.color_matrix)?, &reference);
+                let source = positive(mat3_apply(&xyz, neutral))?;
+                mat3_mul(&bradford(source)?, &xyz)
+            }
+        };
+        let matrix = WorkingSpace::LinearProPhoto.forward_matrix(&to_d50);
+        inverse(&matrix)?;
+        let baseline_ev = input.baseline_exposure.unwrap_or_default()
+            + self.baseline_exposure_offset.unwrap_or_default();
+        let gain = baseline_ev.exp2();
+        if !gain.is_finite() || gain <= 0. {
+            return Err(invalid("invalid baseline exposure"));
+        }
+        Ok(CameraTransform {
+            temperature,
+            neutral,
+            prepared,
+            baseline_ev,
+            matrix,
+            gain,
+        })
+    }
+
+    fn neutral_temperature(&self, input: &CameraInput, neutral: [f32; 3]) -> Result<f32> {
+        let mut weight = self.weight(5000.)?;
+        for _ in 0..32 {
+            let a = self.primary.color_matrix;
+            let cm = self
+                .secondary
+                .as_ref()
+                .map_or(a, |b| mix_matrix(a, b.color_matrix, weight));
+            let reference = mat3_apply(&input.to_reference(self, weight)?, neutral);
+            let white = positive(mat3_apply(&inverse(&cm)?, reference))?;
+            let temperature = cct(white);
+            let next = self.weight(temperature)?;
+            if (next - weight).abs() < 0.0001 {
+                return Ok(temperature);
+            }
+            // Damping avoids alternating between the two endpoints.
+            weight = (next + weight) * 0.5;
+        }
+        Err(invalid("white balance did not converge"))
+    }
+}
+
+impl CameraTransform<'_> {
+    /// Pre-WB linear camera RGB → linear ProPhoto RGB. Signed channels and
+    /// extended highlights are retained. No exposure, HSV or curve is applied.
+    pub fn linear_prophoto(&self, camera: [f32; 3]) -> [f32; 3] {
+        mat3_apply(&self.matrix, camera)
+    }
+
+    /// Diagnostic SDR rendering of one demosaiced sensor pixel. Omitted
+    /// tables and tone curves are identity. No editor base look is added.
+    pub fn render_srgb(&self, camera: [f32; 3]) -> [f32; 3] {
+        let rgb = self.linear_prophoto(camera);
+        // Sample the SDR camera correction at the top plane in highlights.
+        // Restore headroom before baseline EV, which can be negative.
+        let peak = rgb.into_iter().fold(1., f32::max);
+        let corrected = self.prepared.apply_hue_sat(rgb.map(|v| v / peak));
+        let exposed = corrected.map(|v| v * peak * self.gain);
+        let look = self.prepared.apply_look(exposed);
+        WorkingSpace::LinearProPhoto.encode_srgb(self.prepared.apply_tone(look))
+    }
+}
+
+fn xyz([x, y]: [f32; 2]) -> Result<[f32; 3]> {
+    positive([x, y, 1. - x - y])?;
+    positive([x / y, 1., (1. - x - y) / y])
+}
+
+// Closest Planckian white in CIE 1960 uv. Only its temperature selects the
+// illuminant blend. Never replace the actual (potentially tinted) neutral.
+fn cct(white: [f32; 3]) -> f32 {
+    let uv = |[x, y, z]: [f32; 3]| {
+        let d = x + 15. * y + 3. * z;
+        (4. * x / d, 6. * y / d)
+    };
+    let (u, v) = uv(white);
+    let dist = |mired: f32| {
+        let (a, b) = uv(cct_to_xyz(1e6 / mired, 0.));
+        (u - a).powi(2) + (v - b).powi(2)
+    };
+    let (mut lo, mut hi) = (1e6 / 25000., 1e6 / 1667.);
+    for _ in 0..26 {
+        let s = (hi - lo) / 3.;
+        if dist(lo + s) < dist(hi - s) {
+            hi -= s;
+        } else {
+            lo += s;
+        }
+    }
+    2e6 / (lo + hi)
+}
+
+fn inverse(m: &Matrix) -> Result<Matrix> {
+    invert3(m)
+        .filter(|inv| inv.iter().flatten().all(|v| v.is_finite()))
+        .ok_or_else(|| invalid("invalid camera transform"))
+}
+
+fn positive(v: [f32; 3]) -> Result<[f32; 3]> {
+    if v.iter().all(|v| v.is_finite() && *v > 0.) {
+        Ok(v)
+    } else {
+        Err(invalid("invalid camera white or balance"))
+    }
+}
+
+fn normalize(v: [f32; 3]) -> Result<[f32; 3]> {
+    let peak = positive(v)?.into_iter().fold(0., f32::max);
+    positive(v.map(|x| x / peak))
+}
+
+fn diagonal([r, g, b]: [f32; 3]) -> Matrix {
+    [[r, 0., 0.], [0., g, 0.], [0., 0., b]]
+}
+
+fn ratio(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] / b[i])
+}
+
+fn d50() -> [f32; 3] {
+    mat3_apply(&WorkingSpace::LinearProPhoto.to_xyz_matrix(), [1.; 3])
+}
+
+fn bradford(source: [f32; 3]) -> Result<Matrix> {
+    let b = [
+        [0.8951, 0.2664, -0.1614],
+        [-0.7502, 1.7135, 0.0367],
+        [0.0389, -0.0685, 1.0296],
+    ];
+    let scale = ratio(mat3_apply(&b, d50()), positive(mat3_apply(&b, source))?);
+    Ok(mat3_mul(&inverse(&b)?, &mat3_mul(&diagonal(scale), &b)))
+}

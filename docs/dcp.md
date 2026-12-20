@@ -77,6 +77,51 @@ The helpers leave process selection, RAW headroom, exposure offsets, output
 conversion and display encoding to the renderer. Calling them does not
 activate a profile in the editor.
 
+## Render a local diagnostic
+
+From the repository root, supply a RAW, a matching local profile and a fresh
+output path outside the repository. The optional longest edge defaults to 960
+pixels. The example uses the renderer's integer downsampling and respects EXIF
+orientation. It exits on an incompatible camera or existing destination.
+
+```sh
+cargo run -p rpe-core --example dcp_preview -- "/path/to/input.dng" "/path/to/profile.dcp" "/path/to/preview.png" 960
+```
+
+The preview is an 8-bit sRGB PNG. The command reports the camera, profile,
+interpolated temperature, exposure terms and presence of forward matrices
+and tone curve. It bypasses Develop edits, noise reduction, sharpening and
+the editor's default look. This is a color diagnostic for RGB mosaics.
+It makes no claim of matching Lightroom's rendering or highlight recovery.
+
+### Camera conversion
+
+1. Call `raw::dcp_input(path, &raw.metadata)?` on the decoded file. For a native
+   RAW the decoder supplies make, model and reciprocal white balance coefficients.
+   For a DNG use the root UniqueCameraModel, AsShotNeutral or AsShotWhiteXY,
+   AnalogBalance, camera calibration and BaselineExposure. Missing analog balance
+   and per-unit calibration default to identity. Use the two camera calibration
+   slots in file order only when the camera and profile signatures match exactly.
+2. Call `profile.transform(&input)?` once per selected white. For a different
+   white, set `input.white` to `CameraWhite::Xy([x, y])` or
+   `CameraWhite::Neutral([r, g, b])` first. Camera neutrals are scaled to unit
+   peak. The transform iteratively estimates illuminant weights from the
+   camera neutral. It approximates correlated temperature by finding the
+   closest Planckian white in CIE 1960 uv, keeping the selected tint.
+3. Feed each pre-WB sample from `WorkingImage::camera_rgb()` directly to
+   `transform.linear_prophoto(sample)` for signed linear values. It undoes
+   analog balance and calibration, then uses the reference neutral to balance
+   the channels before the forward matrix. Without a forward matrix it inverts
+   the selected ColorMatrix and uses linear Bradford adaptation to D50.
+   See the [DNG camera transform](https://paulbourke.org/dataformats/dng/dng_spec_1_6_0_0.pdf#page=87).
+4. For the diagnostic, pass that same **camera** sample to
+   `transform.render_srgb(sample)`. This includes step 3. It applies the camera
+   HSV map at unit peak for extended highlights and restores the peak before
+   exposure. It adds the file and profile EV terms once, with missing terms
+   contributing zero. The look table, tone curve and sRGB gamut mapping
+   follow. Missing curves are identity. Active SDR look and tone stages
+   clip extended values.
+
 ## Limits and checks
 
 The reader caps input at 16 MiB, the directory at 512 entries, each text tag at
@@ -88,6 +133,6 @@ illuminants. Custom illuminant data and third illuminants are unsupported.
 It skips unconsumed tags after structural validation. Successful parsing alone
 does not establish color accuracy or the right to redistribute a profile.
 
-Run `cargo test -p rpe-core --test dcp` from the repository root. The tests construct
+Run `cargo test -p rpe-core --lib --test dcp --test dcp_transform` from the repository root. The tests construct
 synthetic little- and big-endian profiles and malformed cases. They do not require
 Lightroom, private RAWs or installed camera profiles.
