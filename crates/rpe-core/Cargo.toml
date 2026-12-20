@@ -27,6 +27,8 @@ image = { workspace = true, features = ["png"] }
 tempfile = "3"
 # Decode/render microbenchmarks (benches/pipeline.rs).
 criterion = { workspace = true }
+# Process working-set samples for the manual preview probe.
+memory-stats = "1"
 
 [[bench]]
 name = "pipeline"

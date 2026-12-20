@@ -1,0 +1,66 @@
+# V2 manual noise reduction on local RAW files
+
+Use this manual probe to separate decoding, demosaicing, slider updates and
+histograms in the CPU preview path. It never opens a catalog or writes photos.
+Run these commands from the workspace root on a quiet machine.
+
+```sh
+cargo test -p rpe-core --example preview_nr_raw
+cargo build --release -p rpe-core --example preview_nr_raw
+RAYON_NUM_THREADS=2 target/release/examples/preview_nr_raw --repeats 5 /path/a.raw /path/b.raw > /tmp/preview.jsonl
+```
+
+For PowerShell, after the same build, use
+
+```powershell
+$env:RAYON_NUM_THREADS = '2'
+& .\target\release\examples\preview_nr_raw.exe --repeats 5 'D:\photos\a.raw' 'D:\photos\b.raw' | Set-Content -Encoding utf8 "$env:TEMP\preview.jsonl"
+```
+
+Choose a Bayer and an X-Trans mosaic. Pass the first file again at the end
+to measure a return to that photo. Each argument starts a fresh decode while
+the previous RAW and cached resolutions are still live. Keep measurements
+private. Output uses input order, sensor dimensions and CFA size in place of
+filenames. A 1:1 pass processes the entire frame and can require several GiB.
+Use `--fit-only` to skip zoom and return. Small photos may already fit at 1:1.
+
+## Reading the JSON lines
+
+The probe follows the two-resolution cache policy in
+`develop_preview_worker.rs`. The default pass order is an 800-pixel proxy,
+a 1600-pixel fit preview, a proxy before zoom, full-frame 1:1, then the
+proxy and fit preview again. These are maximum dimensions. Equal resolutions
+skip redundant passes. Explicit GUI zoom levels can have other targets.
+
+- `decode` measures RAW loading. `head` measures building the camera RGB
+  buffer and evicting the oldest head when necessary. A hit reuses it.
+  `ds` is the integer downsample. The worker builds before eviction.
+- `first` renders each resolution at Color 25 and Luminance 50, with
+  default sharpening and Camera default. Other edits stay at their defaults.
+  At proxy, fit and 1:1, `luma` varies Luminance while holding Color at 25.
+  Then `color` varies Color with Luminance at 50. Each sweep takes
+  `--repeats` equally spaced steps from above zero through 100 (default 5).
+  Larger Color settings may rebuild a spatial filter. Compare the individual
+  values as well as medians for each asset, view and slider.
+- `ms` is elapsed wall time for the named stage. For completed renders
+  `hist_ms` measures the 256-bin histogram separately. Each resolution runs
+  independently so a slider sample excludes the other resolution. Real drag
+  requests can be coalesced, cancelled or refined. GUI scheduling, texture
+  upload, overlays, AI inference and frame presentation are outside this probe.
+- `cancel` requests cancellation of a new Color 43, Luminance 70 render after
+  10 ms. Check `signal_ms` for the actual signal time. `after_signal_ms`
+  measures time until return and is null if the render finished first.
+  `cancelled` records whether the renderer stopped without producing a frame.
+  `resume` replays the initial edit and verifies its RGBA digest in memory.
+- `rss_before`, `rss_end` and `rss_peak` are process physical memory in bytes,
+  sampled around decode, head creation and ordinary renders and about every
+  5 ms during those operations. Unavailable readings are null. Short spikes
+  can be missed. End samples include the returned image. `cached_rgb_bytes`
+  counts just the retained camera RGB arrays. It excludes NR caches, decoded
+  samples, output frames and temporary buffers. Compare `released` after
+  dropping the photos against the first decode's starting point. Allocators
+  and the OS can retain pages after the application frees them.
+
+Record CPU, thread count, build flags and system load for comparisons. The
+probe has no pass/fail speed threshold. The existing `preview_nr_latency`
+example isolates synthetic fit-preview slider drags without RAW files.
