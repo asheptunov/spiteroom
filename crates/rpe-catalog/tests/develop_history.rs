@@ -198,6 +198,41 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
 }
 
 #[test]
+fn adaptive_tone_and_noise_controls_restore_as_independent_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("tone.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let (asset, version) = insert(&cat, "tone");
+    let original = cat.upgrade_process(version).unwrap().unwrap();
+    let mut settings = original.develop.clone();
+    settings.luma_nr = 50.;
+    let save = |settings: &DevelopSettings, key| {
+        let event = cat
+            .commit_develop(version, settings, DevelopAction::Auto)
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.action_key, key);
+        event
+    };
+    save(&settings, "luminance_noise_reduction");
+    settings.adaptive_tone = true;
+    let tone = save(&settings, "adaptive_tone");
+    settings.luma_detail = 70.;
+    save(&settings, "luminance_detail");
+    settings.luma_contrast = 35.;
+    save(&settings, "luminance_contrast");
+    drop(cat);
+
+    let cat = Catalog::open(&db).unwrap();
+    assert_eq!(cat.primary_version(asset).unwrap().develop, settings);
+    let restored = cat.restore_history(version, tone.id).unwrap().develop;
+    assert_eq!(restored, tone.develop);
+    assert!(restored.adaptive_tone);
+    assert_eq!(restored.luma_detail, original.develop.luma_detail);
+    assert_eq!(restored.luma_contrast, original.develop.luma_contrast);
+}
+
+#[test]
 fn process_upgrade_rolls_back_format_and_history_on_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("rollback.rpedb");
