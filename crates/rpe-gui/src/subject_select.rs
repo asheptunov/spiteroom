@@ -7,7 +7,7 @@
 //! `mpsc`, progress messages drained per-frame, the outcome surfaced exactly
 //! once via `poll`. No async runtime.
 //!
-//! The worker renders its own final-frame RGB (decode + [`CpuRenderer`] at a
+//! The worker renders its own final-frame RGB (decode + [`rpe_core::CpuRenderer`] at a
 //! ~[`INFER_MAX_DIM`] downsample, the same self-contained pattern as
 //! `export::run_export`) rather than borrowing the preview texture: the
 //! preview may be a coarse proxy mid-drag, and inference wants a deterministic
@@ -22,8 +22,7 @@ use std::thread;
 
 use egui::Context;
 use rpe_core::{
-    decode, CombineOp, CpuRenderer, Crop, DevelopSettings, MaskGeometry, RasterSource,
-    RenderParams, Renderer,
+    decode, CombineOp, Crop, DevelopSettings, MaskGeometry, RasterSource, RenderParams, Renderer,
 };
 
 /// Long-side cap for the inference render. The model itself works at
@@ -217,6 +216,7 @@ impl SubjectSelector {
         &mut self,
         ctx: &Context,
         path: PathBuf,
+        catalog: Option<&std::path::Path>,
         settings: DevelopSettings,
         target: SubjectTarget,
     ) {
@@ -226,12 +226,13 @@ impl SubjectSelector {
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
         let ai = target.ai;
+        let catalog = catalog.map(std::path::Path::to_owned);
         thread::spawn(move || {
             let send = |msg: SubjectMsg| {
                 let _ = tx.send(msg);
                 ctx2.request_repaint();
             };
-            match run_subject_job(&path, &settings, ai, &send) {
+            match run_subject_job(&path, catalog.as_deref(), &settings, ai, &send) {
                 Ok(geometry) => send(SubjectMsg::Done(geometry)),
                 Err(e) => send(SubjectMsg::Failed(e)),
             }
@@ -282,6 +283,7 @@ fn models_dir() -> PathBuf {
 /// frame, segments, and bakes the coverage into a raster geometry.
 fn run_subject_job(
     path: &std::path::Path,
+    catalog: Option<&std::path::Path>,
     settings: &DevelopSettings,
     ai: AiTarget,
     send: &impl Fn(SubjectMsg),
@@ -338,7 +340,8 @@ fn run_subject_job(
     send(SubjectMsg::Phase(SubjectPhase::Rendering));
     let decoded = decode(path).map_err(|e| e.to_string())?;
     let params = RenderParams::for_max_dim(&decoded, INFER_MAX_DIM);
-    let out = CpuRenderer::default()
+    let out = rpe_catalog::dcp::renderer_for(catalog, &decoded, path, settings)
+        .map_err(|e| e.to_string())?
         .render(&decoded, settings, &params)
         .map_err(|e| e.to_string())?;
     let img = &out.image;
@@ -532,6 +535,7 @@ mod tests {
         s.start(
             &ctx,
             PathBuf::from("/nonexistent"),
+            None,
             DevelopSettings::default(),
             target(SubjectTargetKind::NewMask),
         );

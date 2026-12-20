@@ -7,6 +7,12 @@ struct Recipe {
     source: Arc<DevelopSettings>,
     selected: u32,
 }
+impl Recipe {
+    fn includes_local_profile(&self) -> bool {
+        // Profile is the first toggle in groups! below.
+        self.selected & 1 != 0 && matches!(self.source.profile, Profile::Dcp(_))
+    }
+}
 macro_rules! groups {
  ($($label:literal => [$($field:ident),+]),+) => {
  const LABELS:&[&str]=&[$($label),+];
@@ -26,14 +32,26 @@ macro_rules! groups {
  }
  }
 }
-groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen],"Manual noise reduction"=>[color_nr,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone]}
+groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone]}
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.
-        let original = (to.luma_detail, to.luma_contrast, to.adaptive_tone);
+        let original = (
+            to.luma_detail,
+            to.luma_contrast,
+            to.color_detail,
+            to.color_smoothness,
+            to.adaptive_tone,
+        );
         self.apply_fields(to);
         if to.process_version != self.source.process_version {
-            (to.luma_detail, to.luma_contrast, to.adaptive_tone) = original;
+            (
+                to.luma_detail,
+                to.luma_contrast,
+                to.color_detail,
+                to.color_smoothness,
+                to.adaptive_tone,
+            ) = original;
         }
     }
 }
@@ -85,6 +103,8 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
         }
         let targets = app.context_menu_targets(id);
         let mut changed = 0;
+        let mut skipped = 0;
+        let mut reason = String::new();
         for target in targets {
             let Some(old) = source(app, target) else {
                 continue;
@@ -93,6 +113,15 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
             recipe.apply(&mut next);
             if &next == old {
                 continue;
+            }
+            // Keep a photo unchanged if its requested profile cannot be applied.
+            // Copying only sliders does not depend on the source profile.
+            if recipe.includes_local_profile() {
+                if let Err(error) = crate::ui_dcp::check(app, target, &next) {
+                    skipped += 1;
+                    reason = error;
+                    continue;
+                }
             }
             if app.develop.working_id == Some(target) {
                 app.develop.replace_working(next, &mut app.canvas);
@@ -125,7 +154,11 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
             }
             changed += 1;
         }
-        app.status = format!("Updated {changed} photos.");
+        app.status = if skipped == 0 {
+            format!("Updated {changed} photos.")
+        } else {
+            format!("Updated {changed}. Skipped {skipped}. {reason} Copy without Profile to paste the other edits.")
+        };
     } else {
         app.status = "Copy edits from a photo first.".into();
     }
@@ -145,6 +178,9 @@ pub(crate) fn dialog(ctx: &Context) {
             });
         });
         ui.weak("Pasting will replace only the selected settings.");
+        if r.includes_local_profile() {
+            ui.weak("Only V2 photos from a matching camera can use this profile.");
+        }
         egui::ScrollArea::vertical()
             .max_height((ctx.content_rect().height() - 210.).clamp(85., 480.))
             .show(ui, |ui| {
@@ -182,6 +218,8 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     source.luma_nr = 65.;
     source.luma_detail = 81.;
     source.luma_contrast = 25.;
+    source.color_detail = 67.;
+    source.color_smoothness = 22.;
     let mut recipe = Recipe {
         source: Arc::new(source),
         selected: 0,
@@ -194,7 +232,9 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
         (65., 50., 0.)
     );
     assert!(dst.upgrade_process());
+    assert_eq!((dst.color_detail, dst.color_smoothness), (50., 50.));
     recipe.apply(&mut dst);
+    assert_eq!((dst.color_detail, dst.color_smoothness), (67., 22.));
     assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
 }
 

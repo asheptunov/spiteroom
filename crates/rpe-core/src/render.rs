@@ -543,6 +543,8 @@ pub trait Renderer {
 /// Reference CPU renderer: a straightforward, parallelized scanline pipeline.
 pub struct CpuRenderer {
     pub histogram_bins: usize,
+    /// Verified local profile for this decoded RAW. Ignored for built-in looks.
+    pub dcp: Option<std::sync::Arc<crate::dcp::ResolvedProfile>>,
     /// The look/slider-response constants the pipeline renders with. The
     /// default is the committed Lightroom-parity fit; only the calibration
     /// fitter (`examples/calibrate.rs`) supplies anything else.
@@ -553,6 +555,7 @@ impl Default for CpuRenderer {
     fn default() -> Self {
         CpuRenderer {
             histogram_bins: 256,
+            dcp: None,
             calibration: Calibration::default(),
         }
     }
@@ -591,6 +594,7 @@ impl CpuRenderer {
     /// This is the settings-dependent *tail* re-run on every edit. Pass the
     /// original RAW. Adaptive tone reads its samples on first use and caches
     /// the analysis on this head. Cancellation abandons the render.
+    /// Unavailable profiles return None. Use [`Self::render_working_checked`] to report errors.
     pub fn render_working(
         &self,
         working: &WorkingImage,
@@ -598,7 +602,23 @@ impl CpuRenderer {
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedImage> {
-        develop_working(working, raw, settings, &self.calibration, None, cancel)
+        self.render_working_checked(working, raw, settings, cancel)
+            .ok()
+            .flatten()
+    }
+
+    /// Cached preview with profile errors distinguished from cancellation.
+    pub fn render_working_checked(
+        &self,
+        working: &WorkingImage,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Option<RenderedImage>> {
+        let pipeline = DisplayPipeline::new(raw, settings, self)?;
+        Ok(develop_working(
+            working, raw, settings, &pipeline, None, cancel,
+        ))
     }
 
     /// Render the sharpening **edge-mask visualization** instead of the photo:
@@ -614,7 +634,8 @@ impl CpuRenderer {
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedImage> {
-        let image = develop_display(working, raw, settings, &self.calibration, cancel)?;
+        let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
+        let image = develop_display(working, raw, settings, &pipeline, cancel)?;
         let mask = match SharpenPass::for_mask(settings, &self.calibration, working) {
             Some(pass) => pass.mask_image(&image, cancel)?,
             // Amount 0: the pass is off, nothing would be sharpened.
@@ -631,7 +652,7 @@ impl CpuRenderer {
     /// current pre-local display values as the photo render; geometry is then
     /// applied so the scalar result aligns with the final preview.
     ///
-    /// `None` is reserved for cancellation. Callers validate any selected mask
+    /// `None` signals cancellation or an unavailable profile. Callers validate any selected mask
     /// index before passing `mask`.
     pub fn render_mask_coverage(
         &self,
@@ -646,13 +667,17 @@ impl CpuRenderer {
         } else {
             None
         };
+        // Verify the profile for geometry-only overlays too. A mask should
+        // never be shown over a stale preview after a binding failure.
+        let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
         let pre_local = if mask.coverage_needs_pixels() {
-            let pipeline = DisplayPipeline::new(working, raw, settings, &self.calibration, cancel)?;
+            let scene = scene_mapping::Mapping::prepare(working, raw, settings, None, cancel)?;
             Some(pre_local_pixels(
                 working,
                 settings,
                 denoise.as_ref(),
                 &pipeline,
+                scene.as_ref(),
             ))
         } else {
             None
@@ -712,6 +737,7 @@ impl CpuRenderer {
         // whole-frame render. The pad decision lives here (not in
         // build_working) because it needs the settings, and the head must
         // stay settings-free for the GUI's edit-invariant cache.
+        let pipeline = DisplayPipeline::new(raw, settings, self)?;
         let pad = spatial_support(settings, params.downsample);
         let (params, trim) = match params.region {
             Some((rx, ry, w, h)) if pad > 0 => {
@@ -748,7 +774,7 @@ impl CpuRenderer {
                 "AI denoise plate dimensions do not match render".into(),
             ));
         }
-        let image = develop_working(&working, raw, settings, &self.calibration, trim, None)
+        let image = develop_working(&working, raw, settings, &pipeline, trim, None)
             .expect("uncancelled render");
         let histogram =
             Histogram::from_samples(&raw.samples, raw.metadata.white_level, self.histogram_bins);
@@ -1930,7 +1956,8 @@ impl DecodedRaw {
     /// File compensation never changes the user's slider or sensor samples.
     pub fn v2_exposure_gain(&self, settings: &DevelopSettings, profile_ev: f32) -> f32 {
         let base = match settings.profile {
-            Profile::Linear => return 2.0f32.powf(settings.exposure),
+            // The DCP transform applies its own file and profile compensation.
+            Profile::Linear | Profile::Dcp(_) => return 2.0f32.powf(settings.exposure),
             Profile::Camera | Profile::Monochrome => profile_ev + settings.exposure,
         };
         if let Some(ev) = self.dng_baseline_ev {
@@ -1969,7 +1996,7 @@ impl BaseLook {
                 }),
                 ..camera()
             },
-            Profile::Linear => BaseLook {
+            Profile::Linear | Profile::Dcp(_) => BaseLook {
                 exposure_ev: 0.0,
                 tone: None,
                 chroma: 1.0,
@@ -2082,12 +2109,12 @@ fn develop_working(
     working: &WorkingImage,
     raw: &DecodedRaw,
     settings: &DevelopSettings,
-    calib: &Calibration,
+    pipeline: &DisplayPipeline<'_>,
     trim: Option<(usize, usize, usize, usize)>,
     cancel: Option<&AtomicBool>,
 ) -> Option<RenderedImage> {
-    let mut image = develop_display(working, raw, settings, calib, cancel)?;
-    if let Some(pass) = SharpenPass::for_render(settings, calib, working) {
+    let mut image = develop_display(working, raw, settings, pipeline, cancel)?;
+    if let Some(pass) = SharpenPass::for_render(settings, pipeline.calib, working) {
         pass.apply(&mut image, cancel)?;
     }
     if let Some((tx, ty, tw, th)) = trim {
@@ -2175,8 +2202,9 @@ fn ai_camera_pixel(
 /// Settings-dependent global develop math shared by the photo render and
 /// pixel-aware mask coverage. Keeping it in one object guarantees Auto Mask
 /// compares pixels from the same edit state the final render uses.
-struct DisplayPipeline {
-    scene: Option<scene_mapping::Mapping>,
+struct DisplayPipeline<'a> {
+    calib: &'a Calibration,
+    dcp: Option<crate::dcp::CameraTransform<'a>>,
     wb: [f32; 3],
     exposure_gain: f32,
     working_space: color::WorkingSpace,
@@ -2187,17 +2215,33 @@ struct DisplayPipeline {
     grade: Option<GradePass>,
 }
 
-impl DisplayPipeline {
+impl<'a> DisplayPipeline<'a> {
     fn new(
-        working: &WorkingImage,
         raw: &DecodedRaw,
         settings: &DevelopSettings,
-        calib: &Calibration,
-        cancel: Option<&AtomicBool>,
-    ) -> Option<Self> {
+        renderer: &'a CpuRenderer,
+    ) -> Result<Self> {
         // Shared by the display pass and range-mask coverage, including cached previews.
+        let calib = &renderer.calibration;
         let look = BaseLook::for_profile(settings.profile, calib);
         let mut wb = effective_wb(raw, settings, calib);
+        let dcp = if let Profile::Dcp(id) = settings.profile {
+            if settings.process_version != ProcessVersion::V2 {
+                return Err(CoreError::Profile(
+                    "A local camera profile requires V2.".into(),
+                ));
+            }
+            let profile = renderer.dcp.as_ref().ok_or_else(|| {
+                CoreError::Profile(
+                    "The selected camera profile is unavailable. Select it again.".into(),
+                )
+            })?;
+            let custom =
+                matches!(settings.white_balance, WhiteBalance::Custom { .. }).then_some(wb);
+            Some(profile.prepare(id, raw, custom)?)
+        } else {
+            None
+        };
         wb[0] *= look.wb_trim[0];
         wb[2] *= look.wb_trim[1];
         let dehaze = settings.dehaze / 100.0;
@@ -2242,8 +2286,9 @@ impl DisplayPipeline {
             });
         let color_adjust =
             ColorAdjust::from_settings(settings, base_chroma, look.chroma_by_luma, calib);
-        Some(DisplayPipeline {
-            scene: scene_mapping::Mapping::prepare(working, raw, settings, None, cancel)?,
+        Ok(DisplayPipeline {
+            calib,
+            dcp,
             wb,
             exposure_gain,
             working_space,
@@ -2256,19 +2301,12 @@ impl DisplayPipeline {
     }
 
     #[inline]
-    fn at(&self, x: usize, y: usize, camera: [f32; 3]) -> [f32; 3] {
-        self.apply(x, y, camera, self.scene.as_ref())
-    }
-
-    #[inline]
-    fn apply(
-        &self,
-        x: usize,
-        y: usize,
-        camera: [f32; 3],
-        scene: Option<&scene_mapping::Mapping>,
-    ) -> [f32; 3] {
-        let camera = scene.map_or(camera, |s| s.apply(x, y, camera));
+    fn base_display(&self, camera: [f32; 3], scene: Option<&scene_mapping::Mapping>) -> [f32; 3] {
+        if let Some(dcp) = &self.dcp {
+            return dcp.render_with_gain(camera, self.exposure_gain, |rgb| {
+                scene.map_or(rgb, |s| s.protect(rgb))
+            });
+        }
         let linear = [
             camera[0] * self.wb[0] * self.exposure_gain,
             camera[1] * self.wb[1] * self.exposure_gain,
@@ -2288,7 +2326,19 @@ impl DisplayPipeline {
         if let Some(scene) = scene {
             srgb = scene.protect(srgb);
         }
-        let mut display = self.working_space.encode_srgb(srgb);
+        self.working_space.encode_srgb(srgb)
+    }
+
+    #[inline]
+    fn apply(
+        &self,
+        x: usize,
+        y: usize,
+        camera: [f32; 3],
+        scene: Option<&scene_mapping::Mapping>,
+    ) -> [f32; 3] {
+        let camera = scene.map_or(camera, |s| s.apply(x, y, camera));
+        let mut display = self.base_display(camera, scene);
         if let Some(lut) = &self.tone_lut {
             for channel in &mut display {
                 *channel = lut[(*channel * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
@@ -2308,7 +2358,8 @@ fn pre_local_pixels(
     working: &WorkingImage,
     settings: &DevelopSettings,
     denoise: Option<&ManualNr<'_>>,
-    pipeline: &DisplayPipeline,
+    pipeline: &DisplayPipeline<'_>,
+    scene: Option<&scene_mapping::Mapping>,
 ) -> Vec<[f32; 3]> {
     (0..working.width * working.height)
         .into_par_iter()
@@ -2318,7 +2369,7 @@ fn pre_local_pixels(
                 Some(pass) => denoised_camera_pixel(working, pass, x, y),
                 None => ai_camera_pixel(working, settings, x, y),
             };
-            pipeline.at(x, y, cam)
+            pipeline.apply(x, y, cam, scene)
         })
         .collect()
 }
@@ -2333,23 +2384,30 @@ fn develop_display(
     working: &WorkingImage,
     raw: &DecodedRaw,
     settings: &DevelopSettings,
-    calib: &Calibration,
+    pipeline: &DisplayPipeline<'_>,
     cancel: Option<&AtomicBool>,
 ) -> Option<RenderedImage> {
     let out_w = working.width;
     let out_h = working.height;
+    let calib = pipeline.calib;
     let denoise = ManualNr::prepare(working, raw, settings, calib, None, cancel)?;
 
-    let pipeline = DisplayPipeline::new(working, raw, settings, calib, cancel)?;
-
+    let scene = scene_mapping::Mapping::prepare(working, raw, settings, None, cancel)?;
     // If any mask uses a range refinement or an Auto Mask brush stroke,
     // precompute the pre-local display-referred value per pixel so
     // `LocalPass::build` can gate coverage on it. Mirrors the `disp` computed
     // in the main loop below (up to, but not including, the local passes
     // themselves).
     let needs_pixels = settings.masks.iter().any(Mask::needs_pixels);
-    let pre_local_disp: Option<Vec<[f32; 3]>> =
-        needs_pixels.then(|| pre_local_pixels(working, settings, denoise.as_ref(), &pipeline));
+    let pre_local_disp: Option<Vec<[f32; 3]>> = needs_pixels.then(|| {
+        pre_local_pixels(
+            working,
+            settings,
+            denoise.as_ref(),
+            pipeline,
+            scene.as_ref(),
+        )
+    });
 
     // Local-adjustment masks, rasterized to coverage over this render's
     // pixels. Rasterizing can be real work for full-res renders, so honor
@@ -2384,7 +2442,7 @@ fn develop_display(
                     let cam = $camera;
                     let ox = $x;
                     let px = $pixel;
-                    let global = pipeline.at(ox, oy, cam);
+                    let global = pipeline.apply(ox, oy, cam, scene.as_ref());
                     let mut disp = global;
                     for pass in &locals {
                         let c = pass.coverage[oy * out_w + ox] * pass.opacity;
@@ -2406,7 +2464,7 @@ fn develop_display(
                                 });
                             } else if let Some(noise) = &pass.noise {
                                 let noise_cam = denoised_camera_pixel(working, noise, ox, oy);
-                                let noise_disp = pipeline.at(ox, oy, noise_cam);
+                                let noise_disp = pipeline.apply(ox, oy, noise_cam, scene.as_ref());
                                 disp = std::array::from_fn(|i| {
                                     disp[i] + (noise_disp[i] - disp[i]) * c
                                 });
@@ -2625,6 +2683,7 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
                     calib.base_exposure_ev + calib.mono_exposure_offset_ev
                 ),
                 Profile::Linear => "linear: no base look".to_string(),
+                Profile::Dcp(id) => format!("local camera profile {id} via linear ProPhoto"),
             },
         },
         RenderStep {

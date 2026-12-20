@@ -6,6 +6,15 @@
 
 use super::*;
 
+// The asset may have been relinked or the profile removed since the edit.
+// Never prevent clearing a broken profile or undoing unrelated adjustments.
+fn profile_error(app: &RpeApp, next: &DevelopSettings) -> Option<String> {
+    if app.develop.working().profile == next.profile {
+        return None;
+    }
+    crate::ui_dcp::check(app, app.develop.working_id?, next).err()
+}
+
 impl RpeApp {
     /// Commit a settled edit once the user stops dragging (no pointer held).
     pub(crate) fn record_history(&mut self, ctx: &egui::Context) {
@@ -18,6 +27,10 @@ impl RpeApp {
         let Some(previous) = self.develop.history.undo.last().cloned() else {
             return;
         };
+        if let Some(error) = profile_error(self, &previous) {
+            self.status = error;
+            return;
+        }
         let current = self.develop.working().clone();
         self.develop
             .replace_working(previous.clone(), &mut self.canvas);
@@ -34,6 +47,10 @@ impl RpeApp {
         let Some(next) = self.develop.history.redo.last().cloned() else {
             return;
         };
+        if let Some(error) = profile_error(self, &next) {
+            self.status = error;
+            return;
+        }
         let current = self.develop.working().clone();
         self.develop.replace_working(next.clone(), &mut self.canvas);
         self.develop.history.pending_action = DevelopAction::Redo;
@@ -150,6 +167,16 @@ impl RpeApp {
             self.status = "Couldn't restore snapshot: no active Develop version.".to_string();
             return;
         };
+        if let Some(error) = self
+            .develop
+            .develop_snapshots
+            .iter()
+            .find(|entry| entry.id == snapshot_id)
+            .and_then(|entry| profile_error(self, &entry.develop))
+        {
+            self.status = error;
+            return;
+        }
         match self
             .session
             .catalog
@@ -174,6 +201,16 @@ impl RpeApp {
                 "Couldn't restore Develop History: no active Develop version.".to_string();
             return;
         };
+        if let Some(error) = self
+            .develop
+            .develop_history
+            .iter()
+            .find(|entry| entry.id == history_id)
+            .and_then(|entry| profile_error(self, &entry.develop))
+        {
+            self.status = error;
+            return;
+        }
         match self.session.catalog.restore_history(version_id, history_id) {
             Ok(entry) => {
                 self.accept_saved_edit(entry);

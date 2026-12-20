@@ -1,0 +1,88 @@
+# Compare camera looks against Lightroom defaults
+
+Use this offline check for #494 to compare two or more render variants on the
+same photos and the same native pixels. Keep all exports, names, CSVs and any
+profile files outside the repository. The synthetic tests require no photos.
+
+## Run from the repository root
+
+Use Python with NumPy and Pillow. Prepare the [private reference set](lightroom-corpus.md)
+and verify the Lightroom default export. Choose one baseline and one or more
+candidate folders with distinct names. Match the reference layout, for example
+`BASELINE/default/SR001.png` and `CANDIDATE/default/SR001.png` for
+`ROOT/Exports/default/SR001.jpg`. Use native-size 8-bit sRGB RGB or opaque
+RGBA PNG or high-quality RGB JPEG. Bake orientation into pixels. Check the
+color space separately because this tool does no ICC conversion.
+
+```sh
+python scripts/test_score_camera_looks.py
+python scripts/score_camera_looks.py ROOT --engine BASELINE --engine CANDIDATE --csv NEW_REPORT.csv
+```
+
+Repeat `--engine` for more variants. Repeat `--id SR001` with different IDs
+to restrict the manifest. Omit `--csv` for summary output only. An existing
+report is never overwritten. Record renderer settings separately. To isolate
+the effect of a camera profile, keep process version, exposure, white balance,
+tone controls, noise reduction, sharpening and output options fixed.
+
+## Check comparability first
+
+Each export registers independently to the same Lightroom default with the
+[native tone workflow](scene-tone.md#registration-and-limits). Only the
+intersection of all accepted footprints contributes. It must cover at least
+90% of the largest frame. Expect small residual errors from radial mapping,
+JPEG encoding and slight disagreements in edge position. Inspect outliers at
+100% zoom. Scoring reads native strips and uses temporary storage of roughly
+three bytes per pixel per image, including the reference. Three variants of
+a 50-megapixel photo need about 600 MB of free temporary storage.
+
+A missing export, unsupported geometry or inadequate shared area excludes the
+photo from **every** variant. The report records a reason and the command
+returns 1 after scoring the remaining photos. Invalid manifests, duplicate IDs,
+unreadable files or missing directories stop the run with exit code 2.
+Compare variants in one invocation. Adding another variant can change both
+the accepted photos and the evaluated area.
+
+## Read the results
+
+The CSV gives per-photo group scores, pixel counts, shared overlap percentage
+and registration diagnostics. An accepted photo with zero pixels in a group
+has status `empty` and blank scores there. The summary shows the number of
+contributing photos, accepted photos and selected photos, in that order.
+It averages each contributing photo equally per camera and across cameras
+within each split. Check pixel counts before drawing conclusions from rare
+colors. Tune on train only and keep holdout results separate.
+
+The scorer converts sRGB to CIELAB using D65 as the reference white. It
+selects every group from the Lightroom pixels alone, so changing a candidate
+cannot move difficult colors out of the comparison. C* is Lab chroma and h
+is the hue angle from the positive a* axis toward positive b*.
+
+| Group | Lightroom selection |
+| --- | --- |
+| all | Every shared pixel |
+| neutral | C* ≤ 8 |
+| saturated | C* ≥ 45 |
+| skin_like | 30° ≤ h < 75°, 12 ≤ C* < 55, 20 ≤ L* < 90 |
+| foliage_like | 95° ≤ h < 155°, C* ≥ 12, 20 ≤ L* < 90 |
+| shadows, midtones, highlights | L* < 25, 25 ≤ L* < 75, L* ≥ 75 respectively |
+
+Color groups may overlap. The skin-like and foliage-like labels are color
+proxies only. They can include unrelated subjects and miss actual skin or
+leaves. The exposure bins describe rendered lightness, which also depends on
+the tone curve and cannot identify a sensor exposure offset.
+
+- `de76` averages pixelwise Euclidean Lab distances. `lightness_mae` and
+  `chroma_mae` average absolute L* and C* errors.
+- `hue_component_mae` averages √max(0, Δa*² + Δb*² − ΔC*²) in Lab units.
+  This term approaches zero for neutral colors. It gives no direction in degrees.
+- Signed biases use candidate minus Lightroom. Positive `lightness_bias` means
+  lighter and positive `chroma_bias` means more colorful. Positive `a_bias`
+  points toward red and positive `b_bias` toward yellow.
+- `extra_clip_pct` counts the percent of group pixels with a candidate channel
+  at 0 or 255 where all Lightroom channels are interior. This flags possible
+  gamut or tone clipping. An encoded endpoint alone cannot establish lost detail.
+
+These scores measure agreement with this Lightroom export recipe. They cannot
+establish scene color accuracy or attribute a difference solely to the profile.
+Keep private-corpus findings separate from CI parity baselines.

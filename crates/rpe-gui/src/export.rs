@@ -20,9 +20,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 use egui::Context;
-use rpe_core::{
-    decode, export, CpuRenderer, DevelopSettings, ExportFormat, RenderParams, Renderer,
-};
+use rpe_core::{decode, export, DevelopSettings, ExportFormat, RenderParams, Renderer};
 
 /// A stage of the export pipeline, reported by the worker as it starts each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,6 +60,7 @@ impl ExportPhase {
 /// full destination path to write.
 #[derive(Clone)]
 pub struct ExportJob {
+    pub catalog: Option<PathBuf>,
     pub src: PathBuf,
     pub settings: DevelopSettings,
     pub dest: PathBuf,
@@ -212,9 +211,11 @@ fn run_export(
     report(ExportPhase::Decoding);
     let decoded = decode(&job.src).map_err(|e| e.to_string())?;
     report(ExportPhase::Rendering);
-    let out = CpuRenderer::default()
-        .render(&decoded, &job.settings, &RenderParams::full())
-        .map_err(|e| e.to_string())?;
+    let out =
+        rpe_catalog::dcp::renderer_for(job.catalog.as_deref(), &decoded, &job.src, &job.settings)
+            .map_err(|e| e.to_string())?
+            .render(&decoded, &job.settings, &RenderParams::full())
+            .map_err(|e| e.to_string())?;
     report(ExportPhase::Encoding);
     let bytes = export::encode(&out.image, format).map_err(|e| e.to_string())?;
     report(ExportPhase::Writing);
@@ -236,6 +237,47 @@ pub(crate) fn hand_driven() -> (Exporter, mpsc::Sender<ExportMsg>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dcp_export_matches_the_resolved_render_and_stops_before_writing_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("test.dng");
+        let selected = dir.path().join("source.dcp");
+        let db = dir.path().join("catalog.rpedb");
+        let (raw, profile) = rpe_core::test_support::dcp_pair();
+        std::fs::write(&src, raw).unwrap();
+        std::fs::write(&selected, profile).unwrap();
+        let decoded = decode(&src).unwrap();
+        let mut settings = DevelopSettings::default();
+        settings.upgrade_process();
+        let input = rpe_core::raw::dcp_input(&src, &decoded.metadata).unwrap();
+        let id = rpe_catalog::dcp::ProfileStore::for_catalog(&db)
+            .bind(&mut settings, &input, &selected)
+            .unwrap();
+        let cpu = rpe_catalog::dcp::renderer_for(Some(&db), &decoded, &src, &settings).unwrap();
+        let image = cpu
+            .render(&decoded, &settings, &RenderParams::full())
+            .unwrap()
+            .image;
+        let job = ExportJob {
+            src,
+            dest: dir.path().join("export.jpg"),
+            catalog: Some(db),
+            settings,
+        };
+        let jpeg = ExportFormat::Jpeg { quality: 94 };
+        run_export(&job, jpeg, |_| {}).unwrap();
+        assert_eq!(
+            std::fs::read(&job.dest).unwrap(),
+            export::encode(&image, jpeg).unwrap()
+        );
+        std::fs::remove_file(dir.path().join("dcp-profiles").join(format!("{id}.dcp"))).unwrap();
+        std::fs::write(&job.dest, b"prior file").unwrap();
+        assert!(run_export(&job, jpeg, |_| {})
+            .unwrap_err()
+            .contains("missing"));
+        assert_eq!(std::fs::read(&job.dest).unwrap(), b"prior file");
+    }
 
     #[test]
     fn phase_percents_are_monotonic_and_bounded() {

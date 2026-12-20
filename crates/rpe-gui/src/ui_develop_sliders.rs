@@ -47,31 +47,10 @@ impl RpeApp {
         }
     }
 
-    /// Profile picker (Camera / Monochrome / Linear base look).
+    /// Built-in profiles and the local V2 camera profile picker.
     pub(crate) fn develop_profile_controls(&mut self, ui: &mut egui::Ui) {
         crate::ui_process::controls(self, ui);
-        let profile_label = |p: Profile| match p {
-            Profile::Camera => "Camera default",
-            Profile::Monochrome => "Monochrome (B&W)",
-            Profile::Linear => "Linear (none)",
-        };
-        let before = self.develop.working().profile;
-        let working = self.develop.working_mut();
-        ui.horizontal(|ui| {
-            ui.label("Profile");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                egui::ComboBox::from_id_salt("develop_profile")
-                    .selected_text(profile_label(working.profile))
-                    .show_ui(ui, |ui| {
-                        for p in Profile::ALL {
-                            ui.selectable_value(&mut working.profile, p, profile_label(p));
-                        }
-                    });
-            });
-        });
-        if self.develop.working().profile != before {
-            self.stage_working(DevelopAction::Auto);
-        }
+        crate::ui_dcp::controls(self, ui, platform::pick_camera_profile);
     }
 
     /// White balance: As-shot / Custom with Temp and Tint sliders.
@@ -306,7 +285,39 @@ impl RpeApp {
             ui.add_enabled_ui(
                 denoise_status != crate::denoise_preview::DenoiseStatus::Applied,
                 |ui| {
+                    let tuning =
+                        |ui: &mut egui::Ui, enabled, controls: [(&str, &mut f32, f32); 2]| {
+                            if w.process_version != rpe_core::ProcessVersion::V2 {
+                                return false;
+                            }
+                            ui.add_enabled_ui(enabled, |ui| {
+                                // Leave room beside the Classic rails for the full labels.
+                                if !gallery {
+                                    ui.spacing_mut().slider_width =
+                                        (ui.available_width() - SLIDER_LABEL_RESERVE - 42.)
+                                            .max(48.);
+                                }
+                                let mut changed = false;
+                                for (label, value, default) in controls {
+                                    changed |= noise_tuning_slider(ui, label, value, default, fine);
+                                }
+                                changed
+                            })
+                            .inner
+                        };
                     edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+                    edited |= tuning(
+                        ui,
+                        w.color_nr > 0.,
+                        [
+                            ("Color Detail", &mut w.color_detail, d.color_detail),
+                            (
+                                "Color Smoothness",
+                                &mut w.color_smoothness,
+                                d.color_smoothness,
+                            ),
+                        ],
+                    );
                     edited |= slider(
                         ui,
                         "Luminance",
@@ -315,31 +326,14 @@ impl RpeApp {
                         d.luma_nr,
                         fine,
                     );
-                    if w.process_version == rpe_core::ProcessVersion::V2 {
-                        ui.add_enabled_ui(w.luma_nr > 0., |ui| {
-                            // Leave room beside the Classic rails for the full labels.
-                            if !gallery {
-                                ui.spacing_mut().slider_width =
-                                    (ui.available_width() - SLIDER_LABEL_RESERVE - 42.).max(48.);
-                            }
-                            edited |= slider(
-                                ui,
-                                "Luminance Detail",
-                                &mut w.luma_detail,
-                                0.0..=100.0,
-                                d.luma_detail,
-                                fine,
-                            );
-                            edited |= slider(
-                                ui,
-                                "Luminance Contrast",
-                                &mut w.luma_contrast,
-                                0.0..=100.0,
-                                d.luma_contrast,
-                                fine,
-                            );
-                        });
-                    }
+                    edited |= tuning(
+                        ui,
+                        w.luma_nr > 0.,
+                        [
+                            ("Luminance Detail", &mut w.luma_detail, d.luma_detail),
+                            ("Luminance Contrast", &mut w.luma_contrast, d.luma_contrast),
+                        ],
+                    );
                 },
             );
         });

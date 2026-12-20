@@ -73,6 +73,7 @@ mod ui_about;
 mod ui_catalog;
 mod ui_crop;
 mod ui_crop_interact;
+mod ui_dcp;
 mod ui_develop_controls;
 mod ui_develop_sliders;
 mod ui_develop_view;

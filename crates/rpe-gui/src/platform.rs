@@ -93,6 +93,23 @@ pub fn pick_file() -> Option<PathBuf> {
         .pick_file()
 }
 
+#[cfg(not(target_os = "linux"))]
+pub fn pick_camera_profile() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Import camera profile")
+        .add_filter("Camera profile", &["dcp"])
+        .pick_file()
+}
+
+#[cfg(target_os = "linux")]
+pub fn pick_camera_profile() -> Option<PathBuf> {
+    zenity_path(&[
+        "--file-selection",
+        "--title=Import camera profile",
+        "--file-filter=Camera profile | *.dcp *.DCP",
+    ])
+}
+
 /// Catalog dialogs use native Win32/Cocoa pickers on supported desktops.
 #[cfg(not(target_os = "linux"))]
 pub fn pick_catalog(create: bool) -> Option<PathBuf> {

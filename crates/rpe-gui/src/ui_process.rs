@@ -28,14 +28,14 @@ fn target(app: &RpeApp) -> Option<DevelopVersionId> {
     }
 }
 
-const HELP: &str = "Review how V2 changes manual noise reduction and DNG brightness.";
+const HELP: &str = "Review V2 noise reduction, DNG brightness and local camera profiles.";
 
 pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         match app.develop.working().process_version {
             ProcessVersion::V2 => {
                 ui.label("Process V2").on_hover_text(
-                    "Apply V2 manual noise reduction and DNG brightness adjustments.",
+                    "Use V2 noise reduction, DNG brightness and local camera profiles.",
                 );
                 return;
             }
@@ -68,6 +68,7 @@ const CLOSE_OLDER: &str = "Close older versions of Spiteroom first.";
 fn explanation(ui: &mut Ui, prompt: &Prompt) {
     ui.label("Only this version of the current photo will switch to V2. Your slider values will stay the same.");
     ui.label("V2 changes how manual noise reduction preserves detail. Some DNG photos may look brighter or darker.");
+    ui.label("You can also import DCP camera profiles.");
     if prompt.first_save {
         ui.add_space(8.);
         ui.strong(CLOSE_OLDER);
