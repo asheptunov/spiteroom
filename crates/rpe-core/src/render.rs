@@ -425,6 +425,9 @@ pub struct WorkingImage {
     origin: (f32, f32),
     /// `width * height` linear camera-RGB triples, row-major (pre white-balance).
     cam: Vec<[f32; 3]>,
+    /// Whole-ROI, pre-edit scene measurements shared across slider drags.
+    /// Computed on the sensor grid, independent of this head's region or scale.
+    scene_anchors: scene_tone::Anchors,
     /// Full-roi quarter-resolution denoise planes for full-resolution heads.
     /// Amount-dependent filtering/application remains in the tail.
     denoise: Option<denoise::DenoisePlanes>,
@@ -1984,6 +1987,8 @@ fn build_working(
 
     let frame = Frame::new(raw);
     let period = frame.cfa_period();
+    let scene_anchors =
+        scene_tone::Anchors::sample(&frame, full_roi, raw.metadata.wb_coeffs, cancel)?;
 
     // Edit-invariant full-roi denoise planes. Region heads retain the same
     // anchored planes as whole-frame heads, so NR adds no spatial padding.
@@ -2036,6 +2041,7 @@ fn build_working(
             (y0 - full_roi.1) as f32 / ds as f32,
         ),
         cam,
+        scene_anchors,
         denoise,
         ai_plate: None,
     })

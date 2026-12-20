@@ -1,25 +1,58 @@
-//! Offline whole-frame preview candidate for #492. This path does not read
-//! or write a new process version. It is deliberately unavailable to catalog,
-//! mask, export and region callers until shared frame statistics are defined.
+//! Frame-relative Highlights and Shadows (#492). Measure the full sensor ROI
+//! once per cached head, even for regions. Only the slider weights need to
+//! change when the user edits a photo.
 
 use super::{
-    effective_wb, smoothstep, CpuRenderer, DecodedRaw, DevelopSettings, RenderedImage, WorkingImage,
+    is_cancelled, smoothstep, AtomicBool, CpuRenderer, DecodedRaw, DevelopSettings, Frame,
+    RenderedImage, WorkingImage,
 };
 
-/// Relative log-energy anchors. A single positive gain per camera triple
-/// preserves channel ratios and operates before display clipping.
-struct Curve {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Anchors {
+    wb: [f32; 3],
     low: f32,
     high: f32,
-    lift: f32,
-    recover: f32,
+    contrast: f32,
 }
 
-impl Curve {
-    fn fit(mut stops: Vec<f32>, highlights: f32, shadows: f32) -> Option<Self> {
-        if stops.is_empty() {
-            return None;
+impl Anchors {
+    pub(super) fn sample(
+        frame: &Frame<'_>,
+        (x0, y0, w, h): (usize, usize, usize, usize),
+        coeffs: [f32; 4],
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Self> {
+        // Sample a complete CFA period even on X-Trans. Stratify in two
+        // dimensions so narrow frames and periodic row strides don't bias
+        // the percentiles. Only this temporary vector scales with grid size.
+        let block = frame.cfa_period().max(4).min(w).min(h).max(1);
+        let count = |size: usize| (size / block).clamp(1, 128);
+        let (nx, ny) = (count(w), count(h));
+        // Center a block within each stratum, including one-block frames.
+        let offset =
+            |i: usize, n: usize, size: usize| i * size / n + (size / n).saturating_sub(block) / 2;
+        let wb = [coeffs[0], coeffs[1], coeffs[2]].map(|gain| {
+            if gain.is_finite() && gain > 0. {
+                gain
+            } else {
+                1.
+            }
+        });
+        let mut samples = Vec::with_capacity(nx * ny);
+        for j in 0..ny {
+            if is_cancelled(cancel) {
+                return None;
+            }
+            let y = y0 + offset(j, ny, h);
+            for i in 0..nx {
+                let x = x0 + offset(i, nx, w);
+                samples.push(stops(frame.demosaic_block(x, y, block), wb));
+            }
         }
+        (!is_cancelled(cancel)).then(|| Self::fit(samples, wb))
+    }
+
+    fn fit(mut stops: Vec<f32>, wb: [f32; 3]) -> Self {
         stops.sort_unstable_by(f32::total_cmp);
         let last = stops.len() - 1;
         let low = stops[last / 10];
@@ -33,17 +66,50 @@ impl Curve {
         // Separate the ramps as their slopes grow so combined recovery
         // cannot invert the response on dark, high-contrast frames.
         let low = low.clamp(-7.5, -5.75).min(high - 4. * contrast);
-        Some(Self {
+        Self {
+            wb,
             low,
             high,
-            lift: (shadows * 0.01).clamp(-1., 1.) * (0.53 + 1.65 * contrast),
-            recover: (highlights * 0.01).clamp(-1., 1.) * (0.37 + 0.8 * contrast),
+            contrast,
+        }
+    }
+
+    fn curve(self, highlights: f32, shadows: f32) -> Curve {
+        Curve {
+            anchors: self,
+            lift: (shadows * 0.01).clamp(-1., 1.) * (0.53 + 1.65 * self.contrast),
+            recover: (highlights * 0.01).clamp(-1., 1.) * (0.37 + 0.8 * self.contrast),
+        }
+    }
+}
+
+/// A single positive gain per camera triple preserves channel ratios. The
+/// anchor measurement and the pixel evaluation share the same as-shot WB.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Curve {
+    anchors: Anchors,
+    lift: f32,
+    recover: f32,
+}
+
+impl Curve {
+    pub(super) fn for_head(head: &WorkingImage, settings: &DevelopSettings) -> Option<Self> {
+        (settings.highlights != 0. || settings.shadows != 0.).then(|| {
+            head.scene_anchors
+                .curve(settings.highlights, settings.shadows)
         })
     }
 
+    /// Apply after noise reduction, before user white balance and exposure.
+    #[inline]
+    pub(super) fn apply(&self, camera: [f32; 3]) -> [f32; 3] {
+        let gain = self.gain(stops(camera, self.anchors.wb));
+        camera.map(|v| v * gain)
+    }
+
     fn gain(&self, ev: f32) -> f32 {
-        let bright = smoothstep(self.high - 2.7, self.high + 1.2, ev);
-        let dark = 1. - smoothstep(self.low - 0.8, self.low + 3.8, ev);
+        let bright = smoothstep(self.anchors.high - 2.7, self.anchors.high + 1.2, ev);
+        let dark = 1. - smoothstep(self.anchors.low - 0.8, self.anchors.low + 3.8, ev);
         (bright * self.recover + dark * self.lift).exp2()
     }
 }
@@ -72,21 +138,12 @@ pub fn preview(
     {
         return None;
     }
-    if settings.highlights == 0. && settings.shadows == 0. {
+    let Some(curve) = Curve::for_head(head, settings) else {
         return cpu.render_working(head, raw, settings, None);
-    }
-    let wb = effective_wb(raw, settings, &cpu.calibration);
-    let samples = head
-        .cam
-        .iter()
-        .step_by(head.cam.len().div_ceil(65536).max(1))
-        .map(|&rgb| stops(rgb, wb))
-        .collect();
-    let curve = Curve::fit(samples, settings.highlights, settings.shadows)?;
+    };
     let mut adjusted = head.clone();
     for rgb in &mut adjusted.cam {
-        let k = curve.gain(stops(*rgb, wb));
-        *rgb = rgb.map(|x| x * k);
+        *rgb = curve.apply(*rgb);
     }
     let base = DevelopSettings {
         highlights: 0.,
@@ -98,7 +155,83 @@ pub fn preview(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        tests::{synth_raw, XTRANS},
+        RenderParams,
+    };
     use super::*;
+
+    #[test]
+    fn anchors_match_across_regions_scales_and_exposure_drags() {
+        // The black surround lies outside the active area. The small
+        // region has only dark pixels but must use the bright half too.
+        let mut raw = synth_raw(
+            240,
+            160,
+            4096,
+            [2., 1., 1.5, 1.],
+            Some([60, 32, 120, 96]),
+            |x, y| {
+                if !(60..180).contains(&x) || !(32..128).contains(&y) {
+                    0
+                } else if x < 120 {
+                    32
+                } else {
+                    2048
+                }
+            },
+        );
+        let cpu = CpuRenderer::default();
+        let mut settings = DevelopSettings {
+            highlights: -100.,
+            shadows: 100.,
+            ..Default::default()
+        };
+        for pattern in ["RGGB", XTRANS] {
+            raw.metadata.cfa_pattern = pattern.into();
+            let full = cpu
+                .working_image(&raw, &RenderParams::full(), None)
+                .unwrap();
+            let reference = Curve::for_head(&full, &settings).unwrap();
+            assert_eq!(reference.anchors.high, stops([0.5; 3], [2., 1., 1.5]));
+            assert!(reference.apply([0.5; 3])[0] < 0.5);
+            assert!(reference.apply([1. / 128.; 3])[0] > 1. / 128.);
+            assert!(Curve::for_head(&full, &DevelopSettings::default()).is_none());
+            for downsample in [1, 2, 3, 7] {
+                for region in [None, Some((6, 12, 36, 48))] {
+                    let params = RenderParams { downsample, region };
+                    let head = cpu.working_image(&raw, &params, None).unwrap();
+                    for ev in [-3., 0., 3.] {
+                        settings.exposure = ev;
+                        assert_eq!(Curve::for_head(&head, &settings), Some(reference));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tiny_frames_allow_cancellation_and_preserve_signed_color_ratios() {
+        // The bright surround must not affect an ROI smaller than a block.
+        let raw = synth_raw(4, 4, 4096, [1.; 4], None, |x, y| {
+            if x < 2 && y < 2 {
+                128
+            } else {
+                4096
+            }
+        });
+        let frame = Frame::new(&raw);
+        let sample = |cancel| Anchors::sample(&frame, (0, 0, 2, 2), [1.; 4], cancel);
+        let flag = AtomicBool::new(true);
+        assert!(sample(Some(&flag)).is_none());
+        let curve = sample(None).unwrap().curve(-100., 100.);
+        assert_eq!(curve.anchors.high, -5.);
+        let [r, g, b] = curve.apply([0.25, 0.125, -0.0625]);
+        assert!(0. < r && r < 0.25);
+        assert_eq!(r, 2. * g);
+        assert_eq!(r, -4. * b);
+        assert_eq!(curve.apply([0.; 3]), [0.; 3]);
+    }
 
     #[test]
     fn all_signs_monotone_and_bounded() {
@@ -109,7 +242,7 @@ mod tests {
                     .collect();
                 for h in [-100., 0., 100.] {
                     for s in [-100., 0., 100.] {
-                        let curve = Curve::fit(stops.clone(), h, s).unwrap();
+                        let curve = Anchors::fit(stops.clone(), [1.; 3]).curve(h, s);
                         let mut prev = 0.;
                         for i in -1600..=400 {
                             let ev = i as f32 / 100.;
@@ -128,13 +261,15 @@ mod tests {
         let mut frame = vec![-6.; 50];
         frame.extend([-2.; 50]);
         frame.extend([-16., 5.]);
-        let hi = Curve::fit(frame.clone(), -100., 0.).unwrap();
-        let sh = Curve::fit(frame.clone(), 0., 100.).unwrap();
+        let anchors = Anchors::fit(frame.clone(), [1.; 3]);
+        let hi = anchors.curve(-100., 0.);
+        let sh = anchors.curve(0., 100.);
         assert_eq!(hi.gain(-6.), 1.);
         assert!(hi.gain(-2.) < 1.);
         assert_eq!(sh.gain(-2.), 1.);
         assert!(sh.gain(-6.) > 1.);
-        let shifted = Curve::fit(frame.iter().map(|v| v + 2.).collect(), -100., 0.).unwrap();
+        let shifted =
+            Anchors::fit(frame.iter().map(|v| v + 2.).collect(), [1.; 3]).curve(-100., 0.);
         assert!((hi.gain(-2.) - shifted.gain(0.)).abs() < 1e-6);
         assert!(hi.gain(stops([0.; 3], [1.; 3])).is_finite());
     }

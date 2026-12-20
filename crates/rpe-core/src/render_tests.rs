@@ -192,7 +192,7 @@ use crate::metadata::{ImageMetadata, Orientation};
 const IDENTITY_CM: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 /// Build a synthetic RGGB raw with per-pixel sample values from `fill`.
-fn synth_raw(
+pub(super) fn synth_raw(
     w: usize,
     h: usize,
     white: u32,
@@ -1513,7 +1513,7 @@ fn uniform_mosaic_renders_neutral_gray() {
 
 /// Canonical Fuji X-Trans 6×6 mosaic (row-major), same string the metadata
 /// tests use; here it drives the generalized render path.
-const XTRANS: &str = "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG";
+pub(super) const XTRANS: &str = "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG";
 
 #[test]
 fn xtrans_uniform_mosaic_renders_neutral_gray() {
