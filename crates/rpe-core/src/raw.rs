@@ -13,6 +13,10 @@ use rawler::{RawImage, RawImageData};
 use crate::error::{CoreError, Result};
 use crate::metadata::{GpsCoord, ImageMetadata, Orientation};
 
+#[path = "raw_dng.rs"]
+mod dng;
+pub use dng::dng_baseline_exposure;
+
 /// Lower-cased set of file extensions we recognize as decodable RAWs, sourced
 /// directly from the decoder backend so the catalog stays in lockstep with what
 /// can actually be decoded (ARW, CR2/CR3, NEF, RAF, DNG, ORF, RW2, …).
