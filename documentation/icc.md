@@ -1,8 +1,9 @@
 # RGB output, display and soft proofing
 
 `rpe-icc` provides the headless transform boundary for #296. The crate takes
-explicit profile bytes and packed floating-point rows. It does no file I/O or
-display discovery. The CLI selects a profile for a single export. Develop
+explicit profile bytes and packed floating-point rows. The optional
+`system-display` feature provides a separate monitor lookup for the GUI.
+The CLI selects a profile for a single export. Develop
 keeps its own display and soft-proof selections in memory for the session.
 
 ## Preview a display or proof profile
@@ -17,17 +18,41 @@ is off.
 2. Use **Proof intent** to select relative colorimetric or perceptual
    mapping into the proof profile. A profile missing the requested
    mapping leaves the previous selection in place.
-3. Enable **Manual display conversion** and choose the display profile
-   only for a window whose colors are unmanaged. Select **Use sRGB** to
-   return to the default while keeping the proof selection.
+3. Enable **Manual display conversion** only for an unmanaged window.
+   On Windows or macOS, select **Use this display’s profile** to check
+   the display containing most of the window. Repeat after moving the
+   window to another display or changing its profile. **Choose display
+   profile…** still opens the file picker for ICC or ICM files.
+   **Use sRGB** returns to the default and keeps the proof selection.
 
-Windows uses a native file dialog and macOS uses an Open panel for ICC
-and ICM files. Neither path reads the OS-assigned monitor profile or
-tracks monitor changes. Check display management separately on each
-platform before using manual conversion. On Windows check whether
-automatic color management is active for this window. On macOS check
-the window's color space and ColorSync conversion. Leave sRGB selected
-if unsure. A second display conversion can distort the preview.
+Leave sRGB selected if unsure. A second conversion can distort the
+preview. The lookup reads the profile supplied by the system at the
+time of the request. It does not detect whether this window already
+receives automatic color management. A missing or incompatible profile
+leaves both previous selections active.
+
+- On Windows, [MonitorFromWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-monitorfromwindow)
+  selects the intersecting monitor. The worker asks
+  [GetICMProfileW](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-geticmprofilew)
+  for the current profile of that display device. Automatic lookup
+  accepts a regular ICC or ICM file in the local Windows color directory.
+  [Advanced Color](https://learn.microsoft.com/en-us/windows/win32/wcs/advanced-color-icc-profiles)
+  can change which profile Windows reports. Keep sRGB if the system
+  manages the window’s colors.
+- On macOS, the [window’s screen](https://developer.apple.com/documentation/appkit/nswindow/screen)
+  supplies the display color space. The app copies its
+  [ICC data](https://developer.apple.com/documentation/appkit/nscolorspace/iccprofiledata)
+  on the main thread when available. Check the window’s color space
+  and ColorSync conversion separately. The display profile can differ
+  from the color space used by the window server.
+
+To verify manually on Windows, use two displays with different profiles
+in Color Management. Check the displayed filename on each, including
+after dragging the window across the boundary and repeating the lookup.
+On macOS, check the reported color space against each display’s profile
+in ColorSync Utility. Move the window and repeat the lookup. On both
+platforms, confirm that moving alone leaves the selection unchanged,
+proofing remains active and **Use sRGB** clears display conversion.
 
 Both sides of a comparison use the same transform. The preview worker
 reuses the decoded RAW and demosaic head. A managed preview renders a

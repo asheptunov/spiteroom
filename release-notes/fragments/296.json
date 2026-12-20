@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "Preview colors with Display and soft proof, then choose Use proof profile in Export to convert JPEGs and embed the profile."
+  "summary": "Preview colors with your display’s profile and soft proofing, then convert JPEGs to the proof profile and embed it in Export."
 }

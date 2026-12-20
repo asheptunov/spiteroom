@@ -10,5 +10,25 @@ description = "Headless ICC display, output and RGB proof transforms for Spitero
 moxcms.workspace = true
 thiserror.workspace = true
 
+[features]
+system-display = ["dep:raw-window-handle", "dep:windows-sys", "dep:objc2", "dep:objc2-app-kit"]
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+raw-window-handle = { version = "0.6.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", optional = true, features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_ColorSystem",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6.4", optional = true }
+objc2-app-kit = { version = "0.3.2", optional = true, default-features = false, features = [
+    "std", "NSResponder", "NSView", "NSWindow", "NSScreen", "NSColorSpace",
+] }
+
 [lints]
 workspace = true

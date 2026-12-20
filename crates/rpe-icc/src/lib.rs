@@ -1,6 +1,10 @@
 //! Headless ICC transforms on packed, encoded floating-point RGB.
 //! Compile a transform once and share it across rows and render workers.
-//! No file access, profile discovery, quantization or implicit profile fallback.
+//! Transforms do no file access, profile discovery or implicit profile fallback.
+//! Desktop callers can separately request a snapshot of a display profile.
+
+#[cfg(all(feature = "system-display", any(windows, target_os = "macos")))]
+pub mod monitor;
 
 use moxcms::{ColorProfile, Layout, RenderingIntent, TransformF32Executor, TransformOptions};
 use std::sync::Arc;

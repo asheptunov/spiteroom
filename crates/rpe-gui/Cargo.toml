@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 rpe-core.workspace = true
-rpe-icc.workspace = true
+rpe-icc = { workspace = true, features = ["system-display"] }
 rpe-catalog.workspace = true
 rpe-update.workspace = true
 rpe-diagnostics.workspace = true
