@@ -1,4 +1,5 @@
 use super::*;
+pub(super) use crate::test_support::XTRANS;
 
 #[test]
 fn histogram_buckets_correctly() {
@@ -1510,10 +1511,6 @@ fn uniform_mosaic_renders_neutral_gray() {
         );
     }
 }
-
-/// Canonical Fuji X-Trans 6×6 mosaic (row-major), same string the metadata
-/// tests use; here it drives the generalized render path.
-pub(super) const XTRANS: &str = "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG";
 
 #[test]
 fn xtrans_uniform_mosaic_renders_neutral_gray() {

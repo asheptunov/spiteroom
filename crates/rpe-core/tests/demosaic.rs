@@ -1,10 +1,12 @@
 //! Native synthetic CFA charts and byte-exact crop comparisons for #497.
 
-use rpe_core::{render::demosaic, CpuRenderer, DecodedRaw, RenderParams, WorkingImage};
+use rpe_core::{
+    color, micro, render::demosaic, test_support::XTRANS, CpuRenderer, DecodedRaw, DevelopSettings,
+    RenderParams, WorkingImage,
+};
 use std::{sync::atomic::AtomicBool, time::Instant};
 
 // Both native starting phases reported by the decoder for supported Fuji files.
-const XTRANS: &str = "GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
 const XTRANS_SHIFTED: &str = "RBGBRGGGRGGBGGBGGRBRGRBGGGBGGRGGRGGB";
 const PATTERNS: [&str; 6] = ["RGGB", "GRBG", "GBRG", "BGGR", XTRANS, XTRANS_SHIFTED];
 const W: usize = 192;
@@ -60,7 +62,7 @@ fn feather(x: usize, y: usize) -> Rgb {
 }
 
 #[test]
-fn absolute_phase_measured_samples_and_region_seams() {
+fn absolute_phase_measured_texture_samples_and_region_seams() {
     for pattern in PATTERNS {
         let raw = mosaic(pattern, feather);
         let full = trial(&raw, RenderParams::full());
@@ -277,6 +279,115 @@ fn synthetic_detail_tradeoffs() {
             if name == "zipper" {
                 assert!(after.zipper < 0.01, "{pattern} {after:?}");
             }
+            if pattern.len() == 36 && matches!(name, "equal_green" | "saturated" | "zipper") {
+                assert!(
+                    after.luma < 0.001 && after.chroma < 0.001 && after.zipper < 0.001,
+                    "{pattern} {name} {after:?}"
+                );
+            }
+        }
+    }
+}
+
+// Independent triangular noise on raw samples, before the as-shot gains.
+fn noisy(pattern: &str, sigma: f32, fill: Chart) -> DecodedRaw {
+    let mut raw = mosaic(pattern, fill);
+    let mut rng = 529u32;
+    let mut random = || {
+        rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        rng as f32 / u32::MAX as f32
+    };
+    for sample in &mut raw.samples {
+        if *sample > 0 {
+            let n = (random() - random()) * 6f32.sqrt() * sigma;
+            *sample = (f32::from(*sample) + n * 16383.).round().clamp(0., 16383.) as u16;
+        }
+    }
+    raw.metadata.wb_coeffs = [2., 1., 1.5, 1.];
+    raw.metadata.color_matrix = color::invert3(&color::SRGB_TO_XYZ_D65).unwrap();
+    raw
+}
+
+fn neutral(_: usize, _: usize) -> Rgb {
+    [0.21, 0.42, 0.28]
+}
+
+fn fine(x: usize, y: usize) -> Rgb {
+    let l = 0.42 + 0.08 * (x as f32 * 1.14 + y as f32 * 0.4).sin();
+    [l / 2., l, l / 1.5]
+}
+
+#[test]
+fn x_trans_noise_and_fine_structure() {
+    let cpu = CpuRenderer::default();
+    let mut settings = DevelopSettings {
+        color_nr: 0.,
+        luma_nr: 0.,
+        ..Default::default()
+    };
+    settings.sharpen.amount = 0.;
+    let default = |raw: &DecodedRaw| cpu.working_image(raw, &RenderParams::full(), None).unwrap();
+    for pattern in [XTRANS, XTRANS_SHIFTED] {
+        for sigma in [0.004, 0.018] {
+            let flat = noisy(pattern, sigma, neutral);
+            let texture = noisy(pattern, sigma, fine);
+            let measure = |head: WorkingImage, detail: WorkingImage| {
+                let flat_errors = scores(&head, neutral, false);
+                let img = cpu.render_working(&head, &flat, &settings, None).unwrap();
+                let noise = micro::measure(&img).chroma_noise;
+                let detail_errors = scores(&detail, fine, false);
+                (noise, flat_errors, detail_errors)
+            };
+            let before = measure(default(&flat), default(&texture));
+            let after = measure(
+                trial(&flat, RenderParams::full()),
+                trial(&texture, RenderParams::full()),
+            );
+            println!("noise {pattern} sigma={sigma} (Lab, flat, detail) before {before:?} after {after:?}");
+            assert!(after.0 < 0.8 * before.0);
+            assert!(after.1.chroma < 0.95 * before.1.chroma && after.1.luma < 0.95 * before.1.luma);
+            assert!(after.2.luma < 0.5 * before.2.luma && after.2.chroma < 0.5 * before.2.chroma);
+        }
+    }
+}
+
+#[test]
+fn x_trans_weak_detail_and_flat_transitions_share_the_whole_frame_result() {
+    fn weak(x: usize, y: usize) -> Rgb {
+        if x < W / 2 {
+            return neutral(x, y);
+        }
+        let s = 0.42 + 0.02 * (x as f32 * 1.14 + y as f32 * 0.4).sin();
+        [s / 2., s, s / 1.5]
+    }
+    for pattern in [XTRANS, XTRANS_SHIFTED] {
+        let raw = noisy(pattern, 0.002, weak);
+        let head = trial(&raw, RenderParams::full());
+        let base = CpuRenderer::default()
+            .working_image(&raw, &RenderParams::full(), None)
+            .unwrap();
+        let signal = |img: &WorkingImage| {
+            let mut sum = 0.;
+            let mut total = 0.;
+            for y in 8..H - 8 {
+                for x in W / 2 + 8..W - 8 {
+                    let target = f64::from(weak(x, y)[1] - 0.42);
+                    sum += target * f64::from(img.camera_rgb()[y * W + x][1] - 0.42);
+                    total += target * target;
+                }
+            }
+            sum / total
+        };
+        println!(
+            "weak texture projection {pattern} {:.3} -> {:.3}",
+            signal(&base),
+            signal(&head)
+        );
+        assert!((0.7..1.1).contains(&signal(&head)));
+        let crop = trial(&raw, RenderParams::for_region(23, 19, 135, 89));
+        for (j, row) in crop.camera_rgb().chunks(crop.width).enumerate() {
+            let start = (j + 19) * W + 23;
+            assert_eq!(row, &head.camera_rgb()[start..start + crop.width]);
         }
     }
 }

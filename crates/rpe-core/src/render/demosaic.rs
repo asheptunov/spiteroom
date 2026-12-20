@@ -1,10 +1,14 @@
 //! Experimental native-resolution CPU demosaic (#497). No process version
 //! selects this path. See docs/demosaic.md for methodology and limitations.
 
-use super::{build_working, is_cancelled, roi, CpuRenderer, Frame, RenderParams, WorkingImage};
+use super::{
+    build_working, is_cancelled, roi, smoothstep, CpuRenderer, Frame, RenderParams, WorkingImage,
+};
 use crate::{CoreError, DecodedRaw, Result};
 use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
+
+mod flat;
 
 /// Build a trial head for [CpuRenderer::render_working]. Regions are sensor
 /// coordinates relative to the usual pre-orientation render ROI. Crop edges
@@ -72,12 +76,10 @@ struct Axis {
 
 struct Phase {
     own: usize,
+    kernel: Option<flat::Kernel>,
     axes: Vec<Axis>,
     // Neighbors grouped by measured channel, with inverse squared distance.
     taps: [Vec<(isize, f32)>; 3],
-    // X-Trans fallback when no direction is reliable. Two independently
-    // normalized tent filters estimate the low-frequency color difference.
-    low_pass: Vec<(isize, f32)>,
 }
 
 impl Phase {
@@ -96,26 +98,7 @@ impl Phase {
             }
         }
         let mut axes = Vec::new();
-        let mut low_pass = Vec::new();
         if own != 1 {
-            if !frame.bayer {
-                let mut totals = [0.; 3];
-                for v in -RADIUS..=RADIUS {
-                    for u in -RADIUS..=RADIUS {
-                        let color = at(u, v);
-                        if color == own || color == 1 {
-                            let tent = |d: isize| (RADIUS + 1 - d.abs()) as f32;
-                            let weight = tent(u) * tent(v);
-                            totals[color] += weight;
-                            low_pass
-                                .push((v * pitch + u, if color == own { weight } else { -weight }));
-                        }
-                    }
-                }
-                for (_, weight) in &mut low_pass {
-                    *weight /= totals[if *weight > 0. { own } else { 1 }];
-                }
-            }
             for (dx, dy) in [(1isize, 0isize), (0, 1), (1, 1), (1, -1)] {
                 let green = |sign| (1..=2).find(|&k| at(sign * k * dx, sign * k * dy) == 1);
                 if let (Some(left), Some(right)) = (green(-1), green(1)) {
@@ -148,21 +131,22 @@ impl Phase {
         }
         Self {
             own,
+            kernel: (!frame.bayer).then(|| flat::Kernel::new(pitch, at)),
             axes,
             taps,
-            low_pass,
         }
     }
 
     /// Interpolate on opposing green samples. At Bayer sites the two
     /// same-color samples at distance two supply a curvature correction.
     /// Prefer axes whose green endpoints and same-plane samples agree.
-    fn green(&self, data: &[f32], i: usize, bayer: bool, gain: f32) -> f32 {
+    fn green(&self, data: &[f32], i: usize, local: flat::Estimate, gain: f32) -> f32 {
         if self.own == 1 {
             return data[i];
         }
         let at = |offset| data[i.wrapping_add_signed(offset)];
         let (mut sum, mut total) = (0., 0.);
+        let mut quietest = f32::INFINITY;
         for a in &self.axes {
             let (left, right) = (at(-a.left * a.step), at(a.right * a.step));
             if left < 0. || right < 0. {
@@ -171,7 +155,7 @@ impl Phase {
             let mut value =
                 (a.right as f32 * left + a.left as f32 * right) / (a.left + a.right) as f32;
             let mut gradient = (left - right).abs();
-            if bayer {
+            if self.kernel.is_none() {
                 let (lo, hi) = (at(-2 * a.step), at(2 * a.step));
                 if lo >= 0. && hi >= 0. {
                     let curvature = gain * (2. * data[i] - lo - hi);
@@ -191,24 +175,22 @@ impl Phase {
                     gradient += 3. * slope / count;
                 }
             }
+            quietest = quietest.min(gradient);
             let w = a.weight / (0.01 + gradient).powi(2);
             sum += w * value;
             total += w;
         }
-        if !bayer && total > 0. {
+        if self.kernel.is_some() && total > 0. {
             // At high frequencies a single pair can alias badly. Estimate
             // green from the measured channel and a smooth chroma field.
-            let mut difference = 0.;
-            for &(offset, weight) in &self.low_pass {
-                let sample = at(offset);
-                if sample < 0. {
-                    return (sum / total).max(0.);
-                }
-                difference += weight * sample * if weight > 0. { gain } else { 1. };
-            }
+            let difference = local.mean[self.own] * gain - local.mean[1];
             let estimate = data[i] * gain - difference;
             let directional = sum / total;
-            return (directional + (estimate - directional) / (1. + 0.003 * total)).max(0.);
+            // A quiet direction alone also occurs on a flat noisy patch.
+            // Require contrast across it before trusting that direction.
+            let variation = (local.span[self.own] * gain).max(local.span[1]);
+            let edge = smoothstep(0.04, 0.17, variation - 3. * quietest);
+            return (estimate + edge * (directional - estimate)).max(0.);
         }
         if total == 0. {
             // True frame edge: no axis can be supported on both sides.
@@ -238,7 +220,11 @@ impl Phase {
                 if data[j] < 0. {
                     continue;
                 }
-                let weight = spatial / (0.02 + (green[j] - green[i]).abs());
+                let diff = (green[j] - green[i]).abs();
+                let mut weight = spatial / (0.02 + diff);
+                if self.kernel.is_some() {
+                    weight /= 1. + (diff / 0.14).powi(2);
+                }
                 sum += weight * (gains[c] * data[j] - green[j]);
                 total += weight;
             }
@@ -283,6 +269,9 @@ pub(super) fn fill(
             // only the masked or absent area beyond the whole render rectangle.
             let mut data = vec![-1.; (h + 2 * PAD) * pitch];
             let mut green = vec![0.; data.len()];
+            // Temporarily hold the flat/edge blend targets in the output.
+            // Only one extra scalar per X-Trans pixel survives this pass.
+            let mut weights = (!frame.bayer).then(|| vec![0.; rows.len()]);
             let x = |u: usize| (x0 + u).wrapping_sub(PAD);
             let y = |v: usize| (y0 + v).wrapping_sub(PAD);
             for v in 0..h + 2 * PAD {
@@ -300,7 +289,18 @@ pub(super) fn fill(
                     let i = v * pitch + u;
                     if data[i] >= 0. {
                         let p = &phases[frame.phase(x(u), y(v))];
-                        green[i] = p.green(&data, i, frame.bayer, gains[p.own]);
+                        let local = p
+                            .kernel
+                            .as_ref()
+                            .map_or_else(flat::Estimate::default, |k| k.estimate(&data, i, p.own));
+                        green[i] = p.green(&data, i, local, gains[p.own]);
+                        if let (Some(buf), Some(kernel)) = (&mut weights, &p.kernel) {
+                            if (PAD..PAD + w).contains(&u) && (PAD..PAD + h).contains(&v) {
+                                let j = (v - PAD) * w + u - PAD;
+                                (rows[j], buf[j]) =
+                                    kernel.blend_target(&data, i, local, p.own, green[i]);
+                            }
+                        }
                     }
                 }
             }
@@ -310,7 +310,18 @@ pub(super) fn fill(
                 }
                 for (u, pixel) in row.iter_mut().enumerate() {
                     let i = (v + PAD) * pitch + u + PAD;
-                    *pixel = phases[frame.phase(x0 + u, y0 + v)].rgb(&data, &green, i, gains);
+                    let phase = &phases[frame.phase(x0 + u, y0 + v)];
+                    let weight = weights.as_ref().map_or(0., |buf| buf[v * w + u]);
+                    if weight == 1. {
+                        continue;
+                    }
+                    let target = *pixel;
+                    *pixel = phase.rgb(&data, &green, i, gains);
+                    if weight > 0. {
+                        for (out, mean) in pixel.iter_mut().zip(target) {
+                            *out += weight * (mean - *out);
+                        }
+                    }
                 }
             }
             Some(())

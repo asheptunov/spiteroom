@@ -41,23 +41,36 @@ Bayer and X-Trans mosaics are accepted. Cancellation yields `Ok(None)`.
 Keep experimental heads separate from normal caches. Compare camera RGB
 before spatial edits when testing crop equivalence.
 
-1. Preserve each measured plane exactly after black and white normalization.
+1. Start with each measured plane after black and white normalization.
    Estimate missing green from opposing measured green sites weighted by
    distance and directional gradient. Bayer uses same-plane curvature at
    distance two. X-Trans additionally checks parallel green differences
    to avoid mistaking equal samples on either side of a line for a flat area.
-2. Where X-Trans directions disagree, estimate green using the measured
-   channel and a local color difference. Two independently normalized 9×9
-   tent averages reduce phase bias. Near the physical render boundary use
-   the valid directional estimates or nearby measured green samples.
+2. X-Trans favors a directional estimate only when a quiet direction
+   coincides with contrast in the neighborhood. Otherwise, estimate green
+   from the measured channel and the difference between two independently
+   normalized 9×9 tent averages. Skip samples outside the full render area.
 3. Interpolate red minus green and blue minus green over a 5×5 window,
    weighting spatial distance and green agreement. The sensor's as-shot
    gains put differences on comparable scales. Undo these gains before the
    edit-dependent white balance. Reconstructed channels have a zero floor.
-4. Process 32-row bands with six extra pixels on each side, four for the
+4. On X-Trans, reduce interpolation across strong green transitions. For a
+   pronounced red or blue edge with little change in green, check both
+   colors along the central row and column. Prefer the quieter line if
+   the other crosses an edge. Both colors occur on every X-Trans row and
+   column. This addresses zippering at horizontal and vertical steps.
+5. In low-contrast X-Trans regions, compare the squared differences of
+   adjacent green samples with twice the local green variance. Independent
+   noise has a ratio near one. A lower ratio suggests correlated detail.
+   Blend toward the three 9×9 averages as the ratio rises from 0.24 to 0.64.
+   Fade out this blend as the largest channel standard deviation increases
+   from 0.023 to 0.045 of sensor range. This step can average the measured
+   channel in quiet regions. Bayer and high-contrast texture retain it.
+6. Process 32-row bands with six extra pixels on each side, four for the
    green estimate and two for color interpolation. Each active band needs
-   two float planes, at most `8 × (width + 12) × 44` bytes plus small phase
-   tables. CFA and black-level lookup use absolute sensor coordinates.
+   two float planes, at most `8 × (width + 12) × 44` bytes, plus small phase
+   tables and one extra float per output pixel in an active X-Trans band.
+   CFA and black-level lookup use absolute sensor coordinates.
    A region boundary never prevents reading real samples from the rest
    of the render area.
 
@@ -68,10 +81,11 @@ with per-site black levels and an odd camera crop origin. They cover all
 four Bayer orders and two X-Trans phases reported by the RAW decoder.
 The trial accepts translations and transposes of the 6×6 X-Trans layout.
 An invalid permutation with the same channel counts is rejected. The tests
-compare requested crops bit for bit
-with matching pixels from a whole trial head, including band joins, narrow
-regions and clipped corners. They also check the measured channel at every
-site, constant colors, cancellation and unsupported inputs.
+compare requested crops bit for bit with matching pixels from a whole
+trial head, including band joins, narrow regions, clipped corners and a
+noisy transition from flat to textured. They also check the measured
+channel on the feather chart, constant colors, cancellation and unsupported
+inputs.
 
 The printed scores are root mean square errors in normalized camera units.
 Lower values are better. The luma proxy is (R + 2G + B) / 4. Chroma combines
@@ -85,10 +99,10 @@ The line, feather, swept-frequency moiré, neutral step and saturated step
 charts test reconstruction against known samples. The equal-green step
 and repeated diagonal stripes deliberately challenge the assumption that
 green describes the local structure. Bayer curvature can overshoot and
-X-Trans smoothing can spread a chromatic edge. The experiment does not
-address sensor noise, bad pixels, camera-specific sampling response or
-optical filtering. Evaluate private RAWs and noisy scenes before considering
-an interactive path.
+X-Trans smoothing can spread a chromatic edge or soften faint texture,
+especially on noisy diagonals. These synthetic inputs cannot establish
+behavior with correlated sensor noise, bad pixels, camera-specific sampling
+response or optical filtering.
 
 ## Synthetic observations
 
@@ -99,25 +113,46 @@ all four Bayer orders and both X-Trans phases.
 
 | Chart and measure | RGGB | X-Trans |
 | --- | --- | --- |
-| Thin vertical lines, luma | 0.04314 → 0.00002 | 0.26363 → 0.00165 |
-| Feather, luma | 0.02153 → 0.01555 | 0.20010 → 0.00645 |
-| Feather, chroma | 0.04094 → 0.02641 | 0.03472 → 0.01005 |
-| Moiré sweep, chroma | 0.10987 → 0.06921 | 0.08311 → 0.05408 |
-| Diagonal stripes, luma | 0.03749 → 0.00002 | 0.30054 → 0.00550 |
-| Neutral edge, zipper | 0.05943 → 0.00001 | 0.00000 → 0.00222 |
-| Saturated edge, chroma | 0.18243 → 0.01032 | 0.26798 → 0.02980 |
-| Saturated edge, zipper | 0.10251 → 0.00088 | 0.00000 → 0.02005 |
-| Equal-green edge, luma | 0.07267 → 0.03992 | 0.00000 → 0.03485 |
+| Thin vertical lines, luma | 0.04314 → 0.00002 | 0.26363 → 0.00002 |
+| Feather, luma | 0.02153 → 0.01555 | 0.20010 → 0.00682 |
+| Feather, chroma | 0.04094 → 0.02641 | 0.03472 → 0.01163 |
+| Moiré sweep, chroma | 0.10987 → 0.06921 | 0.08311 → 0.05615 |
+| Diagonal stripes, luma | 0.03749 → 0.00002 | 0.30054 → 0.00007 |
+| Neutral edge, zipper | 0.05943 → 0.00001 | 0.00000 → 0.00004 |
+| Saturated edge, chroma | 0.18243 → 0.01032 | 0.26798 → 0.00044 |
+| Saturated edge, zipper | 0.10251 → 0.00088 | 0.00000 → 0.00014 |
+| Equal-green edge, luma | 0.07267 → 0.03992 | 0.00000 → 0.00001 |
 
 The X-Trans default blurs a vertical step equally along its length, which
-keeps the zipper score near zero. The trial restores detail but can introduce
-visible variation along the edge. On the equal-green step, even the direction
-of the luma result changes between sensor layouts.
+keeps the zipper score near zero. The trial restores detail while leaving a
+small nonzero zipper residual on these ideal vertical edges.
+
+### Noise and detail
+
+The X-Trans tests also generate a neutral patch and a slanted grating.
+They add independent triangular noise with standard deviation σ before
+as-shot gains of 2, 1 and 1.5. The Lab column measures rendered high-pass
+chroma with sharpening and manual NR disabled. The other errors are in
+linear camera units. Results below use the first X-Trans phase.
+
+| σ | Flat Lab noise | Flat luma RMS | Flat chroma RMS | Grating luma RMS |
+| --- | --- | --- | --- | --- |
+| 0.004 | 0.154 → 0.074 | 0.00067 → 0.00056 | 0.00168 → 0.00138 | 0.04697 → 0.00419 |
+| 0.018 | 0.415 → 0.222 | 0.00303 → 0.00253 | 0.00758 → 0.00621 | 0.04707 → 0.01833 |
+
+An additional weak grating has 0.02 amplitude around 0.42 and σ of
+0.002. Projecting reconstructed green onto the known signal gives −0.048
+for the default and 0.800 for the trial. A score of one means the original
+contrast survived in phase. This check distinguishes retained detail
+from sharp-looking random noise.
+
+### Timing
 
 A local Windows timing check used generated 1152×896 DNGs with a grayscale
 frequency sweep, a 768×768 region at (11, 13), two Rayon workers and test
 profile optimization level 2. Median warm head times across five probe runs
-were 42.82 → 33.68 ms for Bayer, 133.12 → 58.87 ms for the first X-Trans
-phase and 128.38 → 56.68 ms for the second. CPU load
-varied and the probe always timed the default first. Measure again on typical
-camera files and hardware before assuming a speed advantage.
+were 55.92 → 55.28 ms for Bayer, 182.50 → 164.82 ms for the first X-Trans
+phase and 157.06 → 168.34 ms for the second. CPU load varied, other builds
+ran concurrently and the probe always timed the default first. These results
+show no consistent speed advantage. Measure again on typical camera files
+and hardware.
