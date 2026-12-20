@@ -9,7 +9,7 @@ import sys
 
 import numpy as np
 
-from lightroom_corpus import index, read_manifest
+from lightroom_corpus import PROFILE, index, read_manifest
 from tone_registration import mapped_strip, overlap, stage, Unsupported
 
 
@@ -102,13 +102,14 @@ def compare(reference, frames):
                        pixels=n, overlap_pct=100 * w * h / largest, **scores, **frame.alignment)
 
 
-def evaluate(files):
+def evaluate(files, reference="default"):
     with ExitStack() as stack:
         ref = None
         frames = {}
         for name, path in files.items():
             if path is None:
-                raise Unsupported(f"{name or 'Lightroom'} missing default")
+                case = reference if name is None else "default"
+                raise Unsupported(f"{name or 'Lightroom'} missing {case}")
             try:
                 frame = stack.enter_context(stage(path, ref))
             except Unsupported as exc:
@@ -120,7 +121,9 @@ def evaluate(files):
         yield from compare(ref, frames)
 
 
-def measure(root, engines, ids=None):
+def measure(root, engines, ids=None, reference="default"):
+    if reference not in ("default", PROFILE):
+        raise ValueError("unknown reference batch")
     records = read_manifest(root / "manifest.csv")
     selected = set(ids or records)
     if selected - records.keys():
@@ -132,7 +135,7 @@ def measure(root, engines, ids=None):
         raise ValueError("engine and Lightroom directories must differ")
     paths = {}
     for name, folder in folders.items():
-        default = folder / "default"
+        default = folder / (reference if name is None else "default")
         extensions = {".png", ".jpg", ".jpeg"}
         present = {p.stem.upper() for p in default.glob("*") if p.suffix.lower() in extensions}
         errors_found = []
@@ -140,9 +143,10 @@ def measure(root, engines, ids=None):
         if errors_found:
             raise ValueError("\n".join(errors_found))
     for key in sorted(selected):
-        photo = dict(id=key, camera=records[key]["camera"], split=records[key]["split"])
+        photo = dict(id=key, camera=records[key]["camera"], split=records[key]["split"],
+                     reference=reference)
         try:
-            for row in evaluate({name: files.get(key) for name, files in paths.items()}):
+            for row in evaluate({name: files.get(key) for name, files in paths.items()}, reference):
                 yield dict(**photo, **row)
         except Unsupported as exc:
             for engine in engines:
@@ -174,10 +178,13 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("--engine", type=Path, action="append", required=True)
     parser.add_argument("--id", action="append", help="repeat to select a manifest subset")
+    parser.add_argument("--reference", choices=("default", PROFILE), default="default",
+                        help="Lightroom batch to compare with each engine's default renders")
     parser.add_argument("--csv", type=Path, help="create a new local per-photo report")
     args = parser.parse_args()
     try:
-        rows = list(measure(args.root, args.engine, args.id))
+        rows = list(measure(args.root, args.engine, args.id, args.reference))
+        print("Lightroom reference", args.reference)
         if args.csv:
             with args.csv.open("x", encoding="utf-8", newline="") as stream:
                 fields = list(dict.fromkeys(k for row in rows for k in row))

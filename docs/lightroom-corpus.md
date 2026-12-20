@@ -91,3 +91,32 @@ to check registration, slider response, clipping, chroma, edge halos and timing 
 
 For default renders, [compare camera looks](camera-looks.md) on the shared native area of
 two or more variants. Inspect neutral, saturated, skin-like and foliage-like colors by camera and split.
+
+## Match a profile or slider to a smaller reference batch
+
+Use the same originals, lens settings, size and sRGB JPEG preset as the default batch.
+For `Exports/adobe-standard`, switch only the profile to Adobe Standard. Check that
+Adobe Color is absent from the applied look. Its underlying camera profile can also
+be Adobe Standard. If a camera lacks this option, omit its ID for this comparison
+and note the omission locally.
+
+For `dehaze-50`, `dehaze+50`, `vibrance-50` and `vibrance+50`, start each pass
+from the Adobe Color default and change just the named slider. Keep all five
+batches optional. Neither the standard check nor `--extended` requires them.
+
+Repeat `--id` for every expected photo, including any whose export might be missing.
+The checker compares JPEG dimensions with the selected defaults and validates
+Lightroom's Camera Raw metadata when `--settings` is set. It still checks the
+entire RAW inventory. Keep the originals, exports and reports outside Git.
+
+```sh
+python scripts/lightroom_corpus.py PATH_TO_SET --settings --case default --case adobe-standard --id SR001 --id SR002
+python scripts/score_camera_looks.py PATH_TO_SET --reference adobe-standard --engine CAMERA --engine DCP --id SR001 --id SR002
+python scripts/lightroom_corpus.py PATH_TO_SET --settings --case default --case dehaze+50 --case vibrance-50 --id SR001
+python scripts/score_scene_tone.py PATH_TO_SET --engine ENGINE --case dehaze+50 --case vibrance-50 --id SR001
+```
+
+The profile comparison reads each engine's `default` directory and records the selected
+Lightroom reference in each CSV row. No other reference substitutes for a missing
+export. The slider comparison reads the named subdirectory of both the engine and
+Lightroom batches, measuring each change from that renderer's own default.

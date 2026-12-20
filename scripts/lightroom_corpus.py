@@ -10,6 +10,9 @@ from xml.etree import ElementTree
 CASES = ("default", "highlights-100", "shadows+100", "recovery",
          "nr-0", "nr-25", "nr-50", "nr-100")
 EXTRA = ("highlights-50", "shadows+50", "nr-color-0")
+SLIDERS = {"dehaze-50": (-50, 0), "dehaze+50": (50, 0),
+           "vibrance-50": (0, -50), "vibrance+50": (0, 50)}
+PROFILE = "adobe-standard"
 TONE = {
     "default": (0, 0), "highlights-100": (-100, 0), "shadows+100": (0, 100),
     "recovery": (-100, 100), "highlights-50": (-50, 0), "shadows+50": (0, 50),
@@ -69,7 +72,16 @@ def verify_settings(packet, key, case):
     develop = root.find(f".//*[@{crs}RawFileName]")
     if develop is None or Path(develop.get(crs + "RawFileName")).stem.upper() != key:
         raise ValueError("missing or mismatched XMP source ID")
-    if root.find(f".//{crs}Look//*[@{crs}Name='Adobe Color']") is None:
+    # Adobe Color can sit on top of the same Adobe Standard camera profile.
+    # Checking CameraProfile alone would accept a copy of the default export.
+    looks = [node.get(crs + "Name") for node in
+             develop.findall(f".//{crs}Look//*[@{crs}Name]")]
+    if case == PROFILE:
+        standard = ("Adobe Standard", "Adobe Standard v2")
+        if develop.get(crs + "CameraProfile") not in standard or any(
+                name not in standard for name in looks):
+            raise ValueError("expected Adobe Standard without an added look")
+    elif "Adobe Color" not in looks:
         raise ValueError("expected Adobe Color look")
     nr = case.startswith("nr-")
     highlights, shadows = TONE.get(case, (0, 0))
@@ -80,6 +92,11 @@ def verify_settings(packet, key, case):
         "Sharpness": 0 if nr else 40, "LuminanceSmoothing": luma,
         "ColorNoiseReduction": 0 if case == "nr-color-0" else 25,
     }
+    dehaze, vibrance = SLIDERS.get(case, (0, 0))
+    for name, value in (("Dehaze", dehaze), ("Vibrance", vibrance), ("Saturation", 0),
+                        ("Texture", 0), ("Clarity2012", 0)):
+        if case in SLIDERS or case == PROFILE or crs + name in develop.attrib:
+            expected[name] = value
     if luma:
         expected.update(LuminanceNoiseReductionDetail=50, LuminanceNoiseReductionContrast=0)
     if case != "nr-color-0":
@@ -107,8 +124,11 @@ def jpeg_size(path, settings_case=None):
         return image.size
 
 
-def check(root, cases, *, settings=False):
+def check(root, cases, *, settings=False, ids=None):
     rows = read_manifest(root / "manifest.csv")
+    selected = set(ids or rows)
+    if selected - rows.keys():
+        raise ValueError("unknown manifest ID")
     errors = []
     index(root / "RAW", RAW, set(rows), errors)
     groups = Counter((row["camera"], row["split"]) for row in rows.values())
@@ -121,8 +141,17 @@ def check(root, cases, *, settings=False):
         if not expected:
             errors.append(f"{case}: no NR subset selected")
             continue
-        files = index(root / "Exports" / case, {".jpg", ".jpeg"}, expected, errors)
-        print(f"{case}: {len(files)}/{len(expected)} paired")
+        folder = root / "Exports" / case
+        extensions = {".jpg", ".jpeg"}
+        if ids:
+            # Other manifest photos can coexist with a subset (e.g. default).
+            present = {p.stem.upper() for p in folder.glob("*") if p.suffix.lower() in extensions}
+            expected &= selected | present
+        files = index(folder, extensions, expected, errors)
+        files = {k: p for k, p in files.items() if k in selected}
+        if not expected & selected:
+            errors.append(f"{case}: no matching IDs selected")
+        print(f"{case}: {len(files)}/{len(expected & selected)} paired")
         for key, path in files.items():
             try:
                 size = jpeg_size(path, case if settings else None)
@@ -139,15 +168,17 @@ def main():
     parser.add_argument("root", type=Path)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--raw-only", action="store_true", help="check manifest and RAW inventory")
-    group.add_argument("--case", choices=CASES + EXTRA, action="append", help="repeat to check a subset")
+    group.add_argument("--case", choices=CASES + EXTRA + (PROFILE,) + tuple(SLIDERS),
+                       action="append", help="repeat to check a subset")
     group.add_argument("--extended", action="store_true", help="also require midpoint and Color 0 batches")
     parser.add_argument("--settings", action="store_true", help="require Lightroom Classic XMP on each JPEG")
+    parser.add_argument("--id", action="append", help="repeat to select manifest IDs for JPEG checks")
     args = parser.parse_args()
-    if args.raw_only and args.settings:
-        parser.error("--settings needs JPEG exports")
+    if args.raw_only and (args.settings or args.id):
+        parser.error("--settings and --id need JPEG exports")
     try:
         cases = CASES + EXTRA if args.extended else args.case or CASES
-        errors = check(args.root, [] if args.raw_only else cases, settings=args.settings)
+        errors = check(args.root, [] if args.raw_only else cases, settings=args.settings, ids=args.id)
     except (csv.Error, ValueError, OSError, ImportError) as exc:
         parser.error(str(exc))
     for error in errors:

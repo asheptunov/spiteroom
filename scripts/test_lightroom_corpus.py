@@ -69,6 +69,28 @@ class CorpusTest(unittest.TestCase):
             <c:Look><d c:Name="Adobe Color"/></c:Look>
           </d></x>'''
         verify_settings(packet, "SR001", "shadows+50")
+        baseline = packet.replace(b'"+50"', b'"0"').replace(
+            b'<d c:RawFileName', b'<d c:Dehaze="0" c:Vibrance="0" c:Saturation="0" '
+            b'c:Texture="0" c:Clarity2012="0" c:CameraProfile="Adobe Standard v2" c:RawFileName')
+        verify_settings(baseline, "SR001", "default")
+        with self.assertRaisesRegex(ValueError, "Adobe Standard"):
+            verify_settings(baseline, "SR001", "adobe-standard")
+        plain = baseline.replace(b'<c:Look><d c:Name="Adobe Color"/></c:Look>', b'')
+        verify_settings(plain, "SR001", "adobe-standard")
+        verify_settings(plain.replace(b"Standard v2", b"Standard"), "SR001", "adobe-standard")
+        with self.assertRaisesRegex(ValueError, "Adobe Standard"):
+            verify_settings(plain.replace(b"Standard v2", b"Neutral"), "SR001", "adobe-standard")
+        with self.assertRaisesRegex(ValueError, "Adobe Color"):
+            verify_settings(plain, "SR001", "default")
+        for slider in ("Dehaze", "Vibrance"):
+            for sign in ("+", "-"):
+                edited = baseline.replace(f'{slider}="0"'.encode(), f'{slider}="{sign}50"'.encode())
+                case = slider.lower() + sign + "50"
+                verify_settings(edited, "SR001", case)
+                with self.assertRaisesRegex(ValueError, slider):
+                    verify_settings(baseline, "SR001", case)
+                with self.assertRaisesRegex(ValueError, slider):
+                    verify_settings(edited, "SR001", "default")
         with self.assertRaisesRegex(ValueError, "source ID"):
             verify_settings(packet, "SR002", "shadows+50")
         with self.assertRaisesRegex(ValueError, "Shadows2012"):
@@ -80,6 +102,19 @@ class CorpusTest(unittest.TestCase):
         verify_settings(nr.replace(b'"25"', b'"0"'), "SR001", "nr-color-0")
         with self.assertRaisesRegex(ValueError, "LuminanceNoiseReductionDetail"):
             verify_settings(nr.replace(b'Smoothing="0"', b'Smoothing="25"'), "SR001", "nr-25")
+
+    def test_small_profile_batch_paired_with_complete_defaults(self):
+        folder = self.root / "Exports/adobe-standard"
+        folder.mkdir()
+        cases = ["default", "adobe-standard"]
+        self.assertEqual(check(self.root, cases, ids=["SR001"]), ["adobe-standard: missing SR001"])
+        Image.new("RGB", (24, 16)).save(folder / "SR001.jpg")
+        self.assertEqual(check(self.root, cases, ids=["SR001"]), [])
+        self.assertEqual(check(self.root, cases), ["adobe-standard: missing SR002"])
+        with self.assertRaisesRegex(ValueError, "unknown manifest"):
+            check(self.root, cases, ids=["SR999"])
+        Image.new("RGB", (23, 16)).save(folder / "SR001.jpg")
+        self.assertIn("dimensions", check(self.root, cases, ids=["SR001"])[0])
 
     def test_bad_inputs(self):
         (self.root / "RAW/SR002.dng").write_bytes(b"duplicate")
