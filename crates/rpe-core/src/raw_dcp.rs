@@ -22,7 +22,7 @@ pub fn dcp_input(path: &Path, metadata: &ImageMetadata) -> Result<CameraInput> {
 /// native camera at the same path. DNG input comes entirely from the root IFD.
 pub fn probe_dcp_input(path: &Path, frame: usize) -> Result<CameraInput> {
     read_input(path, |decoder, src| {
-        let metadata = super::probe_metadata(decoder, src, frame)?;
+        let metadata = super::metadata_probe::probe_metadata(decoder, src, frame)?;
         native_input(&metadata.make, &metadata.model, metadata.wb_coeffs)
     })
 }

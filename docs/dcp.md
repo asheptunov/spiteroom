@@ -21,6 +21,25 @@ Supply the full DNG UniqueCameraModel. Comparison trims outer whitespace and
 ignores ASCII case. The model name alone in a RAW catalog may omit the make.
 Check compatibility before using a profile. Never infer compatibility from the filename.
 
+## Choose a profile in Develop
+
+Open a RAW photo in a saved catalog. Select **Use V2…** if the active version
+still uses V1. Review the catalog compatibility warning before confirming.
+Select **Import DCP…** and choose a standalone camera profile that matches
+the RAW. This applies it to the current version and saves a local copy.
+Use **Profile** to switch among compatible profiles. **Clear profile** returns
+to Camera default and keeps the local copy for history and other photos.
+
+When pasting edits that include a local profile, incompatible cameras and V1
+versions are skipped. Exclude the profile to copy the other adjustments.
+If the stored file goes missing, import the same original again. Keep the
+`dcp-profiles` folder with the catalog when moving it between machines.
+
+A DCP describes a camera transform and can include a look and tone curve.
+Additional creative adjustments from an XMP profile are not included. Compare
+brightness and saturation after switching profiles, especially when the DCP
+has no tone curve. Spiteroom ships no third-party profile files.
+
 ## Bind a local profile to one edit
 
 Use the following commands from the workspace root, substituting the catalog,
