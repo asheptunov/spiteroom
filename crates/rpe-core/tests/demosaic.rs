@@ -1,5 +1,8 @@
 //! Native synthetic CFA charts and byte-exact crop comparisons for #497.
 
+#[path = "demosaic/signed.rs"]
+mod signed;
+
 use rpe_core::{
     color, micro, render::demosaic, test_support::XTRANS, AiPlate, CpuRenderer, DecodedRaw,
     DevelopSettings, Mask, MaskGeometry, RangeMask, RenderParams, Renderer, WorkingImage,

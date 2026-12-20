@@ -60,11 +60,11 @@ impl Kernel {
                 continue;
             }
             let plane = &self.planes[c];
-            let (mut lo, mut hi) = (f32::INFINITY, 0.0f32);
+            let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
             let (mut weight, mut sum, mut square) = (0., 0., 0.);
             for &(offset, w) in plane {
                 let value = at(offset);
-                if value >= 0. {
+                if value != super::OUTSIDE {
                     sum += w * value;
                     square += w * value * value;
                     weight += w;
@@ -87,7 +87,7 @@ impl Kernel {
         let (mut energy, mut count) = (0., 0.);
         for &(a, b) in &self.adjacent {
             let (u, v) = (at(a), at(b));
-            if u >= 0. && v >= 0. {
+            if u != super::OUTSIDE && v != super::OUTSIDE {
                 energy += (u - v).powi(2);
                 count += 1.;
             }
@@ -118,10 +118,10 @@ impl Kernel {
         let mut span = [0.0f32; 2];
         for (axis, lines) in self.lines.iter().enumerate() {
             for (channel, line) in lines.iter().enumerate() {
-                let (mut lo, mut hi, mut count) = (f32::INFINITY, 0.0f32, 0.);
+                let (mut lo, mut hi, mut count) = (f32::INFINITY, f32::NEG_INFINITY, 0.);
                 for &offset in line {
                     let v = data[i.wrapping_add_signed(offset)];
-                    if v >= 0. {
+                    if v != super::OUTSIDE {
                         means[axis][channel] += v;
                         count += 1.;
                         lo = lo.min(v);

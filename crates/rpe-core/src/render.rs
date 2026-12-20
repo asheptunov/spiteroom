@@ -435,7 +435,8 @@ pub struct WorkingImage {
 
 impl WorkingImage {
     /// Read-only access to the linear camera-RGB head for auxiliary passes
-    /// such as AI denoise plate generation.
+    /// such as AI denoise plate generation. Edge-aware heads retain signed
+    /// samples around black until filtering. AI uses the standard head.
     pub fn camera_rgb(&self) -> &[[f32; 3]] {
         &self.cam
     }
@@ -919,6 +920,13 @@ impl<'a> Frame<'a> {
         let p = self.phase(x, y);
         let s = self.samples[y * self.width + x] as f32;
         (s - self.black[p]).max(0.0) * self.inv_range[p]
+    }
+
+    /// Keep the negative half of sensor noise when estimating local statistics.
+    #[inline]
+    fn signed_at(&self, x: usize, y: usize) -> f32 {
+        let p = self.phase(x, y);
+        (self.samples[y * self.width + x] as f32 - self.black[p]) * self.inv_range[p]
     }
 
     /// Full-resolution color reconstruction at absolute pixel (x, y). For a

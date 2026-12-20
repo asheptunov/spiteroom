@@ -12,6 +12,13 @@ average for X-Trans at full resolution. Older V1 and V2 edits retain their
 existing previews and exports. The first preview after enabling the option
 can take longer because it reconstructs individual sensor samples.
 
+With **Recover fine detail** on, samples below the camera's per-site black
+level stay signed during reconstruction and preview reduction. This lets
+positive and negative read noise cancel in dark areas before denoising.
+Only missing neighbors are excluded at the edges of the active area.
+Interpolation limits dark undershoot to the darkest contributing sample
+or zero, whichever is lower. The standard reconstruction is unchanged.
+
 ## Reproduce
 
 From the repository root, run the synthetic charts and the optional local

@@ -71,6 +71,8 @@ fn x_trans(pattern: &[u8]) -> bool {
 }
 
 const BAND: usize = 32;
+// Every finite sensor value, including -1, can be a real measurement.
+const OUTSIDE: f32 = f32::NEG_INFINITY;
 const RADIUS: isize = 4;
 const PAD: usize = 2 + RADIUS as usize; // interpolation plus its green guide
 
@@ -155,17 +157,21 @@ impl Phase {
         let at = |offset| data[i.wrapping_add_signed(offset)];
         let (mut sum, mut total) = (0., 0.);
         let mut quietest = f32::INFINITY;
+        // Allow dark green measurements, but keep curvature correction
+        // from inventing a darker undershoot alongside a bright edge.
+        let mut floor = 0.0f32;
         for a in &self.axes {
             let (left, right) = (at(-a.left * a.step), at(a.right * a.step));
-            if left < 0. || right < 0. {
+            if left == OUTSIDE || right == OUTSIDE {
                 continue;
             }
+            floor = floor.min(left).min(right);
             let mut value =
                 (a.right as f32 * left + a.left as f32 * right) / (a.left + a.right) as f32;
             let mut gradient = (left - right).abs();
             if self.kernel.is_none() {
                 let (lo, hi) = (at(-2 * a.step), at(2 * a.step));
-                if lo >= 0. && hi >= 0. {
+                if lo != OUTSIDE && hi != OUTSIDE {
                     let curvature = gain * (2. * data[i] - lo - hi);
                     gradient += curvature.abs();
                     value += 0.25 * curvature;
@@ -174,7 +180,7 @@ impl Phase {
                 let (mut slope, mut count) = (0., 0.);
                 for &offset in &a.green_pairs {
                     let (l, r) = (at(offset), at(offset + a.step));
-                    if l >= 0. && r >= 0. {
+                    if l != OUTSIDE && r != OUTSIDE {
                         slope += (l - r).abs();
                         count += 1.;
                     }
@@ -198,19 +204,20 @@ impl Phase {
             // Require contrast across it before trusting that direction.
             let variation = (local.span[self.own] * gain).max(local.span[1]);
             let edge = smoothstep(0.04, 0.17, variation - 3. * quietest);
-            return (estimate + edge * (directional - estimate)).max(0.);
+            return (estimate + edge * (directional - estimate)).max(floor);
         }
         if total == 0. {
             // True frame edge: no axis can be supported on both sides.
             for &(offset, w) in &self.taps[1] {
                 let v = at(offset);
-                if v >= 0. {
+                if v != OUTSIDE {
+                    floor = floor.min(v);
                     sum += w * v;
                     total += w;
                 }
             }
         }
-        (sum / total).max(0.)
+        (sum / total).max(floor)
     }
 
     /// Interpolate R-G and B-G in as-shot neutral units. Undo the gains
@@ -223,11 +230,13 @@ impl Phase {
                 continue;
             }
             let (mut sum, mut total) = (0., 0.);
+            let mut floor = 0.0f32;
             for &(offset, spatial) in &self.taps[c] {
                 let j = i.wrapping_add_signed(offset);
-                if data[j] < 0. {
+                if data[j] == OUTSIDE {
                     continue;
                 }
+                floor = floor.min(data[j]);
                 let diff = (green[j] - green[i]).abs();
                 let mut weight = spatial / (0.02 + diff);
                 if self.kernel.is_some() {
@@ -236,7 +245,7 @@ impl Phase {
                 sum += weight * (gains[c] * data[j] - green[j]);
                 total += weight;
             }
-            result[c] = ((green[i] + sum / total) / gains[c]).max(0.);
+            result[c] = ((green[i] + sum / total) / gains[c]).max(floor);
         }
         result
     }
@@ -273,9 +282,9 @@ pub(super) fn fill(
             }
             let y0 = y0 + band * BAND;
             let h = rows.len() / w;
-            // Anchor both passes to absolute CFA phase. Negative sentinels mark
-            // only the masked or absent area beyond the whole render rectangle.
-            let mut data = vec![-1.; (h + 2 * PAD) * pitch];
+            // Anchor both passes to absolute CFA phase. The masked area beyond
+            // the render rectangle must not contribute to black-level statistics.
+            let mut data = vec![OUTSIDE; (h + 2 * PAD) * pitch];
             let mut green = vec![0.; data.len()];
             // Temporarily hold the flat/edge blend targets in the output.
             // Only one extra scalar per X-Trans pixel survives this pass.
@@ -288,14 +297,14 @@ pub(super) fn fill(
                 }
                 for u in 0..pitch {
                     if (rx..rx + rw).contains(&x(u)) {
-                        data[v * pitch + u] = frame.norm_at(x(u), y(v));
+                        data[v * pitch + u] = frame.signed_at(x(u), y(v));
                     }
                 }
             }
             for v in PAD - 2..h + PAD + 2 {
                 for u in PAD - 2..pitch - PAD + 2 {
                     let i = v * pitch + u;
-                    if data[i] >= 0. {
+                    if data[i] != OUTSIDE {
                         let p = &phases[frame.phase(x(u), y(v))];
                         let local = p
                             .kernel
