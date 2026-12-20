@@ -97,11 +97,15 @@ pub(super) struct Curve {
 }
 
 impl Curve {
-    pub(super) fn for_head(head: &WorkingImage, settings: &DevelopSettings) -> Option<Self> {
-        (settings.highlights != 0. || settings.shadows != 0.).then(|| {
-            head.scene_anchors
-                .curve(settings.highlights, settings.shadows)
-        })
+    fn for_head(head: &WorkingImage, raw: &DecodedRaw, settings: &DevelopSettings) -> Option<Self> {
+        if settings.highlights == 0. && settings.shadows == 0. {
+            return None;
+        }
+        Some(
+            head.highlight_cache
+                .anchors(raw, None)?
+                .curve(settings.highlights, settings.shadows),
+        )
     }
 
     /// Apply after noise reduction, before user white balance and exposure.
@@ -146,7 +150,7 @@ pub fn preview(
     {
         return None;
     }
-    let Some(curve) = Curve::for_head(head, settings) else {
+    let Some(curve) = Curve::for_head(head, raw, settings) else {
         return cpu.render_working(head, raw, settings, None);
     };
     let mut adjusted = head.clone();
@@ -200,18 +204,18 @@ mod tests {
             let full = cpu
                 .working_image(&raw, &RenderParams::full(), None)
                 .unwrap();
-            let reference = Curve::for_head(&full, &settings).unwrap();
+            let reference = Curve::for_head(&full, &raw, &settings).unwrap();
             assert_eq!(reference.anchors.high, stops([0.5; 3], [2., 1., 1.5]));
             assert!(reference.apply([0.5; 3])[0] < 0.5);
             assert!(reference.apply([1. / 128.; 3])[0] > 1. / 128.);
-            assert!(Curve::for_head(&full, &DevelopSettings::default()).is_none());
+            assert!(Curve::for_head(&full, &raw, &DevelopSettings::default()).is_none());
             for downsample in [1, 2, 3, 7] {
                 for region in [None, Some((6, 12, 36, 48))] {
                     let params = RenderParams { downsample, region };
                     let head = cpu.working_image(&raw, &params, None).unwrap();
                     for ev in [-3., 0., 3.] {
                         settings.exposure = ev;
-                        assert_eq!(Curve::for_head(&head, &settings), Some(reference));
+                        assert_eq!(Curve::for_head(&head, &raw, &settings), Some(reference));
                     }
                 }
             }

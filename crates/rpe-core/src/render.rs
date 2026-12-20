@@ -429,7 +429,6 @@ pub struct WorkingImage {
     cam: Vec<[f32; 3]>,
     /// Whole-ROI, pre-edit scene measurements shared across slider drags.
     /// Computed on the sensor grid, independent of this head's region or scale.
-    scene_anchors: scene_tone::Anchors,
     highlight_cache: scene_mapping::Cache,
     /// At most one reusable pyramid for V2 preview NR. The source camera
     /// buffer and all edit-dependent blends stay separate.
@@ -589,9 +588,9 @@ impl CpuRenderer {
 
     /// Develop a cached [`WorkingImage`] into the viewable sRGB image: white
     /// balance, exposure, color-space, base profile, tone, color, then geometry.
-    /// This is the cheap, settings-dependent *tail* re-run on every edit. Only
-    /// `raw.metadata` is read (never the samples). `cancel` (if tripped) abandons
-    /// the render and returns `None`.
+    /// This is the settings-dependent *tail* re-run on every edit. Pass the
+    /// original RAW. Adaptive tone reads its samples on first use and caches
+    /// the analysis on this head. Cancellation abandons the render.
     pub fn render_working(
         &self,
         working: &WorkingImage,
@@ -2013,8 +2012,6 @@ fn build_working(
 
     let frame = Frame::new(raw);
     let period = frame.cfa_period();
-    let scene_anchors =
-        scene_tone::Anchors::sample(&frame, full_roi, raw.metadata.wb_coeffs, cancel)?;
 
     // Edit-invariant full-roi denoise planes. Region heads retain the same
     // anchored planes as whole-frame heads, so NR adds no spatial padding.
@@ -2067,7 +2064,6 @@ fn build_working(
             (y0 - full_roi.1) as f32 / ds as f32,
         ),
         cam,
-        scene_anchors,
         highlight_cache: Default::default(),
         preview_filter: Default::default(),
         denoise,

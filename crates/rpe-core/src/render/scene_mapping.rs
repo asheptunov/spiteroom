@@ -9,7 +9,10 @@ use std::sync::{Arc, OnceLock};
 /// A completed sensor analysis belongs to a particular input and crop.
 /// Populating it cannot change head equality or the cached camera samples.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Cache(OnceLock<Arc<Plan>>);
+pub(super) struct Cache {
+    plan: OnceLock<Arc<Plan>>,
+    anchors: OnceLock<super::scene_tone::Anchors>,
+}
 
 impl PartialEq for Cache {
     fn eq(&self, _: &Self) -> bool {
@@ -18,12 +21,32 @@ impl PartialEq for Cache {
 }
 
 impl Cache {
+    pub(super) fn anchors(
+        &self,
+        raw: &DecodedRaw,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<super::scene_tone::Anchors> {
+        if let Some(value) = self.anchors.get() {
+            return Some(*value);
+        }
+        if raw.samples.len() < raw.width.checked_mul(raw.height)? || raw.samples.is_empty() {
+            return None;
+        }
+        let value = super::scene_tone::Anchors::sample(
+            &super::Frame::new(raw),
+            super::roi(raw),
+            raw.metadata.wb_coeffs,
+            cancel,
+        )?;
+        Some(*self.anchors.get_or_init(|| value))
+    }
+
     fn resolve(
         head: &WorkingImage,
         raw: &DecodedRaw,
         cancel: Option<&AtomicBool>,
     ) -> Option<Arc<Plan>> {
-        let cache = &head.highlight_cache.0;
+        let cache = &head.highlight_cache.plan;
         if let Some(plan) = cache.get() {
             return Some(Arc::clone(plan));
         }
@@ -65,6 +88,7 @@ impl Mapping {
             return Some(None);
         }
         let mix = smoothstep(0., 1., -h * 0.01);
+        let curve = head.highlight_cache.anchors(raw, cancel)?.curve(h, b);
         let mut reconstruction = None;
         if mix > 0. {
             let plan = Cache::resolve(head, raw, cancel)?;
@@ -74,7 +98,7 @@ impl Mapping {
             }
         }
         Some(Some(Self {
-            curve: head.scene_anchors.curve(h, b),
+            curve,
             reconstruction,
             mix,
         }))
@@ -114,6 +138,35 @@ fn roll_off(rgb: [f32; 3], recovery: f32) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::roll_off;
+
+    #[test]
+    fn measurements_are_lazy_and_cancelled_scans_can_retry() {
+        use super::super::{tests::synth_raw, CpuRenderer, DevelopSettings, RenderParams};
+        use super::AtomicBool;
+        let raw = synth_raw(96, 72, 4096, [1.; 4], None, |_, _| 512);
+        let cpu = CpuRenderer::default();
+        let head = cpu
+            .working_image(&raw, &RenderParams::full(), None)
+            .unwrap();
+        let cache = &head.highlight_cache;
+        let mut edit = DevelopSettings {
+            shadows: 40.,
+            ..Default::default()
+        };
+        cpu.render_working(&head, &raw, &edit, None).unwrap();
+        edit.upgrade_process();
+        cpu.render_working(&head, &raw, &edit, None).unwrap();
+        assert!(cache.anchors.get().is_none());
+        assert!(cache.anchors(&raw, Some(&AtomicBool::new(true))).is_none());
+        assert!(cache.anchors.get().is_none());
+        edit.adaptive_tone = true;
+        cpu.render_working(&head, &raw, &edit, None).unwrap();
+        assert!(cache.anchors.get().is_some());
+        assert!(cache.plan.get().is_none());
+        edit.highlights = -20.;
+        cpu.render_working(&head, &raw, &edit, None).unwrap();
+        assert!(cache.plan.get().is_some());
+    }
 
     #[test]
     fn rolloff_is_continuous_and_preserves_neutral_and_colored_ramps() {
