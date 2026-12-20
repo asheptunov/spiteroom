@@ -59,6 +59,7 @@ use crate::raw::DecodedRaw;
 
 mod chroma;
 pub use chroma::render_chroma_working;
+pub mod demosaic;
 pub mod highlight_recovery;
 mod luma_candidate;
 mod manual;
@@ -570,7 +571,7 @@ impl CpuRenderer {
         params: &RenderParams,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
-        build_working(raw, params, cancel, &self.calibration)
+        build_working::<false>(raw, params, cancel, &self.calibration)
     }
 
     /// Attach or replace the cached AI plate without rebuilding the RAW head.
@@ -741,8 +742,8 @@ impl CpuRenderer {
             }
             _ => (*params, None),
         };
-        let mut working =
-            build_working(raw, &params, None, &self.calibration).expect("uncancelled render");
+        let mut working = build_working::<false>(raw, &params, None, &self.calibration)
+            .expect("uncancelled render");
         if plate.is_some() && !self.set_ai_plate(&mut working, plate) {
             return Err(CoreError::Decode(
                 "AI denoise plate dimensions do not match render".into(),
@@ -1987,7 +1988,7 @@ impl BaseLook {
 /// into normalized linear camera RGB. Depends only on `(raw, params)` — no
 /// [`DevelopSettings`] — which is exactly what lets a [`WorkingImage`] be cached
 /// and reused across edits. Returns `None` if `cancel` is tripped mid-flight.
-fn build_working(
+fn build_working<const EDGE_AWARE: bool>(
     raw: &DecodedRaw,
     params: &RenderParams,
     cancel: Option<&AtomicBool>,
@@ -2036,21 +2037,25 @@ fn build_working(
     }
 
     let mut cam = vec![[0.0f32; 3]; out_w * out_h];
-    cam.par_chunks_mut(out_w).enumerate().for_each(|(oy, row)| {
-        if is_cancelled(cancel) {
-            return;
-        }
-        for (ox, px) in row.iter_mut().enumerate() {
-            // Source camera RGB (linear, normalized). For non-Bayer CFAs the
-            // block window grows to a full pattern period so every downsampled
-            // pixel still sees all three colors.
-            *px = if ds == 1 {
-                frame.demosaic_full_res(x0 + ox, y0 + oy)
-            } else {
-                frame.demosaic_block(x0 + ox * ds, y0 + oy * ds, ds.max(period))
-            };
-        }
-    });
+    if EDGE_AWARE {
+        demosaic::fill(&frame, raw, (x0, y0, out_w), &mut cam, cancel)?;
+    } else {
+        cam.par_chunks_mut(out_w).enumerate().for_each(|(oy, row)| {
+            if is_cancelled(cancel) {
+                return;
+            }
+            for (ox, px) in row.iter_mut().enumerate() {
+                // Source camera RGB (linear, normalized). For non-Bayer CFAs the
+                // block window grows to a full pattern period so every downsampled
+                // pixel still sees all three colors.
+                *px = if ds == 1 {
+                    frame.demosaic_full_res(x0 + ox, y0 + oy)
+                } else {
+                    frame.demosaic_block(x0 + ox * ds, y0 + oy * ds, ds.max(period))
+                };
+            }
+        });
+    }
     if is_cancelled(cancel) {
         return None;
     }

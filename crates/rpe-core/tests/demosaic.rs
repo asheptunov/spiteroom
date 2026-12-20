@@ -1,0 +1,282 @@
+//! Native synthetic CFA charts and byte-exact crop comparisons for #497.
+
+use rpe_core::{render::demosaic, CpuRenderer, DecodedRaw, RenderParams, WorkingImage};
+use std::{sync::atomic::AtomicBool, time::Instant};
+
+// Both native starting phases reported by the decoder for supported Fuji files.
+const XTRANS: &str = "GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
+const XTRANS_SHIFTED: &str = "RBGBRGGGRGGBGGBGGRBRGRBGGGBGGRGGRGGB";
+const PATTERNS: [&str; 6] = ["RGGB", "GRBG", "GBRG", "BGGR", XTRANS, XTRANS_SHIFTED];
+const W: usize = 192;
+const H: usize = 144;
+const LEFT: usize = 5;
+const TOP: usize = 3;
+type Rgb = [f32; 3];
+
+fn mosaic(pattern: &str, fill: impl Fn(usize, usize) -> Rgb) -> DecodedRaw {
+    let (width, height) = (W + LEFT + 7, H + TOP + 5);
+    let period = if pattern.len() == 36 { 6 } else { 2 };
+    let black: Vec<f32> = (0..pattern.len()).map(|i| (30 + i) as f32).collect();
+    let metadata = serde_json::from_value(serde_json::json!({
+        "make":"Test", "model":"Synthetic", "orientation":"Normal", "width":width,
+        "height":height, "cfa_pattern":pattern, "bits_per_sample":14, "white_level":16383,
+        "black_levels":black, "wb_coeffs":[1.,1.,1.,1.], "crop_area":[LEFT,TOP,W,H]
+    }))
+    .unwrap();
+    let mut samples = vec![0; width * height];
+    for y in TOP..TOP + H {
+        for x in LEFT..LEFT + W {
+            let p = (y % period) * period + x % period;
+            let plane = match pattern.as_bytes()[p] {
+                b'R' => 0,
+                b'G' => 1,
+                _ => 2,
+            };
+            let v = fill(x - LEFT, y - TOP)[plane];
+            samples[y * width + x] = (black[p] + (16383. - black[p]) * v).round() as u16;
+        }
+    }
+    DecodedRaw {
+        metadata,
+        width,
+        height,
+        samples,
+        dng_baseline_ev: None,
+        as_shot_estimate: Default::default(),
+    }
+}
+
+fn trial(raw: &DecodedRaw, params: RenderParams) -> WorkingImage {
+    demosaic::working_image(&CpuRenderer::default(), raw, &params, None)
+        .unwrap()
+        .unwrap()
+}
+
+fn feather(x: usize, y: usize) -> Rgb {
+    // Curved barbs, roughly 3 to 7 pixels apart, on a gently tinted surface.
+    let (x, y) = (x as f32, y as f32);
+    let v = 0.48 + 0.28 * ((0.93 + 0.0032 * x) * x + 0.7 * y + 0.0013 * y * y).sin();
+    [v + 0.08, v, v - 0.09]
+}
+
+#[test]
+fn absolute_phase_measured_samples_and_region_seams() {
+    for pattern in PATTERNS {
+        let raw = mosaic(pattern, feather);
+        let full = trial(&raw, RenderParams::full());
+        for (i, pixel) in full.camera_rgb().iter().enumerate() {
+            let (x, y) = (LEFT + i % W, TOP + i / W);
+            let p = raw.metadata.cfa_color_at(y, x).plane();
+            let period = raw.metadata.cfa_dims().0;
+            let black = raw.metadata.black_levels[(y % period) * period + x % period];
+            let sample = raw.samples[y * raw.width + x] as f32;
+            assert_eq!(pixel[p], (sample - black) * (1. / (16383. - black)));
+            assert!(pixel.iter().all(|v| v.is_finite() && *v >= 0.));
+        }
+        // Odd offsets, a one-pixel corner, adjacent slices crossing internal
+        // band boundaries, and clipping to the recommended camera crop.
+        for (x, y, w, h) in [
+            (0, 0, 1, 1),
+            (7, 9, 57, 73),
+            (64, 9, 85, 73),
+            (0, 31, W, 3),
+            (W - 13, H - 39, 32, 54),
+            (W - 1, H - 1, 1, 1),
+        ] {
+            let part = trial(&raw, RenderParams::for_region(x, y, w, h));
+            assert_eq!((part.width, part.height), (w.min(W - x), h.min(H - y)));
+            for (j, line) in part.camera_rgb().chunks(part.width).enumerate() {
+                let first = (y + j) * W + x;
+                assert_eq!(
+                    line,
+                    &full.camera_rgb()[first..first + part.width],
+                    "{pattern} row {j}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn constant_color_preserves_gain_and_ignores_masked_borders() {
+    let expected = [0.21, 0.84, 0.05];
+    for pattern in PATTERNS {
+        let mut raw = mosaic(pattern, |_, _| expected);
+        raw.metadata.wb_coeffs = [1.98, 1., 1.32, 1.];
+        for p in trial(&raw, RenderParams::full()).camera_rgb() {
+            for c in 0..3 {
+                assert!((p[c] - expected[c]).abs() < 0.0003, "{pattern} {p:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rotated_x_trans_tiles_keep_their_sensor_phase() {
+    let pattern: String = (0..36)
+        .map(|i| XTRANS.as_bytes()[((i % 6 + 1) % 6) * 6 + (i / 6 + 4) % 6] as char)
+        .collect();
+    let raw = mosaic(&pattern, feather);
+    let full = trial(&raw, RenderParams::full());
+    let part = trial(&raw, RenderParams::for_region(11, 13, 1, 1));
+    assert_eq!(part.camera_rgb()[0], full.camera_rgb()[13 * W + 11]);
+}
+
+#[test]
+fn rejects_unsupported_inputs_and_honors_cancellation() {
+    let mut raw = mosaic("RGGB", feather);
+    let cpu = CpuRenderer::default();
+    let params = RenderParams::full();
+    let cancelled = AtomicBool::new(true);
+    assert!(
+        demosaic::working_image(&cpu, &raw, &params, Some(&cancelled))
+            .unwrap()
+            .is_none()
+    );
+    let invalid =
+        |raw: &DecodedRaw, params| demosaic::working_image(&cpu, raw, &params, None).is_err();
+    assert!(invalid(
+        &raw,
+        RenderParams {
+            downsample: 2,
+            region: None
+        }
+    ));
+    assert!(invalid(&raw, RenderParams::for_region(0, 0, 0, 1)));
+    // The last tile has the correct channel counts but misplaced R/B sites.
+    for bad in [
+        "",
+        "RRRR",
+        "RGBG",
+        "RGB",
+        "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG",
+    ] {
+        raw.metadata.cfa_pattern = bad.into();
+        assert!(invalid(&raw, params));
+    }
+    raw.metadata.cfa_pattern = "RGB".repeat(12);
+    assert!(invalid(&raw, params));
+    raw.metadata.cfa_pattern = "BGGR".into();
+    raw.samples.pop();
+    assert!(invalid(&raw, params));
+}
+
+#[derive(Default, Debug)]
+struct Metrics {
+    luma: f64,
+    chroma: f64,
+    zipper: f64,
+}
+
+type Chart = fn(usize, usize) -> Rgb;
+
+fn scores(image: &WorkingImage, chart: Chart, narrow: bool) -> Metrics {
+    let mut score = Metrics::default();
+    let mut n = 0.;
+    let diff = |x, y| {
+        let pixel: Rgb = image.camera_rgb()[y * W + x];
+        let target = chart(x, y);
+        let [r, g, b] = std::array::from_fn(|c| f64::from(pixel[c] - target[c]));
+        [(r + 2. * g + b) / 4., r - g, b - g]
+    };
+    let margin = if narrow { W / 2 - 5 } else { 6 };
+    for y in 6..H - 6 {
+        for x in margin..W - margin {
+            let [l, u, v] = diff(x, y);
+            score.luma += l * l;
+            score.chroma += (u * u + v * v) / 2.;
+            score.zipper += (l - diff(x, y - 1)[0]).powi(2);
+            n += 1.;
+        }
+    }
+    Metrics {
+        luma: (score.luma / n).sqrt(),
+        chroma: (score.chroma / n).sqrt(),
+        zipper: (score.zipper / n).sqrt(),
+    }
+}
+
+#[test]
+fn synthetic_detail_tradeoffs() {
+    let charts: [(&str, Chart, bool); 7] = [
+        (
+            "lines",
+            |x, _| [if x % 9 < 2 { 0.85 } else { 0.15 }; 3],
+            false,
+        ),
+        ("feather", feather, false),
+        (
+            "moire",
+            |x, y| {
+                let a = x as f32 + 0.17 * y as f32;
+                [0.5 + 0.34 * (0.75 * a + 0.0052 * a * a).sin(); 3]
+            },
+            false,
+        ),
+        (
+            "zipper",
+            |x, _| [if x < W / 2 { 0.07 } else { 0.88 }; 3],
+            true,
+        ),
+        // Isolate two limitations: no green edge to guide interpolation,
+        // and aliasing along a diagonal at the sensor sampling limit.
+        (
+            "equal_green",
+            |x, _| {
+                if x < W / 2 {
+                    [0.91, 0.45, 0.08]
+                } else {
+                    [0.11, 0.45, 0.88]
+                }
+            },
+            true,
+        ),
+        (
+            "diagonal",
+            |x, y| [if (x + y) % 4 < 2 { 0.8 } else { 0.2 }; 3],
+            false,
+        ),
+        (
+            "saturated",
+            |x, _| {
+                if x < W / 2 {
+                    [1., 0.08, 0.04]
+                } else {
+                    [0.06, 0.76, 0.94]
+                }
+            },
+            true,
+        ),
+    ];
+    let cpu = CpuRenderer::default();
+    println!("pattern chart default_ms edge_ms default_y edge_y default_chroma edge_chroma default_zipper edge_zipper");
+    for pattern in PATTERNS {
+        for (name, chart, narrow) in charts {
+            let raw = mosaic(pattern, chart);
+            let now = Instant::now();
+            let base = cpu
+                .working_image(&raw, &RenderParams::full(), None)
+                .unwrap();
+            let base_ms = now.elapsed().as_secs_f64() * 1000.;
+            let now = Instant::now();
+            let edge = trial(&raw, RenderParams::full());
+            let edge_ms = now.elapsed().as_secs_f64() * 1000.;
+            let before = scores(&base, chart, narrow);
+            let after = scores(&edge, chart, narrow);
+            println!(
+                "{pattern} {name} {base_ms:.2} {edge_ms:.2} {:.5} {:.5} {:.5} {:.5} {:.5} {:.5}",
+                before.luma, after.luma, before.chroma, after.chroma, before.zipper, after.zipper
+            );
+            assert!(after.luma.is_finite() && after.chroma.is_finite() && after.zipper.is_finite());
+            if matches!(name, "lines" | "zipper" | "saturated" | "feather" | "moire") {
+                assert!(
+                    after.luma < before.luma && after.chroma < before.chroma,
+                    "{pattern} {name} {before:?} {after:?}"
+                );
+            }
+            if name == "zipper" {
+                assert!(after.zipper < 0.01, "{pattern} {after:?}");
+            }
+        }
+    }
+}
