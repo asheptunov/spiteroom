@@ -36,7 +36,7 @@ the user's adjustments. We do it in this order:
  ② White balance      multiply R,G,B by camera (or custom temp/tint) coeffs
  ③ Demosaic           interpolate full R,G,B at every pixel
  ④ Noise reduction    full-res Color/Luminance Detail controls in camera RGB
- ⑤ Color transform    camera-native RGB → linear sRGB (color matrix)
+ ⑤ Color transform    camera-native RGB → working RGB (V1 uses linear sRGB)
  ⑥ Camera profile     selectable base look (Camera default / Linear): baseline
                       exposure (linear) + a base tone curve (display-referred)
  ⑦ Tone               exposure (linear) + tone curve: contrast / highlights /
@@ -197,7 +197,22 @@ decode to 3 components per pixel — `ImageMetadata::cpp != 1` — even though t
 camera reports its CFA) are importable and preview via their embedded JPEG, but
 aren't yet developed by this pipeline — see `ImageMetadata::is_renderable`.
 
-### Color: camera-native RGB → sRGB
+### Color: camera-native RGB → working RGB → display sRGB
+
+Stage ⑤ uses `color::WorkingSpace`. Process V1 pins `LinearSrgb` and its
+D65 white. The columns of the working RGB → XYZ matrix specify the scaled
+primaries and sum to the white point. White balance and exposure precede
+the camera transform. The optional look matrix and monochrome mix use
+working RGB. Negative and over-range channels survive matrix conversion.
+After the highlight shoulder, `WorkingSpace::encode_srgb` handles clipping
+and the transfer curve. The V1 tone LUT and chroma adjustments continue
+to operate in display sRGB. A new working space would require separate
+calibration and an explicit conversion to output primaries.
+
+`crates/rpe-core/tests/working_space.rs` checks the transform against
+24 D65-adapted ColorChecker patches before display clipping and the
+rendered output of a synthetic Bayer chart. This isolates color math
+from the accuracy of any particular camera profile.
 The decoder gives an **XYZ→camera** matrix. To display we need the inverse, in
 sRGB primaries (`color::cam_to_srgb`):
 

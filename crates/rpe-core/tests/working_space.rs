@@ -1,0 +1,239 @@
+//! Reference colors for the V1 camera → working → display transform.
+
+use rpe_core::{
+    color::{self, mat3_apply, WorkingSpace},
+    CpuRenderer, DecodedRaw, DevelopSettings, Profile, RenderParams, Renderer, Sharpen,
+};
+
+// GretagMacbeth ColorChecker Classic 2005, row order. D50 xyY from
+// https://github.com/colour-science/colour/blob/develop/colour/characterisation/datasets/colour_checkers/chromaticity_coordinates.py
+// (DATA_COLORCHECKER2005). Independent reference calculations in f64:
+// xyY → XYZ, Bradford D50 → D65, CIELAB relative to D65 and standard
+// XYZ → sRGB with negative channels clipped for the display column only.
+// Each row holds XYZ D65, Lab D65, and expected 8-bit display RGB.
+const PATCHES: [([f32; 3], [f32; 3], [u8; 3]); 24] = [
+    (
+        [0.11096, 0.099613, 0.067036],
+        [37.773, 12.59, 13.739],
+        [115, 81, 67],
+    ),
+    (
+        [0.378471, 0.345929, 0.253277],
+        [65.43, 16.854, 17.396],
+        [199, 147, 129],
+    ),
+    (
+        [0.172564, 0.186074, 0.340275],
+        [50.225, -2.329, -21.542],
+        [91, 122, 156],
+    ),
+    (
+        [0.104504, 0.131845, 0.06905],
+        [43.04, -14.947, 22.037],
+        [90, 108, 64],
+    ),
+    (
+        [0.247001, 0.232871, 0.44296],
+        [55.367, 11.457, -25.148],
+        [130, 128, 176],
+    ),
+    (
+        [0.302971, 0.42062, 0.455633],
+        [70.914, -33.075, 0.257],
+        [92, 190, 172],
+    ),
+    (
+        [0.385033, 0.304432, 0.06509],
+        [62.035, 33.605, 56.341],
+        [224, 124, 47],
+    ),
+    (
+        [0.134046, 0.116511, 0.396617],
+        [40.656, 16.053, -45.152],
+        [68, 91, 170],
+    ),
+    (
+        [0.285535, 0.189465, 0.13473],
+        [50.624, 47.696, 15.207],
+        [198, 82, 97],
+    ),
+    (
+        [0.086737, 0.064187, 0.143062],
+        [30.445, 24.913, -21.598],
+        [94, 58, 106],
+    ),
+    (
+        [0.333388, 0.440894, 0.114254],
+        [72.288, -27.932, 57.887],
+        [159, 189, 63],
+    ),
+    (
+        [0.459981, 0.427504, 0.077702],
+        [71.385, 15.897, 67.707],
+        [230, 162, 39],
+    ),
+    (
+        [0.077709, 0.060622, 0.283942],
+        [29.569, 20.593, -49.21],
+        [35, 63, 147],
+    ),
+    (
+        [0.142843, 0.231525, 0.10216],
+        [55.229, -41.188, 31.928],
+        [67, 149, 74],
+    ),
+    (
+        [0.20631, 0.121636, 0.051255],
+        [41.475, 52.753, 26.881],
+        [180, 49, 57],
+    ),
+    (
+        [0.557824, 0.588769, 0.090652],
+        [81.224, -0.445, 80.296],
+        [238, 198, 20],
+    ),
+    (
+        [0.307289, 0.199054, 0.313106],
+        [51.73, 51.228, -15.234],
+        [193, 84, 151],
+    ),
+    (
+        [0.145103, 0.197569, 0.409177],
+        [51.561, -23.984, -27.842],
+        [0, 136, 170],
+    ),
+    (
+        [0.86461, 0.912882, 0.975885],
+        [96.529, -0.57, 1.184],
+        [245, 245, 243],
+    ),
+    (
+        [0.557921, 0.589537, 0.645759],
+        [81.266, -0.603, -0.335],
+        [200, 202, 202],
+    ),
+    (
+        [0.343392, 0.363328, 0.399743],
+        [66.773, -0.669, -0.496],
+        [161, 163, 163],
+    ),
+    (
+        [0.181835, 0.191532, 0.210043],
+        [50.866, -0.111, -0.275],
+        [121, 121, 122],
+    ),
+    (
+        [0.083643, 0.088379, 0.100214],
+        [35.67, -0.317, -1.213],
+        [82, 84, 86],
+    ),
+    (
+        [0.029599, 0.031127, 0.035479],
+        [20.49, 0.025, -0.967],
+        [49, 49, 51],
+    ),
+];
+
+// An ideal XYZ sensor after white balance measures XYZ divided by D65.
+const D65: [f32; 3] = [0.95047, 1.0, 1.08883];
+const IDENTITY: [[f32; 3]; 3] = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+
+fn sensor(xyz: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| xyz[i] / D65[i])
+}
+
+#[test]
+fn colorchecker_linear_transform_keeps_signed_color_within_delta_e_tolerance() {
+    let space = WorkingSpace::default();
+    assert_eq!(space, WorkingSpace::LinearSrgb);
+    let matrix = space.camera_matrix(&IDENTITY);
+    let white = mat3_apply(&space.to_xyz_matrix(), [1.; 3]);
+    for (actual, expected) in white.into_iter().zip(D65) {
+        assert!((actual - expected).abs() < 1e-6);
+    }
+    for (n, (xyz, expected, _)) in PATCHES.iter().enumerate() {
+        let rgb = mat3_apply(&matrix, sensor(*xyz));
+        if n == 17 {
+            assert!(rgb[0] < 0.0, "cyan is outside sRGB");
+        }
+        let lab = color::linear_srgb_to_lab(rgb);
+        let delta_e = lab
+            .iter()
+            .zip(expected)
+            .map(|(a, b)| (a - b).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        assert!(delta_e < 0.02, "patch {}: ΔE76 = {delta_e}", n + 1);
+    }
+}
+
+#[test]
+fn linear_profile_renders_synthetic_bayer_colorchecker() {
+    // Each 4×4 tile maps to one preview pixel. This tests the real render
+    // path without interpolation between adjacent, differently colored tiles.
+    let samples = (0..24 * 16)
+        .map(|i| {
+            let (x, y) = (i % 24, i / 24);
+            let patch = (y / 4) * 6 + x / 4;
+            let channel = (x % 2) + (y % 2);
+            (sensor(PATCHES[patch].0)[channel] * 65535.0).round() as u16
+        })
+        .collect();
+    let raw = DecodedRaw {
+        metadata: serde_json::from_str(
+            r#"{
+            "make":"test","model":"XYZ","orientation":"Normal","width":24,"height":16,
+            "cfa_pattern":"RGGB","bits_per_sample":16,"white_level":65535,
+            "black_levels":[0,0,0,0],"wb_coeffs":[1,1,1,1]
+        }"#,
+        )
+        .unwrap(),
+        width: 24,
+        height: 16,
+        samples,
+        as_shot_estimate: Default::default(),
+    };
+    let settings = DevelopSettings {
+        profile: Profile::Linear,
+        sharpen: Sharpen {
+            amount: 0.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let params = RenderParams {
+        downsample: 4,
+        ..Default::default()
+    };
+    let image = CpuRenderer::default()
+        .render(&raw, &settings, &params)
+        .unwrap()
+        .image;
+    assert_eq!((image.width, image.height), (6, 4));
+    for (n, px) in image.rgba.chunks_exact(4).enumerate() {
+        let expected = PATCHES[n].2;
+        for (actual, reference) in px.iter().zip(expected) {
+            assert!(
+                actual.abs_diff(reference) <= 1,
+                "patch {}: {px:?} vs {expected:?}",
+                n + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn v1_preserves_original_matrix_and_display_operations_bit_for_bit() {
+    let space = WorkingSpace::LinearSrgb;
+    let camera = [[0.7, -0.2, 0.05], [-0.1, 1.1, 0.2], [0.15, 0.25, 0.8]];
+    let old = color::normalize_rows(color::mat3_mul(&camera, &color::SRGB_TO_XYZ_D65));
+    assert_eq!(space.camera_matrix(&camera), color::invert3(&old).unwrap());
+    assert_eq!(space.camera_matrix(&[[0.0; 3]; 3]), IDENTITY);
+    for rgb in [[-0.1, 0.0, 0.0031308], [0.18, 0.55, 1.0], [1.5, 0.8, 0.2]] {
+        let old = color::clip_highlights(rgb).map(color::srgb_gamma);
+        assert_eq!(
+            space.encode_srgb(rgb).map(f32::to_bits),
+            old.map(f32::to_bits)
+        );
+    }
+}

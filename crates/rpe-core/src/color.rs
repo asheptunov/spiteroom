@@ -12,6 +12,9 @@
 //!
 //! All math here is on **linear** light; gamma is applied last via [`srgb_gamma`].
 
+mod working;
+pub use working::WorkingSpace;
+
 /// sRGB (linear, D65) → CIE XYZ. Bruce Lindbloom's standard primaries.
 #[allow(clippy::excessive_precision)]
 pub const SRGB_TO_XYZ_D65: [[f32; 3]; 3] = [
@@ -85,8 +88,7 @@ pub fn invert3(m: &[[f32; 3]; 3]) -> Option<[[f32; 3]; 3]> {
 /// Build the camera-native → linear-sRGB matrix from an XYZ→camera matrix.
 /// Falls back to identity if the decoder gave a degenerate matrix.
 pub fn cam_to_srgb(xyz_to_cam: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
-    let rgb_to_cam = normalize_rows(mat3_mul(xyz_to_cam, &SRGB_TO_XYZ_D65));
-    invert3(&rgb_to_cam).unwrap_or(crate::metadata::IDENTITY_COLOR_MATRIX)
+    WorkingSpace::LinearSrgb.camera_matrix(xyz_to_cam)
 }
 
 /// CIE 1931 (x, y) chromaticity of a Planckian black-body at `temp_k`, via

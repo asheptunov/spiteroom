@@ -2143,6 +2143,7 @@ fn ai_camera_pixel(
 struct DisplayPipeline {
     wb: [f32; 3],
     exposure_gain: f32,
+    working_space: color::WorkingSpace,
     cam2rgb: [[f32; 3]; 3],
     shoulder: [f32; 2],
     tone_lut: Option<[f32; TONE_LUT_SIZE]>,
@@ -2168,7 +2169,9 @@ impl DisplayPipeline {
             (dehaze * Calibration::signed(calib.dehaze_strength, dehaze)).clamp(-0.9, 0.9);
         let base_chroma = look.chroma * (1.0 + calib.dehaze_chroma * dehaze);
         let exposure_gain = 2.0f32.powf(look.exposure_ev + settings.exposure);
-        let camera = color::cam_to_srgb(&raw.metadata.color_matrix);
+        // The V1 look matrix and monochrome weights are calibrated in these primaries.
+        let working_space = color::WorkingSpace::LinearSrgb;
+        let camera = working_space.camera_matrix(&raw.metadata.color_matrix);
         let mut cam2rgb = match &look.look_matrix {
             Some(matrix) => color::mat3_mul(matrix, &camera),
             None => camera,
@@ -2203,6 +2206,7 @@ impl DisplayPipeline {
         DisplayPipeline {
             wb,
             exposure_gain,
+            working_space,
             cam2rgb,
             shoulder: look.shoulder,
             tone_lut,
@@ -2229,8 +2233,7 @@ impl DisplayPipeline {
                 }
             });
         }
-        srgb = color::clip_highlights(srgb);
-        let mut display = srgb.map(color::srgb_gamma);
+        let mut display = self.working_space.encode_srgb(srgb);
         if let Some(lut) = &self.tone_lut {
             for channel in &mut display {
                 *channel = lut[(*channel * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
