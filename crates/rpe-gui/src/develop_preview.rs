@@ -50,6 +50,8 @@ const HISTOGRAM_BINS: usize = 256;
 
 #[derive(Clone, Copy, Default)]
 pub struct PreviewOptions<'a> {
+    /// Set only when the display can composite a native refinement.
+    pub visible: Option<native::Visible>,
     pub catalog: Option<&'a Path>,
     pub downsample: Option<usize>,
     pub sharpen_mask: bool,
@@ -72,6 +74,8 @@ type RenderPassResult = Result<RenderPassOutput, String>;
 /// lands, not from this struct.
 #[derive(Clone)]
 struct Request {
+    window: Option<native::Window>,
+    reuse_base: Option<u64>,
     catalog: Option<PathBuf>,
     generation: u64,
     id: AssetId,
@@ -95,12 +99,11 @@ struct Request {
 
 /// A finished render coming back from the worker. The histogram is computed on
 /// the worker thread (off the UI) so it's free for the view to draw each frame.
-/// The downsample actually used lets the UI recover full-resolution dimensions
-/// (`rendered x downsample`) for the zoom readout. A single request can yield
-/// two responses (proxy then full), both tagged with the same `generation`.
+/// A single request can yield two responses (proxy then full or native patch),
+/// both tagged with the same `generation`.
 struct Response {
     generation: u64,
-    result: RenderPassResult,
+    result: Result<native::Frame, String>,
     /// Wall-clock time of the render pass that produced this response (the
     /// settings-dependent tail only, not decode), for the debug overlay.
     render_ms: f32,
@@ -117,6 +120,7 @@ struct Worker {
 
 #[derive(Clone, PartialEq)]
 struct RequestKey {
+    window: Option<native::Window>,
     catalog: Option<PathBuf>,
     id: AssetId,
     version: DevelopVersionId,
@@ -142,9 +146,7 @@ pub struct LivePreview {
     shown_mask_overlay: Option<(usize, RenderedMaskCoverage)>,
     /// Histogram of the currently-shown render (matches `texture`/`shown`).
     histogram: Option<RgbHistogram>,
-    /// Full-resolution pixel size of the shown render (rendered dims x the
-    /// downsample used) - the zoom view's reference for 100%.
-    shown_geometry: Option<(egui::Vec2, Option<rpe_core::Crop>)>,
+    native: native::View,
     /// Downsample of the shown render, to skip re-renders that would only
     /// produce a *coarser* image than the one on screen.
     shown_downsample: Option<usize>,
@@ -212,6 +214,7 @@ impl LivePreview {
         options: PreviewOptions<'_>,
     ) {
         let PreviewOptions {
+            visible,
             catalog,
             downsample,
             sharpen_mask,
@@ -220,7 +223,8 @@ impl LivePreview {
         self.ensure_worker(ctx);
         self.poll(ctx);
 
-        let desired = RequestKey {
+        let mut desired = RequestKey {
+            window: None,
             catalog: catalog.map(Path::to_owned),
             id,
             version,
@@ -230,6 +234,7 @@ impl LivePreview {
             sharpen_mask,
             mask_overlay,
         };
+        desired.window = native::window(self, &desired, visible);
         if self.requested.as_ref() != Some(&desired) && !self.shown_suffices(&desired) {
             self.generation += 1;
             // Abandon the previous in-flight render — it's now superseded.
@@ -238,6 +243,8 @@ impl LivePreview {
             }
             let cancel = Arc::new(AtomicBool::new(false));
             let req = Request {
+                window: desired.window,
+                reuse_base: self.native.reuse(self.requested.as_ref(), &desired),
                 catalog: desired.catalog.clone(),
                 generation: self.generation,
                 id,
@@ -396,7 +403,7 @@ impl LivePreview {
             Some((sid, sversion, shown_path))
                 if *sid == id && *sversion == version && shown_path == path =>
             {
-                self.shown_geometry.map(|(size, _)| size)
+                self.native.geometry.map(|(size, _)| size)
             }
             _ => None,
         }
@@ -408,7 +415,7 @@ impl LivePreview {
         if self.texture.as_ref()?.id() != texture {
             return None;
         }
-        self.shown_geometry?.1
+        self.native.geometry?.1
     }
 
     /// Whether a render is currently in flight.
@@ -430,13 +437,7 @@ impl LivePreview {
             return false;
         };
         self.requested.as_ref().is_some_and(|requested| {
-            requested.id == desired.id
-                && requested.catalog == desired.catalog
-                && requested.version == desired.version
-                && requested.path == desired.path
-                && requested.settings == desired.settings
-                && requested.sharpen_mask == desired.sharpen_mask
-                && requested.mask_overlay == desired.mask_overlay
+            requested.window.is_none() && native::same_recipe(requested, desired)
         }) && self.shown.as_ref().is_some_and(|(id, version, path)| {
             *id == desired.id && *version == desired.version && path == &desired.path
         }) && self.shown_downsample.is_some_and(|have| have <= want)
@@ -491,66 +492,6 @@ impl LivePreview {
         self.status.cancel_ai = true;
     }
 
-    /// Drain finished renders, uploading the newest non-stale one as a texture.
-    /// Both the proxy and full passes of the current generation land here; each
-    /// replaces the previous texture, so the view refines proxy → full in place.
-    fn poll(&mut self, ctx: &Context) {
-        let Some(w) = &self.worker else {
-            return;
-        };
-        while let Ok(resp) = w.rx.try_recv() {
-            if resp.generation != self.generation {
-                continue; // superseded by a newer edit
-            }
-            if resp.status_only {
-                self.status.denoise = resp.denoise;
-                continue;
-            }
-            self.in_flight = !resp.finished;
-            self.status.denoise = resp.denoise;
-            self.last_render_ms = Some(resp.render_ms);
-            match resp.result {
-                Ok((img, hist, downsample, mask_overlay)) => {
-                    // One reused texture slot (single active asset); the old
-                    // handle drops when replaced, so it's intentionally not
-                    // keyed per asset like the thumbnail store is.
-                    self.texture = Some(rgba_to_texture(
-                        ctx,
-                        "develop-preview",
-                        [img.width, img.height],
-                        &img.rgba,
-                    ));
-                    self.shown_rgba = Some((img.width, img.height, img.rgba));
-                    self.shown_mask_overlay = mask_overlay;
-                    self.shown_generation = self.shown_generation.wrapping_add(1);
-                    self.histogram = Some(hist);
-                    self.shown_geometry = Some((
-                        egui::vec2(
-                            (img.width * downsample) as f32,
-                            (img.height * downsample) as f32,
-                        ),
-                        self.requested.as_ref().and_then(|k| k.settings.crop),
-                    ));
-                    self.shown_downsample = Some(downsample);
-                    self.shown = self
-                        .requested
-                        .as_ref()
-                        .map(|key| (key.id, key.version, key.path.clone()));
-                    // `error` was already cleared when this request was sent.
-                }
-                Err(e) => {
-                    // A previously available file or profile can disappear
-                    // without any change to a version's saved recipe.
-                    if self.shown.take().is_some() {
-                        crate::ui_versions::invalidate_thumbnails(ctx);
-                    }
-                    self.shown_downsample = None;
-                    self.status.error = Some(e);
-                }
-            }
-        }
-    }
-
     fn ensure_worker(&mut self, ctx: &Context) {
         if self.worker.is_some() {
             return;
@@ -581,6 +522,8 @@ pub(crate) fn set_denoise_gate(
     preview.status.ai_gate = gate;
 }
 
+#[path = "develop_preview_native.rs"]
+pub(crate) mod native;
 #[path = "develop_preview_worker.rs"]
 mod worker;
 use worker::worker_loop;

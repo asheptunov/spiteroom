@@ -35,6 +35,8 @@ fn dcp_worker_reuses_the_head_but_checks_profiles_for_each_edit() {
     });
     let run = |generation, ds, sharpen_mask| {
         tx.send(Request {
+            window: None,
+            reuse_base: None,
             catalog: Some(catalog.clone()),
             generation,
             id: ID,
@@ -52,7 +54,7 @@ fn dcp_worker_reuses_the_head_but_checks_profiles_for_each_edit() {
         let reply = responses.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(reply.generation, generation);
         assert!(reply.finished);
-        reply.result
+        reply.result.map(native::Frame::whole)
     };
     for (n, ds) in [(1, 2), (2, 1)] {
         let (image, _, scale, mask) = run(n, ds, false).unwrap();
@@ -275,7 +277,7 @@ fn stale_responses_are_ignored() {
     resp_tx
         .send(Response {
             generation: 2,
-            result: Ok((img, hist, 1, None)),
+            result: Ok(native::Frame::Whole((img, hist, 1, None), (1, 1))),
             render_ms: 1.0,
             finished: true,
             status_only: false,
@@ -297,6 +299,7 @@ fn accepted_response_exposes_matching_scalar_mask_coverage() {
     let path = PathBuf::from("unused.raw");
     preview.generation = 1;
     preview.requested = Some(RequestKey {
+        window: None,
         catalog: None,
         id: ID,
         version: 1,
@@ -315,18 +318,21 @@ fn accepted_response_exposes_matching_scalar_mask_coverage() {
     responses
         .send(Response {
             generation: 1,
-            result: Ok((
-                image,
-                histogram,
-                1,
-                Some((
-                    2,
-                    RenderedMaskCoverage {
-                        width: 2,
-                        height: 1,
-                        coverage: vec![0.25, 0.75],
-                    },
-                )),
+            result: Ok(native::Frame::Whole(
+                (
+                    image,
+                    histogram,
+                    1,
+                    Some((
+                        2,
+                        RenderedMaskCoverage {
+                            width: 2,
+                            height: 1,
+                            coverage: vec![0.25, 0.75],
+                        },
+                    )),
+                ),
+                (2, 1),
             )),
             render_ms: 1.0,
             finished: true,
@@ -377,6 +383,8 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
         }
         req_tx
             .send(Request {
+                window: None,
+                reuse_base: None,
                 catalog: None,
                 generation: gen,
                 id: ID,
@@ -406,7 +414,7 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
             resp.render_ms >= 0.0,
             "every delivered response carries a real render duration"
         );
-        if let Ok((img, _, _, _)) = &resp.result {
+        if let Ok(native::Frame::Whole((img, _, _, _), _)) = &resp.result {
             if resp.generation == LAST {
                 let longest = img.width.max(img.height);
                 gen_last.push(longest);
@@ -476,6 +484,8 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         ..Default::default()
     };
     let request = |mask_overlay| Request {
+        window: None,
+        reuse_base: None,
         catalog: None,
         generation: 1,
         id: ID,
@@ -529,7 +539,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
             rgba: vec![0, 0, 0, 255],
         };
         let hist = img.histogram(HISTOGRAM_BINS);
-        Ok((img, hist, 1, None))
+        Ok(native::Frame::Whole((img, hist, 1, None), (1, 1)))
     };
 
     // Proxy pass lands first, then the full pass — both for the same
@@ -568,6 +578,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
 fn request_key_is_path_sensitive() {
     let settings = DevelopSettings::default();
     let old = RequestKey {
+        window: None,
         catalog: None,
         id: 7,
         version: 1,
@@ -578,6 +589,7 @@ fn request_key_is_path_sensitive() {
         mask_overlay: None,
     };
     let new = RequestKey {
+        window: None,
         catalog: None,
         id: 7,
         version: 1,
@@ -595,6 +607,7 @@ fn request_key_is_path_sensitive() {
 fn request_key_is_mask_overlay_sensitive() {
     let settings = DevelopSettings::default();
     let base = RequestKey {
+        window: None,
         catalog: None,
         id: 7,
         version: 1,
@@ -624,6 +637,7 @@ fn request_key_is_version_sensitive() {
     let settings = DevelopSettings::default();
     let path = PathBuf::from("/photos/shared.arw");
     let primary = RequestKey {
+        window: None,
         catalog: None,
         id: 7,
         version: 1,
@@ -634,6 +648,7 @@ fn request_key_is_version_sensitive() {
         mask_overlay: None,
     };
     let alternative = RequestKey {
+        window: None,
         catalog: None,
         id: 7,
         version: 2,
@@ -665,6 +680,7 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
     // Simulate a finished render for version 1.
     lp.generation = 1;
     lp.requested = Some(RequestKey {
+        window: None,
         catalog: None,
         id: ID,
         version: 1,
@@ -683,7 +699,7 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
     resp_tx
         .send(Response {
             generation: 1,
-            result: Ok((img, hist, 4, None)),
+            result: Ok(native::Frame::Whole((img, hist, 4, None), (8, 8))),
             render_ms: 1.0,
             finished: true,
             status_only: false,
@@ -740,7 +756,7 @@ fn pending_uncrop_cannot_mislabel_an_already_cropped_refinement() {
     responses
         .send(Response {
             generation: preview.generation,
-            result: Ok((image, hist, 1, None)),
+            result: Ok(native::Frame::Whole((image, hist, 1, None), (1, 1))),
             render_ms: 1.,
             finished: true,
             status_only: false,

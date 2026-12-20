@@ -5,9 +5,11 @@ use crate::denoise_preview::{render_settings, DenoiseCache};
 /// Per-asset worker caches: the decoded RAW (decode is the costly one-time step)
 /// and up to two demosaic heads — the proxy- and full-resolution
 /// [`WorkingImage`]s — reused across edits so a slider drag only re-runs the
-/// cheap tail. Heads are keyed by downsample; switching assets clears them.
+/// cheap tail. Whole heads are keyed by downsample, the native head by its
+/// complete padded region. Switching assets clears all of them.
 #[derive(Default)]
 pub(super) struct Caches {
+    pub(super) native: native::Cache,
     pub(super) decoded: Option<(AssetId, PathBuf, DecodedRaw)>,
     pub(super) heads: Vec<(AssetId, usize, WorkingImage)>,
     pub(super) ai: DenoiseCache,
@@ -27,6 +29,7 @@ impl Caches {
             let decoded = decode(path).map_err(|e| e.to_string())?;
             self.decoded = Some((id, path.to_path_buf(), decoded));
             self.heads.clear();
+            self.native = Default::default();
             self.source_stamp = stamp;
         }
         Ok(())
@@ -149,11 +152,25 @@ pub(super) fn worker_loop_cached(
         let proxy_ds =
             full_ds.max(RenderParams::for_max_dim(caches.decoded(), PROXY_MAX_DIM).downsample);
 
+        let size = rpe_core::render::viewport::full_size(caches.decoded(), &req.settings);
+        let target = native::target(&req, caches.decoded(), full_ds, proxy_ds);
+        // Limit demosaic storage to the proxy and one refinement. The UI
+        // proves recipe identity, the worker confirms the source didn't change.
+        if target.is_some() {
+            caches.heads.retain(|(_, ds, _)| *ds == proxy_ds);
+        } else {
+            caches.native = Default::default();
+        }
+        let reuse =
+            target.is_some() && req.reuse_base.is_some() && req.reuse_base == caches.native.base;
+
         // Proxy pass: a fast, low-res render for instant feedback while dragging.
-        if proxy_ds != full_ds {
+        if proxy_ds != full_ds && !reuse {
             let started = Instant::now();
             match render_pass(&renderer, &mut caches, &req, proxy_ds) {
                 Some(result) => {
+                    caches.native.base = result.is_ok().then_some(req.generation);
+                    let result = result.map(|output| native::Frame::Whole(output, size));
                     if tx
                         .send(Response {
                             generation: req.generation,
@@ -187,7 +204,16 @@ pub(super) fn worker_loop_cached(
         // Full pass: the settled, full-quality render (or the only pass when the
         // target was already coarse enough that no proxy was worthwhile).
         let started = Instant::now();
-        match render_pass(&renderer, &mut caches, &req, full_ds) {
+        let result = if let Some(target) = target {
+            let raw = &caches.decoded.as_ref().expect("decoded ensured").2;
+            caches.native.render(&renderer, raw, &req, target)
+        } else {
+            render_pass(&renderer, &mut caches, &req, full_ds).map(|result| {
+                caches.native.base = result.is_ok().then_some(req.generation);
+                result.map(|output| native::Frame::Whole(output, size))
+            })
+        };
+        match result {
             Some(result) => {
                 if tx
                     .send(Response {
@@ -243,7 +269,7 @@ pub(super) fn worker_loop_cached(
 /// demosaic head for that resolution, then run only the settings-dependent tail.
 /// Returns `None` if the request was cancelled mid-render. The decoded RAW must
 /// already be cached; the `Result` carries any render error. The returned
-/// `usize` echoes `ds` so the UI can recover full-resolution dimensions.
+/// `usize` echoes `ds` for the resolution sufficiency check in the UI.
 pub(super) fn render_pass(
     renderer: &CpuRenderer,
     caches: &mut Caches,

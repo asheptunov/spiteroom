@@ -1,0 +1,273 @@
+//! Native zoom refines just the visible part of an unchanged whole-photo base.
+//! Keep scopes, geometry and thumbnails on that base, even while panning.
+use super::*;
+use rpe_core::render::viewport;
+pub(crate) use viewport::Window;
+
+#[derive(Debug)]
+pub(super) enum Frame {
+    Whole(RenderPassOutput, (usize, usize)),
+    Patch(RenderedImage, Window),
+}
+
+#[cfg(test)]
+impl Frame {
+    pub(super) fn whole(self) -> RenderPassOutput {
+        match self {
+            Frame::Whole(output, _) => output,
+            Frame::Patch(..) => panic!("expected a whole preview"),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct View {
+    pub(super) geometry: Option<(egui::Vec2, Option<rpe_core::Crop>)>,
+    base: Option<u64>,
+    patch: Option<Patch>,
+}
+
+pub(crate) struct Patch {
+    pub(crate) texture: TextureHandle,
+    pub(crate) img: RenderedImage,
+    window: Window,
+}
+
+/// Map both the picker and the painter through the exact same image rect.
+/// Verify the base texture too, so an embedded JPEG cannot inherit a patch.
+pub(crate) fn patch_for(
+    preview: &LivePreview,
+    base: egui::TextureId,
+    photo: egui::Rect,
+) -> Option<(&Patch, egui::Rect)> {
+    if preview.texture.as_ref()?.id() != base || preview.shown.is_none() {
+        return None;
+    }
+    let patch = preview.native.patch.as_ref()?;
+    let scale = photo.size() / preview.native.geometry?.0;
+    let (x, y, w, h) = patch.window;
+    Some((
+        patch,
+        egui::Rect::from_min_size(
+            photo.min + scale * egui::vec2(x as f32, y as f32),
+            scale * egui::vec2(w as f32, h as f32),
+        ),
+    ))
+}
+
+pub(crate) fn paint(
+    ui: &egui::Ui,
+    preview: &LivePreview,
+    base: egui::TextureId,
+    photo: egui::Rect,
+) {
+    if let Some((patch, rect)) = patch_for(preview, base, photo) {
+        egui::Image::new(&patch.texture).paint_at(ui, rect);
+    }
+}
+
+pub(super) fn same_recipe(a: &RequestKey, b: &RequestKey) -> bool {
+    a.id == b.id
+        && a.catalog == b.catalog
+        && a.version == b.version
+        && a.path == b.path
+        && a.settings == b.settings
+        && a.sharpen_mask == b.sharpen_mask
+        && a.mask_overlay == b.mask_overlay
+}
+
+impl View {
+    /// A pending request cannot vouch for a base it hasn't delivered. Only
+    /// carry the worker generation across uninterrupted same-recipe requests.
+    pub(super) fn reuse(
+        &mut self,
+        previous: Option<&RequestKey>,
+        desired: &RequestKey,
+    ) -> Option<u64> {
+        if desired.window.is_none() || !previous.is_some_and(|p| same_recipe(p, desired)) {
+            self.patch = None;
+            self.base = None;
+        }
+        self.base
+    }
+}
+
+pub(crate) type Visible = (Window, egui::Vec2);
+
+pub(super) fn window(
+    preview: &LivePreview,
+    key: &RequestKey,
+    visible: Option<Visible>,
+) -> Option<Window> {
+    let (bounds, full) = visible?;
+    if key.downsample != Some(1)
+        || key.sharpen_mask
+        || key.mask_overlay.is_some()
+        || !viewport::supports(&key.settings)
+        || preview.full_size_for(key.id, key.version, &key.path) != Some(full)
+        || preview.native.geometry?.1 != key.settings.crop
+    {
+        return None;
+    }
+    let previous = preview.requested.as_ref().and_then(|q| q.window);
+    overscan(bounds, previous, (full.x as usize, full.y as usize))
+}
+
+/// Leave a margin on every side. A small drag then changes just the paint
+/// transform, and a longer one can still reuse its whole-photo background.
+fn overscan(
+    (x, y, w, h): Window,
+    previous: Option<Window>,
+    (width, height): (usize, usize),
+) -> Option<Window> {
+    let right = x.checked_add(w)?;
+    let bottom = y.checked_add(h)?;
+    if w == 0 || h == 0 || right > width || bottom > height {
+        return None;
+    }
+    if let Some((u, v, a, b)) = previous {
+        if u <= x
+            && v <= y
+            && u + a >= right
+            && v + b >= bottom
+            && u + a <= width
+            && v + b <= height
+        {
+            return previous;
+        }
+    }
+    const PAD: usize = 128;
+    let left = x.saturating_sub(PAD);
+    let top = y.saturating_sub(PAD);
+    let w = (right + PAD).min(width) - left;
+    let h = (bottom + PAD).min(height) - top;
+    (w != width || h != height).then_some((left, top, w, h))
+}
+
+#[derive(Default)]
+pub(super) struct Cache {
+    head: Option<(RenderParams, WorkingImage)>,
+    pub(super) base: Option<u64>,
+}
+
+impl Cache {
+    pub(super) fn render(
+        &mut self,
+        renderer: &CpuRenderer,
+        raw: &DecodedRaw,
+        req: &Request,
+        (window, params): (Window, RenderParams),
+    ) -> Option<Result<Frame, String>> {
+        let cancel = Some(req.cancel.as_ref());
+        if self.head.as_ref().map(|h| h.0) != Some(params) {
+            self.head = None;
+            self.head = Some((params, renderer.working_image(raw, &params, cancel)?));
+        }
+        viewport::render_checked(
+            renderer,
+            &self.head.as_ref()?.1,
+            raw,
+            &req.settings,
+            window,
+            cancel,
+        )
+        .map(|image| image.map(|img| Frame::Patch(img, window)))
+        .map_err(|e| e.to_string())
+        .transpose()
+    }
+}
+
+pub(super) fn target(
+    req: &Request,
+    raw: &DecodedRaw,
+    full_ds: usize,
+    proxy_ds: usize,
+) -> Option<(Window, RenderParams)> {
+    let window = req.window?;
+    if full_ds != 1 || proxy_ds == 1 || req.sharpen_mask || req.mask_overlay.is_some() {
+        return None;
+    }
+    Some((window, viewport::params(raw, &req.settings, window)?))
+}
+
+impl LivePreview {
+    /// Drain finished renders, uploading the newest non-stale one as a texture.
+    /// Both the proxy and full passes of the current generation land here; each
+    /// replaces the previous texture, so the view refines proxy → full in place.
+    pub(super) fn poll(&mut self, ctx: &Context) {
+        let Some(w) = &self.worker else {
+            return;
+        };
+        while let Ok(resp) = w.rx.try_recv() {
+            if resp.generation != self.generation {
+                continue; // superseded by a newer edit
+            }
+            if resp.status_only {
+                self.status.denoise = resp.denoise;
+                continue;
+            }
+            self.in_flight = !resp.finished;
+            self.status.denoise = resp.denoise;
+            self.last_render_ms = Some(resp.render_ms);
+            match resp.result {
+                Ok(Frame::Patch(img, window)) => {
+                    if self.native.base.is_some()
+                        && self.requested.as_ref().and_then(|k| k.window) == Some(window)
+                    {
+                        self.native.patch = Some(Patch {
+                            texture: rgba_to_texture(
+                                ctx,
+                                "develop-native",
+                                [img.width, img.height],
+                                &img.rgba,
+                            ),
+                            img,
+                            window,
+                        });
+                    }
+                }
+                Ok(Frame::Whole((img, hist, downsample, mask_overlay), (width, height))) => {
+                    self.native.patch = None;
+                    self.native.base = Some(resp.generation);
+                    // One reused texture slot (single active asset); the old
+                    // handle drops when replaced, so it's intentionally not
+                    // keyed per asset like the thumbnail store is.
+                    self.texture = Some(rgba_to_texture(
+                        ctx,
+                        "develop-preview",
+                        [img.width, img.height],
+                        &img.rgba,
+                    ));
+                    self.shown_rgba = Some((img.width, img.height, img.rgba));
+                    self.shown_mask_overlay = mask_overlay;
+                    self.shown_generation = self.shown_generation.wrapping_add(1);
+                    self.histogram = Some(hist);
+                    self.native.geometry = Some((
+                        egui::vec2(width as f32, height as f32),
+                        self.requested.as_ref().and_then(|k| k.settings.crop),
+                    ));
+                    self.shown_downsample = Some(downsample);
+                    self.shown = self
+                        .requested
+                        .as_ref()
+                        .map(|key| (key.id, key.version, key.path.clone()));
+                    // `error` was already cleared when this request was sent.
+                }
+                Err(e) => {
+                    // A previously available file or profile can disappear
+                    // without any change to a version's saved recipe.
+                    if self.shown.take().is_some() {
+                        crate::ui_versions::invalidate_thumbnails(ctx);
+                    }
+                    self.native = View::default();
+                    self.shown_downsample = None;
+                    self.status.error = Some(e);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "develop_preview_native_tests.rs"]
+mod tests;

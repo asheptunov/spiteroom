@@ -166,6 +166,20 @@ impl RpeApp {
                     .and_then(crate::ui_masking_list::display_index)
             })
             .flatten();
+        // The one gate for #245: a comparison shell reaches the renderer
+        // only from Edit/Versions. See [`Self::comparison`].
+        let compare = self.comparison();
+        // Comparison panes and interactive overlays use whole-frame coordinates.
+        // Keep both participants on their original matching render path.
+        let visible = if cropping
+            || self.mask_edit().is_some()
+            || compare.needs_before()
+            || self.preview_state.clip().any_visible()
+        {
+            None
+        } else {
+            self.preview_state.zoom().visible_window()
+        };
         self.preview_state.preview_mut().update(
             ctx,
             active_id,
@@ -173,6 +187,7 @@ impl RpeApp {
             &path,
             settings,
             PreviewOptions {
+                visible,
                 catalog: self.session.catalog.path(),
                 downsample,
                 sharpen_mask: mask_view,
@@ -181,9 +196,6 @@ impl RpeApp {
         );
 
         let mask_before_settings = self.mask_before_settings();
-        // The one gate for #245: a comparison shell reaches the renderer
-        // only from Edit/Versions. See [`Self::comparison`].
-        let compare = self.comparison();
         let before_settings =
             mask_before_settings.unwrap_or_else(|| before_compare_settings(self.develop.working()));
         if compare.needs_before() {

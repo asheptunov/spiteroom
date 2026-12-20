@@ -26,11 +26,20 @@ Use `--fit-only` to skip zoom and return. Small photos may already fit at 1:1.
 
 ## Reading the JSON lines
 
-The probe follows the two-resolution cache policy in
-`develop_preview_worker.rs`. The default pass order is an 800-pixel proxy,
+The probe exercises the whole-frame path in `develop_preview_worker.rs`.
+The default pass order is an 800-pixel proxy,
 a 1600-pixel fit preview, a proxy before zoom, full-frame 1:1, then the
 proxy and fit preview again. These are maximum dimensions. Equal resolutions
 skip redundant passes. Explicit GUI zoom levels can have other targets.
+
+Treat the 1:1 numbers as a full-frame baseline. Both Develop views can refine
+a zoomed photo by rendering the visible rectangle plus a 128-pixel margin
+on each side. Small pans reuse that refinement. Larger pans keep the same
+whole-photo background and histogram until an edit or source change requires
+a fresh one. White balance sampling uses the native pixels where visible.
+Comparison, crop and mask tools, clipping indicators, sharpening mask previews,
+AI denoise and Auto Mask brush edits still use the whole-frame path. The
+headless probe does not simulate gestures or measure native refinements.
 
 - `decode` measures RAW loading. `head` measures building the camera RGB
   buffer and evicting the oldest head when necessary. A hit reuses it.

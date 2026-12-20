@@ -200,3 +200,29 @@ fn fit_scale_gutter_degrades_on_tiny_viewport() {
     let scale = fit_scale_gutter(src, bounds);
     assert!(scale.is_finite() && scale > 0.0);
 }
+
+#[test]
+fn native_window_tracks_pan_and_display_scaling() {
+    let mut zoom = painted();
+    assert!(zoom.visible_window().is_none());
+    zoom.toggle(None);
+    // Toggling can invert a non-integral fit scale. Pin an exact center
+    // before checking pixel-aligned rectangles, then test partial pixels.
+    zoom.center = Vec2::splat(0.5);
+    assert_eq!(zoom.visible_window().unwrap().0, (1600, 1200, 800, 600));
+    let full = Vec2::new(4000., 3000.);
+    zoom.image_rect(
+        Rect::from_min_size(pos2(20., 40.), Vec2::new(800., 600.)),
+        full,
+        2.,
+    );
+    assert_eq!(zoom.visible_window(), Some(((1200, 900, 1600, 1200), full)));
+    zoom.pan(Vec2::new(50., -25.));
+    assert_eq!(zoom.visible_window().unwrap().0, (1100, 950, 1600, 1200));
+    zoom.pan(Vec2::new(0.25, -0.25));
+    assert_eq!(zoom.visible_window().unwrap().0, (1099, 950, 1601, 1201));
+    zoom.pan(Vec2::splat(9000.));
+    assert_eq!(zoom.visible_window().unwrap().0, (0, 0, 1600, 1200));
+    zoom.zoom_by(0.4, None);
+    assert!(zoom.visible_window().is_none());
+}

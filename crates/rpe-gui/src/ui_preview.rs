@@ -5,6 +5,7 @@
 //! architecture budgets.
 
 use super::*;
+use crate::develop_preview::native;
 #[path = "ui_preview_framing.rs"]
 pub(crate) mod framing;
 pub(crate) fn photo_rect(ctx: &egui::Context) -> Option<egui::Rect> {
@@ -82,6 +83,7 @@ impl RpeApp {
         }
 
         let ppp = ctx.pixels_per_point();
+        let last_window = self.preview_state.zoom().visible_window();
 
         // Gestures first, against the geometry cached at the last paint, so
         // this frame's rect already reflects this frame's pan/zoom. In crop or
@@ -177,6 +179,11 @@ impl RpeApp {
             )
         };
 
+        // Requests use the preceding paint's layout. Give a final gesture or
+        // resize a chance to request its new native area even when input stops.
+        if last_window != self.preview_state.zoom().visible_window() {
+            ctx.request_repaint();
+        }
         let offset = framing::motion_offset(
             ctx,
             inner,
@@ -224,6 +231,9 @@ impl RpeApp {
             match (compare.shell, before_tex.as_ref()) {
                 (_, None) => {
                     image.paint_at(ui, img_rect);
+                    if !fitted {
+                        native::paint(ui, self.preview_state.preview(), after_tex.id(), img_rect);
+                    }
                     after_overlay_rect = Some(img_rect);
                 }
                 (ComparisonShell::Single, _) if compare.display() == DisplayImage::After => {

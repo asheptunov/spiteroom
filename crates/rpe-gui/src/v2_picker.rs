@@ -68,13 +68,26 @@ fn pixel(photo: egui::Rect, pos: egui::Pos2, w: usize, h: usize) -> Option<(usiz
 }
 
 // The preview and the final sample use exactly the same zoomed image mapping.
-fn patch<'a>(app: &'a RpeApp, ctx: &Context, id: AssetId, pos: egui::Pos2) -> Option<Patch<'a>> {
+pub(crate) fn patch<'a>(
+    app: &'a RpeApp,
+    ctx: &Context,
+    id: AssetId,
+    pos: egui::Pos2,
+) -> Option<Patch<'a>> {
     let photo = crate::ui_preview::photo_rect(ctx)?;
     let asset = app.asset(id)?;
-    let (w, h, buf) =
-        app.preview_state
-            .preview()
-            .rgba_for(id, app.develop.working_version?, &asset.path)?;
+    let preview = app.preview_state.preview();
+    let version = app.develop.working_version?;
+    let base = preview.texture_for(id, version, &asset.path)?;
+    if let Some((patch, rect)) =
+        crate::develop_preview::native::patch_for(preview, base.id(), photo)
+    {
+        let image = &patch.img;
+        if let Some((x, y)) = pixel(rect, pos, image.width, image.height) {
+            return Some((image.width, image.height, &image.rgba, x, y));
+        }
+    }
+    let (w, h, buf) = preview.rgba_for(id, version, &asset.path)?;
     let (x, y) = pixel(photo, pos, w, h)?;
     Some((w, h, buf, x, y))
 }
