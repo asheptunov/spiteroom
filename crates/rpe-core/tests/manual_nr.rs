@@ -4,6 +4,7 @@
 //! micro_samples, where noise itself can increase measured acutance.
 
 use rpe_core::render::{render_luma_candidate, render_luma_working};
+use rpe_core::test_support::XTRANS;
 use rpe_core::{
     color, CpuRenderer, DecodedRaw, DevelopSettings, ImageMetadata, Orientation, Profile,
     RenderParams, RenderedImage, Renderer, Sharpen,
@@ -322,8 +323,6 @@ fn check_edge(cfa: &str) {
     println!("{cfa} edge contrast retained {:.1}%", ratio * 100.0);
     assert!(reference > 50.0 && (0.95..=1.05).contains(&ratio));
 }
-
-const XTRANS: &str = "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG";
 
 // Same native-pixel residual as the flat-luma column of score_lightroom_nr.py.
 fn flat_residual(image: &RenderedImage) -> f64 {

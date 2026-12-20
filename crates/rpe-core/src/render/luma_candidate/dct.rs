@@ -37,7 +37,7 @@ fn project(a: &Block, b: &Block) -> Block {
     })
 }
 
-// The current 6x6 demosaic averages overlapping neighborhoods. In one axis,
+// The standard 6x6 demosaic averages overlapping neighborhoods. In one axis,
 // output samples d pixels apart share (6-d)/6 of their input noise. Project
 // that covariance onto each cosine and combine the two separable axes. This
 // weights our median and threshold by expected noise at *each* frequency.

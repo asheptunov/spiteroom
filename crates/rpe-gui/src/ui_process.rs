@@ -30,6 +30,44 @@ fn target(app: &RpeApp) -> Option<DevelopVersionId> {
 
 const HELP: &str = "Review V2 noise reduction, DNG brightness and local camera profiles.";
 
+pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
+    if app.develop.working().process_version != ProcessVersion::V2 {
+        return false;
+    }
+    let supported = app
+        .develop
+        .working_id
+        .and_then(|id| app.asset(id))
+        .is_some_and(|asset| rpe_core::render::demosaic::supported(&asset.metadata));
+    let ai = crate::denoise_preview::requested(app.develop.working());
+    let help = if !supported {
+        "Choose a Bayer or X-Trans RAW photo to use this setting."
+    } else if ai {
+        "Turn off Denoise to recover fine detail."
+    } else {
+        "Rebuild fine edges from the original RAW samples. The first preview can take longer."
+    };
+    let response = ui
+        .add_enabled_ui(supported && !ai, |ui| {
+            v2::toggle(
+                ui,
+                &mut app.develop.working_mut().edge_demosaic,
+                "Recover fine detail",
+            )
+        })
+        .inner;
+    if !supported || ai {
+        // Disabled controls are skipped by keyboard navigation.
+        ui.small(help);
+    } else if response.has_focus() && !response.hovered() {
+        response.show_tooltip_text(help);
+    }
+    response
+        .on_hover_text(help)
+        .on_disabled_hover_text(help)
+        .changed()
+}
+
 pub(crate) fn precision_sharpening(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
     if settings.process_version != ProcessVersion::V2 {
         return false;

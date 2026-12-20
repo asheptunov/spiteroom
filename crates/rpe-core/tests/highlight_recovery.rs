@@ -5,7 +5,7 @@ use rpe_core::{
 };
 use std::sync::atomic::AtomicBool;
 
-const XTRANS: &str = "GGRGGBGGBGGRRBGRBGGGBGGRGGRGGBBRGBRG";
+use rpe_core::test_support::XTRANS;
 const W: usize = 120;
 const H: usize = 96;
 

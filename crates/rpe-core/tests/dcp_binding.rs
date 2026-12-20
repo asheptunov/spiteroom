@@ -263,6 +263,48 @@ fn precision_sharpening_uses_the_bound_profile_for_pixels_and_overlay() {
 }
 
 #[test]
+fn camera_tone_and_precision_overlay_follow_a_reconstruction_switch() {
+    let mut raw = raw();
+    for (i, pixel) in raw.samples.iter_mut().enumerate() {
+        let (x, y) = (i % raw.width, i / raw.width);
+        *pixel = (360 + ((x * 3 + y * 7 + x * y) % 17) * 16) as u16;
+    }
+    let cpu = renderer(&raw);
+    let mut settings = edit();
+    settings.dcp_camera_tone = true;
+    settings.float_sharpen = true;
+    settings.sharpen.amount = 75.;
+    settings.sharpen.masking = 35.;
+    settings.luma_nr = 40.;
+    for ds in [1, 2] {
+        let params = RenderParams {
+            downsample: ds,
+            region: None,
+        };
+        settings.edge_demosaic = false;
+        let cached = cpu.working_image(&raw, &params, None).unwrap();
+        let previous = cpu
+            .render_sharpen_mask(&cached, &raw, &settings, None)
+            .unwrap();
+        settings.edge_demosaic = true;
+        let current = cpu
+            .working_image_for_settings(&raw, &params, &settings, None)
+            .unwrap();
+        let mask = cpu
+            .render_sharpen_mask(&current, &raw, &settings, None)
+            .unwrap();
+        assert!(mask != previous);
+        assert!(
+            cpu.render_sharpen_mask(&cached, &raw, &settings, None)
+                .unwrap()
+                == mask
+        );
+        let photo = cpu.render(&raw, &settings, &params).unwrap().image;
+        assert!(cpu.render_working(&cached, &raw, &settings, None).unwrap() == photo);
+    }
+}
+
+#[test]
 fn adaptive_recovery_with_profile_matches_mask_zoom_and_export() {
     let raw = raw();
     let cpu = renderer(&raw);
