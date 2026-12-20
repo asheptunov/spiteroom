@@ -107,5 +107,20 @@ fn legacy_render_ignores_baseline_in_preview_and_full_resolution() {
             ..settings.clone()
         };
         assert_ne!(reference, render(&plain, &brighter));
+        let mut upgraded = settings.clone();
+        assert!(upgraded.upgrade_process());
+        let corrected = render(&tagged, &upgraded);
+        assert_ne!(render(&plain, &upgraded), corrected);
+        let mut manual = upgraded.clone();
+        manual.exposure = 2.;
+        assert_eq!(render(&plain, &manual), corrected);
+        assert_eq!(upgraded.exposure, 0.);
+        let head = renderer.working_image(&tagged, &params, None).unwrap();
+        assert_eq!(
+            renderer
+                .render_working(&head, &tagged, &upgraded, None)
+                .unwrap(),
+            corrected
+        );
     }
 }

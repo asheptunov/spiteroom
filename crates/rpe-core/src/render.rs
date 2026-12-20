@@ -2159,12 +2159,6 @@ struct DisplayPipeline {
 impl DisplayPipeline {
     fn new(raw: &DecodedRaw, settings: &DevelopSettings, calib: &Calibration) -> Self {
         // Shared by the display pass and range-mask coverage, including cached previews.
-        match settings.process_version {
-            ProcessVersion::V1 | ProcessVersion::V2 => Self::v1(raw, settings, calib),
-        }
-    }
-
-    fn v1(raw: &DecodedRaw, settings: &DevelopSettings, calib: &Calibration) -> Self {
         let look = BaseLook::for_profile(settings.profile, calib);
         let mut wb = effective_wb(raw, settings, calib);
         wb[0] *= look.wb_trim[0];
@@ -2173,7 +2167,10 @@ impl DisplayPipeline {
         let dehaze_amount =
             (dehaze * Calibration::signed(calib.dehaze_strength, dehaze)).clamp(-0.9, 0.9);
         let base_chroma = look.chroma * (1.0 + calib.dehaze_chroma * dehaze);
-        let exposure_gain = 2.0f32.powf(look.exposure_ev + settings.exposure);
+        let exposure_gain = match settings.process_version {
+            ProcessVersion::V1 => 2.0f32.powf(look.exposure_ev + settings.exposure),
+            ProcessVersion::V2 => raw.v2_exposure_gain(settings, look.exposure_ev),
+        };
         // The V1 look matrix and monochrome weights are calibrated in these primaries.
         let working_space = color::WorkingSpace::LinearSrgb;
         let camera = working_space.camera_matrix(&raw.metadata.color_matrix);
