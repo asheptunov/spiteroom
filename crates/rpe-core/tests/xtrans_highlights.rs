@@ -398,3 +398,98 @@ fn only_new_negative_highlights_use_the_new_bound() {
         assert_eq!(render(&old), render(&loaded));
     }
 }
+
+// Deterministic sensor noise changes CFA phase with both coordinates.
+fn noise(x: usize, y: usize) -> f32 {
+    let (x, y) = (x as u64, y as u64);
+    let n = x * 1_093_543 + y * 19_341 + x * y * 67_237 + x * x * 268_997 + y * y * 396_023;
+    (n % 811) as f32 / 405. - 1.
+}
+
+fn middle_jump(image: &RenderedImage, ds: usize) -> u8 {
+    // Exclude the actual transition to intact donor rows.
+    (22 / ds..48 / ds)
+        .flat_map(|y| {
+            (14 / ds..(W - 14) / ds).map(move |x| {
+                let k = (y * image.width + x) * 4;
+                (0..3)
+                    .map(|c| image.rgba[k + c].abs_diff(image.rgba[k + c + 4]))
+                    .max()
+                    .unwrap()
+            })
+        })
+        .max()
+        .unwrap()
+}
+
+#[test]
+fn noisy_sky_keeps_small_steps_through_the_shoulder() {
+    let cpu = CpuRenderer::default();
+    for (amplitude, limit) in [(0.02, 4), (0.04, 8)] {
+        let plate = raw([1.85, 1., 2.05], 15360, |x, y| {
+            [0.96, 0.95 + amplitude * noise(x, y), 0.97]
+        });
+        for ds in [1, 2, 3, 4, 5, 6, 9] {
+            let p = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let out = cpu
+                .render(&plate, &edit(Rev::LocalContrastV2), &p)
+                .unwrap()
+                .image;
+            let jump = middle_jump(&out, ds);
+            assert!(jump <= limit, "noise {amplitude} at 1/{ds}: {jump}");
+        }
+    }
+}
+
+#[test]
+fn intermittent_exact_clips_do_not_flip_between_donors_and_a_cast() {
+    let cpu = CpuRenderer::default();
+    for (stripe, donor) in [
+        ([0.96, 1., 0.98], [0.48, 0.515, 0.49]),
+        ([1., 0.98, 1.], [0.518, 0.49, 0.519]),
+        ([0.66, 1., 0.67], [0.33, 0.515, 0.335]),
+        ([0.90, 1., 0.90], [0.45, 0.65, 0.45]),
+        ([0.92, 1., 0.92], [0.47, 0.515, 0.47]),
+    ] {
+        let plate = raw([1.85, 1., 2.05], 15360, |x, y| {
+            if !(12..60).contains(&y) {
+                return donor;
+            }
+            let ceiling = if x % 24 < 12 { 1. } else { 0.999 };
+            stripe.map(|v| {
+                if v == 1. {
+                    ceiling
+                } else if v == 0.92 {
+                    v + 0.02 * noise(x, y)
+                } else {
+                    v
+                }
+            })
+        });
+        for ds in [1, 2, 3, 4, 5, 6, 9] {
+            let p = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let head = cpu.working_image(&plate, &p, None).unwrap();
+            let render = |revision| {
+                cpu.render_working(&head, &plate, &edit(revision), None)
+                    .unwrap()
+            };
+            let before = render(Rev::LocalContrast);
+            let out = render(Rev::LocalContrastV2);
+            assert_eq!(render(Rev::LocalContrast), before);
+            let jump = middle_jump(&out, ds);
+            assert!(jump <= 4, "{stripe:?} at 1/{ds}: {jump}");
+            if stripe[0] == 0.90 && ds == 1 {
+                // A strong colored donor still controls the exactly clipped
+                // strip. Its neighbor just below white should match it.
+                let k = (W * 36 + 53) * 4;
+                assert_eq!(&before.rgba[k..k + 3], &out.rgba[k..k + 3]);
+            }
+        }
+    }
+}

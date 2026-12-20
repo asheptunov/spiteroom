@@ -41,9 +41,16 @@ struct Run {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fix {
     Neutral(Rgb),
-    Boundary { target: Rgb, weight: f32 },
+    Boundary {
+        target: Rgb,
+        weight: f32,
+    },
     // Zero ratios mark measured channels that must remain untouched.
-    Partial { reference: usize, ratio: Rgb },
+    Partial {
+        reference: usize,
+        ratio: Rgb,
+        weight: f32,
+    },
 }
 
 struct Block {
@@ -55,6 +62,7 @@ struct Block {
 struct Sensor<'a> {
     frame: Frame<'a>,
     white: u16,
+    trigger: u16,
     bounds: (usize, usize, usize, usize),
     block: usize,
     neutral: Rgb,
@@ -67,12 +75,12 @@ impl Sensor<'_> {
     }
 
     // Most blocks are not clipped. Avoid demosaicing them a second time.
-    fn saturated(&self, x: usize, y: usize) -> bool {
+    fn reaches(&self, x: usize, y: usize, threshold: u16) -> bool {
         (y..y + self.block).any(|row| {
             let start = row * self.frame.width + x;
             self.frame.samples[start..start + self.block]
                 .iter()
-                .any(|&v| v >= self.white)
+                .any(|&v| v >= threshold)
         })
     }
 
@@ -109,10 +117,15 @@ impl Sensor<'_> {
     }
 
     fn repair(&self, x: usize, y: usize, counts: &mut Counts) -> Option<Fix> {
-        if !self.contains(x, y) || !self.saturated(x, y) {
+        if !self.contains(x, y) || !self.reaches(x, y, self.trigger) {
             return None;
         }
-        let source = self.sample(x, y);
+        let mut source = self.sample(x, y);
+        let confidence = if self.trigger < self.white && source.clipped != 0b111 {
+            progressive::support(&mut source)?
+        } else {
+            1.
+        };
         match source.clipped.count_ones() {
             0 => return None,
             1 => counts.one += 1,
@@ -124,12 +137,12 @@ impl Sensor<'_> {
                 return Some(Fix::Neutral(self.neutral));
             }
         }
-        let fix = self.estimate(x, y, source)?;
+        let fix = self.estimate(x, y, source, confidence)?;
         counts.recovered_partial += 1;
         Some(fix)
     }
 
-    fn estimate(&self, x: usize, y: usize, source: Block) -> Option<Fix> {
+    fn estimate(&self, x: usize, y: usize, source: Block, confidence: f32) -> Option<Fix> {
         let missing = |c: usize| source.clipped & (1 << c) != 0;
         let reference = (0..3)
             .filter(|&c| !missing(c))
@@ -171,7 +184,7 @@ impl Sensor<'_> {
                 if !self.contains(i, j) {
                     break;
                 }
-                if self.saturated(i, j) {
+                if self.reaches(i, j, self.white) {
                     continue;
                 }
                 let donor = self.sample(i, j);
@@ -216,7 +229,11 @@ impl Sensor<'_> {
                 ratio[c] = mean / level;
             }
         }
-        Some(Fix::Partial { reference, ratio })
+        Some(Fix::Partial {
+            reference,
+            ratio,
+            weight: confidence,
+        })
     }
 }
 
@@ -239,13 +256,14 @@ impl Plan {
         raw: &DecodedRaw,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
-        Self::build_for_tone(head, raw, true, cancel)
+        Self::build_for_tone(head, raw, true, false, cancel)
     }
 
     pub(super) fn build_for_tone(
         head: &WorkingImage,
         raw: &DecodedRaw,
         cover_edges: bool,
+        progressive: bool,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         if is_cancelled(cancel) {
@@ -269,9 +287,15 @@ impl Plan {
         };
         let wb = as_shot_wb(raw);
         let peak = wb[0].max(wb[1]).max(wb[2]);
+        let white = raw.metadata.white_level.clamp(1, u16::MAX.into()) as u16;
         let sensor = Sensor {
             frame,
-            white: raw.metadata.white_level.clamp(1, u16::MAX.into()) as u16,
+            white,
+            trigger: if progressive {
+                (progressive::START * white as f32) as u16
+            } else {
+                white
+            },
             bounds: (left, top, left + w, top + h),
             block,
             neutral: wb.map(|v| peak / v),
@@ -295,7 +319,7 @@ impl Plan {
                     let x = left + origin(x0 - offset.0 + i * step * ds, w);
                     if let Some(fix) = sensor
                         .repair(x, y, &mut counts)
-                        .or_else(|| sensor.edge_estimate(x, y))
+                        .or_else(|| progressive.then(|| sensor.edge_estimate(x, y)).flatten())
                     {
                         if let Some(last) = row.last_mut().filter(|r| r.end == i && r.fix == fix) {
                             last.end += 1;
@@ -333,11 +357,21 @@ impl Plan {
     /// Coordinates are local to the working head used to build this plan.
     #[inline]
     pub fn apply(&self, x: usize, y: usize, camera: Rgb) -> Rgb {
-        self.apply_with_wb(x, y, camera, None)
+        self.apply_with_evidence(x, y, camera, None)
     }
 
-    pub(super) fn apply_with_wb(&self, x: usize, y: usize, camera: Rgb, wb: Option<Rgb>) -> Rgb {
-        let fallback = || wb.map_or(camera, |wb| progressive::recover(camera, wb));
+    pub(super) fn apply_with_evidence(
+        &self,
+        x: usize,
+        y: usize,
+        camera: Rgb,
+        evidence: Option<(Rgb, Rgb)>,
+    ) -> Rgb {
+        let fallback = || {
+            evidence.map_or(camera, |(wb, shoulder)| {
+                progressive::recover(camera, wb, shoulder)
+            })
+        };
         let row = &self.rows[(y + self.offset.1) / self.step];
         if row.is_empty() {
             return fallback();
@@ -347,25 +381,7 @@ impl Plan {
         let Some(run) = row.get(index).filter(|r| r.start <= column) else {
             return fallback();
         };
-        match run.fix {
-            Fix::Neutral(neutral) => neutral,
-            Fix::Boundary { target, weight } => {
-                let floor = fallback();
-                if wb.is_none() {
-                    return floor;
-                }
-                let low = camera[0].min(camera[1]).min(camera[2]);
-                let mix = weight * super::smoothstep(0., 0.05, 0.96 - low);
-                std::array::from_fn(|i| floor[i] + mix * (target[i] - floor[i]))
-            }
-            Fix::Partial { reference, ratio } => std::array::from_fn(|c| {
-                if ratio[c] == 0. {
-                    camera[c]
-                } else {
-                    camera[c].max((camera[reference] * ratio[c]).min(4.))
-                }
-            }),
-        }
+        run.fix.apply(camera, evidence.is_some(), fallback)
     }
 
     /// For offline comparisons on a private copy. Use Color and Luminance

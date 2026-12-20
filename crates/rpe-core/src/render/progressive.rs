@@ -7,15 +7,15 @@ use super::{Fix, Rgb, Sensor};
 // remaining bound limits all lifts, so a real dark color or a signed
 // sample keeps its hue. Never lower a channel, or infer above the same
 // 4x ceiling as the ratio-based donor repair.
-pub(super) fn recover(camera: Rgb, wb: Rgb) -> Rgb {
-    if camera[0].max(camera[1]).max(camera[2]) <= 0.91 {
+pub(super) fn recover(camera: Rgb, wb: Rgb, shoulder: Rgb) -> Rgb {
+    if shoulder[0].max(shoulder[1]).max(shoulder[2]) <= 0.91 {
         return camera;
     }
     let balanced = [camera[0] * wb[0], camera[1] * wb[1], camera[2] * wb[2]];
     let peak = balanced[0].max(balanced[1]).max(balanced[2]);
     let mut floor = peak;
     for i in 0..3 {
-        let t = smoothstep(0.91, 0.99, camera[i]);
+        let t = smoothstep(0.91, 0.99, shoulder[i]);
         floor = floor.min(balanced[i] + t * (peak - balanced[i]));
     }
     if floor <= 0. {
@@ -27,6 +27,85 @@ pub(super) fn recover(camera: Rgb, wb: Rgb) -> Rgb {
                 .max(0.)
                 .min((4. - camera[i]).max(0.))
     })
+}
+
+pub(super) const START: f32 = 0.965;
+
+// Estimate donors even when an occasional photosite lands a code below
+// clipping. Fade near-clipped evidence in over the last few percent.
+pub(super) fn support(source: &mut super::Block) -> Option<f32> {
+    // With no reference channel below the shoulder a ratio is unreliable.
+    if source.mean.iter().all(|&v| v >= 0.95) {
+        return None;
+    }
+    if source.clipped != 0 {
+        return Some(1.);
+    }
+    if source.mean.iter().any(|&v| v <= 0.) {
+        return None;
+    }
+    let strongest = source.mean.into_iter().fold(0f32, f32::max);
+    for (c, &v) in source.mean.iter().enumerate() {
+        if v >= strongest.min(0.995) {
+            source.clipped |= 1 << c;
+        }
+    }
+    (strongest > START).then(|| smoothstep(START, 0.995, strongest))
+}
+
+impl Fix {
+    pub(super) fn apply(self, camera: Rgb, progressive: bool, fallback: impl Fn() -> Rgb) -> Rgb {
+        match self {
+            Fix::Neutral(neutral) => neutral,
+            Fix::Boundary { target, weight } => {
+                let floor = fallback();
+                if !progressive {
+                    return floor;
+                }
+                let low = camera[0].min(camera[1]).min(camera[2]);
+                let mix = weight * smoothstep(0., 0.05, 0.96 - low);
+                std::array::from_fn(|i| floor[i] + mix * (target[i] - floor[i]))
+            }
+            Fix::Partial {
+                reference,
+                ratio,
+                weight,
+            } => {
+                let proposal = std::array::from_fn(|c| {
+                    if ratio[c] == 0. {
+                        camera[c]
+                    } else {
+                        camera[c].max((camera[reference] * ratio[c]).min(4.))
+                    }
+                });
+                if progressive {
+                    let low = camera[0].min(camera[1]).min(camera[2]);
+                    // A donor can predict only a tiny lift while the other
+                    // channels imply substantial clipping. Don't let a
+                    // single such match cancel the neutral estimate. Keep
+                    // well-supported donors and all earlier edits exact.
+                    let support = weight * (1. - smoothstep(0.90, 0.95, low));
+                    let baseline = fallback();
+                    std::array::from_fn(|i| {
+                        let lift = baseline[i] - camera[i];
+                        let strength = if lift > 0.0 {
+                            smoothstep(0.15, 1. / 3., (proposal[i] - camera[i]) / lift)
+                        } else {
+                            1.
+                        };
+                        let confidence = support * strength;
+                        if confidence == 1. {
+                            proposal[i]
+                        } else {
+                            baseline[i] + confidence * (proposal[i] - baseline[i])
+                        }
+                    })
+                } else {
+                    proposal
+                }
+            }
+        }
+    }
 }
 
 impl Sensor<'_> {
@@ -79,7 +158,7 @@ mod tests {
             [0.0, 0.991, 0.994],
             [0.001, 0.22, 0.35],
         ] {
-            assert_eq!(recover(c, wb), c);
+            assert_eq!(recover(c, wb, c), c);
         }
     }
 }

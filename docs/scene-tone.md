@@ -72,10 +72,16 @@ donors. The first negative adjustment builds a sparse map, reused on
 subsequent edits to the same head. Local contrast revisions use the last
 complete block inside the photo for the right and bottom edges.
 
-On X-Trans photos, a bright area can stop just below sensor white. Without
-reliable donors, newly enabled Adaptive tone edits gradually raise
-near-saturated channels toward a neutral estimate based on As Shot white
-balance. The weakest remaining measurement limits that correction. At masked
+On X-Trans photos, a bright area can stop just below sensor white. Newly
+enabled Adaptive tone edits check for consistent nearby color ratios even
+there. A donor has less influence if every channel is near white or its
+predicted lift is small compared with the neutral estimate. Similar
+neighbors on the local contrast grid stabilize the estimate in noisy
+areas. This changes the confidence of recovery without blurring the image.
+
+Without reliable donors, the correction gradually raises near-saturated
+channels toward neutral based on As Shot white balance. The weakest
+remaining measurement limits that correction. At masked
 sensor margins, a bright inner block can replace contaminated edge samples.
 The estimate cannot distinguish all near-white colors or recover lost texture.
 Existing edits keep their original reconstruction, even when undo reuses

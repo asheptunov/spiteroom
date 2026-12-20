@@ -1,10 +1,12 @@
 //! Whole-frame log luminance guide for local recovery.
+use super::super::smoothstep;
 use super::{is_cancelled, stops, AtomicBool, Curve, DecodedRaw, Frame, WorkingImage};
 use std::sync::{Arc, OnceLock};
 
 #[derive(Debug)]
 pub(in crate::render) struct Field {
     values: Vec<f32>,
+    channels: Vec<[f32; 3]>,
     width: usize,
     height: usize,
 }
@@ -25,6 +27,8 @@ impl Field {
             i * size / n + ((i + 1) * size / n - i * size / n - block) / 2
         };
         let mut values = Vec::with_capacity(width * height);
+        let xtrans = frame.cfa_period() == 6;
+        let mut channels = Vec::with_capacity(if xtrans { width * height } else { 0 });
         for y in 0..height {
             if is_cancelled(cancel) {
                 return None;
@@ -32,14 +36,60 @@ impl Field {
             let sy = top + center(y, height, h);
             for x in 0..width {
                 let sx = left + center(x, width, w);
-                values.push(stops(frame.demosaic_block(sx, sy, block), wb));
+                let rgb = frame.demosaic_block(sx, sy, block);
+                values.push(stops(rgb, wb));
+                if xtrans {
+                    channels.push(rgb);
+                }
             }
+        }
+        if xtrans {
+            channels = Self::smooth_channels(&channels, width, height, cancel)?;
         }
         (!is_cancelled(cancel)).then_some(Self {
             values,
+            channels,
             width,
             height,
         })
+    }
+
+    // A single CFA block under a grid point may be the same sample used by a
+    // small preview. Average similar neighbors once, so sensor noise doesn't
+    // move a bright pixel back and forth across the recovery shoulder.
+    fn smooth_channels(
+        source: &[[f32; 3]],
+        width: usize,
+        height: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Vec<[f32; 3]>> {
+        let mut channels = source.to_vec();
+        for y in 0..height {
+            if is_cancelled(cancel) {
+                return None;
+            }
+            for x in 0..width {
+                let k = y * width + x;
+                let rgb = source[k];
+                if rgb.into_iter().all(|v| v < 0.82) {
+                    continue;
+                }
+                let mut sum = [0.; 3];
+                let mut count = 0.;
+                for j in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+                    for i in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                        let q = source[j * width + i];
+                        for c in 0..3 {
+                            let d = q[c] - rgb[c];
+                            sum[c] += d * (1. - smoothstep(0.03, 0.08, d.abs()))
+                        }
+                        count += 1.;
+                    }
+                }
+                channels[k] = std::array::from_fn(|c| rgb[c] + sum[c] / count);
+            }
+        }
+        Some(channels)
     }
 }
 
@@ -91,6 +141,44 @@ impl Guide {
             strength,
         })
     }
+
+    #[inline]
+    fn grid(&self, x: usize, y: usize) -> (usize, usize, f32, f32) {
+        let f = &self.field;
+        let u = ((self.origin.0 + x as f32 + 0.5) * self.scale[0] - 0.5)
+            .clamp(0., (f.width - 1) as f32);
+        let v = ((self.origin.1 + y as f32 + 0.5) * self.scale[1] - 0.5)
+            .clamp(0., (f.height - 1) as f32);
+        let i = u as usize;
+        let j = v as usize;
+        let fx = u - i as f32;
+        let fy = v - j as f32;
+        (i, j, fx, fy)
+    }
+
+    pub(in crate::render) fn shoulder(&self, x: usize, y: usize, camera: [f32; 3]) -> [f32; 3] {
+        let f = &self.field;
+        let (i, j, fx, fy) = self.grid(x, y);
+        if f.channels.is_empty() {
+            return camera;
+        }
+        let k = j * f.width;
+        let n = (j + 1).min(f.height - 1) * f.width;
+        let m = (i + 1).min(f.width - 1);
+        // Do not spread a clipped signal across an edge. Smooth only the
+        // confidence estimate, never the measured channels themselves.
+        std::array::from_fn(|c| {
+            let weight = |v: f32| {
+                let d = v - camera[c];
+                d * (1. - smoothstep(0.04, 0.10, d.abs()))
+            };
+            let row = |r: usize| {
+                weight(f.channels[r + i][c]) * (1. - fx) + weight(f.channels[r + m][c]) * fx
+            };
+            camera[c] + 0.9 * (row(k) * (1. - fy) + row(n) * fy)
+        })
+    }
+
     #[inline]
     pub(in crate::render) fn apply(
         &self,
@@ -101,14 +189,7 @@ impl Guide {
     ) -> [f32; 3] {
         let ev = stops(camera, curve.anchors.wb);
         let f = &self.field;
-        let u = ((self.origin.0 + x as f32 + 0.5) * self.scale[0] - 0.5)
-            .clamp(0., (f.width - 1) as f32);
-        let v = ((self.origin.1 + y as f32 + 0.5) * self.scale[1] - 0.5)
-            .clamp(0., (f.height - 1) as f32);
-        let i = u as usize;
-        let j = v as usize;
-        let fx = u - i as f32;
-        let fy = v - j as f32;
+        let (i, j, fx, fy) = self.grid(x, y);
         // Nearby brightnesses share a gain. A wide brightness gap gets
         // very little weight to prevent halos along hard edges.
         let shift = |t: f32| {

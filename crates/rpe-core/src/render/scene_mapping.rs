@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock};
 #[derive(Clone, Debug, Default)]
 pub(super) struct Cache {
     plan: OnceLock<Arc<Plan>>,
+    progressive_plan: OnceLock<Arc<Plan>>,
     global_plan: OnceLock<Arc<Plan>>,
     anchors: OnceLock<super::scene_tone::Anchors>,
     field: OnceLock<Arc<Field>>,
@@ -48,10 +49,13 @@ impl Cache {
         head: &WorkingImage,
         raw: &DecodedRaw,
         cover_edges: bool,
+        progressive: bool,
         cancel: Option<&AtomicBool>,
     ) -> Option<Arc<Plan>> {
         // Undo and redo may switch revisions on the same settings-free head.
-        let cache = if cover_edges {
+        let cache = if progressive {
+            &head.highlight_cache.progressive_plan
+        } else if cover_edges {
             &head.highlight_cache.plan
         } else {
             &head.highlight_cache.global_plan
@@ -61,7 +65,7 @@ impl Cache {
         }
         // A cancelled scan leaves the cache cold. Concurrent renders may
         // finish independently, but only one result is retained.
-        let plan = Plan::build_for_tone(head, raw, cover_edges, cancel)?;
+        let plan = Plan::build_for_tone(head, raw, cover_edges, progressive, cancel)?;
         if is_cancelled(cancel) {
             return None;
         }
@@ -111,7 +115,7 @@ impl Mapping {
             .then(|| super::highlight_recovery::as_shot_wb(raw));
         let mut reconstruction = None;
         if mix > 0. {
-            let plan = Cache::resolve(head, raw, s.uses_local_tone(), cancel)?;
+            let plan = Cache::resolve(head, raw, s.uses_local_tone(), wb.is_some(), cancel)?;
             let counts = plan.counts();
             if wb.is_some() || counts.all != 0 || counts.recovered_partial != 0 {
                 reconstruction = Some(plan);
@@ -141,7 +145,19 @@ impl Mapping {
     pub(super) fn apply(&self, x: usize, y: usize, camera: [f32; 3]) -> [f32; 3] {
         let rgb = match &self.reconstruction {
             Some(plan) => {
-                let recovered = plan.apply_with_wb(x, y, camera, self.wb);
+                let evidence = self.wb.map(|wb| {
+                    // Even the largest guide correction cannot move a
+                    // sample below this fast path into recovery.
+                    let shoulder = if camera.into_iter().any(|v| v > 0.84) {
+                        self.guide
+                            .as_ref()
+                            .map_or(camera, |g| g.shoulder(x, y, camera))
+                    } else {
+                        camera
+                    };
+                    (wb, shoulder)
+                });
+                let recovered = plan.apply_with_evidence(x, y, camera, evidence);
                 std::array::from_fn(|i| camera[i] + self.mix * (recovered[i] - camera[i]))
             }
             None => camera,
