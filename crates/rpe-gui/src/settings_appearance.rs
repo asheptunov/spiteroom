@@ -100,6 +100,10 @@ impl Appearance {
     }
 }
 
+pub(crate) fn restore_startup(ctx: &Context, data: &Value) {
+    Appearance::restore(ctx, data);
+}
+
 pub(crate) fn sync(app: &mut RpeApp, ctx: &Context) {
     let key = Id::new("loaded gallery preferences");
     if !v2::enabled(ctx) {

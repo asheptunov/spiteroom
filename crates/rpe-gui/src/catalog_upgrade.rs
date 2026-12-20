@@ -44,57 +44,61 @@ impl Notice {
             .filter(|v| *v > Version::current())
     }
 
-    pub(crate) fn show(&mut self, ui: &mut Ui) {
-        self.content(ui, || {
-            rpe_update::GitHubReleaseFeed::from_env("asheptunov", "spiteroom")
-        })
-    }
-
-    fn content<F: ReleaseFeed + Send + 'static>(&mut self, ui: &mut Ui, feed: impl FnOnce() -> F) {
-        ui.heading("This catalog needs a newer version of Spiteroom");
+    fn message(&self) -> String {
         if let Some(min) = self.minimum() {
-            ui.label(format!(
-                "Use Spiteroom {min} or later. You have {}.",
+            return format!(
+                "This catalog requires Spiteroom {min} or later. You’re using {}. Update Spiteroom to open it.",
                 Version::current()
-            ));
-        } else {
-            ui.label(format!(
-                "This catalog uses format {}. Spiteroom {} supports formats through {}.",
-                self.info.schema,
-                Version::current(),
-                rpe_catalog::MAX_READABLE_SCHEMA
-            ));
+            );
         }
-        ui.weak(build_label());
         if self.info.kind.as_deref() == Some("development") {
-            ui.label("A development build last saved this catalog. Its format may not be available in a public release yet.");
-        }
-        if let Some(writer) = &self.info.writer {
-            let sha = self
+            let build = self
                 .info
                 .commit
                 .as_deref()
                 .and_then(|s| s.get(..7))
-                .map(|s| format!(" · {s}"))
-                .unwrap_or_default();
-            ui.weak(format!("Last saved with Spiteroom {writer}{sha}"));
+                .map(|sha| format!("development build {sha}"))
+                .unwrap_or_else(|| "a development build".to_owned());
+            return format!("This catalog was saved with {build}. Open it with that build or a newer one. If you don’t have access, contact the catalog owner.");
         }
-        ui.label("Your catalog hasn’t been changed.");
+        format!(
+            "This catalog requires a newer version of Spiteroom. You’re using {}.",
+            Version::current()
+        )
+    }
+
+    pub(crate) fn show(&mut self, ui: &mut Ui, startup: bool) -> bool {
+        self.content(ui, startup, || {
+            rpe_update::GitHubReleaseFeed::from_env("asheptunov", "spiteroom")
+        })
+    }
+
+    fn content<F: ReleaseFeed + Send + 'static>(
+        &mut self,
+        ui: &mut Ui,
+        startup: bool,
+        feed: impl FnOnce() -> F,
+    ) -> bool {
+        ui.label(self.message());
         if let Some(result) = self.checker.poll() {
             self.result = Some(result);
         }
+        let mut cancel = false;
         ui.add_space(6.);
-        if self.checker.is_busy() {
-            ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            if self.checker.is_busy() {
                 ui.spinner();
                 ui.label("Checking for updates…");
-            });
-        } else if ui.button("Check for updates").clicked() {
-            self.result = None;
-            self.error = None;
-            self.checker
-                .start(ui.ctx(), feed(), rpe_update::Channel::Stable);
-        }
+            } else if ui.button("Check for updates").clicked() {
+                self.result = None;
+                self.error = None;
+                self.checker
+                    .start(ui.ctx(), feed(), rpe_update::Channel::Stable);
+            }
+            if !startup {
+                cancel = ui.button("Cancel").clicked();
+            }
+        });
         match &self.result {
             Some(UpdateCheckOutcome::Available { version, release }) => {
                 if self.minimum().is_some_and(|floor| *version < floor) {
@@ -105,7 +109,7 @@ impl Notice {
                     if self.minimum().is_some() {
                         ui.label(format!("Spiteroom {version} supports this catalog format."));
                     } else {
-                        ui.label(format!("Spiteroom {version} is available. Check the release notes for support for format {}.",self.info.schema));
+                        ui.label(format!("Spiteroom {version} is available. Check the release notes for compatibility."));
                     }
                     if ui.button("View release").clicked() {
                         self.error = platform::open_url(&release.html_url).err();
@@ -123,26 +127,54 @@ impl Notice {
         if let Some(e) = &self.error {
             ui.label(e);
         }
+        cancel
     }
+}
+
+pub(crate) const TITLE: &str = "Can’t open catalog";
+
+/// Same surface on startup and when another catalog is already open.
+pub(crate) fn dialog(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
+    let gallery = crate::v2::enabled(ctx);
+    let mut frame = egui::Frame::window(&ctx.global_style()).inner_margin(20);
+    if gallery {
+        frame = frame
+            .corner_radius(22)
+            .fill(crate::v2::glass_color(ctx, 247));
+    }
+    let mut close = false;
+    let modal = egui::Modal::new(egui::Id::new(("catalog recovery", title)))
+        .frame(frame)
+        .backdrop_color(egui::Color32::from_black_alpha(88))
+        .show(ctx, |ui| {
+            let bounds = ctx.content_rect();
+            ui.set_width((bounds.width() - 70.).clamp(160., 420.));
+            ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
+            ui.spacing_mut().interact_size.y = 32.;
+            ui.horizontal(|ui| {
+                ui.heading(title);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = crate::v2::icon(ui, "Close", "close").clicked();
+                });
+            });
+            egui::ScrollArea::vertical()
+                .max_height((bounds.height() - 118.).max(64.))
+                .auto_shrink([false, true])
+                .show(ui, body);
+        });
+    if let Some(pointer) = ctx.pointer_hover_pos().filter(|_| gallery) {
+        let mut shapes = Vec::new();
+        crate::v2_glass::rim(&mut shapes, modal.response.rect, pointer, 0.5);
+        ctx.layer_painter(modal.response.layer_id).extend(shapes);
+    }
+    close || modal.should_close()
 }
 
 pub(crate) fn modal(ctx: &Context, slot: &mut Option<Box<Notice>>) {
     let Some(notice) = slot.as_mut() else { return };
-    let mut close = false;
-    let response = egui::Modal::new(egui::Id::new("catalog upgrade")).show(ctx, |ui| {
-        ui.set_width((ctx.content_rect().width() - 70.).clamp(180., 460.));
-        ui.horizontal(|ui| {
-            ui.strong("Open catalog");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = crate::v2::icon(ui, "Close", "close").clicked();
-            });
-        });
-        egui::ScrollArea::vertical()
-            .max_height((ctx.content_rect().height() - 146.).max(110.))
-            .show(ui, |ui| notice.show(ui));
-        close |= ui.button("Keep current catalog").clicked();
-    });
-    if close || response.should_close() {
+    let mut cancel = false;
+    let close = dialog(ctx, TITLE, |ui| cancel = notice.show(ui, false));
+    if close || cancel {
         *slot = None;
     }
 }
