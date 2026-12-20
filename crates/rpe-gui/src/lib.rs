@@ -231,14 +231,18 @@ pub fn run() -> eframe::Result<()> {
             // egui's built-in UI scaling would otherwise eat those keys.
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             v2::enable(&cc.egui_ctx, gallery);
+            if gallery && matches!(&state, RpeAppState::Recovery(_)) {
+                settings::appearance::restore_startup(
+                    &cc.egui_ctx,
+                    &settings::Settings::load().appearance,
+                );
+            }
             Ok(Box::new(state))
         }),
     )
 }
 
-/// Top-level app state: either a normally open catalog, or — replacing the
-/// old log-and-`exit(1)` behavior — a recovery screen offering to restore
-/// from a backup and retry.
+/// At startup, show recovery over an empty workspace until a catalog opens.
 enum RpeAppState {
     Open(Box<RpeApp>),
     Recovery(RecoveryScreen),
