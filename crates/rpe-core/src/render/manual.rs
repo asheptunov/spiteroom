@@ -145,7 +145,7 @@ impl<'a> ManualNr<'a> {
                         head.width,
                         origin,
                         controls,
-                        raw.metadata.cfa_dims() == (6, 6),
+                        head.uses_six_pixel_box(raw),
                         cancel,
                     )?)
                 } else {
@@ -178,5 +178,74 @@ impl<'a> ManualNr<'a> {
             (p[1] - d).max(0.),
             (p[2] - d / wb[1]).max(0.),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{synth_raw, XTRANS};
+    use super::*;
+
+    #[test]
+    fn x_trans_luma_spectrum_tracks_the_head_for_global_and_mask_noise() {
+        let mut raw = synth_raw(72, 60, 4095, [1.; 4], None, |x, y| {
+            (1300 + (x * 57 + y * 91 + x * y * 17) % 380) as u16
+        });
+        raw.metadata.cfa_pattern = XTRANS.into();
+        raw.metadata.black_levels = vec![0.; 36];
+        let cpu = CpuRenderer::default();
+        let params = RenderParams::full();
+        let standard = DevelopSettings {
+            process_version: ProcessVersion::V2,
+            luma_nr: 80.,
+            ..Default::default()
+        };
+        let edge = DevelopSettings {
+            edge_demosaic: true,
+            ..standard.clone()
+        };
+        let build = |s| {
+            cpu.working_image_for_settings(&raw, &params, s, None)
+                .unwrap()
+        };
+        let probe = demosaic::working_image(&cpu, &raw, &params, None)
+            .unwrap()
+            .unwrap();
+        for (head, edit, boxed) in [
+            (build(&standard), &standard, true),
+            (build(&edge), &edge, false),
+            // Diagnostic heads keep their own reconstruction even with standard edits.
+            (probe, &standard, false),
+        ] {
+            let y: Vec<_> = head
+                .cam
+                .iter()
+                .map(|p| (p[0] + 2. * p[1] + p[2]) * 0.25)
+                .collect();
+            for local in [None, Some(65.)] {
+                let pass = ManualNr::prepare(&head, &raw, edit, &cpu.calibration, local, None)
+                    .unwrap()
+                    .unwrap();
+                let ManualNr::Native {
+                    luma: Some(actual), ..
+                } = pass
+                else {
+                    panic!("missing native luma pass");
+                };
+                let expected = |model| {
+                    dct::correction(
+                        &y,
+                        head.width,
+                        (0, 0),
+                        Luminance::new(edit, local),
+                        model,
+                        None,
+                    )
+                    .unwrap()
+                };
+                assert!(actual == expected(boxed));
+                assert!(actual != expected(!boxed));
+            }
+        }
     }
 }

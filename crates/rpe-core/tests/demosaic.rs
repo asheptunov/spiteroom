@@ -1,8 +1,8 @@
 //! Native synthetic CFA charts and byte-exact crop comparisons for #497.
 
 use rpe_core::{
-    color, micro, render::demosaic, test_support::XTRANS, CpuRenderer, DecodedRaw, DevelopSettings,
-    RenderParams, WorkingImage,
+    color, micro, render::demosaic, test_support::XTRANS, AiPlate, CpuRenderer, DecodedRaw,
+    DevelopSettings, Mask, MaskGeometry, RangeMask, RenderParams, Renderer, WorkingImage,
 };
 use std::{sync::atomic::AtomicBool, time::Instant};
 
@@ -59,6 +59,163 @@ fn feather(x: usize, y: usize) -> Rgb {
     let (x, y) = (x as f32, y as f32);
     let v = 0.48 + 0.28 * ((0.93 + 0.0032 * x) * x + 0.7 * y + 0.0013 * y * y).sin();
     [v + 0.08, v, v - 0.09]
+}
+
+fn selected() -> DevelopSettings {
+    let mut s = DevelopSettings::default();
+    s.upgrade_process();
+    s.edge_demosaic = true;
+    s
+}
+
+#[test]
+fn fit_is_exactly_reduced_from_the_native_reconstruction() {
+    let cpu = CpuRenderer::default();
+    let settings = selected();
+    for pattern in ["RGGB", XTRANS, XTRANS_SHIFTED] {
+        let raw = mosaic(pattern, feather);
+        let full = trial(&raw, RenderParams::full());
+        for ds in [1, 2, 3, 4, 6, 40, 500] {
+            let params = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let start = Instant::now();
+            let fit = cpu
+                .working_image_for_settings(&raw, &params, &settings, None)
+                .unwrap();
+            println!(
+                "{}x{} {pattern} 1/{ds} {:.2} ms",
+                W,
+                H,
+                start.elapsed().as_secs_f64() * 1000.
+            );
+            for (i, p) in fit.camera_rgb().iter().enumerate() {
+                let x = (i % fit.width) * ds;
+                let y = (i / fit.width) * ds;
+                let mut mean = [0.; 3];
+                for v in y..(y + ds).min(H) {
+                    for u in x..(x + ds).min(W) {
+                        for (c, value) in mean.iter_mut().zip(full.camera_rgb()[v * W + u]) {
+                            *c += value;
+                        }
+                    }
+                }
+                assert_eq!(*p, mean.map(|v| v / (ds.min(W) * ds.min(H)) as f32));
+            }
+        }
+    }
+}
+
+#[test]
+fn old_edits_unsupported_sensors_and_ai_keep_standard_mosaics() {
+    let cpu = CpuRenderer::default();
+    let params = RenderParams::full();
+    let raw = mosaic("GRBG", feather);
+    let standard = cpu.working_image(&raw, &params, None).unwrap();
+    let mut edit = DevelopSettings::default();
+    let v1 = edit.to_json().unwrap();
+    assert!(!v1.contains("edge_demosaic"));
+    edit.edge_demosaic = true;
+    assert!(!edit.uses_edge_demosaic());
+    assert!(standard.matches_demosaic(&raw, &edit));
+    let mut off = DevelopSettings::from_json(&v1).unwrap();
+    off.upgrade_process();
+    assert!(!off.to_json().unwrap().contains("edge_demosaic"));
+    let mut s = selected();
+    assert_eq!(
+        s,
+        DevelopSettings::from_json(&s.to_json().unwrap()).unwrap()
+    );
+    assert!(cpu
+        .working_image_for_settings(&raw, &params, &s, Some(&AtomicBool::new(true)))
+        .is_none());
+    let mut edge = cpu
+        .working_image_for_settings(&raw, &params, &s, None)
+        .unwrap();
+    assert!(!edge.matches_demosaic(&raw, &off));
+    let old = cpu.render(&raw, &off, &params).unwrap().image;
+    assert!(cpu.render_working(&edge, &raw, &off, None).unwrap() == old);
+    assert!(cpu.render_working(&edge, &raw, &s, None).unwrap() != old);
+    let plate = AiPlate::new(W, H, vec![[16000, 20000, 19000]; W * H]).unwrap();
+    assert!(cpu.set_ai_plate(&mut edge, Some(plate.clone())));
+    for edit in [&mut s, &mut off] {
+        edit.ai_denoise.enabled = true;
+        edit.ai_denoise.amount = 45.;
+    }
+    assert!(standard.matches_demosaic(&raw, &s));
+    let expected = cpu
+        .render_with_ai_plate(&raw, &off, &params, Some(plate))
+        .unwrap()
+        .image;
+    assert!(cpu.render_working(&edge, &raw, &s, None).unwrap() == expected);
+    let mut other = raw;
+    other.metadata.cfa_pattern = "RGBG".to_string();
+    assert!(!demosaic::supported(&other.metadata));
+    assert!(
+        cpu.working_image_for_settings(&other, &params, &selected(), None)
+            .unwrap()
+            == cpu.working_image(&other, &params, None).unwrap()
+    );
+}
+
+#[test]
+fn cached_preview_overlays_and_export_regions_follow_the_edit() {
+    let cpu = CpuRenderer::default();
+    let raw = mosaic(XTRANS_SHIFTED, feather);
+    let mut s = selected();
+    s.sharpen.masking = 32.;
+    let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+        min: [0.; 2],
+        max: [1.; 2],
+        feather: 0.,
+    });
+    mask.components[0].range = Some(RangeMask {
+        low: 0.43,
+        high: 0.78,
+        feather: 0.2,
+        ..Default::default()
+    });
+    mask.adjustments.exposure = 0.4;
+    s.masks.push(mask);
+    for downsample in [1, 2, 3, 4, 6] {
+        let params = RenderParams {
+            downsample,
+            region: None,
+        };
+        let old = cpu.working_image(&raw, &params, None).unwrap();
+        let new = cpu
+            .working_image_for_settings(&raw, &params, &s, None)
+            .unwrap();
+        assert!(!old.matches_demosaic(&raw, &s));
+        let photo = cpu.render(&raw, &s, &params).unwrap().image;
+        for head in [&old, &new] {
+            assert!(cpu.render_working(head, &raw, &s, None).unwrap() == photo);
+        }
+        let coverage = |h: &WorkingImage| {
+            cpu.render_mask_coverage(h, &raw, &s, &s.masks[0], None)
+                .unwrap()
+        };
+        assert!(coverage(&old) == coverage(&new));
+        let overlay = |h: &WorkingImage| cpu.render_sharpen_mask(h, &raw, &s, None).unwrap();
+        assert!(overlay(&old) == overlay(&new));
+        let tile = cpu
+            .render(
+                &raw,
+                &s,
+                &RenderParams {
+                    downsample,
+                    region: Some((36, 24, 72, 72)),
+                },
+            )
+            .unwrap()
+            .image;
+        for y in 0..tile.height {
+            let i = 4 * ((24 / downsample + y) * photo.width + 36 / downsample);
+            let row = 4 * tile.width;
+            assert_eq!(&tile.rgba[y * row..(y + 1) * row], &photo.rgba[i..i + row]);
+        }
+    }
 }
 
 #[test]
@@ -315,6 +472,45 @@ fn neutral(_: usize, _: usize) -> Rgb {
 fn fine(x: usize, y: usize) -> Rgb {
     let l = 0.42 + 0.08 * (x as f32 * 1.14 + y as f32 * 0.4).sin();
     [l / 2., l, l / 1.5]
+}
+
+#[test]
+fn x_trans_luma_matches_explicit_probes_and_rebuilds_stale_heads_before_filtering() {
+    use rpe_core::render::{render_luma_candidate, render_luma_working};
+    let cpu = CpuRenderer::default();
+    let params = RenderParams::full();
+    let mut s = selected();
+    s.sharpen.amount = 0.;
+    s.luma_nr = 80.;
+    s.color_nr = 0.;
+    let standard = DevelopSettings {
+        edge_demosaic: false,
+        ..s.clone()
+    };
+    for pattern in [XTRANS, XTRANS_SHIFTED] {
+        let raw = noisy(pattern, 0.018, fine);
+        let old = cpu.working_image(&raw, &params, None).unwrap();
+        let probe = trial(&raw, params);
+        let edge = cpu
+            .working_image_for_settings(&raw, &params, &s, None)
+            .unwrap();
+        let image = cpu.render(&raw, &s, &params).unwrap().image;
+        let regular = cpu.render(&raw, &standard, &params).unwrap().image;
+        assert!(image != regular);
+        assert!(image == cpu.render_working(&probe, &raw, &standard, None).unwrap());
+        assert!(image == render_luma_working(&cpu, &probe, &raw, &standard).unwrap());
+        assert!(image == render_luma_working(&cpu, &old, &raw, &s).unwrap());
+        assert!(regular == render_luma_working(&cpu, &edge, &raw, &standard).unwrap());
+        assert!(
+            image
+                == render_luma_candidate(&cpu, &raw, &s, &params)
+                    .unwrap()
+                    .image
+        );
+        let mut unfiltered = s.clone();
+        unfiltered.luma_nr = 0.;
+        assert!(image != cpu.render(&raw, &unfiltered, &params).unwrap().image);
+    }
 }
 
 #[test]

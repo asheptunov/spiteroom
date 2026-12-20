@@ -143,6 +143,10 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
         let state = if current.adaptive_tone { "on" } else { "off" };
         changes.push(("adaptive_tone", format!("Adaptive tone {state}")));
     }
+    if previous.edge_demosaic != current.edge_demosaic {
+        let state = if current.edge_demosaic { "on" } else { "off" };
+        changes.push(("edge_demosaic", format!("Recover fine detail {state}")));
+    }
     if previous.profile != current.profile {
         let label = match current.profile {
             rpe_core::Profile::Dcp(_) => "Applied local camera profile".to_string(),

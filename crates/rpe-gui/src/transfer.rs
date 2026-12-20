@@ -32,7 +32,7 @@ macro_rules! groups {
  }
  }
 }
-groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone]}
+groups! {"Profile"=>[profile],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze],"Sharpening"=>[sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone],"Recover fine detail"=>[edge_demosaic]}
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.
@@ -42,6 +42,7 @@ impl Recipe {
             to.color_detail,
             to.color_smoothness,
             to.adaptive_tone,
+            to.edge_demosaic,
         );
         self.apply_fields(to);
         if to.process_version != self.source.process_version {
@@ -51,6 +52,7 @@ impl Recipe {
                 to.color_detail,
                 to.color_smoothness,
                 to.adaptive_tone,
+                to.edge_demosaic,
             ) = original;
         }
     }
@@ -211,6 +213,34 @@ pub(crate) fn dialog(ctx: &Context) {
         }
     });
 }
+#[test]
+fn edge_demosaic_pastes_only_between_v2_versions() {
+    let mut source = DevelopSettings::default();
+    source.upgrade_process();
+    source.edge_demosaic = true;
+    let mut recipe = Recipe {
+        source: Arc::new(source),
+        selected: 0,
+    };
+    recipe.selected = recipe.changed();
+    assert_eq!(
+        recipe.selected,
+        1 << LABELS
+            .iter()
+            .position(|&s| s == "Recover fine detail")
+            .unwrap()
+    );
+    let mut dst = DevelopSettings::default();
+    recipe.apply(&mut dst);
+    assert!(!dst.edge_demosaic);
+    dst.upgrade_process();
+    recipe.apply(&mut dst);
+    assert!(dst.uses_edge_demosaic());
+    recipe.source = Arc::new(DevelopSettings::default());
+    recipe.apply(&mut dst);
+    assert!(dst.uses_edge_demosaic());
+}
+
 #[test]
 fn manual_noise_pastes_tuning_only_between_v2_photos() {
     let mut source = DevelopSettings::default();

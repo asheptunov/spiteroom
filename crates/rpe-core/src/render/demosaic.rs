@@ -1,5 +1,5 @@
-//! Experimental native-resolution CPU demosaic (#497). No process version
-//! selects this path. See docs/demosaic.md for methodology and limitations.
+//! V2 edge-aware CPU demosaic (#497). See docs/demosaic.md for methodology
+//! and limitations. The native diagnostic entry point is independent of edits.
 
 use super::{
     build_working, is_cancelled, roi, smoothstep, CpuRenderer, Frame, RenderParams, WorkingImage,
@@ -9,6 +9,9 @@ use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
 mod flat;
+mod selection;
+pub use selection::supported;
+pub(super) use selection::{matching, reduce, Head};
 
 /// Build a trial head for [CpuRenderer::render_working]. Regions are sensor
 /// coordinates relative to the usual pre-orientation render ROI. Crop edges
@@ -44,7 +47,12 @@ pub fn working_image(
     if w < frame.cfa_w || h < frame.cfa_h {
         return Err(invalid("render area is smaller than one CFA repeat"));
     }
-    Ok(build_working::<true>(raw, params, cancel, &cpu.calibration))
+    Ok(
+        build_working::<true>(raw, params, cancel, &cpu.calibration).map(|mut head| {
+            head.demosaic = Head::Probe;
+            head
+        }),
+    )
 }
 
 // Accept translated and reflected layouts in either orientation. Validate

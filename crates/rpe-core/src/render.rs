@@ -3,11 +3,11 @@
 //!
 //!   1. **Levels normalize** — subtract per-channel black, scale to white level.
 //!   2. **White balance** — apply as-shot (or custom) multipliers.
-//!   3. **Demosaic** — interpolate full RGB from the Bayer mosaic
-//!      (gradient-corrected linear (MHC) at full res; block-averaged when
-//!      downsampling for a fast preview).
+//!   3. **Demosaic** — interpolate full RGB from the sensor mosaic.
+//!      V2 Recover fine detail uses edge-aware reconstruction for Bayer
+//!      and X-Trans at every settled resolution.
 //!   4. **Noise reduction** — full-resolution Color/Luminance Detail controls
-//!      applied in camera space. The settings-free head retains full-roi
+//!      applied in camera space. The native head retains full-roi
 //!      quarter-resolution planes; the tail resolves amounts and optional
 //!      stronger filtering before both range/auto-mask masks and final output.
 //!   5. **Color space** — camera-native RGB → linear sRGB via the color matrix.
@@ -396,24 +396,14 @@ pub struct RenderOutput {
     pub histogram: Histogram,
 }
 
-/// The demosaiced, resolution-reduced **linear camera-RGB** buffer — the
-/// edit-invariant *head* of the pipeline (produced by
-/// [`CpuRenderer::working_image`]).
-///
-/// It is the output of demosaic alone, *before* white balance / exposure /
-/// color-space / tone / color, so it depends only on the RAW and the
-/// [`RenderParams`] (resolution + optional region) — **never** on
-/// [`DevelopSettings`]. That's what makes the live preview fast: callers
-/// cache it per `(asset, downsample, region)` and re-run only the cheap
-/// settings-dependent tail ([`CpuRenderer::render_working`]) on each edit,
-/// skipping the expensive demosaic. The key is correct by construction —
-/// [`CpuRenderer::working_image`] takes no `settings`, so if a future stage
-/// ever needed one it could not compile without widening the key. (The GUI
-/// caches per `(asset, downsample)`; it never sets a region.)
+/// Demosaiced linear camera RGB before white balance, exposure and tone.
+/// Cache per asset, resolution, region and reconstruction choice. Use
+/// [`WorkingImage::matches_demosaic`] when reusing a head across edits.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkingImage {
     pub width: usize,
     pub height: usize,
+    demosaic: demosaic::Head,
     /// The downsample this head was demosaiced at. Resolution-dependent
     /// passes (sharpening) scale by this rather than inferring it from
     /// `width` — a region render's width says nothing about its resolution.
@@ -476,9 +466,9 @@ impl AiPlate {
     }
 }
 
-/// Controls render resolution. A `downsample` of 1 renders the full active area
-/// (gradient-corrected demosaic); ≥2 block-averages the mosaic for a fast,
-/// artifact-free preview at 1/n resolution.
+/// A `downsample` of 1 preserves sensor resolution. At coarser scales
+/// the standard path averages mosaic blocks and V2 Recover fine detail
+/// averages reconstructed camera RGB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderParams {
     pub downsample: usize,
@@ -563,10 +553,11 @@ impl Default for CpuRenderer {
 }
 
 impl CpuRenderer {
-    /// Build the edit-invariant [`WorkingImage`] head: demosaic the mosaic at
+    /// Build a standard [`WorkingImage`] for AI input or unmodified mosaics at
     /// `params`' resolution into normalized linear camera RGB. This is the
     /// expensive stage (it touches every photosite), so callers cache the result
-    /// per `(asset, downsample)` and reuse it across edits. `cancel` (if set and
+    /// per asset and render parameters. For editing, use
+    /// [`Self::working_image_for_settings`]. `cancel` (if set and
     /// tripped) abandons the work and returns `None`.
     pub fn working_image(
         &self,
@@ -617,8 +608,11 @@ impl CpuRenderer {
         cancel: Option<&AtomicBool>,
     ) -> Result<Option<RenderedImage>> {
         let pipeline = DisplayPipeline::new(raw, settings, self)?;
+        let Some(head) = demosaic::matching(self, working, raw, settings, cancel) else {
+            return Ok(None);
+        };
         Ok(develop_working(
-            working, raw, settings, &pipeline, None, cancel,
+            &head, raw, settings, &pipeline, None, cancel,
         ))
     }
 
@@ -636,6 +630,8 @@ impl CpuRenderer {
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedImage> {
         let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
+        let head = demosaic::matching(self, working, raw, settings, cancel)?;
+        let working = head.as_ref();
         let image = develop_display(working, raw, settings, &pipeline, cancel)?;
         let mask = match SharpenPass::for_mask(settings, &self.calibration, working) {
             Some(pass) => pass.mask_image(&image, cancel)?,
@@ -663,6 +659,8 @@ impl CpuRenderer {
         mask: &Mask,
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedMaskCoverage> {
+        let head = demosaic::matching(self, working, raw, settings, cancel)?;
+        let working = head.as_ref();
         let denoise = if mask.coverage_needs_pixels() {
             ManualNr::prepare(working, raw, settings, &self.calibration, None, cancel)?
         } else {
@@ -736,8 +734,8 @@ impl CpuRenderer {
         // requested rect by their support and trims after the passes —
         // keeping region output pixel-identical to the same rect of a
         // whole-frame render. The pad decision lives here (not in
-        // build_working) because it needs the settings, and the head must
-        // stay settings-free for the GUI's edit-invariant cache.
+        // build_working) because the display settings control the pad, while
+        // the cached head depends only on resolution, region and reconstruction.
         let pipeline = DisplayPipeline::new(raw, settings, self)?;
         let pad = spatial_support(settings, params.downsample);
         let (params, trim) = match params.region {
@@ -768,7 +766,8 @@ impl CpuRenderer {
             }
             _ => (*params, None),
         };
-        let mut working = build_working::<false>(raw, &params, None, &self.calibration)
+        let mut working = self
+            .working_image_for_settings(raw, &params, settings, None)
             .expect("uncancelled render");
         if plate.is_some() && !self.set_ai_plate(&mut working, plate) {
             return Err(CoreError::Decode(
@@ -2011,10 +2010,8 @@ impl BaseLook {
     }
 }
 
-/// Pipeline *head* (edit-invariant): demosaic the mosaic at `params`' resolution
-/// into normalized linear camera RGB. Depends only on `(raw, params)` — no
-/// [`DevelopSettings`] — which is exactly what lets a [`WorkingImage`] be cached
-/// and reused across edits. Returns `None` if `cancel` is tripped mid-flight.
+/// Pipeline head at the selected resolution and reconstruction mode.
+/// Returns `None` if `cancel` is tripped mid-flight.
 fn build_working<const EDGE_AWARE: bool>(
     raw: &DecodedRaw,
     params: &RenderParams,
@@ -2064,7 +2061,9 @@ fn build_working<const EDGE_AWARE: bool>(
     }
 
     let mut cam = vec![[0.0f32; 3]; out_w * out_h];
-    if EDGE_AWARE {
+    if EDGE_AWARE && ds > 1 {
+        demosaic::reduce(&frame, raw, (x0, y0, out_w), ds, &mut cam, cancel)?;
+    } else if EDGE_AWARE {
         demosaic::fill(&frame, raw, (x0, y0, out_w), &mut cam, cancel)?;
     } else {
         cam.par_chunks_mut(out_w).enumerate().for_each(|(oy, row)| {
@@ -2089,6 +2088,7 @@ fn build_working<const EDGE_AWARE: bool>(
     Some(WorkingImage {
         width: out_w,
         height: out_h,
+        demosaic: demosaic::Head::Cached(*params, EDGE_AWARE),
         downsample: ds,
         full_dims: ((full_roi.2 / ds).max(1), (full_roi.3 / ds).max(1)),
         origin: (
@@ -2655,7 +2655,11 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
         RenderStep {
             stage: Demosaic,
             status: Implemented,
-            note: "gradient-corrected linear MHC (full-res) / block-average (preview)".to_string(),
+            note: if settings.uses_edge_demosaic() {
+                "edge-aware reconstruction on Bayer and X-Trans".to_string()
+            } else {
+                "gradient-corrected linear MHC (full-res) / block-average (preview)".to_string()
+            },
         },
         RenderStep {
             stage: NoiseReduction,

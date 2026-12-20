@@ -52,6 +52,9 @@ pub(super) fn render_settings(
     status: &DenoiseStatus,
 ) -> DevelopSettings {
     let mut effective = settings.clone();
+    // AI always starts from the standard mosaic, including while its
+    // model is loading or its plate is unavailable.
+    effective.edge_demosaic &= !requested(settings);
     effective.ai_denoise.enabled = requested(settings) && *status == DenoiseStatus::Applied;
     effective
 }

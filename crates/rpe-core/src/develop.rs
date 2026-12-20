@@ -907,6 +907,11 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adaptive_tone: bool,
 
+    /// Reconstruct fine edges from the RAW mosaic on V2. Keep the choice
+    /// while AI denoise is in use so disabling AI restores the same edit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edge_demosaic: bool,
+
     /// Base look (`#[serde(default)]` so catalogs predating the field load as
     /// [`Profile::Camera`] without a schema bump).
     #[serde(default)]
@@ -999,6 +1004,7 @@ impl Default for DevelopSettings {
             version: DEVELOP_SCHEMA_VERSION,
             process_version: ProcessVersion::default(),
             adaptive_tone: false,
+            edge_demosaic: false,
             profile: Profile::default(),
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
@@ -1029,6 +1035,12 @@ impl Default for DevelopSettings {
 impl DevelopSettings {
     pub fn uses_adaptive_tone(&self) -> bool {
         self.process_version == ProcessVersion::V2 && self.adaptive_tone
+    }
+
+    pub fn uses_edge_demosaic(&self) -> bool {
+        self.process_version == ProcessVersion::V2
+            && self.edge_demosaic
+            && !(self.ai_denoise.enabled && self.ai_denoise.amount > 0.)
     }
 
     /// Explicit opt-in. Callers should commit the resulting edit once through

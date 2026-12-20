@@ -5,7 +5,7 @@ use crate::denoise_preview::{render_settings, DenoiseCache};
 /// Per-asset worker caches: the decoded RAW (decode is the costly one-time step)
 /// and up to two demosaic heads — the proxy- and full-resolution
 /// [`WorkingImage`]s — reused across edits so a slider drag only re-runs the
-/// cheap tail. Heads are keyed by downsample; switching assets clears them.
+/// cheap tail. Keys include scale and the selected mosaic reconstruction.
 #[derive(Default)]
 pub(super) struct Caches {
     pub(super) decoded: Option<(AssetId, PathBuf, DecodedRaw)>,
@@ -152,7 +152,12 @@ pub(super) fn worker_loop_cached(
         // Proxy pass: a fast, low-res render for instant feedback while dragging.
         if proxy_ds != full_ds {
             let started = Instant::now();
-            match render_pass(&renderer, &mut caches, &req, proxy_ds) {
+            // Keep the transient proxy inexpensive. The settled fit pass
+            // streams the same sensor reconstruction as 1:1 and export.
+            let edge = std::mem::take(&mut req.settings.edge_demosaic);
+            let proxy = render_pass(&renderer, &mut caches, &req, proxy_ds);
+            req.settings.edge_demosaic = edge;
+            match proxy {
                 Some(result) => {
                     if tx
                         .send(Response {
@@ -275,6 +280,17 @@ pub(super) fn render_pass_with_ai(
     prepare: impl FnOnce(&mut DenoiseCache, &Request, usize, &WorkingImage) -> Option<AiPlate>,
 ) -> Option<RenderPassResult> {
     let cancel = Some(req.cancel.as_ref());
+    if req.cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let decoded = &caches.decoded.as_ref().expect("decoded ensured").2;
+    // Drop stale pixels before allocating their replacement. An AI job
+    // may also take the cached 1:1 head after a reduced preview.
+    caches.heads.retain(|(id, scale, head)| {
+        *id == req.id
+            && ((*scale != ds && !denoise_requested(&req.settings))
+                || head.matches_demosaic(decoded, &req.settings))
+    });
 
     // Build (and cache) the demosaic head for this resolution if we lack it.
     if !caches
@@ -286,9 +302,13 @@ pub(super) fn render_pass_with_ai(
             downsample: ds,
             ..Default::default()
         };
-        let head = renderer.working_image(caches.decoded(), &params, cancel)?;
+        let head = renderer.working_image_for_settings(
+            caches.decoded(),
+            &params,
+            &req.settings,
+            cancel,
+        )?;
         // Keep only the active asset's heads, capped at the two resolutions used.
-        caches.heads.retain(|(i, _, _)| *i == req.id);
         if caches.heads.len() >= 2 {
             caches.heads.remove(0);
         }

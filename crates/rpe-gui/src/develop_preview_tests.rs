@@ -175,6 +175,98 @@ fn a_burst_of_edits_bumps_generation_and_cancels_the_previous() {
 }
 
 #[test]
+fn edge_demosaic_replaces_cached_heads_and_keeps_ai_input_standard() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chart.dng");
+    std::fs::write(&path, rpe_core::test_support::dcp_pair().0).unwrap();
+    let renderer = CpuRenderer::default();
+    let mut caches = Caches::default();
+    caches.ensure_decoded(ID, &path).unwrap();
+    let mut req = Request {
+        catalog: None,
+        generation: 1,
+        id: ID,
+        path,
+        settings: DevelopSettings::default(),
+        downsample: None,
+        sharpen_mask: false,
+        mask_overlay: None,
+        cancel: Arc::new(AtomicBool::new(false)),
+        retry_ai: false,
+        download_ai: false,
+        cancel_ai: false,
+    };
+    req.settings.upgrade_process();
+    for enabled in [false, true, false, true] {
+        req.settings.edge_demosaic = enabled;
+        for ds in [2, 1] {
+            let (img, _, _, _) = render_pass(&renderer, &mut caches, &req, ds)
+                .unwrap()
+                .unwrap();
+            let raw = &caches.decoded.as_ref().unwrap().2;
+            let head = &caches.heads.iter().find(|(_, d, _)| *d == ds).unwrap().2;
+            assert!(head.matches_demosaic(raw, &req.settings));
+            let expected = renderer
+                .working_image_for_settings(
+                    raw,
+                    &RenderParams {
+                        downsample: ds,
+                        region: None,
+                    },
+                    &req.settings,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(head.camera_rgb(), expected.camera_rgb());
+            assert!(
+                renderer
+                    .render_working(&expected, raw, &req.settings, None)
+                    .unwrap()
+                    == img
+            );
+        }
+        assert_eq!(caches.heads.len(), 2);
+    }
+    let address = caches
+        .heads
+        .iter()
+        .find(|(_, ds, _)| *ds == 1)
+        .unwrap()
+        .2
+        .camera_rgb()
+        .as_ptr();
+    req.settings.exposure = 0.5;
+    render_pass(&renderer, &mut caches, &req, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        address,
+        caches
+            .heads
+            .iter()
+            .find(|(_, ds, _)| *ds == 1)
+            .unwrap()
+            .2
+            .camera_rgb()
+            .as_ptr()
+    );
+    req.settings.ai_denoise.enabled = true;
+    req.settings.ai_denoise.amount = 60.;
+    for ds in [2, 1] {
+        worker::render_pass_with_ai(&renderer, &mut caches, &req, ds, |_, _, _, _| None)
+            .unwrap()
+            .unwrap();
+        let raw = &caches.decoded.as_ref().unwrap().2;
+        assert!(caches
+            .heads
+            .iter()
+            .all(|(_, _, h)| h.matches_demosaic(raw, &req.settings)));
+    }
+    req.cancel.store(true, Ordering::Relaxed);
+    assert!(render_pass(&renderer, &mut caches, &req, 1).is_none());
+}
+
+#[test]
 fn process_change_and_undo_invalidate_preview_with_identical_sliders() {
     let ctx = Context::default();
     let (mut preview, requests, _responses) = headless();

@@ -1,5 +1,5 @@
 //! Compare two native demosaic heads on one private, pre-orientation RAW crop.
-//! cargo run -p rpe-core --example demosaic_probe -- INPUT.RAW X Y NEW_DIR [SIZE]
+//! cargo run -p rpe-core --example demosaic_probe -- INPUT.RAW X Y NEW_DIR [SIZE [default|edge]]
 
 use rpe_core::{decode, micro, render::demosaic, CpuRenderer, DevelopSettings, RenderParams};
 use std::{env, error::Error, fs, path::PathBuf, time::Instant};
@@ -15,10 +15,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(|s| s.to_string_lossy().parse())
         .transpose()?
         .unwrap_or(512);
+    let methods: &[(&str, bool)] = match args.next() {
+        Some(mode) if mode == "edge" => &[("edge", true)],
+        Some(mode) if mode == "default" => &[("default", false)],
+        None => &[("default", false), ("edge", true)],
+        Some(_) => return Err("expected default or edge".into()),
+    };
     if args.next().is_some() || size < 32 {
-        return Err("expected INPUT.RAW X Y NEW_DIR [SIZE], minimum size 32".into());
+        return Err("expected INPUT.RAW X Y NEW_DIR [SIZE [default|edge]], minimum size 32".into());
     }
     let raw = decode(&path)?;
+    if !demosaic::supported(&raw.metadata) {
+        return Err("expected a Bayer or X-Trans photo".into());
+    }
     let cpu = CpuRenderer::default();
     let params = RenderParams::for_region(x, y, size, size);
     let mut settings = DevelopSettings {
@@ -26,14 +35,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         luma_nr: 0.,
         ..Default::default()
     };
+    settings.upgrade_process();
     settings.sharpen.amount = 0.;
-    let render = |trial| {
+    let mut render = |trial| {
+        settings.edge_demosaic = trial;
         let start = Instant::now();
-        let head = if trial {
-            demosaic::working_image(&cpu, &raw, &params, None)?
-        } else {
-            cpu.working_image(&raw, &params, None)
-        };
+        let head = cpu.working_image_for_settings(&raw, &params, &settings, None);
         let ms = start.elapsed().as_secs_f64() * 1000.;
         let head = head.ok_or("cancelled")?;
         if head.width != size || head.height != size {
@@ -44,13 +51,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             .ok_or("render failed")?;
         Ok((ms, image))
     };
-    // Warm up the worker pool and both algorithms before timing the two heads.
-    for trial in [true, false] {
+    // Isolate a single method when measuring the process high-water mark.
+    for &(_, trial) in methods.iter().rev() {
         render(trial)?;
     }
     fs::create_dir(&dest)?;
     println!("method head_ms flat_chroma false_color luma_acutance");
-    for (name, trial) in [("default", false), ("edge", true)] {
+    for &(name, trial) in methods {
         let (ms, image) = render(trial)?;
         let m = micro::measure(&image);
         println!(

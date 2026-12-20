@@ -1,9 +1,16 @@
-# Native CPU demosaic experiment
+# Recover fine detail
 
-Issue #497 compares an opt-in reconstruction with the current full-resolution
-CPU head. The default stays Malvar–He–Cutler for Bayer and a centered
-6×6 color average for X-Trans. No process version selects the experiment.
-Existing previews and exports retain their current paths.
+Choose **Develop → Detail → Recover fine detail** on a V2 Bayer or X-Trans
+RAW photo to try edge-aware reconstruction (#497). Compare fine edges at
+100% zoom. Look for false color in repeating fabric and softened textures
+in dark areas. The choice is saved per edit and can be undone. Resetting
+Detail turns it off. AI denoise temporarily overrides it, including while
+the model is loading. Unsupported sensor layouts use standard reconstruction.
+
+The default stays Malvar–He–Cutler for Bayer and a centered 6×6 color
+average for X-Trans at full resolution. Older V1 and V2 edits retain their
+existing previews and exports. The first preview after enabling the option
+can take longer because it reconstructs individual sensor samples.
 
 ## Reproduce
 
@@ -20,7 +27,7 @@ The probe takes a decoded camera mosaic, X, Y, a **new** output directory
 and an optional square side in pixels (default 512, minimum 32). Coordinates
 start at the top left of the usual camera crop before orientation. Choose
 a patch entirely within that area. Compare `default.png` and `edge.png` at
-100% zoom. Both use the same default develop settings with sharpening and
+100% zoom. Both use the same default V2 develop settings with sharpening and
 manual noise reduction off. Try fine hair or feathers, repetitive textiles,
 diagonal lines, thin saturated borders and noisy shadows on each sensor.
 
@@ -33,13 +40,29 @@ high-frequency color and luma acutance. Higher acutance can include noise.
 An increase in textured color can represent actual detail or false color.
 These scores have no external ground truth.
 
+To measure peak memory, build the example once. Append `default` or `edge`
+after the crop size to run just that method. Use a fresh process and
+output directory for each method, keeping the crop and worker count
+fixed. Measure the executable directly so the compiler stays out of the
+result. On Windows record the process peak working set. On macOS use
+`/usr/bin/time -l` and record the maximum resident set size. Both include
+RAW decoding, one warmup, one timed reconstruction, scoring and PNG
+encoding. Compare the two methods on the same machine and OS.
+
 ## Method
 
-`rpe_core::render::demosaic::working_image` returns the normal linear
-camera-RGB head for `CpuRenderer::render_working`. Only full-resolution
-Bayer and X-Trans mosaics are accepted. Cancellation yields `Ok(None)`.
-Keep experimental heads separate from normal caches. Compare camera RGB
-before spatial edits when testing crop equivalence.
+`CpuRenderer::working_image_for_settings` selects the reconstruction for
+the current edit. Match cached heads by asset, resolution, region and
+`WorkingImage::matches_demosaic`. The Develop worker drops stale pixels
+before allocating the replacement. The first transient proxy keeps the
+cheaper block average. Settled fit previews average reconstructed linear
+camera RGB in bands of up to 32 sensor rows before applying preview edits.
+This uses an extra RGB strip per worker without a native-resolution image
+or native denoise planes. Exposure and tone drags reuse the finished head.
+
+The diagnostic `rpe_core::render::demosaic::working_image` explicitly
+requests the edge-aware head regardless of the edit. It requires a
+full-resolution Bayer or X-Trans mosaic. Cancellation yields `Ok(None)`.
 
 1. Start with each measured plane after black and white normalization.
    Estimate missing green from opposing measured green sites weighted by
