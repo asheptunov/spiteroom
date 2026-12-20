@@ -77,11 +77,11 @@ fn color_defaults_preserve_old_json_and_v1_rejects_new_controls() {
 // Spot lights have a brightness signal as well as a color signal. An isolated
 // chroma error on an otherwise smooth surface has only the latter. Include
 // warm skin-like midtones with changing brightness and sensor noise.
-#[test]
-fn point_lights_and_warm_gradients_survive_color_filtering() {
+const LIGHTS: [(usize, usize, usize); 4] = [(37, 37, 0), (84, 38, 2), (130, 57, 0), (167, 54, 2)];
+
+fn lights_and_ramp() -> DecodedRaw {
     let mut raw = scene(|_| 0);
     let mut state = 490u32;
-    let lights = [(37, 37, 0), (84, 38, 2), (130, 57, 0), (167, 54, 2)];
     for (idx, p) in raw.samples.iter_mut().enumerate() {
         let (x, y) = (idx % W, idx / W);
         let c = (x & 1) + (y & 1);
@@ -94,12 +94,18 @@ fn point_lights_and_warm_gradients_survive_color_filtering() {
         } else {
             180.
         };
-        for (sx, sy, ch) in lights {
+        for (sx, sy, ch) in LIGHTS {
             let d = (x as f32 - sx as f32).powi(2) + (y as f32 - sy as f32).powi(2);
             v += (-d / 9.).exp() * if c == ch { 3400. } else { 1550. };
         }
         *p = v.round() as u16;
     }
+    raw
+}
+
+#[test]
+fn point_lights_and_warm_gradients_survive_color_filtering() {
+    let raw = lights_and_ramp();
     let cpu = CpuRenderer::default();
     let mut settings = settings(50., 50.);
     settings.mark_color_nr_edit();
@@ -117,7 +123,7 @@ fn point_lights_and_warm_gradients_survive_color_filtering() {
                     let start = 4 * (y * W + x);
                     [0, 1, 2].map(|i| img.rgba[start + i] as f64)
                 };
-                let energy = lights.map(|(sx, sy, ch)| {
+                let energy = LIGHTS.map(|(sx, sy, ch)| {
                     let mut tint = 0.;
                     let mut peak = 0.0f64;
                     for y in sy - 2..=sy + 2 {
@@ -160,6 +166,61 @@ fn point_lights_and_warm_gradients_survive_color_filtering() {
             assert!((tint - base.1).abs() < 1.);
             assert!(rms < 0.6 * base.2);
         }
+    }
+}
+
+#[test]
+fn lights_keep_their_hue_across_preview_levels_and_native_crops() {
+    let raw = lights_and_ramp();
+    let mut edit = settings(50., 50.);
+    edit.mark_color_nr_edit();
+    let cpu = CpuRenderer::default();
+    for downsample in 1..=6 {
+        let head = cpu
+            .working_image_for_settings(
+                &raw,
+                &RenderParams {
+                    downsample,
+                    region: None,
+                },
+                &edit,
+                None,
+            )
+            .unwrap();
+        let [base, normal, strong] = [0., 25., 100.].map(|amount| {
+            edit.color_nr = amount;
+            let img = cpu.render_working(&head, &raw, &edit, None).unwrap();
+            LIGHTS.map(|(sx, sy, c)| {
+                let mut peak = i32::MIN;
+                for x in sx / downsample - 1..=sx / downsample + 1 {
+                    for y in sy / downsample - 1..=sy / downsample + 1 {
+                        let i = 4 * (y * img.width + x);
+                        peak = peak.max(img.rgba[i + c] as i32 - img.rgba[i + 2 - c] as i32);
+                    }
+                }
+                peak
+            })
+        });
+        for filtered in [normal, strong] {
+            for (before, after) in base.into_iter().zip(filtered) {
+                assert!(
+                    before >= 35 && (before - after).abs() <= 5,
+                    "1/{downsample}: {filtered:?}"
+                );
+            }
+        }
+    }
+    let full = cpu
+        .render(&raw, &edit, &RenderParams::full())
+        .unwrap()
+        .image;
+    let crop = cpu
+        .render(&raw, &edit, &RenderParams::for_region(155, 39, 32, 32))
+        .unwrap()
+        .image;
+    for y in 0..32 {
+        let i = 4 * ((y + 39) * W + 155);
+        assert_eq!(&crop.rgba[128 * y..128 * (y + 1)], &full.rgba[i..i + 128]);
     }
 }
 
