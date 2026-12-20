@@ -39,19 +39,23 @@ pub(crate) fn restore(ctx: &Context, mut o: Options) {
 pub(crate) fn colorblind(ctx: &Context) -> bool {
     options(ctx).colorblind
 }
-pub(crate) fn lens_settings(ui: &mut Ui) {
+pub(crate) fn lens_settings(ui: &mut Ui, clipping: impl FnOnce(&mut Ui)) {
     let mut o = options(ui.ctx());
+    crate::ui_settings_overlay::heading(ui, "Accessibility");
+    super::material::motion_setting(ui);
     super::toggle(ui, &mut o.colorblind, "Colorblind mode")
         .on_hover_text("Adds distinguishing marks to color labels.");
+    clipping(ui);
     ui.add_space(8.);
     crate::ui_settings_overlay::heading(ui, "Lenses");
     super::toggle(ui, &mut o.hover_open, "Open panels on hover");
     super::toggle(ui, &mut o.auto_pin, "Pin panels on click");
+    super::material::collapse_setting(ui);
     for (name, value, range, suffix) in [
         ("Button size", &mut o.size, 38..=54, " pt"),
         ("Arc depth", &mut o.depth, 0..=12, " pt"),
         ("Magnetic pull", &mut o.pull, 0..=100, "%"),
-        ("Image motion", &mut o.image_motion, 0..=100, "%"),
+        ("Shadow motion", &mut o.image_motion, 0..=100, "%"),
         ("Magnetic growth", &mut o.growth, 0..=35, "%"),
     ] {
         ui.horizontal(|ui| {
@@ -61,9 +65,14 @@ pub(crate) fn lens_settings(ui: &mut Ui) {
             });
         });
     }
-    if ui.button("Reset panel layout").clicked() {
-        crate::v2_glass::PanelLayout::default().restore(ui.ctx());
-        crate::v2_glass::close(ui.ctx());
-    }
+    ui.horizontal(|ui| {
+        ui.label("Panel layout");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Reset panel layout").clicked() {
+                crate::v2_glass::PanelLayout::default().restore(ui.ctx());
+                crate::v2_glass::close(ui.ctx());
+            }
+        });
+    });
     restore(ui.ctx(), o);
 }

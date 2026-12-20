@@ -3,11 +3,13 @@ use super::*;
 use egui::pos2;
 use egui::{vec2, Color32, Id, Rect, Ui, UiBuilder};
 use v2_glass::Side;
+#[path = "v2_actions.rs"]
+pub(crate) mod actions;
 #[path = "v2_controls.rs"]
 mod controls;
 #[path = "v2_section.rs"]
 mod sections;
-pub(crate) use sections::section;
+pub(crate) use sections::{section, settle_scroll};
 #[path = "v2_lenses.rs"]
 pub(crate) mod lenses;
 #[path = "v2_material.rs"]
@@ -18,7 +20,7 @@ pub(crate) use material::{appearance, glass_color, instant, light, motion};
 mod navigation;
 #[path = "v2_theme.rs"]
 mod theme;
-pub(crate) use controls::{icon, import_check, toggle};
+pub(crate) use controls::{dropdown, icon, import_check, labeled_dropdown, toggle};
 #[path = "v2_segments.rs"]
 mod segments;
 pub(crate) use segments::{channels, segment, segment_icons};
@@ -217,6 +219,7 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     let width = (rect.width() * 0.5 - 52.).max(58.);
     let mut row = ui.new_child(
         UiBuilder::new()
+            .id(Id::new("workspace title"))
             .max_rect(Rect::from_min_size(left, vec2(width, 38.)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
@@ -232,7 +235,7 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
         let mut at = |offset: f32, label: &str, glyph: &str, alpha: f32| {
             let mut button = ui.new_child(
                 UiBuilder::new()
-                    .id_salt(("workspace nav", label))
+                    .id(Id::new(("workspace nav", label)))
                     .max_rect(Rect::from_min_size(left + vec2(offset, 3.), vec2(32., 32.))),
             );
             // Compose the forward reveal with the header's idle fade.
@@ -262,8 +265,10 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
             ui.add(egui::Label::new(egui::RichText::new(subtitle).small().weak()).truncate());
         });
     }
+    // A changing auto-ID at the same bounds triggers egui's red debug rectangles.
     let mut utility = ui.new_child(
         UiBuilder::new()
+            .id(Id::new("workspace utilities"))
             .max_rect(Rect::from_min_size(
                 rect.right_top() + vec2(-width - 24., 21.),
                 vec2(width, 38.),

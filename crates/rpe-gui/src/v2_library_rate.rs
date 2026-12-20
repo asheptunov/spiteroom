@@ -284,7 +284,7 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
         13.
     };
     let spacing = if w > 440. { 14. } else { 8. };
-    let actions = if library { 32. } else { 32. + 10. + 34. };
+    let actions = if library { 38. } else { 38. + 34. };
     let reserve = spacing
         * (if narrow {
             1.
@@ -314,15 +314,7 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
             }
         }
         track.finish(ui, "stars");
-        if !narrow {
-            ui.add_space(spacing);
-            flags(ui, width, Some(flag), &mut action, false);
-        }
-        if !compact {
-            ui.add_space(spacing);
-            swatches(ui, width, Some(label), &mut action);
-        }
-        ui.add_space((ui.available_width() - actions).max(spacing));
+        ui.add_space(6.);
         ui.add_enabled_ui(rating > 0 || multi, |ui| {
             if crate::v2::icon(ui, "Clear rating", "restore")
                 .on_disabled_hover_text("Clear rating (already unrated)")
@@ -331,8 +323,17 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
                 action = Some(Action::Rate(0));
             }
         });
+
+        if !narrow {
+            ui.add_space(spacing);
+            flags(ui, width, Some(flag), &mut action, false);
+        }
+        if !compact {
+            ui.add_space(spacing);
+            swatches(ui, width, Some(label), &mut action);
+        }
         if !library {
-            ui.add_space(10.);
+            ui.add_space((ui.available_width() - 34.).max(10.));
             let mut advance = Track::start(ui);
             let enabled = app.review.advance && !app.review.queue.is_empty();
             let clicked = control(ui, 34., "Auto-advance", enabled, &mut advance, |p, r, c| {

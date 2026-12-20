@@ -4,6 +4,9 @@ use super::*;
 #[serde(default)]
 pub(crate) struct Layout {
     pins: [[bool; 8]; 2],
+    // Keep the two fixed-width arrays compatible with existing settings.
+    add_pinned: bool,
+    add_size: Option<[f32; 2]>,
     sizes: [[Option<[f32; 2]>; 8]; 2],
 }
 fn layout_key() -> Id {
@@ -27,6 +30,12 @@ impl Layout {
                     }
                 }
             }
+            let id = Side::Add.id().with(("panel dimensions", false));
+            if let Some([x, y]) = self.add_size {
+                d.insert_temp(id, vec2(x.clamp(180., 860.), y.clamp(90., 4000.)));
+            } else {
+                d.remove::<Vec2>(id);
+            }
             d.insert_temp(layout_key(), self);
             d.remove::<bool>(key().with("mode"));
         });
@@ -40,13 +49,25 @@ pub(super) fn enter(ctx: &Context, photo: bool, s: &mut Reveal) {
         last != Some(photo)
     });
     if changed {
-        s.pinned = Layout::current(ctx).pins[usize::from(photo)];
+        let l = Layout::current(ctx);
+        s.pinned[..8].copy_from_slice(&l.pins[usize::from(photo)]);
+        s.pinned[Side::Add as usize] = !photo && l.add_pinned;
+        if photo && s.active == Some(Side::Add) {
+            s.dismiss(Side::Add);
+        }
     }
 }
-pub(super) fn record(ctx: &Context, photo: bool, pins: [bool; 8]) {
+pub(super) fn record(ctx: &Context, photo: bool, pins: [bool; 9]) {
     let mode = usize::from(photo);
     let mut layout = Layout::current(ctx);
-    layout.pins[mode] = pins;
+    layout.pins[mode].copy_from_slice(&pins[..8]);
+    if !photo {
+        layout.add_pinned = pins[Side::Add as usize];
+        layout.add_size = ctx.data(|d| {
+            d.get_temp::<Vec2>(Side::Add.id().with(("panel dimensions", false)))
+                .map(|v| [v.x, v.y])
+        });
+    }
     ctx.data_mut(|d| {
         for &side in &PHOTO[..8] {
             layout.sizes[mode][side as usize] = d

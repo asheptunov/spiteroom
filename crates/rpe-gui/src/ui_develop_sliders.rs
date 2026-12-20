@@ -6,7 +6,7 @@
 
 use super::*;
 #[path = "ui_denoise_controls.rs"]
-mod denoise;
+pub(crate) mod denoise;
 
 impl RpeApp {
     /// Live-render histogram with per-channel clip summary and sticky toggles.

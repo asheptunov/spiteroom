@@ -16,7 +16,6 @@ struct Albums {
     extra: BTreeMap<String, serde_json::Value>,
 }
 pub(super) enum Dialog {
-    Add,
     Name(Option<Key>, String, Vec<i64>),
     Choose(Vec<i64>),
 }
@@ -229,6 +228,25 @@ pub(crate) fn menu(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
         }
     });
 }
+pub(super) fn add_panel(app: &mut RpeApp, ui: &mut Ui) {
+    if ui.button("Import photos…").clicked() {
+        crate::v2_glass::dismiss(ui.ctx(), Side::Add);
+        app.open_import_overlay();
+    }
+    if ui.button("New collection…").clicked() {
+        app.review.add = Some(Dialog::Name(None, String::new(), Vec::new()));
+    }
+    if !app.session.selection().is_empty()
+        && ui.button("Add selected photos to collection…").clicked()
+    {
+        app.review.add = Some(Dialog::Choose(app.session.selection().to_vec()));
+    }
+    if ui.button("New catalog…").clicked() {
+        app.catalog_flow.request =
+            platform::pick_catalog(true).map(crate::catalog_flow::CatalogRequest::New);
+    }
+}
+
 pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
     let Some(mut edit) = app.review.add.take() else {
         return;
@@ -239,7 +257,6 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         ui.set_width((ctx.content_rect().width() - 72.).clamp(180., 360.));
         ui.horizontal(|ui| {
             ui.heading(match edit {
-                Dialog::Add => "Add",
                 Dialog::Choose(_) => "Add to collection",
                 Dialog::Name(Some(_), ..) => "Rename collection",
                 _ => "New collection",
@@ -249,20 +266,6 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
             });
         });
         match &mut edit {
-            Dialog::Add => {
-                if ui.button("Import photos…").clicked() {
-                    app.open_import_overlay();
-                    close = true;
-                }
-                if ui.button("New collection…").clicked() {
-                    next = Some(Dialog::Name(None, String::new(), Vec::new()));
-                }
-                if !app.session.selection().is_empty()
-                    && ui.button("Add selected photos to collection…").clicked()
-                {
-                    next = Some(Dialog::Choose(app.session.selection().to_vec()));
-                }
-            }
             Dialog::Choose(ids) => {
                 let albums = &app.catalog_flow.albums;
                 if ui.button("New collection…").clicked() {

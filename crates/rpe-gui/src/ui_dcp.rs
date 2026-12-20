@@ -190,7 +190,7 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
     ui.horizontal(|ui| {
         let field = ui.label("Profile").on_hover_text(HELP);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let combo = egui::ComboBox::from_id_salt("develop_profile")
+            let combo = crate::v2::dropdown("develop_profile")
                 .width(ui.available_width().min(192.))
                 .truncate()
                 .selected_text(label(app, ui.ctx(), choice))

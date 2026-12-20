@@ -71,18 +71,22 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
     };
     match glyph {
         "rows" | "columns" => {
+            let t = ui.ctx().animate_bool_with_time(
+                r.id.with("orientation"),
+                glyph == "rows",
+                if super::motion(ui.ctx()) { 0.18 } else { 0. },
+            );
+            let rot = egui::emath::Rot2::from_angle(t * std::f32::consts::FRAC_PI_2);
+            let point = |x, y| c + rot * vec2(x, y) * scale;
             for sign in [-1., 1.] {
-                let (delta, size) = if glyph == "rows" {
-                    (vec2(0., sign * 4.), vec2(16., 6.))
-                } else {
-                    (vec2(sign * 4., 0.), vec2(6., 16.))
-                };
-                p.rect_stroke(
-                    Rect::from_center_size(c + delta, size),
-                    1,
-                    stroke,
-                    StrokeKind::Inside,
-                );
+                let (a, b) = (sign * 3., sign * 9.);
+                p.add(Shape::closed_line(
+                    vec![point(a, -7.), point(b, -7.), point(b, 7.), point(a, 7.)],
+                    Stroke::new(1.35, ink),
+                ));
+            }
+            for y in [-7., -3., 1., 5.] {
+                p.line_segment([point(0., y), point(0., y + 2.)], Stroke::new(1.2, ink));
             }
         }
         "copy" => {
@@ -300,4 +304,25 @@ pub(crate) fn import_check(
     label: impl Into<egui::WidgetText>,
 ) -> Response {
     ui.checkbox(checked, label)
+}
+
+/// An idle unselected egui button omits the frame stroke from its allocation.
+/// A justified popup remembers its widest row, so a stroke on hover would
+/// feed two more points back into every subsequent layout.
+pub(crate) fn dropdown(salt: impl std::hash::Hash) -> egui::ComboBox {
+    style_dropdown(egui::ComboBox::from_id_salt(salt))
+}
+pub(crate) fn labeled_dropdown(label: &str) -> egui::ComboBox {
+    style_dropdown(egui::ComboBox::from_label(label))
+}
+fn style_dropdown(combo: egui::ComboBox) -> egui::ComboBox {
+    combo.popup_style(
+        (|s: &mut egui::Style| {
+            let w = &mut s.visuals.widgets;
+            for state in [&mut w.inactive, &mut w.active, &mut w.open, &mut w.hovered] {
+                state.bg_stroke = egui::Stroke::NONE;
+            }
+        })
+        .into(),
+    )
 }

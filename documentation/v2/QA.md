@@ -157,3 +157,18 @@ Track each row through implementation, automated verification and hands-on check
 | Crop and masks | Remove empty space. Show Combine before opacity with no internal divider. | Crop and mask suites passed. Check visual spacing in the editor. |
 | Versions | Left-align relative times. Fit thumbnail glass to cropped images. | Version and snapshot tests passed. Check portrait and panorama crops visually. |
 | Editor | Fade Back with the title. Space, align and label the controls beside auto-advance. | Idle header, navigation and rating control tests passed. |
+
+## Iris QA pass
+
+| Area | Scope | Check |
+| --- | --- | --- |
+| Import layout | Source and destination, options, filter and import lenses. Collapsible sections, right-aligned handling and RAW bursts, subfolder switch, title count and frosted transitions. | Verified Add → Import and Folders → Scan with four RAW samples on Windows. Confirm import includes a final summary. |
+| Import grid | Animated thumbnails, separate highlighting and checkmarks, dim unchecked files, multi-photo sweeps, Escape and background clearing, persistent exit warning. | Headless drag, group toggle and Escape tests passed. Verified Back and Stay in Import on Windows. |
+| Gallery | Add lens with New catalog, collection actions and import. Sort and direction icons. | Verified New catalog in Add. Sort controls use shared icon buttons. |
+| Shared controls | Dropdown width feedback, tooltip timing, scroll jitter, idle light pills, sliders and hamburger outline flash. | Dropdown width, light theme and scroll boundary tests passed. Check rapid transitions and wheel feel manually. |
+| Interface | Accessibility and lens groups, reset layout alignment. | Updated Interface groups and reset row. Check touch accessibility on hardware. |
+| Recovery | Process cancellation focus crash, read state on review and stuck Working status. | Tested Cancel without a visible opener. Verified Review clears the test toast. No report was sent. |
+| Time | Minute granularity in History and shared relative dates. | Tested sub-minute and minute thresholds. |
+| Denoise | Distinct model download, cancellation, failure and retry actions with a single labeled button. | Tested failure and cancellation states with simulated outcomes. Real download and GPU timing remain manual. |
+| Canvas | Stationary photo, moving shadow, consistent crop falloff. | Tested shared rotated shadow geometry. Check perceived intensity on target displays. |
+| Editor | Before and After toggle, Escape, clear stars, reset all ratings, split scope state and rotating icon. | Comparison, rating reset and undo, and scope layout tests passed. |

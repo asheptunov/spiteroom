@@ -15,6 +15,7 @@ impl RpeApp {
         self.sync_working();
         let gallery = v2::enabled(&ctx);
         if gallery {
+            crate::ui_develop_sliders::denoise::settle(self, &ctx);
             crate::ui_import_overlay::drop_files(self, &ctx);
         }
         let screen =
@@ -32,6 +33,7 @@ impl RpeApp {
                     || ctx.any_popup_open()
                     || crate::v2_develop::picker::cancel(&ctx)
                     || crate::ui_masking_list::cancel_rename(self)
+                    || crate::v2_develop::leave_comparison(self)
                     || (!self.preview_state.filmstrip().fullscreen()
                         && self.crop_edit().is_none()
                         && v2_glass::escape(&ctx))

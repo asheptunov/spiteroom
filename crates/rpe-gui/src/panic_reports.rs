@@ -20,6 +20,7 @@ impl PanicRecoveryFlow {
                             command = Some(Command::Dismiss(report.source_file.clone()));
                         }
                         if ui.button("Review").clicked() {
+                            command = Some(Command::Dismiss(report.source_file.clone()));
                             self.review = Some(report.clone());
                         }
                     });
@@ -37,10 +38,7 @@ impl PanicRecoveryFlow {
                             || name.clone(),
                             |d| d.format("%Y-%m-%d %H:%M UTC").to_string(),
                         );
-                    ui.label(format!(
-                        "{when} · {}",
-                        if sent { "Sent" } else { "Dismissed" }
-                    ));
+                    ui.label(format!("{when} · {}", if sent { "Sent" } else { "Read" }));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if crate::v2::icon(ui, "Delete archived report", "trash").clicked() {
                             command = Some(Command::Archive(name.clone(), false));
@@ -63,7 +61,9 @@ impl PanicRecoveryFlow {
         if let Some(c) = command {
             self.dispatch(c);
         }
-        if let Some(message) = &self.message {
+        if self.busy {
+            ui.spinner();
+        } else if let Some(message) = &self.message {
             ui.label(message);
         }
     }

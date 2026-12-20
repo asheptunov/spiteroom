@@ -2,6 +2,7 @@ use super::*;
 use egui::{Align, Align2, Color32, Layout, Shape, Stroke, StrokeKind};
 
 pub(super) struct Surface<'a> {
+    pub widget: Id,
     pub outer: Rect,
     pub anchor: Pos2,
     pub side: Side,
@@ -18,6 +19,7 @@ pub(super) fn show(
     contents: &mut impl FnMut(Side, &mut Ui),
 ) -> Rect {
     let Surface {
+        widget,
         outer,
         anchor,
         side,
@@ -57,6 +59,7 @@ pub(super) fn show(
         ),
         Side::Top => (388., Align2::CENTER_TOP, vec2(0., -23.)),
         Side::Right => (408., Align2::RIGHT_CENTER, vec2(-42., 0.)),
+        Side::Add => (300., Align2::CENTER_BOTTOM, vec2(0., 23.)),
         Side::Bottom => (
             520.,
             Align2::CENTER_BOTTOM,
@@ -65,7 +68,7 @@ pub(super) fn show(
         _ => unreachable!("actions have no panel"),
     };
     let bounds = outer.shrink(8.);
-    let dims = side.id().with(("panel dimensions", photo));
+    let dims = widget.with(("panel dimensions", photo));
     let scope = photo && side == Side::Top;
     let previous = ctx.data(|d| d.get_temp::<Vec2>(dims));
     let width = previous.map_or(width, |v| v.x);
@@ -81,7 +84,7 @@ pub(super) fn show(
     if scope {
         ctx.data_mut(|d| d.insert_temp(side.id().with("scope width"), w));
     }
-    let id = side.id().with("panel");
+    let id = widget.with("panel");
     let area = egui::Area::new(id)
         .order(egui::Order::Middle)
         .pivot(pivot)
@@ -174,7 +177,7 @@ pub(super) fn show(
             } else {
                 ui.spacing_mut().scroll.floating_allocated_width = 15.;
                 ui.spacing_mut().scroll.bar_width = 8.;
-                egui::ScrollArea::vertical()
+                let scrolled = egui::ScrollArea::vertical()
                     .auto_shrink([false, previous.is_none()])
                     .id_salt(side)
                     .max_height(ui.available_height())
@@ -182,6 +185,7 @@ pub(super) fn show(
                         contents(side, ui);
                         ui.add_space(5.);
                     });
+                crate::v2::settle_scroll(ctx, scrolled);
             }
         });
         let floating = side.direction() == Side::Right
@@ -294,7 +298,7 @@ fn resize(
                 next.y = max_h;
             } else {
                 next.x = minimum;
-                let factor = if matches!(side, Side::Top | Side::Bottom) {
+                let factor = if matches!(side, Side::Top | Side::Bottom | Side::Add) {
                     1.
                 } else {
                     2.

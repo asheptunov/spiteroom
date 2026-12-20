@@ -6,12 +6,14 @@ fn key() -> Id {
     Id::new("gallery import sources")
 }
 pub(super) fn reset(ctx: &Context) {
+    super::tiles::clear(ctx);
     super::selection::reset(ctx);
     ctx.data_mut(|d| d.remove::<Vec<PathBuf>>(key()));
 }
 
 pub(crate) fn drop_files(app: &mut RpeApp, ctx: &Context) {
-    if app.overlays.settings.is_some()
+    if ctx.memory(|m| m.top_modal_layer().is_some())
+        || app.overlays.settings.is_some()
         || app.overlays.delete_prompt.is_some()
         || app.export_flow.dialog.is_some()
         || app.overlays.manage_tags.is_some()

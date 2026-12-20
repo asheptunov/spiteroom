@@ -49,6 +49,10 @@ pub(crate) fn appearance(ui: &mut Ui) {
         });
     }
     crate::v2_glass::option(ui);
+}
+
+pub(super) fn motion_setting(ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
     let mut low = !motion(&ctx);
     if super::toggle(ui, &mut low, "Reduce motion").changed() {
         ctx.data_mut(|d| d.insert_temp(Id::new("low motion"), low));
@@ -56,6 +60,10 @@ pub(crate) fn appearance(ui: &mut Ui) {
             ctx.style_mut_of(t, |s| s.animation_time = if low { 0. } else { 0.21 });
         }
     }
+}
+
+pub(super) fn collapse_setting(ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
     let mut quick = instant(&ctx);
     if super::toggle(
         ui,
@@ -85,6 +93,14 @@ pub(super) fn install(ctx: &Context) {
         state.corner_radius = 18.into();
         state.bg_stroke.width = 1.;
     }
+    let w = &mut style.visuals.widgets;
+    w.inactive.bg_stroke = egui::Stroke::new(1., Color32::from_black_alpha(46));
+    w.inactive.weak_bg_fill = Color32::from_black_alpha(24);
+    w.hovered.weak_bg_fill = Color32::from_black_alpha(39);
+    // Slider rails use bg_fill, distinct from buttons' weak_bg_fill.
+    w.inactive.bg_fill = Color32::from_gray(130);
+    w.hovered.bg_fill = Color32::from_gray(84);
+    w.active.bg_fill = Color32::from_gray(44);
     ctx.set_style_of(Theme::Light, style);
     if let Some(theme) = ctx.data(|d| d.get_temp::<ThemePreference>(Id::new("scheme preference"))) {
         ctx.set_theme(theme);

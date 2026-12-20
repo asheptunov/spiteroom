@@ -468,3 +468,93 @@ fn back_button_fades_with_the_photo_title() {
         assert_eq!(back, visible);
     }
 }
+
+#[test]
+fn dropdown_hover_keeps_the_same_width() {
+    let mut h = Harness::new_ui(|ui| {
+        dropdown("proof")
+            .selected_text("Open list")
+            .show_ui(ui, |ui| {
+                let mut current = 0;
+                ui.selectable_value(&mut current, 1, "First choice");
+                ui.selectable_value(&mut current, 2, "Another choice");
+            });
+    });
+    enable(&h.ctx, true);
+    h.run_steps(4);
+    h.get_by_role(egui::accesskit::Role::ComboBox).click();
+    h.run_steps(12);
+    let width = h.get_by_label("Another choice").rect().width();
+    for name in ["First choice", "Another choice"]
+        .into_iter()
+        .cycle()
+        .take(10)
+    {
+        let pos = h.get_by_label(name).rect().center();
+        h.event(egui::Event::PointerMoved(pos));
+        h.run_steps(4);
+        assert!((h.get_by_label("Another choice").rect().width() - width).abs() < 1.);
+    }
+}
+
+#[test]
+fn light_interface_has_visible_idle_rails_and_buttons() {
+    let ctx = egui::Context::default();
+    enable(&ctx, true);
+    let style = ctx.style_of(egui::Theme::Light);
+    let idle = &style.visuals.widgets.inactive;
+    assert!(idle.bg_fill.r() < 160);
+    assert!(idle.weak_bg_fill.a() >= 20 && idle.weak_bg_fill.r() < 20);
+    assert!(idle.bg_stroke.color.a() >= 40);
+}
+
+#[test]
+fn scroll_end_stays_put_across_small_hover_reflows() {
+    let ctx = egui::Context::default();
+    let id = Id::new("scroll edge");
+    for (limit, expected) in [(100., 100.), (102., 100.), (100., 100.), (125., 125.)] {
+        let mut state = egui::scroll_area::State::default();
+        state.offset.y = limit;
+        state.store(&ctx, id);
+        settle_scroll(
+            &ctx,
+            egui::scroll_area::ScrollAreaOutput {
+                inner: (),
+                id,
+                state,
+                content_size: vec2(100., 100. + limit),
+                inner_rect: Rect::from_min_size(egui::Pos2::ZERO, vec2(100., 100.)),
+            },
+        );
+        assert_eq!(
+            egui::scroll_area::State::load(&ctx, id).unwrap().offset.y,
+            expected
+        );
+    }
+}
+
+#[test]
+fn gallery_to_import_does_not_reuse_lens_ids_across_layers() {
+    let (mut app, _) = app_with_photos(1);
+    app.session.enter_module(Module::Library);
+    let mut h = Harness::new_ui_state(
+        |ui, app: &mut RpeApp| {
+            if !enabled(ui.ctx()) {
+                enable(ui.ctx(), true);
+            }
+            if app.import_flow.overlay.is_none() {
+                workspace(app, ui);
+            }
+            app.import_overlay_ui(ui.ctx());
+        },
+        app,
+    );
+    h.set_size(vec2(1280., 820.));
+    h.run_steps(5);
+    h.get_by_label("Add").click();
+    h.run_steps(6);
+    h.get_by_label("Import photos…").click();
+    h.run_steps(5);
+    h.get_by_label("Folders");
+    h.get_by_label("Import options");
+}

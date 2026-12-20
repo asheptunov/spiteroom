@@ -19,7 +19,7 @@ pub(crate) fn canvas_inset(ctx: &Context, outer: Rect, photo: bool) -> Rect {
 #[path = "v2_arc.rs"]
 mod arc;
 pub(crate) use arc::Side;
-use arc::{PHOTO, SIDES};
+use arc::PHOTO;
 pub(crate) fn activated(ctx: &Context, side: Side) -> bool {
     ctx.data(|d| d.get_temp::<Side>(key().with("activation")) == Some(side))
 }
@@ -39,7 +39,7 @@ pub(crate) fn inset(rect: Rect, photo: bool) -> Rect {
 #[derive(Clone, Default)]
 struct Reveal {
     active: Option<Side>,
-    pinned: [bool; 8],
+    pinned: [bool; 9],
     hover: Option<(Side, f64)>,
     leave: Option<f64>,
     moved: Option<(Pos2, f64)>,
@@ -91,12 +91,10 @@ pub(crate) fn escape(ctx: &Context) -> bool {
         return false;
     }
     let mut s = state(ctx);
-    let Some(side) = s.active.or_else(|| {
-        PHOTO[..8]
-            .iter()
-            .copied()
-            .find(|side| s.pinned[*side as usize])
-    }) else {
+    let Some(side) = s
+        .active
+        .or_else(|| arc::panels().find(|side| s.pinned[*side as usize]))
+    else {
         return false;
     };
     s.dismiss(side);
@@ -106,50 +104,11 @@ pub(crate) fn escape(ctx: &Context) -> bool {
     true
 }
 
-impl Reveal {
-    fn dismiss(&mut self, side: Side) {
-        self.pinned[side as usize] = false;
-        if self.active == Some(side) {
-            self.active = None;
-        }
-        self.hover = None;
-        self.leave = None;
-        self.blocked = Some(side);
-    }
-    fn open(&self, side: Side) -> bool {
-        self.active == Some(side) || self.pinned.get(side as usize) == Some(&true)
-    }
-    fn approach(&mut self, ctx: &Context, over: Option<Side>, clicked: Option<Side>, now: f64) {
-        if over != self.blocked {
-            self.blocked = None;
-        }
-        let target = over
-            .filter(|s| {
-                !PHOTO[..8]
-                    .iter()
-                    .any(|p| p.direction() == s.direction() && self.pinned[*p as usize])
-            })
-            .filter(|side| Some(*side) != self.blocked && !self.open(*side));
-        if self.hover.map(|h| h.0) != target {
-            self.hover = target.map(|side| (side, now));
-        }
-        let ready = self
-            .hover
-            .and_then(|(side, start)| elapsed(ctx, start + 0.115 - now).then_some(side));
-        if let Some(side) = clicked.or(ready) {
-            for peer in PHOTO[..8]
-                .iter()
-                .copied()
-                .filter(|p| p.direction() == side.direction())
-            {
-                self.pinned[peer as usize] = false;
-            }
-            self.active = Some(side);
-            self.hover = None;
-            self.leave = None;
-            ctx.request_repaint();
-        }
-    }
+#[path = "v2_reveal.rs"]
+mod reveal;
+pub(crate) use arc::Mode;
+pub(crate) fn reset_import(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<Reveal>(key().with("import")));
 }
 
 fn elapsed(ctx: &Context, remaining: f64) -> bool {
@@ -163,18 +122,28 @@ fn elapsed(ctx: &Context, remaining: f64) -> bool {
 
 pub(crate) fn show(
     ui: &mut Ui,
-    photo: bool,
+    mode: impl Into<Mode>,
     labels: [&str; 4],
     masking: bool,
     cropping: bool,
     actions: [bool; 4],
     mut contents: impl FnMut(Side, &mut Ui),
 ) -> Option<Side> {
-    let sides = if photo { &PHOTO[..] } else { &SIDES[..] };
+    let mode = mode.into();
+    let photo = mode == Mode::Photo;
+    let import = mode == Mode::Import;
+    let sides = mode.sides();
     let enabled = |side: Side| side.action().is_none_or(|n| actions[n]);
     let ctx = ui.ctx().clone();
-    let mut s = state(&ctx);
-    layout::enter(&ctx, photo, &mut s);
+    let mut s = if import {
+        ctx.data(|d| d.get_temp::<Reveal>(key().with("import")))
+            .unwrap_or_default()
+    } else {
+        state(&ctx)
+    };
+    if !import {
+        layout::enter(&ctx, photo, &mut s);
+    }
     if photo && !cropping && s.open(Side::Crop) {
         s.dismiss(Side::Crop);
     }
@@ -208,16 +177,16 @@ pub(crate) fn show(
     let mut focus_side = None;
     for &side in sides {
         let label = side.label(labels, masking);
-        if s.open(side) && matches!(side, Side::Top | Side::Bottom) {
+        if s.open(side) && matches!(side, Side::Top | Side::Bottom | Side::Add) {
             continue;
         }
         let hit = Rect::from_center_size(
-            s.location(&ctx, side, outer, inner, photo),
+            s.location(&ctx, side, outer, inner, photo || import),
             Vec2::splat(52.),
         );
         if !enabled(side) {
             // A disabled lens should still shield the image from click-to-zoom.
-            let r = ui.interact(hit, side.id(), egui::Sense::click());
+            let r = ui.interact(hit, mode.widget(side), egui::Sense::click());
             if r.hovered() {
                 focus_side = Some(side);
             }
@@ -225,7 +194,7 @@ pub(crate) fn show(
             continue;
         }
         let r = ui
-            .interact(hit, side.id(), egui::Sense::click())
+            .interact(hit, mode.widget(side), egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
         if r.clicked() {
@@ -284,7 +253,7 @@ pub(crate) fn show(
     });
     let alpha = ctx.animate_bool_with_time(
         key().with("awake"),
-        awake || focus_side.is_some() || s.active.is_some() || s.pinned.contains(&true),
+        import || awake || focus_side.is_some() || s.active.is_some() || s.pinned.contains(&true),
         if crate::v2::motion(&ctx) { 0.2 } else { 0. },
     );
     ctx.data_mut(|d| d.insert_temp(key().with("visibility"), alpha));
@@ -298,11 +267,15 @@ pub(crate) fn show(
         } else {
             alpha
         };
-        let anchor = s.location(&ctx, side, outer, inner, photo);
+        let anchor = s.location(&ctx, side, outer, inner, photo || import);
         let open = side.action().is_none() && s.open(side);
         let stays = matches!(side.direction(), Side::Left | Side::Right);
         let linear = ctx.animate_bool_with_time(
-            side.id().with("grow"),
+            if import {
+                side.id().with("import grow")
+            } else {
+                side.id().with("grow")
+            },
             open,
             if crate::v2::motion(&ctx) { 0.18 } else { 0. },
         );
@@ -312,7 +285,7 @@ pub(crate) fn show(
                 ui,
                 anchor,
                 side,
-                photo,
+                mode,
                 alpha
                     * if !enabled(side) {
                         0.38
@@ -331,6 +304,7 @@ pub(crate) fn show(
         let rect = panel::show(
             &ctx,
             panel::Surface {
+                widget: mode.widget(side),
                 outer,
                 anchor,
                 side,
@@ -348,7 +322,7 @@ pub(crate) fn show(
             let panel_focus = ctx
                 .memory(|m| m.focused())
                 .and_then(|id| ctx.read_response(id))
-                .is_some_and(|r| r.layer_id.id == side.id().with("panel"));
+                .is_some_and(|r| r.layer_id.id == mode.widget(side).with("panel"));
             if !inside
                 && !popup
                 && !ctx.any_popup_open()
@@ -375,16 +349,20 @@ pub(crate) fn show(
         s.dismiss(side);
     }
     if !ctx.data_mut(|d| d.remove_temp::<bool>(key().with("reset")).unwrap_or(false)) {
+        if import {
+            ctx.data_mut(|d| d.insert_temp(key().with("import"), s));
+            return clicked;
+        }
         layout::record(&ctx, photo, s.pinned);
         store(&ctx, s.clone());
     }
-    if !photo && reveal > 0. {
+    if !import && !photo && reveal > 0. {
         for side in [Side::Masks, Side::Versions, Side::Crop, Side::Detail] {
             paint::lens(
                 ui,
                 s.location(&ctx, side, outer, inner, false),
                 side,
-                true,
+                Mode::Photo,
                 alpha * reveal,
                 false,
                 "",

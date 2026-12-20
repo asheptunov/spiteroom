@@ -188,7 +188,7 @@ fn history(app: &mut RpeApp, ui: &mut Ui) {
     let mut snapshot = None;
     if !app.develop.develop_history.is_empty() {
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs(1));
+            .request_repaint_after(std::time::Duration::from_secs(60));
     }
     for (index, entry) in app.develop.develop_history.iter().enumerate() {
         let id = entry.id;

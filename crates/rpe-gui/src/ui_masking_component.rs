@@ -153,7 +153,7 @@ impl RpeApp {
         if ci < ncomp {
             if ci > 0 {
                 let mut op = self.develop.working().masks[idx].components[ci].op;
-                egui::ComboBox::from_label("Combine")
+                crate::v2::labeled_dropdown("Combine")
                     .selected_text(combine_op_label(op))
                     .show_ui(ui, |ui| {
                         for o in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {

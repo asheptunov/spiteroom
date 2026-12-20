@@ -12,7 +12,7 @@ fn filters(app: &mut RpeApp, ui: &mut egui::Ui) {
     review::filter_controls(ui, &mut filter, &mut op);
     let tags = app.distinct_tags();
     if !tags.is_empty() {
-        egui::ComboBox::from_id_salt("v2-tags")
+        crate::v2::dropdown("v2-tags")
             .selected_text(filter.tag.as_deref().unwrap_or("All tags"))
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut filter.tag, None, "All tags");
@@ -31,7 +31,7 @@ fn filters(app: &mut RpeApp, ui: &mut egui::Ui) {
 
 fn direction(ui: &mut egui::Ui, order: &mut SortOrder) {
     let id = ui.id().with("direction");
-    if let Some(value) = crate::v2::segment(
+    if let Some(value) = crate::v2::segment_icons(
         ui,
         id,
         *order,
@@ -39,6 +39,7 @@ fn direction(ui: &mut egui::Ui, order: &mut SortOrder) {
             (SortOrder::Asc, "Ascending"),
             (SortOrder::Desc, "Descending"),
         ],
+        Some(crate::v2::actions::arrow),
     ) {
         *order = value;
     }
@@ -62,7 +63,9 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
         let (mut key, mut order) = app.browse.sort();
         ui.horizontal_wrapped(|ui| {
             for k in SortKey::ALL {
-                ui.selectable_value(&mut key, k, sort_key_label(k));
+                if crate::v2::actions::sort(ui, k, key == k, sort_key_label(k)).clicked() {
+                    key = k;
+                }
             }
         });
         direction(ui, &mut order);

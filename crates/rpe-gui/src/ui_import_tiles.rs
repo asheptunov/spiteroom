@@ -1,0 +1,268 @@
+//! Import highlights describe the next action. Checks alone drive the importer.
+use super::*;
+use egui::{vec2, Color32, Id, Rect, Response, Sense, Stroke, StrokeKind, Ui};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Default)]
+struct Highlights {
+    ids: BTreeSet<usize>,
+    anchor: Option<usize>,
+    drag: Option<Drag>,
+}
+#[derive(Clone)]
+struct Drag {
+    start: usize,
+    initial: BTreeSet<usize>,
+    remove: bool,
+    end: Option<usize>,
+}
+impl Highlights {
+    fn begin(&mut self, i: usize, m: egui::Modifiers) {
+        let start = if m.shift { self.anchor.unwrap_or(i) } else { i };
+        self.anchor = Some(start);
+        self.drag = Some(Drag {
+            start,
+            initial: if m.command {
+                self.ids.clone()
+            } else {
+                BTreeSet::new()
+            },
+            remove: m.command && self.ids.contains(&i),
+            end: None,
+        });
+        self.extend(i);
+    }
+    fn extend(&mut self, i: usize) {
+        let Some(drag) = &mut self.drag else { return };
+        if drag.end == Some(i) {
+            return;
+        }
+        drag.end = Some(i);
+        self.ids.clone_from(&drag.initial);
+        for n in drag.start.min(i)..=drag.start.max(i) {
+            if drag.remove {
+                self.ids.remove(&n);
+            } else {
+                self.ids.insert(n);
+            }
+        }
+    }
+    fn toggle(&self, ov: &mut ImportOverlay, i: usize) {
+        let value = !ov.rows[i].1;
+        if self.ids.contains(&i) {
+            for &n in &self.ids {
+                if let Some((c, checked)) = ov.rows.get_mut(n) {
+                    *checked = value && !c.already_imported;
+                }
+            }
+        } else if !ov.rows[i].0.already_imported {
+            ov.rows[i].1 = value;
+        }
+    }
+}
+fn key() -> Id {
+    Id::new("import highlights")
+}
+pub(super) fn clear(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| {
+        d.remove_temp::<Highlights>(key())
+            .is_some_and(|h| !h.ids.is_empty())
+    })
+}
+
+pub(super) fn grid(ui: &mut Ui, ov: &mut ImportOverlay, thumbs: &mut ThumbStore) {
+    let ctx = ui.ctx().clone();
+    let mut h = ctx
+        .data_mut(|d| d.remove_temp::<Highlights>(key()))
+        .unwrap_or_default();
+    let (press, down, release, touch, mods) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.pointer.primary_released(),
+            i.any_touches(),
+            i.modifiers,
+        )
+    });
+    if !down && !release || press {
+        h.drag = None;
+    }
+    let bounds = ui.max_rect();
+    let gap = 10.;
+    ui.spacing_mut().item_spacing = vec2(gap, gap);
+    let width = (bounds.width() - 17.).max(1.);
+    let cols = ((width / 175.) as usize).max(1);
+    let cell = vec2(((width + gap) / cols as f32 - gap).floor().max(1.), 153.);
+    let mut hit = false;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .scroll_source(egui::scroll_area::ScrollSource {
+            drag: touch,
+            ..Default::default()
+        })
+        .show_rows(ui, cell.y, ov.rows.len().div_ceil(cols), |ui, range| {
+            for row in range {
+                ui.horizontal(|ui| {
+                    for i in (row * cols)..((row + 1) * cols).min(ov.rows.len()) {
+                        let (c, checked) = &ov.rows[i];
+                        let dup = c.already_imported;
+                        let (tile, check) = ui
+                            .push_id(i, |ui| {
+                                paint(ui, thumbs, c, *checked, h.ids.contains(&i), cell)
+                            })
+                            .inner;
+                        let over = ui.rect_contains_pointer(tile.rect);
+                        hit |= over;
+                        if check.clicked() && !dup {
+                            h.toggle(ov, i);
+                            ctx.request_repaint();
+                        } else if !dup
+                            && (press
+                                && !touch
+                                && tile.is_pointer_button_down_on()
+                                && !ui.rect_contains_pointer(check.rect)
+                                || tile.clicked() && h.drag.is_none())
+                        {
+                            h.begin(i, mods);
+                            ctx.request_repaint();
+                        }
+                        if over && (down || release) && h.drag.is_some() {
+                            h.extend(i);
+                        }
+                    }
+                });
+            }
+        });
+    if release {
+        h.drag = None;
+    }
+    if press && !hit && ui.rect_contains_pointer(bounds.shrink2(vec2(12., 0.))) {
+        h = Highlights::default();
+    }
+    ctx.data_mut(|d| d.insert_temp(key(), h));
+}
+fn paint(
+    ui: &mut Ui,
+    thumbs: &mut ThumbStore,
+    c: &rpe_catalog::ScanCandidate,
+    checked: bool,
+    selected: bool,
+    size: egui::Vec2,
+) -> (Response, Response) {
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let name = c.path.file_name().unwrap_or_default().to_string_lossy();
+    let enabled = !c.already_imported;
+    r.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            enabled,
+            selected,
+            format!("Highlight {name}"),
+        )
+    });
+    let ink = ui.visuals().strong_text_color();
+    let p = ui.painter_at(rect);
+    let image = Rect::from_min_max(rect.min + vec2(7., 7.), rect.max - vec2(7., 33.));
+    let (tex, pending) = thumbs.lookup(ThumbKey::Path(c.path.clone()), ui.is_rect_visible(rect));
+    let fitted = Rect::from_center_size(
+        image.center(),
+        tex.as_ref()
+            .map_or(image.size(), |t| fit_size(t.size_vec2(), image.size())),
+    );
+    let center = fitted.right_top() + vec2(-13., 13.);
+    let check = ui.interact(
+        Rect::from_center_size(center, vec2(34., 34.)),
+        r.id.with("check"),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    check.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, checked, name.as_ref())
+    });
+    let duration = if v2::motion(ui.ctx()) { 0.14 } else { 0. };
+    let blend = |salt, on| {
+        ui.ctx()
+            .animate_bool_with_time(r.id.with(salt), on, duration)
+    };
+    let hover = blend("hover", r.hovered() || check.hovered());
+    let edge = blend("edge", selected || r.has_focus());
+    p.rect_filled(rect, 9, ink.gamma_multiply(0.10 * edge + 0.055 * hover));
+    p.rect_stroke(
+        rect.shrink(0.75),
+        9,
+        Stroke::new(1. + edge, ink.gamma_multiply(0.65 * edge + 0.19 * hover)),
+        StrokeKind::Inside,
+    );
+    let bright = blend("checked", checked);
+    if let Some(tex) = tex {
+        let dest = Rect::from_center_size(
+            fitted.center(),
+            fitted.size() * (1. + hover * 0.025 - edge * 0.016),
+        );
+        p.image(
+            tex.id(),
+            dest,
+            Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+            Color32::WHITE.gamma_multiply(0.33 + 0.67 * bright),
+        );
+    } else {
+        p.text(
+            image.center(),
+            egui::Align2::CENTER_CENTER,
+            if pending { "…" } else { "No preview" },
+            egui::FontId::proportional(13.),
+            ink,
+        );
+    }
+    let label = if enabled {
+        name.as_ref()
+    } else {
+        "Already in catalog"
+    };
+    let galley = p.layout_job(egui::text::LayoutJob::simple_singleline(
+        truncate(label, 20),
+        egui::FontId::proportional(13.),
+        ink,
+    ));
+    p.galley(
+        rect.center_bottom() - vec2(galley.size().x / 2., 25.),
+        galley,
+        ink,
+    );
+    let box_rect = Rect::from_center_size(center, vec2(21., 21.));
+    p.rect_filled(box_rect, 5, Color32::from_black_alpha(180));
+    p.rect_stroke(
+        box_rect,
+        5,
+        Stroke::new(
+            if check.has_focus() || check.hovered() {
+                2.5
+            } else {
+                1.3
+            },
+            Color32::WHITE,
+        ),
+        StrokeKind::Inside,
+    );
+    if checked {
+        p.add(egui::Shape::line(
+            vec![
+                center + vec2(-5., 0.),
+                center + vec2(-1., 4.),
+                center + vec2(6., -4.),
+            ],
+            (2., Color32::WHITE),
+        ));
+    }
+    (
+        r.on_hover_text(name.as_ref()),
+        check.on_hover_text(if enabled {
+            "Include this photo or the highlighted group"
+        } else {
+            "Already in catalog"
+        }),
+    )
+}

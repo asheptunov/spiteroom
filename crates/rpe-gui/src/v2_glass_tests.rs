@@ -86,10 +86,10 @@ fn departure_grace_cancels_on_reentry_then_expires() {
 fn all_pins_survive_other_panels_and_quick_exit() {
     let ctx = Context::default();
     let mut s = Reveal {
-        pinned: [true; 8],
+        pinned: [true; 9],
         ..Default::default()
     };
-    for side in PHOTO[..8].iter().copied() {
+    for side in arc::panels() {
         assert!(s.open(side));
         s.dismiss(side);
         assert!(!s.open(side));
@@ -112,7 +112,7 @@ fn escape_closes_edit_before_pinned_scopes() {
         &ctx,
         Reveal {
             active: Some(Side::Right),
-            pinned: [false, true, false, false, false, false, false, false],
+            pinned: [false, true, false, false, false, false, false, false, false],
             ..Default::default()
         },
     );
@@ -145,7 +145,7 @@ fn gallery_arc_and_click_only() {
     let r = Rect::from_min_size(Pos2::ZERO, vec2(1000., 800.));
     let at = |side| Reveal::default().location(&ctx, side, r, inset(r, true), false);
     assert_eq!(at(Side::Bottom).y, at(Side::Next).y);
-    assert!(at(Side::Bottom).y < at(Side::Previous).y);
+    assert!(at(Side::Bottom).y < at(Side::Add).y);
     crate::v2::lenses::restore(
         &ctx,
         crate::v2::lenses::Options {

@@ -42,7 +42,6 @@ pub(crate) fn gallery_action(app: &mut RpeApp, side: Side) {
         return;
     }
     match side {
-        Side::Previous => app.review.add = Some(albums::Dialog::Add),
         Side::Next if gallery_actions(app)[3] => app.open_delete_prompt(),
         Side::Undo | Side::Redo => travel(app, side == Side::Undo),
         _ => {}
@@ -91,15 +90,25 @@ fn travel(app: &mut RpeApp, undo: bool) {
     for (id, old, new) in batch {
         let (from, to) = if undo { (&new, &old) } else { (&old, &new) };
         let Some(a) = app.asset(id) else { continue };
-        // Never overwrite later changes made in Develop, or resurrect a
-        // deleted tag. Every batch edits only one metadata field.
-        if from.rating != to.rating && a.cull.rating == from.rating {
+        // Rate reset edits three fields in one step. Don't replay any of
+        // the batch on this photo if a later edit changed one of them.
+        if (from.rating != to.rating && a.cull.rating != from.rating)
+            || (from.flag != to.flag && a.cull.flag != from.flag)
+            || (from.label != to.label && a.cull.label != from.label)
+            || (from.tags != to.tags && a.cull.tags != from.tags)
+        {
+            continue;
+        }
+        if from.rating != to.rating {
             app.set_rating(id, to.rating);
-        } else if from.flag != to.flag && a.cull.flag == from.flag {
+        }
+        if from.flag != to.flag {
             app.set_flag(id, to.flag);
-        } else if from.label != to.label && a.cull.label == from.label {
+        }
+        if from.label != to.label {
             app.set_label(id, to.label);
-        } else if from.tags != to.tags && a.cull.tags == from.tags {
+        }
+        if from.tags != to.tags {
             for tag in from.tags.iter().filter(|t| !to.tags.contains(t)) {
                 let _ = app.session.catalog.remove_tag(id, tag);
             }
@@ -107,8 +116,6 @@ fn travel(app: &mut RpeApp, undo: bool) {
                 let _ = app.session.catalog.add_tag(id, tag);
             }
             app.resync_tags(id);
-        } else {
-            continue;
         }
         if app.asset(id).is_some_and(|a| {
             (from.rating == to.rating || a.cull.rating == to.rating)

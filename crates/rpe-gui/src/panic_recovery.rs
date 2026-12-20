@@ -162,6 +162,14 @@ impl PanicRecoveryFlow {
                         .into_iter()
                         .map(|log| PanicReview::from_log(log, &redaction))
                         .collect();
+                    if let Some(report) = &mut self.review {
+                        if let Some(base) = report.source_file.strip_suffix(".json") {
+                            let read = format!("{base}.dismissed");
+                            if archive.contains(&read) {
+                                report.source_file = read;
+                            }
+                        }
+                    }
                     self.archive = archive;
                     self.queued = queued;
                     self.busy = false;
@@ -249,7 +257,8 @@ impl PanicRecoveryFlow {
                 });
             });
         if review {
-            self.review = Some(next.clone());
+            self.dispatch(Command::Dismiss(next.source_file.clone()));
+            self.review = Some(next);
         } else if dismiss {
             self.dispatch(Command::Dismiss(next.source_file));
         } else if delete {
@@ -349,7 +358,7 @@ impl PanicRecoveryFlow {
         match self.worker.as_ref().map(|worker| worker.send(command)) {
             Some(Ok(())) => {
                 self.busy = true;
-                self.message = Some("Working…".into());
+                self.message = None;
             }
             Some(Err(error)) => self.message = Some(error),
             None => self.message = Some("Crash recovery worker is unavailable".into()),
@@ -390,8 +399,12 @@ mod test_support {
     impl PanicRecoveryFlow {
         pub(crate) fn hand_driven(
             pending: Vec<PanicLog>,
-        ) -> (Self, std::sync::mpsc::Receiver<Command>) {
-            let (worker, commands, _events) = PanicWorker::hand_driven();
+        ) -> (
+            Self,
+            std::sync::mpsc::Receiver<Command>,
+            std::sync::mpsc::Sender<Event>,
+        ) {
+            let (worker, commands, events) = PanicWorker::hand_driven();
             let redaction = rpe_diagnostics::RedactionContext::default();
             let mut flow = Self::disabled();
             flow.worker = Some(worker);
@@ -399,7 +412,7 @@ mod test_support {
                 .into_iter()
                 .map(|log| PanicReview::from_log(log, &redaction))
                 .collect();
-            (flow, commands)
+            (flow, commands, events)
         }
     }
 }

@@ -69,7 +69,7 @@ pub(crate) fn row(ui: &mut egui::Ui, app: &mut RpeApp, path: &Path, kind: &str, 
         ui.label(title)
             .on_hover_text("Runs when you open this catalog and the interval has elapsed.");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            egui::ComboBox::from_id_salt(kind)
+            crate::v2::dropdown(kind)
                 .selected_text(CHOICES[index].1)
                 .show_ui(ui, |ui| {
                     for (i, (_, label)) in CHOICES.iter().enumerate() {

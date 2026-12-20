@@ -116,6 +116,9 @@ fn apply(s: &mut Style, heading: FontFamily) {
         (Monospace, FontId::monospace(15.)),
     ]);
     s.drag_value_text_style = Body;
+    // egui reads tooltip timing from the global theme, even for popup rows.
+    s.interaction.tooltip_grace_time = 0.;
+    s.interaction.tooltip_delay = 0.45;
     s.spacing.interact_size.y = 34.;
     // Keep floating scrollbars off controls, including the expanded hover rim.
     s.spacing.scroll.floating_allocated_width = 15.;

@@ -7,7 +7,7 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
     let bounds = ctx.content_rect();
     let mut back = false;
     let popup = egui::Popup::is_any_open(ctx);
-    egui::Area::new(Id::new(("gallery page", title)))
+    egui::Area::new(Id::new(("gallery page", title == "Settings")))
         .order(egui::Order::Middle)
         .fixed_pos(bounds.min)
         .constrain(false)
@@ -23,7 +23,7 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
                 Color32::from_rgb(33, 33, 35)
             };
             ui.painter().rect_filled(bounds, 0, bg);
-            if title == "Settings" {
+            {
                 let t = if v2::motion(ctx) {
                     ctx.animate_bool_with_time(Id::new("settings veil"), true, 0.2)
                 } else {
@@ -55,16 +55,11 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
         });
     // Escape belongs to the innermost dialog, then the current page.
     let mouse_back = ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1));
-    let close = back
-        || (!popup
-            && !ctx.any_popup_open()
-            && ctx.memory(|m| m.top_modal_layer().is_none())
-            && (mouse_back
-                || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))));
-    if close && title != "Settings" {
-        ctx.data_mut(|d| d.insert_temp(Id::new("return screen"), title == "Settings"));
-    }
-    close
+    back || (!popup
+        && !ctx.any_popup_open()
+        && ctx.memory(|m| m.top_modal_layer().is_none())
+        && (mouse_back
+            || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))))
 }
 
 pub(super) fn sections(ui: &mut Ui, tab: &mut SettingsTab) -> Ui {

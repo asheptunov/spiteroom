@@ -59,6 +59,13 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
                 .add_enabled(version.is_some(), egui::Button::new("Use V2…"))
                 .on_hover_text(HELP)
                 .on_disabled_hover_text("Save your current edits before switching to V2.");
+            // Only a rendered control can appear as focus in Windows' accessibility tree.
+            let restore = button.id.with("process return");
+            if ui.data_mut(|d| d.remove_temp::<u64>(restore))
+                == Some(ui.ctx().cumulative_frame_nr())
+            {
+                button.request_focus();
+            }
             if button.clicked() {
                 app.develop.process_prompt = version.map(|version| Prompt {
                     version,
@@ -142,7 +149,9 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         ctx.layer_painter(modal.response.layer_id).extend(shapes);
     }
     if cancel || modal.should_close() {
-        ctx.memory_mut(|m| m.request_focus(prompt.opener));
+        let next = ctx.cumulative_frame_nr() + 1;
+        ctx.data_mut(|d| d.insert_temp(prompt.opener.with("process return"), next));
+        ctx.request_repaint();
         return;
     }
     if confirm {
@@ -184,6 +193,38 @@ mod tests {
         h.set_size(egui::vec2(550., 490.));
         h.run();
         h
+    }
+
+    #[test]
+    fn cancel_when_opener_lens_has_closed() {
+        let (app, _) = app_in_develop();
+        let mut h = Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                if app.develop.process_prompt.is_none()
+                    && !ui
+                        .ctx()
+                        .data(|d| d.get_temp::<bool>(Id::new("closed")).unwrap_or_default())
+                {
+                    controls(app, ui);
+                } else {
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(Id::new("closed"), true));
+                }
+                dialog(app, ui.ctx());
+            },
+            app,
+        );
+        h.run();
+        h.get_by_label("Use V2…").click();
+        h.run();
+        assert!(h.query_by_label("Use V2…").is_none());
+        h.get_by_label("Cancel").click();
+        h.run();
+        assert!(h.state().develop.process_prompt.is_none());
+        assert_eq!(
+            h.state().develop.working().process_version,
+            ProcessVersion::V1
+        );
     }
 
     #[test]

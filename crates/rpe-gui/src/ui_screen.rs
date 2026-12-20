@@ -274,7 +274,7 @@ fn panel(screen: &mut Screen, ui: &mut Ui, picker: &impl Fn() -> Option<PathBuf>
         let help = "Choose how the proof profile maps colors into its available range.";
         let label = ui.label("Proof intent").on_hover_text(help);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            egui::ComboBox::from_id_salt("proof intent")
+            crate::v2::dropdown("proof intent")
                 .selected_text(if perceptual { "Perceptual" } else { "Relative" })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut perceptual, false, "Relative");

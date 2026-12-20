@@ -14,21 +14,8 @@ struct Frame {
     leaving: Option<f64>,
 }
 
-pub(super) fn motion_offset(ctx: &Context, inner: Rect, enabled: bool) -> Vec2 {
-    if enabled && v2::motion(ctx) {
-        let amount = v2::lenses::options(ctx).image_motion as f32 * 0.12;
-        let delta = ctx
-            .pointer_hover_pos()
-            .map_or(egui::Vec2::ZERO, |p| (p - inner.center()) / inner.size());
-        let animate = |key, v| ctx.animate_value_with_time(egui::Id::new(key), v, 0.16);
-        egui::vec2(
-            animate("depth x", delta.x * amount),
-            animate("depth y", delta.y * amount),
-        )
-    } else {
-        egui::Vec2::ZERO
-    }
-}
+#[path = "ui_preview_shadow.rs"]
+mod depth;
 fn key() -> Id {
     Id::new("gallery framing")
 }
@@ -63,36 +50,15 @@ fn wipe(visible: Rect, surface: Rect, fraction: f32) -> Rect {
 }
 
 pub(super) fn shadow(ui: &Ui, rect: Rect) {
-    if !rect.is_positive() || rect.contains_rect(ui.clip_rect()) {
-        return;
-    }
-    let dark = !crate::v2::light(ui.ctx());
-    for (y, blur, alpha) in [
-        (2, 6, if dark { 48 } else { 32 }),
-        (6, 22, if dark { 76 } else { 43 }),
-    ] {
-        let shadow = egui::epaint::Shadow {
-            offset: [0, y],
-            blur,
-            spread: 0,
-            color: egui::Color32::from_black_alpha(alpha),
-        };
-        ui.painter().add(shadow.as_shape(rect, 0));
-    }
+    depth::paint(ui, rect, 0., rect.center());
 }
 
-// Render a one-device-pixel coverage ramp around the rotated print and
-// progressively wider rings for its contact shadow. Keep sampling inside UV.
-fn edge(ui: &Ui, rect: Rect, angle: f32, pivot: egui::Pos2, texture: Option<egui::TextureId>) {
+// Render a one-device-pixel coverage ramp around the rotated print.
+fn edge(ui: &Ui, rect: Rect, angle: f32, pivot: egui::Pos2, texture: egui::TextureId) {
     use egui::{epaint::Vertex, Color32, Mesh};
-    let mut mesh = Mesh::default();
+    let mut mesh = Mesh::with_texture(texture);
     let px = 1. / ui.ctx().pixels_per_point();
-    let steps: &[(f32, u8)] = if let Some(tex) = texture {
-        mesh.texture_id = tex;
-        &[(0., 155), (px, 0)]
-    } else {
-        &[(0., 82), (3., 58), (9., 22), (18., 0)]
-    };
+    let steps: &[(f32, u8)] = &[(0., 155), (px, 0)];
     let rot = egui::emath::Rot2::from_angle(angle);
     for (i, &(dist, alpha)) in steps.iter().enumerate() {
         let r = rect.expand(dist);
@@ -103,8 +69,8 @@ fn edge(ui: &Ui, rect: Rect, angle: f32, pivot: egui::Pos2, texture: Option<egui
             r.left_bottom(),
         ];
         for (j, p) in corners.iter().enumerate() {
-            let mut pos = pivot + rot * (*p - pivot);
-            let (uv, color) = if texture.is_some() {
+            let pos = pivot + rot * (*p - pivot);
+            let (uv, color) = {
                 (
                     egui::pos2(
                         if j == 0 || j == 3 { 0. } else { 1. },
@@ -116,9 +82,6 @@ fn edge(ui: &Ui, rect: Rect, angle: f32, pivot: egui::Pos2, texture: Option<egui
                         Color32::from_gray(alpha)
                     },
                 )
-            } else {
-                pos.y += 3.;
-                (egui::epaint::WHITE_UV, Color32::from_black_alpha(alpha))
             };
             mesh.vertices.push(Vertex { pos, uv, color });
             if i > 0 {
@@ -139,7 +102,7 @@ fn draw(ui: &mut Ui, frame: &Frame, crop: Crop, visible: Rect, margin: f32) {
         egui::vec2(crop.x + crop.width / 2., crop.y + crop.height / 2.),
     );
     if margin >= 1. {
-        edge(ui, rect, crop.angle.to_radians(), visible.center(), None);
+        depth::paint(ui, rect, crop.angle.to_radians(), visible.center());
     } else {
         shadow(ui, visible);
     }
@@ -160,7 +123,7 @@ fn draw(ui: &mut Ui, frame: &Frame, crop: Crop, visible: Rect, margin: f32) {
                     rect,
                     crop.angle.to_radians(),
                     visible.center(),
-                    Some(frame.tex.id()),
+                    frame.tex.id(),
                 );
             }
             image

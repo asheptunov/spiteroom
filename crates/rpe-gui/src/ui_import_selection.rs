@@ -148,7 +148,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preview_checkboxes_drag_and_click() {
+    fn highlight_drag_then_group_check_and_confirm_exit() {
         use crate::{smoke_helpers::*, v2, Catalog, RpeApp};
         use egui_kittest::{kittest::Queryable, Harness};
         let src = import_source();
@@ -167,14 +167,8 @@ mod tests {
         h.set_size(egui::vec2(1060., 670.));
         h.run_steps(10);
         settle_thumbs(&mut h);
-        let a = h
-            .get_by_role_and_label(egui::accesskit::Role::CheckBox, "a.arw")
-            .rect()
-            .center();
-        let b = h
-            .get_by_role_and_label(egui::accesskit::Role::CheckBox, "b.arw")
-            .rect()
-            .center();
+        let a = h.get_by_label("Highlight a.arw").rect().center();
+        let b = h.get_by_label("Highlight b.arw").rect().center();
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -197,12 +191,29 @@ mod tests {
             .unwrap()
             .rows
             .iter()
-            .all(|r| !r.1));
+            .all(|r| r.1));
+        h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "b.arw")
+            .click();
+        h.run_steps(3);
+        let rows = &h.state().import_flow.overlay.as_ref().unwrap().rows;
+        assert!(!rows[0].1 && !rows[1].1);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        assert!(h.query_by_label("Cancel import").is_none());
         h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "b.arw")
             .click();
         h.run_steps(3);
         let rows = &h.state().import_flow.overlay.as_ref().unwrap().rows;
         assert!(!rows[0].1 && rows[1].1);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(6);
+        h.get_by_label("Stay in Import").click();
+        h.run_steps(5);
+        h.get_by_label("Back").click();
+        h.run_steps(6);
+        h.get_by_label("Cancel import").click();
+        h.run_steps(3);
+        assert!(h.state().import_flow.overlay.is_none());
     }
 
     #[test]

@@ -177,12 +177,6 @@ impl RpeApp {
             )
         };
 
-        let offset = framing::motion_offset(
-            ctx,
-            inner,
-            gallery && fitted && !tool_owns_pointer && compare.shell == ComparisonShell::Single,
-        );
-        let img_rect = img_rect.translate(offset);
         if gallery {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("gallery current photo"), img_rect));
             if let Some(frame) = framing::paint(self, ui, inner, img_rect, after_tex) {
@@ -194,7 +188,7 @@ impl RpeApp {
             }
         }
         if gallery && (compare.shell != ComparisonShell::Split || before_tex.is_none()) {
-            framing::shadow(ui, img_rect.translate(-offset * 3.2));
+            framing::shadow(ui, img_rect);
         }
         let mut image = egui::Image::new(SizedTexture::new(after_tex.id(), img_rect.size()));
         // A straighten angle previews live: the full-frame image is drawn

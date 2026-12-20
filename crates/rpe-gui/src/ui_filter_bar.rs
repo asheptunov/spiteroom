@@ -106,7 +106,7 @@ impl RpeApp {
             let tags = self.distinct_tags();
             if !tags.is_empty() {
                 ui.separator();
-                egui::ComboBox::from_id_salt("filter_tag_combo")
+                crate::v2::dropdown("filter_tag_combo")
                     .selected_text(next.tag.as_deref().unwrap_or("Tag"))
                     .show_ui(ui, |ui| {
                         for tag in &tags {
@@ -144,7 +144,7 @@ impl RpeApp {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Sort").weak());
             ui.add_space(4.0);
-            egui::ComboBox::from_id_salt("sort_key_combo")
+            crate::v2::dropdown("sort_key_combo")
                 .selected_text(sort_key_label(key))
                 .show_ui(ui, |ui| {
                     for k in SortKey::ALL {
@@ -177,7 +177,7 @@ impl RpeApp {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Group by").weak());
             ui.add_space(4.0);
-            egui::ComboBox::from_id_salt("group_by_combo")
+            crate::v2::dropdown("group_by_combo")
                 .selected_text(group_by_label(group_by))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut group_by, None, group_by_label(None));

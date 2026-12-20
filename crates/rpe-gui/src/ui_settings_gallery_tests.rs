@@ -40,7 +40,7 @@ fn settings_back_and_sections_keep_the_underlying_photo() {
 
 #[test]
 fn review_opens_pending_report_without_sending() {
-    let (recovery, commands) =
+    let (recovery, commands, events) =
         crate::panic_recovery::PanicRecoveryFlow::hand_driven(vec![rpe_intake::PanicLog {
             file_name: "panic-test.json".into(),
             capture: None,
@@ -58,5 +58,22 @@ fn review_opens_pending_report_without_sending() {
     h.get_by_label("Review").click();
     h.run_steps(8);
     h.get_by_label("Send crash report");
+    assert!(
+        matches!(commands.try_recv().unwrap(),crate::panic_worker::Command::Dismiss(name) if name=="panic-test.json")
+    );
+    events
+        .send(crate::panic_worker::Event::Snapshot {
+            archive: vec!["panic-test.dismissed".into()],
+            pending: vec![],
+            queued: 0,
+            corrupt_records: 0,
+            pruned_logs: 0,
+        })
+        .unwrap();
+    h.run_steps(3);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    h.get_by_label("Mark unread");
+    assert!(h.query_by_label("Working…").is_none());
     assert!(commands.try_recv().is_err());
 }

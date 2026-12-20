@@ -54,7 +54,7 @@ pub(super) fn run_job(
                     canceled,
                 )
                 .map_err(|e| {
-                    DenoiseFailure::new(
+                    DenoiseFailure::download(
                         "The denoise model could not be downloaded or verified.",
                         e.to_string(),
                         true,
@@ -76,7 +76,7 @@ pub(super) fn run_job(
                 canceled,
             )
             .map_err(|e| {
-                DenoiseFailure::new(
+                DenoiseFailure::download(
                     "NVIDIA denoise acceleration could not be downloaded or verified.",
                     e,
                     true,

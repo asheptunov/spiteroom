@@ -55,7 +55,7 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, clean: bool) -> bool {
                 )
                 .clicked();
 
-            egui::ComboBox::from_id_salt("startup interface")
+            crate::v2::dropdown("startup interface")
                 .selected_text(if old { PREVIEW } else { CLASSIC })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut choice, false, CLASSIC);

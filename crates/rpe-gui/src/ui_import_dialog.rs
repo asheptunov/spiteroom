@@ -141,6 +141,12 @@ mod tests {
         );
         h.set_size(vec2(1060., 670.));
         h.run_steps(10);
+        for lens in ["Selection", "Import options", "Confirm import"] {
+            h.get_by_label(lens);
+        }
+        h.get_by_label("Folders").click();
+        h.run_steps(8);
+        h.get_by_label("Include subfolders");
         h.get_by_label("Back").click();
         h.run_steps(3);
         assert!(h.state().import_flow.overlay.is_none());

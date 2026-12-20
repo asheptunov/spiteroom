@@ -235,12 +235,15 @@ pub(crate) fn folder() -> &'static str {
 }
 pub(crate) fn relative(age: chrono::Duration) -> String {
     let s = age.num_seconds().unsigned_abs();
-    if s < 2 {
-        return "just now".into();
+    if s < 60 {
+        return if age < chrono::Duration::zero() {
+            "in less than a minute"
+        } else {
+            "<1m ago"
+        }
+        .into();
     }
-    let (n, unit) = if s < 60 {
-        (s, "second")
-    } else if s < 3600 {
+    let (n, unit) = if s < 3600 {
         (s / 60, "minute")
     } else if s < 86400 {
         (s / 3600, "hour")
@@ -284,7 +287,7 @@ pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current
 
 #[test]
 fn formats_time() {
-    assert_eq!(relative(chrono::Duration::seconds(5)), "5 seconds ago");
+    assert_eq!(relative(chrono::Duration::seconds(5)), "<1m ago");
     assert_eq!(relative(chrono::Duration::minutes(1)), "1 minute ago");
     assert_eq!(relative(chrono::Duration::hours(-3)), "in 3 hours");
 }

@@ -65,6 +65,17 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         }
     }
     let enabled = [
+        (
+            Side::Bottom,
+            app.session
+                .active_id()
+                .and_then(|id| app.asset(id))
+                .is_some_and(|a| {
+                    a.cull.rating != 0
+                        || a.cull.flag != Flag::Unflagged
+                        || a.cull.label != ColorLabel::None
+                }),
+        ),
         (Side::Right, adjust),
         (Side::Detail, detail),
         (Side::Masks, !w.masks.is_empty()),
@@ -80,7 +91,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
 pub(crate) fn header(ui: &mut Ui, side: Side) {
     if matches!(
         side,
-        Side::Right | Side::Detail | Side::Masks | Side::Crop | Side::Versions
+        Side::Right | Side::Detail | Side::Masks | Side::Crop | Side::Versions | Side::Bottom
     ) && ui
         .add_enabled(
             ui.data(|d| d.get_temp::<bool>(key().with(side)).unwrap_or(true)),
@@ -166,6 +177,10 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
         true
     } else {
         let (title, description) = match p.side {
+            Some(Side::Bottom) => (
+                "Reset rating?",
+                "Clear the stars, flag and color label for this photo. Tags will stay unchanged.",
+            ),
             Some(Side::Crop) => (
                 "Reset crop and rotation?",
                 "Restore the full frame and original orientation.",
@@ -212,7 +227,11 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
         let mut cancel = false;
         let closed = dialog::surface(ctx, title, |ui| {
             ui.label(description);
-            ui.weak("You can undo this change.");
+            if p.side == Some(Side::Bottom) {
+                ui.weak("To undo this change, return to the gallery and choose Undo.");
+            } else {
+                ui.weak("You can undo this change.");
+            }
             v2::toggle(ui, &mut skip, "Don’t ask again for this reset");
             ui.add_space(12.);
             ui.horizontal(|ui| {
@@ -243,6 +262,19 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
 }
 
 pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) {
+    if side == Some(Side::Bottom) {
+        if let Some((id, old)) = app
+            .session
+            .active_id()
+            .and_then(|id| app.asset(id).map(|a| (id, a.cull.clone())))
+        {
+            app.set_rating(id, 0);
+            app.set_flag(id, Flag::Unflagged);
+            app.set_label(id, ColorLabel::None);
+            crate::v2_library::record(app, vec![(id, old)]);
+        }
+        return;
+    }
     let mut next = app.develop.working().clone();
     let defaults = DevelopSettings {
         process_version: next.process_version,
@@ -426,6 +458,24 @@ mod tests {
             .unwrap());
     }
 
+    #[test]
+    fn rate_reset_preserves_edits_and_can_be_undone_in_the_gallery() {
+        let (mut app, _) = app_in_develop();
+        let id = app.session.active_id().unwrap();
+        app.set_rating(id, 4);
+        app.set_flag(id, Flag::Pick);
+        app.set_label(id, ColorLabel::Red);
+        let previous = app.asset(id).unwrap().cull.clone();
+        reset(&mut app, Some(Side::Bottom), None);
+        let a = &app.asset(id).unwrap().cull;
+        assert_eq!(
+            (a.rating, a.flag, a.label),
+            (0, Flag::Unflagged, ColorLabel::None)
+        );
+        app.session.enter_module(Module::Library);
+        crate::v2_library::gallery_action(&mut app, Side::Undo);
+        assert_eq!(app.asset(id).unwrap().cull, previous);
+    }
     #[test]
     fn reset_all_clears_masks_and_global_edits() {
         let (mut app, _) = app_in_develop();

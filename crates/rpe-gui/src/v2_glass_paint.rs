@@ -62,15 +62,7 @@ fn magnet(offset: Vec2, motion: bool) -> (Vec2, f32) {
     (offset * (0.10 * pull), 1. + 0.23 * pull)
 }
 
-pub(super) fn lens(
-    ui: &Ui,
-    c: Pos2,
-    side: Side,
-    photo: bool,
-    alpha: f32,
-    focus: bool,
-    label: &str,
-) {
+pub(super) fn lens(ui: &Ui, c: Pos2, side: Side, mode: Mode, alpha: f32, focus: bool, label: &str) {
     let pointer = ui
         .ctx()
         .pointer_hover_pos()
@@ -158,7 +150,18 @@ pub(super) fn lens(
         // The outer frame distinguishes whole-image crop from local sliders.
         p.circle_stroke(c, radius - 4., Stroke::new(1., ink.gamma_multiply(0.65)));
     }
-    icon(p, c, side, photo, ink, scale);
+    if mode == Mode::Import && side == Side::Bottom {
+        p.add(Shape::line(
+            vec![
+                c + vec2(-8., 0.) * scale,
+                c + vec2(-2., 6.) * scale,
+                c + vec2(9., -6.) * scale,
+            ],
+            Stroke::new(2. * scale, ink),
+        ));
+    } else {
+        icon(p, c, side, mode == Mode::Photo, ink, scale);
+    }
 }
 
 fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, scale: f32) {
@@ -238,7 +241,7 @@ fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, scale
             path.push(point(8., 7.));
             p.add(Shape::line(path, s));
         }
-        (Side::Previous, false) => {
+        (Side::Add, _) => {
             line(at(-7., 0.), at(7., 0.));
             line(at(0., -7.), at(0., 7.));
         }

@@ -176,6 +176,7 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
             }
         }
         (Module::Library, Side::Top) => filter::show(app, ui),
+        (Module::Library, Side::Add) => albums::add_panel(app, ui),
         (Module::Library, Side::Right) => properties(app, ui),
         (Module::Library, Side::Bottom) => {
             select::actions(app, ui);

@@ -30,14 +30,22 @@ pub(crate) struct DenoiseFailure {
     pub reason: String,
     pub details: String,
     pub retryable: bool,
+    pub download: bool,
 }
 
 impl DenoiseFailure {
+    pub fn download(reason: &str, details: impl Into<String>, retryable: bool) -> Self {
+        Self {
+            download: true,
+            ..Self::new(reason, details, retryable)
+        }
+    }
     pub fn new(reason: &str, details: impl Into<String>, retryable: bool) -> Self {
         Self {
             reason: reason.into(),
             details: details.into(),
             retryable,
+            download: false,
         }
     }
 }
@@ -107,7 +115,7 @@ fn progress(ui: &mut egui::Ui, completed: u64, total: u64, unit: &str, scale: f6
     ));
     ui.add(egui::ProgressBar::new(completed as f32 / total.max(1) as f32).desired_height(5.));
 }
-pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
+pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
     if !crate::v2::enabled(ui.ctx()) && *status != DenoiseStatus::Off {
         ui.collapsing("Denoise model information", |ui| {
             ui.label(
@@ -130,22 +138,22 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
     }
     match status {
         DenoiseStatus::Unavailable(error) => {
-            ui.colored_label(egui::Color32::YELLOW, "AI denoise not applied");
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                if error.download {
+                    "Download failed"
+                } else {
+                    "AI denoise not applied"
+                },
+            );
             ui.label(&error.reason);
             ui.small("Showing image with manual noise reduction.");
             ui.collapsing("Denoise details", |ui| {
                 ui.label(&error.details);
             });
-            error.retryable
-                && if crate::v2::enabled(ui.ctx()) {
-                    crate::v2::icon(ui, "Retry denoise", "retry").clicked()
-                } else {
-                    ui.button("Retry denoise").clicked()
-                }
         }
         DenoiseStatus::Pending => {
-            ui.small("AI denoise not applied yet; showing manual noise reduction.");
-            false
+            ui.small("Preparing AI denoise.");
         }
         DenoiseStatus::NeedsDownload => {
             let size = rpe_ai::denoise_store::download_bytes().div_ceil(1_000_000);
@@ -162,15 +170,12 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
                     "https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html",
                 );
             }
-            false
         }
         DenoiseStatus::Downloading { downloaded, total } => {
             progress(ui, *downloaded, *total, "MB", 1_000_000.);
-            false
         }
         DenoiseStatus::Loading => {
-            ui.label("Preparing denoise model; showing manual noise reduction.");
-            false
+            ui.label("Preparing the denoise model.");
         }
         DenoiseStatus::Processing {
             completed,
@@ -178,17 +183,8 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) -> bool {
             provider: _,
         } => {
             progress(ui, *completed as u64, *total as u64, "tiles", 1.);
-            false
         }
-        DenoiseStatus::Canceled => {
-            ui.label("Denoise canceled; showing manual noise reduction.");
-            if crate::v2::enabled(ui.ctx()) {
-                crate::v2::icon(ui, "Retry denoise", "retry").clicked()
-            } else {
-                ui.button("Retry denoise").clicked()
-            }
-        }
-        _ => false,
+        _ => {}
     }
 }
 
@@ -197,7 +193,9 @@ pub(crate) fn acceleration_download(ui: &mut egui::Ui, denoise_status: &DenoiseS
         && !rpe_ai::rtx_store::present(&rpe_ai::denoise_store::models_dir())
         && !matches!(
             denoise_status,
-            DenoiseStatus::NeedsDownload | DenoiseStatus::Downloading { .. }
+            DenoiseStatus::NeedsDownload
+                | DenoiseStatus::Downloading { .. }
+                | DenoiseStatus::Unavailable(_)
         )
     {
         ui.small("Faster NVIDIA denoise needs a one-time runtime download (120 MB). Existing denoise remains available.");

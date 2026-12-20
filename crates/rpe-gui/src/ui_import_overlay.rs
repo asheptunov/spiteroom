@@ -10,8 +10,12 @@ pub(crate) mod dialog;
 #[path = "ui_import_drop.rs"]
 mod drop;
 pub(crate) use drop::drop_files;
+#[path = "ui_import_gallery.rs"]
+mod gallery;
 #[path = "ui_import_selection.rs"]
 mod selection;
+#[path = "ui_import_tiles.rs"]
+mod tiles;
 
 impl RpeApp {
     /// Draw the import dialog: a source row (picker + manual path), an options
@@ -25,6 +29,12 @@ impl RpeApp {
         // anywhere. The overlay is therefore never detached from `self`, and
         // no early return can lose it.
         self.thumbs.pump(ctx);
+        if v2::enabled(ctx) {
+            if self.import_flow.overlay.is_some() {
+                gallery::show(self, ctx);
+            }
+            return;
+        }
         let thumbs = &mut self.thumbs;
         let import_busy = self.import_flow.importer.is_busy();
         let Some(ov) = self.import_flow.overlay.as_mut() else {
@@ -35,18 +45,11 @@ impl RpeApp {
         let mut cancel = false;
         let mut rescan = false;
         let mut pick = false;
-        let gallery = v2::enabled(ctx);
+
         let body = |ui: &mut egui::Ui| {
             // --- source row ---
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button(if gallery {
-                        "Choose folder…"
-                    } else {
-                        "📂 Choose folder…"
-                    })
-                    .clicked()
-                {
+                if ui.button("📂 Choose folder…").clicked() {
                     pick = true;
                 }
                 // Manual entry stays as the universal fallback (headless/
@@ -54,18 +57,9 @@ impl RpeApp {
                 let resp = ui.add(
                     crate::v2::field(&mut ov.dir)
                         .hint_text("…or type a folder path")
-                        .desired_width(if gallery {
-                            (ui.available_width() - 92.).max(134.)
-                        } else {
-                            320.0
-                        }),
+                        .desired_width(320.),
                 );
-                if gallery && resp.changed() {
-                    drop::reset(ctx);
-                    ov.scanned = false;
-                    ov.rows.clear();
-                    ov.error = None;
-                }
+
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     rescan = true;
                 }
@@ -73,11 +67,7 @@ impl RpeApp {
                     rescan = true;
                 }
             });
-            if gallery {
-                ui.add_space(10.);
-            } else {
-                ui.separator();
-            }
+            ui.separator();
 
             let mut options = |ui: &mut egui::Ui, ov: &mut ImportOverlay| {
                 let before = ov.recursive;
@@ -85,48 +75,15 @@ impl RpeApp {
                 if ov.recursive != before {
                     rescan = true;
                 }
-                if gallery {
-                    ui.add_space(10.);
-                } else {
-                    ui.separator();
-                }
+                ui.separator();
 
                 ui.strong("RAW bursts");
-                {
-                    use rpe_catalog::RollPolicy::{First, Skip, Unpack};
-                    let choices = [
-                        (Unpack, true, "All frames as separate DNGs", "Save one DNG per frame. This requires extra storage."),
-                        (Unpack, false, "All frames in one file", "Edit frames individually while keeping them together in the burst file."),
-                        (First, false, "First frame only", "Import only the first frame. Keep the entire burst file."),
-                        (Skip, false, "Skip bursts", "Ignore multi-frame burst files during import."),
-                    ];
-                    let mut choice = (ov.rolls, ov.rolls == Unpack && ov.extract_frames);
-                    let (_, _, label, hint) = choices
-                        .iter()
-                        .copied()
-                        .find(|(policy, extract, ..)| (*policy, *extract) == choice)
-                        .expect("every burst mode has a label");
-                    egui::ComboBox::from_id_salt("import_rolls")
-                        .selected_text(label)
-                        .show_ui(ui, |ui| {
-                            for (policy, extract, title, help) in choices {
-                                ui.selectable_value(&mut choice, (policy, extract), title)
-                                    .on_hover_text(help);
-                            }
-                        })
-                        .response
-                        .on_hover_text(hint);
-                    (ov.rolls, ov.extract_frames) = choice;
-                }
-                if gallery {
-                    ui.add_space(10.);
-                } else {
-                    ui.separator();
-                }
+                gallery::burst(ui, ov);
+                ui.separator();
 
                 // --- file handling (Add vs Copy) ---
                 ui.strong("File handling");
-                egui::ComboBox::from_id_salt("import_handling")
+                crate::v2::dropdown("import_handling")
                             .selected_text(if ov.copy {
                                 "copy to a folder"
                             } else {
@@ -155,11 +112,7 @@ impl RpeApp {
                         "Organize copies by capture date in YYYY/YYYY-MM-DD folders",
                     );
                 }
-                if gallery {
-                    ui.add_space(10.);
-                } else {
-                    ui.separator();
-                }
+                ui.separator();
 
                 if ov.extract_frames {
                     if ov.copy {
@@ -201,11 +154,7 @@ impl RpeApp {
                         }
                     }
                 });
-                if gallery {
-                    ui.add_space(10.);
-                } else {
-                    ui.separator();
-                }
+                ui.separator();
 
                 ui.horizontal_wrapped(|ui| {
                     let needs_dest = ov.copy && ov.copy_dest.trim().is_empty();
@@ -225,11 +174,7 @@ impl RpeApp {
                     {
                         do_import = true;
                     }
-                    cancel = if gallery {
-                        dialog::cancel(ui)
-                    } else {
-                        ui.button("Cancel").clicked()
-                    };
+                    cancel = ui.button("Cancel").clicked();
                 });
             };
             let mut grid = |ui: &mut egui::Ui, ov: &mut ImportOverlay| {
@@ -244,8 +189,6 @@ impl RpeApp {
                     ui.centered_and_justified(|ui| {
                         ui.label(if ov.scanned {
                             "No supported photos found in this folder."
-                        } else if gallery {
-                            "Drop photos or folders here, or choose a folder."
                         } else {
                             "Choose a folder to scan for photos."
                         })
@@ -259,33 +202,7 @@ impl RpeApp {
                 // let finished decodes land.
                 selection::grid(ui, ov, thumbs);
             };
-            if gallery {
-                let rect = ui.available_rect_before_wrap();
-                let (mut tiles, mut sidebar) = (rect, rect);
-                if rect.width() < 520. {
-                    tiles.max.y = rect.top() + rect.height() * 0.4;
-                    sidebar.min.y = tiles.bottom() + 10.;
-                } else {
-                    sidebar.min.x = rect.right() - 292.;
-                    tiles.max.x = sidebar.left() - 20.;
-                }
-                let mut controls = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(sidebar)
-                        .id_salt("import choices"),
-                );
-                controls.set_clip_rect(ui.clip_rect().intersect(sidebar));
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(&mut controls, |ui| options(ui, ov));
-                let mut photos = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(tiles)
-                        .id_salt("import photos"),
-                );
-                photos.set_clip_rect(ui.clip_rect().intersect(tiles));
-                grid(&mut photos, ov);
-            } else {
+            {
                 egui::Panel::right("import_options")
                     .resizable(false)
                     .default_size(230.)
@@ -293,9 +210,7 @@ impl RpeApp {
                 egui::CentralPanel::default().show_inside(ui, |ui| grid(ui, ov));
             }
         };
-        if gallery {
-            keep_open = !ui_settings_overlay::page(ctx, "Import photos", body);
-        } else {
+        {
             egui::Window::new("Import")
                 .collapsible(false)
                 .resizable(true)
@@ -316,12 +231,10 @@ impl RpeApp {
         if rescan || do_import || cancel || !keep_open {
             selection::reset(ctx);
         }
-        if rescan && (!gallery || !drop::rescan(ctx, &self.session.catalog, ov)) {
+        if rescan {
             self.import_flow.rescan(&self.session.catalog);
         }
-        if gallery && (do_import || cancel || !keep_open) {
-            drop::reset(ctx);
-        }
+
         if do_import {
             // Take only on the paths that close the dialog, so the overlay is
             // consumed exactly when it stops being open.

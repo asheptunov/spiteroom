@@ -31,8 +31,9 @@ fn harness(
 ) -> (
     egui_kittest::Harness<'static, PanicRecoveryFlow>,
     std::sync::mpsc::Receiver<Command>,
+    std::sync::mpsc::Sender<crate::panic_worker::Event>,
 ) {
-    let (flow, commands) = PanicRecoveryFlow::hand_driven(pending);
+    let (flow, commands, events) = PanicRecoveryFlow::hand_driven(pending);
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, flow: &mut PanicRecoveryFlow| {
             let mut status = String::new();
@@ -42,16 +43,29 @@ fn harness(
     );
     harness.set_size(egui::vec2(920.0, 760.0));
     harness.run();
-    (harness, commands)
+    (harness, commands, events)
 }
 
 #[test]
 fn review_then_send_records_consent_and_contains_only_reviewed_fields() {
-    let (mut harness, commands) = harness(vec![pending()]);
+    let (mut harness, commands, events) = harness(vec![pending()]);
     assert!(harness
         .query_by_label("A crash report is available. Nothing has been sent.")
         .is_some());
     harness.get_by_label("Review…").click();
+    harness.run_steps(4);
+    let Command::Dismiss(name) = commands.try_recv().unwrap() else {
+        panic!("mark reviewed report read")
+    };
+    events
+        .send(crate::panic_worker::Event::Snapshot {
+            archive: vec![name.replace(".json", ".dismissed")],
+            pending: vec![],
+            queued: 0,
+            corrupt_records: 0,
+            pruned_logs: 0,
+        })
+        .unwrap();
     harness.run();
 
     harness.get_by_label("Send crash report").click();
@@ -64,7 +78,7 @@ fn review_then_send_records_consent_and_contains_only_reviewed_fields() {
     else {
         panic!("expected a send command");
     };
-    assert_eq!(source_file, "panic-test.json");
+    assert_eq!(source_file, "panic-test.dismissed");
     assert!(submission.consent.report_content);
     assert!(!submission.consent.diagnostic_attachment);
     assert!(submission.attachments.is_empty());
@@ -79,7 +93,7 @@ fn review_then_send_records_consent_and_contains_only_reviewed_fields() {
 
 #[test]
 fn dismiss_and_delete_never_create_a_submission() {
-    let (mut dismiss_harness, dismiss_commands) = harness(vec![pending()]);
+    let (mut dismiss_harness, dismiss_commands, _) = harness(vec![pending()]);
     dismiss_harness.get_by_label("Dismiss").click();
     dismiss_harness.run();
     assert!(matches!(
@@ -87,7 +101,7 @@ fn dismiss_and_delete_never_create_a_submission() {
         Command::Dismiss(source) if source == "panic-test.json"
     ));
 
-    let (mut delete_harness, delete_commands) = harness(vec![pending()]);
+    let (mut delete_harness, delete_commands, _) = harness(vec![pending()]);
     delete_harness.get_by_label("Delete").click();
     delete_harness.run();
     assert!(matches!(
@@ -98,12 +112,25 @@ fn dismiss_and_delete_never_create_a_submission() {
 
 #[test]
 fn malformed_log_can_be_reviewed_but_not_sent() {
-    let (mut harness, commands) = harness(vec![PanicLog {
+    let (mut harness, commands, events) = harness(vec![PanicLog {
         file_name: "panic-broken.json".into(),
         capture: None,
         problem: Some("panic log is incomplete".into()),
     }]);
     harness.get_by_label("Review…").click();
+    harness.run_steps(4);
+    let Command::Dismiss(name) = commands.try_recv().unwrap() else {
+        panic!("mark reviewed report read")
+    };
+    events
+        .send(crate::panic_worker::Event::Snapshot {
+            archive: vec![name.replace(".json", ".dismissed")],
+            pending: vec![],
+            queued: 0,
+            corrupt_records: 0,
+            pruned_logs: 0,
+        })
+        .unwrap();
     harness.run();
     assert!(harness
         .query_by_label("This log cannot be sent: panic log is incomplete")

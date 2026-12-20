@@ -149,7 +149,7 @@ impl RpeApp {
             .unwrap_or(ColorLabel::None);
         ui.horizontal(|ui| {
             ui.label("Color");
-            egui::ComboBox::from_id_salt("label_combo")
+            crate::v2::dropdown("label_combo")
                 .selected_text(cur_label.as_str())
                 .show_ui(ui, |ui| {
                     for l in [
@@ -317,7 +317,7 @@ impl RpeApp {
                     } else {
                         "Free".to_string()
                     };
-                    egui::ComboBox::from_id_salt("crop_ratio")
+                    crate::v2::dropdown("crop_ratio")
                         .selected_text(selected)
                         .show_ui(ui, |ui| {
                             if ui.selectable_label(!locked, "Free").clicked() {

@@ -310,7 +310,8 @@ fn rating_groups_have_larger_gaps_than_adjacent_stars() {
     assert!(rect("Pick").left() - rect("5★").right() > gap + 8.);
     assert!(rect("Red").left() - rect("Unflag").right() > gap + 8.);
     assert_eq!(rect("Red").center().y, rect("1★").center().y);
-    assert!(rect("Auto-advance").left() - rect("Clear rating").right() >= 9.);
+    assert!(rect("5★").right() < rect("Clear rating").left());
+    assert!(rect("Clear rating").right() < rect("Pick").left());
     assert!((rect("1★").left() - (520. - rect("Auto-advance").right())).abs() < 2.);
 }
 
@@ -415,4 +416,19 @@ fn gallery_edge_fades_only_cover_overflow_and_use_the_table_color() {
             assert_eq!(count, expected);
         }
     }
+}
+
+#[test]
+fn gallery_add_lens_offers_import_collections_and_catalog() {
+    let (mut app, _) = app_with_photos(1);
+    app.session.enter_module(Module::Library);
+    let mut h = surface(app, Side::Add);
+    h.get_by_label("Import photos…");
+    h.get_by_label("New catalog…");
+    assert!(h.state().review.add.is_none());
+    click(&mut h, "New collection…");
+    assert!(matches!(
+        h.state().review.add,
+        Some(albums::Dialog::Name(None, ..))
+    ));
 }

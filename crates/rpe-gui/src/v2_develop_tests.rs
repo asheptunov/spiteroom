@@ -103,15 +103,20 @@ fn scopes_survive_editing_and_comparison() {
     for (label, shell) in [
         ("Wipe", ComparisonShell::Wipe),
         ("Split", ComparisonShell::Split),
-        ("Single", ComparisonShell::Single),
+        ("Before", ComparisonShell::Single),
     ] {
         click(&mut h, label);
         assert_eq!(h.state().comparison().shell, shell);
     }
-    click(&mut h, "Show before");
     assert!(h.state().comparison().toggled_before);
-    click(&mut h, "Show after");
+    click(&mut h, "After");
     assert!(!h.state().comparison().toggled_before);
+    for action in ["Before", "Wipe", "Split"] {
+        click(&mut h, action);
+        assert!(leave_comparison(h.state_mut()));
+        assert!(!leave_comparison(h.state_mut()));
+        h.run();
+    }
     click(&mut h, "Luma");
     assert!(h.state().preview_state.hist_view() == HistogramView::Luma);
 }

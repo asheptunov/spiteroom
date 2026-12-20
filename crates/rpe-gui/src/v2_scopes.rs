@@ -42,16 +42,22 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
                 }
             }
         }
-        if v2::icon(
-            ui,
-            if views.across {
-                "Stack scopes"
-            } else {
-                "Show scopes side by side"
-            },
-            if views.across { "rows" } else { "columns" },
-        )
-        .clicked()
+        let enabled = views.on.iter().filter(|&&on| on).count() > 1;
+        if ui
+            .add_enabled_ui(enabled, |ui| {
+                v2::icon(
+                    ui,
+                    if views.across {
+                        "Stack scopes"
+                    } else {
+                        "Show scopes side by side"
+                    },
+                    if views.across { "rows" } else { "columns" },
+                )
+            })
+            .inner
+            .on_disabled_hover_text("Select at least two scopes to change their layout")
+            .clicked()
         {
             views.across = !views.across;
         }
@@ -248,6 +254,22 @@ mod tests {
             sample(1, 500, &[255; 2000], WIDTH, HEIGHT).pixels[0].g(),
             255
         );
+    }
+
+    #[test]
+    fn layout_rotation_requires_multiple_scopes() {
+        let mut h = Harness::new_ui_state(show, crate::smoke_helpers::app_in_develop().0);
+        h.set_size(vec2(360., 280.));
+        h.run_steps(5);
+        let split = "Show scopes side by side";
+        h.get_by_label(split).click();
+        h.run_steps(4);
+        h.get_by_label(split);
+        h.get_by_label("Waveform").click();
+        h.run_steps(4);
+        h.get_by_label(split).click();
+        h.run_steps(4);
+        h.get_by_label("Stack scopes");
     }
 
     #[test]

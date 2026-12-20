@@ -112,7 +112,7 @@ fn controls(ui: &mut egui::Ui, range: &mut RangeMask, fine: bool) -> bool {
             channel = next;
         }
     } else {
-        egui::ComboBox::from_label("Channel")
+        crate::v2::labeled_dropdown("Channel")
             .selected_text(range_channel_label(channel))
             .show_ui(ui, |ui| {
                 for ch in [

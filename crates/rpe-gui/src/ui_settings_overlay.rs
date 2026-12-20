@@ -12,7 +12,9 @@ use crate::{ui_update_notice, update_notice};
 impl RpeApp {
     pub(crate) fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
         let Some(mut overlay) = self.overlays.settings.take() else {
-            v2::depart(ctx);
+            if self.import_flow.overlay.is_none() {
+                v2::depart(ctx);
+            }
             return;
         };
         crate::widgets_misc::capture::update(ctx, &mut overlay);
@@ -81,10 +83,11 @@ impl RpeApp {
                             full::heading(ui, "Appearance");
                             v2::appearance(ui);
                             v2::interface_size(ui);
-                            v2::lens_settings(ui);
                             ui.weak("Appearance and size changes save automatically.");
                             ui.add_space(12.);
-                            full::clipping(ui, &mut overlay.clip_overlay_flash);
+                            v2::lens_settings(ui, |ui| {
+                                full::clipping(ui, &mut overlay.clip_overlay_flash)
+                            });
                         }
                     }
                     SettingsTab::Catalog => self.catalog_preferences(ui),
@@ -218,10 +221,11 @@ impl RpeApp {
                 if keyboard {
                     draw(&mut view);
                 } else {
-                    egui::ScrollArea::vertical()
+                    let scrolled = egui::ScrollArea::vertical()
                         .id_salt(("settings", section as u8))
                         .auto_shrink([false, false])
                         .show(&mut view, draw);
+                    crate::v2::settle_scroll(ctx, scrolled);
                 }
                 ui.allocate_space(egui::vec2(ui.available_width(), height));
             } else {

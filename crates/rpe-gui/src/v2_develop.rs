@@ -79,13 +79,31 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut Ui) {
     }
 }
 
+pub(crate) fn leave_comparison(app: &mut RpeApp) -> bool {
+    if app.session.module() != Module::Develop
+        || (app.comparison().shell == ComparisonShell::Single && !app.comparison().toggled_before)
+    {
+        return false;
+    }
+    app.set_comparison_shell(ComparisonShell::Single);
+    app.preview_state.before_after_mut().toggled_before = false;
+    true
+}
+
 pub(crate) fn comparison_controls(app: &mut RpeApp, ui: &mut Ui) {
     if let Some(shell) = v2::segment_icons(
         ui,
         ui.id().with("compare"),
         app.comparison().shell,
         &[
-            (ComparisonShell::Single, "Single"),
+            (
+                ComparisonShell::Single,
+                if app.comparison().toggled_before {
+                    "After"
+                } else {
+                    "Before"
+                },
+            ),
             (ComparisonShell::Wipe, "Wipe"),
             (ComparisonShell::Split, "Split"),
         ],
@@ -114,21 +132,11 @@ pub(crate) fn comparison_controls(app: &mut RpeApp, ui: &mut Ui) {
         }),
     ) {
         app.set_comparison_shell(shell);
-        app.preview_state.before_after_mut().toggled_before = false;
+        if shell == ComparisonShell::Single {
+            app.toggle_before();
+        }
     }
-    if app.comparison().shell == ComparisonShell::Single {
-        ui.horizontal(|ui| {
-            let label = if app.comparison().toggled_before {
-                "Show after"
-            } else {
-                "Show before"
-            };
-            let eye = v2::icon(ui, "Toggle original preview", "eye");
-            if ui.button(label).clicked() || eye.clicked() {
-                app.toggle_before();
-            }
-        });
-    } else if app.comparison().shell == ComparisonShell::Wipe {
+    if app.comparison().shell == ComparisonShell::Wipe {
         ui.spacing_mut().slider_width = ui.available_width();
         ui.add(
             egui::Slider::new(&mut app.preview_state.before_after_mut().wipe, 0.0..=1.)

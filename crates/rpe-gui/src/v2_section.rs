@@ -91,3 +91,30 @@ pub(crate) fn section_action(
         Stroke::new(1.6, ink),
     ));
 }
+
+// A row can vary by a few points as it moves under the pointer. At the lower
+// limit, egui clamps to that frame's height, then scrolls back out on the
+// next wheel event. Hold the smaller limit until scrolling away or a real
+// content/viewport change. Leave touch momentum and explicit jumps alone.
+pub(crate) fn settle_scroll<T>(
+    ctx: &egui::Context,
+    mut out: egui::scroll_area::ScrollAreaOutput<T>,
+) {
+    let id = out.id.with("hard stop");
+    let limit = (out.content_size.y - out.inner_rect.height()).max(0.);
+    let at = out.state.offset.y;
+    let wheel = ctx.input(|i| i.smooth_scroll_delta().y);
+    let previous = ctx.data_mut(|d| d.remove_temp::<f32>(id));
+    if wheel > 0. || out.state.velocity().y != 0. || limit <= 0. {
+        return;
+    }
+    let held = previous.filter(|old| (*old - limit).abs() <= 4. && (at - *old).abs() <= 4.);
+    if at >= limit || held.is_some() {
+        let stop = held.unwrap_or(limit).min(limit);
+        ctx.data_mut(|d| d.insert_temp(id, stop));
+        if at > stop {
+            out.state.offset.y = stop;
+            out.state.store(ctx, out.id);
+        }
+    }
+}
