@@ -2295,6 +2295,35 @@ fn step_raw() -> DecodedRaw {
     )
 }
 
+#[test]
+fn scene_tone_preview_is_opt_in_and_preserves_its_cached_head() {
+    let raw = step_raw();
+    let cpu = CpuRenderer::default();
+    let params = RenderParams::for_max_dim(&raw, 12);
+    let head = cpu.working_image(&raw, &params, None).unwrap();
+    let base = DevelopSettings::default();
+    let reference = cpu.render_working(&head, &raw, &base, None).unwrap();
+    let probe = |s| scene_tone::preview(&cpu, &head, &raw, s).unwrap();
+    assert_eq!(probe(&base), reference);
+    let adjusted = probe(&DevelopSettings {
+        highlights: -100.,
+        shadows: 100.,
+        ..base.clone()
+    });
+    assert!(adjusted.rgba[0] > reference.rgba[0]);
+    assert!(adjusted.rgba[40] < reference.rgba[40]);
+    assert_eq!(
+        cpu.render_working(&head, &raw, &base, None).unwrap(),
+        reference
+    );
+    let region = RenderParams {
+        region: Some((0, 0, 8, 8)),
+        ..params
+    };
+    let partial = cpu.working_image(&raw, &region, None).unwrap();
+    assert!(scene_tone::preview(&cpu, &partial, &raw, &base).is_none());
+}
+
 fn sharpen_settings(sharpen: Sharpen) -> DevelopSettings {
     DevelopSettings {
         profile: Profile::Linear,

@@ -57,6 +57,8 @@ use crate::error::{CoreError, Result};
 use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame, FrameSpace};
 use crate::raw::DecodedRaw;
 
+pub mod scene_tone;
+
 /// Cheap cooperative-cancel check: `true` once the (optional) flag is tripped.
 #[inline]
 fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
