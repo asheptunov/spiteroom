@@ -287,6 +287,84 @@ D50 to the engine's existing D65, and the inverse sRGB matrix.
   Luminances outside the display range go to black or white. This step
   follows any highlight rolloff. The final transfer function is sRGB.
 
+**Headless ProPhoto trial (#294).** Call
+`render::wide::render_working(cpu, head, raw, settings, space, cancel)`
+twice on the same cached working image. `WorkingSpace::LinearSrgb` delegates
+to the regular CPU renderer, including the selected process version.
+`WorkingSpace::LinearProPhoto` selects the experiment for this call only.
+Both return `Result<Option<Trial>>` with an sRGB image on success and
+`None` on cancellation. The trial rejects masks, active color grading,
+imported DCP profiles, Precision sharpening and Adaptive Dehaze. Positive
+AI denoise requires a matching full-resolution plate. Supply the head from
+`working_image_for_settings` for the selected demosaic method.
+There is no working-space preference in saved settings, catalogs or XMP.
+
+The trial reuses camera-space noise reduction, white balance, scene
+adjustments and exposure. For the matrix `T` from ProPhoto to linear sRGB,
+it precomposes the existing camera transform `C` and fitted look `M` as
+`T⁻¹ M C`. This is equivalent to applying `T⁻¹ M T` to the wide camera
+transform `T⁻¹ C`. The result stays signed in linear ProPhoto.
+The profile shoulder and tone curve operate on D65 luminance. Only
+the scalar curve lookup uses the sRGB transfer function, with a unit-slope
+extension above diffuse white. The profile, saturation and vibrance scale
+linear chroma around the resulting neutral. Use `wide::Pipeline::prepare`
+and `working_pixel` with a denoised camera sample to inspect this stage.
+
+At output, `wide::compress_output` converts to linear sRGB and uses a
+smooth shoulder above Y = 0.9. The second shoulder starts at 85% of the
+distance from the resulting neutral to the first sRGB cube face. Both
+shoulders use `k + d / (1 + d / (1 − k))` for excess `d` above knee `k`.
+The chroma step scales all channel differences together, preserving linear
+RGB hue and the shoulder's target luminance. It keeps distinct colors
+beyond a face distinguishable in float, subject to rounding and final
+8-bit quantization. A nonblack sample with nonpositive luminance maps to
+black. Nonfinite colors return an error. The trial counts these black
+mappings, luminance rolloffs and chroma compressions before sharpening and
+geometry, so counts can overlap and include pixels outside the final crop.
+
+From the repository root, run `cargo test -p rpe-core --lib render::wide::`
+for the synthetic Bayer comparison, signed patches, neutral ramp and gamut
+sweep. Run `cargo test -p rpe-core --test working_space` for the reference
+transforms. Calibration remains experimental. These checks do not establish
+perceptual hue constancy or Lightroom parity.
+
+**Trying the trial without reference data.** Render a new sRGB PNG with the
+shipping coefficients and the experimental ProPhoto pipeline. Pass `-` for
+the unmodified calibration, or use a local fit from the next step.
+
+```sh
+cargo run -p rpe-core --release --example calibrate_wide -- render - 1024 input.dng trial.png
+```
+
+**Refitting the trial.** Use explicit RAW and matching sRGB reference pairs.
+Choose a training subset ahead of time and reserve separate pairs to check
+the result. Keep the references, offsets and reports outside source control.
+These examples use a new local file for each fit.
+
+```sh
+cargo run -p rpe-core --release --example calibrate_wide -- fit local.json 160 train.dng train.jpg
+cargo run -p rpe-core --release --example calibrate_wide -- score local.json 1024 check.dng check.jpg
+cargo run -p rpe-core --release --example calibrate_wide -- score local.json 0 --set shadows=100 check.dng shadows.jpg
+```
+
+Append more RAW and reference pairs in the same order for repeat runs.
+Each pair has equal weight. The fitter starts from the current calibration
+and minimizes mean ΔE76 in the wide renderer at a maximum dimension of
+64–512 pixels. It varies exposure, tone knots, chroma by lightness, white
+balance trim, the look matrix and the exposure shoulder. Search steps
+halve over four passes and tone knots must remain strictly increasing.
+The JSON stores offsets relative to that revision's calibration.
+
+Scoring uses V2 Camera with default controls unless `--set` supplies edits
+matching the reference exports. A size of zero renders at full resolution.
+The comparison uses the existing linear-light parity metric at up to 512
+pixels and reports one row per pair and variant. Compare `standard`
+(production sRGB), `wide` (ProPhoto with the shipping coefficients) and
+`refit` (ProPhoto with the local offsets). Pass `-` to score the first two
+without a fit. Check tone and chroma error as well as slider responses
+and the 95th percentile. None of these commands change
+catalog settings, production calibration or parity baselines.
+
 **V1 matrix derivation.**
 The decoder gives an **XYZ→camera** matrix. To display we need the inverse, in
 sRGB primaries (`color::cam_to_srgb`):
