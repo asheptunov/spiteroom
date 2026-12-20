@@ -9,6 +9,7 @@ pub(crate) struct Tuning {
     pub variance: f32,
     pub smoothness: f32,
     protect_fringes: bool,
+    protect_points: bool,
 }
 
 impl Tuning {
@@ -27,6 +28,8 @@ impl Tuning {
             smoothness: normalize(settings.color_smoothness),
             protect_fringes: settings.process_version == ProcessVersion::V2
                 && settings.protect_color_fringes,
+            protect_points: settings.process_version == ProcessVersion::V2
+                && settings.preserve_point_colors,
         }
     }
 }
@@ -34,6 +37,7 @@ impl Tuning {
 pub(super) struct EdgeGuard {
     sensitivity: f32,
     protect_fringes: bool,
+    protect_points: bool,
 }
 
 impl DenoiseApply<'_> {
@@ -51,6 +55,7 @@ impl DenoiseApply<'_> {
         if let Some(guard) = pass.edge_guard.as_mut() {
             guard.sensitivity *= tuning.variance;
             guard.protect_fringes = tuning.protect_fringes;
+            guard.protect_points = tuning.protect_points;
         }
         if tuning.smoothness == 0. {
             return Some(pass);
@@ -111,12 +116,54 @@ impl DenoiseApply<'_> {
         self.edge_guard = Some(EdgeGuard {
             sensitivity,
             protect_fringes: false,
+            protect_points: false,
         });
         self
     }
 }
 
 impl EdgeGuard {
+    // A small light can have no other samples at its peak brightness.
+    // Require both a darker surround and agreement from nearby sensor
+    // blocks. A chroma speck on a uniform surface lacks that support.
+    fn point_weight(
+        p: &DenoisePlanes,
+        ix: usize,
+        iy: usize,
+        [l, cr, cb]: [f32; 3],
+        var: f32,
+    ) -> f32 {
+        let power = cr * cr + cb * cb;
+        if l <= 0.025 || power <= 9. * var || ix < 3 || iy < 3 || ix + 3 >= p.qw || iy + 3 >= p.qh {
+            return 0.;
+        }
+        let mut surround = 0.0_f32;
+        for y in [iy - 3, iy, iy + 3] {
+            for x in [ix - 3, ix, ix + 3] {
+                if (x, y) != (ix, iy) {
+                    surround = surround.max(p.y[y * p.qw + x]);
+                }
+            }
+        }
+        let lift = l - surround;
+        let threshold = (0.25 * l + 0.02).max(4. * var.sqrt());
+        if lift <= threshold {
+            return 0.;
+        }
+        let mut support = 0.;
+        for y in iy - 1..=iy + 1 {
+            for x in ix - 1..=ix + 1 {
+                let k = y * p.qw + x;
+                let evidence = (p.raw_cr[k] * cr + p.raw_cb[k] * cb) / power;
+                let bright = (p.y[k] - surround) / lift;
+                support += (evidence.min(bright) * 8.).clamp(0., 1.);
+            }
+        }
+        ((support - 1.) * 1.5).clamp(0., 1.)
+            * ((lift / threshold - 1.) * 0.75).clamp(0., 1.)
+            * (power / (9. * var) - 1.).clamp(0., 1.)
+    }
+
     /// At a brightness step, a quarter-resolution block can sample more
     /// of the bright surface at red sites than at blue sites. Use nearby
     /// block means from the pixel's side of the edge to check the guided
@@ -210,10 +257,29 @@ impl EdgeGuard {
         [l, cr, cb]: [f32; 3],
         target: [f32; 2],
     ) -> [f32; 2] {
-        let sq = |v: f32| v * v;
         // Approximate shot + read noise in white-balanced linear camera RGB.
         // This is a rejection scale, independent of the user's Color amount.
         let var = self.sensitivity * (0.00018 * l.max(0.) + 0.000002);
+        let filtered = self.edge_target(p, (x, y), [l, cr, cb], target, var);
+        if !self.protect_points {
+            return filtered;
+        }
+        let weight = Self::point_weight(p, x / SCALE, y / SCALE, [l, cr, cb], var);
+        [
+            filtered[0] + weight * (cr - filtered[0]),
+            filtered[1] + weight * (cb - filtered[1]),
+        ]
+    }
+
+    fn edge_target(
+        &self,
+        p: &DenoisePlanes,
+        (x, y): (usize, usize),
+        [l, cr, cb]: [f32; 3],
+        target: [f32; 2],
+        var: f32,
+    ) -> [f32; 2] {
+        let sq = |v: f32| v * v;
         let (ix, iy) = (x / SCALE, y / SCALE);
         if let Some(prediction) = self.across_light_step(p, (x, y), [l, cr, cb], target, var) {
             return prediction;

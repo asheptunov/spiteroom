@@ -26,6 +26,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
     let d = DevelopSettings {
         process_version: w.process_version,
         protect_color_fringes: w.protect_color_fringes,
+        preserve_point_colors: w.preserve_point_colors,
         smooth_mottling: w.smooth_mottling,
         ..Default::default()
     };
@@ -283,6 +284,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
     let defaults = DevelopSettings {
         process_version: next.process_version,
         protect_color_fringes: next.protect_color_fringes,
+        preserve_point_colors: next.preserve_point_colors,
         smooth_mottling: next.smooth_mottling,
         ..Default::default()
     };

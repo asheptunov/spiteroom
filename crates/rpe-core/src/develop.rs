@@ -991,6 +991,10 @@ pub struct DevelopSettings {
     /// filter until a deliberate Color or Local Noise edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protect_color_fringes: bool,
+    /// Keep the hue of small lights during Color NR. Older V2 edits opt in
+    /// on their next Color or Local Noise change, like fringe protection.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preserve_point_colors: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1064,6 +1068,7 @@ impl Default for DevelopSettings {
             ai_denoise: AiDenoise::default(),
             color_nr: default_color_nr(),
             protect_color_fringes: false,
+            preserve_point_colors: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1129,6 +1134,7 @@ impl DevelopSettings {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
                 self.protect_color_fringes = true;
+                self.preserve_point_colors = true;
                 self.smooth_mottling = true;
                 true
             }
@@ -1146,6 +1152,7 @@ impl DevelopSettings {
         *self = Self {
             process_version: self.process_version,
             protect_color_fringes: self.protect_color_fringes,
+            preserve_point_colors: self.preserve_point_colors,
             smooth_mottling: self.smooth_mottling,
             ..Self::default()
         };
@@ -1156,6 +1163,7 @@ impl DevelopSettings {
     pub fn mark_color_nr_edit(&mut self) {
         if self.process_version == ProcessVersion::V2 {
             self.protect_color_fringes = true;
+            self.preserve_point_colors = true;
         }
     }
 

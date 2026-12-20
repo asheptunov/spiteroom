@@ -73,6 +73,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
         DevelopSettings {
             process_version: ProcessVersion::V2,
             protect_color_fringes: true,
+            preserve_point_colors: true,
             smooth_mottling: true,
             ..legacy
         }
@@ -87,6 +88,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
         DevelopSettings {
             process_version: ProcessVersion::V2,
             protect_color_fringes: true,
+            preserve_point_colors: true,
             smooth_mottling: true,
             ..Default::default()
         }
@@ -120,11 +122,14 @@ fn older_v2_color_filter_survives_until_a_manual_color_edit() {
     assert!(edit.set_slider("exposure", 0.5));
     assert!(edit.set_slider("luma_nr", 65.));
     assert!(!edit.protect_color_fringes);
+    assert!(!edit.preserve_point_colors);
     assert!(!edit.to_json().unwrap().contains("protect_color_fringes"));
+    assert!(!edit.to_json().unwrap().contains("preserve_point_colors"));
     for slider in ["color_nr", "color_detail", "color_smoothness"] {
         let mut changed = edit.clone();
         assert!(changed.set_slider(slider, 75.));
         assert!(changed.protect_color_fringes);
+        assert!(changed.preserve_point_colors);
         assert_eq!(
             DevelopSettings::from_json(&changed.to_json().unwrap()).unwrap(),
             changed
@@ -133,6 +138,7 @@ fn older_v2_color_filter_survives_until_a_manual_color_edit() {
     let mut legacy = DevelopSettings::from_json(LEGACY).unwrap();
     assert!(legacy.set_slider("color_nr", 75.));
     assert!(!legacy.protect_color_fringes);
+    assert!(!legacy.preserve_point_colors);
 }
 
 #[test]

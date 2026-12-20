@@ -33,6 +33,7 @@ fn clipped_background_does_not_color_thin_neutral_detail() {
                         .unwrap()
                 };
                 recipe.protect_color_fringes = false;
+                recipe.preserve_point_colors = false;
                 assert_eq!(render(&recipe).apply_relative(32, 16, strand), baseline);
                 recipe.mark_color_nr_edit();
                 let guarded = render(&recipe);
