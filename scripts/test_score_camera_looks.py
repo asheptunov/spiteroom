@@ -39,6 +39,11 @@ class CameraLooks(unittest.TestCase):
     def rows(self):
         return list(measure(self.root, self.engines, ["SR001"]))
 
+    def cli(self, *args):
+        command = [sys.executable, "-B", Path(__file__).with_name("score_camera_looks.py"),
+                   self.root, "--engine", self.engines[0], "--engine", self.engines[1], *args]
+        return subprocess.run(command, capture_output=True, text=True)
+
     def test_profile_reference_keeps_engine_defaults_and_never_falls_back(self):
         self.save(self.engines[1], self.ref)
         folder = self.reference / "adobe-standard"
@@ -123,18 +128,74 @@ class CameraLooks(unittest.TestCase):
         for folder in (self.reference, *self.engines):
             self.save(folder, gray, "SR002")
         out = self.root / "scores.csv"
-        args = [sys.executable, Path(__file__).with_name("score_camera_looks.py"), self.root,
-                "--engine", self.engines[0], "--engine", self.engines[1], "--csv", out]
-        result = subprocess.run(args, capture_output=True, text=True)
+        result = self.cli("--csv", out)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("SR001 new missing", result.stderr)
         self.assertIn("train A baseline all 0/0/1 n/a", result.stdout)
-        self.assertIn("holdout B new all 1/1/1 0.000", result.stdout)
-        self.assertIn("holdout B new saturated 0/1/1 n/a", result.stdout)
+        self.assertNotIn("holdout", result.stdout)
         with out.open(encoding="utf-8", newline="") as stream:
             rows = list(csv.DictReader(stream))
-        self.assertEqual(len(rows), 2 + 2 * len(GROUPS))
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(r["status"] == "rejected" and r["split"] == "train" for r in rows))
+
+        held = self.root / "held.csv"
+        result = self.cli("--split", "holdout", "--csv", held)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("train", result.stdout)
+        self.assertIn("holdout B new all 1/1/1 0.000", result.stdout)
+        self.assertIn("holdout B new saturated 0/1/1 n/a", result.stdout)
+        with held.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 2 * len(GROUPS))
+        self.assertTrue(all(r["split"] == "holdout" for r in rows))
+        self.assertNotIn("scene", rows[0])
+        self.assertNotIn("lighting", rows[0])
         self.assertTrue(all(r["de76"] == "" for r in rows if r["status"] != "ok"))
+
+    def test_only_requested_split_is_validated(self):
+        self.save(self.engines[1], self.ref)
+        # A broken held-out file must not affect the training sample.
+        (self.reference / "default" / "SR002.jpg").touch()
+        rows = list(measure(self.root, self.engines, group_by=("lighting",)))
+        self.assertEqual({r["id"] for r in rows}, {"SR001"})
+        self.assertEqual({r["lighting"] for r in rows}, {"unlabeled"})
+        with self.assertRaisesRegex(ValueError, "empty file"):
+            list(measure(self.root, self.engines, split="holdout"))
+        with self.assertRaisesRegex(ValueError, "holdout split"):
+            list(measure(self.root, self.engines, ["SR001"], split="holdout"))
+        out = self.root / "mixed.csv"
+        result = self.cli("--id", "SR001", "--id", "SR002", "--csv", out)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("train split", result.stderr)
+        self.assertFalse(out.exists())
+        (self.reference / "default" / "SR999.jpg").touch()
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            self.rows()
+
+    def test_explicit_labels_preserve_coverage_and_missing_groups(self):
+        (self.root / "manifest.csv").write_text(
+            "id,camera,iso,split,scene,nr,lighting\n"
+            "SR001,A,100,train,portrait,no, LED \n"
+            "SR002,B,100,holdout,chart,no,daylight\n"
+            "SR003,A,200,train,portrait,no,LED\n"
+            "SR004,A,400,train,portrait,no,tungsten\n"
+            "SR005,B,100,train,\"chart, outdoors\",no,\n", encoding="utf-8")
+        self.save(self.engines[1], self.ref)
+        for folder in (self.reference, *self.engines):
+            self.save(folder, self.ref, "SR004")
+        out = self.root / "labels.csv"
+        result = self.cli("--group-by", "lighting", "--group-by", "scene", "--csv", out)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('train A new "LED" "portrait" all 1/1/2 0.000', result.stdout)
+        self.assertIn('train all baseline "tungsten" "portrait" neutral 1/1/1 0.000',
+                      result.stdout)
+        self.assertIn('train B new "unlabeled" "chart, outdoors" all 0/0/1 n/a', result.stdout)
+        with out.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual({(r["id"], r["lighting"], r["scene"]) for r in rows}, {
+            ("SR001", "LED", "portrait"), ("SR003", "LED", "portrait"),
+            ("SR004", "tungsten", "portrait"), ("SR005", "unlabeled", "chart, outdoors")})
+        self.assertTrue(all(r["de76"] == "" for r in rows if r["status"] == "rejected"))
 
 
 if __name__ == "__main__":

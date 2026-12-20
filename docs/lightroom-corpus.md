@@ -111,12 +111,16 @@ entire RAW inventory. Keep the originals, exports and reports outside Git.
 
 ```sh
 python scripts/lightroom_corpus.py PATH_TO_SET --settings --case default --case adobe-standard --id SR001 --id SR002
-python scripts/score_camera_looks.py PATH_TO_SET --reference adobe-standard --engine CAMERA --engine DCP --id SR001 --id SR002
+python scripts/score_camera_looks.py PATH_TO_SET --reference adobe-standard --engine CAMERA --engine DCP --split train --id SR001
 python scripts/lightroom_corpus.py PATH_TO_SET --settings --case default --case dehaze+50 --case vibrance-50 --id SR001
 python scripts/score_scene_tone.py PATH_TO_SET --engine ENGINE --case dehaze+50 --case vibrance-50 --id SR001
 ```
 
-The profile comparison reads each engine's `default` directory and records the selected
+The [profile comparison](camera-looks.md) defaults to training photos. Select
+IDs from one split per run and use `--split holdout` only after freezing the
+candidate. Add `--group-by lighting` or `--group-by scene` to check coverage
+against local manifest labels. The comparison reads each engine's `default`
+directory and records the selected
 Lightroom reference in each CSV row. No other reference substitutes for a missing
 export. The slider comparison reads the named subdirectory of both the engine and
 Lightroom batches, measuring each change from that renderer's own default.

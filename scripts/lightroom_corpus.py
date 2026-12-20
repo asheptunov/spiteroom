@@ -43,15 +43,15 @@ def read_manifest(path):
     return records
 
 
-def index(folder, extensions, expected, errors):
+def index(folder, extensions, expected, errors, *, skip_ids=()):
     files = {}
     if not folder.is_dir():
         errors.append(f"missing folder {folder.name}")
         return files
     for path in sorted(folder.iterdir()):
-        if path.suffix.lower() not in extensions or not path.is_file():
-            continue
         key = path.stem.upper()
+        if key in skip_ids or path.suffix.lower() not in extensions or not path.is_file():
+            continue
         if key not in expected or key in files:
             errors.append(f"{folder.name}: unexpected or duplicate file {path.name}")
         elif not path.stat().st_size:
