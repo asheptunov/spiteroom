@@ -125,13 +125,13 @@ fn filter(
             }
         });
     drop(color);
-    let box_demosaic = work.uses_six_pixel_box(raw);
+    let spectrum = dct::Spectrum::new(work, raw, settings.process_version);
     dct::smooth(
         &mut work.cam,
         width,
         (x0, y0),
         planes.neutral_gains(),
         manual::Luminance::new(settings, None),
-        box_demosaic,
+        spectrum,
     );
 }

@@ -145,7 +145,7 @@ impl<'a> ManualNr<'a> {
                         head.width,
                         origin,
                         controls,
-                        head.uses_six_pixel_box(raw),
+                        dct::Spectrum::new(head, raw, settings.process_version),
                         cancel,
                     )?)
                 } else {
@@ -211,11 +211,13 @@ mod tests {
         let probe = demosaic::working_image(&cpu, &raw, &params, None)
             .unwrap()
             .unwrap();
-        for (head, edit, boxed) in [
-            (build(&standard), &standard, true),
-            (build(&edge), &edge, false),
+        use dct::Spectrum::{EdgeXTrans, SixPixelBox, White};
+        assert!(dct::Spectrum::new(&probe, &raw, ProcessVersion::V1) == White);
+        for (head, edit, correct, wrong) in [
+            (build(&standard), &standard, SixPixelBox, EdgeXTrans),
+            (build(&edge), &edge, EdgeXTrans, SixPixelBox),
             // Diagnostic heads keep their own reconstruction even with standard edits.
-            (probe, &standard, false),
+            (probe, &standard, EdgeXTrans, SixPixelBox),
         ] {
             let y: Vec<_> = head
                 .cam
@@ -243,9 +245,13 @@ mod tests {
                     )
                     .unwrap()
                 };
-                assert!(actual == expected(boxed));
-                assert!(actual != expected(!boxed));
+                assert!(actual == expected(correct));
+                assert!(actual != expected(wrong));
             }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "manual_edge_tests.rs"]
+mod edge_tests;

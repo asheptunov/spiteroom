@@ -31,14 +31,6 @@ fn selected(raw: &DecodedRaw, settings: &DevelopSettings) -> bool {
 }
 
 impl WorkingImage {
-    /// Only the standard native 6×6 reconstruction averages a sliding box.
-    /// Explicit edge probes can carry that sensor layout with the switch off.
-    pub(in crate::render) fn uses_six_pixel_box(&self, raw: &DecodedRaw) -> bool {
-        self.downsample == 1
-            && matches!(self.demosaic, Head::Cached(_, false))
-            && raw.metadata.cfa_dims() == (6, 6)
-    }
-
     /// For the same RAW, resolution and region, is this head still usable?
     pub fn matches_demosaic(&self, raw: &DecodedRaw, settings: &DevelopSettings) -> bool {
         match self.demosaic {
