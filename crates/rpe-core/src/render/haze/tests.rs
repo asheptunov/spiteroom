@@ -275,3 +275,24 @@ fn no_default_change_and_local_coverage_matches_global_for_either_sign() {
     }
     assert_eq!(before, cpu.render_working(&head, &raw, &s, None).unwrap());
 }
+#[test]
+fn display_response_preserves_neutrals_and_monotone_ramps() {
+    for step in -10..=10 {
+        let u = step as f32 * 0.1;
+        let mut previous = 0.;
+        for i in 0..=256 {
+            let l = i as f32 / 256.;
+            let rgb = super::display_response([l; 3], u);
+            assert!(rgb[0] >= previous && rgb[0] <= 1.);
+            assert!((rgb[0] - rgb[1]).abs() < 1e-6);
+            assert!((rgb[0] - rgb[2]).abs() < 1e-6);
+            previous = rgb[0];
+        }
+    }
+    let warm = [0.65, 0.55, 0.45];
+    let softened = super::display_response(warm, -0.5);
+    let cleared = super::display_response(warm, 0.5);
+    assert_eq!(super::display_response(warm, 0.), warm);
+    assert!(softened[0] - softened[2] < 0.2);
+    assert!(cleared[0] - cleared[2] > 0.2);
+}

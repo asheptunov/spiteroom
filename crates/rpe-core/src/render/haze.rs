@@ -4,6 +4,40 @@ use super::*;
 mod field;
 pub use field::Field;
 
+/// Keep endpoints stable during removal. Adding haze lifts black, with
+/// stronger desaturation in bright areas and at the end of the slider.
+fn display_response(rgb: [f32; 3], strength: f32) -> [f32; 3] {
+    if strength == 0. {
+        return rgb;
+    }
+    let [r, g, b] = rgb;
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let (lift, gain) = if strength > 0. {
+        (
+            -strength * y * (1. - y) * (0.44 + 0.6 * y),
+            1. + strength * (0.16 + 1.1 * y) * (1. + 0.25 * strength),
+        )
+    } else {
+        let a = -strength;
+        (
+            a * (1. - y) * (0.18 + 0.5 * y) * (1. + 0.25 * a),
+            (1. - a * (0.15 + 0.5 * y + 0.45 * a)).max(0.),
+        )
+    };
+    let target = (y + lift).clamp(0., 1.);
+    // One common gain avoids shifting hue at the output boundary.
+    let mut bounded = gain;
+    for channel in rgb {
+        let d = channel - y;
+        if d * bounded > 1. - target {
+            bounded = (1. - target) / d;
+        } else if d * bounded < -target {
+            bounded = -target / d;
+        }
+    }
+    rgb.map(|v| (target + (v - y) * bounded).clamp(0., 1.))
+}
+
 /// A single settings-aware preparation for repeated Dehaze slider comparisons.
 /// The RAW and head must be from the same source. Other settings are frozen;
 /// the global Dehaze amount is supplied at render time.
@@ -111,10 +145,14 @@ impl<'a> Candidate<'a> {
             (head.origin.0 + x as f32 + 0.5) * self.scale[0],
             (head.origin.1 + y as f32 + 0.5) * self.scale[1],
         ];
+        // Inverting the full optical veil is too aggressive near silhouettes.
+        // A negative amount already adds scattering in the display response.
+        let amount = amount.clamp(-100., 100.);
+        let optical = amount * if amount > 0. { 0.25 } else { 1. / 32. };
         let linear = self
             .field
-            .apply(uv, self.pipeline.linear_rgb(camera), amount);
-        self.pipeline.finish_linear(linear, scene)
+            .apply(uv, self.pipeline.linear_rgb(camera), optical);
+        display_response(self.pipeline.finish_linear(linear, scene), amount * 0.01)
     }
 
     /// Render a global amount (-100..=100). A full-coverage local mask

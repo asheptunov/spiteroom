@@ -63,6 +63,13 @@ black, saturated colors and bright skies. Positive amounts invert part
 of the veil with transmission bounded below by 0.52. Negative amounts
 add scattering, including a small contribution on initially clear scenes.
 
+The render trial uses one quarter of the positive optical correction and
+one thirty-second of the negative correction. A separate display response
+controls midtone brightness and color strength. A shared RGB gain limits
+chroma at the output boundary. This reduces the tendency of the physical
+model alone to lift deep shadows too far when adding haze. Compare both
+signs on clear scenes as well as scenes with haze.
+
 This is a single-image estimate. It can mistake a pale object for haze,
 miss structures between sensor samples or suppress a genuine effect in
 a nearly flat frame. The synthetic chart tests stability and behavior,
