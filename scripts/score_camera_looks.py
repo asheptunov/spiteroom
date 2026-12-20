@@ -3,6 +3,7 @@ import argparse
 from collections import defaultdict
 from contextlib import ExitStack
 import csv
+import json
 from pathlib import Path
 from statistics import mean
 import sys
@@ -21,6 +22,7 @@ def linear_table():
 LINEAR = linear_table()
 METRICS = ("de76", "lightness_mae", "chroma_mae", "hue_component_mae",
            "lightness_bias", "chroma_bias", "a_bias", "b_bias", "extra_clip_pct")
+LABELS = ("lighting", "scene")
 
 
 def lab(rgb):
@@ -121,13 +123,18 @@ def evaluate(files, reference="default"):
         yield from compare(ref, frames)
 
 
-def measure(root, engines, ids=None, reference="default"):
+def measure(root, engines, ids=None, reference="default", *, split="train", group_by=()):
     if reference not in ("default", PROFILE):
         raise ValueError("unknown reference batch")
+    if set(group_by) - set(LABELS):
+        raise ValueError("unknown grouping label")
     records = read_manifest(root / "manifest.csv")
-    selected = set(ids or records)
+    available = {key for key, row in records.items() if row["split"] == split}
+    selected = available if ids is None else set(ids)
     if selected - records.keys():
         raise ValueError("unknown manifest ID")
+    if not selected or not selected <= available:
+        raise ValueError(f"select at least one ID, all from the {split} split")
     if len(engines) < 2 or len({p.name for p in engines}) != len(engines):
         raise ValueError("supply at least two distinctly named engine directories")
     folders = {None: root / "Exports", **{p.name: p for p in engines}}
@@ -139,12 +146,17 @@ def measure(root, engines, ids=None, reference="default"):
         extensions = {".png", ".jpg", ".jpeg"}
         present = {p.stem.upper() for p in default.glob("*") if p.suffix.lower() in extensions}
         errors_found = []
-        paths[name] = index(default, extensions, present & records.keys(), errors_found)
+        # Validate selected files only. Keep unknown IDs as errors and report
+        # a missing selected file as a rejection shared by every engine.
+        paths[name] = index(default, extensions, present & selected, errors_found,
+                            skip_ids=records.keys() - selected)
         if errors_found:
             raise ValueError("\n".join(errors_found))
     for key in sorted(selected):
         photo = dict(id=key, camera=records[key]["camera"], split=records[key]["split"],
                      reference=reference)
+        for label in group_by:
+            photo[label] = (records[key].get(label) or "").strip() or "unlabeled"
         try:
             for row in evaluate({name: files.get(key) for name, files in paths.items()}, reference):
                 yield dict(**photo, **row)
@@ -153,16 +165,17 @@ def measure(root, engines, ids=None, reference="default"):
                 yield dict(**photo, engine=engine.name, status="rejected", reason=str(exc))
 
 
-def report(rows):
+def report(rows, group_by=()):
     groups = defaultdict(list)
     rejected = set()
     for row in rows:
         if row["status"] == "rejected" and row["id"] not in rejected:
             rejected.add(row["id"])
             print(row["id"], row["reason"], file=sys.stderr)
+        labels = tuple(json.dumps(row[label]) for label in group_by)
         for camera in {row["camera"], "all"}:
-            groups[row["split"], camera, row["engine"]].append(row)
-    print("split camera engine group contributing/accepted/total", *METRICS)
+            groups[(row["split"], camera, row["engine"]) + labels].append(row)
+    print("split camera engine", *group_by, "group contributing/accepted/total", *METRICS)
     for key, subset in sorted(groups.items()):
         total = len({r["id"] for r in subset})
         accepted = sum(r.get("group") == "all" for r in subset)
@@ -177,13 +190,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--engine", type=Path, action="append", required=True)
-    parser.add_argument("--id", action="append", help="repeat to select a manifest subset")
+    parser.add_argument("--split", choices=("train", "holdout"), default="train",
+                        help="score train by default, reserve holdout for frozen candidates")
+    parser.add_argument("--id", action="append", help="repeat to select a subset of this split")
+    parser.add_argument("--group-by", choices=LABELS, action="append",
+                        help="include this manifest label in the summary and CSV, repeat to combine")
     parser.add_argument("--reference", choices=("default", PROFILE), default="default",
                         help="Lightroom batch to compare with each engine's default renders")
     parser.add_argument("--csv", type=Path, help="create a new local per-photo report")
     args = parser.parse_args()
     try:
-        rows = list(measure(args.root, args.engine, args.id, args.reference))
+        group_by = tuple(dict.fromkeys(args.group_by or ()))
+        rows = list(measure(args.root, args.engine, args.id, args.reference,
+                            split=args.split, group_by=group_by))
         print("Lightroom reference", args.reference)
         if args.csv:
             with args.csv.open("x", encoding="utf-8", newline="") as stream:
@@ -191,7 +210,7 @@ def main():
                 writer = csv.DictWriter(stream, fieldnames=fields)
                 writer.writeheader()
                 writer.writerows(rows)
-        return report(rows)
+        return report(rows, group_by)
     except (OSError, ValueError, csv.Error, SyntaxError) as exc:
         parser.error(str(exc))
 

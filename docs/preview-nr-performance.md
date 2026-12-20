@@ -49,8 +49,14 @@ headless probe does not simulate gestures or measure native refinements.
   At proxy, fit and 1:1, `luma` varies Luminance while holding Color at 25.
   Then `color` varies Color with Luminance at 50. Each sweep takes
   `--repeats` equally spaced steps from above zero through 100 (default 5).
-  Larger Color settings may rebuild a spatial filter. Compare the individual
-  values as well as medians for each asset, view and slider.
+  Compare the individual values as well as medians for each asset, view and
+  slider. Try `--fit-only --repeats 20` to see smaller steps. After a radius
+  change, Color and Color Smoothness can reuse the final filter level while
+  its tap spacing stays the same. A change in Color Detail or a jump in
+  spacing can still rebuild the filter. Larger previews fall back to a
+  single fixed-radius result or recomputation to keep the retained noise
+  data within 32 MiB per preview. Check the pixel comparison with
+  `cargo test -p rpe-core --lib radius_drag_reuses_full_steps`.
 - `ms` is elapsed wall time for the named stage. For completed renders
   `hist_ms` measures the 256-bin histogram separately. Each resolution runs
   independently so a slider sample excludes the other resolution. Real drag
