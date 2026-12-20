@@ -38,6 +38,7 @@ impl Spectrum {
 const N: usize = 8;
 const STEP: usize = N / 2;
 pub(in crate::render) const SUPPORT: usize = N - 1;
+pub(in crate::render) const WIDE_SUPPORT: usize = SUPPORT + STEP;
 type Block = [[f32; N]; N];
 
 // Complementary overlap weights sum to one per axis. Tapering the edges of
@@ -92,7 +93,7 @@ fn inverse_noise_scales(forward: &Block, box_demosaic: bool) -> Block {
 // lowest eight AC terms (wavelengths of roughly six pixels and up).
 // The same head switches back to directional interpolation on detail,
 // so applying a fixed noise spectrum to every block would erase texture.
-fn flat_weight(freq: &Block, sigma: f32) -> f32 {
+fn flat_weight(freq: &Block, sigma: f32, limit: f32) -> f32 {
     let mut energy = 0.;
     for (j, row) in freq[..3].iter().enumerate() {
         for &value in &row[usize::from(j == 0)..3] {
@@ -108,11 +109,47 @@ fn flat_weight(freq: &Block, sigma: f32) -> f32 {
     // the AC median towards zero. Taper out at both extremes.
     let ratio = rms / sigma;
     let correlated = smoothstep(4., 10., ratio) * (1. - smoothstep(40., 64., ratio));
-    // Reject strong structure even when it has a plausible spectrum.
-    // The DC coefficient is eight times mean linear luminance. Allow
-    // some read noise near black and shot noise in brighter regions.
-    let limit = 0.0005 + 0.009 * (freq[0][0] * 0.125).clamp(0., 1.).sqrt();
     correlated * (1. - smoothstep(limit, 2. * limit, rms))
+}
+
+// The first pass shrinks AC coefficients but each 8×8 mean still carries
+// correlated noise. Compare it to four adjacent 4×4 means centered six
+// pixels away. Symmetric taps cancel linear ramps. Reject the whole
+// correction when even one neighbor crosses a visible edge.
+fn wide_delta(y: &[f32], width: usize, left: isize, top: isize, mean: f32, limit: f32) -> f32 {
+    let margin = STEP as isize;
+    let end = (N + STEP) as isize;
+    if left < margin
+        || top < margin
+        || left + end > width as isize
+        || top + end > (y.len() / width) as isize
+    {
+        return 0.;
+    }
+    let square = |x: isize, row: isize| {
+        let first = row as usize * width + x as usize;
+        let mut sum = 0.;
+        for j in 0..STEP {
+            let start = first + j * width;
+            sum += y[start..start + STEP].iter().sum::<f32>();
+        }
+        sum / (STEP * STEP) as f32
+    };
+    let x = left + margin / 2;
+    let row = top + margin / 2;
+    let d = (N + STEP) as isize / 2;
+    let neighbors = [
+        square(x - d, row),
+        square(x + d, row),
+        square(x, row - d),
+        square(x, row + d),
+    ];
+    let peak = neighbors
+        .iter()
+        .map(|v| (v - mean).abs())
+        .fold(0., f32::max);
+    let gain = 1. - smoothstep(0.5 * limit, limit, peak);
+    gain * (mean - neighbors.iter().sum::<f32>() * 0.25)
 }
 
 // Reconstruct just the part to subtract. The basic filter keeps the mean and
@@ -124,6 +161,7 @@ fn residual(
     scales: &Block,
     knees: &Block,
     flat_strength: f32,
+    coarse: impl FnOnce(f32, f32) -> f32,
 ) -> Block {
     let mut freq = project(forward, &project(forward, input));
     let mut magnitudes: Block =
@@ -133,10 +171,20 @@ fn residual(
     // Median absolute deviation to sigma for zero-mean Gaussian noise.
     // Demosaic correlation makes this a robust scale proxy on real images.
     let sigma = (1.4826 * median).max(1e-8);
-    let gain = if flat_strength > 0. {
-        flat_strength * flat_weight(&freq, sigma)
+    let (gain, dc) = if flat_strength > 0. {
+        // The DC coefficient is eight times mean linear luminance.
+        // Allow some read noise near black and shot noise in brighter regions.
+        let mean = freq[0][0] * 0.125;
+        let limit = 0.0005 + 0.009 * mean.clamp(0., 1.).sqrt();
+        let gain = flat_strength * flat_weight(&freq, sigma, limit);
+        let dc = if gain > 0. {
+            8. * coarse(mean, limit)
+        } else {
+            0.
+        };
+        (gain, dc)
     } else {
-        0.
+        (0., 0.)
     };
     freq[0][0] = 0.0;
     let low = [(0, 1), (1, 0), (1, 1)].map(|(j, i)| (j, i, freq[j][i]));
@@ -149,12 +197,15 @@ fn residual(
         *c *= (knee - c.abs() * weight / sigma).clamp(0.0, 1.0);
     }
     if gain > 0. {
+        // A shift in DC passes through the same overlap windows as the
+        // other coefficients. Keep the fine band unchanged.
+        freq[0][0] = 0.8 * gain * dc;
         // Use the first horizontal, vertical and diagonal modes only.
         // Including the second harmonic attenuates fine, low-contrast
         // gratings. Shrink just what the original filter left.
         for (j, i, input) in low {
             let removed = &mut freq[j][i];
-            *removed += gain * (input - *removed);
+            *removed += 0.32 * gain * (input - *removed);
         }
     }
     project(inverse, &project(inverse, &freq))
@@ -202,7 +253,7 @@ pub(in crate::render) fn correction(
     let forward = basis();
     let box_demosaic = spectrum == Spectrum::SixPixelBox;
     let flat_strength = if spectrum == Spectrum::EdgeXTrans {
-        0.32 * smoothstep(0.60, 1.0, controls.amount)
+        smoothstep(0.60, 1.0, controls.amount)
             * (1. - controls.contrast)
             * (1. - controls.detail.max(0.))
     } else {
@@ -257,8 +308,15 @@ pub(in crate::render) fn correction(
                             y[sy * width + sx]
                         })
                     });
-                    let delta =
-                        residual(&input, &forward, &inverse, &scales, &knees, flat_strength);
+                    let delta = residual(
+                        &input,
+                        &forward,
+                        &inverse,
+                        &scales,
+                        &knees,
+                        flat_strength,
+                        |mean, limit| wide_delta(y, width, bx, top as isize + by, mean, limit),
+                    );
                     for (j, line) in delta.iter().enumerate() {
                         let r = (by + j as isize) as usize;
                         if r >= rows {
@@ -279,4 +337,31 @@ pub(in crate::render) fn correction(
             Some(())
         })?;
     Some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_correction_cancels_ramps_and_rejects_one_sided_edges() {
+        let ramp: Vec<_> = (0..256)
+            .map(|i| (i % 16 + 3 * (i / 16)) as f32 / 4096.)
+            .collect();
+        assert_eq!(wide_delta(&ramp, 16, 4, 4, 30. / 4096., 0.1), 0.);
+        let mut y = [0.; 256];
+        let shift = 1. / 4096.;
+        for row in y.chunks_exact_mut(16).skip(4).take(8) {
+            row[4..12].fill(shift);
+        }
+        assert_eq!(wide_delta(&y, 16, 4, 4, shift, 0.001), shift);
+        // Never invent a continuation beyond the frame.
+        for (x, row) in [(3, 4), (4, 3), (5, 4), (4, 5)] {
+            assert_eq!(wide_delta(&y, 16, x, row, shift, 0.001), 0.);
+        }
+        for row in y.chunks_exact_mut(16) {
+            row[12..].fill(0.25);
+        }
+        assert_eq!(wide_delta(&y, 16, 4, 4, shift, 0.001), 0.);
+    }
 }
