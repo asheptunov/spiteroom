@@ -171,11 +171,6 @@ issue = 400
 note = "837 lines / 600"
 
 [[debt]]
-id = "file-total-lines:crates/rpe-catalog/src/model.rs"
-issue = 400
-note = "655 lines / 600"
-
-[[debt]]
 id = "file-total-lines:crates/rpe-catalog/src/query.rs"
 issue = 400
 note = "655 lines / 600"
