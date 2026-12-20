@@ -19,6 +19,8 @@ use rayon::prelude::*;
 
 use crate::calibration::Calibration;
 
+mod chroma;
+
 /// Full-res pixels per quarter-res plane sample (per axis).
 const SCALE: usize = 4;
 
@@ -157,6 +159,7 @@ pub(crate) fn effective_luma_amount(value: f32) -> f32 {
 /// [`DenoisePlanes`] head.
 pub(crate) struct DenoiseApply<'a> {
     planes: &'a DenoisePlanes,
+    edge_guard: Option<chroma::EdgeGuard>,
     color_amount: f32,
     color_strength: f32,
     stronger_cr: Option<Vec<f32>>,
@@ -225,6 +228,7 @@ impl<'a> DenoiseApply<'a> {
 
         Some(DenoiseApply {
             planes,
+            edge_guard: None,
             color_amount,
             color_strength: if color_amount <= 25.0 {
                 base * (color_amount / 25.0)
@@ -254,6 +258,15 @@ impl<'a> DenoiseApply<'a> {
             let cb = p.sample_plane(cb_plane, x, y);
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);
             let y_pix = (rn + 2.0 * cam[1] + bn) / 4.0;
+            let [cr, cb] = match &self.edge_guard {
+                Some(guard) => guard.refine(
+                    p,
+                    (x - p.x0, y - p.y0),
+                    [y_pix, rn - y_pix, bn - y_pix],
+                    [cr, cb],
+                ),
+                None => [cr, cb],
+            };
             let smoothed = [
                 (y_pix + cr) / p.wb[0],
                 y_pix - (cr + cb) / 2.0,

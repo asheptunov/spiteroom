@@ -2034,6 +2034,42 @@ fn cached_head_matches_a_fresh_render_for_every_edit() {
     }
 }
 
+#[test]
+fn chroma_guard_keeps_ai_bypass_cached_pixels_and_region_coordinates() {
+    let raw = noisy_detail_raw();
+    let cpu = CpuRenderer::default();
+    let mut head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let plate = AiPlate::new(64, 64, vec![[1200, 1800, 320]; 4096]).unwrap();
+    assert!(cpu.set_ai_plate(&mut head, Some(plate)));
+    let mut settings = DevelopSettings {
+        color_nr: 60.,
+        luma_nr: 35.,
+        ..Default::default()
+    };
+    settings.ai_denoise.enabled = true;
+    let original = head.clone();
+    let old = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
+    let new = |s: &DevelopSettings| render_chroma_working(&cpu, &head, &raw, s).unwrap();
+    assert_eq!(old(&settings), new(&settings));
+    settings.ai_denoise.enabled = false;
+    settings.color_nr = 0.;
+    assert_eq!(old(&settings), new(&settings));
+    settings.color_nr = 60.;
+    settings.sharpen.amount = 0.;
+    let full = new(&settings);
+    let params = RenderParams::for_region(17, 13, 19, 27);
+    let region = cpu.working_image(&raw, &params, None).unwrap();
+    let part = render_chroma_working(&cpu, &region, &raw, &settings).unwrap();
+    assert_eq!(part, crop_rendered(full, 17, 13, 19, 27));
+    assert_eq!(head, original);
+    let small = cpu
+        .working_image(&raw, &RenderParams::for_max_dim(&raw, 32), None)
+        .unwrap();
+    assert!(render_chroma_working(&cpu, &small, &raw, &settings).is_err());
+}
+
 fn noisy_detail_raw() -> DecodedRaw {
     synth_raw(64, 64, 4095, [1.7, 1.0, 1.3, 1.0], None, |x, y| {
         let base = 1200 + ((x * 29 + y * 43 + x * y * 3) % 900) as i32;

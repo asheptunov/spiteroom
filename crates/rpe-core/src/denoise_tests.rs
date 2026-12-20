@@ -1,5 +1,75 @@
 use super::*;
 
+#[test]
+fn chroma_guard_rejects_the_wrong_side_of_equal_brightness_edges() {
+    let c = Calibration::default();
+    let left = [0.35, 0.5, 0.3];
+    let right = [0.15, 0.5, 0.7];
+    // With WB applied both sides have identical luma (0.5).
+    for edge in [31, 32, 33, 34] {
+        let p = planes((3, 7, 64, 40), [2., 1.], &c, |x, _| {
+            if x - 3 < edge {
+                left
+            } else {
+                right
+            }
+        });
+        for color in [25., 60., 100.] {
+            let old = DenoiseApply::prepare(&p, color, 0., &c, None).unwrap();
+            let new = DenoiseApply::prepare(&p, color, 0., &c, None)
+                .unwrap()
+                .protect_color_edges(Some(125));
+            for (x, input) in [(edge - 1, left), (edge, right)] {
+                let before = old.apply_relative(x, 20, input);
+                let after = new.apply_relative(x, 20, input);
+                assert!((before[2] - input[2]).abs() > 0.05);
+                assert!((after[2] - input[2]).abs() < 1e-5, "{after:?} vs {input:?}");
+                assert!((after[0] - input[0]).abs() < 1e-5);
+                assert!((after[1] - input[1]).abs() < 1e-5);
+            }
+        }
+    }
+}
+
+#[test]
+fn chroma_guard_still_removes_an_isolated_speck_and_keeps_neutrals() {
+    let c = Calibration::default();
+    let p = planes((0, 0, 64, 40), [1., 1.], &c, |_, _| [0.4; 3]);
+    let pass = DenoiseApply::prepare(&p, 60., 0., &c, None)
+        .unwrap()
+        .protect_color_edges(None);
+    for (x, y) in [(0, 0), (32, 17), (63, 39)] {
+        for input in [[0.4; 3], [0.3, 0.4, 0.5], [0.55, 0.4, 0.25]] {
+            let fixed = pass.apply_relative(x, y, input);
+            assert!(fixed.iter().all(|v| (v - 0.4).abs() < 1e-6));
+        }
+    }
+}
+
+#[test]
+fn chroma_guard_preserves_flat_field_noise_reduction_at_high_iso() {
+    let c = Calibration::default();
+    let data = noise(480, 96 * 96, 0.04);
+    let p = planes((0, 0, 96, 96), [1., 1.], &c, |x, y| {
+        let e = data[y * 96 + x] / 3.;
+        [0.22 + e, 0.22, 0.22 - e]
+    });
+    let pass = DenoiseApply::prepare(&p, 60., 0., &c, None)
+        .unwrap()
+        .protect_color_edges(Some(6400));
+    let corrected: Vec<_> = data
+        .iter()
+        .enumerate()
+        .map(|(i, &e)| {
+            let rgb = pass.apply_relative(i % 96, i / 96, [0.22 + e, 0.22, 0.22 - e]);
+            let y = (rgb[0] + 2. * rgb[1] + rgb[2]) / 4.;
+            assert!((y - 0.22).abs() < 1e-6);
+            rgb[0] - y
+        })
+        .collect();
+    assert!(variance(&corrected) < variance(&data) * 0.02);
+}
+
 /// Deterministic noise in [-amp, amp] (LCG; no RNG dependency).
 fn noise(seed: u32, n: usize, amp: f32) -> Vec<f32> {
     let mut state = seed;

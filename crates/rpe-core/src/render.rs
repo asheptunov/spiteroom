@@ -57,6 +57,8 @@ use crate::error::{CoreError, Result};
 use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame, FrameSpace};
 use crate::raw::DecodedRaw;
 
+mod chroma;
+pub use chroma::render_chroma_working;
 mod luma_candidate;
 pub mod scene_tone;
 pub use luma_candidate::{render_luma_candidate, render_luma_working};
