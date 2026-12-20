@@ -1081,7 +1081,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
                 d.sharpen.masking = v;
             }
             if let Some(v) = color_nr {
-                d.color_nr = v;
+                d.set_slider("color_nr", v);
             }
             if let Some(v) = luma_nr {
                 d.luma_nr = v;

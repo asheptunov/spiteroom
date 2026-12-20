@@ -54,8 +54,12 @@ impl Options {
         d.float_sharpen = self.precision_sharpening.unwrap_or(d.float_sharpen);
         d.luma_detail = self.luma_detail.unwrap_or(d.luma_detail);
         d.luma_contrast = self.luma_contrast.unwrap_or(d.luma_contrast);
-        d.color_detail = self.color_detail.unwrap_or(d.color_detail);
-        d.color_smoothness = self.color_smoothness.unwrap_or(d.color_smoothness);
+        if let Some(value) = self.color_detail {
+            d.set_slider("color_detail", value);
+        }
+        if let Some(value) = self.color_smoothness {
+            d.set_slider("color_smoothness", value);
+        }
         Ok(())
     }
 }

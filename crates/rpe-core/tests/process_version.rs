@@ -63,7 +63,7 @@ fn process_version_round_trips_legacy_edits_and_pixels() {
 }
 
 #[test]
-fn upgrade_only_changes_the_process_and_reset_keeps_it() {
+fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
     let legacy = DevelopSettings::from_json(LEGACY).unwrap();
     let mut upgraded = legacy.clone();
     assert!(upgraded.upgrade_process());
@@ -72,6 +72,7 @@ fn upgrade_only_changes_the_process_and_reset_keeps_it() {
         upgraded,
         DevelopSettings {
             process_version: ProcessVersion::V2,
+            protect_color_fringes: true,
             ..legacy
         }
     );
@@ -84,9 +85,33 @@ fn upgrade_only_changes_the_process_and_reset_keeps_it() {
         upgraded,
         DevelopSettings {
             process_version: ProcessVersion::V2,
+            protect_color_fringes: true,
             ..Default::default()
         }
     );
+}
+
+#[test]
+fn older_v2_color_filter_survives_until_a_manual_color_edit() {
+    let json = LEGACY.replace("\"version\":1", "\"version\":1,\"process_version\":\"v2\"");
+    let mut edit = DevelopSettings::from_json(&json).unwrap();
+    assert!(!edit.upgrade_process());
+    assert!(edit.set_slider("exposure", 0.5));
+    assert!(edit.set_slider("luma_nr", 65.));
+    assert!(!edit.protect_color_fringes);
+    assert!(!edit.to_json().unwrap().contains("protect_color_fringes"));
+    for slider in ["color_nr", "color_detail", "color_smoothness"] {
+        let mut changed = edit.clone();
+        assert!(changed.set_slider(slider, 75.));
+        assert!(changed.protect_color_fringes);
+        assert_eq!(
+            DevelopSettings::from_json(&changed.to_json().unwrap()).unwrap(),
+            changed
+        );
+    }
+    let mut legacy = DevelopSettings::from_json(LEGACY).unwrap();
+    assert!(legacy.set_slider("color_nr", 75.));
+    assert!(!legacy.protect_color_fringes);
 }
 
 #[test]
