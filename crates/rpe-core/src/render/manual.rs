@@ -115,7 +115,10 @@ impl<'a> ManualNr<'a> {
             if settings.process_version == ProcessVersion::V1 {
                 return Some(None);
             }
-            let mask = local.map(local_settings);
+            let mask = local.map(|amount| DevelopSettings {
+                match_xtrans_preview: settings.match_xtrans_preview,
+                ..local_settings(amount)
+            });
             return Some(
                 preview_nr::Filter::prepare(
                     head,

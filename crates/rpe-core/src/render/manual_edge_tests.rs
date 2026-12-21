@@ -277,3 +277,93 @@ fn edge_x_trans_knee_reuses_the_same_native_window_and_preserves_mask_edges() {
     s.edge_demosaic = true;
     assert_eq!(support(&raw, &s, 1), 7);
 }
+
+fn preview_error(native: &RenderedImage, fit: &RenderedImage, ds: usize) -> f64 {
+    // Compare in linear light. Use complete interior blocks to avoid
+    // mixing the filter response with sensor-edge extrapolation.
+    let luma = |im: &RenderedImage, x: usize, y: usize| {
+        let i = 4 * (y * im.width + x);
+        let v = |c: usize| color::srgb_linearize(f32::from(im.rgba[i + c]) / 255.);
+        (v(0) + 2. * v(1) + v(2)) * 0.25
+    };
+    let mut error = 0.;
+    for y in 1..fit.height - 1 {
+        for x in 1..fit.width - 1 {
+            let mut sum = 0.;
+            for dy in 0..ds {
+                for dx in 0..ds {
+                    sum += luma(native, x * ds + dx, y * ds + dy);
+                }
+            }
+            error += f64::from(sum / (ds * ds) as f32 - luma(fit, x, y)).powi(2);
+        }
+    }
+    error
+}
+
+#[test]
+fn xtrans_fit_tracks_native_luminance_without_changing_the_export() {
+    let raw = chart();
+    let cpu = CpuRenderer::default();
+    let mut old = settings();
+    old.mark_luma_nr_edit();
+    old.match_xtrans_preview = false;
+    old.color_nr = 25.;
+    for amount in [35., 100.] {
+        old.luma_nr = amount;
+        let mut current = old.clone();
+        current.mark_luma_nr_edit();
+        let full = |s: &DevelopSettings| cpu.render(&raw, s, &RenderParams::full()).unwrap().image;
+        let native = full(&current);
+        assert!(native == full(&old));
+        for ds in [2, 4, 8] {
+            let p = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let head = cpu
+                .working_image_for_settings(&raw, &p, &current, None)
+                .unwrap();
+            let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
+            let saved = render(&old);
+            let preview = render(&current);
+            let before = preview_error(&native, &saved, ds);
+            let after = preview_error(&native, &preview, ds);
+            assert!(after < before, "L{amount} 1/{ds}: {before} -> {after}");
+            assert!(saved == render(&old));
+        }
+    }
+}
+
+#[test]
+fn xtrans_fit_uses_the_same_luminance_for_local_noise_and_the_global_sliders() {
+    let cpu = CpuRenderer::default();
+    for raw in [chart(), bayer_chart()] {
+        for edge in [false, true] {
+            let mut s = settings();
+            s.edge_demosaic = edge;
+            s.color_nr = 35.;
+            s.luma_nr = 35.;
+            let p = RenderParams {
+                downsample: 4,
+                region: None,
+            };
+            let head = cpu.working_image_for_settings(&raw, &p, &s, None).unwrap();
+            let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
+            let old = render(&s);
+            s.mark_luma_nr_edit();
+            let expected = render(&s);
+            assert_eq!(expected != old, edge && raw.metadata.cfa_dims() == (6, 6));
+            let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+                min: [0.; 2],
+                max: [1.; 2],
+                feather: 0.,
+            });
+            mask.adjustments.noise = 35.;
+            s.masks = vec![mask];
+            s.color_nr = 0.;
+            s.luma_nr = 0.;
+            assert!(render(&s) == expected);
+        }
+    }
+}
