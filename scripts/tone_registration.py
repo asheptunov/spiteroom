@@ -40,7 +40,10 @@ SEARCH = 48
 
 def gradients(image, x, y, half):
     patch = image.crop((x - half, y - half, x + half, y + half))
-    a = np.asarray(patch.convert("L"), dtype=np.float32)
+    return _gradients(np.asarray(patch.convert("L"), dtype=np.float32))
+
+
+def _gradients(a):
     return np.stack((a[2:-2, 4:] - a[2:-2, :-4], a[4:, 2:-2] - a[:-4, 2:-2]))
 
 
@@ -87,7 +90,7 @@ def _grid(image, strength, cells, distinct=False):
     return result
 
 
-def match(template, search):
+def match(template, search, *, refine=False):
     """Normalized gradient correlation, restricted to complete template windows."""
     n = template.shape[-1]
     side = search.shape[-1]
@@ -104,11 +107,21 @@ def match(template, search):
     best = float(score[y, x])
     if best < .60 or x in (0, valid - 1) or y in (0, valid - 1):
         return None
+    if refine:
+        # Vertex of the parabola through the peak and its immediate neighbors.
+        # A shared quantization error can hide a fractional crop shift.
+        def fraction(i, j):
+            left = best - score[y-j, x-i]
+            right = best - score[y+j, x+i]
+            return .5 * (left - right) / (left + right) if left + right > 0 else 0.
+
+        subpixel = fraction(1, 0), fraction(0, 1)
     # A repeating texture or a single straight edge gives ambiguous matches.
     score[max(0, y - 3):y + 4, max(0, x - 3):x + 4] = -1
     if best - score.max() < .035:
         return None
-    return int(x) - valid // 2, int(y) - valid // 2, best
+    result = int(x) - valid // 2, int(y) - valid // 2, best
+    return (*result, *subpixel) if refine else result
 
 
 def radial(size, hits, dense=False):
@@ -182,7 +195,45 @@ def register(reference, image, same_source=False, *, dng=None):
             validated = tone_dng.validate(lens, hits, reference.size)
             if validated is not None:
                 return validated
+            if lens is not None:
+                retry = _dng_retry(reference, image, lens, hits)
+                if retry is not None:
+                    return retry
         raise
+
+
+def _dng_retry(reference, image, lens, original):
+    """Resolve local scale bias without losing evidence from the translation search."""
+    old = {(x, y) for x, y, *_ in original}
+    whole, refined = [], []
+    for anchors in (reference.anchors, reference.reserve):
+        for x, y, template in anchors:
+            patch = tone_dng.search_patch(lens, image, x, y, HALF + SEARCH)
+            if patch is None:
+                continue
+            found = match(template, _gradients(patch), refine=True)
+            if found is None:
+                continue
+            u, v, score, fx, fy = found
+            # Match offsets are in the warped grid. Evaluate the full map
+            # at the displaced point to recover native engine coordinates.
+            for hits, i, j in ((whole, u, v), (refined, u + fx, v + fy)):
+                dx, dy = tone_dng.displacement(lens, x + i, y + j)
+                hits.append((x, y, i + dx, j + dy, score))
+
+        # Keep every previously matched center, including reserve matches.
+        # Never count two measurements of one center as independent evidence.
+        if not old.issubset({hit[:2] for hit in whole}):
+            continue
+        coarse = tone_dng.validate(lens, whole, reference.size)
+        if coarse is None:
+            continue
+        precise = tone_dng.validate(lens, refined, reference.size)
+        if precise is not None and all(tone_dng.explains_shifts(fit, original, HALF)
+                                       for fit in (coarse, precise)):
+            return dict(precise, landmark_retry="warped")
+        return None
+    return None
 
 
 def _register(reference, image, same_source, hits, cx, cy, radius):

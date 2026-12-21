@@ -1,4 +1,5 @@
 """Synthetic signed color comparisons and split isolation. No photo fixtures."""
+import csv
 from pathlib import Path
 import tempfile
 import unittest
@@ -125,6 +126,21 @@ class Vibrance(unittest.TestCase):
         self.assertEqual(right["lightness_rms"], 0.)
         self.assertEqual(right["chroma_rms"], 0.)
         self.assertIsNone(right["hue_mae_deg"])
+
+    def test_optional_landmark_retry_survives_mixed_csv(self):
+        for folder in (self.root / "Exports", self.engine):
+            self.save(folder, self.gray)
+        rows = list(measure(self.root, self.engine, "train"))
+        marked = dict(model="shift", dx=0, dy=0, landmark_retry="warped")
+        with patch("tone_registration.register", return_value=marked):
+            rows.extend(measure(self.root, self.engine, "train"))
+        dest = self.root / "mixed.csv"
+        argv = ["scorer", str(self.root), "--engine", str(self.engine), "--csv", str(dest)]
+        with patch("score_vibrance.measure", return_value=rows), patch("score_vibrance.report"), \
+                patch("sys.argv", argv):
+            main()
+        with dest.open(encoding="utf-8", newline="") as stream:
+            self.assertEqual({r["landmark_retry"] for r in csv.DictReader(stream)}, {"", "warped"})
 
     def test_missing_case_or_unselected_split_fails(self):
         self.save(self.root / "Exports", self.gray)

@@ -98,6 +98,8 @@ def measure(root, engine, split, ids=None, *, slider="vibrance", dng_geometry=Fa
                 with stage(paths[case][0], lr0, same_source=True) as lr, \
                         stage(paths[case][1], out0, same_source=True) as out:
                     for row in compare(lr0, out0, lr, out):
+                        if "landmark_retry" in out0.alignment:
+                            row["landmark_retry"] = out0.alignment["landmark_retry"]
                         yield dict(id=key, camera=records[key]["camera"], split=split,
                                    case=case, **row)
 
@@ -136,7 +138,8 @@ def main():
                             slider=args.slider, dng_geometry=args.dng_geometry))
         if args.csv:
             with args.csv.open("x", encoding="utf-8", newline="") as stream:
-                writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                fields = list(dict.fromkeys(key for row in rows for key in row))
+                writer = csv.DictWriter(stream, fieldnames=fields)
                 writer.writeheader()
                 writer.writerows(rows)
         report(rows)
