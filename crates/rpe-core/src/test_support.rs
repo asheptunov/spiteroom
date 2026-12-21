@@ -238,15 +238,20 @@ pub fn dcp_pair() -> (Vec<u8>, Vec<u8>) {
 
 /// Write AsShotNeutral as SHORT, or as RATIONAL with a shared denominator.
 pub fn dcp_pair_with_neutral(neutral: [u16; 3], denominator: Option<u16>) -> (Vec<u8>, Vec<u8>) {
-    dcp_pair_with_white(Some((neutral, denominator)))
+    dcp_pair_with_white(TestWhite::Neutral(neutral, denominator))
 }
 
 /// A DNG whose XY illuminant needs per-camera calibration and analog balance.
-pub fn dcp_pair_with_xy() -> (Vec<u8>, Vec<u8>) {
-    dcp_pair_with_white(None)
+pub fn dcp_pair_with_xy(xy_milli: [u32; 2]) -> (Vec<u8>, Vec<u8>) {
+    dcp_pair_with_white(TestWhite::Xy(xy_milli))
 }
 
-fn dcp_pair_with_white(white: Option<([u16; 3], Option<u16>)>) -> (Vec<u8>, Vec<u8>) {
+enum TestWhite {
+    Neutral([u16; 3], Option<u16>),
+    Xy([u32; 2]),
+}
+
+fn dcp_pair_with_white(white: TestWhite) -> (Vec<u8>, Vec<u8>) {
     use rawler::formats::tiff::{Rational, SRational, TiffWriter, Value};
     use rawler::tags::{DngTag, TiffCommonTag as Tag};
     use std::io::Cursor;
@@ -262,38 +267,41 @@ fn dcp_pair_with_white(white: Option<([u16; 3], Option<u16>)>) -> (Vec<u8>, Vec<
     let mut root = writer.new_directory();
     root.add_tag(DngTag::DNGVersion, Value::Byte(vec![1, 4, 0, 0]));
     root.add_tag(DngTag::UniqueCameraModel, "Test Camera");
-    if let Some((neutral, denominator)) = white {
-        root.add_tag(
-            DngTag::AsShotNeutral,
-            match denominator {
-                None => Value::Short(neutral.into()),
-                Some(d) => {
-                    Value::Rational(neutral.map(|n| Rational::new(n.into(), d.into())).into())
-                }
-            },
-        );
-    } else {
-        root.add_tag(DngTag::CalibrationIlluminant1, 21u16);
-        root.add_tag(
-            DngTag::AsShotWhiteXY,
-            Value::Rational(vec![Rational::new(36, 100), Rational::new(37, 100)]),
-        );
-        root.add_tag(
-            DngTag::AnalogBalance,
-            Value::Rational(vec![
-                Rational::new(5, 4),
-                Rational::new(1, 1),
-                Rational::new(1, 1),
-            ]),
-        );
-        root.add_tag(
-            DngTag::CameraCalibration1,
-            Value::SRational(
-                [100, 8, 0, 0, 100, 0, 0, 0, 100]
-                    .map(|n| SRational::new(n, 100))
-                    .into(),
-            ),
-        );
+    match white {
+        TestWhite::Neutral(neutral, denominator) => {
+            root.add_tag(
+                DngTag::AsShotNeutral,
+                match denominator {
+                    None => Value::Short(neutral.into()),
+                    Some(d) => {
+                        Value::Rational(neutral.map(|n| Rational::new(n.into(), d.into())).into())
+                    }
+                },
+            );
+        }
+        TestWhite::Xy(xy_milli) => {
+            root.add_tag(DngTag::CalibrationIlluminant1, 21u16);
+            root.add_tag(
+                DngTag::AsShotWhiteXY,
+                Value::Rational(xy_milli.map(|v| Rational::new(v, 1000)).into()),
+            );
+            root.add_tag(
+                DngTag::AnalogBalance,
+                Value::Rational(vec![
+                    Rational::new(5, 4),
+                    Rational::new(1, 1),
+                    Rational::new(1, 1),
+                ]),
+            );
+            root.add_tag(
+                DngTag::CameraCalibration1,
+                Value::SRational(
+                    [100, 8, 0, 0, 100, 0, 0, 0, 100]
+                        .map(|n| SRational::new(n, 100))
+                        .into(),
+                ),
+            );
+        }
     }
     root.add_tag(DngTag::ColorMatrix1, identity.clone());
     root.add_tag(Tag::ImageWidth, 32u32);

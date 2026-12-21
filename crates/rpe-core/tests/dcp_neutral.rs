@@ -282,9 +282,9 @@ fn short_neutral_upgrade_and_undo_reuse_a_masked_native_head_without_stale_analy
     assert_eq!(fresh(&raw, &current), fresh(&raw, &saved));
 }
 
-fn xy_profiles() -> (rpe_core::DecodedRaw, [CpuRenderer; 2]) {
+fn xy_profiles(xy: [u32; 2]) -> (rpe_core::DecodedRaw, [CpuRenderer; 2]) {
     let dir = tempfile::tempdir().unwrap();
-    let (dng, bytes) = rpe_core::test_support::dcp_pair_with_xy();
+    let (dng, bytes) = rpe_core::test_support::dcp_pair_with_xy(xy);
     let path = dir.path().join("white.dng");
     std::fs::write(&path, dng).unwrap();
     let raw = rpe_core::decode(&path).unwrap();
@@ -299,7 +299,9 @@ fn xy_profiles() -> (rpe_core::DecodedRaw, [CpuRenderer; 2]) {
     second.color_matrix[2][2] = 1.2;
     dual.secondary = Some(second);
     let weight = dual.transform(&input).unwrap().prepared.secondary_weight;
-    assert!((0.2..0.8).contains(&weight));
+    if xy == [360, 370] {
+        assert!((0.2..0.8).contains(&weight));
+    }
     let renderers = [(single, 1), (dual, 2)].map(|(profile, tag)| {
         let id = ProfileId::from_sha256([tag; 32]);
         let resolved = ResolvedProfile::new(id, profile, input.clone(), &raw).unwrap();
@@ -313,7 +315,7 @@ fn xy_profiles() -> (rpe_core::DecodedRaw, [CpuRenderer; 2]) {
 
 #[test]
 fn calibrated_custom_follows_xy_as_shot_through_small_edits() {
-    let (raw, profiles) = xy_profiles();
+    let (raw, profiles) = xy_profiles([360, 370]);
     let (t, u) = raw.as_shot_temp_tint();
     for cpu in profiles {
         let mut s = DevelopSettings::default();
@@ -358,8 +360,65 @@ fn calibrated_custom_follows_xy_as_shot_through_small_edits() {
 }
 
 #[test]
+fn xy_custom_uses_the_displayed_temperature_limit_for_adjacent_steps() {
+    let (mut raw, profiles) = xy_profiles([252, 252]);
+    // Vary red and green independently so small errors in channel balance
+    // are visible at the sRGB boundary as well as in the middle of the ramp.
+    for (i, sample) in raw.samples.iter_mut().enumerate() {
+        let (x, y) = (i % raw.width, i / raw.width);
+        *sample = match (x % 2, y % 2) {
+            (0, 0) => 1400 + (x / 2) as u16 * 3840,
+            (1, 1) => 23000,
+            _ => 1400 + (y / 2) as u16 * 7680,
+        };
+    }
+    let (t, u) = raw.as_shot_temp_tint();
+    for cpu in profiles {
+        let (temperature, tint) = cpu.calibration.as_shot_wb_label(t, u);
+        assert_eq!(temperature, 50_000.);
+        let mut s = DevelopSettings::default();
+        s.upgrade_process();
+        s.set_profile(Profile::Dcp(cpu.dcp.as_ref().unwrap().id()));
+        let render = |offset| {
+            let edit = DevelopSettings {
+                white_balance: WhiteBalance::Custom {
+                    temperature: temperature - offset,
+                    tint,
+                },
+                ..s.clone()
+            };
+            cpu.render(&raw, &edit, &RenderParams::full())
+                .unwrap()
+                .image
+                .rgba
+        };
+        let reference = cpu
+            .render(&raw, &s, &RenderParams::full())
+            .unwrap()
+            .image
+            .rgba;
+        assert_eq!(reference, render(0.));
+        for offset in [1., 2., 10.] {
+            let moved = render(offset);
+            let step = reference
+                .iter()
+                .zip(moved)
+                .map(|(a, b)| a.abs_diff(b))
+                .max()
+                .unwrap();
+            assert!(
+                step <= 3,
+                "temperature -{offset} K changed one channel by {step}"
+            );
+        }
+        // Keep the usable cool end of the slider responsive.
+        assert_ne!(reference, render(1000.));
+    }
+}
+
+#[test]
 fn xy_profile_switches_and_replay_keep_independent_white_balance_on_one_head() {
-    let (raw, [first, second]) = xy_profiles();
+    let (raw, [first, second]) = xy_profiles([360, 370]);
     let (t, u) = raw.as_shot_temp_tint();
     let (temperature, tint) = first.calibration.as_shot_wb_label(t, u);
     let params = RenderParams::full();

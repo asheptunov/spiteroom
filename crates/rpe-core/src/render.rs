@@ -869,8 +869,10 @@ fn effective_wb(
     raw: &DecodedRaw,
     settings: &DevelopSettings,
     calib: &Calibration,
-    normalized: Option<&crate::dcp::NormalizedWhite>,
+    short: Option<&crate::dcp::NormalizedWhite>,
+    xy: Option<&crate::dcp::NormalizedWhite>,
 ) -> [f32; 3] {
+    let normalized = short.or(xy);
     let c = raw.metadata.wb_coeffs;
     let as_shot = normalized.map_or([c[0], c[1], c[2]], |white| white.gains);
     match settings.white_balance {
@@ -884,9 +886,16 @@ fn effective_wb(
             // label bias. The user's setting is an offset from that label —
             // in mired (temp) and tint units — scaled by the fitted unit
             // gains and applied to the model's own anchor.
-            let label_mired = 1e6 / t0 + calib.wb_temp_bias_mired;
+            let mut anchor_mired = 1e6 / t0;
+            let mut label_mired = anchor_mired + calib.wb_temp_bias_mired;
+            if xy.is_some() {
+                // Start at the actual limits of both scales. The displayed
+                // label stops at 50,000 K and cct_to_xyz at 25,000 K.
+                label_mired = label_mired.max(20.);
+                anchor_mired = anchor_mired.max(40.);
+            }
             let label_tint = tint0 + calib.wb_tint_bias;
-            let mired = (1e6 / t0) + calib.wb_temp_gain * (1e6 / temperature - label_mired);
+            let mired = anchor_mired + calib.wb_temp_gain * (1e6 / temperature - label_mired);
             let tint = tint0 + calib.wb_tint_gain * (tint - label_tint);
             let anchor = color::wb_multipliers_for(m, t0, tint0);
             let moved = color::wb_multipliers_for(m, 1e6 / mired.max(20.0), tint);
@@ -2414,7 +2423,7 @@ impl<'a> DisplayPipeline<'a> {
         let xy = selected
             .filter(|_| settings.profile_xy_white)
             .and_then(|p| p.xy_white.as_ref());
-        let mut wb = effective_wb(raw, settings, calib, normalized.or(xy));
+        let mut wb = effective_wb(raw, settings, calib, normalized, xy);
         let dcp = if let Profile::Dcp(id) = settings.profile {
             if settings.process_version != ProcessVersion::V2 {
                 return Err(CoreError::Profile(
