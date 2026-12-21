@@ -32,6 +32,53 @@ fn insert(cat: &Catalog, key: &str) -> (i64, i64) {
 }
 
 #[test]
+fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("color.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let original = DevelopSettings {
+        process_version: rpe_core::ProcessVersion::V2,
+        color_nr: 60.,
+        ..Default::default()
+    };
+    let asset = cat
+        .insert_asset(&new_asset("color", original.clone()))
+        .unwrap();
+    let version = cat.primary_version(asset).unwrap().id;
+    let start = cat.develop_history(version).unwrap()[0].id;
+    let mut edited = original.clone();
+    let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+        start: [0., 0.],
+        end: [1., 1.],
+    });
+    mask.adjustments.noise = 60.;
+    edited.masks.push(mask);
+    edited.mark_color_nr_edit();
+    edited.mark_luma_nr_edit();
+    let saved = cat
+        .commit_develop(version, &edited, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    drop(cat);
+    let cat = Catalog::open(&db).unwrap();
+    assert!(
+        cat.primary_version(asset)
+            .unwrap()
+            .develop
+            .protect_color_fringes
+    );
+    assert_eq!(
+        cat.restore_history(version, start).unwrap().develop,
+        original
+    );
+    let restored = cat.restore_history(version, saved.id).unwrap().develop;
+    assert!(restored.protect_color_fringes);
+    assert!(restored.preserve_point_colors);
+    assert!(restored.smooth_mottling);
+    assert_eq!(restored.masks[0].adjustments.noise, 60.);
+}
+
+#[test]
 fn edge_demosaic_round_trips_through_history_reopen_and_restore() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("detail.rpedb");
@@ -170,6 +217,9 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
         upgrade.develop,
         DevelopSettings {
             process_version: ProcessVersion::V2,
+            protect_color_fringes: true,
+            preserve_point_colors: true,
+            smooth_mottling: true,
             ..original.clone()
         }
     );

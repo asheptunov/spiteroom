@@ -19,11 +19,48 @@ python scripts/test_score_camera_looks.py
 python scripts/score_camera_looks.py ROOT --engine BASELINE --engine CANDIDATE --csv NEW_REPORT.csv
 ```
 
-Repeat `--engine` for more variants. Repeat `--id SR001` with different IDs
-to restrict the manifest. Omit `--csv` for summary output only. An existing
-report is never overwritten. Record renderer settings separately. To isolate
+Repeat `--engine` for more variants. The scorer defaults to `--split train`.
+Repeat `--id SR001` with different IDs to restrict the selected split.
+An ID from another split stops the command before scoring. The scorer
+skips files for unselected manifest IDs. Unknown file IDs still fail validation.
+Run `--split holdout` separately after freezing the candidate and the
+acceptance criteria. Use a different report filename for each run.
+
+Omit `--csv` for summary output only. An existing report is never overwritten.
+Record renderer settings separately. To isolate
 the effect of a camera profile, keep process version, exposure, white balance,
 tone controls, noise reduction, sharpening and output options fixed.
+
+## Check coverage by lighting and scene
+
+To compare known lighting conditions, optionally add a `lighting` column to
+the private `manifest.csv`. Keep each photo in its original split. Use
+consistent labels based on the shoot notes, as in this synthetic example.
+
+```csv
+id,camera,iso,split,scene,nr,lighting
+SR001,A,100,train,portrait,no,daylight
+SR002,A,400,train,chart,no,tungsten
+SR003,B,800,holdout,foliage,no,LED
+```
+
+```sh
+python scripts/score_camera_looks.py ROOT --engine CAMERA --engine DCP --group-by lighting
+python scripts/score_camera_looks.py ROOT --engine CAMERA --engine DCP --group-by lighting --group-by scene --csv TRAIN.csv
+python scripts/score_camera_looks.py ROOT --engine CAMERA --engine DCP --group-by lighting --group-by scene --split holdout --csv HOLDOUT.csv
+```
+
+Use `--group-by scene` for the existing scene labels or combine both flags
+for each observed pair. The scorer adds only the requested labels to the
+CSV and breaks down each camera and the all-camera summary by those labels.
+It prints quoted labels, trims outer whitespace and keeps case distinct.
+Missing or blank lighting appears as `unlabeled`. Rejected photos still count
+toward the total for their labels. An absent combination has no row.
+The scorer never infers lighting or subjects from pixel colors.
+
+By default the reference is the Lightroom default. For a matched Adobe
+Standard comparison, add `--reference adobe-standard` after checking the
+[profile batch](lightroom-corpus.md#match-a-profile-or-slider-to-a-smaller-reference-batch).
 
 ## Check comparability first
 
@@ -36,7 +73,7 @@ JPEG encoding and slight disagreements in edge position. Inspect outliers at
 three bytes per pixel per image, including the reference. Three variants of
 a 50-megapixel photo need about 600 MB of free temporary storage.
 
-A missing export, unsupported geometry or inadequate shared area excludes the
+A missing selected export, unsupported geometry or inadequate shared area excludes the
 photo from **every** variant. The report records a reason and the command
 returns 1 after scoring the remaining photos. Invalid manifests, duplicate IDs,
 unreadable files or missing directories stop the run with exit code 2.

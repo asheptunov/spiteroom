@@ -18,6 +18,17 @@ before judging each pair of controls.
   still see colored speckles. Raise **Color Smoothness** to reduce broader
   patches of uneven color. Check whether subtle color transitions survive.
 
+On a V2 X-Trans photo, enable **Recover fine detail** and compare Luminance
+at 60, 80 and 100. Above 60, look for less mottling in deep shadows at
+1:1. Increase Detail or Contrast to retain more structure. At 100, either
+retention control turns off this extra smoothing. Fit previews use a
+separate reduced-resolution filter.
+
+Existing V2 edits retain their saved filters. Adjusting a Luminance control
+selects the current luminance filter. Color works independently. Editing
+Local Noise or pasting manual noise reduction selects both filters for the
+whole edit, including other masks. Undo restores the previous filters.
+
 Return to the same area in a full-size export with output sharpening off.
 Fit view downsamples the image and can hide changes visible at 1:1. V1 edits
 keep their previous noise reduction behavior.
@@ -99,3 +110,27 @@ These proxies mix detail, noise, tone response and compression artifacts. They c
 distinguish real texture from amplified noise or diagnose halos and color bleed alone.
 Inspect representative crops at 1:1, fit on train only, and report holdout results separately.
 Keep the existing CI baselines unchanged.
+
+## Color noise and small lights
+
+[LightCraft's Color filter notes](https://github.com/storytold/lightcraft/blob/main/docs/nr-color-joint.md)
+describe estimating noise at several spacings and checking brightness and
+spatial support before removing an isolated color speck. These are useful
+tests for a filter even when its working space and scale differ.
+
+Spiteroom predicts two color differences from a quarter-resolution brightness
+guide in linear camera space. A small blue light next to a large warm surface
+can have few samples at its brightness. The guide may then predict *red* at
+the light's center. For new V2 Color and mask Noise edits we fade back to
+the measured color when the peak rises above the surrounding blocks and
+multiple nearby blocks support both its brightness and hue. A lone speck
+on a flat area lacks this support. Reopening a saved recipe preserves the
+previous filter until a new Color or local Noise adjustment.
+
+Run `cargo test -p rpe-core --test color_nr`. On the synthetic Bayer chart,
+the blue spot nearest the warm ramp averaged +48 blue minus red levels with
+Color off and −24 with the previous filter at 100. The test requires retention
+within 10% of the original at 25 and 100, with and without sharpening. It also
+checks neutral lights across sensor phases and requires at least 40% less
+color variation on the noisy gradient with less than one level of tint drift.
+These are synthetic checks, independent of Lightroom pixel comparisons.

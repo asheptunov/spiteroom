@@ -116,89 +116,16 @@ fn low_pass(
     sum
 }
 
-// The pyramid depends on as-shot gains, the Color radius (including
-// Smoothness), and the Color Detail threshold. Luminance controls and
-// the Color blend are applied afterwards.
-// Retain one target on a fit head, independent of the number of slider edits.
-#[derive(Default)]
-pub(super) struct Cache(Mutex<Option<Arc<Pyramid>>>);
-
-// Only the original camera pixels define a head. Its memoized derivative
-// neither participates in equality nor travels to a mutable scratch clone.
-impl Clone for Cache {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PartialEq for Cache {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl std::fmt::Debug for Cache {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Cache")
-    }
-}
-
-struct Pyramid {
-    gains: [f32; 2],
-    color_variance: f32,
-    edge_variance: f32,
-    target: Vec<Pixel>,
-    fine: Option<Vec<f32>>,
-}
-
-impl Cache {
-    fn target(
-        &self,
-        working: &WorkingImage,
-        plan: &Plan,
-        gains: [f32; 2],
-        store: bool,
-        tune: bool,
-        cancel: Option<&AtomicBool>,
-    ) -> Option<Arc<Pyramid>> {
-        // A full-resolution or AI session never gets here. Bound retention
-        // even for unusually large previews, and don't evict the global
-        // target for an unrelated mask. Concurrent renders own their Arc.
-        // 32 MiB at worst, including the optional fine band.
-        let store = store && working.cam.len() <= 2 * 1024 * 1024;
-        {
-            let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(saved) = slot.as_ref() {
-                if gains == saved.gains
-                    && (plan.color == 0.
-                        || (plan.c_var == saved.color_variance
-                            && plan.edge_variance == saved.edge_variance))
-                {
-                    return Some(Arc::clone(saved));
-                }
-            }
-            if store {
-                *slot = None;
-            }
-        }
-        // Don't hold the mutex across the parallel pass or let a cancelled
-        // build poison the next edit.
-        let target = Arc::new(build(working, plan, gains, store || tune, cancel)?);
-        if is_cancelled(cancel) {
-            return None;
-        }
-        if store {
-            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&target));
-        }
-        Some(target)
-    }
-}
+mod cache;
+pub(super) use cache::Cache;
+use cache::{Pyramid, Terminal};
 
 fn build(
     working: &WorkingImage,
     plan: &Plan,
     gains: [f32; 2],
     keep_fine: bool,
+    terminal_step: Option<usize>,
     cancel: Option<&AtomicBool>,
 ) -> Option<Pyramid> {
     let width = working.width;
@@ -220,7 +147,9 @@ fn build(
     // reduction since neighboring demosaiced samples remain correlated.
     let noise_scale = (2.0 / working.downsample as f32).sqrt();
     let mut fine = None;
+    let mut terminal = None;
     for (step, y_amount, c_amount) in plan.levels() {
+        let last = terminal_step == Some(step);
         scratch
             .par_chunks_mut(width)
             .enumerate()
@@ -232,7 +161,11 @@ fn build(
                     let [l, r, b] = source[y * width + x];
                     let [dy, dr, db] =
                         low_pass(&source, width, x, y, step, noise_scale, plan.edge_variance);
-                    *pixel = [l + y_amount * dy, r + c_amount * dr, b + c_amount * db];
+                    *pixel = if last {
+                        [l + y_amount * dy, dr, db]
+                    } else {
+                        [l + y_amount * dy, r + c_amount * dr, b + c_amount * db]
+                    };
                 }
                 Some(())
             })?;
@@ -249,6 +182,18 @@ fn build(
                     .collect::<Vec<_>>(),
             );
         }
+        if last {
+            let delta = scratch
+                .par_iter()
+                .zip(&mut source)
+                .map(|(pass, pixel)| {
+                    pixel[0] = pass[0];
+                    [pass[1], pass[2]]
+                })
+                .collect();
+            terminal = Some(Terminal { step, delta });
+            break;
+        }
         std::mem::swap(&mut source, &mut scratch);
     }
 
@@ -257,6 +202,7 @@ fn build(
         color_variance: if plan.color == 0. { 0. } else { plan.c_var },
         edge_variance: plan.edge_variance,
         target: source,
+        terminal,
         fine,
     })
 }
@@ -269,6 +215,7 @@ pub(super) struct Filter {
     detail: f32,
     contrast: f32,
     fine_weight: f32,
+    last_color: f32,
 }
 
 impl Filter {
@@ -300,6 +247,11 @@ impl Filter {
             (1. - plan.luminance) * controls.detail
         };
         Some(Some(Self {
+            last_color: if data.terminal.is_some() {
+                plan.last_color_level().1
+            } else {
+                0.
+            },
             data,
             plan,
             detail,
@@ -310,7 +262,12 @@ impl Filter {
 
     #[inline]
     pub(super) fn pixel(&self, index: usize, camera: Pixel) -> Pixel {
-        let p = self.data.target[index];
+        let mut p = self.data.target[index];
+        if let Some(level) = &self.data.terminal {
+            let [dr, db] = level.delta[index];
+            p[1] += self.last_color * dr;
+            p[2] += self.last_color * db;
+        }
         let gains = self.data.gains;
         let [l, r, b] = split(camera, gains);
         let mut dy = (p[0] - l) * self.plan.luminance;

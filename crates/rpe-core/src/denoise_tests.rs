@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn clipped_background_does_not_color_thin_neutral_detail() {
+    let c = Calibration::default();
+    let wb = [2., 1.5];
+    let gray = |l: f32| [l / wb[0], l, l / wb[1]];
+    let strand = gray(0.12);
+    // A narrow dark line on a clipped background. A quarter-size
+    // sample averages four columns. Even where the line crosses a block,
+    // that block is far brighter than the actual pixel on the line.
+    for width in 1..=3 {
+        let p = planes((3, 7, 72, 40), wb, &c, |x, _| {
+            let t = if x == 35 { width as f32 / 4. } else { 0. };
+            std::array::from_fn(|i| 1. + t * (strand[i] - 1.))
+        });
+        for amount in [10., 25., 60., 100.] {
+            let old = DenoiseApply::prepare(&p, amount, 0., &c, None).unwrap();
+            let legacy = old.apply_relative(32, 16, strand);
+            assert!((legacy[1] - strand[1]).abs() > 0.01);
+            let baseline = old
+                .protect_color_edges(Some(100))
+                .apply_relative(32, 16, strand);
+            let mut recipe = crate::DevelopSettings {
+                process_version: crate::ProcessVersion::V2,
+                ..Default::default()
+            };
+            for local in [None, Some(amount)] {
+                let render = |s: &crate::DevelopSettings| {
+                    DenoiseApply::prepare(&p, amount, 0., &c, None)
+                        .unwrap()
+                        .tune_color(Some(100), ChromaTuning::new(s, local), &c, None)
+                        .unwrap()
+                };
+                recipe.protect_color_fringes = false;
+                recipe.preserve_point_colors = false;
+                assert_eq!(render(&recipe).apply_relative(32, 16, strand), baseline);
+                recipe.mark_color_nr_edit();
+                let guarded = render(&recipe);
+                for x in 32..32 + width {
+                    let [r, g, b] = guarded.apply_relative(x, 16, strand);
+                    let (rn, bn) = (r * wb[0], b * wb[1]);
+                    assert!((rn + 2. * g + bn - 4. * strand[1]).abs() < 1e-6);
+                    assert!((rn - g).abs().max((bn - g).abs()) < 0.01);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn warm_bright_edges_do_not_tint_a_dark_background() {
     let calibration = Calibration::default();
     let light = [0.76, 0.55, 0.34];

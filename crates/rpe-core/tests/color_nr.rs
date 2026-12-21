@@ -1,4 +1,5 @@
 //! V2 Color NR must distinguish fine hue boundaries from broad color mottling.
+use rpe_core::Renderer;
 use rpe_core::{
     color, CpuRenderer, DecodedRaw, DevelopSettings, ProcessVersion, Profile, RenderParams, Sharpen,
 };
@@ -71,6 +72,189 @@ fn color_defaults_preserve_old_json_and_v1_rejects_new_controls() {
         s,
         DevelopSettings::from_json(&s.to_json().unwrap()).unwrap()
     );
+}
+
+// Spot lights have a brightness signal as well as a color signal. An isolated
+// chroma error on an otherwise smooth surface has only the latter. Include
+// warm skin-like midtones with changing brightness and sensor noise.
+const LIGHTS: [(usize, usize, usize); 4] = [(37, 37, 0), (84, 38, 2), (130, 57, 0), (167, 54, 2)];
+
+fn lights_and_ramp() -> DecodedRaw {
+    let mut raw = scene(|_| 0);
+    let mut state = 490u32;
+    for (idx, p) in raw.samples.iter_mut().enumerate() {
+        let (x, y) = (idx % W, idx / W);
+        let c = (x & 1) + (y & 1);
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let noise = (state as f32 / u32::MAX as f32 - 0.5) * 230.;
+        let mut v = if x >= W * 2 / 3 {
+            [2250., 1330., 910.][c] + y as f32 * 4. + noise
+        } else {
+            180.
+        };
+        for (sx, sy, ch) in LIGHTS {
+            let d = (x as f32 - sx as f32).powi(2) + (y as f32 - sy as f32).powi(2);
+            v += (-d / 9.).exp() * if c == ch { 3400. } else { 1550. };
+        }
+        *p = v.round() as u16;
+    }
+    raw
+}
+
+#[test]
+fn point_lights_and_warm_gradients_survive_color_filtering() {
+    let raw = lights_and_ramp();
+    let cpu = CpuRenderer::default();
+    let mut settings = settings(50., 50.);
+    settings.mark_color_nr_edit();
+    let head = cpu
+        .working_image_for_settings(&raw, &RenderParams::full(), &settings, None)
+        .unwrap();
+    for sharpen in [0., 40.] {
+        settings.sharpen.amount = sharpen;
+        let [base, normal, strong, old] = [(0., true), (25., true), (100., true), (100., false)]
+            .map(|(amount, points)| {
+                settings.preserve_point_colors = points;
+                settings.color_nr = amount;
+                let img = cpu.render_working(&head, &raw, &settings, None).unwrap();
+                let pixel = |x: usize, y: usize| {
+                    let start = 4 * (y * W + x);
+                    [0, 1, 2].map(|i| img.rgba[start + i] as f64)
+                };
+                let energy = LIGHTS.map(|(sx, sy, ch)| {
+                    let mut tint = 0.;
+                    let mut peak = 0.0f64;
+                    for y in sy - 2..=sy + 2 {
+                        for x in sx - 2..=sx + 2 {
+                            let rgb = pixel(x, y);
+                            tint += rgb[ch] - rgb[2 - ch];
+                            peak = peak.max(rgb[1]);
+                        }
+                    }
+                    [tint / 25., peak]
+                });
+                let mut mean = 0.;
+                let mut diff = 0.;
+                let mut count = 0.;
+                for y in 14..H - 14 {
+                    for x in 216..W - 16 {
+                        let tint = |x| {
+                            let [r, _, b] = pixel(x, y);
+                            r - b
+                        };
+                        mean += tint(x);
+                        diff += (tint(x) - tint(x + 3)).powi(2);
+                        count += 1.;
+                    }
+                }
+                (energy, mean / count, (diff / count).sqrt())
+            });
+        assert!(
+            old.0[3][0] < 0.,
+            "prior V2 blue light must replay its warm cast"
+        );
+        for (energy, tint, rms) in [normal, strong] {
+            for ([color, peak], [before, brightness]) in energy.into_iter().zip(base.0) {
+                assert!(
+                    before > 40. && (color - before).abs() < before * 0.1,
+                    "{energy:?}"
+                );
+                assert!((peak - brightness).abs() <= 3.);
+            }
+            assert!((tint - base.1).abs() < 1.);
+            assert!(rms < 0.6 * base.2);
+        }
+    }
+}
+
+#[test]
+fn lights_keep_their_hue_across_preview_levels_and_native_crops() {
+    let raw = lights_and_ramp();
+    let mut edit = settings(50., 50.);
+    edit.mark_color_nr_edit();
+    let cpu = CpuRenderer::default();
+    for downsample in 1..=6 {
+        let head = cpu
+            .working_image_for_settings(
+                &raw,
+                &RenderParams {
+                    downsample,
+                    region: None,
+                },
+                &edit,
+                None,
+            )
+            .unwrap();
+        let [base, normal, strong] = [0., 25., 100.].map(|amount| {
+            edit.color_nr = amount;
+            let img = cpu.render_working(&head, &raw, &edit, None).unwrap();
+            LIGHTS.map(|(sx, sy, c)| {
+                let mut peak = i32::MIN;
+                for x in sx / downsample - 1..=sx / downsample + 1 {
+                    for y in sy / downsample - 1..=sy / downsample + 1 {
+                        let i = 4 * (y * img.width + x);
+                        peak = peak.max(img.rgba[i + c] as i32 - img.rgba[i + 2 - c] as i32);
+                    }
+                }
+                peak
+            })
+        });
+        for filtered in [normal, strong] {
+            for (before, after) in base.into_iter().zip(filtered) {
+                assert!(
+                    before >= 35 && (before - after).abs() <= 5,
+                    "1/{downsample}: {filtered:?}"
+                );
+            }
+        }
+    }
+    let full = cpu
+        .render(&raw, &edit, &RenderParams::full())
+        .unwrap()
+        .image;
+    let crop = cpu
+        .render(&raw, &edit, &RenderParams::for_region(155, 39, 32, 32))
+        .unwrap()
+        .image;
+    for y in 0..32 {
+        let i = 4 * ((y + 39) * W + 155);
+        assert_eq!(&crop.rgba[128 * y..128 * (y + 1)], &full.rgba[i..i + 128]);
+    }
+}
+
+#[test]
+fn neutral_lights_do_not_acquire_a_cast_at_different_mosaic_phases() {
+    let mut raw = scene(|_| 0);
+    let lights = [(40, 40), (85, 40), (128, 41), (169, 41)];
+    for (idx, p) in raw.samples.iter_mut().enumerate() {
+        let (x, y) = (idx % W, idx / W);
+        let mut v = 180.;
+        for (sx, sy) in lights {
+            let d = (x as f32 - sx as f32).powi(2) + (y as f32 - sy as f32).powi(2);
+            v += 3200. * (-d / 9.).exp();
+        }
+        *p = v.round() as u16;
+    }
+    let cpu = CpuRenderer::default();
+    let mut edit = settings(50., 50.);
+    edit.mark_color_nr_edit();
+    edit.color_nr = 100.;
+    let img = cpu
+        .render(&raw, &edit, &RenderParams::full())
+        .unwrap()
+        .image;
+    for (sx, sy) in lights {
+        let mut peak = 0;
+        for y in sy - 2..=sy + 2 {
+            for x in sx - 2..=sx + 2 {
+                let i = 4 * (y * W + x);
+                peak = peak.max(img.rgba[i].abs_diff(img.rgba[i + 2]));
+            }
+        }
+        assert!(peak <= 5, "red-blue cast at ({sx}, {sy}) reached {peak}");
+    }
 }
 
 #[test]

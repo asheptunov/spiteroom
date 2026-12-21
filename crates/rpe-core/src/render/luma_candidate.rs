@@ -68,7 +68,7 @@ pub fn render_luma_candidate(
 }
 
 /// Like [render_luma_candidate] for a shared 1:1 working image of the same RAW.
-/// Returns the whole supplied window. Reserve eleven sensor pixels for
+/// Returns the whole supplied window. Reserve fifteen sensor pixels for
 /// edge-aware X-Trans and seven otherwise. Include that much interior
 /// padding on each side, plus any sharpening support. For automatically
 /// padded, trimmed regional output, use the one-shot function above.

@@ -61,6 +61,19 @@ impl Recipe {
                 to.float_sharpen,
             ) = original;
         }
+        let selected = |name: &str| {
+            LABELS
+                .iter()
+                .enumerate()
+                .any(|(i, label)| *label == name && self.selected & (1 << i) != 0)
+        };
+        if selected("Manual noise reduction")
+            || (selected("Masks and local edits")
+                && to.masks.iter().any(|mask| mask.adjustments.noise > 0.))
+        {
+            to.mark_color_nr_edit();
+            to.mark_luma_nr_edit();
+        }
     }
 }
 fn key() -> Id {
@@ -219,171 +232,7 @@ pub(crate) fn dialog(ctx: &Context) {
         }
     });
 }
-#[test]
-fn edge_demosaic_pastes_only_between_v2_versions() {
-    let mut source = DevelopSettings::default();
-    source.upgrade_process();
-    source.edge_demosaic = true;
-    let mut recipe = Recipe {
-        source: Arc::new(source),
-        selected: 0,
-    };
-    recipe.selected = recipe.changed();
-    assert_eq!(
-        recipe.selected,
-        1 << LABELS
-            .iter()
-            .position(|&s| s == "Recover fine detail")
-            .unwrap()
-    );
-    let mut dst = DevelopSettings::default();
-    recipe.apply(&mut dst);
-    assert!(!dst.edge_demosaic);
-    dst.upgrade_process();
-    recipe.apply(&mut dst);
-    assert!(dst.uses_edge_demosaic());
-    recipe.source = Arc::new(DevelopSettings::default());
-    recipe.apply(&mut dst);
-    assert!(dst.uses_edge_demosaic());
-}
 
-#[test]
-fn float_sharpen_pastes_with_sharpening_only_between_v2_photos() {
-    let mut source = DevelopSettings::default();
-    source.upgrade_process();
-    source.float_sharpen = true;
-    let mut recipe = Recipe {
-        source: Arc::new(source),
-        selected: 0,
-    };
-    let sharpening = 1 << LABELS.iter().position(|&s| s == "Sharpening").unwrap();
-    assert_eq!(recipe.changed(), sharpening);
-    recipe.selected = sharpening;
-    let mut dst = DevelopSettings::default();
-    recipe.apply(&mut dst);
-    assert!(!dst.float_sharpen);
-    assert!(dst.upgrade_process());
-    recipe.apply(&mut dst);
-    assert!(dst.uses_float_sharpen());
-    let mut legacy = DevelopSettings::default();
-    legacy.sharpen.amount = 85.;
-    recipe.source = Arc::new(legacy);
-    recipe.apply(&mut dst);
-    assert!(dst.uses_float_sharpen());
-    assert_eq!(dst.sharpen.amount, 85.);
-    recipe.source = Arc::new(DevelopSettings {
-        process_version: rpe_core::ProcessVersion::V2,
-        ..Default::default()
-    });
-    recipe.apply(&mut dst);
-    assert!(!dst.float_sharpen);
-}
-
-#[test]
-fn manual_noise_pastes_tuning_only_between_v2_photos() {
-    let mut source = DevelopSettings::default();
-    source.upgrade_process();
-    source.luma_nr = 65.;
-    source.luma_detail = 81.;
-    source.luma_contrast = 25.;
-    source.color_detail = 67.;
-    source.color_smoothness = 22.;
-    let mut recipe = Recipe {
-        source: Arc::new(source),
-        selected: 0,
-    };
-    recipe.selected = recipe.changed();
-    let mut dst = DevelopSettings::default();
-    recipe.apply(&mut dst);
-    assert_eq!(
-        (dst.luma_nr, dst.luma_detail, dst.luma_contrast),
-        (65., 50., 0.)
-    );
-    assert!(dst.upgrade_process());
-    assert_eq!((dst.color_detail, dst.color_smoothness), (50., 50.));
-    recipe.apply(&mut dst);
-    assert_eq!((dst.color_detail, dst.color_smoothness), (67., 22.));
-    assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
-}
-
-#[test]
-fn selected_settings_preserve_unrelated_edits() {
-    let mut recipe = Recipe {
-        source: Arc::new(DevelopSettings {
-            exposure: 1.,
-            contrast: 20.,
-            ..Default::default()
-        }),
-        selected: 0,
-    };
-    recipe.selected = recipe.changed() & !(1 << 3);
-    let mut dst = DevelopSettings {
-        contrast: -5.,
-        ..Default::default()
-    };
-    recipe.apply(&mut dst);
-    assert_eq!((dst.exposure, dst.contrast), (1., -5.));
-}
-
-#[test]
-fn paste_updates_each_selected_photo() {
-    let (mut app, ids) = crate::smoke_helpers::app_with_photos(3);
-    app.session.select_all(&ids[1..]);
-    let ctx = egui::Context::default();
-    let mut recipe = Recipe {
-        source: Arc::new(DevelopSettings {
-            exposure: 1.,
-            ..Default::default()
-        }),
-        selected: 0,
-    };
-    recipe.selected = recipe.changed();
-    ctx.data_mut(|d| d.insert_temp(key(), recipe));
-    run(&mut app, &ctx, ids[1], false);
-    assert_eq!(source(&app, ids[0]).unwrap().exposure, 0.);
-    for id in &ids[1..] {
-        assert_eq!(source(&app, *id).unwrap().exposure, 1., "{}", app.status);
-    }
-}
-
-#[test]
-fn adaptive_tone_paste_preserves_revision_only_within_v2() {
-    let mut local = DevelopSettings::default();
-    local.upgrade_process();
-    local.set_adaptive_tone(true);
-    let legacy = DevelopSettings {
-        process_version: rpe_core::ProcessVersion::V2,
-        adaptive_tone: true,
-        ..Default::default()
-    };
-    let paste = |from: &DevelopSettings, to: &mut DevelopSettings| {
-        Recipe {
-            source: Arc::new(from.clone()),
-            selected: 1
-                << LABELS
-                    .iter()
-                    .position(|label| *label == "Adaptive tone")
-                    .unwrap(),
-        }
-        .apply(to);
-    };
-    let mut dst = DevelopSettings::default();
-    paste(&local, &mut dst);
-    assert_eq!(dst, DevelopSettings::default());
-    dst.upgrade_process();
-    paste(&local, &mut dst);
-    assert_eq!(dst, local);
-    paste(&DevelopSettings::default(), &mut dst);
-    assert_eq!(dst, local);
-    let mut previous = local.clone();
-    previous.adaptive_tone_version = rpe_core::AdaptiveToneVersion::LocalContrast;
-    paste(&previous, &mut dst);
-    assert_eq!(dst, previous);
-    paste(&legacy, &mut dst);
-    assert_eq!(dst, legacy);
-    paste(&local, &mut dst);
-    assert_eq!(
-        dst.adaptive_tone_version,
-        rpe_core::AdaptiveToneVersion::LocalContrastV2
-    );
-}
+#[cfg(test)]
+#[path = "transfer_tests.rs"]
+mod tests;

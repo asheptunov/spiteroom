@@ -1,8 +1,4 @@
-//! `impl RpeApp` methods for the develop histogram, profile, white-balance, tone and detail sliders.
-//!
-//! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
-//! privacy, split out only to keep any one file and `impl` block under the
-//! architecture budgets.
+//! Develop histogram, profile, white balance, tone and detail controls.
 
 use super::*;
 #[path = "ui_denoise_controls.rs"]
@@ -278,11 +274,7 @@ impl RpeApp {
         let gallery = crate::v2::enabled(ui.ctx());
         let (denoise_status, mut edited) = denoise::show(self, ui, fine);
         edited |= crate::ui_process::recover_detail(self, ui);
-        // --- Detail (sharpening) ---
-        // Lightroom's Detail panel, with its raw-file defaults pre-applied
-        // (capture sharpening). Holding the mask-preview modifier (Alt) while
-        // dragging Masking swaps the preview for the edge-mask overlay:
-        // white = sharpened, black = suppressed.
+        // Alt-drag Masking to see the sharpened edges in white.
         let d = DevelopSettings::default();
         let w = self.develop.working_mut();
         let group = |ui: &mut egui::Ui, title: &str, body: &mut dyn FnMut(&mut egui::Ui)| {
@@ -317,8 +309,9 @@ impl RpeApp {
                             })
                             .inner
                         };
-                    edited |= slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
-                    edited |= tuning(
+                    let mut color_changed =
+                        slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+                    color_changed |= tuning(
                         ui,
                         w.color_nr > 0.,
                         [
@@ -330,7 +323,7 @@ impl RpeApp {
                             ),
                         ],
                     );
-                    edited |= slider(
+                    let mut luma_changed = slider(
                         ui,
                         "Luminance",
                         &mut w.luma_nr,
@@ -338,7 +331,7 @@ impl RpeApp {
                         d.luma_nr,
                         fine,
                     );
-                    edited |= tuning(
+                    luma_changed |= tuning(
                         ui,
                         w.luma_nr > 0.,
                         [
@@ -346,6 +339,13 @@ impl RpeApp {
                             ("Luminance Contrast", &mut w.luma_contrast, d.luma_contrast),
                         ],
                     );
+                    if color_changed {
+                        w.mark_color_nr_edit();
+                    }
+                    if luma_changed {
+                        w.mark_luma_nr_edit();
+                    }
+                    edited |= luma_changed || color_changed;
                 },
             );
         });

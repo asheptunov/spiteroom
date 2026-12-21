@@ -63,7 +63,7 @@ fn process_version_round_trips_legacy_edits_and_pixels() {
 }
 
 #[test]
-fn upgrade_only_changes_the_process_and_reset_keeps_it() {
+fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
     let legacy = DevelopSettings::from_json(LEGACY).unwrap();
     let mut upgraded = legacy.clone();
     assert!(upgraded.upgrade_process());
@@ -72,6 +72,9 @@ fn upgrade_only_changes_the_process_and_reset_keeps_it() {
         upgraded,
         DevelopSettings {
             process_version: ProcessVersion::V2,
+            protect_color_fringes: true,
+            preserve_point_colors: true,
+            smooth_mottling: true,
             ..legacy
         }
     );
@@ -84,9 +87,58 @@ fn upgrade_only_changes_the_process_and_reset_keeps_it() {
         upgraded,
         DevelopSettings {
             process_version: ProcessVersion::V2,
+            protect_color_fringes: true,
+            preserve_point_colors: true,
+            smooth_mottling: true,
             ..Default::default()
         }
     );
+}
+
+#[test]
+fn only_luminance_edits_select_the_new_shadow_filter_on_old_v2() {
+    let mut legacy = DevelopSettings::from_json(LEGACY).unwrap();
+    assert!(legacy.set_slider("luma_nr", 90.));
+    assert!(!legacy.smooth_mottling);
+    legacy.process_version = ProcessVersion::V2;
+    assert!(legacy.set_slider("color_detail", 75.));
+    assert!(!legacy.to_json().unwrap().contains("smooth_mottling"));
+    for slider in ["luma_nr", "luma_detail", "luma_contrast"] {
+        let mut edit = legacy.clone();
+        assert!(edit.set_slider(slider, 85.));
+        assert!(edit.smooth_mottling);
+        assert_eq!(
+            DevelopSettings::from_json(&edit.to_json().unwrap()).unwrap(),
+            edit
+        );
+    }
+}
+
+#[test]
+fn older_v2_color_filter_survives_until_a_manual_color_edit() {
+    let json = LEGACY.replace("\"version\":1", "\"version\":1,\"process_version\":\"v2\"");
+    let mut edit = DevelopSettings::from_json(&json).unwrap();
+    assert!(!edit.upgrade_process());
+    assert!(edit.set_slider("exposure", 0.5));
+    assert!(edit.set_slider("luma_nr", 65.));
+    assert!(!edit.protect_color_fringes);
+    assert!(!edit.preserve_point_colors);
+    assert!(!edit.to_json().unwrap().contains("protect_color_fringes"));
+    assert!(!edit.to_json().unwrap().contains("preserve_point_colors"));
+    for slider in ["color_nr", "color_detail", "color_smoothness"] {
+        let mut changed = edit.clone();
+        assert!(changed.set_slider(slider, 75.));
+        assert!(changed.protect_color_fringes);
+        assert!(changed.preserve_point_colors);
+        assert_eq!(
+            DevelopSettings::from_json(&changed.to_json().unwrap()).unwrap(),
+            changed
+        );
+    }
+    let mut legacy = DevelopSettings::from_json(LEGACY).unwrap();
+    assert!(legacy.set_slider("color_nr", 75.));
+    assert!(!legacy.protect_color_fringes);
+    assert!(!legacy.preserve_point_colors);
 }
 
 #[test]

@@ -25,6 +25,13 @@ pub(super) struct View {
     pub(super) geometry: Option<(egui::Vec2, Option<rpe_core::Crop>)>,
     base: Option<u64>,
     patch: Option<Patch>,
+    sharpening_mask: bool,
+}
+
+/// While a photo render is in flight the visible texture can still be the
+/// sharpening mask, even after the user has released the slider.
+pub(crate) fn showing_sharpening_mask(preview: &LivePreview) -> bool {
+    preview.native.sharpening_mask
 }
 
 pub(crate) struct Patch {
@@ -318,6 +325,8 @@ impl LivePreview {
                     (width, height),
                 )) => {
                     self.native.patch = None;
+                    self.native.sharpening_mask =
+                        self.requested.as_ref().is_some_and(|key| key.sharpen_mask);
                     // The fit worker can finish after this poll but before
                     // the next pan. Never authorize a transient proxy just
                     // because the worker has since refined that generation.

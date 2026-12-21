@@ -988,6 +988,15 @@ pub struct DevelopSettings {
     /// control load at 25, matching the former automatic chroma NR exactly.
     #[serde(default = "default_color_nr")]
     pub color_nr: f32,
+    /// The Color filter revision applies to the entire edit, including
+    /// Local Noise on all masks. Missing means replay the original V2
+    /// filter until a deliberate Color or Local Noise edit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub protect_color_fringes: bool,
+    /// Keep the hue of small lights during Color NR. Older V2 edits opt in
+    /// on their next Color or Local Noise change, like fringe protection.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preserve_point_colors: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1006,6 +1015,10 @@ pub struct DevelopSettings {
     /// pre-control render and is the serde default for older catalogs.
     #[serde(default)]
     pub luma_nr: f32,
+    /// Reduce broad shadow noise during strong X-Trans luminance filtering.
+    /// Absent on older V2 edits to retain their original reconstruction.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_mottling: bool,
 
     /// V2 fine texture retention, 0..=100. Defaults preserve the original
     /// V2 filter, and are omitted so a V1 round trip keeps its JSON shape.
@@ -1056,9 +1069,12 @@ impl Default for DevelopSettings {
             float_sharpen: false,
             ai_denoise: AiDenoise::default(),
             color_nr: default_color_nr(),
+            protect_color_fringes: false,
+            preserve_point_colors: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
+            smooth_mottling: false,
             luma_detail: default_nr_midpoint(),
             luma_contrast: 0.0,
             crop: None,
@@ -1122,6 +1138,9 @@ impl DevelopSettings {
         match self.process_version {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
+                self.protect_color_fringes = true;
+                self.preserve_point_colors = true;
+                self.smooth_mottling = true;
                 true
             }
             ProcessVersion::V2 => false,
@@ -1137,8 +1156,28 @@ impl DevelopSettings {
     pub fn reset(&mut self) {
         *self = Self {
             process_version: self.process_version,
+            protect_color_fringes: self.protect_color_fringes,
+            preserve_point_colors: self.preserve_point_colors,
+            smooth_mottling: self.smooth_mottling,
             ..Self::default()
         };
+    }
+
+    /// A new Color or mask Noise adjustment selects the current filter
+    /// once for both global and local passes. Other edits keep their pixels.
+    pub fn mark_color_nr_edit(&mut self) {
+        if self.process_version == ProcessVersion::V2 {
+            self.protect_color_fringes = true;
+            self.preserve_point_colors = true;
+        }
+    }
+
+    /// A Luminance or local Noise edit selects the current shadow filter
+    /// for this version. Color edits alone keep the prior luminance path.
+    pub fn mark_luma_nr_edit(&mut self) {
+        if self.process_version == ProcessVersion::V2 {
+            self.smooth_mottling = true;
+        }
     }
 
     /// Set one numeric develop control by name — the single name→field map
@@ -1186,6 +1225,11 @@ impl DevelopSettings {
             "temperature" => self.white_balance = self.white_balance.with_temperature(v),
             "tint" => self.white_balance = self.white_balance.with_tint(v),
             _ => return false,
+        }
+        if matches!(name, "color_nr" | "color_detail" | "color_smoothness") {
+            self.mark_color_nr_edit();
+        } else if matches!(name, "luma_nr" | "luma_detail" | "luma_contrast") {
+            self.mark_luma_nr_edit();
         }
         true
     }

@@ -150,7 +150,13 @@ impl Phase {
     /// Interpolate on opposing green samples. At Bayer sites the two
     /// same-color samples at distance two supply a curvature correction.
     /// Prefer axes whose green endpoints and same-plane samples agree.
-    fn green(&self, data: &[f32], i: usize, local: flat::Estimate, gain: f32) -> f32 {
+    fn green<const PERIOD: usize>(
+        &self,
+        data: &[f32],
+        i: usize,
+        local: flat::Estimate,
+        gain: f32,
+    ) -> f32 {
         if self.own == 1 {
             return data[i];
         }
@@ -169,7 +175,7 @@ impl Phase {
             let mut value =
                 (a.right as f32 * left + a.left as f32 * right) / (a.left + a.right) as f32;
             let mut gradient = (left - right).abs();
-            if self.kernel.is_none() {
+            if PERIOD == 2 {
                 let (lo, hi) = (at(-2 * a.step), at(2 * a.step));
                 if lo != OUTSIDE && hi != OUTSIDE {
                     let curvature = gain * (2. * data[i] - lo - hi);
@@ -194,7 +200,7 @@ impl Phase {
             sum += w * value;
             total += w;
         }
-        if self.kernel.is_some() && total > 0. {
+        if PERIOD != 2 && total > 0. {
             // At high frequencies a single pair can alias badly. Estimate
             // green from the measured channel and a smooth chroma field.
             let difference = local.mean[self.own] * gain - local.mean[1];
@@ -222,7 +228,13 @@ impl Phase {
 
     /// Interpolate R-G and B-G in as-shot neutral units. Undo the gains
     /// immediately so an edit's actual white balance remains in the tail.
-    fn rgb(&self, data: &[f32], green: &[f32], i: usize, gains: [f32; 3]) -> [f32; 3] {
+    fn rgb<const PERIOD: usize>(
+        &self,
+        data: &[f32],
+        green: &[f32],
+        i: usize,
+        gains: [f32; 3],
+    ) -> [f32; 3] {
         let mut result = [green[i]; 3];
         for c in [0, 2] {
             if self.own == c {
@@ -236,10 +248,12 @@ impl Phase {
                 if data[j] == OUTSIDE {
                     continue;
                 }
-                floor = floor.min(data[j]);
+                if data[j] < floor {
+                    floor = data[j];
+                }
                 let diff = (green[j] - green[i]).abs();
                 let mut weight = spatial / (0.02 + diff);
-                if self.kernel.is_some() {
+                if PERIOD != 2 {
                     weight /= 1. + (diff / 0.14).powi(2);
                 }
                 sum += weight * (gains[c] * data[j] - green[j]);
@@ -251,12 +265,48 @@ impl Phase {
     }
 }
 
+// The tap offsets depend only on the row stride and sensor pattern.
+// Fit rendering processes one short band at a time with the same stride.
+fn phases(frame: &Frame<'_>, w: usize) -> Vec<Phase> {
+    (0..frame.cfa_plane.len())
+        .map(|p| Phase::new(frame, p, (w + 2 * PAD) as isize))
+        .collect()
+}
+
 pub(super) fn fill(
+    frame: &Frame<'_>,
+    raw: &DecodedRaw,
+    region: (usize, usize, usize),
+    cam: &mut [[f32; 3]],
+    cancel: Option<&AtomicBool>,
+) -> Option<()> {
+    fill_with_phases(frame, raw, region, cam, cancel, &phases(frame, region.2))
+}
+
+fn fill_with_phases(
+    frame: &Frame<'_>,
+    raw: &DecodedRaw,
+    region: (usize, usize, usize),
+    cam: &mut [[f32; 3]],
+    cancel: Option<&AtomicBool>,
+    phases: &[Phase],
+) -> Option<()> {
+    // Both supported tiles are square. Specialize the inner loops once
+    // so phase arithmetic and the Bayer path need no dynamic division.
+    if frame.bayer {
+        fill_tiled::<2>(frame, raw, region, cam, cancel, phases)
+    } else {
+        fill_tiled::<6>(frame, raw, region, cam, cancel, phases)
+    }
+}
+
+fn fill_tiled<const N: usize>(
     frame: &Frame<'_>,
     raw: &DecodedRaw,
     (x0, y0, w): (usize, usize, usize),
     cam: &mut [[f32; 3]],
     cancel: Option<&AtomicBool>,
+    phases: &[Phase],
 ) -> Option<()> {
     let (rx, ry, rw, rh) = roi(raw);
     let wb = raw.metadata.wb_coeffs;
@@ -270,9 +320,6 @@ pub(super) fn fill(
     };
     let gains = [gain(0), 1., gain(2)];
     let pitch = w + 2 * PAD;
-    let phases: Vec<_> = (0..frame.cfa_plane.len())
-        .map(|p| Phase::new(frame, p, pitch as isize))
-        .collect();
 
     cam.par_chunks_mut(w * BAND)
         .enumerate()
@@ -288,7 +335,8 @@ pub(super) fn fill(
             let mut green = vec![0.; data.len()];
             // Temporarily hold the flat/edge blend targets in the output.
             // Only one extra scalar per X-Trans pixel survives this pass.
-            let mut weights = (!frame.bayer).then(|| vec![0.; rows.len()]);
+            let phase = |x: usize, y: usize| y % N * N + x % N;
+            let mut weights = (N != 2).then(|| vec![0.; rows.len()]);
             let x = |u: usize| (x0 + u).wrapping_sub(PAD);
             let y = |v: usize| (y0 + v).wrapping_sub(PAD);
             for v in 0..h + 2 * PAD {
@@ -305,12 +353,13 @@ pub(super) fn fill(
                 for u in PAD - 2..pitch - PAD + 2 {
                     let i = v * pitch + u;
                     if data[i] != OUTSIDE {
-                        let p = &phases[frame.phase(x(u), y(v))];
-                        let local = p
-                            .kernel
-                            .as_ref()
-                            .map_or_else(flat::Estimate::default, |k| k.estimate(&data, i, p.own));
-                        green[i] = p.green(&data, i, local, gains[p.own]);
+                        let p = &phases[phase(x(u), y(v))];
+                        let local = if N == 2 {
+                            flat::Estimate::default()
+                        } else {
+                            p.kernel.as_ref()?.estimate(&data, i, p.own)
+                        };
+                        green[i] = p.green::<N>(&data, i, local, gains[p.own]);
                         if let (Some(buf), Some(kernel)) = (&mut weights, &p.kernel) {
                             if (PAD..PAD + w).contains(&u) && (PAD..PAD + h).contains(&v) {
                                 let j = (v - PAD) * w + u - PAD;
@@ -327,13 +376,13 @@ pub(super) fn fill(
                 }
                 for (u, pixel) in row.iter_mut().enumerate() {
                     let i = (v + PAD) * pitch + u + PAD;
-                    let phase = &phases[frame.phase(x0 + u, y0 + v)];
+                    let phase = &phases[phase(x0 + u, y0 + v)];
                     let weight = weights.as_ref().map_or(0., |buf| buf[v * w + u]);
                     if weight == 1. {
                         continue;
                     }
                     let target = *pixel;
-                    *pixel = phase.rgb(&data, &green, i, gains);
+                    *pixel = phase.rgb::<N>(&data, &green, i, gains);
                     if weight > 0. {
                         for (out, mean) in pixel.iter_mut().zip(target) {
                             *out += weight * (mean - *out);
