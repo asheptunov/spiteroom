@@ -95,6 +95,78 @@ fn import_clear_and_undo_are_one_history_step_each() {
 }
 
 #[test]
+fn wide_editing_follows_linear_and_survives_undo() {
+    const WIDE: &str = "ProPhoto RGB";
+    for preview in [false, true] {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let (_temp, app, ids, _file) = setup();
+            let mut h = harness(app, None);
+            crate::v2::enable(&h.ctx, preview);
+            h.ctx.set_theme(theme);
+            h.set_size(egui::vec2(265., 540.));
+            h.run();
+            assert!(h.query_by_label(WIDE).is_none());
+            let combo = egui::accesskit::Role::ComboBox;
+            h.get_by_role(combo).click();
+            h.run();
+            h.get_by_label("Linear (none)").click();
+            h.run();
+            let before = h.state().develop.develop_history.len();
+            let control = h.get_by_label(WIDE);
+            assert!(control.rect().right() <= 265.);
+            control.focus();
+            h.run();
+            assert!(h.query_by_label(SPACE_HELP).is_some());
+            h.key_press(egui::Key::Space);
+            h.run();
+            assert!(h.state().develop.working().uses_wide_linear());
+            assert!(h
+                .state()
+                .session
+                .catalog
+                .get(ids[0])
+                .unwrap()
+                .unwrap()
+                .develop
+                .uses_wide_linear());
+            assert_eq!(h.state().develop.develop_history.len(), before + 1);
+            assert_eq!(
+                h.state().develop.develop_history[0].action_key,
+                "working_space"
+            );
+            h.state_mut().undo();
+            h.run();
+            assert!(!h.state().develop.working().uses_wide_linear());
+            h.state_mut().redo();
+            h.run();
+            assert!(h.state().develop.working().uses_wide_linear());
+            h.get_by_label(WIDE).click();
+            h.run();
+            assert!(!h.state().develop.working().uses_wide_linear());
+            h.state_mut().undo();
+            h.run();
+            h.get_by_role(combo).click();
+            h.run();
+            h.get_by_label("Camera default").click();
+            h.run();
+            assert!(h.query_by_label(WIDE).is_none());
+            assert_eq!(
+                h.state().develop.working().working_space,
+                WorkingSpace::LinearSrgb
+            );
+            h.state_mut().undo();
+            h.run();
+            assert!(h.state().develop.working().uses_wide_linear());
+            h.state_mut().session.set_active(ids[3]);
+            h.state_mut().sync_working();
+            apply(h.state_mut(), Profile::Linear, None).unwrap();
+            h.run();
+            assert!(h.query_by_label(WIDE).is_none());
+        }
+    }
+}
+
+#[test]
 fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
     for (preview, theme) in [(false, egui::Theme::Light), (true, egui::Theme::Dark)] {
         let (_temp, mut app, ids, file) = setup();
