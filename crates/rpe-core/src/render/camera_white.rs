@@ -8,7 +8,10 @@ pub(super) fn enabled(edit: &DevelopSettings) -> bool {
         && edit.profile == Profile::Camera
         && (edit.smooth_camera_highlights
             || (edit.uses_adaptive_tone()
-                && edit.adaptive_tone_version == AdaptiveToneVersion::LocalContrastV5))
+                && matches!(
+                    edit.adaptive_tone_version,
+                    AdaptiveToneVersion::LocalContrastV5 | AdaptiveToneVersion::LocalContrastV6
+                )))
 }
 
 /// Output of the built-in Camera shoulder, after any scene protection.

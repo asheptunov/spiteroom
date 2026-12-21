@@ -185,16 +185,20 @@ V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction
 the renderer can reconstruct saturated sensor channels and apply a
 frame-relative linear gain. This applies to local adjustments and global
 edits, including pixel-derived mask coverage. Adaptive tone revisions V4
-and V5 ease compression when Highlights are lowered and Shadows raised
+through V6 ease compression when Highlights are lowered and Shadows raised
 together. The same sensor grid and weighted color donors serve V3 through
-V5. Missing or disabled `adaptive_tone` retains the display-domain
+V6. With V6 the renderer weights all local Highlights and Shadows settings
+by coverage and opacity, adds them to the global controls, then evaluates
+one curve per pixel. Range gates still sample the global render. V5 and
+earlier revisions blend each mask’s color difference separately.
+Missing or disabled `adaptive_tone` retains the display-domain
 Highlights and Shadows curve.
 
 V2 Camera smooths the transition through white when the process flag
 `smooth_camera_highlights` is set or Adaptive tone is active with
-`local_contrast_v5`. A V1 upgrade sets the process flag. Reset keeps it
+`local_contrast_v5` or `local_contrast_v6`. A V1 upgrade sets the process flag. Reset keeps it
 and copying adjustments leaves the destination flag alone. Older V2
-recipes default to false. Enabling Adaptive tone selects V5 only on an
+recipes default to false. Enabling Adaptive tone selects V6 only on an
 off-to-on transition. The Camera mapping also runs when no scene gain
 is needed, including during a slider step through zero.
 

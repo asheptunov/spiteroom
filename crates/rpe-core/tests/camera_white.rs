@@ -243,12 +243,17 @@ fn older_camera_edits_opt_in_only_while_a_new_adaptive_tone_is_active() {
         assert!(render(&restored) == original);
     }
     edit.set_adaptive_tone(true);
-    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV5);
+    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV6);
     let saved = edit.to_json().unwrap();
-    assert!(saved.contains("local_contrast_v5"));
+    assert!(saved.contains("local_contrast_v6"));
     assert!(!saved.contains("smooth_camera_highlights"));
     let mut fresh = DevelopSettings::from_json(&saved).unwrap();
     let current = render(&fresh);
+    let mut previous = fresh.clone();
+    previous.adaptive_tone_version = Rev::LocalContrastV5;
+    previous.set_adaptive_tone(true);
+    assert_eq!(previous.adaptive_tone_version, Rev::LocalContrastV5);
+    assert!(render(&previous) == current);
     assert!(jump(&current, &original) > 20);
     fresh.set_adaptive_tone(false);
     assert!(render(&fresh) == original);

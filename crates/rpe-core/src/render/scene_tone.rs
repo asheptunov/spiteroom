@@ -131,6 +131,16 @@ impl Curve {
         self
     }
 
+    pub(super) fn with_controls(
+        self,
+        h: f32,
+        s: f32,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+    ) -> Self {
+        self.anchors.curve(h, s).combined(raw, settings)
+    }
+
     fn for_head(head: &WorkingImage, raw: &DecodedRaw, settings: &DevelopSettings) -> Option<Self> {
         if settings.highlights == 0. && settings.shadows == 0. {
             return None;

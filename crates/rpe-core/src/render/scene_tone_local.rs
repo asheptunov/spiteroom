@@ -93,30 +93,47 @@ impl Field {
     }
 }
 
-pub(in crate::render) struct Guide {
-    field: Arc<Field>,
+#[derive(Clone, Copy)]
+pub(in crate::render) struct Guide<'a> {
+    field: &'a Field,
     origin: (f32, f32),
     scale: [f32; 2],
     strength: f32,
 }
 
-impl Guide {
+impl<'a> Guide<'a> {
     pub(in crate::render) fn prepare(
         head: &WorkingImage,
         raw: &DecodedRaw,
-        cache: &OnceLock<Arc<Field>>,
+        cache: &'a OnceLock<Arc<Field>>,
         curve: Curve,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         let field = if let Some(existing) = cache.get() {
-            Arc::clone(existing)
+            existing
         } else {
             let sampled = Field::sample(raw, curve.anchors.wb, cancel)?;
-            Arc::clone(cache.get_or_init(|| Arc::new(sampled)))
+            cache.get_or_init(|| Arc::new(sampled))
         };
         let (_, _, w, h) = crate::render::roi(raw);
         let dx = field.width as f32 * head.downsample as f32 / w as f32;
         let dy = field.height as f32 * head.downsample as f32 / h as f32;
+        Some(Self {
+            field,
+            origin: head.origin,
+            scale: [dx, dy],
+            strength: Self::strength(curve),
+        })
+    }
+
+    pub(in crate::render) fn for_curve(self, curve: Curve) -> Self {
+        Self {
+            strength: Self::strength(curve),
+            ..self
+        }
+    }
+
+    fn strength(curve: Curve) -> f32 {
         // Bound the steepest compression where the two ramps overlap.
         // Their slope magnitudes are parabolas with these peaks and curvatures.
         let a = curve.lift.max(0.) * 1.5 / 4.6;
@@ -136,18 +153,12 @@ impl Guide {
         // The range kernel below has derivative in [-1/4, 1]. Keep
         // peak * (1 + strength / 4) < 1 to prevent brightness reversals.
         // Leave margin at the bound and favor texture in lifted shadows.
-        let strength = (3.9 * (1. - peak) / peak).clamp(0., 0.85) * weight;
-        Some(Self {
-            field,
-            origin: head.origin,
-            scale: [dx, dy],
-            strength,
-        })
+        (3.9 * (1. - peak) / peak).clamp(0., 0.85) * weight
     }
 
     #[inline]
     fn grid(&self, x: usize, y: usize) -> (usize, usize, f32, f32) {
-        let f = &self.field;
+        let f = self.field;
         let u = ((self.origin.0 + x as f32 + 0.5) * self.scale[0] - 0.5)
             .clamp(0., (f.width - 1) as f32);
         let v = ((self.origin.1 + y as f32 + 0.5) * self.scale[1] - 0.5)
@@ -160,7 +171,7 @@ impl Guide {
     }
 
     pub(in crate::render) fn shoulder(&self, x: usize, y: usize, camera: [f32; 3]) -> [f32; 3] {
-        let f = &self.field;
+        let f = self.field;
         let (i, j, fx, fy) = self.grid(x, y);
         if f.channels.is_empty() {
             return camera;
@@ -191,7 +202,7 @@ impl Guide {
         camera: [f32; 3],
     ) -> [f32; 3] {
         let ev = stops(camera, curve.anchors.wb);
-        let f = &self.field;
+        let f = self.field;
         let (i, j, fx, fy) = self.grid(x, y);
         // Nearby brightnesses share a gain. A wide brightness gap gets
         // very little weight to prevent halos along hard edges.

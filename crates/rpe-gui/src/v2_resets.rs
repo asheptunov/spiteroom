@@ -457,13 +457,14 @@ mod tests {
 
     #[test]
     fn adaptive_tone_history_distinguishes_old_and_new_enables() {
-        use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV5 as Current};
+        use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV6 as Current};
         for revision in [
             Rev::Global,
             Rev::LocalContrast,
             Rev::LocalContrastV2,
             Rev::LocalContrastV3,
             Rev::LocalContrastV4,
+            Rev::LocalContrastV5,
         ] {
             let (mut app, _) = app_in_develop();
             let edit = app.develop.working_mut();

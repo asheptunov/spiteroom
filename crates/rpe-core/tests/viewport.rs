@@ -329,6 +329,14 @@ fn signed_reconstruction_with_haze_and_local_edits_matches_native_export() {
             sharpness: 30.,
             ..Default::default()
         };
+        let mut second = Mask::from_geometry(MaskGeometry::Rect {
+            min: [0.16, 0.11],
+            max: [0.77, 0.76],
+            feather: 0.45,
+        });
+        second.opacity = 0.79;
+        second.adjustments.highlights = 98.;
+        second.adjustments.shadows = -81.;
         let mut s = DevelopSettings {
             spatial_dehaze: true,
             dehaze: 57.,
@@ -341,7 +349,7 @@ fn signed_reconstruction_with_haze_and_local_edits_matches_native_export() {
                 amount: 55.,
                 ..Default::default()
             },
-            masks: vec![mask],
+            masks: vec![mask, second],
             ..settings()
         };
         s.set_adaptive_tone(true);

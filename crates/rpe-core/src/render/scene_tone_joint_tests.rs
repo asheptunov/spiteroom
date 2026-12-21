@@ -73,7 +73,7 @@ fn new_enable_changes_only_opposing_controls_including_split_mask_edits() {
     assert_eq!(current, saved);
     current.set_adaptive_tone(false);
     current.set_adaptive_tone(true);
-    assert_eq!(current.adaptive_tone_version, Revision::LocalContrastV5);
+    assert_eq!(current.adaptive_tone_version, Revision::LocalContrastV6);
 
     for downsample in [1, 3, 6] {
         let params = RenderParams {

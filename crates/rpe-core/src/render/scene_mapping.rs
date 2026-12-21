@@ -63,18 +63,19 @@ impl Analysis {
         raw: &DecodedRaw,
         revision: Revision,
         cancel: Option<&AtomicBool>,
-    ) -> Option<Arc<Plan>> {
+    ) -> Option<&Arc<Plan>> {
         // Undo and redo may switch revisions on the same settings-free head.
         let cache = match revision {
             Revision::Global => &self.global_plan,
             Revision::LocalContrast => &self.plan,
             Revision::LocalContrastV2 => &self.progressive_plan,
-            Revision::LocalContrastV3 | Revision::LocalContrastV4 | Revision::LocalContrastV5 => {
-                &self.weighted_plan
-            }
+            Revision::LocalContrastV3
+            | Revision::LocalContrastV4
+            | Revision::LocalContrastV5
+            | Revision::LocalContrastV6 => &self.weighted_plan,
         };
         if let Some(plan) = cache.get() {
-            return Some(Arc::clone(plan));
+            return Some(plan);
         }
         // A cancelled scan leaves the cache cold. Concurrent renders may
         // finish independently, but only one result is retained.
@@ -82,17 +83,18 @@ impl Analysis {
         if is_cancelled(cancel) {
             return None;
         }
-        Some(Arc::clone(cache.get_or_init(|| Arc::new(plan))))
+        Some(cache.get_or_init(|| Arc::new(plan)))
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Mapping<'a> {
     // Borrow only for X-Trans edits using weighted donors. No evidence plane or
     // per-mask copies, even with AI denoise or a cropped working head.
     source: Option<&'a WorkingImage>,
     curve: Curve,
-    guide: Option<Guide>,
-    reconstruction: Option<Arc<Plan>>,
+    guide: Option<Guide<'a>>,
+    reconstruction: Option<&'a Arc<Plan>>,
     wb: Option<[f32; 3]>,
     mix: f32,
 }
@@ -119,6 +121,17 @@ impl<'a> Mapping<'a> {
         } else if h == 0. && b == 0. {
             return Some(None);
         }
+        Self::build(head, raw, s, short_gains, (h, b), cancel).map(Some)
+    }
+
+    fn build(
+        head: &'a WorkingImage,
+        raw: &DecodedRaw,
+        s: &DevelopSettings,
+        short_gains: Option<[f32; 3]>,
+        (h, b): (f32, f32),
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Self> {
         let mix = smoothstep(0., 1., -h * 0.01);
         let cache = &head.highlight_cache;
         let analysis = match short_gains {
@@ -169,14 +182,14 @@ impl<'a> Mapping<'a> {
         } else {
             None
         };
-        Some(Some(Self {
+        Some(Self {
             source: (wb.is_some() && s.adaptive_tone_version.weighted_donors()).then_some(head),
             wb,
             guide,
             curve,
             reconstruction,
             mix,
-        }))
+        })
     }
 
     #[inline]
@@ -230,6 +243,10 @@ fn roll_off(rgb: [f32; 3], recovery: f32) -> [f32; 3] {
     }
     rgb
 }
+
+#[path = "scene_masks.rs"]
+mod masks;
+pub(super) use masks::{combine_masks, MaskTone};
 
 #[cfg(test)]
 mod tests {
@@ -355,3 +372,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "scene_masks_tests.rs"]
+mod mask_tests;

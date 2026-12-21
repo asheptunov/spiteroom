@@ -39,6 +39,8 @@ pub enum AdaptiveToneVersion {
     LocalContrastV4,
     /// Keep joint recovery and smooth over-white colors in the built-in Camera profile.
     LocalContrastV5,
+    /// Sum covered Highlights and Shadows before calculating the scene gain.
+    LocalContrastV6,
 }
 
 impl AdaptiveToneVersion {
@@ -47,7 +49,10 @@ impl AdaptiveToneVersion {
     }
 
     pub(crate) fn joint_recovery(self) -> bool {
-        matches!(self, Self::LocalContrastV4 | Self::LocalContrastV5)
+        matches!(
+            self,
+            Self::LocalContrastV4 | Self::LocalContrastV5 | Self::LocalContrastV6
+        )
     }
 
     pub(crate) fn progressive_recovery(self) -> bool {
@@ -1204,7 +1209,7 @@ impl DevelopSettings {
             self.adaptive_tone_version = AdaptiveToneVersion::Global;
         } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
             self.adaptive_tone = true;
-            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV5;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV6;
         }
     }
 

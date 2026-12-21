@@ -75,8 +75,16 @@ brighter and some lifted shadows can look darker than in earlier edits. The
 deepest shadows keep their full lift and true black stays black. Moving just
 one slider keeps the same scene gain.
 
-The renderer sums the global and masked values before evaluating this
-interaction. In `local_contrast_v4` and `local_contrast_v5`, each control
+Where masks overlap, the renderer now adds up Highlights and Shadows
+before it applies the tone curve. For example, two masks with Highlights
+at −100 and +100 cancel wherever both fully cover the photo. At 50%
+opacity, the first mask contributes −50. Feathering reduces the effect
+in the same way. The renderer limits each combined control to its slider
+range after adding the global setting and all mask contributions.
+
+This behavior starts with `local_contrast_v6`. Earlier revisions calculate
+each mask against the global edit and blend the resulting color changes.
+From `local_contrast_v4` onward, each control
 reduces the opposing adjustment by up to a fifth. As the product of the
 two slider amounts rises, the local contrast guide regains weight within
 its existing slope bound.

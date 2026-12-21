@@ -1,0 +1,122 @@
+use super::super::{
+    tests::{synth_raw, XTRANS},
+    CpuRenderer,
+};
+use crate::{
+    AdaptiveToneVersion as Rev, DevelopSettings, Mask, MaskGeometry, Profile, RenderParams,
+    Renderer,
+};
+
+fn mask(highlights: f32, shadows: f32, opacity: f32) -> Mask {
+    let mut m = Mask::from_geometry(MaskGeometry::Rect {
+        min: [0.; 2],
+        max: [1.; 2],
+        feather: 0.,
+    });
+    m.adjustments.highlights = highlights;
+    m.adjustments.shadows = shadows;
+    m.opacity = opacity;
+    m
+}
+
+#[test]
+fn covered_controls_share_the_global_curve_and_clip_only_after_summing() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let mut raw = synth_raw(360, 72, 65535, [1.; 4], None, |x, y| {
+            let t = -12. + ((x + y % 3) / 6) as f32 * 0.22;
+            (65535. * t.exp2()) as u16
+        });
+        if pattern == XTRANS {
+            raw.metadata.cfa_pattern = XTRANS.into();
+            raw.metadata.black_levels = vec![0.; 36];
+        }
+        let mut edit = DevelopSettings::default();
+        edit.upgrade_process();
+        edit.set_adaptive_tone(true);
+        assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV6);
+        let mut old = edit.clone();
+        old.adaptive_tone_version = Rev::LocalContrastV5;
+        old.masks = vec![mask(100., 0., 1.), mask(-100., 0., 1.)];
+        let mut saved = DevelopSettings::from_json(&old.to_json().unwrap()).unwrap();
+        saved.set_adaptive_tone(true);
+        assert_eq!(saved, old);
+        let render =
+            |e: &DevelopSettings| cpu.render(&raw, e, &RenderParams::full()).unwrap().image;
+        assert!(render(&old) != render(&edit));
+        saved.set_adaptive_tone(false);
+        saved.set_adaptive_tone(true);
+        assert!(render(&saved) == render(&edit));
+        for (profile, wide) in [
+            (Profile::Camera, false),
+            (Profile::Linear, false),
+            (Profile::Linear, true),
+        ] {
+            edit.set_profile(profile);
+            if wide {
+                assert!(edit.set_working_space(crate::color::WorkingSpace::LinearProPhoto));
+            }
+            for downsample in [1, 3] {
+                let params = RenderParams {
+                    downsample,
+                    region: None,
+                };
+                let head = cpu
+                    .working_image_for_settings(&raw, &params, &edit, None)
+                    .unwrap();
+                let render = |settings: &DevelopSettings| {
+                    cpu.render_working(&head, &raw, settings, None).unwrap()
+                };
+                for (global, expected, masks) in [
+                    (
+                        (0., 0.),
+                        (-100., 100.),
+                        vec![mask(-100., 0., 1.), mask(0., 100., 1.)],
+                    ),
+                    (
+                        (0., 0.),
+                        (-50., 25.),
+                        vec![mask(-100., 0., 0.5), mask(0., 100., 0.25)],
+                    ),
+                    (
+                        (100., -50.),
+                        (-100., 100.),
+                        vec![mask(-100., 80., 1.), mask(-100., 90., 1.)],
+                    ),
+                    (
+                        (-60., 40.),
+                        (-80., 60.),
+                        vec![mask(-100., 100., 1.), mask(80., -80., 1.)],
+                    ),
+                    (
+                        (0., 0.),
+                        (0., 0.),
+                        vec![mask(100., -100., 1.), mask(-100., 100., 1.)],
+                    ),
+                    ((0., 0.), (50., -50.), vec![mask(100., -100., 0.5)]),
+                ] {
+                    let reference = DevelopSettings {
+                        highlights: expected.0,
+                        shadows: expected.1,
+                        ..edit.clone()
+                    };
+                    let target = render(&reference);
+                    let mut local = DevelopSettings {
+                        highlights: global.0,
+                        shadows: global.1,
+                        masks,
+                        ..edit.clone()
+                    };
+                    for _ in 0..2 {
+                        assert!(
+                            render(&local) == target,
+                            "{pattern} {:?} {downsample} {global:?} {expected:?}",
+                            edit.profile
+                        );
+                        local.masks.reverse();
+                    }
+                }
+            }
+        }
+    }
+}

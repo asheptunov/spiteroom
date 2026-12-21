@@ -1526,6 +1526,7 @@ struct LocalPass<'a> {
     /// can be applied together, ahead of tone curves and the SDR boundary.
     linear_exposure: f32,
     scene: Option<scene_mapping::Mapping<'a>>,
+    tone_amounts: [f32; 2],
     /// `[0,1]` coverage per working pixel (see [`crate::mask`]).
     coverage: Vec<f32>,
     opacity: f32,
@@ -1573,15 +1574,20 @@ impl<'a> LocalPass<'a> {
             return None;
         }
         let calib = pipeline.calib;
-        let scene = scene_mapping::Mapping::prepare(
-            working,
-            raw,
-            settings,
-            pipeline.short_gains,
-            Some((a.highlights, a.shadows)),
-            cancel,
-        )?;
-        let (hi, sh) = if scene.is_some() {
+        let combine = scene_mapping::combine_masks(settings);
+        let scene = if combine {
+            None
+        } else {
+            scene_mapping::Mapping::prepare(
+                working,
+                raw,
+                settings,
+                pipeline.short_gains,
+                Some((a.highlights, a.shadows)),
+                cancel,
+            )?
+        };
+        let (hi, sh) = if combine || scene.is_some() {
             (0., 0.)
         } else {
             (a.highlights, a.shadows)
@@ -1656,6 +1662,7 @@ impl<'a> LocalPass<'a> {
             spatial_dehaze,
             linear_exposure,
             scene,
+            tone_amounts: [a.highlights, a.shadows],
             coverage,
             opacity: m.opacity.clamp(0.0, 1.0),
             wb: (a.temp != 0.0 || a.tint != 0.0).then(|| local_wb_gains(a.temp, a.tint)),
@@ -2639,6 +2646,16 @@ fn develop_display(
     }
 
     drop(pre_local_disp);
+    let Some(masks) = scene_mapping::MaskTone::prepare(
+        working,
+        raw,
+        settings,
+        pipeline.short_gains,
+        &locals,
+        cancel,
+    ) else {
+        return Ok(None);
+    };
     // Older sRGB recipes replace an already adjusted display pixel.
     // Current edits resolve Noise before any tone or color adjustments.
     let noise_first = pipeline.working_space == color::WorkingSpace::LinearProPhoto
@@ -2664,10 +2681,17 @@ fn develop_display(
                 .sum();
             h.sample(ox, oy, delta)
         });
+        let masked;
+        let scene = if let Some(masks) = &masks {
+            masked = masks.at(oy * out_w + ox, raw, settings);
+            masked.as_ref()
+        } else {
+            scene.as_ref()
+        };
         if pipeline.working_space == color::WorkingSpace::LinearProPhoto {
-            return pipeline.wide_pixel(working, (ox, oy), cam, scene.as_ref(), sample, &locals);
+            return pipeline.wide_pixel(working, (ox, oy), cam, scene, sample, &locals);
         }
-        let global = pipeline.apply(ox, oy, cam, scene.as_ref(), sample);
+        let global = pipeline.apply(ox, oy, cam, scene, sample);
         let mut disp = global;
         for pass in &locals {
             let c = pass.coverage[oy * out_w + ox] * pass.opacity;
@@ -2684,7 +2708,7 @@ fn develop_display(
                     });
                 } else if let Some(noise) = legacy_noise {
                     let noise_cam = denoised_camera_pixel(working, noise, ox, oy);
-                    let noise_disp = pipeline.apply(ox, oy, noise_cam, scene.as_ref(), sample);
+                    let noise_disp = pipeline.apply(ox, oy, noise_cam, scene, sample);
                     disp = std::array::from_fn(|i| disp[i] + (noise_disp[i] - disp[i]) * c);
                 }
                 disp = pass.apply(disp, c);

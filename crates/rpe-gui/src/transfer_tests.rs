@@ -263,6 +263,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         Rev::LocalContrastV2,
         Rev::LocalContrastV3,
         Rev::LocalContrastV4,
+        Rev::LocalContrastV5,
     ] {
         let mut previous = local.clone();
         previous.adaptive_tone_version = revision;
@@ -280,7 +281,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     );
     dst.smooth_camera_highlights = false;
     paste(&local, &mut dst);
-    assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV5);
+    assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV6);
     assert!(!dst.smooth_camera_highlights);
 }
 
