@@ -5,7 +5,9 @@ use crate::{denoise::DenoisePlanes, DecodedRaw, DevelopSettings};
 use std::sync::{atomic::AtomicBool, Arc, Weak};
 
 /// One native camera head and its whole-ROI denoise guide. The guide has
-/// five quarter-scale f32 planes, so a 50 MP photo retains about 60 MiB.
+/// five quarter-scale f32 planes plus at most one stronger Color pair.
+/// A 50 MP photo retains about 60 MiB for the guide, or 84 MiB with
+/// the pair. Pair buffers above 32 MiB are used only for their render.
 /// When the rectangle changes, move the guide and drop the previous RGB
 /// buffer before building its replacement. No asset history is retained.
 #[derive(Default)]

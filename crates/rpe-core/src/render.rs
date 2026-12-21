@@ -447,6 +447,14 @@ impl WorkingImage {
     pub fn camera_rgb(&self) -> &[[f32; 3]] {
         &self.cam
     }
+
+    /// Native guide buffers held by this head in bytes, including the
+    /// optional stronger Color pair. Excludes temporary and in-flight data.
+    pub fn native_guide_bytes(&self) -> usize {
+        self.denoise
+            .as_ref()
+            .map_or(0, denoise::DenoisePlanes::retained_bytes)
+    }
 }
 
 /// A cached, edit-invariant full-resolution linear camera-RGB denoise plate.

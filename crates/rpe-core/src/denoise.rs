@@ -4,8 +4,8 @@
 //! The settings-free render head retains full-roi quarter-resolution raw
 //! `Y/Cr/Cb` planes plus the exact legacy Color-25 filtered Cr/Cb targets.
 //! The tail applies the chosen amounts: Color 0 bypasses recombination, 25
-//! reuses the legacy targets byte-for-byte, values above 25 build one stronger
-//! target per render, and positive Luminance builds one filtered Y target.
+//! reuses the legacy targets byte-for-byte, values above 25 can reuse one
+//! stronger target, and positive Luminance builds one filtered Y target.
 //! No full-resolution duplicate camera buffer is allocated.
 //!
 //! Both controls run in as-shot-neutralized linear camera RGB before white
@@ -20,6 +20,7 @@ use rayon::prelude::*;
 use crate::calibration::Calibration;
 
 mod chroma;
+mod stronger;
 pub(crate) use chroma::Tuning as ChromaTuning;
 
 /// Full-res pixels per quarter-res plane sample (per axis).
@@ -46,6 +47,7 @@ pub(crate) struct DenoisePlanes {
     raw_cb: Vec<f32>,
     default_cr: Vec<f32>,
     default_cb: Vec<f32>,
+    stronger: stronger::Cache,
     /// As-shot WB gains `[r, b]` (relative to green). In raw camera RGB the
     /// neutral axis is *not* R=G=B — a gray object sits at ~(1/wbr, 1, 1/wbb)
     /// — so decomposing there misfiles luma noise as chroma (it then becomes
@@ -126,6 +128,7 @@ impl DenoisePlanes {
             raw_cb,
             default_cr,
             default_cb,
+            stronger: stronger::Cache::default(),
             wb,
         })
     }
@@ -168,8 +171,7 @@ pub(crate) struct DenoiseApply<'a> {
     edge_guard: Option<chroma::EdgeGuard>,
     color_amount: f32,
     color_strength: f32,
-    stronger_cr: Option<Vec<f32>>,
-    stronger_cb: Option<Vec<f32>>,
+    stronger: Option<stronger::Pair>,
     luma_amount: f32,
     luma_target: Option<Vec<f32>>,
 }
@@ -182,6 +184,17 @@ impl<'a> DenoiseApply<'a> {
         calib: &Calibration,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
+        Self::prepare_scoped(planes, color_nr, luma_nr, calib, true, cancel)
+    }
+
+    pub(crate) fn prepare_scoped(
+        planes: &'a DenoisePlanes,
+        color_nr: f32,
+        luma_nr: f32,
+        calib: &Calibration,
+        retain: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Self> {
         if is_cancelled(cancel) {
             return None;
         }
@@ -189,31 +202,13 @@ impl<'a> DenoiseApply<'a> {
         let luma_amount = effective_luma_amount(luma_nr);
         let base = calib.chroma_nr_strength.clamp(0.0, 1.0);
 
-        let (stronger_cr, stronger_cb) = if color_amount > 25.0 && base > 0.0 {
+        let stronger = if color_amount > 25.0 && base > 0.0 {
             let scale = color_amount / 25.0;
             let radius = (calib.chroma_nr_radius * scale).round().max(1.0) as usize;
             let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
-            let cr = guided_filter(
-                &planes.y,
-                &planes.raw_cr,
-                planes.qw,
-                planes.qh,
-                radius,
-                eps,
-                cancel,
-            )?;
-            let cb = guided_filter(
-                &planes.y,
-                &planes.raw_cb,
-                planes.qw,
-                planes.qh,
-                radius,
-                eps,
-                cancel,
-            )?;
-            (Some(cr), Some(cb))
+            Some(planes.stronger_target(radius, eps, retain, cancel)?)
         } else {
-            (None, None)
+            None
         };
         if is_cancelled(cancel) {
             return None;
@@ -241,8 +236,7 @@ impl<'a> DenoiseApply<'a> {
             } else {
                 base
             },
-            stronger_cr,
-            stronger_cb,
+            stronger,
             luma_amount,
             luma_target,
         })
@@ -258,8 +252,7 @@ impl<'a> DenoiseApply<'a> {
         let p = self.planes;
         let mut cam = cam;
         if self.color_amount > 0.0 && self.color_strength > 0.0 {
-            let cr_plane = self.stronger_cr.as_deref().unwrap_or(&p.default_cr);
-            let cb_plane = self.stronger_cb.as_deref().unwrap_or(&p.default_cb);
+            let [cr_plane, cb_plane] = self.color_planes();
             let cr = p.sample_plane(cr_plane, x, y);
             let cb = p.sample_plane(cb_plane, x, y);
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);

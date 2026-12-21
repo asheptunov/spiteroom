@@ -72,8 +72,7 @@ impl DenoiseApply<'_> {
         let filter = |plane: &[f32]| guided_filter(&p.y, plane, p.qw, p.qh, radius, eps, cancel);
         let mut cr = filter(&p.raw_cr)?;
         let mut cb = filter(&p.raw_cb)?;
-        let base_r = pass.stronger_cr.as_deref().unwrap_or(&p.default_cr);
-        let base_b = pass.stronger_cb.as_deref().unwrap_or(&p.default_cb);
+        let [base_r, base_b] = pass.color_planes();
         for y in 0..p.qh {
             if is_cancelled(cancel) {
                 return None;
@@ -104,8 +103,8 @@ impl DenoiseApply<'_> {
                 cb[k] = base_b[k] + amount * (cb[k] - base_b[k]);
             }
         }
-        pass.stronger_cr = Some(cr);
-        pass.stronger_cb = Some(cb);
+        // The smoothness blend belongs to this render only.
+        pass.stronger = Some(std::sync::Arc::new([cr, cb]));
         Some(pass)
     }
 

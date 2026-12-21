@@ -130,19 +130,26 @@ impl<'a> ManualNr<'a> {
         let color = local.unwrap_or(settings.color_nr);
         let luma = local.unwrap_or(settings.luma_nr);
         let wb = planes.neutral_gains();
+        // Masks may borrow a matching target but never replace the global one.
+        let prepare = |luma| {
+            denoise::DenoiseApply::prepare_scoped(
+                planes,
+                color,
+                luma,
+                calib,
+                local.is_none(),
+                cancel,
+            )
+        };
         let (pass, luma) = match settings.process_version {
-            ProcessVersion::V1 => (
-                denoise::DenoiseApply::prepare(planes, color, luma, calib, cancel)?,
-                None,
-            ),
+            ProcessVersion::V1 => (prepare(luma)?, None),
             ProcessVersion::V2 => {
-                let pass = denoise::DenoiseApply::prepare(planes, color, 0., calib, cancel)?
-                    .tune_color(
-                        raw.metadata.iso,
-                        denoise::ChromaTuning::new(settings, local),
-                        calib,
-                        cancel,
-                    )?;
+                let pass = prepare(0.)?.tune_color(
+                    raw.metadata.iso,
+                    denoise::ChromaTuning::new(settings, local),
+                    calib,
+                    cancel,
+                )?;
                 let controls = Luminance::new(settings, local);
                 let delta = if controls.amount > 0. {
                     let origin = (head.origin.0 as usize, head.origin.1 as usize);

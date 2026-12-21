@@ -198,11 +198,18 @@ before white balance and exposure. V1 skips NR on block-average previews.
 V2 approximates the full filter at each preview scale. Judge fine detail
 at 100% zoom.
 
-The cached head retains five quarter-resolution scalar planes
-over the full sensor roi: raw `Y/Cr/Cb` plus the exact guided-filtered Cr/Cb
-targets used by the former automatic Color-25 pass. A 50MP frame therefore
-keeps roughly 15MP scalar values, not a full-resolution camera-RGB duplicate.
-Plane sample (0,0) stays anchored to the full roi even for region heads.
+The native head retains five quarter-resolution scalar planes across the
+active sensor area. These hold raw `Y/Cr/Cb` and the exact guided Cr/Cb
+targets used at Color 25. Plane sample (0,0) stays anchored to the active
+area even for region heads.
+
+Above Color 25, both processes reuse one additional guided Cr/Cb pair
+on the same guide if the rounded radius and epsilon bits match. A native
+pan moves the pair with the guide. Local Noise can read a matching pair
+without replacing it. Color Smoothness blends into separate scratch space.
+A 50 MP frame uses about 60 MiB for the five planes and an additional
+24 MiB with the pair. Pairs above 32 MiB are processed without retention.
+Concurrent renders may still hold a previous pair until they finish.
 
 For new V2 Bayer and X-Trans edits, the full-resolution head averages signed
 samples after per-site black subtraction when it builds the Color guide.
@@ -214,9 +221,9 @@ own reconstructed pixels and have no native guide.
 
 In V1 the settings-dependent tail prepares one application object per render. Color
 0 bypasses recombination; 0–25 blends toward the retained target, with 25
-using the legacy target, sampling, and arithmetic byte-for-byte. Above 25, the
-tail guided-filters retained raw Cr/Cb once with proportionally larger
-radius/epsilon, then blends without overshoot. Luminance above 0 guided-filters
+using the legacy target, sampling, and arithmetic byte-for-byte. Above 25,
+a cache miss filters raw Cr/Cb with proportionally larger radius and
+epsilon before blending without overshoot. Luminance above 0 guided-filters
 retained Y against itself once, moves each full-resolution pixel's luminance
 toward that target, and adds the same neutralized-space delta to R/G/B so
 chroma and visible edges remain stable. Color runs first, then Luminance.

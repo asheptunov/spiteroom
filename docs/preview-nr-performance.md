@@ -73,6 +73,10 @@ headless probe does not simulate gestures or measure native refinements.
   measures time until return and is null if the render finished first.
   `cancelled` records whether the renderer stopped without producing a frame.
   `resume` replays the initial edit and verifies its RGBA digest in memory.
+- `native_guide_bytes` measures the current head's native guide buffers
+  after each ordinary render, including a retained pair for Color above 25.
+  It is zero at reduced resolution. The pair adds up to 32 MiB per native
+  head. A larger pair is used only during rendering.
 - `rss_before`, `rss_end` and `rss_peak` are process physical memory in bytes,
   sampled around decode, head creation and ordinary renders and about every
   5 ms during those operations. Unavailable readings are null. Short spikes
