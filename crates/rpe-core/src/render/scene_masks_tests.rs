@@ -13,6 +13,7 @@ fn mask(highlights: f32, shadows: f32, opacity: f32) -> Mask {
         max: [1.; 2],
         feather: 0.,
     });
+    m.components[0].anchor = Some(Default::default());
     m.adjustments.highlights = highlights;
     m.adjustments.shadows = shadows;
     m.opacity = opacity;
