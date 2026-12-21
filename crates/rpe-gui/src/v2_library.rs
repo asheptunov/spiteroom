@@ -8,7 +8,7 @@ pub(crate) mod albums;
 mod history;
 pub(crate) use history::{capture, gallery_action, gallery_actions, record};
 #[path = "v2_library_filter.rs"]
-mod filter;
+pub(crate) mod filter;
 #[path = "v2_library_review.rs"]
 mod review;
 #[path = "v2_library_select.rs"]

@@ -76,10 +76,24 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
         // entire subtree to the scope when its row or column changes.
         ui.scope_builder(egui::UiBuilder::new().id(panel.with(("scope", i))), |ui| {
             if n > 1 {
-                let r = ui
-                    .add(
-                        egui::Label::new(format!("{} scope", labels[i])).sense(egui::Sense::drag()),
+                // Give the draggable handle its own accessible name. The
+                // matching toggle already uses the short label.
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let ink = ui.visuals().text_color();
+                let text = ui.painter().layout_no_wrap(labels[i].into(), font, ink);
+                let (slot, r) = ui.allocate_exact_size(
+                    vec2(ui.available_width(), text.size().y),
+                    egui::Sense::drag(),
+                );
+                ui.painter_at(slot).galley(slot.left_top(), text, ink);
+                r.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Label,
+                        ui.is_enabled(),
+                        format!("Move {} scope", labels[i]),
                     )
+                });
+                let r = r
                     .on_hover_cursor(egui::CursorIcon::Grab)
                     .on_hover_text("Drag the label to another scope to swap positions");
                 if r.drag_started() {
@@ -273,6 +287,8 @@ mod tests {
         h.get_by_label(split).click();
         h.run_steps(4);
         h.get_by_label("Stack scopes");
+        let drag = h.get_by_label("Move Waveform scope").rect();
+        assert!(drag.height() < 30., "{drag:?}");
     }
 
     #[test]

@@ -54,7 +54,7 @@ fn rename(ui: &mut Ui, buffer: &mut String, id: Id, name: &str) -> Option<Rename
         [width, 34.],
         v2::field(buffer)
             .id(id)
-            .desired_width((width - 22.).max(1.)),
+            .desired_width((width - 32.).max(1.)),
     );
     // Wait for the field to exist in the accessibility tree before moving focus.
     if ui.data_mut(|d| d.remove_temp::<bool>(id.with("focus")).unwrap_or(false)) {
@@ -133,7 +133,7 @@ fn snapshots(app: &mut RpeApp, ui: &mut Ui) {
         ui.add_sized(
             [width, 34.],
             v2::field(&mut app.snapshot_name_input)
-                .desired_width((width - 22.).max(1.))
+                .desired_width((width - 32.).max(1.))
                 .hint_text("Snapshot name"),
         );
         if v2::icon(ui, "Create snapshot", "plus").clicked() {

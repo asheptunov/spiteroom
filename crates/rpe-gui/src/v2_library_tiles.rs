@@ -169,6 +169,9 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                                     sweep::Items::Gallery(sections),
                                 ) {
                                     let open = select::opens(ui, &response, id, false);
+                                    crate::cull_toast::action(ui.ctx(), || {
+                                        if open { "Open photo" } else { "Select photo" }.into()
+                                    });
                                     app.on_thumb_click(
                                         ui,
                                         id,
@@ -329,6 +332,7 @@ pub(super) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
             let cell = vec2(ui.available_width().max(36.), h);
             let response = tile(app, ui, id, cell, None);
             if sweep::activate(app, ui, &response, id, sweep::Items::Strip(&ids)) {
+                crate::cull_toast::action(ui.ctx(), || "Switch photo".into());
                 app.on_thumb_click(ui, id, &ids, false);
             }
         }

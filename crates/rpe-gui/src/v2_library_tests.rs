@@ -44,7 +44,8 @@ fn filter_lens_cycles_star_comparisons_and_unrated() {
     assert_eq!(h.state().visible_asset_ids(), ids[..3]);
     click(&mut h, "Unrated");
     assert_eq!(h.state().visible_asset_ids(), [ids[0]]);
-    click(&mut h, "Clear filters");
+    h.get_all_by_label("Reset").next().unwrap().click();
+    h.run();
     assert_eq!(h.state().visible_asset_ids(), ids);
 }
 
@@ -65,7 +66,8 @@ fn filter_lens_combines_flags_colors_and_tags() {
     click(&mut h, "Unflagged");
     click(&mut h, "Unlabeled");
     assert_eq!(h.state().visible_asset_ids(), [ids[3]]);
-    click(&mut h, "Clear filters");
+    h.get_all_by_label("Reset").next().unwrap().click();
+    h.run();
     assert_eq!(h.state().visible_asset_ids(), ids);
     h.get(
         By::new()
@@ -268,6 +270,20 @@ fn filter_sections_change_sort_and_group_direction() {
         h.state().browse.grouping(),
         (Some(GroupBy::Folder), SortOrder::Desc)
     );
+    h.get_all_by_label("Reset").nth(1).unwrap().click();
+    h.run();
+    assert_eq!(
+        h.state().browse.sort(),
+        (SortKey::CaptureTime, SortOrder::Asc)
+    );
+    assert_eq!(h.state().browse.grouping().0, Some(GroupBy::Folder));
+    click(&mut h, "Picked");
+    let context = h.ctx.clone();
+    filter::prepare(h.state(), &context);
+    context.data_mut(|d| d.insert_temp(egui::Id::new("gallery filter reset").with("all"), true));
+    h.step();
+    assert_eq!(h.state().browse.grouping(), (None, SortOrder::Asc));
+    assert!(!h.state().browse.cull_filter().is_active());
 }
 
 #[test]

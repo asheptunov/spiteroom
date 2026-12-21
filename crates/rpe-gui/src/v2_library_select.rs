@@ -128,6 +128,14 @@ pub(super) fn collection(
         select_groups(app, groups, group, m.shift, m.command);
         // Two collections can share a cover photo.
         open = opens(ui, response, response.id.value() as i64, true);
+        crate::cull_toast::action(ui.ctx(), || {
+            if open {
+                "Open collection"
+            } else {
+                "Select collection"
+            }
+            .into()
+        });
     }
     response.context_menu(|ui| {
         crate::v2::menu(ui);

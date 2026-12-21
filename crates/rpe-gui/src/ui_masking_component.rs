@@ -186,8 +186,8 @@ impl RpeApp {
                 }
             } else {
                 changed |= self.mask_tool_controls(ui, idx, ci, fine);
+                ui.separator();
             }
-            ui.separator();
             changed |= tools::refine(
                 ui,
                 &mut self.develop.working_mut().masks[idx].components[ci].range,

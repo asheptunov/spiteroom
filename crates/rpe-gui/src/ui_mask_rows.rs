@@ -70,12 +70,20 @@ pub(super) fn list(
     let mut target = None;
     let mut child = None;
     let pointer = ui.ctx().pointer_latest_pos();
-    ui.spacing_mut().scroll.floating_allocated_width = 15.;
+    let editing = active.filter(|&i| i < count && editor && app.mask_edit().is_some());
+    let available = ui.available_height();
+    let list_height = if editing.is_some() {
+        available * 0.46
+    } else {
+        available - ui.spacing().interact_size.y - ui.spacing().item_spacing.y
+    };
+    ui.spacing_mut().scroll.floating_allocated_width = 0.;
     egui::ScrollArea::vertical()
         .id_salt("mask list")
         .auto_shrink([false, true])
-        .max_height((ui.available_height() * 0.46).max(58.))
+        .max_height(list_height.max(48.))
         .show(ui, |ui| {
+            crate::v2::scroll_inset(ui);
             for index in 0..count {
                 let selected = active == Some(index) && app.mask_edit().is_some();
                 let mask = &app.develop.working().masks[index];
@@ -256,12 +264,13 @@ pub(super) fn list(
             edit.show_overlay = enabled;
         }
     }
-    if let Some(index) = active.filter(|&i| i < count && editor && app.mask_edit().is_some()) {
+    if let Some(index) = editing {
         egui::ScrollArea::vertical()
             .id_salt("mask settings")
             .auto_shrink([false, true])
             .max_height(ui.available_height().max(64.))
             .show(ui, |ui| {
+                crate::v2::scroll_inset(ui);
                 app.masking_active_mask_editor(ui, index, subject, app.subject.is_busy(), action);
             });
     }

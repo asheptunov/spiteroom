@@ -45,21 +45,101 @@ fn direction(ui: &mut egui::Ui, order: &mut SortOrder) {
     }
 }
 
+fn reset_id() -> egui::Id {
+    egui::Id::new("gallery filter reset")
+}
+
+fn dirty(app: &RpeApp) -> [bool; 3] {
+    let defaults = crate::library_browse::LibraryBrowse::default();
+    [
+        app.browse.cull_filter().is_active() || app.browse.rating_op() != defaults.rating_op(),
+        app.browse.sort() != defaults.sort(),
+        app.browse.grouping() != defaults.grouping(),
+    ]
+}
+
+pub(crate) fn prepare(app: &RpeApp, ctx: &egui::Context) {
+    let enabled = dirty(app).contains(&true);
+    ctx.data_mut(|d| d.insert_temp(reset_id(), enabled));
+}
+
+pub(crate) fn header(ui: &mut egui::Ui) {
+    let enabled = ui.data(|d| d.get_temp::<bool>(reset_id()).unwrap_or(false));
+    if ui
+        .add_enabled(
+            enabled,
+            egui::Button::new(crate::v2::destructive(ui, "Reset")),
+        )
+        .on_hover_text("Reset filters, sort order and grouping")
+        .clicked()
+    {
+        ui.data_mut(|d| d.insert_temp(reset_id().with("all"), true));
+    }
+}
+
+fn section(
+    ui: &mut egui::Ui,
+    title: &str,
+    enabled: bool,
+    body: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let mut reset = false;
+    crate::v2::section_action(
+        ui,
+        title,
+        title == "Filter",
+        |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(32.);
+                reset = ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(crate::v2::destructive(ui, "Reset")),
+                    )
+                    .on_hover_text(match title {
+                        "Sort" => "Sort by capture time, earliest first",
+                        "Group" => "Remove grouping",
+                        _ => "Show all photos in this view",
+                    })
+                    .clicked();
+            });
+        },
+        body,
+    );
+    reset
+}
+
+fn restore(app: &mut RpeApp, reset: [bool; 3]) {
+    let defaults = crate::library_browse::LibraryBrowse::default();
+    if reset[0] {
+        app.browse.set_rating_op(defaults.rating_op());
+        app.set_cull_filter(CullFilter::default());
+        app.review.pair = None;
+    }
+    if reset[1] {
+        let (key, order) = defaults.sort();
+        app.set_sort(key, order);
+    }
+    if reset[2] {
+        let (key, order) = defaults.grouping();
+        app.set_group_by(key);
+        app.set_group_order(order);
+    }
+    if reset.contains(&true) {
+        keep_visible(app);
+    }
+}
+
 pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
     ui.spacing_mut().button_padding.x = 6.;
     ui.spacing_mut().item_spacing.x = 4.;
-    crate::v2::section(ui, "Filter", true, |ui| filters(app, ui));
-    if ui
-        .add_enabled(
-            app.browse.cull_filter().is_active(),
-            egui::Button::new("Clear filters"),
-        )
-        .clicked()
-    {
-        app.set_cull_filter(CullFilter::default());
-    }
-    ui.separator();
-    crate::v2::section(ui, "Sort", false, |ui| {
+    let enabled = dirty(app);
+    let all = ui
+        .data_mut(|d| d.remove_temp::<bool>(reset_id().with("all")))
+        .unwrap_or(false);
+    let mut reset = [false; 3];
+    reset[0] = section(ui, "Filter", enabled[0], |ui| filters(app, ui));
+    reset[1] = section(ui, "Sort", enabled[1], |ui| {
         let (mut key, mut order) = app.browse.sort();
         ui.horizontal_wrapped(|ui| {
             for k in SortKey::ALL {
@@ -74,8 +154,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
         }
     });
     if !app.review.collections || app.browse.library_filter().is_some() {
-        ui.separator();
-        crate::v2::section(ui, "Group", false, |ui| {
+        reset[2] = section(ui, "Group", enabled[2], |ui| {
             let (mut key, mut order) = app.browse.grouping();
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut key, None, "None");
@@ -94,4 +173,5 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
             }
         });
     }
+    restore(app, if all { enabled } else { reset });
 }

@@ -50,7 +50,7 @@ pub(crate) fn lens_settings(ui: &mut Ui, clipping: impl FnOnce(&mut Ui)) {
     super::toggle(ui, &mut o.colorblind, "Colorblind mode")
         .on_hover_text("Adds distinguishing marks to color labels.");
     super::toggle(ui, &mut o.action_feedback, "Show recent actions").on_hover_text(
-        "Briefly show the last control or shortcut you used. Useful when recording the screen.",
+        "Briefly show edits, navigation and keyboard shortcuts. Useful when recording the screen.",
     );
     ui.horizontal(|ui| {
         ui.label("Mask coverage color");
@@ -87,7 +87,10 @@ pub(crate) fn lens_settings(ui: &mut Ui, clipping: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.label("Panel layout");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Reset panel layout").clicked() {
+            if ui
+                .button(crate::v2::destructive(ui, "Reset panel layout"))
+                .clicked()
+            {
                 crate::v2_glass::PanelLayout::default().restore(ui.ctx());
                 crate::v2_glass::close(ui.ctx());
             }

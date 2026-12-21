@@ -29,8 +29,13 @@ pub(crate) use controls::{
 #[path = "v2_segments.rs"]
 mod segments;
 pub(crate) use segments::{channels, segment, segment_icons};
+// Keep the rail outside the controls even before overflow begins.
+pub(crate) fn scroll_inset(ui: &mut Ui) {
+    ui.set_width((ui.available_width() - 15.).max(1.));
+}
+
 pub(crate) fn field<'a>(text: &'a mut dyn egui::TextBuffer) -> egui::TextEdit<'a> {
-    egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(11, 7))
+    egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(16, 7))
 }
 pub(crate) fn destructive(ui: &Ui, label: &str) -> egui::RichText {
     let text = egui::RichText::new(label);
@@ -172,6 +177,9 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
                     v2_library::gallery_actions(app)
                 };
                 crate::v2_develop::resets::availability(app, &ctx);
+                if !photo {
+                    v2_library::filter::prepare(app, &ctx);
+                }
                 let clicked = v2_glass::show(
                     ui,
                     photo,

@@ -290,6 +290,15 @@ fn slider_with_clamping(
         *value = default;
         changed = true;
     }
+    if changed {
+        crate::cull_toast::action(ui.ctx(), || {
+            let number = format!("{value:.2}");
+            format!(
+                "Set {label} to {}",
+                number.trim_end_matches('0').trim_end_matches('.')
+            )
+        });
+    }
     (changed, resp)
 }
 

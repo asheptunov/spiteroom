@@ -187,14 +187,25 @@ fn activation(event: &egui::output::OutputEvent) -> Option<&str> {
         .filter(|s| !s.is_empty() && s.chars().count() <= 56 && !s.contains(['\n', '\\', '/']))
 }
 
+/// Prefer the interaction's meaning to a thumbnail caption or anonymous value.
+pub(crate) fn action(ctx: &egui::Context, text: impl FnOnce() -> String) {
+    if enabled(ctx) {
+        let text = text();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("action description"), text));
+    }
+}
+
 pub(crate) fn finish_frame(app: &mut RpeApp, ctx: &egui::Context) {
     if enabled(ctx) {
-        if let Some(text) = ctx.output(|o| {
-            o.events
-                .iter()
-                .rev()
-                .find_map(activation)
-                .map(str::to_owned)
+        let detail = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new("action description")));
+        if let Some(text) = detail.or_else(|| {
+            ctx.output(|o| {
+                o.events
+                    .iter()
+                    .rev()
+                    .find_map(activation)
+                    .map(str::to_owned)
+            })
         }) {
             app.cull_toast.show(
                 ToastMessage {

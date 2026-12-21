@@ -125,6 +125,11 @@ pub(super) fn show(
         let response = egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             ui.set_width(w);
             ui.set_max_height(h);
+            if previous.is_some() && !scope {
+                ui.set_min_height(h);
+            }
+            ui.spacing_mut().scroll.floating_allocated_width = 0.;
+            ui.spacing_mut().scroll.bar_width = 8.;
             ui.horizontal(|ui| {
                 if compact {
                     ui.spacing_mut().interact_size.y = 32.;
@@ -177,6 +182,8 @@ pub(super) fn show(
                     }
                     if photo {
                         crate::v2_develop::resets::header(ui, side);
+                    } else if side == Side::Top && widget == side.id() {
+                        crate::v2_library::filter::header(ui);
                     }
                 });
             });
@@ -184,13 +191,12 @@ pub(super) fn show(
             if compact || (matches!(side, Side::Left | Side::Masks) && photo) {
                 contents(side, ui);
             } else {
-                ui.spacing_mut().scroll.floating_allocated_width = 15.;
-                ui.spacing_mut().scroll.bar_width = 8.;
                 let scrolled = egui::ScrollArea::vertical()
                     .auto_shrink([false, previous.is_none()])
                     .id_salt(side)
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
+                        crate::v2::scroll_inset(ui);
                         contents(side, ui);
                         ui.add_space(5.);
                     });
@@ -266,7 +272,7 @@ fn resize(
         };
         let grip = Rect::from_center_size(center, size);
         let r = ui
-            .interact(grip, id.with(sign > 0.), egui::Sense::drag())
+            .interact(grip, id.with(sign > 0.), egui::Sense::click_and_drag())
             .on_hover_cursor(if horizontal {
                 egui::CursorIcon::ResizeHorizontal
             } else {

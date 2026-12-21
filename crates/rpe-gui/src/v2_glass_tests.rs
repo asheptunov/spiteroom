@@ -175,3 +175,84 @@ fn exclusive_edits_require_a_click() {
     assert!(!Side::Right.tooltip_only(true, false, true));
     assert!(Side::Versions.tooltip_only(true, false, true));
 }
+
+#[test]
+fn resize_short_panels_uses_manual_height_until_double_click() {
+    for side in [Side::Masks, Side::Right] {
+        let ctx = Context::default();
+        let outer = Rect::from_min_size(Pos2::ZERO, vec2(1200., 800.));
+        let dims = side.id().with(("panel dimensions", true));
+        let mut rect = Rect::NOTHING;
+        let mut draw = |events| {
+            let _ = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(outer),
+                    events,
+                    ..Default::default()
+                },
+                |_| {
+                    rect = panel::show(
+                        &ctx,
+                        panel::Surface {
+                            widget: side.id(),
+                            outer,
+                            anchor: side.anchor(outer, inset(outer, true)),
+                            side,
+                            photo: true,
+                            label: "Panel",
+                            t: 1.,
+                            open: true,
+                        },
+                        &mut Reveal::default(),
+                        &mut |_, ui| {
+                            ui.add_space(120.);
+                        },
+                    );
+                },
+            );
+            rect
+        };
+        draw(vec![]);
+        let fit = draw(vec![]);
+        let grip = fit.center_bottom() - vec2(0., 5.);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(vec![Event::PointerMoved(grip)]);
+        draw(vec![button(grip, true)]);
+        let end = grip + vec2(0., 60.);
+        draw(vec![Event::PointerMoved(end)]);
+        draw(vec![button(end, false)]);
+        let dragged = draw(vec![]);
+        assert!(
+            dragged.height() > fit.height() + 80.,
+            "{side:?} {fit:?} {dragged:?}"
+        );
+        assert_eq!(dragged.width(), fit.width());
+        ctx.data_mut(|d| d.insert_temp(dims, vec2(fit.width() - 32., 490.)));
+        draw(vec![]);
+        let large = draw(vec![]);
+        assert!((large.height() - 522.).abs() < 2., "{side:?} {large:?}");
+        let pos = large.center_bottom() - vec2(0., 5.);
+        draw(vec![Event::PointerMoved(pos)]);
+        let mut events = vec![];
+        for pressed in [true, false, true, false] {
+            events.push(Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        draw(events);
+        assert!(ctx.data(|d| d.get_temp::<Vec2>(dims).is_none()), "{side:?}");
+        let after = draw(vec![]);
+        assert!(
+            (fit.height() - after.height()).abs() < 2.,
+            "{side:?} {fit:?} {after:?}"
+        );
+    }
+}

@@ -196,3 +196,14 @@ Track each row through implementation, automated verification and hands-on check
 | Diagnostics | Expand individual previews, align switches and footer, verify local-only export. | Tested switch alignment, independent expansion, selected ZIP contents, save failure and cancellation. Crash submissions cannot carry ZIP files. |
 | Ratings | Advance on stars, flags and colors. Size feedback per action. Add optional action and shortcut display. | Tested keys 6–9, the review queue, toast sizing, shortcut display and exclusion of text input. Unlabeled gestures have no echo. |
 | Masks | Preview without expansion, respect coverage, selectable tint, inline delete, shared creation menu, operations and child names, eye and remove controls, refinement reset. | Tested eye previews, coverage, component label persistence, name precedence and settings migration. |
+
+## Mica QA pass
+
+| Area | Verification |
+| --- | --- |
+| Panel structure | Count one divider per adjacent pair. Close the last section and watch the bottom edge. Check Sort, Auto Mask and Display and soft proof. |
+| Sizing | Drag Masks with and without an active layer. Compare with Adjust. Double-click either grip to fit. Check field alignment at scrollbar onset and rename insets. |
+| Gallery | Change Filter, Sort and Group independently. Reset a single section, then reset the lens. Check defaults and disabled states. |
+| Scopes | Use three columns at minimum width. Drag the single-line labels to swap scopes. |
+| Accessibility | Enable Show recent actions. Switch photos, adjust sliders and check the red cue for Reset panel layout. |
+| Diagnostics | Track standalone uploads and optional crash attachments together in [#504](https://github.com/asheptunov/spiteroom/issues/504). |

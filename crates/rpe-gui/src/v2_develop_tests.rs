@@ -355,3 +355,34 @@ fn detail_lens_edits_only_the_active_mask() {
     assert!(working.masks[0].adjustments.sharpness > 0.);
     assert_eq!(working.exposure, 0.);
 }
+
+#[test]
+fn recent_actions_reports_slider_name_and_final_value() {
+    let mut h = workspace();
+    v2::enable(&h.ctx, true);
+    v2::lenses::restore(
+        &h.ctx,
+        v2::lenses::Options {
+            action_feedback: true,
+            ..Default::default()
+        },
+    );
+    h.run();
+    raise(&mut h, "Shadows");
+    let ctx = h.ctx.clone();
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        crate::cull_toast::finish_frame(h.state_mut(), ui.ctx())
+    });
+    let text = &h
+        .state()
+        .cull_toast
+        .visible_at(std::time::Instant::now())
+        .unwrap()
+        .text;
+    let value: f32 = text
+        .strip_prefix("Set Shadows to ")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((value - h.state().develop.working().shadows).abs() < 0.01);
+}

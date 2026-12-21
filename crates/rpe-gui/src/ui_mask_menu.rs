@@ -85,7 +85,7 @@ pub(super) fn rename_field(app: &mut RpeApp, ui: &mut Ui, index: usize) {
         crate::v2::field(draft)
             .hint_text("Mask name")
             .char_limit(80)
-            .desired_width((width - 22.).max(1.)),
+            .desired_width((width - 32.).max(1.)),
     );
     if ui.ctx().memory(|m| m.focused().is_none()) && !response.lost_focus() {
         response.request_focus();

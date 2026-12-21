@@ -11,6 +11,15 @@ pub(crate) fn section_action(
     action: impl FnOnce(&mut Ui),
     body: impl FnOnce(&mut Ui),
 ) {
+    // Draw only between peers. A closing body reports its full unanimated
+    // bounds, whereas the next header always occupies its actual layout slot.
+    let pass = ui.ctx().cumulative_pass_nr();
+    let peer = ui.unique_id().with("section boundary");
+    let follows = ui.data_mut(|d| {
+        let same = d.get_temp::<u64>(peer) == Some(pass);
+        d.insert_temp(peer, pass);
+        same
+    });
     let id = ui.make_persistent_id(("section", title));
     let mut state =
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open);
@@ -78,13 +87,13 @@ pub(crate) fn section_action(
             title,
         )
     });
-    // Keep the boundary on the last line of the section, including when collapsed.
-    let y = bottom.max(slot.bottom()) + ui.spacing().item_spacing.y * 0.5;
-    ui.painter().hline(
-        slot.x_range(),
-        y,
-        ui.visuals().widgets.noninteractive.bg_stroke,
-    );
+    if follows {
+        ui.painter().hline(
+            slot.x_range(),
+            slot.top() - ui.spacing().item_spacing.y * 0.5,
+            ui.visuals().widgets.noninteractive.bg_stroke,
+        );
+    }
     let p = ui.painter_at(rect);
     let ink = if r.hovered() || r.has_focus() {
         ui.visuals().hyperlink_color
@@ -154,4 +163,29 @@ pub(crate) fn setting_row<T>(
             .inner
     })
     .inner
+}
+
+#[test]
+fn only_peer_sections_get_a_divider() {
+    let ctx = egui::Context::default();
+    for _ in 0..2 {
+        let out = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(300.);
+            section(ui, "First", true, |ui| {
+                ui.label("One");
+            });
+            section(ui, "Last", false, |ui| {
+                ui.label("Two");
+            });
+        });
+        let lines = out
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, Shape::LineSegment { points, .. }
+                if points[1].x - points[0].x > 290.)
+            })
+            .count();
+        assert_eq!(lines, 1);
+    }
 }
