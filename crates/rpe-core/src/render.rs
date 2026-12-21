@@ -57,6 +57,7 @@ use crate::error::{CoreError, Result};
 use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame, FrameSpace};
 use crate::raw::DecodedRaw;
 
+mod camera_white;
 mod chroma;
 pub use chroma::render_chroma_working;
 pub mod demosaic;
@@ -2345,6 +2346,7 @@ struct DisplayPipeline<'a> {
     working_space: color::WorkingSpace,
     cam2rgb: [[f32; 3]; 3],
     shoulder: [f32; 2],
+    smooth_camera_highlights: bool,
     tone_lut: Option<[f32; TONE_LUT_SIZE]>,
     color_adjust: Option<ColorAdjust>,
     grade: Option<GradePass>,
@@ -2456,6 +2458,7 @@ impl<'a> DisplayPipeline<'a> {
             working_space,
             cam2rgb,
             shoulder: look.shoulder,
+            smooth_camera_highlights: camera_white::enabled(settings),
             tone_lut,
             color_adjust,
             grade: GradePass::from_grade(&settings.color_grade),
@@ -2504,6 +2507,9 @@ impl<'a> DisplayPipeline<'a> {
         }
         if let Some(scene) = scene {
             srgb = scene.protect(srgb);
+        }
+        if self.smooth_camera_highlights {
+            return camera_white::encode(srgb);
         }
         self.working_space.encode_srgb(srgb)
     }

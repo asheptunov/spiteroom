@@ -69,7 +69,9 @@ impl Analysis {
             Revision::Global => &self.global_plan,
             Revision::LocalContrast => &self.plan,
             Revision::LocalContrastV2 => &self.progressive_plan,
-            Revision::LocalContrastV3 | Revision::LocalContrastV4 => &self.weighted_plan,
+            Revision::LocalContrastV3 | Revision::LocalContrastV4 | Revision::LocalContrastV5 => {
+                &self.weighted_plan
+            }
         };
         if let Some(plan) = cache.get() {
             return Some(Arc::clone(plan));
@@ -132,7 +134,7 @@ impl<'a> Mapping<'a> {
                 .as_ref(),
         };
         let curve = analysis.anchors(raw, cancel)?.curve(h, b);
-        let curve = if s.adaptive_tone_version == Revision::LocalContrastV4 {
+        let curve = if s.adaptive_tone_version.joint_recovery() {
             curve.combined(raw, s)
         } else {
             curve

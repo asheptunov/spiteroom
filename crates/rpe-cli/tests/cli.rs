@@ -217,7 +217,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().uses_local_tone());
     assert_eq!(
         settings().adaptive_tone_version,
-        rpe_core::AdaptiveToneVersion::LocalContrastV4
+        rpe_core::AdaptiveToneVersion::LocalContrastV5
     );
     expected.edge_demosaic = true;
     expected.spatial_dehaze = true;
@@ -233,6 +233,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().smooth_bayer_shadows);
     assert!(settings().signed_luminance);
     assert!(settings().match_xtrans_preview);
+    assert!(settings().smooth_camera_highlights);
     assert_eq!(settings(), expected);
     rpe(&db)
         .args(["develop", "show", &id.to_string()])
@@ -243,10 +244,12 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .stdout(predicate::str::contains("Color Smoothness 100"));
     // Reasserting an old edit while changing another slider must not upgrade it.
     use rpe_core::AdaptiveToneVersion as Rev;
+    expected.smooth_camera_highlights = false;
     for revision in [
         Rev::LocalContrast,
         Rev::LocalContrastV2,
         Rev::LocalContrastV3,
+        Rev::LocalContrastV4,
     ] {
         expected.exposure = 0.;
         expected.adaptive_tone_version = revision;
@@ -257,7 +260,13 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
                 .unwrap();
         }
         set()
-            .args(["--adaptive-tone", "true", "--exposure", "0.5"])
+            .args([
+                "--upgrade-v2",
+                "--adaptive-tone",
+                "true",
+                "--exposure",
+                "0.5",
+            ])
             .assert()
             .success();
         expected.exposure = 0.5;
@@ -271,6 +280,10 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     expected.set_adaptive_tone(false);
     expected.color_detail = 50.;
     assert_eq!(settings(), expected);
+    set().args(["--adaptive-tone", "true"]).assert().success();
+    expected.set_adaptive_tone(true);
+    assert_eq!(settings(), expected);
+    assert!(!settings().smooth_camera_highlights);
 }
 
 #[test]

@@ -6,7 +6,24 @@ shadows and recovering highlights. Older edits with Adaptive tone already
 enabled keep their original response. To try the new response on one of
 those edits, turn Adaptive tone off and back on. Undo both changes to
 restore the earlier response. Copying Adaptive tone between V2 photos
-carries the exact response with it.
+carries its saved revision. Each photo keeps its own process settings.
+
+### Camera highlights
+
+When a bright color crosses white, the **Camera** profile can now keep
+its brightest channel at white and fade the others toward white gradually.
+This avoids sudden color changes from small Exposure or Highlights steps.
+It can also leave bright colors more saturated than in earlier edits.
+
+Choosing **Use V2** on a V1 photo selects this behavior for that version,
+including after a reset. On earlier V2 photos, turning **Adaptive tone** on
+selects the new transition while the switch is on. Turning it off restores
+the previous Camera handling on those photos. This applies even when
+Highlights and Shadows are both zero. Photos already using an older
+Adaptive tone revision keep that revision until you switch it off and on
+again. Linear, Monochrome and local profiles retain their own handling.
+
+### Comparing tone response
 
 The comparison measures what moving a slider changes. It subtracts
 each renderer's default from its own edited preview before comparing with
@@ -56,12 +73,13 @@ Adaptive tone reduces the compression where the adjustments overlap. This
 helps preserve fine texture in the middle of the range. Bright areas can stay
 brighter and some lifted shadows can look darker than in earlier edits. The
 deepest shadows keep their full lift and true black stays black. Moving just
-one slider gives the same result as the previous revision.
+one slider keeps the same scene gain.
 
 The renderer sums the global and masked values before evaluating this
-interaction. In `local_contrast_v4` each control reduces the opposing
-adjustment by up to a fifth. As the product of the two slider amounts rises,
-the local contrast guide regains weight within its existing slope bound.
+interaction. In `local_contrast_v4` and `local_contrast_v5`, each control
+reduces the opposing adjustment by up to a fifth. As the product of the
+two slider amounts rises, the local contrast guide regains weight within
+its existing slope bound.
 The shadow reduction tapers to zero over the upper half of the five-stop
 toe.
 

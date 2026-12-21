@@ -37,11 +37,17 @@ pub enum AdaptiveToneVersion {
     LocalContrastV3,
     /// Ease opposing Highlights and Shadows together while preserving the deepest lift.
     LocalContrastV4,
+    /// Keep joint recovery and smooth over-white colors in the built-in Camera profile.
+    LocalContrastV5,
 }
 
 impl AdaptiveToneVersion {
     pub(crate) fn weighted_donors(self) -> bool {
-        matches!(self, Self::LocalContrastV3 | Self::LocalContrastV4)
+        self == Self::LocalContrastV3 || self.joint_recovery()
+    }
+
+    pub(crate) fn joint_recovery(self) -> bool {
+        matches!(self, Self::LocalContrastV4 | Self::LocalContrastV5)
     }
 
     pub(crate) fn progressive_recovery(self) -> bool {
@@ -961,6 +967,12 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dcp_camera_tone: bool,
 
+    /// Process-wide Camera highlight handling selected on a V2 upgrade.
+    /// Existing V2 edits can use the same transition via Adaptive tone V5
+    /// without changing this choice on reset, paste or profile changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_camera_highlights: bool,
+
     pub white_balance: WhiteBalance,
 
     /// Exposure in stops (EV), default 0.0.
@@ -1096,6 +1108,7 @@ impl Default for DevelopSettings {
             profile: Profile::default(),
             working_space: WorkingSpace::LinearSrgb,
             dcp_camera_tone: false,
+            smooth_camera_highlights: false,
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
             contrast: 0.0,
@@ -1191,7 +1204,7 @@ impl DevelopSettings {
             self.adaptive_tone_version = AdaptiveToneVersion::Global;
         } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
             self.adaptive_tone = true;
-            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV4;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV5;
         }
     }
 
@@ -1226,6 +1239,7 @@ impl DevelopSettings {
         match self.process_version {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
+                self.smooth_camera_highlights = true;
                 use_current_noise_filters(self);
                 true
             }
@@ -1242,6 +1256,7 @@ impl DevelopSettings {
     pub fn reset(&mut self) {
         *self = Self {
             process_version: self.process_version,
+            smooth_camera_highlights: self.smooth_camera_highlights,
             protect_color_fringes: self.protect_color_fringes,
             preserve_point_colors: self.preserve_point_colors,
             noise_before_local: self.noise_before_local,

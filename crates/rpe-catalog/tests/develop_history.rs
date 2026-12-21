@@ -80,6 +80,7 @@ fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
     assert!(restored.smooth_bayer_shadows);
     assert!(restored.signed_luminance);
     assert!(restored.match_xtrans_preview);
+    assert!(!restored.smooth_camera_highlights);
     assert_eq!(restored.masks[0].adjustments.noise, 60.);
 }
 
@@ -305,6 +306,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             smooth_bayer_shadows: true,
             signed_luminance: true,
             match_xtrans_preview: true,
+            smooth_camera_highlights: true,
             ..original.clone()
         }
     );
@@ -376,9 +378,12 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("tone-import.rpedb");
     let cat = Catalog::open(&db).unwrap();
-    let mut local = DevelopSettings::default();
-    local.upgrade_process();
+    let mut local = DevelopSettings {
+        process_version: rpe_core::ProcessVersion::V2,
+        ..Default::default()
+    };
     local.set_adaptive_tone(true);
+    assert!(!local.smooth_camera_highlights);
     let mut invalid = local.clone();
     invalid.process_version = rpe_core::ProcessVersion::V1;
     assert!(cat.insert_asset(&new_asset("invalid", invalid)).is_err());
@@ -392,8 +397,15 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     // Pasting an earlier version alters the revision alone.
     assert_eq!(
         local.adaptive_tone_version,
-        rpe_core::AdaptiveToneVersion::LocalContrastV4
+        rpe_core::AdaptiveToneVersion::LocalContrastV5
     );
+    let mut joint = local.clone();
+    joint.adaptive_tone_version = rpe_core::AdaptiveToneVersion::LocalContrastV4;
+    let v4 = cat
+        .commit_develop(version, &joint, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    assert_eq!(v4.action_key, "adaptive_tone");
     let mut weighted = local.clone();
     weighted.adaptive_tone_version = rpe_core::AdaptiveToneVersion::LocalContrastV3;
     let v3 = cat
@@ -437,6 +449,7 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
         cat.restore_history(version, v3.id).unwrap().develop,
         weighted
     );
+    assert_eq!(cat.restore_history(version, v4.id).unwrap().develop, joint);
     assert_eq!(
         cat.restore_history(version, initial).unwrap().develop,
         local
