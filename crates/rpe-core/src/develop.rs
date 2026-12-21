@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::metadata::Orientation;
+use crate::{color::WorkingSpace, metadata::Orientation};
 
 /// Current schema version, bumped when the serialized shape changes so old
 /// catalogs can be migrated.
@@ -941,6 +941,10 @@ pub struct DevelopSettings {
     #[serde(default)]
     pub profile: Profile,
 
+    /// The scene-linear RGB space for V2 Linear. Earlier edits use sRGB.
+    #[serde(default, skip_serializing_if = "WorkingSpace::is_srgb")]
+    pub working_space: WorkingSpace,
+
     /// Use Camera default exposure and contrast with a V2 local profile
     /// that does not supply a tone curve. Older edits remain unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1055,6 +1059,7 @@ impl Default for DevelopSettings {
             edge_demosaic: false,
             spatial_dehaze: false,
             profile: Profile::default(),
+            working_space: WorkingSpace::LinearSrgb,
             dcp_camera_tone: false,
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
@@ -1097,7 +1102,25 @@ impl DevelopSettings {
         if self.profile != profile {
             self.profile = profile;
             self.dcp_camera_tone = false;
+            self.working_space = WorkingSpace::LinearSrgb;
         }
+    }
+
+    pub fn uses_wide_linear(&self) -> bool {
+        self.process_version == ProcessVersion::V2
+            && self.profile == Profile::Linear
+            && self.working_space == WorkingSpace::LinearProPhoto
+    }
+
+    /// Return whether the requested space is supported by this edit.
+    pub fn set_working_space(&mut self, space: WorkingSpace) -> bool {
+        if space == WorkingSpace::LinearProPhoto
+            && (self.process_version != ProcessVersion::V2 || self.profile != Profile::Linear)
+        {
+            return false;
+        }
+        self.working_space = space;
+        true
     }
 
     pub fn uses_adaptive_tone(&self) -> bool {
@@ -1244,6 +1267,11 @@ impl DevelopSettings {
     }
 
     fn check_render_options(&self) -> Result<(), serde_json::Error> {
+        if !self.working_space.is_srgb() && !self.uses_wide_linear() {
+            return Err(serde::de::Error::custom(
+                "ProPhoto requires the Linear profile on V2",
+            ));
+        }
         if !self.adaptive_tone_version.is_global() && !self.uses_adaptive_tone() {
             return Err(serde::de::Error::custom(
                 "Local contrast requires Adaptive tone on V2",

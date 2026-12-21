@@ -22,15 +22,21 @@ const PROPHOTO_TO_SRGB: [[f32; 3]; 3] = [
 ];
 
 /// Chosen by the rendering process. V1 uses linear sRGB with a D65 white.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WorkingSpace {
     #[default]
+    #[serde(rename = "linear_srgb")]
     LinearSrgb,
-    /// Linear ProPhoto RGB, D50. Available for color experiments only.
+    /// Linear ProPhoto RGB, D50. An explicit choice for V2 Linear edits.
+    #[serde(rename = "linear_prophoto")]
     LinearProPhoto,
 }
 
 impl WorkingSpace {
+    pub(crate) fn is_srgb(&self) -> bool {
+        *self == Self::LinearSrgb
+    }
+
     /// Linear working primaries → D65 linear sRGB, including chromatic adaptation.
     /// Use this to change the basis of a look matrix fitted in sRGB.
     pub const fn to_linear_srgb_matrix(self) -> [[f32; 3]; 3] {
