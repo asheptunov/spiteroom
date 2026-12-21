@@ -49,6 +49,7 @@ impl Tuning {
         &self,
         p: &DenoisePlanes,
         color_amount: f32,
+        rows: usize,
         [base_r, base_b]: [&[f32]; 2],
         calib: &Calibration,
         cancel: Option<&AtomicBool>,
@@ -70,7 +71,7 @@ impl Tuning {
         } else {
             0.
         };
-        let [mut cr, mut cb] = p.guided_color(radius, eps, gain, cancel)?;
+        let [mut cr, mut cb] = p.guided_color(radius, eps, gain, rows, cancel)?;
         cr.par_chunks_mut(p.qw)
             .zip(cb.par_chunks_mut(p.qw))
             .enumerate()
@@ -147,6 +148,7 @@ impl DenoiseApply<'_> {
                     guard.anchor = Some(tuning.blend_scales(
                         p,
                         25.,
+                        pass.target_rows,
                         [&p.default_cr, &p.default_cb],
                         calib,
                         cancel,
@@ -160,6 +162,7 @@ impl DenoiseApply<'_> {
         pass.stronger = Some(tuning.blend_scales(
             pass.planes,
             pass.color_amount,
+            pass.target_rows,
             pass.color_planes(),
             calib,
             cancel,

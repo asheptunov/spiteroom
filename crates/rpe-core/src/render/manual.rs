@@ -139,7 +139,7 @@ impl<'a> ManualNr<'a> {
                 color,
                 luma,
                 calib,
-                local.is_none(),
+                planes.scope(local.is_none(), head.origin.1 as usize + head.height),
                 filter,
                 cancel,
             )
