@@ -27,6 +27,8 @@ pub enum ProfileError {
     WrongCamera,
     #[error("HDR camera profiles aren’t supported. Choose an SDR profile.")]
     UnsupportedHdr,
+    #[error("Gain maps aren’t supported. Choose another camera profile.")]
+    UnsupportedGainMap,
     #[error("Select a local camera profile before enabling Camera tone.")]
     NoSelection,
     #[error(
@@ -143,8 +145,12 @@ impl ProfileStore {
                 Err(ProfileError::Missing(_)) => {}
                 Err(error) => return Err(error),
             }
-            if CameraProfile::requires_hdr(bytes)? {
+            let required = CameraProfile::import_requirements(bytes)?;
+            if required.hdr {
                 return Err(ProfileError::UnsupportedHdr);
+            }
+            if required.gain_map {
+                return Err(ProfileError::UnsupportedGainMap);
             }
         }
         fs::create_dir_all(&self.root)?;

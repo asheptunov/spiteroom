@@ -177,6 +177,23 @@ fn dynamic_range_recognizes_the_payload_byte_order_and_explicit_flag() {
 }
 
 #[test]
+fn spatial_gain_tags_are_detected_independently_of_ordinary_look_tables() {
+    for f in [LE, BE] {
+        let plain = f.encode(f.full());
+        assert!(!CameraProfile::import_requirements(&plain).unwrap().gain_map);
+        for tags in [&[52525][..], &[52544], &[52525, 52544]] {
+            let mut fields = f.full();
+            // Presence is sufficient, even for a truncated map payload.
+            fields.extend(tags.iter().map(|&tag| (tag, 7, vec![0; 8])));
+            let bytes = f.encode(fields);
+            let required = CameraProfile::import_requirements(&bytes).unwrap();
+            assert!(required.gain_map && !required.hdr);
+            assert!(CameraProfile::parse(&bytes).unwrap().prepare(4000.).is_ok());
+        }
+    }
+}
+
+#[test]
 fn both_endian_orders_retain_matrices_maps_curve_and_metadata() {
     for fixture in [LE, BE] {
         let p = CameraProfile::parse(&fixture.encode(fixture.full())).unwrap();

@@ -90,6 +90,14 @@ impl<'a> Directory<'a> {
         Ok(Self { entries })
     }
 
+    pub(super) fn has_gain_map(&self) -> bool {
+        // DNG 1.7.1 pp. 71, 86–88. Only the newer tag belongs in a camera
+        // profile. Decline either spelling without decoding a spatial table.
+        const PROFILE_GAIN_TABLE_MAP_2: u16 = 52544;
+        self.get(Tag::ProfileGainTableMap).is_some()
+            || self.entries.contains_key(&PROFILE_GAIN_TABLE_MAP_2)
+    }
+
     pub(super) fn requires_hdr(&self) -> Result<bool> {
         // DNG 1.7.1 pp. 94–95. Rawler does not yet name this optional tag.
         const PROFILE_DYNAMIC_RANGE: u16 = 52551;
