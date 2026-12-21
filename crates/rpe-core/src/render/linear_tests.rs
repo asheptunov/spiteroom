@@ -392,7 +392,7 @@ fn older_noise_masks_keep_their_display_order_until_an_explicit_edit() {
     );
     let mut saved = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
     assert!(image(&cpu, &raw, &saved).rgba == noise_only.rgba);
-    saved.mark_local_noise_edit();
+    crate::develop::use_current_noise_filters(&mut saved);
     let controls = image(&cpu, &raw, &saved);
     assert!(controls.rgba != noise_only.rgba);
     assert!(controls
