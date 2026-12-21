@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn copying_dehaze_preserves_its_response_only_between_v2_edits() {
+    let mut current = DevelopSettings::default();
+    current.upgrade_process();
+    current.set_spatial_dehaze(true);
+    let paste = |from: &DevelopSettings, to: &mut DevelopSettings| {
+        Recipe {
+            source: Arc::new(from.clone()),
+            selected: 1 << LABELS.iter().position(|name| *name == "Dehaze").unwrap(),
+        }
+        .apply(to);
+    };
+    let mut dst = DevelopSettings::default();
+    paste(&current, &mut dst);
+    assert!(!dst.spatial_dehaze && !dst.scene_haze);
+    dst.upgrade_process();
+    paste(&current, &mut dst);
+    assert_eq!(dst, current);
+    current.scene_haze = false;
+    paste(&current, &mut dst);
+    assert_eq!(dst, current);
+}
+
+#[test]
 fn edge_demosaic_pastes_only_between_v2_versions() {
     let mut source = DevelopSettings::default();
     source.upgrade_process();

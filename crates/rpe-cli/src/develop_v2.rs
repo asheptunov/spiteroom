@@ -79,7 +79,9 @@ impl Options {
         if let Some(enabled) = self.recover_fine_detail {
             d.set_edge_demosaic(enabled);
         }
-        d.spatial_dehaze = self.adaptive_dehaze.unwrap_or(d.spatial_dehaze);
+        if let Some(enabled) = self.adaptive_dehaze {
+            d.set_spatial_dehaze(enabled);
+        }
         d.float_sharpen = self.precision_sharpening.unwrap_or(d.float_sharpen);
         if let Some(value) = self.luma_detail {
             d.set_slider("luma_detail", value);

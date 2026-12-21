@@ -220,7 +220,8 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         rpe_core::AdaptiveToneVersion::LocalContrastV7
     );
     expected.edge_demosaic = true;
-    expected.spatial_dehaze = true;
+    expected.set_spatial_dehaze(true);
+    assert!(settings().scene_haze);
     expected.float_sharpen = true;
     expected.luma_detail = 0.;
     expected.luma_contrast = 12.5;

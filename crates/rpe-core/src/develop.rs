@@ -977,6 +977,10 @@ pub struct DevelopSettings {
     /// V2 only. Estimate transmission from the whole frame for global and masked Dehaze.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spatial_dehaze: bool,
+    /// Measure the brightness range when adding haze. Older Adaptive Dehaze
+    /// recipes use a fixed display response until the option is re-enabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scene_haze: bool,
 
     /// Base look (`#[serde(default)]` so catalogs predating the field load as
     /// [`Profile::Camera`] without a schema bump).
@@ -1158,6 +1162,7 @@ impl Default for DevelopSettings {
             adaptive_tone_version: AdaptiveToneVersion::default(),
             edge_demosaic: false,
             spatial_dehaze: false,
+            scene_haze: false,
             profile: Profile::default(),
             working_space: WorkingSpace::LinearSrgb,
             profile_xy_white: false,
@@ -1342,6 +1347,14 @@ impl DevelopSettings {
             self.signed_color_guide = true;
             self.align_xtrans_color = true;
             self.match_xtrans_preview = true;
+        }
+    }
+
+    /// Reapplying an already enabled option must preserve its saved response.
+    pub fn set_spatial_dehaze(&mut self, enabled: bool) {
+        if self.process_version == ProcessVersion::V2 && self.spatial_dehaze != enabled {
+            self.spatial_dehaze = enabled;
+            self.scene_haze = enabled;
         }
     }
 

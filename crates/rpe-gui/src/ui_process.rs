@@ -103,13 +103,18 @@ pub(crate) fn precision_sharpening(ui: &mut Ui, settings: &mut rpe_core::Develop
 }
 
 pub(crate) fn adaptive_dehaze(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
-    process_toggle(
+    let mut enabled = settings.spatial_dehaze;
+    let changed = process_toggle(
         ui,
         settings.process_version,
-        &mut settings.spatial_dehaze,
+        &mut enabled,
         "Adaptive Dehaze",
         "Adjust Dehaze to the amount of haze in each area of the photo, including inside masks.",
-    )
+    );
+    if changed {
+        settings.set_spatial_dehaze(enabled);
+    }
+    changed
 }
 
 pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {

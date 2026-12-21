@@ -147,6 +147,97 @@ fn signed_response_is_continuous_monotone_and_bounded() {
     }
 }
 
+#[test]
+fn adding_haze_respects_brightness_and_retains_neutral_order_and_highlights() {
+    let dark = Mist::fit(vec![0.25; 256]);
+    let bright = Mist::fit(vec![1.; 256]);
+    let at = |m: Mist| display_response([0.1; 3], -0.5, Some(m))[0];
+    assert!(at(bright) > at(dark) + 0.1);
+    for m in [
+        dark,
+        bright,
+        Mist::fit((0..100).map(|i| i as f32 / 100.).collect()),
+    ] {
+        let mut previous = vec![0.; 4097];
+        for i in 0..=100 {
+            let strength = -(i as f32) / 100.;
+            let mut last = 0.;
+            for (j, prior) in previous.iter_mut().enumerate() {
+                let pixel = [j as f32 / 4096.; 3];
+                let out = display_response(pixel, strength, Some(m));
+                assert!(out[0] >= *prior - 1e-6 && out[0] >= last - 1e-6);
+                assert!(out.iter().all(|c| (*c - out[0]).abs() < 1e-6));
+                *prior = out[0];
+                last = out[0];
+            }
+            for rgb in [
+                [1., 0.998, 0.],
+                [1., 0.96, 0.5],
+                [0.79, 0.995, 0.6],
+                [0.8, 0.9, 0.994],
+            ] {
+                let old = display_response(rgb, strength, None);
+                let new = display_response(rgb, strength, Some(m));
+                for c in 0..3 {
+                    assert!((0.0..=1.0).contains(&new[c]));
+                    if (old[c] * 255.).round() < 255. {
+                        assert!((new[c] * 255.).round() < 255.);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reactivating_adaptive_dehaze_updates_only_negative_amounts() {
+    let cpu = CpuRenderer::default();
+    let raw = synth_raw(
+        128,
+        96,
+        4096,
+        [1.; 4],
+        None,
+        |x, _| if x < 90 { 90 } else { 1900 },
+    );
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let render = |edit: &DevelopSettings| cpu.render_working(&head, &raw, edit, None).unwrap();
+    let mut v1 = DevelopSettings::default();
+    v1.set_spatial_dehaze(true);
+    assert!(!v1.scene_haze && !v1.spatial_dehaze);
+    let saved = edits().to_json().unwrap();
+    assert!(!saved.contains("scene_haze"));
+    let mut current = DevelopSettings::from_json(&saved).unwrap();
+    current.set_spatial_dehaze(true);
+    assert_eq!(current, edits());
+    current.set_spatial_dehaze(false);
+    current.set_spatial_dehaze(true);
+    assert!(current.scene_haze);
+    assert_eq!(
+        DevelopSettings::from_json(&current.to_json().unwrap()).unwrap(),
+        current
+    );
+    for space in [
+        color::WorkingSpace::LinearSrgb,
+        color::WorkingSpace::LinearProPhoto,
+    ] {
+        if space == color::WorkingSpace::LinearProPhoto {
+            current.set_profile(crate::Profile::Linear);
+            assert!(current.set_working_space(space));
+        }
+        for amount in [0., 50., -50.] {
+            current.dehaze = amount;
+            let legacy = DevelopSettings {
+                scene_haze: false,
+                ..current.clone()
+            };
+            assert_eq!(render(&legacy) == render(&current), amount >= 0.);
+        }
+    }
+}
+
 fn edits() -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
@@ -162,6 +253,12 @@ fn edits() -> DevelopSettings {
 
 #[test]
 fn bounded_whole_sensor_anchors_match_native_crop_and_preview() {
+    for scene_haze in [false, true] {
+        check_anchors(scene_haze);
+    }
+}
+
+fn check_anchors(scene_haze: bool) {
     let cpu = CpuRenderer::default();
     let mut raw = synth_raw(
         1320,
@@ -183,7 +280,8 @@ fn bounded_whole_sensor_anchors_match_native_crop_and_preview() {
     );
     for pattern in ["RGGB", XTRANS] {
         raw.metadata.cfa_pattern = pattern.into();
-        let s = edits();
+        let mut s = edits();
+        s.scene_haze = scene_haze;
         let head = cpu
             .working_image(&raw, &RenderParams::full(), None)
             .unwrap();
@@ -243,6 +341,12 @@ fn bounded_whole_sensor_anchors_match_native_crop_and_preview() {
 
 #[test]
 fn no_default_change_and_local_coverage_matches_global_for_either_sign() {
+    for scene_haze in [false, true] {
+        check_masks(scene_haze);
+    }
+}
+
+fn check_masks(scene_haze: bool) {
     let cpu = CpuRenderer::default();
     let raw = synth_raw(120, 88, 4096, [1.; 4], None, |_, y| {
         if y < 24 {
@@ -254,7 +358,8 @@ fn no_default_change_and_local_coverage_matches_global_for_either_sign() {
     let head = cpu
         .working_image(&raw, &RenderParams::full(), None)
         .unwrap();
-    let s = edits();
+    let mut s = edits();
+    s.scene_haze = scene_haze;
     let stop = AtomicBool::new(true);
     let render = |edits: &DevelopSettings| cpu.render_working(&head, &raw, edits, None).unwrap();
     let legacy = DevelopSettings {
@@ -330,7 +435,7 @@ fn display_response_preserves_neutrals_and_monotone_ramps() {
         let mut previous = 0.;
         for i in 0..=256 {
             let l = i as f32 / 256.;
-            let rgb = super::display_response([l; 3], u);
+            let rgb = super::display_response([l; 3], u, None);
             assert!(rgb[0] >= previous && rgb[0] <= 1.);
             assert!((rgb[0] - rgb[1]).abs() < 1e-6);
             assert!((rgb[0] - rgb[2]).abs() < 1e-6);
@@ -338,9 +443,9 @@ fn display_response_preserves_neutrals_and_monotone_ramps() {
         }
     }
     let warm = [0.65, 0.55, 0.45];
-    let softened = super::display_response(warm, -0.5);
-    let cleared = super::display_response(warm, 0.5);
-    assert_eq!(super::display_response(warm, 0.), warm);
+    let softened = super::display_response(warm, -0.5, None);
+    let cleared = super::display_response(warm, 0.5, None);
+    assert_eq!(super::display_response(warm, 0., None), warm);
     assert!(softened[0] - softened[2] < 0.2);
     assert!(cleared[0] - cleared[2] > 0.2);
 }

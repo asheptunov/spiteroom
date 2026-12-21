@@ -1,11 +1,13 @@
 //! Whole-frame V2 Dehaze, sampled at the same sensor positions at every zoom.
 use super::*;
 mod field;
+mod mist;
 use field::Field;
+use mist::Mist;
 
 /// Keep endpoints stable during removal. Adding haze lifts black, with
 /// stronger desaturation in bright areas and at the end of the slider.
-fn display_response(rgb: [f32; 3], strength: f32) -> [f32; 3] {
+fn display_response(rgb: [f32; 3], strength: f32, mist: Option<Mist>) -> [f32; 3] {
     if strength == 0. {
         return rgb;
     }
@@ -23,7 +25,11 @@ fn display_response(rgb: [f32; 3], strength: f32) -> [f32; 3] {
             (1. - a * (0.15 + 0.5 * y + 0.45 * a)).max(0.),
         )
     };
-    let target = (y + lift).clamp(0., 1.);
+    let mut target = (y + lift).clamp(0., 1.);
+    let mut gain = gain;
+    if let Some(mist) = mist.filter(|_| strength < 0.) {
+        (target, gain) = mist.adjust(-strength, y, r.max(g).max(b), target, gain);
+    }
     // One common gain avoids shifting hue at the output boundary.
     let mut bounded = gain;
     for channel in rgb {
@@ -40,8 +46,10 @@ fn display_response(rgb: [f32; 3], strength: f32) -> [f32; 3] {
 fn measure(
     raw: &DecodedRaw,
     pipeline: &DisplayPipeline,
+    adding: bool,
+    head: &WorkingImage,
     cancel: Option<&AtomicBool>,
-) -> Option<Field> {
+) -> Option<(Field, Option<Mist>)> {
     if raw.samples.is_empty() || raw.samples.len() < raw.width.checked_mul(raw.height)? {
         return None;
     }
@@ -57,6 +65,7 @@ fn measure(
         i * size / n + ((i + 1) * size / n - i * size / n).saturating_sub(block) / 2
     };
     let mut samples = Vec::with_capacity(nx * ny);
+    let mut brightness = Vec::new();
     for y in 0..ny {
         if is_cancelled(cancel) {
             return None;
@@ -64,7 +73,19 @@ fn measure(
         let sy = top + center(y, h, ny);
         for x in 0..nx {
             let sx = left + center(x, w, nx);
-            samples.push(pipeline.linear_rgb(frame.demosaic_block(sx, sy, block)));
+            let camera = frame.demosaic_block(sx, sy, block);
+            let linear = pipeline.linear_rgb(camera);
+            samples.push(linear);
+            if adding {
+                // Match the global display pipeline before spatial adjustments.
+                // The wide path applies exposure after entering the working space.
+                let [r, g, b] = if pipeline.working_space == color::WorkingSpace::LinearProPhoto {
+                    pipeline.wide_pixel(head, (0, 0), camera, None, None, &[])
+                } else {
+                    pipeline.adjust(pipeline.finish_linear(linear, None))
+                };
+                brightness.push(0.2126 * r + 0.7152 * g + 0.0722 * b);
+            }
         }
     }
     let space = if pipeline.dcp.is_some() {
@@ -72,11 +93,13 @@ fn measure(
     } else {
         pipeline.working_space
     };
-    Field::fit(nx, ny, space.to_xyz_matrix()[1], &samples, cancel)
+    let field = Field::fit(nx, ny, space.to_xyz_matrix()[1], &samples, cancel)?;
+    Some((field, adding.then(|| Mist::fit(brightness))))
 }
 
 pub(super) struct Pass {
     field: Field,
+    mist: Option<Mist>,
     origin: (f32, f32),
     scale: [f32; 2],
     global: f32,
@@ -100,8 +123,16 @@ impl Pass {
             return Some(None);
         }
         let (_, _, w, h) = roi(raw);
+        let adding = settings.scene_haze
+            && (settings.dehaze < 0.
+                || settings
+                    .masks
+                    .iter()
+                    .any(|m| m.opacity > 0. && m.adjustments.dehaze < 0.));
+        let (field, mist) = measure(raw, pipeline, adding, head, cancel)?;
         Some(Some(Self {
-            field: measure(raw, pipeline, cancel)?,
+            field,
+            mist,
             origin: head.origin,
             scale: [w, h].map(|size| head.downsample as f32 / size as f32),
             global: settings.dehaze,
@@ -111,7 +142,7 @@ impl Pass {
     #[inline]
     pub(super) fn sample(&self, x: usize, y: usize, delta: f32) -> Sample<'_> {
         Sample {
-            field: &self.field,
+            pass: self,
             uv: [
                 (self.origin.0 + x as f32 + 0.5) * self.scale[0],
                 (self.origin.1 + y as f32 + 0.5) * self.scale[1],
@@ -123,7 +154,7 @@ impl Pass {
 
 #[derive(Clone, Copy)]
 pub(super) struct Sample<'a> {
-    field: &'a Field,
+    pass: &'a Pass,
     uv: [f32; 2],
     amount: f32,
 }
@@ -133,12 +164,19 @@ impl Sample<'_> {
     pub(super) fn linear(self, rgb: [f32; 3]) -> [f32; 3] {
         // Inverting the full veil overcorrects silhouettes. Most of the
         // added scattering for negative amounts comes from display_response.
-        let optical = self.amount * if self.amount > 0. { 0.25 } else { 1. / 32. };
-        self.field.apply(self.uv, rgb, optical)
+        let optical = self.amount
+            * if self.amount > 0. {
+                0.25
+            } else if self.pass.mist.is_some() {
+                1. / 64.
+            } else {
+                1. / 32.
+            };
+        self.pass.field.apply(self.uv, rgb, optical)
     }
     #[inline]
     pub(super) fn display(self, rgb: [f32; 3]) -> [f32; 3] {
-        display_response(rgb, self.amount * 0.01)
+        display_response(rgb, self.amount * 0.01, self.pass.mist)
     }
 }
 
