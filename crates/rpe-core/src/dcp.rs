@@ -102,10 +102,14 @@ impl CameraProfile {
             .eq_ignore_ascii_case(unique_camera_model.trim())
     }
 
+    /// Probe ProfileDynamicRange on the same bytes used for parsing. Check this
+    /// before importing a new profile. Saved edits may already depend on the
+    /// older SDR interpretation, so ordinary parsing remains replay-compatible.
+    pub fn requires_hdr(bytes: &[u8]) -> Result<bool> {
+        Directory::parse(bytes)?.requires_hdr()
+    }
+
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() > MAX_BYTES {
-            return Err(invalid("profile exceeds 16 MiB"));
-        }
         let dir = Directory::parse(bytes)?;
         if [
             Tag::CalibrationIlluminant3,
