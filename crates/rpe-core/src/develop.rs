@@ -1071,6 +1071,10 @@ pub struct DevelopSettings {
     /// boundaries. Only a process upgrade selects this revision.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_color_spread: bool,
+    /// Use continuous Color filtering above the default amount.
+    /// Saved V2 recipes retain their choice through all later NR edits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_color_steps: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1168,6 +1172,7 @@ impl Default for DevelopSettings {
             noise_before_local: false,
             align_xtrans_color: false,
             limit_color_spread: false,
+            smooth_color_steps: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1201,6 +1206,32 @@ pub fn uses_builtin_short_neutral(edit: &DevelopSettings) -> bool {
     edit.process_version == ProcessVersion::V2
         && edit.normalize_short_neutral
         && !matches!(edit.profile, Profile::Dcp(_))
+}
+
+/// Defaults for this photo, including its saved processing revisions.
+/// Reset availability and partial resets use the same values as a full reset.
+pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
+    DevelopSettings {
+        process_version: edit.process_version,
+        profile_xy_white: edit.profile_xy_white,
+        smooth_camera_highlights: edit.smooth_camera_highlights,
+        smooth_linear_highlights: edit.smooth_linear_highlights,
+        normalize_short_neutral: edit.normalize_short_neutral,
+        protect_color_fringes: edit.protect_color_fringes,
+        preserve_point_colors: edit.preserve_point_colors,
+        noise_before_local: edit.noise_before_local,
+        signed_color_guide: edit.signed_color_guide,
+        align_xtrans_color: edit.align_xtrans_color,
+        limit_color_spread: edit.limit_color_spread,
+        smooth_color_steps: edit.smooth_color_steps,
+        smooth_mottling: edit.smooth_mottling,
+        smooth_bayer_shadows: edit.smooth_bayer_shadows,
+        bounded_sharpen: edit.bounded_sharpen,
+        sharpen_before_output: edit.sharpen_before_output,
+        signed_luminance: edit.signed_luminance,
+        match_xtrans_preview: edit.match_xtrans_preview,
+        ..DevelopSettings::default()
+    }
 }
 
 impl DevelopSettings {
@@ -1293,6 +1324,7 @@ impl DevelopSettings {
                 self.bounded_sharpen = true;
                 self.sharpen_before_output = true;
                 self.limit_color_spread = true;
+                self.smooth_color_steps = true;
                 use_current_noise_filters(self);
                 true
             }
@@ -1307,26 +1339,7 @@ impl DevelopSettings {
 
     /// Reset the adjustments without reverting the selected rendering process.
     pub fn reset(&mut self) {
-        *self = Self {
-            process_version: self.process_version,
-            profile_xy_white: self.profile_xy_white,
-            smooth_camera_highlights: self.smooth_camera_highlights,
-            smooth_linear_highlights: self.smooth_linear_highlights,
-            normalize_short_neutral: self.normalize_short_neutral,
-            protect_color_fringes: self.protect_color_fringes,
-            preserve_point_colors: self.preserve_point_colors,
-            noise_before_local: self.noise_before_local,
-            signed_color_guide: self.signed_color_guide,
-            align_xtrans_color: self.align_xtrans_color,
-            limit_color_spread: self.limit_color_spread,
-            smooth_mottling: self.smooth_mottling,
-            smooth_bayer_shadows: self.smooth_bayer_shadows,
-            bounded_sharpen: self.bounded_sharpen,
-            sharpen_before_output: self.sharpen_before_output,
-            signed_luminance: self.signed_luminance,
-            match_xtrans_preview: self.match_xtrans_preview,
-            ..Self::default()
-        };
+        *self = reset_defaults(self);
     }
 
     /// A new Color or mask Noise adjustment selects the current filter

@@ -16,6 +16,7 @@ struct Plan {
     // Target variance of each spatial kernel, in preview pixels squared.
     y_var: f32,
     c_var: f32,
+    smooth_color_steps: bool,
     edge_variance: f32,
     luminance: f32,
     color: f32,
@@ -32,10 +33,15 @@ impl Plan {
         // flat limit Color approximates two radius-r box filters on the
         // quarter-size grid. Scale their variances into preview units.
         let tuning = denoise::ChromaTuning::new(s, None);
-        let r = (3.0 * (color / 25.0).max(1.0)).round() * tuning.smoothness.exp2();
+        // The pyramid already interpolates its final level. Give it the
+        // continuous radius so a tiny Color change cannot skip a whole box.
+        let radius = 3.0 * (color / 25.0).max(1.0);
+        let smooth = s.process_version == crate::ProcessVersion::V2 && s.smooth_color_steps;
+        let r = if smooth { radius } else { radius.round() } * tuning.smoothness.exp2();
         let scale = (ds as f32).recip().powi(2);
         Some(Self {
             y_var: 6.0 * scale,
+            smooth_color_steps: smooth,
             edge_variance: tuning.variance,
             c_var: (2.0 * 16.0 / 3.0) * r * (r + 1.0) * scale,
             luminance: luma + 0.35 * (1.0 - luma) * smoothstep(0.0, 0.25, luma),
@@ -125,7 +131,7 @@ fn build(
     plan: &Plan,
     gains: [f32; 2],
     keep_fine: bool,
-    terminal_step: Option<usize>,
+    terminal_prefix: Option<(usize, usize)>,
     cancel: Option<&AtomicBool>,
 ) -> Option<Pyramid> {
     let width = working.width;
@@ -149,8 +155,11 @@ fn build(
     let mut fine = None;
     let mut terminal = None;
     for (step, y_amount, c_amount) in plan.levels() {
-        let last = terminal_step == Some(step);
-        scratch
+        // The last pass may stop partway through a row. Keep its input
+        // intact for uncached pixels and use the original row coordinates.
+        let last = terminal_prefix.filter(|&(last_step, _)| last_step == step);
+        let count = last.map_or(source.len(), |(_, len)| len);
+        scratch[..count]
             .par_chunks_mut(width)
             .enumerate()
             .try_for_each(|(y, row)| {
@@ -161,7 +170,7 @@ fn build(
                     let [l, r, b] = source[y * width + x];
                     let [dy, dr, db] =
                         low_pass(&source, width, x, y, step, noise_scale, plan.edge_variance);
-                    *pixel = if last {
+                    *pixel = if last.is_some() {
                         [l + y_amount * dy, dr, db]
                     } else {
                         [l + y_amount * dy, r + c_amount * dr, b + c_amount * db]
@@ -182,8 +191,8 @@ fn build(
                     .collect::<Vec<_>>(),
             );
         }
-        if last {
-            let delta = scratch
+        if last.is_some() {
+            let delta = scratch[..count]
                 .par_iter()
                 .zip(&mut source)
                 .map(|(pass, pixel)| {
@@ -191,7 +200,12 @@ fn build(
                     [pass[1], pass[2]]
                 })
                 .collect();
-            terminal = Some(Terminal { step, delta });
+            terminal = Some(Terminal {
+                step,
+                delta,
+                width,
+                noise_scale,
+            });
             break;
         }
         std::mem::swap(&mut source, &mut scratch);
@@ -262,7 +276,7 @@ impl Filter {
             (1. - plan.luminance) * controls.detail
         };
         Some(Some(Self {
-            last_color: if data.terminal.is_some() {
+            last_color: if plan.color > 0. && data.terminal.is_some() {
                 plan.last_color_level().1
             } else {
                 0.
@@ -278,8 +292,10 @@ impl Filter {
     #[inline]
     pub(super) fn pixel(&self, index: usize, camera: Pixel) -> Pixel {
         let mut p = self.data.target[index];
-        if let Some(level) = &self.data.terminal {
-            let [dr, db] = level.delta[index];
+        // A Luminance-only edit can borrow any matching Y pyramid. Never
+        // recompute missing color differences for that edit.
+        if let Some(level) = self.data.terminal.as_ref().filter(|_| self.last_color > 0.) {
+            let [dr, db] = level.at(&self.data, index);
             p[1] += self.last_color * dr;
             p[2] += self.last_color * db;
         }

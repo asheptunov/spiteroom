@@ -12,35 +12,39 @@ const W: usize = 288;
 const H: usize = 192;
 
 fn scene() -> DecodedRaw {
+    scene_size(W, H)
+}
+
+fn scene_size(width: usize, height: usize) -> DecodedRaw {
     let mut seed = 491_u32;
-    let samples = (0..W * H)
+    let samples = (0..width * height)
         .map(|i| {
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;
-            let x = i % W;
-            let y = i / W;
+            let x = i % width;
+            let y = i / width;
             let noise = (seed % 301) as i32 - 150;
-            let base = if x < W / 2 { 900 } else { 1750 };
+            let base = if x < width / 2 { 900 } else { 1750 };
             let color = match (x % 2, y % 2) {
                 (0, 0) => 200,
                 (1, 1) => -200,
                 _ => 0,
             };
-            let tint = if x < W / 2 { color } else { -color };
+            let tint = if x < width / 2 { color } else { -color };
             (base + tint + noise) as u16
         })
         .collect();
     let metadata = serde_json::from_value(serde_json::json!({
         "make": "Synthetic", "model": "RGGB", "orientation": "Normal",
-        "width": W, "height": H, "cfa_pattern": "RGGB", "bits_per_sample": 12,
+        "width": width, "height": height, "cfa_pattern": "RGGB", "bits_per_sample": 12,
         "white_level": 4095, "black_levels": ([0.0; 4]), "wb_coeffs": ([1.0; 4]),
         "color_matrix": color::invert3(&color::SRGB_TO_XYZ_D65).unwrap()
     }))
     .unwrap();
     DecodedRaw {
-        width: W,
-        height: H,
+        width,
+        height,
         samples,
         metadata,
         dng_baseline_ev: None,
@@ -256,6 +260,33 @@ fn warmed_v2_sliders_and_concurrent_readers_match_fresh_previews() {
         );
         check((0., 0., 50., 0.));
     }
+}
+
+#[test]
+fn large_color_drag_survives_cancellation_and_matches_an_uncached_preview() {
+    // 1600×900 at 1/2 needs 16 bytes per pixel before the final color
+    // pass. The 32 MiB limit cuts its eight-byte deltas inside a row.
+    let raw = scene_size(3200, 1800);
+    let cpu = CpuRenderer::default();
+    let params = RenderParams {
+        downsample: 2,
+        region: None,
+    };
+    let head = cpu.working_image(&raw, &params, None).unwrap();
+    let mut s = manual(50., 25.);
+    s.upgrade_process();
+    s.luma_detail = 72.;
+    for amount in [25., 50.] {
+        s.color_nr = amount;
+        cpu.render_working(&head, &raw, &s, None).unwrap();
+    }
+    s.color_nr = 60.;
+    assert!(cpu
+        .render_working(&head, &raw, &s, Some(&AtomicBool::new(true)))
+        .is_none());
+    let warm = cpu.render_working(&head, &raw, &s, None).unwrap();
+    let cold = cpu.render_working(&head.clone(), &raw, &s, None).unwrap();
+    assert!(warm == cold);
 }
 
 #[test]

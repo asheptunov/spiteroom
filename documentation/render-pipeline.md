@@ -244,8 +244,8 @@ targets used at Color 25. Plane sample (0,0) stays anchored to the active
 area even for region heads.
 
 Above Color 25, both processes reuse one additional guided Cr/Cb pair
-on the same guide if the rounded radius and epsilon bits match. A native
-pan moves the pair with the guide. Local Noise can read a matching pair
+on the same guide if the effective radius, epsilon bits and spread gain
+match. A native pan moves the pair with the guide. Local Noise can read a matching pair
 without replacing it. Color Smoothness blends into separate scratch space.
 A 50 MP frame uses about 60 MiB for the five planes and an additional
 24 MiB with the pair. Pairs above 32 MiB are processed without retention.
@@ -261,6 +261,18 @@ one on the dark side. Only corrections that reduce chroma magnitude are
 eligible. The ordinary Color 25 estimate remains unchanged.
 The protection operates on the native guide. Block-average previews
 continue to approximate manual noise reduction without this correction.
+
+A separate `smooth_color_steps` flag is set on new upgrades. Missing or
+false preserves whole-radius steps, even on edits with spread protection.
+Above Color 25 the native filter weights the outer samples of each box
+by the fractional part of its radius and interpolates the corresponding
+neighborhood checks. The brightness-edge correction starts at the Color
+25 decision and fades into continuous weighting by 33. With non-default
+Smoothness, the interval between 25 and 33 needs an extra temporary Cr/Cb
+pair for that decision (about 12 MB at 24 MP). The retained guide size
+does not change. Local Noise follows the same revision. Fit uses the
+unrounded radius to set the last pyramid level's strength. No new
+processing applies to AI Denoise or V1.
 
 For new V2 Bayer and X-Trans edits, the full-resolution head averages signed
 samples after per-site black subtraction when it builds the Color guide.

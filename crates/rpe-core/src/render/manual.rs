@@ -45,9 +45,11 @@ pub(super) enum ManualNr<'a> {
     Preview(preview_nr::Filter),
 }
 
-fn local_settings(amount: f32) -> DevelopSettings {
+fn local_settings(settings: &DevelopSettings, amount: f32) -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        smooth_color_steps: settings.smooth_color_steps,
+        match_xtrans_preview: settings.match_xtrans_preview,
         color_nr: amount,
         luma_nr: amount,
         ..Default::default()
@@ -67,7 +69,7 @@ pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -
     if ds > 1 {
         let global = preview_nr::support(settings, ds);
         return if local > 0. {
-            global.max(preview_nr::support(&local_settings(local), ds))
+            global.max(preview_nr::support(&local_settings(settings, local), ds))
         } else {
             global
         };
@@ -115,10 +117,7 @@ impl<'a> ManualNr<'a> {
             if settings.process_version == ProcessVersion::V1 {
                 return Some(None);
             }
-            let mask = local.map(|amount| DevelopSettings {
-                match_xtrans_preview: settings.match_xtrans_preview,
-                ..local_settings(amount)
-            });
+            let mask = local.map(|amount| local_settings(settings, amount));
             return Some(
                 preview_nr::Filter::prepare(
                     head,
@@ -134,22 +133,22 @@ impl<'a> ManualNr<'a> {
         let luma = local.unwrap_or(settings.luma_nr);
         let wb = planes.neutral_gains();
         // Masks may borrow a matching target but never replace the global one.
-        let prepare = |luma, limit_color_spread| {
+        let prepare = |luma, filter| {
             denoise::DenoiseApply::prepare_scoped(
                 planes,
                 color,
                 luma,
                 calib,
                 local.is_none(),
-                limit_color_spread,
+                filter,
                 cancel,
             )
         };
         let (pass, luma) = match settings.process_version {
-            ProcessVersion::V1 => (prepare(luma, false)?, None),
+            ProcessVersion::V1 => (prepare(luma, Default::default())?, None),
             ProcessVersion::V2 => {
                 let tuning = denoise::ChromaTuning::new(settings, local);
-                let mut pass = prepare(0., tuning.limit_color_spread)?.tune_color(
+                let mut pass = prepare(0., tuning.filter)?.tune_color(
                     raw.metadata.iso,
                     tuning,
                     calib,

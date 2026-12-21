@@ -8,17 +8,17 @@ pub(super) type Pair = Arc<[Vec<f32>; 2]>;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
-    radius: usize,
+    radius: f32,
     epsilon_bits: u32,
-    limit_spread: bool,
+    spread_gain: f32,
 }
 
 impl Key {
-    fn new(radius: usize, epsilon: f32, limit_spread: bool) -> Self {
+    fn new(radius: f32, epsilon: f32, spread_gain: f32) -> Self {
         Self {
             radius,
             epsilon_bits: epsilon.to_bits(),
-            limit_spread: limit_spread && radius > super::spread::DEFAULT_RADIUS,
+            spread_gain,
         }
     }
 }
@@ -128,20 +128,15 @@ impl DenoisePlanes {
 
     pub(super) fn stronger_target(
         &self,
-        radius: usize,
+        radius: f32,
         epsilon: f32,
         retain: bool,
-        limit_spread: bool,
+        spread_gain: f32,
         cancel: Option<&AtomicBool>,
     ) -> Option<Pair> {
-        let key = Key::new(radius, epsilon, limit_spread);
+        let key = Key::new(radius, epsilon, spread_gain);
         self.stronger.get_or_build(key, retain, cancel, || {
-            self.guided_color(
-                radius,
-                epsilon,
-                if key.limit_spread { radius } else { 0 },
-                cancel,
-            )
+            self.guided_color(radius, epsilon, key.spread_gain, cancel)
         })
     }
 }

@@ -84,6 +84,7 @@ fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
     assert!(!restored.bounded_sharpen);
     assert!(!restored.sharpen_before_output);
     assert!(!restored.limit_color_spread);
+    assert!(!restored.smooth_color_steps);
     assert!(!restored.normalize_short_neutral);
     assert!(!restored.profile_xy_white);
     assert_eq!(restored.masks[0].adjustments.noise, 60.);
@@ -315,6 +316,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             bounded_sharpen: true,
             sharpen_before_output: true,
             limit_color_spread: true,
+            smooth_color_steps: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..original.clone()
@@ -397,6 +399,7 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     assert!(!local.bounded_sharpen);
     assert!(!local.sharpen_before_output);
     assert!(!local.limit_color_spread);
+    assert!(!local.smooth_color_steps);
     assert!(!local.normalize_short_neutral);
     assert!(!local.profile_xy_white);
     let mut invalid = local.clone();

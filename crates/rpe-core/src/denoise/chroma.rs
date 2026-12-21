@@ -1,12 +1,19 @@
 //! Preserve color boundaries that the V1 luminance guide cannot see.
 
-use super::{is_cancelled, AtomicBool, Calibration, DenoiseApply, DenoisePlanes, SCALE};
+#[path = "light_step.rs"]
+mod light_step;
+
+use super::{
+    is_cancelled, radius, stronger::Pair, AtomicBool, Calibration, ColorFilter, DenoiseApply,
+    DenoisePlanes, SCALE,
+};
 use crate::{DevelopSettings, ProcessVersion};
+use rayon::prelude::*;
 
 pub(crate) struct Tuning {
     pub variance: f32,
     pub smoothness: f32,
-    pub limit_color_spread: bool,
+    pub filter: ColorFilter,
     protect_fringes: bool,
     protect_points: bool,
 }
@@ -25,19 +32,93 @@ impl Tuning {
         Self {
             variance: (-2. * normalize(settings.color_detail)).exp2(),
             smoothness: normalize(settings.color_smoothness),
-            limit_color_spread: settings.process_version == ProcessVersion::V2
-                && settings.limit_color_spread,
+            filter: ColorFilter {
+                limit_spread: settings.process_version == ProcessVersion::V2
+                    && settings.limit_color_spread,
+                smooth: settings.process_version == ProcessVersion::V2
+                    && settings.smooth_color_steps,
+            },
             protect_fringes: settings.process_version == ProcessVersion::V2
                 && settings.protect_color_fringes,
             protect_points: settings.process_version == ProcessVersion::V2
                 && settings.preserve_point_colors,
         }
     }
+
+    fn blend_scales(
+        &self,
+        p: &DenoisePlanes,
+        color_amount: f32,
+        [base_r, base_b]: [&[f32]; 2],
+        calib: &Calibration,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Pair> {
+        // Crossfade two spatial scales, so even small slider steps work
+        // without rounding the requested adjustment to a whole box radius.
+        let scale = (color_amount / 25.).max(1.);
+        let wider = self.smoothness > 0.;
+        let radius = self
+            .filter
+            .reach(calib.chroma_nr_radius * if wider { 2. } else { 0.5 }, scale);
+        let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
+        // A wide secondary target alone must not switch on edge protection
+        // at Color 25. Its own reach may also be shorter than the primary's.
+        let gain = if color_amount > 25. {
+            let primary = self.filter.reach(calib.chroma_nr_radius, scale);
+            self.filter
+                .spread_gain(calib.chroma_nr_radius, primary.min(radius))
+        } else {
+            0.
+        };
+        let [mut cr, mut cb] = p.guided_color(radius, eps, gain, cancel)?;
+        cr.par_chunks_mut(p.qw)
+            .zip(cb.par_chunks_mut(p.qw))
+            .enumerate()
+            .try_for_each(|(y, (rr, bb))| {
+                if is_cancelled(cancel) {
+                    return None;
+                }
+                for x in 0..p.qw {
+                    let k = y * p.qw + x;
+                    let mut amount = self.smoothness.abs();
+                    if wider {
+                        // Don't extend a halo beyond the immediate edge where the
+                        // same-side test below operates. Large color disagreement
+                        // rejects the wide estimate for both components together.
+                        let difference =
+                            |r: f32, b: f32| (r - p.raw_cr[k]).powi(2) + (b - p.raw_cb[k]).powi(2);
+                        let center = difference(rr[x], bb[x]);
+                        let limit = (0.025 + 0.10 * p.y[k]).powi(2);
+                        amount *= radius::interpolate(radius, |radius| {
+                            let mut d = center;
+                            let reach = 2 * radius;
+                            for neighbor in [
+                                y * p.qw + x.saturating_sub(reach),
+                                y * p.qw + (x + reach).min(p.qw - 1),
+                                y.saturating_sub(reach) * p.qw + x,
+                                (y + reach).min(p.qh - 1) * p.qw + x,
+                            ] {
+                                d = d.max(difference(p.raw_cr[neighbor], p.raw_cb[neighbor]));
+                            }
+                            1. - crate::render::smoothstep(limit, 4. * limit, d)
+                        });
+                    }
+                    rr[x] = base_r[k] + amount * (rr[x] - base_r[k]);
+                    bb[x] = base_b[k] + amount * (bb[x] - base_b[k]);
+                }
+                Some(())
+            })?;
+        // The smoothness blend belongs to this render only.
+        Some(std::sync::Arc::new([cr, cb]))
+    }
 }
 
 pub(super) struct EdgeGuard {
     pub(super) xtrans_grid: Option<super::xtrans::Grid>,
     sensitivity: f32,
+    fade: f32,
+    // Only non-neutral Smoothness needs another pair for the Color 25 anchor.
+    anchor: Option<Pair>,
     protect_fringes: bool,
     protect_points: bool,
 }
@@ -58,60 +139,31 @@ impl DenoiseApply<'_> {
             guard.sensitivity *= tuning.variance;
             guard.protect_fringes = tuning.protect_fringes;
             guard.protect_points = tuning.protect_points;
+            if tuning.filter.smooth {
+                // Transition over approximately one default radius step.
+                guard.fade = ((pass.color_amount - 25.) / 8.).clamp(0., 1.);
+                if guard.fade > 0. && guard.fade < 1. && tuning.smoothness != 0. {
+                    let p = pass.planes;
+                    guard.anchor = Some(tuning.blend_scales(
+                        p,
+                        25.,
+                        [&p.default_cr, &p.default_cb],
+                        calib,
+                        cancel,
+                    )?);
+                }
+            }
         }
         if tuning.smoothness == 0. {
             return Some(pass);
         }
-        // Crossfade two spatial scales, so even small slider steps work
-        // without rounding the requested adjustment to a whole box radius.
-        let p = pass.planes;
-        let scale = (pass.color_amount / 25.).max(1.);
-        let wider = tuning.smoothness > 0.;
-        let radius = (calib.chroma_nr_radius * scale * if wider { 2. } else { 0.5 })
-            .round()
-            .max(1.) as usize;
-        let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
-        // A wide secondary target alone must not switch on edge protection
-        // at Color 25. Its own reach may also be shorter than the primary's.
-        let base = if tuning.limit_color_spread && pass.color_amount > 25. {
-            (calib.chroma_nr_radius * scale).round() as usize
-        } else {
-            0
-        };
-        let [mut cr, mut cb] = p.guided_color(radius, eps, base, cancel)?;
-        let [base_r, base_b] = pass.color_planes();
-        for y in 0..p.qh {
-            if is_cancelled(cancel) {
-                return None;
-            }
-            for x in 0..p.qw {
-                let k = y * p.qw + x;
-                let mut amount = tuning.smoothness.abs();
-                if wider {
-                    // Don't extend a halo beyond the immediate edge where the
-                    // same-side test below operates. Large color disagreement
-                    // rejects the wide estimate for both components together.
-                    let difference =
-                        |r: f32, b: f32| (r - p.raw_cr[k]).powi(2) + (b - p.raw_cb[k]).powi(2);
-                    let mut d = difference(cr[k], cb[k]);
-                    let reach = 2 * radius;
-                    for neighbor in [
-                        y * p.qw + x.saturating_sub(reach),
-                        y * p.qw + (x + reach).min(p.qw - 1),
-                        y.saturating_sub(reach) * p.qw + x,
-                        (y + reach).min(p.qh - 1) * p.qw + x,
-                    ] {
-                        d = d.max(difference(p.raw_cr[neighbor], p.raw_cb[neighbor]));
-                    }
-                    let limit = (0.025 + 0.10 * p.y[k]).powi(2);
-                    amount *= 1. - crate::render::smoothstep(limit, 4. * limit, d);
-                }
-                cr[k] = base_r[k] + amount * (cr[k] - base_r[k]);
-                cb[k] = base_b[k] + amount * (cb[k] - base_b[k]);
-            }
-        }
-        // The smoothness blend belongs to this render only.
-        pass.stronger = Some(std::sync::Arc::new([cr, cb]));
+        pass.stronger = Some(tuning.blend_scales(
+            pass.planes,
+            pass.color_amount,
+            pass.color_planes(),
+            calib,
+            cancel,
+        )?);
         Some(pass)
     }
 
@@ -122,6 +174,8 @@ impl DenoiseApply<'_> {
         self.edge_guard = Some(EdgeGuard {
             xtrans_grid: None,
             sensitivity,
+            fade: 0.,
+            anchor: None,
             protect_fringes: false,
             protect_points: false,
         });
@@ -174,88 +228,6 @@ impl EdgeGuard {
             * (power / (9. * var) - 1.).clamp(0., 1.)
     }
 
-    /// At a brightness step, a quarter-resolution block can sample more
-    /// of the bright surface at red sites than at blue sites. Use nearby
-    /// block means from the pixel's side of the edge to check the guided
-    /// result. Fade each tap by its distance from the pixel, so a block
-    /// entering the neighborhood cannot produce a four-pixel staircase.
-    fn across_light_step(
-        &self,
-        p: &DenoisePlanes,
-        (x, y): (usize, usize),
-        [l, cr, cb]: [f32; 3],
-        target: [f32; 2],
-        noise: f32,
-    ) -> Option<[f32; 2]> {
-        let (ix, iy) = (x / SCALE, y / SCALE);
-        let k = iy * p.qw + ix;
-        let threshold = (0.16 * l.max(0.) + 0.01).powi(2) + 36. * noise;
-        let d2 = |u: f32, v: f32| (u - v).powi(2);
-        let drift = d2(p.raw_cr[k], target[0]) + d2(p.raw_cb[k], target[1]);
-        // Broad chroma drift is reliable on clean captures. For a noisy
-        // source, require stronger evidence before replacing its denoised
-        // color with a much smaller neighborhood.
-        let floor = (self.sensitivity / 16.).clamp(0.1, 3.) * noise;
-        if drift < floor && d2(p.y[k], l) < threshold {
-            return None;
-        }
-        // A strong Color amount can spread a cast well beyond the
-        // immediate transition. Check coarse luminance around each scale.
-        let across = |radius: usize| {
-            let left = ix.saturating_sub(radius);
-            let right = (ix + radius).min(p.qw - 1);
-            let above = iy.saturating_sub(radius) * p.qw;
-            let below = (iy + radius).min(p.qh - 1) * p.qw;
-            [
-                iy * p.qw + left,
-                iy * p.qw + right,
-                above + ix,
-                below + ix,
-                above + left,
-                above + right,
-                below + left,
-                below + right,
-            ]
-            .into_iter()
-            .any(|i| d2(p.y[i], l) > threshold)
-        };
-        if !across(2) && !across(5) && !across(10) && !across(16) {
-            return None;
-        }
-        let u = (x as f32 - 1.5) / SCALE as f32;
-        let v = (y as f32 - 1.5) / SCALE as f32;
-        let mut support = 0.;
-        let mut sum = [0.; 2];
-        let mut different = 0.;
-        for j in iy.saturating_sub(2)..=(iy + 2).min(p.qh - 1) {
-            let wy = (1. - d2(j as f32, v) / 6.25).max(0.);
-            for i in ix.saturating_sub(2)..=(ix + 2).min(p.qw - 1) {
-                let k = j * p.qw + i;
-                let spatial = wy * (1. - d2(i as f32, u) / 6.25).max(0.);
-                let error = d2(p.y[k], l) / threshold;
-                different += spatial * (error - 1.).clamp(0., 1.);
-                let w = spatial * (1. - error * 3.).max(0.).powi(2);
-                support += w;
-                sum[0] += w * p.raw_cr[k];
-                sum[1] += w * p.raw_cb[k];
-            }
-        }
-        if support <= 1. {
-            return None;
-        }
-        let delta = [sum[0] / support - target[0], sum[1] / support - target[1]];
-        let motion = delta[0] * delta[0] + delta[1] * delta[1];
-        let dot = (cr - target[0]) * delta[0] + (cb - target[1]) * delta[1];
-        let strength = ((motion - floor) / (noise + floor)).clamp(0., 1.);
-        let weight = ((support - 1.) / 2.).min(1.)
-            * (1.5 * dot / (motion + floor)).clamp(0., 1.)
-            * different.max(strength).min(1.);
-        if weight <= 0. {
-            return None;
-        }
-        Some(std::array::from_fn(|i| target[i] + weight * delta[i]))
-    }
-
     /// The low-resolution regression is reliable on smooth surfaces but
     /// misses isoluminant boundaries. For a suspect prediction, gather local
     /// support in as-shot Y/Cr/Cb. Trust only coherent groups of samples.
@@ -289,11 +261,29 @@ impl EdgeGuard {
         target: [f32; 2],
         var: f32,
     ) -> [f32; 2] {
-        let sq = |v: f32| v * v;
-        let (ix, iy) = (x / SCALE, y / SCALE);
-        if let Some(prediction) = self.across_light_step(p, (x, y), [l, cr, cb], target, var) {
+        let fallback = || self.local_target(p, (x, y), [l, cr, cb], target, var);
+        let Some((prediction, remaining)) =
+            self.across_light_step(p, (x, y), [l, cr, cb], target, var)
+        else {
+            return fallback();
+        };
+        if remaining == 0. {
             return prediction;
         }
+        let near = fallback();
+        std::array::from_fn(|i| prediction[i] + (near[i] - target[i]) * remaining)
+    }
+
+    fn local_target(
+        &self,
+        p: &DenoisePlanes,
+        (x, y): (usize, usize),
+        [l, cr, cb]: [f32; 3],
+        target: [f32; 2],
+        var: f32,
+    ) -> [f32; 2] {
+        let sq = |v: f32| v * v;
+        let (ix, iy) = (x / SCALE, y / SCALE);
         // A regression at quarter resolution can transfer the color of a
         // clipped background onto fine, darker detail. Suppress excess
         // chroma only near a much brighter neighbor. Attenuate the guided

@@ -5,12 +5,10 @@ const CACHE_LIMIT: usize = 32 * 1024 * 1024;
 
 // Smaller than 1/3 resolution the luminance target already holds the fine
 // band. Larger heads also need one scalar per pixel for Detail and Contrast.
-fn fits_terminal(pixels: usize, ds: usize) -> bool {
-    pixels
-        <= CACHE_LIMIT
-            / (size_of::<Pixel>()
-                + size_of::<[f32; 2]>()
-                + if ds < 4 { size_of::<f32>() } else { 0 })
+fn terminal_len(pixels: usize, ds: usize) -> usize {
+    let base = size_of::<Pixel>() + if ds < 4 { size_of::<f32>() } else { 0 };
+    let remaining = CACHE_LIMIT.saturating_sub(pixels.saturating_mul(base));
+    pixels.min(remaining / size_of::<[f32; 2]>())
 }
 
 // Every earlier color level has unit strength. Within the same final
@@ -19,9 +17,38 @@ fn fits_terminal(pixels: usize, ds: usize) -> bool {
 pub(super) struct Terminal {
     pub step: usize,
     pub delta: Vec<[f32; 2]>,
+    pub width: usize,
+    pub noise_scale: f32,
+}
+
+impl Terminal {
+    #[inline]
+    pub(super) fn at(&self, data: &Pyramid, i: usize) -> [f32; 2] {
+        if let Some(delta) = self.delta.get(i) {
+            return *delta;
+        }
+        let [_, dr, db] = low_pass(
+            &data.target,
+            self.width,
+            i % self.width,
+            i / self.width,
+            self.step,
+            self.noise_scale,
+            data.edge_variance,
+        );
+        [dr, db]
+    }
 }
 
 impl Plan {
+    fn terminal_prefix(&self, pixels: usize, ds: usize) -> Option<(usize, usize)> {
+        let (step, y, _) = self.levels().last()?;
+        let count = terminal_len(pixels, ds);
+        // Sampling a missing difference from the saved pyramid is exact
+        // only if the final pass did not update its Y values in place.
+        (count == pixels || (self.smooth_color_steps && y == 0.)).then_some((step, count))
+    }
+
     pub(super) fn last_color_level(&self) -> (usize, f32) {
         self.levels()
             .last()
@@ -72,6 +99,16 @@ impl Pyramid {
         if plan.color == 0. {
             return true;
         }
+        // Whole-radius edits rarely change levels during a drag. Keep their
+        // cached result cheap on unrelated edits, even after switching history.
+        if !plan.smooth_color_steps
+            && self
+                .terminal
+                .as_ref()
+                .is_some_and(|t| t.delta.len() < self.target.len())
+        {
+            return false;
+        }
         self.edge_variance == plan.edge_variance
             && (self.color_variance == plan.c_var
                 || self
@@ -114,12 +151,8 @@ impl Cache {
         }
         // Don't hold the mutex across the parallel pass or let a cancelled
         // build poison the next edit.
-        let terminal = if store
-            && changing_radius
-            && plan.color > 0.
-            && fits_terminal(pixels, working.downsample)
-        {
-            Some(plan.last_color_level().0)
+        let terminal = if store && changing_radius && plan.color > 0. {
+            plan.terminal_prefix(pixels, working.downsample)
         } else {
             None
         };
@@ -149,8 +182,106 @@ mod tests {
     #[test]
     fn chroma_storage_stays_in_the_per_head_budget() {
         for (ds, bytes) in [(2, 24), (3, 24), (4, 20), (8, 20)] {
-            assert!(fits_terminal(CACHE_LIMIT / bytes, ds));
-            assert!(!fits_terminal(CACHE_LIMIT / bytes + 1, ds));
+            let fit = CACHE_LIMIT / bytes;
+            assert_eq!(terminal_len(fit, ds), fit);
+            for n in [fit + 1, 2 * 1024 * 1024] {
+                let len = terminal_len(n, ds);
+                let used = n * (bytes - 8) + len * 8;
+                assert!(len < n && used <= CACHE_LIMIT && used + 8 > CACHE_LIMIT);
+            }
+        }
+        // At a very coarse scale, the last Color pass can still change
+        // luminance. Such a level is reusable only if every delta fits.
+        let plan = Plan::new(&DevelopSettings::default(), 18).unwrap();
+        let n = CACHE_LIMIT / 20;
+        assert_eq!(plan.terminal_prefix(n, 18), Some((1, n)));
+        assert_eq!(plan.terminal_prefix(n + 1, 18), None);
+        for ds in [3, 4] {
+            let mut edit = DevelopSettings::default();
+            edit.upgrade_process();
+            edit.smooth_color_steps = false;
+            assert!(Plan::new(&edit, ds)
+                .unwrap()
+                .terminal_prefix(1_800_000, ds)
+                .is_none());
+            edit.smooth_color_steps = true;
+            let plan = Plan::new(&edit, ds).unwrap();
+            let (step, len) = plan.terminal_prefix(1_800_000, ds).unwrap();
+            assert!(len > 0 && len < 1_800_000);
+            assert_eq!(step, plan.last_color_level().0);
+        }
+    }
+
+    #[test]
+    fn partial_terminal_matches_cold_pixels_on_both_sides_of_a_row_split() {
+        let raw = synth_raw(161, 123, 4095, [2., 1., 1.5, 1.], None, |x, y| {
+            (900 + (x * 19 + y * 13) % 131 + if x >= 70 { 500 } else { 0 }) as u16
+        });
+        for ds in [3, 4] {
+            let head = CpuRenderer::default()
+                .working_image(
+                    &raw,
+                    &RenderParams {
+                        downsample: ds,
+                        region: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            let edit = DevelopSettings {
+                process_version: ProcessVersion::V2,
+                smooth_color_steps: true,
+                color_nr: 60.,
+                luma_nr: 80.,
+                luma_detail: 78.,
+                luma_contrast: 20.,
+                ..Default::default()
+            };
+            let cold = Filter::prepare(&head, &raw, &edit, false, None)
+                .unwrap()
+                .unwrap();
+            let (step, y, _) = cold.plan.levels().last().unwrap();
+            assert_eq!(y, 0.);
+            for count in [0, head.width * 2 + 7] {
+                let data = Arc::new(
+                    build(
+                        &head,
+                        &cold.plan,
+                        cold.data.gains,
+                        true,
+                        Some((step, count)),
+                        None,
+                    )
+                    .unwrap(),
+                );
+                assert_eq!(data.terminal.as_ref().unwrap().delta.capacity(), count);
+                let prior = DevelopSettings {
+                    smooth_color_steps: false,
+                    color_nr: 50.,
+                    ..edit.clone()
+                };
+                assert!(!data.matches(&Plan::new(&prior, ds).unwrap(), data.gains));
+                *head.preview_filter.0.lock().unwrap() = Some(Arc::clone(&data));
+                let stop = AtomicBool::new(true);
+                assert!(Filter::prepare(&head, &raw, &edit, true, Some(&stop)).is_none());
+                for color in [60., 50., 0.] {
+                    let s = DevelopSettings {
+                        color_nr: color,
+                        ..edit.clone()
+                    };
+                    let warm = Filter::prepare(&head, &raw, &s, true, None)
+                        .unwrap()
+                        .unwrap();
+                    assert!(Arc::ptr_eq(&data, &warm.data));
+                    assert_eq!(warm.last_color == 0., color == 0.);
+                    let fresh = Filter::prepare(&head.clone(), &raw, &s, false, None)
+                        .unwrap()
+                        .unwrap();
+                    for (i, &pixel) in head.cam.iter().enumerate() {
+                        assert_eq!(warm.pixel(i, pixel), fresh.pixel(i, pixel));
+                    }
+                }
+            }
         }
     }
 

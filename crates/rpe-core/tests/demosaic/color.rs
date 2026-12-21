@@ -80,8 +80,13 @@ fn color_keeps_a_constant_tint_across_a_step_in_either_direction() {
                 };
                 for amount in [25., 60.] {
                     let edit = settings(edge, amount);
-                    let before = measure(&prior(&edit));
-                    let after = measure(&edit);
+                    // Keep the reference on the original integer filter.
+                    // The continuous guard itself can reduce a large cast,
+                    // even with alignment deliberately disabled.
+                    let mut integer = edit.clone();
+                    integer.smooth_color_steps = false;
+                    let before = measure(&prior(&integer));
+                    let after = measure(&edit).max(measure(&integer));
                     let context = format!("ISO {iso}, edge {edge}, direction {direction}, Color {amount}: {before:.1} -> {after:.1}");
                     println!("{context}");
                     // At a rising edge the old guide reaches too far into

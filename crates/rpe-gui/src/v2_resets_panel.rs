@@ -37,3 +37,18 @@ fn panel_reset_requires_confirmation_and_keeps_other_sections() {
     h.state_mut().undo();
     assert!(h.state().develop.working().uses_wide_linear());
 }
+
+#[test]
+fn reset_keeps_the_previous_v2_color_steps_with_spread_protection() {
+    let (mut app, _) = app_in_develop();
+    let edit = app.develop.working_mut();
+    assert!(edit.upgrade_process());
+    edit.smooth_color_steps = false;
+    edit.color_nr = 75.;
+    app.commit_edit();
+    reset(&mut app, None, None);
+    let result = app.develop.working();
+    assert_eq!(result.color_nr, 25.);
+    assert!(result.limit_color_spread);
+    assert!(!result.smooth_color_steps);
+}

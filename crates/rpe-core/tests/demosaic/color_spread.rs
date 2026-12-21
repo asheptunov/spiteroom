@@ -183,6 +183,9 @@ fn unchanged_defaults_preview_ai_and_v1() {
     let cpu = CpuRenderer::default();
     let raw = step("RGGB");
     let mut edit = selected();
+    // This check includes Color 26, which still used the default radius
+    // in the integer revision. The next revision starts moving above 25.
+    edit.smooth_color_steps = false;
     let unchanged = |s: &DevelopSettings, params| {
         let render = |edit: &DevelopSettings| cpu.render(&raw, edit, &params).unwrap().image;
         assert!(render(s) == render(&prior(s)));

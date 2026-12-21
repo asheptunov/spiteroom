@@ -86,6 +86,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             bounded_sharpen: true,
             sharpen_before_output: true,
             limit_color_spread: true,
+            smooth_color_steps: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..legacy
@@ -114,6 +115,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             bounded_sharpen: true,
             sharpen_before_output: true,
             limit_color_spread: true,
+            smooth_color_steps: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..Default::default()
@@ -132,6 +134,7 @@ fn only_a_local_noise_edit_updates_old_v2_mask_compositing() {
     s.signed_luminance = false;
     assert!(!s.to_json().unwrap().contains("noise_before_local"));
     assert!(!s.to_json().unwrap().contains("limit_color_spread"));
+    assert!(!s.to_json().unwrap().contains("smooth_color_steps"));
     let mut restored = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
     assert!(!restored.noise_before_local);
     assert!(!restored.signed_luminance);
@@ -140,12 +143,14 @@ fn only_a_local_noise_edit_updates_old_v2_mask_compositing() {
     assert!(restored.signed_luminance);
     assert!(!restored.upgrade_process());
     assert!(!restored.limit_color_spread);
+    assert!(!restored.smooth_color_steps);
     assert_eq!(
         DevelopSettings::from_json(&restored.to_json().unwrap()).unwrap(),
         restored
     );
     restored.reset();
     assert!(!restored.limit_color_spread);
+    assert!(!restored.smooth_color_steps);
 }
 
 #[test]
