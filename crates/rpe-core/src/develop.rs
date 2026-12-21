@@ -32,6 +32,8 @@ pub enum AdaptiveToneVersion {
     LocalContrast,
     /// Keep local contrast and recover near-white X-Trans channels progressively.
     LocalContrastV2,
+    /// Use sensor evidence before denoising and weight X-Trans color donors.
+    LocalContrastV3,
 }
 
 impl AdaptiveToneVersion {
@@ -1110,7 +1112,7 @@ impl DevelopSettings {
             self.adaptive_tone_version = AdaptiveToneVersion::Global;
         } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
             self.adaptive_tone = true;
-            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV2;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV3;
         }
     }
 
@@ -1118,7 +1120,9 @@ impl DevelopSettings {
         self.uses_adaptive_tone()
             && matches!(
                 self.adaptive_tone_version,
-                AdaptiveToneVersion::LocalContrast | AdaptiveToneVersion::LocalContrastV2
+                AdaptiveToneVersion::LocalContrast
+                    | AdaptiveToneVersion::LocalContrastV2
+                    | AdaptiveToneVersion::LocalContrastV3
             )
     }
 

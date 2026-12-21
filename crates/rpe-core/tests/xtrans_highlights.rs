@@ -133,7 +133,7 @@ fn as_shot_neutrals_stay_continuous_across_quantized_sensor_ceilings() {
         let plate = ramp(wb, steps, style);
         for ds in [1, 2, 3, 5, 6, 8] {
             let mut a = edit(Rev::LocalContrast);
-            let mut b = edit(Rev::LocalContrastV2);
+            let mut b = edit(Rev::LocalContrastV3);
             let p = RenderParams {
                 downsample: ds,
                 region: None,
@@ -170,7 +170,7 @@ fn masked_recovery_matches_native_window_with_manual_noise_reduction() {
     for style in [Ceiling::Exact, Ceiling::Mixed, Ceiling::RedOnly] {
         let plate = ramp([1.85, 1., 2.05], 4096, style);
         for edge in [false, true] {
-            let mut s = edit(Rev::LocalContrastV2);
+            let mut s = edit(Rev::LocalContrastV3);
             s.edge_demosaic = edge;
             s.highlights = 0.;
             s.color_nr = 25.;
@@ -236,7 +236,7 @@ fn genuinely_saturated_colors_and_dark_channels_remain_unchanged() {
                 .render_working(&head, &plate, &edit(Rev::LocalContrast), None)
                 .unwrap();
             let b = cpu
-                .render_working(&head, &plate, &edit(Rev::LocalContrastV2), None)
+                .render_working(&head, &plate, &edit(Rev::LocalContrastV3), None)
                 .unwrap();
             assert!(a == b, "genuine {rgb:?} changed at 1/{ds}");
         }
@@ -270,7 +270,7 @@ fn red_and_blue_roll_off_independently_while_green_stays_saturated() {
                 };
                 let head = cpu.working_image(&plate, &p, None).unwrap();
                 let b = cpu
-                    .render_working(&head, &plate, &edit(Rev::LocalContrastV2), None)
+                    .render_working(&head, &plate, &edit(Rev::LocalContrastV3), None)
                     .unwrap();
                 assert!(
                     stats(&b).jump <= 3,
@@ -301,7 +301,7 @@ fn odd_active_edges_ignore_black_margins_even_below_white() {
             };
             let head = cpu.working_image(&plate, &p, None).unwrap();
             let candidate = cpu
-                .render_working(&head, &plate, &edit(Rev::LocalContrastV2), None)
+                .render_working(&head, &plate, &edit(Rev::LocalContrastV3), None)
                 .unwrap();
             let edge = |im: &RenderedImage| {
                 let refpix = &im.rgba[(im.height / 2 * im.width + im.width / 2) * 4..][..3];
@@ -356,7 +356,7 @@ fn trusted_donors_take_priority_over_the_neutral_bound() {
                 .render_working(&head, &plate, &edit(Rev::LocalContrast), None)
                 .unwrap();
             let candidate = cpu
-                .render_working(&head, &plate, &edit(Rev::LocalContrastV2), None)
+                .render_working(&head, &plate, &edit(Rev::LocalContrastV3), None)
                 .unwrap();
             let k = (W * 36 + 576) * 4;
             assert_eq!(&prior.rgba[k..k + 3], &candidate.rgba[k..k + 3]);
@@ -387,7 +387,7 @@ fn only_new_negative_highlights_use_the_new_bound() {
     loaded.set_adaptive_tone(false);
     assert_eq!(loaded.adaptive_tone_version, Rev::Global);
     loaded.set_adaptive_tone(true);
-    assert_eq!(loaded.adaptive_tone_version, Rev::LocalContrastV2);
+    assert_eq!(loaded.adaptive_tone_version, Rev::LocalContrastV3);
     assert!(stats(&render(&loaded)).chroma <= 2);
     assert!(stats(&before).chroma > 45);
     assert_eq!(render(&prior), before);
@@ -435,7 +435,7 @@ fn noisy_sky_keeps_small_steps_through_the_shoulder() {
                 region: None,
             };
             let out = cpu
-                .render(&plate, &edit(Rev::LocalContrastV2), &p)
+                .render(&plate, &edit(Rev::LocalContrastV3), &p)
                 .unwrap()
                 .image;
             let jump = middle_jump(&out, ds);
@@ -480,7 +480,7 @@ fn intermittent_exact_clips_do_not_flip_between_donors_and_a_cast() {
                     .unwrap()
             };
             let before = render(Rev::LocalContrast);
-            let out = render(Rev::LocalContrastV2);
+            let out = render(Rev::LocalContrastV3);
             assert_eq!(render(Rev::LocalContrast), before);
             let jump = middle_jump(&out, ds);
             assert!(jump <= 4, "{stripe:?} at 1/{ds}: {jump}");
@@ -513,7 +513,7 @@ fn near_white_outliers_are_isolated_from_real_lines_across_cfa_phases() {
                 region: None,
             };
             let image = cpu
-                .render(&plate, &edit(Rev::LocalContrastV2), &p)
+                .render(&plate, &edit(Rev::LocalContrastV3), &p)
                 .unwrap()
                 .image;
             let jump = middle_jump(&image, ds);
@@ -535,7 +535,7 @@ fn near_white_outliers_are_isolated_from_real_lines_across_cfa_phases() {
             region: None,
         };
         let image = cpu
-            .render(&line, &edit(Rev::LocalContrastV2), &p)
+            .render(&line, &edit(Rev::LocalContrastV3), &p)
             .unwrap()
             .image;
         assert!(middle_jump(&image, ds) > 10);
@@ -564,7 +564,7 @@ fn stronger_intact_donors_never_darken_the_recovered_channel() {
                 region: None,
             };
             let out = cpu
-                .render(&plate, &edit(Rev::LocalContrastV2), &p)
+                .render(&plate, &edit(Rev::LocalContrastV3), &p)
                 .unwrap()
                 .image;
             let row = out.height / 2 * out.width;
@@ -582,3 +582,6 @@ fn stronger_intact_donors_never_darken_the_recovered_channel() {
 
 #[path = "xtrans_highlights/donors.rs"]
 mod donors;
+
+#[path = "xtrans_highlights/noise.rs"]
+mod filtered;

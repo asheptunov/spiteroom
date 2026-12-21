@@ -463,8 +463,8 @@ mod tests {
 
     #[test]
     fn adaptive_tone_history_distinguishes_old_and_new_enables() {
-        use rpe_core::AdaptiveToneVersion::{Global, LocalContrast, LocalContrastV2 as Current};
-        for revision in [Global, LocalContrast] {
+        use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV3 as Current};
+        for revision in [Rev::Global, Rev::LocalContrast, Rev::LocalContrastV2] {
             let (mut app, _) = app_in_develop();
             let edit = app.develop.working_mut();
             edit.upgrade_process();
@@ -480,7 +480,7 @@ mod tests {
             app.redo();
             assert_eq!(app.develop.working().adaptive_tone_version, revision);
             reset(&mut app, Some(Side::Right), None);
-            assert_eq!(app.develop.working().adaptive_tone_version, Global);
+            assert_eq!(app.develop.working().adaptive_tone_version, Rev::Global);
             app.develop.working_mut().set_adaptive_tone(true);
             app.commit_edit();
             assert!(app.develop.working().uses_local_tone());

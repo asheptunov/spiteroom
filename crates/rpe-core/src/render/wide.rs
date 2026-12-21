@@ -89,7 +89,7 @@ pub fn compress_output(prophoto: [f32; 3]) -> Result<Mapped> {
 /// Inspect signed, unbounded samples after the trial's tone and color edits.
 pub struct Pipeline<'a> {
     base: DisplayPipeline<'a>,
-    scene: Option<scene_mapping::Mapping>,
+    scene: Option<scene_mapping::Mapping<'a>>,
     camera_to_wide: [[f32; 3]; 3],
     y_weights: [f32; 3],
 }
@@ -98,7 +98,7 @@ impl<'a> Pipeline<'a> {
     /// Prepare once per render. None means cancellation.
     pub fn prepare(
         cpu: &'a CpuRenderer,
-        head: &WorkingImage,
+        head: &'a WorkingImage,
         raw: &DecodedRaw,
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,

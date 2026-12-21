@@ -69,7 +69,10 @@ fn sparse_contacts_do_not_switch_the_whole_block_to_the_donor_color() {
             }
         });
         for ds in [1, 3] {
-            let out = render(&plate, ds, None, Rev::LocalContrastV2);
+            let out = render(&plate, ds, None, Rev::LocalContrastV3);
+            // Saved V2 recipes keep the original two-donor transition.
+            let old = render(&plate, ds, None, Rev::LocalContrastV2);
+            assert!(green(&old, ds, 186).abs_diff(green(&old, ds, 312)) >= 20);
             let value = |n: usize| green(&out, ds, 126 * n + 60);
             assert!(value(1).abs_diff(value(2)) <= 4);
             assert!(value(0) > value(8) + 16);
@@ -92,7 +95,7 @@ fn tiny_ratio_differences_near_the_hue_limit_cannot_create_a_cast() {
                     [0.4375, 0.505, (0.79 + residual) * 0.5]
                 }
             });
-            let out = render(&plate, ds, None, Rev::LocalContrastV2);
+            let out = render(&plate, ds, None, Rev::LocalContrastV3);
             samples.extend((120 / ds..1010 / ds).map(|i| green(&out, ds, i * ds)));
         }
         assert!(samples.iter().max().unwrap() - samples.iter().min().unwrap() <= 2);
@@ -110,7 +113,7 @@ fn real_color_fades_with_distance_and_uses_support_outside_the_crop() {
             }
         });
         for ds in [1, 3] {
-            let out = render(&plate, ds, None, Rev::LocalContrastV2);
+            let out = render(&plate, ds, None, Rev::LocalContrastV3);
             let value = |x| green(&out, ds, x);
             assert!(value(570) + 15 < value(510));
             assert!((456 / ds..568 / ds).all(|x| value(x * ds).abs_diff(value((x - 1) * ds)) <= 6));
@@ -119,7 +122,7 @@ fn real_color_fades_with_distance_and_uses_support_outside_the_crop() {
                 assert_eq!(value(570), green(&old, ds, 570));
             }
             // End the crop immediately before the entire donor area.
-            let crop = render(&plate, ds, Some((519, 27, 57, 24)), Rev::LocalContrastV2);
+            let crop = render(&plate, ds, Some((519, 27, 57, 24)), Rev::LocalContrastV3);
             let width = crop.width * 4;
             for row in 0..crop.height {
                 let k = ((27 / ds + row) * out.width + 519 / ds) * 4;

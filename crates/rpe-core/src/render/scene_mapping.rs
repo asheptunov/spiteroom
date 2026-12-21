@@ -5,6 +5,7 @@ use super::{
     highlight_recovery::Plan, is_cancelled, scene_tone::Curve, smoothstep, AtomicBool, DecodedRaw,
     DevelopSettings, WorkingImage,
 };
+use crate::AdaptiveToneVersion as Revision;
 use std::sync::{Arc, OnceLock};
 
 /// A completed sensor analysis belongs to a particular input and crop.
@@ -13,6 +14,7 @@ use std::sync::{Arc, OnceLock};
 pub(super) struct Cache {
     plan: OnceLock<Arc<Plan>>,
     progressive_plan: OnceLock<Arc<Plan>>,
+    weighted_plan: OnceLock<Arc<Plan>>,
     global_plan: OnceLock<Arc<Plan>>,
     anchors: OnceLock<super::scene_tone::Anchors>,
     field: OnceLock<Arc<Field>>,
@@ -48,24 +50,22 @@ impl Cache {
     fn resolve(
         head: &WorkingImage,
         raw: &DecodedRaw,
-        cover_edges: bool,
-        progressive: bool,
+        revision: Revision,
         cancel: Option<&AtomicBool>,
     ) -> Option<Arc<Plan>> {
         // Undo and redo may switch revisions on the same settings-free head.
-        let cache = if progressive {
-            &head.highlight_cache.progressive_plan
-        } else if cover_edges {
-            &head.highlight_cache.plan
-        } else {
-            &head.highlight_cache.global_plan
+        let cache = match revision {
+            Revision::Global => &head.highlight_cache.global_plan,
+            Revision::LocalContrast => &head.highlight_cache.plan,
+            Revision::LocalContrastV2 => &head.highlight_cache.progressive_plan,
+            Revision::LocalContrastV3 => &head.highlight_cache.weighted_plan,
         };
         if let Some(plan) = cache.get() {
             return Some(Arc::clone(plan));
         }
         // A cancelled scan leaves the cache cold. Concurrent renders may
         // finish independently, but only one result is retained.
-        let plan = Plan::build_for_tone(head, raw, cover_edges, progressive, cancel)?;
+        let plan = Plan::build_for_tone(head, raw, revision, cancel)?;
         if is_cancelled(cancel) {
             return None;
         }
@@ -73,7 +73,10 @@ impl Cache {
     }
 }
 
-pub(super) struct Mapping {
+pub(super) struct Mapping<'a> {
+    // Borrow only for the current X-Trans revision. No evidence plane or
+    // per-mask copies, even with AI denoise or a cropped working head.
+    source: Option<&'a WorkingImage>,
     curve: Curve,
     guide: Option<Guide>,
     reconstruction: Option<Arc<Plan>>,
@@ -81,9 +84,9 @@ pub(super) struct Mapping {
     mix: f32,
 }
 
-impl Mapping {
+impl<'a> Mapping<'a> {
     pub(super) fn prepare(
-        head: &WorkingImage,
+        head: &'a WorkingImage,
         raw: &DecodedRaw,
         s: &DevelopSettings,
         local: Option<(f32, f32)>,
@@ -108,14 +111,25 @@ impl Mapping {
         // A shared plan may contain no exact clips at all on such a head.
         let (_, _, width, height) = super::roi(raw);
         let wb = (mix > 0.
-            && s.adaptive_tone_version == crate::AdaptiveToneVersion::LocalContrastV2
+            && matches!(
+                s.adaptive_tone_version,
+                Revision::LocalContrastV2 | Revision::LocalContrastV3
+            )
             && raw.metadata.cfa_dims() == (6, 6)
             && width >= 6
             && height >= 6)
             .then(|| super::highlight_recovery::as_shot_wb(raw));
         let mut reconstruction = None;
         if mix > 0. {
-            let plan = Cache::resolve(head, raw, s.uses_local_tone(), wb.is_some(), cancel)?;
+            // Bayer and sub-cell crops can share the original edge plan.
+            let revision = if wb.is_some() {
+                s.adaptive_tone_version
+            } else if s.uses_local_tone() {
+                Revision::LocalContrast
+            } else {
+                Revision::Global
+            };
+            let plan = Cache::resolve(head, raw, revision, cancel)?;
             let counts = plan.counts();
             if wb.is_some() || counts.all != 0 || counts.recovered_partial != 0 {
                 reconstruction = Some(plan);
@@ -133,6 +147,8 @@ impl Mapping {
             None
         };
         Some(Some(Self {
+            source: (wb.is_some() && s.adaptive_tone_version == Revision::LocalContrastV3)
+                .then_some(head),
             wb,
             guide,
             curve,
@@ -146,14 +162,20 @@ impl Mapping {
         let rgb = match &self.reconstruction {
             Some(plan) => {
                 let evidence = self.wb.map(|wb| {
+                    // Noise reduction can move a clipped channel below
+                    // white. Measure clipping before NR, but apply the lift
+                    // to the filtered pixel so we do not restore noise.
+                    let sample = self
+                        .source
+                        .map_or(camera, |head| head.cam[y * head.width + x]);
                     // Even the largest guide correction cannot move a
                     // sample below this fast path into recovery.
-                    let shoulder = if camera.into_iter().any(|v| v > 0.84) {
+                    let shoulder = if sample.into_iter().any(|v| v > 0.84) {
                         self.guide
                             .as_ref()
-                            .map_or(camera, |g| g.shoulder(x, y, camera))
+                            .map_or(sample, |g| g.shoulder(x, y, sample))
                     } else {
-                        camera
+                        sample
                     };
                     (wb, shoulder)
                 });
@@ -228,6 +250,58 @@ mod tests {
         cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(cache.plan.get().is_some());
         assert!(cache.field.get().is_some());
+    }
+
+    #[test]
+    fn xtrans_revisions_borrow_the_head_and_reuse_only_completed_plans() {
+        use super::super::{
+            tests::{synth_raw, XTRANS},
+            CpuRenderer, DevelopSettings, RenderParams,
+        };
+        use super::{Arc, AtomicBool, Mapping, Revision};
+
+        let mut raw = synth_raw(96, 72, 4096, [1.; 4], None, |_, _| 4090);
+        raw.metadata.cfa_pattern = XTRANS.into();
+        raw.metadata.black_levels = vec![0.; 36];
+        let cpu = CpuRenderer::default();
+        let head = cpu
+            .working_image(&raw, &RenderParams::full(), None)
+            .unwrap();
+        let cache = &head.highlight_cache;
+        let mut edit = DevelopSettings::default();
+        edit.upgrade_process();
+        edit.set_adaptive_tone(true);
+        edit.highlights = -100.;
+        edit.color_nr = 25.;
+        cache.anchors(&raw, None).unwrap();
+        let stopped = AtomicBool::new(true);
+        assert!(Mapping::prepare(&head, &raw, &edit, None, Some(&stopped)).is_none());
+        assert!(cache.weighted_plan.get().is_none());
+        let global = Mapping::prepare(&head, &raw, &edit, None, None)
+            .unwrap()
+            .unwrap();
+        let plan = cache.weighted_plan.get().unwrap();
+        assert!(Arc::ptr_eq(global.reconstruction.as_ref().unwrap(), plan));
+        assert!(std::ptr::eq(global.source.unwrap(), &head));
+        assert!(cache.progressive_plan.get().is_none());
+        for color in [0., 15., 25., 75., 100.] {
+            edit.color_nr = color;
+            let local = Mapping::prepare(&head, &raw, &edit, Some((10., 0.)), None)
+                .unwrap()
+                .unwrap();
+            assert!(std::ptr::eq(local.source.unwrap(), &head));
+            assert!(Arc::ptr_eq(local.reconstruction.as_ref().unwrap(), plan));
+        }
+        edit.adaptive_tone_version = Revision::LocalContrastV2;
+        let prior = Mapping::prepare(&head, &raw, &edit, None, None)
+            .unwrap()
+            .unwrap();
+        assert!(prior.source.is_none());
+        assert!(!Arc::ptr_eq(prior.reconstruction.as_ref().unwrap(), plan));
+        assert!(Arc::ptr_eq(
+            cache.progressive_plan.get().unwrap(),
+            prior.reconstruction.as_ref().unwrap()
+        ));
     }
 
     #[test]

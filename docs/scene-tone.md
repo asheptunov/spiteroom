@@ -83,7 +83,9 @@ all reference channels are nearly clipped. A floor of one third
 of the neutral lift keeps weak color predictions from undoing recovery.
 Similar neighbors on the local contrast grid stabilize the estimate in
 noisy areas. This changes the confidence of recovery without blurring
-the image.
+the image. New edits measure clipping before noise reduction so a
+smoothed green sample cannot hide a saturated channel. They apply
+recovery to the filtered image, including inside masks.
 
 One or two nearly black sites in an otherwise white block can shift the
 whole block average. The X-Trans estimate excludes them only when the

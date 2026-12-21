@@ -3,6 +3,7 @@
 //! Build once for a cached head. Apply after NR, before exposure and WB.
 
 use super::{is_cancelled, roi, AtomicBool, DecodedRaw, Frame, WorkingImage};
+use crate::AdaptiveToneVersion as Revision;
 use rayon::prelude::*;
 
 #[path = "highlight_donors.rs"]
@@ -69,6 +70,7 @@ struct Sensor<'a> {
     frame: Frame<'a>,
     white: u16,
     trigger: u16,
+    weighted_donors: bool,
     pad: usize,
     bounds: (usize, usize, usize, usize),
     block: usize,
@@ -172,19 +174,23 @@ impl Plan {
         raw: &DecodedRaw,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
-        Self::build_for_tone(head, raw, true, false, cancel)
+        Self::build_for_tone(head, raw, Revision::LocalContrast, cancel)
     }
 
     pub(super) fn build_for_tone(
         head: &WorkingImage,
         raw: &DecodedRaw,
-        cover_edges: bool,
-        progressive: bool,
+        revision: Revision,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         if is_cancelled(cancel) {
             return None;
         }
+        let cover_edges = revision != Revision::Global;
+        let progressive = matches!(
+            revision,
+            Revision::LocalContrastV2 | Revision::LocalContrastV3
+        );
         let frame = Frame::new(raw);
         let ds = head.downsample;
         let block = ds.max(frame.cfa_period());
@@ -208,6 +214,7 @@ impl Plan {
             frame,
             white,
             pad: if ds == 1 { block / 2 } else { 0 },
+            weighted_donors: revision == Revision::LocalContrastV3,
             trigger: if progressive {
                 (progressive::START * white as f32) as u16
             } else {

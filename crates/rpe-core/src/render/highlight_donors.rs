@@ -145,7 +145,7 @@ impl Sensor<'_> {
                         let residual = (predicted[c] - source.mean[c]).abs();
                         let tolerance = 0.015 + 0.08 * source.mean[c];
                         // Fade marginal matches before they fail the hue test.
-                        if progressive {
+                        if self.weighted_donors {
                             quality =
                                 quality.min(1. - smoothstep(0.25 * tolerance, tolerance, residual));
                         }
@@ -154,7 +154,7 @@ impl Sensor<'_> {
                 }) {
                     break;
                 }
-                if progressive {
+                if self.weighted_donors {
                     quality *= 1. - smoothstep(5., 16., distance as f32);
                     support.record(dx, dy, distance, quality);
                     if distance <= 6 {
@@ -179,10 +179,13 @@ impl Sensor<'_> {
         }
         let mut ratio = [0.; 3];
         let mut confidence = if progressive {
-            confidence * reliability / weight * support.confidence()?
+            confidence * reliability / weight
         } else {
             confidence
         };
+        if self.weighted_donors {
+            confidence *= support.confidence()?;
+        }
         for c in 0..3 {
             if missing(c) {
                 let mean = sum[c] / weight;
@@ -194,9 +197,11 @@ impl Sensor<'_> {
                 ratio[c] = mean / level;
                 // Taper confidence over the same 10% uncertainty allowed
                 // across donors. Full support starts at sensor white.
-                if progressive {
+                if self.weighted_donors {
                     confidence *=
                         1. - smoothstep((mean * 0.04).powi(2), (mean * 0.10).powi(2), variance);
+                }
+                if progressive {
                     confidence = confidence.min(smoothstep(0.90, 1., mean));
                 }
             }
