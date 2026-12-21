@@ -4,6 +4,8 @@
   "section": "Added",
   "area": "Develop",
   "surface": "app",
-  "platforms": ["all"],
-  "summary": "In V2, high Luminance smooths mottled shadows on Bayer photos and on X-Trans photos with Recover fine detail enabled."
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, use high Luminance with Color noise reduction to smooth mottled shadows and reduce bright speckles."
 }

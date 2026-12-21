@@ -281,6 +281,8 @@ fn v2_manual_noise_controls_have_tooltips_and_undoable_reset() {
         assert!(slider_description(label).is_some());
         let rail = h.get_by_role_and_label(role, label).rect();
         primary_clicks(&mut h, rail.center(), 2);
+        let signed = h.state().develop.working().signed_luminance;
+        assert_eq!(signed, label.starts_with("Luminance"));
     }
     let saved = h.state().session.catalog.get(id).unwrap().unwrap().develop;
     assert_eq!((saved.luma_detail, saved.luma_contrast), (50., 0.));
@@ -291,6 +293,7 @@ fn v2_manual_noise_controls_have_tooltips_and_undoable_reset() {
     assert!(saved.align_xtrans_color);
     assert!(saved.smooth_mottling);
     assert!(saved.smooth_bayer_shadows);
+    assert!(saved.signed_luminance);
     assert!(saved.match_xtrans_preview);
     for _ in labels {
         h.state_mut().undo();

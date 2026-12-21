@@ -168,8 +168,12 @@ impl<'a> ManualNr<'a> {
                 let controls = Luminance::new(settings, local);
                 let delta = if controls.amount > 0. {
                     let origin = (head.origin.0 as usize, head.origin.1 as usize);
-                    // Measure Y before Color. Its reconstruction preserves Y
-                    // except for negative channel clipping at the gamut edge.
+                    // Measure Y before Color. Clipping a negative sample now
+                    // would add the removed noise back when its DCT delta
+                    // is negative. Floor both corrections together in pixel().
+                    if settings.signed_luminance {
+                        pass.blend_signed_color(dct::blend_weight(controls.amount));
+                    }
                     let mut y = vec![0.; head.cam.len()];
                     y.par_chunks_mut(head.width)
                         .zip(head.cam.par_chunks(head.width))

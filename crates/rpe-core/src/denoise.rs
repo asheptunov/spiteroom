@@ -170,6 +170,7 @@ pub(crate) fn effective_luma_amount(value: f32) -> f32 {
 pub(crate) struct DenoiseApply<'a> {
     planes: &'a DenoisePlanes,
     edge_guard: Option<chroma::EdgeGuard>,
+    negative_weight: f32,
     color_amount: f32,
     color_strength: f32,
     stronger: Option<stronger::Pair>,
@@ -231,6 +232,7 @@ impl<'a> DenoiseApply<'a> {
         Some(DenoiseApply {
             planes,
             edge_guard: None,
+            negative_weight: 0.,
             color_amount,
             color_strength: if color_amount <= 25.0 {
                 base * (color_amount / 25.0)
@@ -241,6 +243,14 @@ impl<'a> DenoiseApply<'a> {
             luma_amount,
             luma_target,
         })
+    }
+
+    /// With full Color correction, blend a negative sample p from black
+    /// toward the denoised endpoint. Subtracting the weighted DCT delta
+    /// b*D later gives max(0, b*p - b*D) = b*max(0, p-D). As Color tends
+    /// to zero, retain the original signed sample for the Luma-only path.
+    pub(crate) fn blend_signed_color(&mut self, blend: f32) {
+        self.negative_weight = 1. - self.color_strength * (1. - blend);
     }
 
     #[inline]
@@ -273,11 +283,12 @@ impl<'a> DenoiseApply<'a> {
                 (y_pix + cb) / p.wb[1],
             ];
             let s = self.color_strength;
-            cam = [
-                (cam[0] + (smoothed[0] - cam[0]) * s).max(0.0),
-                (cam[1] + (smoothed[1] - cam[1]) * s).max(0.0),
-                (cam[2] + (smoothed[2] - cam[2]) * s).max(0.0),
-            ];
+            cam = std::array::from_fn(|i| cam[i] + (smoothed[i] - cam[i]) * s);
+            if self.negative_weight == 0. {
+                cam = cam.map(|v| v.max(0.));
+            } else if self.negative_weight < 1. {
+                cam = cam.map(|v| if v < 0. { v * self.negative_weight } else { v });
+            }
         }
 
         if let Some(target) = &self.luma_target {

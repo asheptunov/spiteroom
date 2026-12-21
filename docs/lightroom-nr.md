@@ -168,3 +168,21 @@ within 10% of the original at 25 and 100, with and without sharpening. It also
 checks neutral lights across sensor phases and requires at least 40% less
 color variation on the noisy gradient with less than one level of tint drift.
 These are synthetic checks, independent of Lightroom pixel comparisons.
+
+## Color and Luminance in deep shadows
+
+At 1:1 on a high-ISO RAW, enable Recover fine detail, set Color to 25,
+and sweep Luminance from 0 to 100. Repeat at +2 EV, with sharpening off
+and then at 40. Check for bright speckles, dark areas losing tonal steps
+and changes to narrow colored edges. Compare fine grain separately from
+broad mottling. Raising exposure can reveal both effects.
+
+In new V2 edits the native filter combines the Color and Luminance
+corrections before clipping negative channels. A saved V2 edit keeps
+the previous behavior until you adjust Luminance, Luminance Detail,
+Luminance Contrast or Local Noise. Editing Color alone keeps the saved
+Luminance behavior. Compare history steps at native zoom and in exports.
+Fit uses a separate reduced-resolution approximation.
+
+Run `cargo test -p rpe-core --test demosaic` for synthetic checks of
+bright speckles, zero settings, masked pans and AI bypass.

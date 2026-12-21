@@ -319,6 +319,25 @@ fn chroma_nr_flattens_chroma_speckle_but_not_luma() {
 }
 
 #[test]
+fn signed_color_blends_negative_samples_from_black_toward_the_filtered_endpoint() {
+    let calib = Calibration::default();
+    let guide = planes((0, 0, 64, 64), [1.; 2], &calib, |_, _| [0.; 3]);
+    let sample = [-0.125; 3];
+    let color = |amount| DenoiseApply::prepare(&guide, amount, 0., &calib, None).unwrap();
+    assert_eq!(color(25.).apply(15, 15, sample), [0.; 3]);
+    for blend in [0.25, 0.5, 1.] {
+        let mut full = color(25.);
+        full.blend_signed_color(blend);
+        let signed = full.apply(15, 15, sample);
+        // A -0.25 residual gives a +0.125 target after denoising.
+        assert_eq!(signed.map(|p| p + 0.25 * blend), [0.125 * blend; 3]);
+        let mut half = color(12.5);
+        half.blend_signed_color(blend);
+        assert_eq!(half.apply(15, 15, sample), [-0.0625 * (1. + blend); 3]);
+    }
+}
+
+#[test]
 fn zero_calibration_strength_disables_color_at_every_amount() {
     let calib = Calibration {
         chroma_nr_strength: 0.0,
