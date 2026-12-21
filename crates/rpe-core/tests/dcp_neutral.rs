@@ -281,3 +281,134 @@ fn short_neutral_upgrade_and_undo_reuse_a_masked_native_head_without_stale_analy
     }
     assert_eq!(fresh(&raw, &current), fresh(&raw, &saved));
 }
+
+fn xy_profiles() -> (rpe_core::DecodedRaw, [CpuRenderer; 2]) {
+    let dir = tempfile::tempdir().unwrap();
+    let (dng, bytes) = rpe_core::test_support::dcp_pair_with_xy();
+    let path = dir.path().join("white.dng");
+    std::fs::write(&path, dng).unwrap();
+    let raw = rpe_core::decode(&path).unwrap();
+    let input = dcp_input(&path, &raw.metadata).unwrap();
+    assert!(matches!(input.white, rpe_core::dcp::CameraWhite::Xy(_)));
+    assert_eq!(input.analog_balance[0], 1.25);
+    assert_eq!(input.calibration[0][0][1], 0.08);
+    let mut dual = CameraProfile::parse(&bytes).unwrap();
+    let single = dual.clone();
+    let mut second = dual.primary.clone();
+    second.illuminant = 17;
+    second.color_matrix[2][2] = 1.2;
+    dual.secondary = Some(second);
+    let weight = dual.transform(&input).unwrap().prepared.secondary_weight;
+    assert!((0.2..0.8).contains(&weight));
+    let renderers = [(single, 1), (dual, 2)].map(|(profile, tag)| {
+        let id = ProfileId::from_sha256([tag; 32]);
+        let resolved = ResolvedProfile::new(id, profile, input.clone(), &raw).unwrap();
+        CpuRenderer {
+            dcp: Some(resolved.into()),
+            ..Default::default()
+        }
+    });
+    (raw, renderers)
+}
+
+#[test]
+fn calibrated_custom_follows_xy_as_shot_through_small_edits() {
+    let (raw, profiles) = xy_profiles();
+    let (t, u) = raw.as_shot_temp_tint();
+    for cpu in profiles {
+        let mut s = DevelopSettings::default();
+        s.upgrade_process();
+        s.set_profile(Profile::Dcp(cpu.dcp.as_ref().unwrap().id()));
+        let (temperature, tint) = cpu.calibration.as_shot_wb_label(t, u);
+        let render = |balance| {
+            let edit = DevelopSettings {
+                white_balance: balance,
+                ..s.clone()
+            };
+            cpu.render(&raw, &edit, &RenderParams::full())
+                .unwrap()
+                .image
+                .rgba
+        };
+        let reference = render(WhiteBalance::AsShot);
+        assert_eq!(
+            reference,
+            render(WhiteBalance::Custom { temperature, tint })
+        );
+        for (dt, du, bound) in [(1., 0., 3), (10., 0., 4), (0., 1., 6)] {
+            let shifts = [-1., 1.].map(|direction| {
+                let image = render(WhiteBalance::Custom {
+                    temperature: temperature + direction * dt,
+                    tint: tint + direction * du,
+                });
+                // Bound every channel and check that the average color
+                // moves in opposite directions across the displayed label.
+                let mut shift = [0_i64; 3];
+                for (a, b) in reference.chunks_exact(4).zip(image.chunks_exact(4)) {
+                    for c in 0..3 {
+                        assert!(a[c].abs_diff(b[c]) <= bound);
+                        shift[c] += i64::from(b[c]) - i64::from(a[c]);
+                    }
+                }
+                shift
+            });
+            assert!((0..3).map(|i| shifts[0][i] * shifts[1][i]).sum::<i64>() < 0);
+        }
+    }
+}
+
+#[test]
+fn xy_profile_switches_and_replay_keep_independent_white_balance_on_one_head() {
+    let (raw, [first, second]) = xy_profiles();
+    let (t, u) = raw.as_shot_temp_tint();
+    let (temperature, tint) = first.calibration.as_shot_wb_label(t, u);
+    let params = RenderParams::full();
+    let mut s = DevelopSettings::default();
+    s.upgrade_process();
+    s.set_adaptive_tone(true);
+    s.highlights = -80.;
+    s.shadows = 60.;
+    let head = first
+        .working_image_for_settings(&raw, &params, &s, None)
+        .unwrap();
+    for cpu in [&first, &second, &first] {
+        let profile = Profile::Dcp(cpu.dcp.as_ref().unwrap().id());
+        s.set_profile(profile);
+        let cached = |edit: &DevelopSettings| cpu.render_working(&head, &raw, edit, None).unwrap();
+        let fresh = |edit: &DevelopSettings| cpu.render(&raw, edit, &params).unwrap().image;
+        let reference = fresh(&s);
+        let mut custom = s.clone();
+        custom.white_balance = WhiteBalance::Custom { temperature, tint };
+        let mut old = custom.clone();
+        old.profile_xy_white = false;
+        let json = old.to_json().unwrap();
+        assert!(!json.contains("profile_xy_white"));
+        let mut old = DevelopSettings::from_json(&json).unwrap();
+        assert!(!old.upgrade_process());
+        assert_eq!(old.to_json().unwrap(), json);
+        let legacy = fresh(&old);
+        assert_ne!(reference, legacy);
+        assert_eq!(cached(&old), legacy);
+        assert_eq!(cached(&custom), reference);
+        custom.set_profile(Profile::Camera);
+        assert_eq!(cached(&custom), fresh(&custom));
+        custom.set_profile(profile);
+        assert_eq!(cached(&custom), reference);
+        assert_eq!(cached(&old), legacy);
+        old.white_balance = WhiteBalance::AsShot;
+        assert_eq!(cached(&old), reference);
+    }
+}
+
+#[test]
+fn xy_revision_never_changes_short_or_rational_dcp_edits() {
+    for denominator in [None, Some(4096)] {
+        let (cpu, raw) = loaded([3000, 4096, 3500], denominator);
+        let mut s = edit(&cpu);
+        s.white_balance = CUSTOM;
+        let full = RenderParams::full();
+        let previous = cpu.render(&raw, &s, &full).unwrap().image;
+        s.profile_xy_white = true;
+        assert_eq!(cpu.render(&raw, &s, &full).unwrap().image, previous);
+    }
+}

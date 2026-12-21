@@ -83,6 +83,7 @@ fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
     assert!(!restored.smooth_camera_highlights);
     assert!(!restored.bounded_sharpen);
     assert!(!restored.normalize_short_neutral);
+    assert!(!restored.profile_xy_white);
     assert_eq!(restored.masks[0].adjustments.noise, 60.);
 }
 
@@ -311,6 +312,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             smooth_camera_highlights: true,
             bounded_sharpen: true,
             normalize_short_neutral: true,
+            profile_xy_white: true,
             ..original.clone()
         }
     );
@@ -390,6 +392,7 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     assert!(!local.smooth_camera_highlights);
     assert!(!local.bounded_sharpen);
     assert!(!local.normalize_short_neutral);
+    assert!(!local.profile_xy_white);
     let mut invalid = local.clone();
     invalid.process_version = rpe_core::ProcessVersion::V1;
     assert!(cat.insert_asset(&new_asset("invalid", invalid)).is_err());

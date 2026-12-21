@@ -2409,7 +2409,12 @@ impl<'a> DisplayPipeline<'a> {
         } else {
             selected.and_then(|p| p.short_white.as_ref())
         };
-        let mut wb = effective_wb(raw, settings, calib, normalized);
+        // Only the fixed SHORT neutral can feed the shared scene analysis.
+        // XY gains belong to the selected profile and only affect Custom WB.
+        let xy = selected
+            .filter(|_| settings.profile_xy_white)
+            .and_then(|p| p.xy_white.as_ref());
+        let mut wb = effective_wb(raw, settings, calib, normalized.or(xy));
         let dcp = if let Profile::Dcp(id) = settings.profile {
             if settings.process_version != ProcessVersion::V2 {
                 return Err(CoreError::Profile(
@@ -2421,8 +2426,16 @@ impl<'a> DisplayPipeline<'a> {
                     "The selected camera profile is unavailable. Select it again.".into(),
                 )
             })?;
-            let custom =
-                matches!(settings.white_balance, WhiteBalance::Custom { .. }).then_some(wb);
+            // Keep the exact XY white at the calibrated label. Inverting
+            // the neutral again would repeat an iterative CCT solve.
+            let at_xy_label = xy.is_some_and(|white| {
+                let (t, u) = white.estimate;
+                let (temperature, tint) = calib.as_shot_wb_label(t, u);
+                settings.white_balance == WhiteBalance::Custom { temperature, tint }
+            });
+            let custom = (matches!(settings.white_balance, WhiteBalance::Custom { .. })
+                && !at_xy_label)
+                .then_some(wb);
             Some(profile.prepare(id, raw, custom)?)
         } else {
             None

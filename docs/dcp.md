@@ -109,9 +109,13 @@ need no lookup. The existing preview API returns `None` for cancellation or a
 profile error. The checked API distinguishes these cases.
 
 The DCP supplies the base look. Its file and profile compensation apply once,
-with user exposure before the look table. Custom white balance follows the
-editor's existing as-shot-relative gains. Tone sliders, color, local edits,
-sharpening and geometry then follow the common display path.
+with user exposure before the look table. Custom white balance uses offsets
+from the editor's calibrated As Shot label. For DNGs with AsShotWhiteXY,
+a V2 upgrade sets `profile_xy_white` so these offsets start at the selected
+profile's interpolated camera neutral, including analog balance and matching
+camera calibration. Existing edits retain the decoder's Custom reference.
+Tone sliders, color, local edits, sharpening and geometry then follow the
+common display path.
 
 ## Supported data
 

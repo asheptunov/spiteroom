@@ -84,6 +84,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             smooth_camera_highlights: true,
             bounded_sharpen: true,
             normalize_short_neutral: true,
+            profile_xy_white: true,
             ..legacy
         }
     );
@@ -108,6 +109,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             smooth_camera_highlights: true,
             bounded_sharpen: true,
             normalize_short_neutral: true,
+            profile_xy_white: true,
             ..Default::default()
         }
     );

@@ -967,6 +967,10 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "WorkingSpace::is_srgb")]
     pub working_space: WorkingSpace,
 
+    /// Apply Custom WB offsets to the selected profile's DNG AsShotWhiteXY neutral.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub profile_xy_white: bool,
+
     /// Use Camera default exposure and contrast with a V2 local profile
     /// that does not supply a tone curve. Older edits remain unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1121,6 +1125,7 @@ impl Default for DevelopSettings {
             spatial_dehaze: false,
             profile: Profile::default(),
             working_space: WorkingSpace::LinearSrgb,
+            profile_xy_white: false,
             dcp_camera_tone: false,
             smooth_camera_highlights: false,
             normalize_short_neutral: false,
@@ -1263,6 +1268,7 @@ impl DevelopSettings {
         match self.process_version {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
+                self.profile_xy_white = true;
                 self.smooth_camera_highlights = true;
                 self.normalize_short_neutral = true;
                 self.bounded_sharpen = true;
@@ -1282,6 +1288,7 @@ impl DevelopSettings {
     pub fn reset(&mut self) {
         *self = Self {
             process_version: self.process_version,
+            profile_xy_white: self.profile_xy_white,
             smooth_camera_highlights: self.smooth_camera_highlights,
             normalize_short_neutral: self.normalize_short_neutral,
             protect_color_fringes: self.protect_color_fringes,

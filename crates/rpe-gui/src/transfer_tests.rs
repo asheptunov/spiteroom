@@ -69,6 +69,7 @@ fn working_space_travels_with_profile_and_never_upgrades_v1() {
     assert!(dst.smooth_camera_highlights);
     assert!(dst.bounded_sharpen);
     assert!(dst.normalize_short_neutral);
+    assert!(dst.profile_xy_white);
 }
 
 #[test]
@@ -182,6 +183,7 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.bounded_sharpen);
     assert!(!dst.normalize_short_neutral);
+    assert!(!dst.profile_xy_white);
     assert!(dst.match_xtrans_preview);
 }
 
@@ -280,23 +282,27 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     assert!(dst.smooth_camera_highlights);
     assert!(dst.bounded_sharpen);
     assert!(dst.normalize_short_neutral);
+    assert!(dst.profile_xy_white);
     assert_eq!(
         dst,
         DevelopSettings {
             smooth_camera_highlights: true,
             bounded_sharpen: true,
             normalize_short_neutral: true,
+            profile_xy_white: true,
             ..legacy
         }
     );
     dst.smooth_camera_highlights = false;
     dst.bounded_sharpen = false;
     dst.normalize_short_neutral = false;
+    dst.profile_xy_white = false;
     paste(&local, &mut dst);
     assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV6);
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.bounded_sharpen);
     assert!(!dst.normalize_short_neutral);
+    assert!(!dst.profile_xy_white);
 }
 
 #[test]
