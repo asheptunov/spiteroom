@@ -413,6 +413,12 @@ mod tests {
             &filtered(&settings, false).data
         ));
         assert_eq!(before, head);
-        assert!(head.clone().preview_filter.0.lock().unwrap().is_none());
+        assert!(head
+            .clone()
+            .preview_filter
+            .pyramid
+            .lock()
+            .unwrap()
+            .is_none());
     }
 }

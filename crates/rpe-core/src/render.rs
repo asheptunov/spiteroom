@@ -60,6 +60,7 @@ use crate::raw::DecodedRaw;
 mod camera_white;
 mod chroma;
 pub use chroma::render_chroma_working;
+mod blend_cache;
 pub mod demosaic;
 mod float_sharpen;
 mod haze;
@@ -1554,13 +1555,15 @@ struct LocalPass<'a> {
     /// fields it isn't run per-pixel by [`Self::apply`] — the caller applies
     /// it as a post-pass over the full buffer, blended by [`Self::coverage`].
     sharpen: Option<SharpenPass>,
-    /// Local Noise: prepared against this mask's own amount (`a.noise` for
+    /// Local Noise uses one filter amount (the same setting for
     /// both color and luminance — there's no per-mask two-slider split).
     /// `None` when the slider is at rest *or* this render has no denoise
     /// planes on V1. Applied per-pixel like the LUT/color
     /// fields, but needs the camera pixel and (x, y), not just `disp`, so it
     /// is blended in by the caller before calling [`Self::apply`].
-    noise: Option<ManualNr<'a>>,
+    noise: Option<std::sync::Arc<ManualNr<'a>>>,
+    /// Only Noise can fade independently of other adjustments on the mask.
+    noise_opacity: f32,
 }
 
 impl<'a> LocalPass<'a> {
@@ -1572,13 +1575,14 @@ impl<'a> LocalPass<'a> {
     /// cancelled).
     fn build(
         m: &Mask,
-        working: &'a WorkingImage,
+        source: &mut blend_cache::Source<'a>,
         raw: &DecodedRaw,
         settings: &DevelopSettings,
         pipeline: &DisplayPipeline<'_>,
         pre_local: Option<&[[f32; 3]]>,
         cancel: Option<&AtomicBool>,
     ) -> Option<LocalPass<'a>> {
+        let working = source.head;
         let a = &m.adjustments;
         if a.is_identity() || m.opacity <= 0.0 {
             return None;
@@ -1662,8 +1666,9 @@ impl<'a> LocalPass<'a> {
         } else {
             SharpenPass::for_local(a.sharpness, calib, working)
         };
-        let noise = if a.noise > 0.0 {
-            ManualNr::prepare(working, raw, settings, calib, Some(a.noise), cancel)?
+        let (amount, noise_opacity, blend) = manual::local_noise(settings, m);
+        let noise = if amount > 0.0 {
+            source.prepare(raw, settings, calib, amount, blend, cancel)?
         } else {
             None
         };
@@ -1679,6 +1684,7 @@ impl<'a> LocalPass<'a> {
             lut,
             sharpen,
             noise,
+            noise_opacity,
             hue: (a.hue != 0.0).then(|| a.hue / 100.0 * 180.0),
             color,
             grade: GradePass::from_grade(&a.color_grade),
@@ -2693,13 +2699,14 @@ fn develop_display(
     // pixels. Rasterizing can be real work for full-res renders, so honor
     // cancellation between masks.
     let mut locals: Vec<LocalPass> = Vec::new();
+    let mut source = blend_cache::Source::new(working);
     for m in &settings.masks {
         if is_cancelled(cancel) {
             return Ok(None);
         }
         if let Some(pass) = LocalPass::build(
             m,
-            working,
+            &mut source,
             raw,
             settings,
             pipeline,

@@ -346,3 +346,36 @@ fn copy_sections_cover_every_setting_once() {
     }
     assert_eq!(seen, (1 << LABELS.len()) - 1);
 }
+
+#[test]
+fn local_noise_blend_copies_to_v2_without_planting_an_absolute_amount_in_v1() {
+    let mut source = DevelopSettings::default();
+    source.upgrade_process();
+    let mut mask = rpe_core::Mask::from_geometry(rpe_core::MaskGeometry::Linear {
+        start: [0., 0.],
+        end: [1., 1.],
+    });
+    mask.adjustments.noise = 15.;
+    mask.adjustments.exposure = 0.5;
+    source.masks.push(mask.clone());
+    mask.adjustments.blend_noise = true;
+    source.masks.push(mask);
+    let paste = Recipe {
+        source: Arc::new(source),
+        selected: 1
+            << LABELS
+                .iter()
+                .position(|&label| label == "Masks and local edits")
+                .unwrap(),
+    };
+    let mut dst = DevelopSettings::default();
+    paste.apply(&mut dst);
+    assert_eq!(dst.masks[0].adjustments.noise, 15.);
+    assert_eq!(dst.masks[1].adjustments.noise, 0.);
+    assert!(!dst.masks[1].adjustments.blend_noise);
+    assert_eq!(dst.masks[1].adjustments.exposure, 0.5);
+    dst.process_version = rpe_core::ProcessVersion::V2;
+    paste.apply(&mut dst);
+    assert_eq!(dst.masks, paste.source.masks);
+    assert!(dst.noise_before_local);
+}
