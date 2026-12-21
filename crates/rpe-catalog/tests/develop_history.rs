@@ -32,7 +32,7 @@ fn insert(cat: &Catalog, key: &str) -> (i64, i64) {
 }
 
 #[test]
-fn full_highlight_repair_has_a_distinct_name_and_survives_history_restore() {
+fn reduce_highlight_casts_has_a_distinct_name_and_survives_history_restore() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("repair.rpedb");
     let cat = Catalog::open(&db).unwrap();
@@ -49,8 +49,8 @@ fn full_highlight_repair_has_a_distinct_name_and_survives_history_restore() {
         .commit_develop(version, &full, DevelopAction::Auto)
         .unwrap()
         .unwrap();
-    assert_eq!(saved.action_key, "full_highlight_repair");
-    assert_eq!(saved.label, "Full highlight repair on");
+    assert_eq!(saved.action_key, "reduce_highlight_casts");
+    assert_eq!(saved.label, "Reduce highlight casts on");
     drop(cat);
     let cat = Catalog::open(&db).unwrap();
     assert_eq!(cat.primary_version(asset).unwrap().develop, full);
@@ -58,7 +58,7 @@ fn full_highlight_repair_has_a_distinct_name_and_survives_history_restore() {
         .commit_develop(version, &edit, DevelopAction::Auto)
         .unwrap()
         .unwrap();
-    assert_eq!(off.label, "Full highlight repair off");
+    assert_eq!(off.label, "Reduce highlight casts off");
     assert_eq!(
         cat.restore_history(version, saved.id).unwrap().develop,
         full

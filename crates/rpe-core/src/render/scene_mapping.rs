@@ -91,7 +91,7 @@ impl Analysis {
 
 #[derive(Clone, Copy)]
 pub(super) struct Mapping<'a> {
-    // Borrow only for X-Trans edits using weighted donors. No evidence plane or
+    // Borrow the original head for pre-NR clipping evidence. No evidence plane or
     // per-mask copies, even with AI denoise or a cropped working head.
     source: Option<&'a WorkingImage>,
     curve: Curve,
@@ -139,7 +139,7 @@ impl<'a> Mapping<'a> {
     ) -> Option<Self> {
         let mix = smoothstep(0., 1., -h * 0.01);
         let fixed = crate::develop::uses_fixed_recovery(s);
-        let repair = fixed || mix > 0.;
+        let use_donors = !fixed && mix > 0.;
         let cache = &head.highlight_cache;
         let analysis = match short_gains {
             None => &cache.original,
@@ -162,14 +162,15 @@ impl<'a> Mapping<'a> {
         // X-Trans channels can plateau a few codes short of nominal white.
         // A shared plan may contain no exact clips at all on such a head.
         let (_, _, width, height) = super::roi(raw);
-        let wb = (repair
-            && s.adaptive_tone_version.progressive_recovery()
-            && raw.metadata.cfa_dims() == (6, 6)
-            && width >= 6
-            && height >= 6)
+        let wb = (fixed
+            || (use_donors
+                && s.adaptive_tone_version.progressive_recovery()
+                && raw.metadata.cfa_dims() == (6, 6)
+                && width >= 6
+                && height >= 6))
             .then(|| super::highlight_recovery::as_shot_wb(raw, analysis.gains));
         let mut reconstruction = None;
-        if repair {
+        if use_donors {
             // Bayer and sub-cell crops can share the original edge plan.
             let revision = if wb.is_some() {
                 s.adaptive_tone_version
@@ -184,7 +185,7 @@ impl<'a> Mapping<'a> {
                 reconstruction = Some(plan);
             }
         }
-        // The guide also stabilizes X-Trans clipping evidence. Keep that
+        // The guide also stabilizes clipping evidence. Keep that
         // evidence the same on either side of the Highlights zero point.
         let guide = if s.uses_local_tone() && (h < 0. || b > 0. || wb.is_some()) {
             Some(Guide::prepare(
@@ -213,33 +214,35 @@ impl<'a> Mapping<'a> {
     }
 
     #[inline]
+    fn shoulder(&self, x: usize, y: usize, camera: [f32; 3]) -> [f32; 3] {
+        // Measure before noise reduction can move a clipped channel below
+        // white. Apply the lift to the filtered pixel to avoid restoring noise.
+        let sample = self
+            .source
+            .map_or(camera, |head| head.cam[y * head.width + x]);
+        // Even the largest guide correction cannot push lower values into recovery.
+        if sample.into_iter().any(|v| v > 0.84) {
+            self.guide
+                .as_ref()
+                .map_or(sample, |g| g.shoulder(x, y, sample))
+        } else {
+            sample
+        }
+    }
+
+    #[inline]
     pub(super) fn apply(&self, x: usize, y: usize, camera: [f32; 3]) -> [f32; 3] {
-        let rgb = match &self.reconstruction {
-            Some(plan) => {
-                let evidence = self.wb.map(|wb| {
-                    // Noise reduction can move a clipped channel below
-                    // white. Measure clipping before NR, but apply the lift
-                    // to the filtered pixel so we do not restore noise.
-                    let sample = self
-                        .source
-                        .map_or(camera, |head| head.cam[y * head.width + x]);
-                    // Even the largest guide correction cannot move a
-                    // sample below this fast path into recovery.
-                    let shoulder = if sample.into_iter().any(|v| v > 0.84) {
-                        self.guide
-                            .as_ref()
-                            .map_or(sample, |g| g.shoulder(x, y, sample))
-                    } else {
-                        sample
-                    };
-                    (wb, shoulder)
-                });
-                let recovered = plan.apply_with_evidence(x, y, camera, evidence);
-                // Use the exact -100 blend, including its rounding.
-                let weight = if self.fixed { 1. } else { self.mix };
-                std::array::from_fn(|i| camera[i] + weight * (recovered[i] - camera[i]))
-            }
-            None => camera,
+        let rgb = if self.fixed {
+            // Two different colors can agree in the surviving channels.
+            // Borrowing a neighbor's ratio across that edge can invert the hue.
+            let wb = self.wb.expect("cast correction requires as-shot gains");
+            super::highlight_recovery::recover_neutral(camera, wb, self.shoulder(x, y, camera))
+        } else if let Some(plan) = &self.reconstruction {
+            let evidence = self.wb.map(|wb| (wb, self.shoulder(x, y, camera)));
+            let recovered = plan.apply_with_evidence(x, y, camera, evidence);
+            std::array::from_fn(|i| camera[i] + self.mix * (recovered[i] - camera[i]))
+        } else {
+            camera
         };
         if self.fixed && self.curve.is_identity() {
             return rgb;
@@ -379,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_recovery_reuses_the_negative_plan_and_keeps_signed_values() {
+    fn fixed_recovery_skips_the_donor_plan_and_keeps_signed_values() {
         use super::super::{
             tests::{synth_raw, XTRANS},
             CpuRenderer, DevelopSettings, RenderParams,
@@ -406,16 +409,24 @@ mod tests {
         assert!(Mapping::prepare(&head, &raw, &edit, None, None, Some(&stop)).is_none());
         assert!(cache.weighted_plan.get().is_none() && cache.field.get().is_none());
         let fixed = prepare(&edit).unwrap();
-        let plan = fixed.reconstruction.unwrap();
+        assert!(fixed.reconstruction.is_none());
         assert!(cache.field.get().is_some());
         let signed = [-0.1, 0.3, 0.55];
         assert_eq!(fixed.apply(4, 6, signed), signed);
         edit.highlights = -100.;
         let full = prepare(&edit).unwrap();
         assert!(full.apply(4, 6, signed)[0] < 0.);
+        assert!(cache.weighted_plan.get().is_none());
         assert!(edit.set_fixed_recovery(false));
         let previous = prepare(&edit).unwrap();
-        assert!(Arc::ptr_eq(previous.reconstruction.unwrap(), plan));
+        let plan = previous.reconstruction.unwrap();
+        assert!(edit.set_fixed_recovery(true));
+        assert!(prepare(&edit).unwrap().reconstruction.is_none());
+        assert!(edit.set_fixed_recovery(false));
+        assert!(Arc::ptr_eq(
+            prepare(&edit).unwrap().reconstruction.unwrap(),
+            plan
+        ));
         assert_eq!(previous.apply(4, 6, signed), full.apply(4, 6, signed));
         edit.highlights = 0.;
         assert!(prepare(&edit).is_none());

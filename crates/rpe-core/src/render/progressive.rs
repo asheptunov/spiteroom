@@ -1,4 +1,4 @@
-//! Continuous fallback for X-Trans camera channels around sensor white.
+//! Continuous recovery for neutral camera samples around sensor white.
 use super::super::smoothstep;
 use super::{Fix, Rgb, Sensor};
 
@@ -7,7 +7,7 @@ use super::{Fix, Rgb, Sensor};
 // remaining bound limits all lifts, so a real dark color or a signed
 // sample keeps its hue. Never lower a channel, or infer above the same
 // 4x ceiling as the ratio-based donor repair.
-pub(super) fn recover(camera: Rgb, wb: Rgb, shoulder: Rgb) -> Rgb {
+pub(in crate::render) fn recover(camera: Rgb, wb: Rgb, shoulder: Rgb) -> Rgb {
     if shoulder[0].max(shoulder[1]).max(shoulder[2]) <= 0.91 {
         return camera;
     }

@@ -43,7 +43,7 @@ pub enum AdaptiveToneVersion {
     LocalContrastV6,
     /// Separate local weights when both tone controls brighten or both darken.
     LocalContrastV7,
-    /// Keep V7 tone mapping, with sensor repair at every Highlights position.
+    /// Keep V7 tone mapping, with neutral cast correction at every Highlights position.
     FixedRecovery,
 }
 
@@ -1216,7 +1216,7 @@ pub fn uses_builtin_short_neutral(edit: &DevelopSettings) -> bool {
         && !matches!(edit.profile, Profile::Dcp(_))
 }
 
-/// Fixed sensor repair requires an explicit choice within V2 Adaptive tone.
+/// Neutral cast correction requires an explicit choice within V2 Adaptive tone.
 pub fn uses_fixed_recovery(edit: &DevelopSettings) -> bool {
     edit.uses_adaptive_tone() && edit.adaptive_tone_version == AdaptiveToneVersion::FixedRecovery
 }

@@ -74,6 +74,15 @@ fn repair_is_explicit_and_only_available_for_current_adaptive_tone() {
 }
 
 fn chart(cfa: &str, w: usize, h: usize, signal: impl Fn(usize) -> [f32; 3]) -> DecodedRaw {
+    chart_2d(cfa, w, h, |x, _| signal(x))
+}
+
+fn chart_2d(
+    cfa: &str,
+    w: usize,
+    h: usize,
+    signal: impl Fn(usize, usize) -> [f32; 3],
+) -> DecodedRaw {
     let n = if cfa == XTRANS { 6 } else { 2 };
     let metadata = serde_json::from_value(serde_json::json!({
         "make": "Synthetic", "model": "Bright samples", "iso": 100, "orientation": "Normal",
@@ -90,7 +99,7 @@ fn chart(cfa: &str, w: usize, h: usize, signal: impl Fn(usize) -> [f32; 3]) -> D
                 b'G' => 1,
                 _ => 2,
             };
-            (16383. * signal(x)[c]).round() as u16
+            (16383. * signal(x, y)[c]).round() as u16
         })
         .collect();
     DecodedRaw {
@@ -292,6 +301,60 @@ fn repair_is_global_through_mask_feathers_and_cancelling_adjustments() {
             fixed.masks.push(opposite.clone());
             assert!(render(&fixed) == base);
             assert!(render(&edit) == original);
+        }
+    }
+}
+
+#[test]
+fn clipped_whites_do_not_borrow_colors_across_an_ambiguous_edge() {
+    // The surviving channels match the neighbor in ratio, but the lost
+    // red would be overestimated. One sensor code must not flip the hue.
+    let cpu = CpuRenderer::default();
+    let near = 16382. / 16383.;
+    let matrix = [[1.9, -0.7, -0.2], [-0.4, 1.5, -0.1], [-0.1, -0.35, 1.45]];
+    let mut edit = adaptive();
+    edit.set_profile(Profile::Camera);
+    edit.sharpen.amount = 0.;
+    edit.color_nr = 0.;
+    for pattern in ["RGGB", XTRANS] {
+        for (inside, outside, wb) in [
+            ([1., 0.8, 0.4], [0.9, 0.25, 0.125], 1.),
+            ([near, 0.8, 0.4], [0.9, 0.25, 0.125], 1.),
+            ([1., 1., 0.5], [0.9, 0.4, 0.15], 2.),
+            ([1., near, 0.5], [0.9, 0.4, 0.15], 2.),
+        ] {
+            let mut raw = chart_2d(pattern, 144, 144, |x, y| {
+                if (54..90).contains(&x) && (54..90).contains(&y) {
+                    inside
+                } else {
+                    outside
+                }
+            });
+            raw.metadata.wb_coeffs = [wb, 1., wb, 1.];
+            raw.metadata.color_matrix = color::mat3_mul(
+                &color::invert3(&matrix).unwrap(),
+                &raw.metadata.color_matrix,
+            );
+            for ds in [1, 3, 6] {
+                let params = RenderParams {
+                    downsample: ds,
+                    region: None,
+                };
+                let head = cpu
+                    .working_image_for_settings(&raw, &params, &edit, None)
+                    .unwrap();
+                let center = |s: &DevelopSettings| {
+                    sample(
+                        &cpu.render_working(&head, &raw, s, None).unwrap(),
+                        72 / ds,
+                        72 / ds,
+                    )
+                };
+                let reference = center(&edit);
+                assert!(edit.set_fixed_recovery(true));
+                assert_eq!(center(&edit), reference, "{pattern} {ds} {inside:?}");
+                assert!(edit.set_fixed_recovery(false));
+            }
         }
     }
 }

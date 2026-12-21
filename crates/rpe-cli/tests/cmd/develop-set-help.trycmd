@@ -22,6 +22,8 @@ Options:
           Linear RGB working space for the V2 Linear profile
       --adaptive-tone <ADAPTIVE_TONE>
           Use scene-dependent Highlights and Shadows in V2 [possible values: true, false]
+      --reduce-highlight-casts <REDUCE_HIGHLIGHT_CASTS>
+          Reduce casts in clipped whites at any Highlights setting in Adaptive tone [possible values: true, false]
       --recover-fine-detail <RECOVER_FINE_DETAIL>
           Recover fine detail during V2 RAW reconstruction [possible values: true, false]
       --adaptive-dehaze <ADAPTIVE_DEHAZE>
