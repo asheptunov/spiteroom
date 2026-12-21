@@ -1556,8 +1556,8 @@ struct LocalPass<'a> {
     sharpen: Option<SharpenPass>,
     /// Local Noise: prepared against this mask's own amount (`a.noise` for
     /// both color and luminance — there's no per-mask two-slider split).
-    /// `None` when the slider is at rest *or* this render has no denoise
-    /// planes on V1. Applied per-pixel like the LUT/color
+    /// `None` when the slider is at rest, a crop receives no contribution,
+    /// or manual denoising is bypassed. Applied per-pixel like the LUT/color
     /// fields, but needs the camera pixel and (x, y), not just `disp`, so it
     /// is blended in by the caller before calling [`Self::apply`].
     noise: Option<ManualNr<'a>>,
@@ -1662,19 +1662,37 @@ impl<'a> LocalPass<'a> {
         } else {
             SharpenPass::for_local(a.sharpness, calib, working)
         };
-        let noise = if a.noise > 0.0 {
+        let opacity = m.opacity.clamp(0.0, 1.0);
+        let resolve = || resolve_mask_coverage(m, working, raw, settings, pre_local);
+        // Only resolve early on cropped heads. On whole frames keep the coverage
+        // allocation out of the peak memory used by temporary Noise buffers.
+        let cropped = (working.width, working.height) != working.full_dims;
+        let early = if cropped && a.noise > 0.0 {
+            if is_cancelled(cancel) {
+                return None;
+            }
+            Some(resolve())
+        } else {
+            None
+        };
+        // Match both Noise blend paths across the entire padded head. Even
+        // a faint feather outside the viewport can affect its edge.
+        let noise = if a.noise > 0.0
+            && early
+                .as_ref()
+                .is_none_or(|coverage| coverage.iter().any(|&c| c * opacity > 0.0))
+        {
             ManualNr::prepare(working, raw, settings, calib, Some(a.noise), cancel)?
         } else {
             None
         };
-        let coverage = resolve_mask_coverage(m, working, raw, settings, pre_local);
         Some(LocalPass {
             spatial_dehaze,
             linear_exposure,
             scene,
             tone_amounts: [a.highlights, a.shadows],
-            coverage,
-            opacity: m.opacity.clamp(0.0, 1.0),
+            coverage: early.unwrap_or_else(resolve),
+            opacity,
             wb: (a.temp != 0.0 || a.tint != 0.0).then(|| local_wb_gains(a.temp, a.tint)),
             lut,
             sharpen,
@@ -3140,3 +3158,7 @@ fn build_plan(settings: &DevelopSettings, calib: &Calibration) -> RenderPlan {
 #[cfg(test)]
 #[path = "render_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "render/local_noise_tests.rs"]
+mod local_noise_tests;
