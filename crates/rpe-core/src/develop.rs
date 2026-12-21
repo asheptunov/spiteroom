@@ -1030,6 +1030,10 @@ pub struct DevelopSettings {
     /// Absent on older V2 edits to retain their original reconstruction.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_mottling: bool,
+    /// Bayer shadow smoothing arrived separately from the X-Trans filter.
+    /// Keep both older V2 variants stable until the next Luminance edit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_bayer_shadows: bool,
 
     /// V2 fine texture retention, 0..=100. Defaults preserve the original
     /// V2 filter, and are omitted so a V1 round trip keeps its JSON shape.
@@ -1088,6 +1092,7 @@ impl Default for DevelopSettings {
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
             smooth_mottling: false,
+            smooth_bayer_shadows: false,
             luma_detail: default_nr_midpoint(),
             luma_contrast: 0.0,
             crop: None,
@@ -1185,7 +1190,7 @@ impl DevelopSettings {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
                 self.mark_color_nr_edit();
-                self.smooth_mottling = true;
+                self.mark_luma_nr_edit();
                 true
             }
             ProcessVersion::V2 => false,
@@ -1205,6 +1210,7 @@ impl DevelopSettings {
             preserve_point_colors: self.preserve_point_colors,
             signed_color_guide: self.signed_color_guide,
             smooth_mottling: self.smooth_mottling,
+            smooth_bayer_shadows: self.smooth_bayer_shadows,
             ..Self::default()
         };
     }
@@ -1224,6 +1230,7 @@ impl DevelopSettings {
     pub fn mark_luma_nr_edit(&mut self) {
         if self.process_version == ProcessVersion::V2 {
             self.smooth_mottling = true;
+            self.smooth_bayer_shadows = true;
         }
     }
 
