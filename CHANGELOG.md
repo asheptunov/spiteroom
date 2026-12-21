@@ -27,6 +27,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Color noise reduction uses less memory, and V2 speeds panning with Color, improves X-Trans Luminance previews with Recover fine detail and preserves overlapping Local Noise mask colors.
 - Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
+- Develop: When you enable Adaptive tone, raising Shadows with Highlights above zero keeps bright details from getting darker.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
@@ -39,6 +40,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: At 1:1, photo pixels stay aligned with screen pixels as you pan, keeping fine detail sharp.
 - Develop: On photos newly upgraded to V2, high Color noise reduction settings leave less of a color cast across neutral shadows near bright colors.
 - Develop: On photos newly upgraded to V2, increasing Color noise reduction above 25 produces smoother changes near edges at 1:1.
+- Develop: On photos newly upgraded to V2, the Linear profile keeps bright colors from changing abruptly as you adjust Highlights in sRGB.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 

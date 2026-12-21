@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "509",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "When you enable Adaptive tone, raising Shadows with Highlights above zero keeps bright details from getting darker."
+}
