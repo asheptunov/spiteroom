@@ -22,30 +22,31 @@ with opposite signs keep their previous response.
 Highlight reconstruction, clipping, sharpening and masking can still
 affect individual channels.
 
-### Full highlight repair
+### Reduce highlight casts
 
-Use this option when a bright color shifts or gets brighter as you
-lower Highlights. Enable **Adaptive tone** on a V2 photo, then turn on
-**Full highlight repair**. On a photo using an older version of Adaptive
-tone, turn Adaptive tone off and back on to see the option.
+If white clouds or reflections turn pink or green, enable **Adaptive tone**
+on a V2 photo and turn on **Reduce highlight casts**. For older Adaptive
+tone edits, turn Adaptive tone off and back on to see the option. This
+updates the tone response, so compare the result with the previous edit
+in History.
 
-By default, lowering Highlights gradually restores color in clipped
-sensor channels. Full highlight repair applies the strongest available
-correction at every slider position, including zero. The Highlights
-slider still adjusts brightness. Compare the result on a bright edge at
-1:1. If all channels clipped, the original color may be impossible to
-recover. The first preview can take longer and use more memory.
+By default, lowering Highlights gradually restores clipped colors using
+nearby samples. Reduce highlight casts uses the camera's original white
+balance to correct clipped whites at every Highlights setting, including
+zero. The slider still controls brightness. Check bright colors at 1:1.
+If a colored light loses saturation, turn off Reduce highlight casts to
+restore the usual recovery.
 
-This setting applies to the whole photo. Global and masked adjustments
-use the same recovered colors. Copying Adaptive tone includes the repair
-setting. Turning Adaptive tone off clears it. Use Undo to restore it.
+This setting applies to the whole photo, including masked areas. Copying
+Adaptive tone includes the setting. Turning Adaptive tone off clears it.
+Use Undo to restore it.
 
 To try it from the CLI on an upgraded photo, replace 1 with its asset ID.
 
 ```sh
-rpe develop set 1 --adaptive-tone true --full-highlight-repair true
+rpe develop set 1 --adaptive-tone true --reduce-highlight-casts true
 rpe develop set 1 --highlights=-50
-rpe develop set 1 --full-highlight-repair false
+rpe develop set 1 --reduce-highlight-casts false
 ```
 
 ### Camera highlights

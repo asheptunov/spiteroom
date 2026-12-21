@@ -221,10 +221,13 @@ prevents the other control from moving that ramp when the two sliders
 have the same sign. Opposing adjustments keep their V6 response.
 
 The optional `fixed_recovery` Adaptive tone revision shares the V7 guide
-and uses the full sensor reconstruction at all slider positions. It also
-prepares reconstruction with both controls at zero. The mix for the tone
-curve remains independent of the sensor correction. A zero Highlights
-setting can therefore change clipped colors when the option is on.
+and applies continuous neutral recovery on Bayer and X-Trans at every
+Highlights setting, including zero. It measures near-white channels on
+the original head, then uses as-shot gains to lift clipped channels on
+the denoised pixel. The weakest surviving balanced channel limits the
+lift. A nearby patch can have the same ratio in the surviving channels
+and a different hue, so this revision skips the donor plan. Colored
+lights can lose saturation. Masked adjustments use the same correction.
 Other revisions retain their original mix and avoid preparing the plan
 while Highlights is nonnegative.
 

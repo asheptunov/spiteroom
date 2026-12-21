@@ -250,15 +250,15 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .stdout(predicate::str::contains("Luminance Contrast 12.5"))
         .stdout(predicate::str::contains("Color Smoothness 100"));
     set()
-        .args(["--full-highlight-repair", "true"])
+        .args(["--reduce-highlight-casts", "true"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Full highlight repair on"));
+        .stdout(predicate::str::contains("Reduce highlight casts on"));
     let mut full = expected.clone();
     assert!(full.set_fixed_recovery(true));
     assert_eq!(settings(), full);
     set()
-        .args(["--full-highlight-repair", "false"])
+        .args(["--reduce-highlight-casts", "false"])
         .assert()
         .success();
     assert_eq!(settings(), expected);
@@ -266,7 +266,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .args([
             "--adaptive-tone",
             "false",
-            "--full-highlight-repair",
+            "--reduce-highlight-casts",
             "true",
         ])
         .assert()
@@ -300,7 +300,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
                 .unwrap();
         }
         set()
-            .args(["--full-highlight-repair", "true"])
+            .args(["--reduce-highlight-casts", "true"])
             .assert()
             .failure()
             .stderr(predicate::str::contains("older adjustment"));

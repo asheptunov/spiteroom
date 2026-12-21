@@ -105,10 +105,10 @@ impl<'a, 'b> MaskTone<'a, 'b> {
         let mut sample = self.template;
         sample.curve = sample.curve.with_controls(h, s, raw, settings);
         sample.mix = smoothstep(0., 1., -h * 0.01);
-        if sample.mix == 0. && !sample.fixed {
+        if sample.mix == 0. {
             sample.reconstruction = None;
         }
-        sample.guide = if h < 0. || s > 0. || (sample.fixed && sample.wb.is_some()) {
+        sample.guide = if h < 0. || s > 0. || sample.fixed {
             sample.guide.map(|g| g.for_curve(sample.curve))
         } else {
             None

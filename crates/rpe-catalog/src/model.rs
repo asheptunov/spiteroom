@@ -139,12 +139,12 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
             format!("Rendering process changed to {:?}", current.process_version),
         ));
     }
-    let full = rpe_core::develop::uses_fixed_recovery;
-    if previous.adaptive_tone && current.adaptive_tone && full(previous) != full(current) {
-        let state = if full(current) { "on" } else { "off" };
+    let reduce = rpe_core::develop::uses_fixed_recovery;
+    if previous.adaptive_tone && current.adaptive_tone && reduce(previous) != reduce(current) {
+        let state = if reduce(current) { "on" } else { "off" };
         changes.push((
-            "full_highlight_repair",
-            format!("Full highlight repair {state}"),
+            "reduce_highlight_casts",
+            format!("Reduce highlight casts {state}"),
         ));
     } else if previous.adaptive_tone != current.adaptive_tone
         || previous.adaptive_tone_version != current.adaptive_tone_version

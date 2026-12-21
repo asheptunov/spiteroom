@@ -10,6 +10,7 @@ use rayon::prelude::*;
 mod donors;
 #[path = "progressive.rs"]
 mod progressive;
+pub(super) use progressive::recover as recover_neutral;
 
 type Rgb = [f32; 3];
 

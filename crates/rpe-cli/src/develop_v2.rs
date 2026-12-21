@@ -11,9 +11,9 @@ pub(super) struct Options {
     /// Use scene-dependent Highlights and Shadows in V2.
     #[arg(long)]
     adaptive_tone: Option<bool>,
-    /// Recover clipped colors at full strength for every Highlights setting in Adaptive tone.
+    /// Reduce casts in clipped whites at any Highlights setting in Adaptive tone.
     #[arg(long)]
-    full_highlight_repair: Option<bool>,
+    reduce_highlight_casts: Option<bool>,
     /// Recover fine detail during V2 RAW reconstruction.
     #[arg(long)]
     recover_fine_detail: Option<bool>,
@@ -68,12 +68,12 @@ impl Options {
         if let Some(enabled) = self.adaptive_tone {
             d.set_adaptive_tone(enabled);
         }
-        if let Some(full) = self.full_highlight_repair {
-            if !d.set_fixed_recovery(full) {
+        if let Some(reduce) = self.reduce_highlight_casts {
+            if !d.set_fixed_recovery(reduce) {
                 if d.adaptive_tone {
-                    bail!("This photo uses an older adjustment. Turn Adaptive tone off and back on before using --full-highlight-repair.");
+                    bail!("This photo uses an older adjustment. Turn Adaptive tone off and back on before using --reduce-highlight-casts.");
                 }
-                bail!("Use --adaptive-tone true with --full-highlight-repair.");
+                bail!("Use --adaptive-tone true with --reduce-highlight-casts.");
             }
         }
         if let Some(enabled) = self.recover_fine_detail {
@@ -109,7 +109,7 @@ pub(super) fn show(d: &DevelopSettings) {
     for (name, enabled) in [
         ("Adaptive tone", d.adaptive_tone),
         (
-            "Full highlight repair",
+            "Reduce highlight casts",
             rpe_core::develop::uses_fixed_recovery(d),
         ),
         ("Recover fine detail", d.edge_demosaic),
