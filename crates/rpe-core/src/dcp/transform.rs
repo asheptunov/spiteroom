@@ -139,22 +139,28 @@ impl CameraProfile {
     }
 
     fn neutral_temperature(&self, input: &CameraInput, neutral: [f32; 3]) -> Result<f32> {
-        let mut weight = self.weight(5000.)?;
-        for _ in 0..32 {
-            let a = self.primary.color_matrix;
-            let cm = self
-                .secondary
-                .as_ref()
-                .map_or(a, |b| mix_matrix(a, b.color_matrix, weight));
-            let reference = mat3_apply(&input.to_reference(self, weight)?, neutral);
-            let white = positive(mat3_apply(&inverse(&cm)?, reference))?;
-            let temperature = cct(white);
-            let next = self.weight(temperature)?;
-            if (next - weight).abs() < 0.0001 {
-                return Ok(temperature);
+        // Preserve every successful solve. With tinted whites the minimum
+        // in uv can be flat enough for f32 distance noise to alternate
+        // between two nearby temperatures. Only retry exhausted iterations,
+        // never invalid matrices, nonpositive whites or unsupported inputs.
+        for estimate in [cct, projected_cct] {
+            let mut weight = self.weight(5000.)?;
+            for _ in 0..32 {
+                let a = self.primary.color_matrix;
+                let cm = self
+                    .secondary
+                    .as_ref()
+                    .map_or(a, |b| mix_matrix(a, b.color_matrix, weight));
+                let reference = mat3_apply(&input.to_reference(self, weight)?, neutral);
+                let white = positive(mat3_apply(&inverse(&cm)?, reference))?;
+                let temperature = estimate(white);
+                let next = self.weight(temperature)?;
+                if (next - weight).abs() < 0.0001 {
+                    return Ok(temperature);
+                }
+                // Damping avoids alternating between the two endpoints.
+                weight = (next + weight) * 0.5;
             }
-            // Damping avoids alternating between the two endpoints.
-            weight = (next + weight) * 0.5;
         }
         Err(invalid("white balance did not converge"))
     }
@@ -213,6 +219,33 @@ fn cct(white: [f32; 3]) -> f32 {
         }
     }
     2e6 / (lo + hi)
+}
+
+// At the closest point on the Planckian locus the white offset is
+// perpendicular to the tangent. Bisect its signed projection in CIE 1960
+// uv, using the same +/-5 mired span as cct_to_xyz. This also bridges
+// the small jump between polynomial pieces at 4000 K.
+fn projected_cct(white: [f32; 3]) -> f32 {
+    let uv = |xyz: [f32; 3]| {
+        let [x, y, z] = xyz.map(f64::from);
+        let d = x + 15. * y + 3. * z;
+        (4. * x / d, 6. * y / d)
+    };
+    let (u, v) = uv(white);
+    let locus = |mired: f64| uv(cct_to_xyz((1e6 / mired) as f32, 0.));
+    let (mut lo, mut hi) = (1e6 / 25000., 1e6 / 1667.);
+    for _ in 0..24 {
+        let mid = (lo + hi) * 0.5;
+        let (x, y) = locus(mid);
+        let (a, b) = locus(mid - 5.);
+        let (c, d) = locus(mid + 5.);
+        if (u - x) * (c - a) + (v - y) * (d - b) > 0. {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    (2e6 / (lo + hi)) as f32
 }
 
 fn inverse(m: &Matrix) -> Result<Matrix> {
