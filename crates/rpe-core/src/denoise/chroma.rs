@@ -8,6 +8,7 @@ use super::{
     DenoisePlanes, SCALE,
 };
 use crate::{DevelopSettings, ProcessVersion};
+use rayon::prelude::*;
 
 pub(crate) struct Tuning {
     pub variance: f32,
@@ -70,38 +71,43 @@ impl Tuning {
             0.
         };
         let [mut cr, mut cb] = p.guided_color(radius, eps, gain, cancel)?;
-        for y in 0..p.qh {
-            if is_cancelled(cancel) {
-                return None;
-            }
-            for x in 0..p.qw {
-                let k = y * p.qw + x;
-                let mut amount = self.smoothness.abs();
-                if wider {
-                    // Don't extend a halo beyond the immediate edge where the
-                    // same-side test below operates. Large color disagreement
-                    // rejects the wide estimate for both components together.
-                    let difference =
-                        |r: f32, b: f32| (r - p.raw_cr[k]).powi(2) + (b - p.raw_cb[k]).powi(2);
-                    amount *= radius::interpolate(radius, |radius| {
-                        let mut d = difference(cr[k], cb[k]);
-                        let reach = 2 * radius;
-                        for neighbor in [
-                            y * p.qw + x.saturating_sub(reach),
-                            y * p.qw + (x + reach).min(p.qw - 1),
-                            y.saturating_sub(reach) * p.qw + x,
-                            (y + reach).min(p.qh - 1) * p.qw + x,
-                        ] {
-                            d = d.max(difference(p.raw_cr[neighbor], p.raw_cb[neighbor]));
-                        }
-                        let limit = (0.025 + 0.10 * p.y[k]).powi(2);
-                        1. - crate::render::smoothstep(limit, 4. * limit, d)
-                    });
+        cr.par_chunks_mut(p.qw)
+            .zip(cb.par_chunks_mut(p.qw))
+            .enumerate()
+            .try_for_each(|(y, (rr, bb))| {
+                if is_cancelled(cancel) {
+                    return None;
                 }
-                cr[k] = base_r[k] + amount * (cr[k] - base_r[k]);
-                cb[k] = base_b[k] + amount * (cb[k] - base_b[k]);
-            }
-        }
+                for x in 0..p.qw {
+                    let k = y * p.qw + x;
+                    let mut amount = self.smoothness.abs();
+                    if wider {
+                        // Don't extend a halo beyond the immediate edge where the
+                        // same-side test below operates. Large color disagreement
+                        // rejects the wide estimate for both components together.
+                        let difference =
+                            |r: f32, b: f32| (r - p.raw_cr[k]).powi(2) + (b - p.raw_cb[k]).powi(2);
+                        let center = difference(rr[x], bb[x]);
+                        let limit = (0.025 + 0.10 * p.y[k]).powi(2);
+                        amount *= radius::interpolate(radius, |radius| {
+                            let mut d = center;
+                            let reach = 2 * radius;
+                            for neighbor in [
+                                y * p.qw + x.saturating_sub(reach),
+                                y * p.qw + (x + reach).min(p.qw - 1),
+                                y.saturating_sub(reach) * p.qw + x,
+                                (y + reach).min(p.qh - 1) * p.qw + x,
+                            ] {
+                                d = d.max(difference(p.raw_cr[neighbor], p.raw_cb[neighbor]));
+                            }
+                            1. - crate::render::smoothstep(limit, 4. * limit, d)
+                        });
+                    }
+                    rr[x] = base_r[k] + amount * (rr[x] - base_r[k]);
+                    bb[x] = base_b[k] + amount * (bb[x] - base_b[k]);
+                }
+                Some(())
+            })?;
         // The smoothness blend belongs to this render only.
         Some(std::sync::Arc::new([cr, cb]))
     }
