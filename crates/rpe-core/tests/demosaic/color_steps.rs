@@ -159,3 +159,53 @@ fn smooth_steps_preserve_default_preview_ai_and_v1() {
     edit.smooth_color_steps = false;
     assert!(with_flag == render(&edit, &RenderParams::full()));
 }
+
+// The quarter-resolution guide mixes both sides at the edge. A strong
+// saturated foreground must retain the hue and contrast of a flat sample.
+#[test]
+fn strong_color_preserves_cyan_and_yellow_stripes() {
+    let cpu = CpuRenderer::default();
+    for (pattern, fine, width, tint, x, y) in [
+        ("GRBG", true, 11., [0.02, 1., 1.], 87, 118),
+        ("RGGB", false, 40., [1., 1., 0.025], 119, 40),
+    ] {
+        let mut s = selected();
+        s.edge_demosaic = fine;
+        s.sharpen.amount = 0.;
+        s.luma_nr = 80.;
+        let chart = |solid| {
+            let mut raw = mosaic(pattern, |x, y| {
+                let d = x as f32 - 96. + 0.1 * (y as f32 - 72.);
+                if solid || d.abs() < width * 0.5 {
+                    tint
+                } else {
+                    [0.022; 3]
+                }
+            });
+            raw.metadata.color_matrix = color::invert3(&color::SRGB_TO_XYZ_D65).unwrap();
+            raw.metadata.iso = Some(8000);
+            raw
+        };
+        let full = RenderParams::full();
+        let flat = cpu.render(&chart(true), &s, &full).unwrap().image;
+        let raw = chart(false);
+        let head = cpu
+            .working_image_for_settings(&raw, &full, &s, None)
+            .unwrap();
+        let i = 4 * (W * y + x);
+        for amount in [25., 32.999, 33., 33.001, 38., 50., 60., 100.] {
+            s.color_nr = amount;
+            let img = cpu.render_working(&head, &raw, &s, None).unwrap();
+            let error = (0..3)
+                .map(|k| img.rgba[i + k].abs_diff(flat.rgba[i + k]))
+                .max()
+                .unwrap();
+            assert!(
+                error <= 45,
+                "{pattern} {amount}: {:?} vs {:?}",
+                &img.rgba[i..i + 3],
+                &flat.rgba[i..i + 3]
+            );
+        }
+    }
+}

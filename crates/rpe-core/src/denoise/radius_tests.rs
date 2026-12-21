@@ -152,3 +152,55 @@ fn positive_and_signed_camera_fields_cross_radius_and_guard_boundaries_smoothly(
         }
     }
 }
+
+// Keep the guided target on either side of the drift threshold while
+// holding donor support fixed. Half the guide is dark, so the left edge
+// of the bright region has a well-supported same-side prediction.
+#[test]
+fn same_side_evidence_survives_crossing_the_noise_floor_and_the_end_of_the_fade() {
+    let c = Calibration::default();
+    let l = 0.7f32;
+    let tint = 0.23f32;
+    let mut p = DenoisePlanes::build(
+        (0, 0, 36, 36),
+        [1., 1.],
+        &c,
+        |x, _| {
+            if x < 16 {
+                [0.01; 3]
+            } else {
+                [l + tint, l - 0.5 * tint, l]
+            }
+        },
+        None,
+    )
+    .unwrap();
+    let floor = 3. * 64. * (0.00018 * l + 0.000002);
+    let target = |ratio: f32| tint - (ratio * floor).sqrt();
+    p.default_cr.fill(target(1.1));
+    p.default_cb.fill(0.);
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    let draw = |amount, ratio, smooth| {
+        let mut tuning = ChromaTuning::new(&edit, None);
+        tuning.filter.smooth = smooth;
+        let mut pass = DenoiseApply::prepare_scoped(&p, amount, 0., &c, false, tuning.filter, None)
+            .unwrap()
+            .tune_color(Some(8000), tuning, &c, None)
+            .unwrap();
+        pass.stronger = Some(Arc::new([
+            vec![target(ratio); p.y.len()],
+            vec![0.; p.y.len()],
+        ]));
+        pass.apply(18, 18, [l + 0.32, l - 0.16, l])[0]
+    };
+    let delta = |c, smooth| draw(c, 1.0001, smooth) - draw(c, 0.9999, smooth);
+    assert!(delta(50., false) > 0.08);
+    for amount in [32.999, 33., 33.001, 50.] {
+        assert!(delta(amount, true).abs() < 0.0001);
+        assert!((draw(amount, 1., true) - (l + tint)).abs() < 0.001);
+    }
+    for ratio in [0.25, 0.75, 1.0001] {
+        assert!((draw(32.999, ratio, true) - draw(33.001, ratio, true)).abs() < 0.0001);
+    }
+}
