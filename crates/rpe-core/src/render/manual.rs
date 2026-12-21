@@ -150,10 +150,13 @@ impl<'a> ManualNr<'a> {
                     && raw.metadata.cfa_dims() == (6, 6)
                     && demosaic::supported(&raw.metadata)
                 {
-                    pass.align_xtrans(matches!(
-                        head.demosaic,
-                        demosaic::Head::Cached { edge: false, .. }
-                    ));
+                    let (box_head, signed_dims) = match head.demosaic {
+                        demosaic::Head::Cached {
+                            edge, signed_guide, ..
+                        } => (!edge, signed_guide.then_some(head.full_dims)),
+                        demosaic::Head::Probe => (false, None),
+                    };
+                    pass.align_xtrans(box_head, signed_dims);
                 }
                 let controls = Luminance::new(settings, local);
                 let delta = if controls.amount > 0. {

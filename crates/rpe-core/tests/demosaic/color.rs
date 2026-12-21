@@ -172,3 +172,32 @@ fn a_genuine_color_boundary_at_constant_brightness_is_unchanged() {
     assert!(cast(&after, after.width / 2 - 12, after.height / 2) < -10.);
     assert!(cast(&after, after.width / 2 + 12, after.height / 2) > 10.);
 }
+
+#[test]
+fn native_corner_uses_the_full_active_extent_for_both_axes() {
+    let cpu = CpuRenderer::default();
+    for remainder in 0..4 {
+        let (w, h) = (72 + remainder, 59 - remainder);
+        let mut raw = mosaic(XTRANS, |x, y| {
+            if x + 4 >= w || y + 5 >= h {
+                [0.28, 0.4, 0.52]
+            } else {
+                [0.025, 0.02, 0.015]
+            }
+        });
+        raw.metadata.crop_area = Some([LEFT as u32, TOP as u32, w as u32, h as u32]);
+        raw.metadata.color_matrix = color::invert3(&color::SRGB_TO_XYZ_D65).unwrap();
+        for edge in [false, true] {
+            let edit = settings(edge, 25.);
+            let render = |s: &DevelopSettings, params| cpu.render(&raw, s, &params).unwrap().image;
+            let full = render(&edit, RenderParams::full());
+            let corner = RenderParams::for_region(w - 17, h - 13, 17, 13);
+            let patch = render(&edit, corner);
+            assert_ne!(patch, render(&prior(&edit), corner));
+            for (row, pixels) in patch.rgba.chunks_exact(17 * 4).enumerate() {
+                let end = (h - 12 + row) * w * 4;
+                assert_eq!(pixels, &full.rgba[end - 17 * 4..end]);
+            }
+        }
+    }
+}
