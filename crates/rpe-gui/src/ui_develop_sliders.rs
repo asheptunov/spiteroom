@@ -61,13 +61,11 @@ impl RpeApp {
         // test).
         let (label_temp, label_tint) = self
             .asset(id)
-            .map(|a| {
-                let c = a.metadata.wb_coeffs;
-                let (t0, tint0) = rpe_core::color::estimate_temp_tint(
-                    &a.metadata.color_matrix,
-                    [c[0], c[1], c[2]],
-                );
-                rpe_core::calibration::Calibration::default().as_shot_wb_label(t0, tint0)
+            .and_then(|a| {
+                let gains = crate::ui_dcp::as_shot_gains(self, id)?;
+                let (t0, tint0) =
+                    rpe_core::color::estimate_temp_tint(&a.metadata.color_matrix, gains);
+                Some(rpe_core::calibration::Calibration::default().as_shot_wb_label(t0, tint0))
             })
             .unwrap_or((5500.0, 0.0));
 

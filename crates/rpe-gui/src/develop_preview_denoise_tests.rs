@@ -357,6 +357,7 @@ fn proxy_does_not_finish_request_and_failure_remains_visible_after_full_image() 
                 render_ms: 1.0,
                 finished,
                 status_only: false,
+                short_white: None,
                 denoise: failure(),
             })
             .unwrap();
@@ -435,6 +436,7 @@ fn old_photo_failure_and_results_do_not_leak_into_new_photo_or_catalog() {
             render_ms: 1.0,
             finished: true,
             status_only: false,
+            short_white: None,
             denoise: failure(),
         })
         .unwrap();
@@ -455,6 +457,7 @@ fn old_photo_failure_and_results_do_not_leak_into_new_photo_or_catalog() {
             render_ms: 1.0,
             finished: true,
             status_only: false,
+            short_white: None,
             denoise: failure()
         })
         .is_err());
@@ -493,6 +496,7 @@ fn detail_panel_shows_reason_with_an_image_and_retry_preserves_edits() {
             render_ms: 1.0,
             finished: true,
             status_only: false,
+            short_white: None,
             denoise: failure(),
         })
         .unwrap();

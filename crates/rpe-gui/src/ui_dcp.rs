@@ -26,6 +26,27 @@ fn input(app: &RpeApp, target: AssetId) -> Result<rpe_core::dcp::CameraInput, St
     probe_dcp_input(&asset.path, asset.frame_index as usize).map_err(|_| NO_INPUT.into())
 }
 
+/// Use the same as-shot anchor for both sets of sliders and the picker.
+/// A built-in look always retains its original catalog coefficients.
+pub(crate) fn as_shot_gains(app: &RpeApp, id: AssetId) -> Option<[f32; 3]> {
+    let asset = app.asset(id)?;
+    let [r, g, b, _] = asset.metadata.wb_coeffs;
+    let normalized = app
+        .develop
+        .working_version
+        .filter(|_| app.develop.working_id == Some(id))
+        .and_then(|version| {
+            crate::develop_preview::native::short_gains_for(
+                app.preview_state.preview(),
+                id,
+                version,
+                &asset.path,
+                app.develop.working().profile,
+            )
+        });
+    normalized.or(Some([r, g, b]))
+}
+
 /// Validate against the destination RAW, including its DNG UniqueCameraModel.
 /// A saved or pasted profile must never trigger a process upgrade.
 pub(crate) fn check(app: &RpeApp, target: AssetId, next: &DevelopSettings) -> Result<(), String> {

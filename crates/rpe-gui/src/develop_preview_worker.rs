@@ -106,6 +106,7 @@ pub(super) fn worker_loop_cached(
                 latest = None;
                 let _ = tx.send(Response {
                     generation: req.generation,
+                    short_white: None,
                     result: Err(e),
                     render_ms: 0.0,
                     finished: true,
@@ -117,6 +118,25 @@ pub(super) fn worker_loop_cached(
             }
         };
 
+        // Send the validated neutral with both passes. Sliders and picker
+        // can then share the render's WB anchor without reopening the RAW.
+        let short_white = renderer.dcp.as_ref().and_then(|profile| {
+            profile
+                .short_neutral_gains()
+                .map(|gains| (profile.id(), gains))
+        });
+        let send = |result, started: Instant, finished, denoise| {
+            tx.send(Response {
+                generation: req.generation,
+                short_white,
+                result,
+                render_ms: started.elapsed().as_secs_f32() * 1000.0,
+                finished,
+                denoise,
+                status_only: false,
+            })
+            .is_ok()
+        };
         if req.retry_ai {
             caches.ai.retry(req.download_ai);
         }
@@ -173,17 +193,7 @@ pub(super) fn worker_loop_cached(
                 Some(result) => {
                     caches.native.base = (result.is_ok() && !transient).then_some(req.generation);
                     let result = result.map(|output| native::Frame::Whole(output, size));
-                    if tx
-                        .send(Response {
-                            generation: req.generation,
-                            result,
-                            render_ms: started.elapsed().as_secs_f32() * 1000.0,
-                            finished: false,
-                            denoise: caches.ai.status.clone(),
-                            status_only: false,
-                        })
-                        .is_err()
-                    {
+                    if !send(result, started, false, caches.ai.status.clone()) {
                         break;
                     }
                     ctx.request_repaint();
@@ -217,17 +227,7 @@ pub(super) fn worker_loop_cached(
         };
         match result {
             Some(result) => {
-                if tx
-                    .send(Response {
-                        generation: req.generation,
-                        result,
-                        render_ms: started.elapsed().as_secs_f32() * 1000.0,
-                        finished: true,
-                        denoise: caches.ai.status.clone(),
-                        status_only: false,
-                    })
-                    .is_err()
-                {
+                if !send(result, started, true, caches.ai.status.clone()) {
                     break;
                 }
                 ctx.request_repaint();

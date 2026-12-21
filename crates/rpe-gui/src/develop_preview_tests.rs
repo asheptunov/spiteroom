@@ -7,11 +7,23 @@ const ID: AssetId = 1;
 
 #[test]
 fn dcp_worker_reuses_the_head_but_checks_profiles_for_each_edit() {
+    dcp_worker_with_neutral(rpe_core::test_support::dcp_pair(), None);
+}
+
+#[test]
+fn dcp_worker_sends_short_neutral_gains_only_for_verified_profiles() {
+    let neutral = [65535u16, 48000, 57400];
+    dcp_worker_with_neutral(
+        rpe_core::test_support::dcp_pair_with_neutral(neutral, None),
+        Some(neutral.map(|n| (f32::from(n) / 65535.).recip())),
+    );
+}
+
+fn dcp_worker_with_neutral((raw, profile): (Vec<u8>, Vec<u8>), expected_gains: Option<[f32; 3]>) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("raw.dng");
     let selected = dir.path().join("selected.dcp");
     let catalog = dir.path().join("catalog.rpedb");
-    let (raw, profile) = rpe_core::test_support::dcp_pair();
     std::fs::write(&path, raw).unwrap();
     std::fs::write(&selected, profile).unwrap();
     let decoded = decode(&path).unwrap();
@@ -55,6 +67,11 @@ fn dcp_worker_reuses_the_head_but_checks_profiles_for_each_edit() {
         let reply = responses.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(reply.generation, generation);
         assert!(reply.finished);
+        if reply.result.is_ok() {
+            assert_eq!(reply.short_white, expected_gains.map(|gains| (id, gains)));
+        } else {
+            assert!(reply.short_white.is_none());
+        }
         reply.result.map(native::Frame::whole)
     };
     for (n, ds) in [(1, 2), (2, 1)] {
@@ -110,6 +127,7 @@ fn dcp_retry_reissues_an_unchanged_edit_and_invalidates_stale_texture() {
             finished: true,
             denoise: DenoiseStatus::Off,
             status_only: false,
+            short_white: None,
         })
         .unwrap();
     update(&mut preview);
@@ -377,6 +395,7 @@ fn stale_responses_are_ignored() {
             render_ms: 1.0,
             finished: true,
             status_only: false,
+            short_white: None,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();
@@ -434,6 +453,7 @@ fn accepted_response_exposes_matching_scalar_mask_coverage() {
             render_ms: 1.0,
             finished: true,
             status_only: false,
+            short_white: None,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();
@@ -650,6 +670,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
             render_ms: 5.0,
             finished: true,
             status_only: false,
+            short_white: None,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();
@@ -660,6 +681,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
             render_ms: 40.0,
             finished: true,
             status_only: false,
+            short_white: None,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();
@@ -802,6 +824,7 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
             render_ms: 1.0,
             finished: true,
             status_only: false,
+            short_white: None,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();
@@ -859,6 +882,7 @@ fn pending_uncrop_cannot_mislabel_an_already_cropped_refinement() {
             render_ms: 1.,
             finished: true,
             status_only: false,
+            short_white: None,
             denoise: DenoiseStatus::Off,
         })
         .unwrap();

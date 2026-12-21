@@ -83,6 +83,7 @@ fn deliver(tx: &Sender<Response>, generation: u64, frame: Frame, finished: bool)
         finished,
         denoise: DenoiseStatus::Off,
         status_only: false,
+        short_white: None,
     })
     .unwrap();
 }
@@ -91,6 +92,138 @@ fn solid(width: usize, height: usize, n: u8) -> RenderedImage {
         width,
         height,
         rgba: [n, n, n, 255].repeat(width * height),
+    }
+}
+
+#[test]
+fn short_neutral_tracks_the_accepted_source_through_proxy_pan_and_errors() {
+    use rpe_core::{dcp::ProfileId, Profile};
+    let (mut preview, rx, tx) = headless();
+    let ctx = Context::default();
+    let path = Path::new("synthetic.dng");
+    let profile = ProfileId::from_sha256([7; 32]);
+    let selected = Profile::Dcp(profile);
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    settings.set_profile(selected);
+    let read = |p: &LivePreview| short_gains_for(p, 1, 2, path, selected);
+    let request = |p: &mut LivePreview, s: &DevelopSettings| {
+        p.update(&ctx, 1, 2, path, s, PreviewOptions::default());
+        rx.try_recv().unwrap().generation
+    };
+    let send = |generation, result, gains, finished| {
+        tx.send(Response {
+            generation,
+            result,
+            finished,
+            short_white: Some((profile, gains)),
+            render_ms: 0.,
+            denoise: DenoiseStatus::Off,
+            status_only: false,
+        })
+        .unwrap()
+    };
+    let frame = || {
+        let image = solid(4, 3, 50);
+        let hist = image.histogram(HISTOGRAM_BINS);
+        Ok(Frame::Whole((image, hist, 2, None, None), (8, 6)))
+    };
+    let initial = request(&mut preview, &settings);
+    let gains = [1.4, 1., 1.25];
+    send(initial, frame(), gains, false);
+    preview.poll(&ctx);
+    assert_eq!(read(&preview), Some(gains));
+    for (id, version, source, p) in [
+        (2, 2, path, selected),
+        (1, 1, path, selected),
+        (1, 2, Path::new("other.dng"), selected),
+        (1, 2, path, Profile::Camera),
+        (1, 2, path, Profile::Dcp(ProfileId::from_sha256([8; 32]))),
+    ] {
+        assert!(short_gains_for(&preview, id, version, source, p).is_none());
+    }
+    settings.exposure = 0.2;
+    let next = request(&mut preview, &settings);
+    send(initial, frame(), [3.; 3], true);
+    tx.send(Response::status(next, DenoiseStatus::Off)).unwrap();
+    preview.poll(&ctx);
+    assert_eq!(read(&preview), Some(gains));
+    send(next, frame(), gains, true);
+    preview.poll(&ctx);
+    preview.requested.as_mut().unwrap().window = Some((0, 0, 2, 2));
+    send(
+        next,
+        Ok(Frame::Patch(solid(2, 2, 60), (0, 0, 2, 2), None)),
+        [3.; 3],
+        true,
+    );
+    preview.poll(&ctx);
+    assert!(preview.native.patch.is_some());
+    assert_eq!(read(&preview), Some(gains));
+    send(next, Err("missing profile".into()), gains, true);
+    preview.poll(&ctx);
+    assert!(read(&preview).is_none());
+    settings.exposure = 0.4;
+    let retry = request(&mut preview, &settings);
+    send(retry, frame(), gains, true);
+    preview.poll(&ctx);
+    assert_eq!(read(&preview), Some(gains));
+    preview.invalidate();
+    assert!(read(&preview).is_none());
+}
+
+#[test]
+fn short_neutral_seeds_custom_white_balance_in_both_interfaces() {
+    use egui_kittest::kittest::Queryable;
+    use rpe_core::{dcp::ProfileId, Profile, WhiteBalance};
+    for gallery in [false, true] {
+        let path = Path::new("synthetic.dng");
+        let (mut app, id) = crate::smoke_helpers::app_with_asset_path(path);
+        let version = app.develop.working_version.unwrap();
+        let profile = ProfileId::from_sha256([7; 32]);
+        let settings = app.develop.working_mut();
+        settings.upgrade_process();
+        settings.set_profile(Profile::Dcp(profile));
+        let gains = [1.03, 1., 1.13];
+        let m = &app.asset(id).unwrap().metadata.color_matrix;
+        let (t, tint) = rpe_core::color::estimate_temp_tint(m, gains);
+        let (temperature, tint) =
+            rpe_core::calibration::Calibration::default().as_shot_wb_label(t, tint);
+        let p = app.preview_state.preview_mut();
+        p.shown = Some((id, version, path.to_owned()));
+        p.native.short_white = Some((profile, gains));
+        let mut h = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut crate::RpeApp| {
+                app.develop_wb_controls(ui, id, false);
+            },
+            app,
+        );
+        crate::v2::enable(&h.ctx, gallery);
+        h.set_size(vec2(400., 300.));
+        h.run();
+        assert_eq!(crate::ui_dcp::as_shot_gains(h.state(), id), Some(gains));
+        h.get_by_label("Custom").focus();
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(
+            h.state().develop.working().white_balance,
+            WhiteBalance::Custom { temperature, tint }
+        );
+        h.get_by_label("As shot").click();
+        h.run();
+        assert_eq!(
+            h.state().develop.working().white_balance,
+            WhiteBalance::AsShot
+        );
+        h.state_mut()
+            .develop
+            .working_mut()
+            .set_profile(Profile::Camera);
+        assert_eq!(
+            crate::ui_dcp::as_shot_gains(h.state(), id),
+            Some([2., 1., 1.7])
+        );
     }
 }
 
