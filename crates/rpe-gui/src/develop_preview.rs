@@ -448,15 +448,13 @@ impl LivePreview {
         let Some(want) = desired.downsample else {
             return false;
         };
-        self.requested.as_ref().is_some_and(|requested| {
-            // The texture can still belong to an older edit. A pending Fit
-            // render must also cover the new zoom before we can keep it.
-            requested.window.is_none()
-                && native::same_recipe(requested, desired)
-                && (!self.in_flight || requested.downsample.is_some_and(|ds| ds <= want))
-        }) && self.shown.as_ref().is_some_and(|(id, version, path)| {
-            *id == desired.id && *version == desired.version && path == &desired.path
-        }) && self.shown_downsample.is_some_and(|have| have <= want)
+        self.requested
+            .as_ref()
+            .is_some_and(|key| key.covers_zoom(desired, want, self.in_flight))
+            && self.shown.as_ref().is_some_and(|(id, version, path)| {
+                *id == desired.id && *version == desired.version && path == &desired.path
+            })
+            && self.shown_downsample.is_some_and(|have| have <= want)
     }
 
     /// The last render error, if the most recent attempt failed.

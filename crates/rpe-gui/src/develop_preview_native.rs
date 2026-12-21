@@ -73,6 +73,16 @@ pub(crate) fn paint(
     }
 }
 
+impl RequestKey {
+    // The displayed texture may belong to an earlier edit. Any pending
+    // whole-frame render must itself cover the new zoom.
+    pub(super) fn covers_zoom(&self, desired: &Self, want: usize, pending: bool) -> bool {
+        self.window.is_none()
+            && same_recipe(self, desired)
+            && (!pending || self.downsample.is_some_and(|ds| ds <= want))
+    }
+}
+
 pub(super) fn same_recipe(a: &RequestKey, b: &RequestKey) -> bool {
     a.id == b.id
         && a.catalog == b.catalog
