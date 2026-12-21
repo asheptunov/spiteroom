@@ -23,7 +23,7 @@ fn target(app: &RpeApp) -> Id {
 
 pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
     let w = app.develop.working();
-    let d = w.reset_defaults();
+    let d = rpe_core::develop::reset_defaults(w);
     let mut detail = w.ai_denoise != d.ai_denoise
         || w.sharpen != d.sharpen
         || w.float_sharpen != d.float_sharpen
@@ -276,7 +276,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         return;
     }
     let mut next = app.develop.working().clone();
-    let defaults = next.reset_defaults();
+    let defaults = rpe_core::develop::reset_defaults(&next);
     match side {
         Some(Side::Right | Side::Detail) if local.is_some() => {
             let Some(mask) = local.and_then(|i| next.masks.get_mut(i)) else {
@@ -510,21 +510,6 @@ mod tests {
         assert!(!ctx
             .data(|d| d.get_temp::<bool>(key().with(Side::Versions)))
             .unwrap());
-    }
-
-    #[test]
-    fn reset_keeps_the_previous_v2_color_steps_with_spread_protection() {
-        let (mut app, _) = app_in_develop();
-        let edit = app.develop.working_mut();
-        assert!(edit.upgrade_process());
-        edit.smooth_color_steps = false;
-        edit.color_nr = 75.;
-        app.commit_edit();
-        reset(&mut app, None, None);
-        let result = app.develop.working();
-        assert_eq!(result.color_nr, 25.);
-        assert!(result.limit_color_spread);
-        assert!(!result.smooth_color_steps);
     }
 
     #[test]

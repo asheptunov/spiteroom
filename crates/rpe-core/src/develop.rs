@@ -1203,6 +1203,31 @@ pub fn uses_builtin_short_neutral(edit: &DevelopSettings) -> bool {
         && !matches!(edit.profile, Profile::Dcp(_))
 }
 
+/// Defaults for this photo, including its saved processing revisions.
+/// Reset availability and partial resets use the same values as a full reset.
+pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
+    DevelopSettings {
+        process_version: edit.process_version,
+        profile_xy_white: edit.profile_xy_white,
+        smooth_camera_highlights: edit.smooth_camera_highlights,
+        normalize_short_neutral: edit.normalize_short_neutral,
+        protect_color_fringes: edit.protect_color_fringes,
+        preserve_point_colors: edit.preserve_point_colors,
+        noise_before_local: edit.noise_before_local,
+        signed_color_guide: edit.signed_color_guide,
+        align_xtrans_color: edit.align_xtrans_color,
+        limit_color_spread: edit.limit_color_spread,
+        smooth_color_steps: edit.smooth_color_steps,
+        smooth_mottling: edit.smooth_mottling,
+        smooth_bayer_shadows: edit.smooth_bayer_shadows,
+        bounded_sharpen: edit.bounded_sharpen,
+        sharpen_before_output: edit.sharpen_before_output,
+        signed_luminance: edit.signed_luminance,
+        match_xtrans_preview: edit.match_xtrans_preview,
+        ..DevelopSettings::default()
+    }
+}
+
 impl DevelopSettings {
     pub fn uses_float_sharpen(&self) -> bool {
         self.process_version == ProcessVersion::V2 && self.float_sharpen
@@ -1307,32 +1332,7 @@ impl DevelopSettings {
 
     /// Reset the adjustments without reverting the selected rendering process.
     pub fn reset(&mut self) {
-        *self = self.reset_defaults();
-    }
-
-    /// Defaults for this photo, including its saved processing revisions.
-    /// Reset availability and partial resets use the same values as a full reset.
-    pub fn reset_defaults(&self) -> Self {
-        Self {
-            process_version: self.process_version,
-            profile_xy_white: self.profile_xy_white,
-            smooth_camera_highlights: self.smooth_camera_highlights,
-            normalize_short_neutral: self.normalize_short_neutral,
-            protect_color_fringes: self.protect_color_fringes,
-            preserve_point_colors: self.preserve_point_colors,
-            noise_before_local: self.noise_before_local,
-            signed_color_guide: self.signed_color_guide,
-            align_xtrans_color: self.align_xtrans_color,
-            limit_color_spread: self.limit_color_spread,
-            smooth_color_steps: self.smooth_color_steps,
-            smooth_mottling: self.smooth_mottling,
-            smooth_bayer_shadows: self.smooth_bayer_shadows,
-            bounded_sharpen: self.bounded_sharpen,
-            sharpen_before_output: self.sharpen_before_output,
-            signed_luminance: self.signed_luminance,
-            match_xtrans_preview: self.match_xtrans_preview,
-            ..Self::default()
-        }
+        *self = reset_defaults(self);
     }
 
     /// A new Color or mask Noise adjustment selects the current filter
