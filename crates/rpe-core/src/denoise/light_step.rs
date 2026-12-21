@@ -29,7 +29,7 @@ impl EdgeGuard {
         let floor = (self.sensitivity / 16.).clamp(0.1, 3.) * noise;
         let same_light = d2(p.y[k], l) < threshold;
         let anchored = self.fade > 0. && self.fade < 1.;
-        if !anchored && drift < floor && same_light {
+        if self.fade == 0. && drift < floor && same_light {
             return None;
         }
         // A strong Color amount can spread a cast well beyond the
@@ -97,9 +97,11 @@ impl EdgeGuard {
         }
         // Returning immediately for any positive weight would abruptly
         // disable the ordinary edge correction. Fade that correction out
-        // only as this one takes over. Drift can also cross its noise floor.
+        // only as this one takes over. Reach full strength at the old
+        // threshold. A block can straddle a saturated stripe and match
+        // the diluted target even when its same-side neighbors agree.
         let gate = if same_light {
-            smoothstep(floor, 2. * floor, drift)
+            smoothstep(0., floor, drift)
         } else {
             1.
         };
@@ -118,12 +120,7 @@ impl EdgeGuard {
             let anchor = self.align_target(p, xy, l, planes, sample);
             let offset = d2(p.raw_cr[k], anchor[0]) + d2(p.raw_cb[k], anchor[1]);
             let active = (!same_light || offset >= floor) && measure(anchor).1 > 0.;
-            let pass = if same_light {
-                smoothstep(0., floor, drift)
-            } else {
-                1.
-            };
-            let direct = if active { weight * pass } else { 0. };
+            let direct = if active { amount } else { 0. };
             let fallback = if active { 0. } else { 1. };
             amount = direct + self.fade * (amount - direct);
             remaining = fallback + self.fade * (remaining - fallback);
