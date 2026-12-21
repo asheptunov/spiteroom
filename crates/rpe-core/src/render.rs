@@ -2686,6 +2686,10 @@ fn develop_display(
             h.sample(ox, oy, delta)
         });
         let wide = pipeline.working_space == color::WorkingSpace::LinearProPhoto;
+        // Keep unmasked sRGB previews out of the feather and local pass loop.
+        if !wide && locals.is_empty() {
+            return pipeline.apply(ox, oy, cam, scene.as_ref(), sample);
+        }
         let develop = |cam| {
             let draw = |mapping: Option<&scene_mapping::Mapping>| {
                 if wide {
