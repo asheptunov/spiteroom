@@ -58,7 +58,9 @@ impl Cache {
             Revision::Global => &head.highlight_cache.global_plan,
             Revision::LocalContrast => &head.highlight_cache.plan,
             Revision::LocalContrastV2 => &head.highlight_cache.progressive_plan,
-            Revision::LocalContrastV3 => &head.highlight_cache.weighted_plan,
+            Revision::LocalContrastV3 | Revision::LocalContrastV4 => {
+                &head.highlight_cache.weighted_plan
+            }
         };
         if let Some(plan) = cache.get() {
             return Some(Arc::clone(plan));
@@ -74,7 +76,7 @@ impl Cache {
 }
 
 pub(super) struct Mapping<'a> {
-    // Borrow only for the current X-Trans revision. No evidence plane or
+    // Borrow only for X-Trans edits using weighted donors. No evidence plane or
     // per-mask copies, even with AI denoise or a cropped working head.
     source: Option<&'a WorkingImage>,
     curve: Curve,
@@ -107,14 +109,16 @@ impl<'a> Mapping<'a> {
         }
         let mix = smoothstep(0., 1., -h * 0.01);
         let curve = head.highlight_cache.anchors(raw, cancel)?.curve(h, b);
+        let curve = if s.adaptive_tone_version == Revision::LocalContrastV4 {
+            curve.combined(raw, s)
+        } else {
+            curve
+        };
         // X-Trans channels can plateau a few codes short of nominal white.
         // A shared plan may contain no exact clips at all on such a head.
         let (_, _, width, height) = super::roi(raw);
         let wb = (mix > 0.
-            && matches!(
-                s.adaptive_tone_version,
-                Revision::LocalContrastV2 | Revision::LocalContrastV3
-            )
+            && s.adaptive_tone_version.progressive_recovery()
             && raw.metadata.cfa_dims() == (6, 6)
             && width >= 6
             && height >= 6)
@@ -147,8 +151,7 @@ impl<'a> Mapping<'a> {
             None
         };
         Some(Some(Self {
-            source: (wb.is_some() && s.adaptive_tone_version == Revision::LocalContrastV3)
-                .then_some(head),
+            source: (wb.is_some() && s.adaptive_tone_version.weighted_donors()).then_some(head),
             wb,
             guide,
             curve,
@@ -296,6 +299,12 @@ mod tests {
             assert!(std::ptr::eq(local.source.unwrap(), &head));
             assert!(Arc::ptr_eq(local.reconstruction.as_ref().unwrap(), plan));
         }
+        edit.adaptive_tone_version = Revision::LocalContrastV3;
+        let previous = Mapping::prepare(&head, &raw, &edit, None, None)
+            .unwrap()
+            .unwrap();
+        assert!(std::ptr::eq(previous.source.unwrap(), &head));
+        assert!(Arc::ptr_eq(previous.reconstruction.as_ref().unwrap(), plan));
         edit.adaptive_tone_version = Revision::LocalContrastV2;
         let prior = Mapping::prepare(&head, &raw, &edit, None, None)
             .unwrap()

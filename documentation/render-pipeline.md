@@ -184,7 +184,10 @@ for the model input, preview and export.
 V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction
 the renderer can reconstruct saturated sensor channels and apply a
 frame-relative linear gain. This applies to local adjustments and global
-edits, including pixel-derived mask coverage. Missing or disabled
+edits, including pixel-derived mask coverage. For new enables,
+`local_contrast_v4` eases compression when Highlights are lowered and
+Shadows raised together. The same sensor grid and weighted color donors
+serve V3 and V4. Saved tone revisions replay unchanged. Missing or disabled
 `adaptive_tone` retains the display-domain Highlights and Shadows curve.
 
 ### Color and Luminance noise reduction

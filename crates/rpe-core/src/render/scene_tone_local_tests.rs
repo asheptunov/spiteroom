@@ -169,18 +169,20 @@ fn fixed_neighborhood_is_monotone_with_both_signs_and_preserves_channel_ratios()
                 (0., 100.),
             ] {
                 let curve = anchors.curve(h, s);
-                let guide = Guide::prepare(&head, &raw, &cache, curve, None).unwrap();
-                assert_eq!(guide.apply(curve, 100, 8, [0.; 3]), [0.; 3]);
-                for x in [30, 100, 450] {
-                    let mut prev = 0.;
-                    for i in -1600..=300 {
-                        let value = (i as f32 / 100.).exp2();
-                        let [r, g, b] =
-                            guide.apply(curve, x, 8, [value, 0.5 * value, -0.25 * value]);
-                        assert!(r.is_finite() && r > prev);
-                        assert_eq!(r, 2. * g);
-                        assert_eq!(r, -4. * b);
-                        prev = r;
+                for curve in [curve, curve.combined(&raw, &settings())] {
+                    let guide = Guide::prepare(&head, &raw, &cache, curve, None).unwrap();
+                    assert_eq!(guide.apply(curve, 100, 8, [0.; 3]), [0.; 3]);
+                    for x in [30, 100, 450] {
+                        let mut prev = 0.;
+                        for i in -1600..=300 {
+                            let value = (i as f32 / 100.).exp2();
+                            let [r, g, b] =
+                                guide.apply(curve, x, 8, [value, 0.5 * value, -0.25 * value]);
+                            assert!(r.is_finite() && r > prev);
+                            assert_eq!(r, 2. * g);
+                            assert_eq!(r, -4. * b);
+                            prev = r;
+                        }
                     }
                 }
             }

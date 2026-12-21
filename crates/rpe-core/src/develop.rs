@@ -35,9 +35,19 @@ pub enum AdaptiveToneVersion {
     LocalContrastV2,
     /// Use sensor evidence before denoising and weight X-Trans color donors.
     LocalContrastV3,
+    /// Ease opposing Highlights and Shadows together while preserving the deepest lift.
+    LocalContrastV4,
 }
 
 impl AdaptiveToneVersion {
+    pub(crate) fn weighted_donors(self) -> bool {
+        matches!(self, Self::LocalContrastV3 | Self::LocalContrastV4)
+    }
+
+    pub(crate) fn progressive_recovery(self) -> bool {
+        self == Self::LocalContrastV2 || self.weighted_donors()
+    }
+
     fn is_global(&self) -> bool {
         *self == Self::Global
     }
@@ -1145,18 +1155,12 @@ impl DevelopSettings {
             self.adaptive_tone_version = AdaptiveToneVersion::Global;
         } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
             self.adaptive_tone = true;
-            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV3;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV4;
         }
     }
 
     pub fn uses_local_tone(&self) -> bool {
-        self.uses_adaptive_tone()
-            && matches!(
-                self.adaptive_tone_version,
-                AdaptiveToneVersion::LocalContrast
-                    | AdaptiveToneVersion::LocalContrastV2
-                    | AdaptiveToneVersion::LocalContrastV3
-            )
+        self.uses_adaptive_tone() && self.adaptive_tone_version != AdaptiveToneVersion::Global
     }
 
     pub fn uses_edge_demosaic(&self) -> bool {

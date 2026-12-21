@@ -70,6 +70,7 @@ fn sparse_contacts_do_not_switch_the_whole_block_to_the_donor_color() {
         });
         for ds in [1, 3] {
             let out = render(&plate, ds, None, Rev::LocalContrastV3);
+            assert_eq!(out, render(&plate, ds, None, Rev::LocalContrastV4));
             // Saved V2 recipes keep the original two-donor transition.
             let old = render(&plate, ds, None, Rev::LocalContrastV2);
             assert!(green(&old, ds, 186).abs_diff(green(&old, ds, 312)) >= 20);
