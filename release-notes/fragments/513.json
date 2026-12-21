@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "513",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "With imported dual-illuminant profiles in V2, previews and exports keep working as you fine-tune Custom white balance between nearby temperatures."
+}

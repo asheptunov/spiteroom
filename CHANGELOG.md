@@ -19,6 +19,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, turn on Recover fine detail to reduce false color along fine edges in Bayer and X-Trans RAW photos.
 - Develop: Precision sharpening brings out fine detail with fewer halos in V2, and clipping warnings stay hidden while you preview the sharpening mask.
 - Develop: In Spiteroom 2.0, set white balance with the picker, which preserves Custom temperature and tint when you sample neutral gray.
+- Develop: In Adaptive tone, turn on Full highlight repair to recover clipped colors at every Highlights setting, including zero.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 
 ### Changed
@@ -28,6 +29,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
 - Develop: When you enable Adaptive tone, raising Shadows with Highlights above zero keeps bright details from getting darker.
+- Develop: With imported dual-illuminant profiles in V2, previews and exports keep working as you fine-tune Custom white balance between nearby temperatures.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.

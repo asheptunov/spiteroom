@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "512",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In Adaptive tone, turn on Full highlight repair to recover clipped colors at every Highlights setting, including zero."
+}
