@@ -1008,6 +1008,10 @@ pub struct DevelopSettings {
     /// Missing on older recipes, including earlier Recover fine detail edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed_color_guide: bool,
+    /// Resolve overlapping Noise masks on the camera samples before
+    /// applying local tone and color. Older edits used display blending.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub noise_before_local: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1084,6 +1088,7 @@ impl Default for DevelopSettings {
             protect_color_fringes: false,
             preserve_point_colors: false,
             signed_color_guide: false,
+            noise_before_local: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1184,6 +1189,7 @@ impl DevelopSettings {
         match self.process_version {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
+                self.noise_before_local = true;
                 self.mark_color_nr_edit();
                 self.smooth_mottling = true;
                 true
@@ -1203,10 +1209,22 @@ impl DevelopSettings {
             process_version: self.process_version,
             protect_color_fringes: self.protect_color_fringes,
             preserve_point_colors: self.preserve_point_colors,
+            noise_before_local: self.noise_before_local,
             signed_color_guide: self.signed_color_guide,
             smooth_mottling: self.smooth_mottling,
             ..Self::default()
         };
+    }
+
+    /// A Local Noise adjustment selects both manual filters and the
+    /// current order for overlapping masks. Keep saved V2 edits pinned
+    /// until the user edits or pastes a mask with Noise.
+    pub fn mark_local_noise_edit(&mut self) {
+        if self.process_version == ProcessVersion::V2 {
+            self.mark_color_nr_edit();
+            self.mark_luma_nr_edit();
+            self.noise_before_local = true;
+        }
     }
 
     /// A new Color or mask Noise adjustment selects the current filter

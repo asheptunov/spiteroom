@@ -294,6 +294,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             process_version: ProcessVersion::V2,
             protect_color_fringes: true,
             preserve_point_colors: true,
+            noise_before_local: true,
             signed_color_guide: true,
             smooth_mottling: true,
             ..original.clone()

@@ -2598,10 +2598,20 @@ fn develop_display(
     }
 
     drop(pre_local_disp);
+    // Older sRGB recipes replace an already adjusted display pixel.
+    // Current edits resolve Noise before any tone or color adjustments.
+    let noise_first = pipeline.working_space == color::WorkingSpace::LinearProPhoto
+        || (settings.process_version == ProcessVersion::V2 && settings.noise_before_local);
+    let noise_masks = noise_first && locals.iter().any(|p| p.noise.is_some());
     let pixel = |ox: usize, oy: usize| {
         let cam = match &denoise {
             Some(pass) => denoised_camera_pixel(working, pass, ox, oy),
             None => ai_camera_pixel(working, settings, ox, oy),
+        };
+        let cam = if noise_masks {
+            manual::blend_local(working, ox, oy, cam, &locals)
+        } else {
+            cam
         };
         // Sum masked Dehaze in slider units before clamping. Local
         // noise and scene mapping must use the same transmission.
@@ -2621,15 +2631,9 @@ fn develop_display(
         for pass in &locals {
             let c = pass.coverage[oy * out_w + ox] * pass.opacity;
             if c > 0.0 {
-                // Local Noise is an absolute replacement of this
-                // region's denoise strength (see `LocalAdjustments::noise`
-                // doc), so it blends the mask's own denoised pixel
-                // in by coverage rather than folding into the LUT
-                // math `pass.apply` runs below.
+                let legacy_noise = pass.noise.as_ref().filter(|_| !noise_first);
                 if let Some(scene) = &pass.scene {
-                    let local_cam = pass
-                        .noise
-                        .as_ref()
+                    let local_cam = legacy_noise
                         .map_or(cam, |noise| denoised_camera_pixel(working, noise, ox, oy));
                     let local_disp = pipeline.apply(ox, oy, local_cam, Some(scene), sample);
                     // Preserve earlier mask contributions. At full
@@ -2637,7 +2641,7 @@ fn develop_display(
                     disp = std::array::from_fn(|i| {
                         (disp[i] + (local_disp[i] - global[i]) * c).clamp(0., 1.)
                     });
-                } else if let Some(noise) = &pass.noise {
+                } else if let Some(noise) = legacy_noise {
                     let noise_cam = denoised_camera_pixel(working, noise, ox, oy);
                     let noise_disp = pipeline.apply(ox, oy, noise_cam, scene.as_ref(), sample);
                     disp = std::array::from_fn(|i| disp[i] + (noise_disp[i] - disp[i]) * c);

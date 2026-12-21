@@ -29,6 +29,17 @@ selects the current luminance filter. Color works independently. Editing
 Local Noise or pasting manual noise reduction selects both filters for the
 whole edit, including other masks. Undo restores the previous filters.
 
+In a fresh V2 edit, Local Noise changes the camera samples before the
+other mask adjustments. Try desaturating an area and painting a second
+mask with Local Noise across it. The area stays gray. Where two Noise
+masks overlap, the later one replaces the earlier noise reduction at
+full coverage and blends with it at partial coverage.
+
+Existing V2 sRGB edits keep the previous mask order until you change
+Local Noise or paste masks containing it. Moving a global Luminance
+or Color slider alone keeps the saved order. ProPhoto RGB edits
+already apply Local Noise first.
+
 Return to the same area in a full-size export with output sharpening off.
 Fit view downsamples the image and can hide changes visible at 1:1. V1 edits
 keep their previous noise reduction behavior.
