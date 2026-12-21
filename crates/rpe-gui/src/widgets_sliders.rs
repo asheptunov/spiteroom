@@ -149,6 +149,25 @@ pub(crate) fn slider(
     slider_with_response(ui, label, value, range, default, fine).0
 }
 
+/// The calibrated As Shot label may lie beyond the adjustment range.
+/// Preserve that value on display and when switching to Custom.
+pub(crate) fn wb_slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    default: f32,
+    fine: bool,
+) -> bool {
+    // Keep the existing Shift-drag anchor behavior for in-range values.
+    let clamping = if range.contains(value) {
+        egui::SliderClamping::Always
+    } else {
+        egui::SliderClamping::Edits
+    };
+    slider_with_clamping(ui, label, value, range, default, fine, clamping).0
+}
+
 /// Offer the same guidance when tabbing through the noise controls.
 pub(crate) fn noise_tuning_slider(
     ui: &mut egui::Ui,
@@ -176,6 +195,26 @@ pub(crate) fn slider_with_response(
     range: std::ops::RangeInclusive<f32>,
     default: f32,
     fine: bool,
+) -> (bool, egui::Response) {
+    slider_with_clamping(
+        ui,
+        label,
+        value,
+        range,
+        default,
+        fine,
+        egui::SliderClamping::Always,
+    )
+}
+
+fn slider_with_clamping(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    default: f32,
+    fine: bool,
+    clamping: egui::SliderClamping,
 ) -> (bool, egui::Response) {
     let before = *value;
     let (lo, hi) = (*range.start() as f64, *range.end() as f64);
@@ -211,6 +250,7 @@ pub(crate) fn slider_with_response(
         }
         *value as f64
     })
+    .clamping(clamping)
     .logarithmic(logarithmic)
     .custom_formatter(move |n, decimals| {
         // Match egui's default formatting, but on bipolar sliders show an
