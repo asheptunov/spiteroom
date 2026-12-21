@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 struct Highlights {
     ids: BTreeSet<usize>,
     anchor: Option<usize>,
+    cursor: Option<usize>,
     drag: Option<Drag>,
 }
 #[derive(Clone)]
@@ -37,6 +38,7 @@ impl Highlights {
         if drag.end == Some(i) {
             return;
         }
+        self.cursor = Some(i);
         drag.end = Some(i);
         self.ids.clone_from(&drag.initial);
         for n in drag.start.min(i)..=drag.start.max(i) {
@@ -60,6 +62,9 @@ impl Highlights {
         }
     }
 }
+#[path = "ui_import_keys.rs"]
+mod keys;
+use keys::keyboard;
 fn key() -> Id {
     Id::new("import highlights")
 }
@@ -70,7 +75,13 @@ pub(super) fn clear(ctx: &egui::Context) -> bool {
     })
 }
 
-pub(super) fn grid(ui: &mut Ui, ov: &mut ImportOverlay, thumbs: &mut ThumbStore, pad: f32) {
+pub(super) fn grid(
+    ui: &mut Ui,
+    ov: &mut ImportOverlay,
+    thumbs: &mut ThumbStore,
+    pad: f32,
+    cmd: Option<crate::keymap::grid::GridAction>,
+) {
     let ctx = ui.ctx().clone();
     let mut h = ctx
         .data_mut(|d| d.remove_temp::<Highlights>(key()))
@@ -91,8 +102,13 @@ pub(super) fn grid(ui: &mut Ui, ov: &mut ImportOverlay, thumbs: &mut ThumbStore,
     let gap = 10.;
     ui.spacing_mut().item_spacing = vec2(gap, gap);
     let width = (bounds.width() - 17.).max(1.);
-    let cols = ((width / 175.) as usize).max(1);
-    let cell = vec2(((width + gap) / cols as f32 - gap).floor().max(1.), 153.);
+    let size = crate::v2_library::grid_keys::size(&ctx, true);
+    let cols = ((width / size) as usize).max(1);
+    let target = cmd.and_then(|cmd| keyboard(&mut h, ov, cols, cmd));
+    let cell = vec2(
+        ((width + gap) / cols as f32 - gap).floor().max(1.),
+        153. * size / 175.,
+    );
     let mut hit = false;
     let stride = cell.y + gap;
     let rows = ov.rows.len().div_ceil(cols);
@@ -104,6 +120,15 @@ pub(super) fn grid(ui: &mut Ui, ov: &mut ImportOverlay, thumbs: &mut ThumbStore,
         })
         .show_viewport(ui, |ui, viewport| {
             ui.set_min_height(2. * pad + stride * rows as f32);
+            if let Some(i) = target {
+                ui.scroll_to_rect(
+                    Rect::from_min_size(
+                        ui.max_rect().min + vec2(0., (i / cols) as f32 * stride),
+                        vec2(1., stride + 2. * pad),
+                    ),
+                    None,
+                );
+            }
             let first = ((viewport.top() - pad) / stride).floor() as usize;
             let last = ((viewport.bottom() - pad) / stride).ceil() as usize;
             ui.add_space(pad + first as f32 * stride);
@@ -196,7 +221,24 @@ fn paint(
             .animate_bool_with_time(r.id.with(salt), on, duration)
     };
     let hover = blend("hover", r.hovered() || check.hovered());
-    let edge = blend("edge", selected || r.has_focus());
+    // Virtualized cells may return after many frames. Don't resume an
+    // offscreen selection animation with its stale starting value.
+    let frame = ui.ctx().cumulative_pass_nr();
+    let last = ui.data_mut(|d| {
+        let id = r.id.with("last drawn");
+        let old = d.get_temp::<u64>(id);
+        d.insert_temp(id, frame);
+        old
+    });
+    let edge = ui.ctx().animate_bool_with_time(
+        r.id.with("edge"),
+        selected || r.has_focus(),
+        if last == frame.checked_sub(1) {
+            duration
+        } else {
+            0.
+        },
+    );
     p.rect_filled(rect, 9, ink.gamma_multiply(0.10 * edge + 0.055 * hover));
     p.rect_stroke(
         rect.shrink(0.75),
@@ -273,4 +315,45 @@ fn paint(
             "Already in catalog"
         }),
     )
+}
+
+#[test]
+fn import_navigation_keeps_checks_independent() {
+    use crate::keymap::grid::GridAction;
+    let mut flow = crate::import_flow::ImportFlow::new();
+    flow.open();
+    let ov = flow.overlay.as_mut().unwrap();
+    ov.rows = (0..6)
+        .map(|i| {
+            (
+                rpe_catalog::ScanCandidate {
+                    path: format!("{i}.ARW").into(),
+                    file_size: 1,
+                    already_imported: i == 3,
+                },
+                false,
+            )
+        })
+        .collect();
+    let mut h = Highlights::default();
+    for extend in [false, true] {
+        keyboard(
+            &mut h,
+            ov,
+            3,
+            GridAction::Move {
+                dx: 1,
+                dy: 0,
+                extend,
+            },
+        );
+    }
+    assert_eq!(h.ids.len(), 2);
+    assert!(!ov.rows.iter().any(|r| r.1));
+    keyboard(&mut h, ov, 3, GridAction::Activate);
+    assert_eq!(ov.rows.iter().filter(|r| r.1).count(), 2);
+    keyboard(&mut h, ov, 3, GridAction::All);
+    assert_eq!(h.ids.len(), 5);
+    keyboard(&mut h, ov, 3, GridAction::Activate);
+    assert!(!ov.rows.iter().any(|r| r.1));
 }

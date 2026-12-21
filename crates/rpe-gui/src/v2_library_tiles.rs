@@ -36,7 +36,7 @@ pub(super) fn collections(visible: &[&Asset], imports: &[ImportInfo]) -> Vec<Col
 
 fn size(ui: &egui::Ui) -> (usize, egui::Vec2) {
     let width = (ui.available_width() - 12.).max(1.);
-    let cols = (width / 194.).floor().max(1.) as usize;
+    let cols = (width / grid_keys::size(ui.ctx(), false)).floor().max(1.) as usize;
     let cell = (width - ui.spacing().item_spacing.x * (cols - 1) as f32) / cols as f32;
     (cols, vec2(cell, cell * 0.68 + 62.))
 }
@@ -91,7 +91,7 @@ pub(super) fn overviews(app: &mut RpeApp, ui: &mut egui::Ui, groups: &[Collectio
         });
 }
 
-enum Row<'a> {
+pub(super) enum Row<'a> {
     Header(&'a str, usize),
     Tiles(&'a [AssetId]),
 }
@@ -120,11 +120,21 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
         }
     }
     offsets.push(y);
+    let reveal = grid_keys::gallery(app, ui, &rows, cols);
     sweep::scroll(ui)
         .id_salt("v2-gallery")
         .show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
             ui.set_min_height(y + pad);
+            if let Some(idx) = reveal {
+                ui.scroll_to_rect(
+                    Rect::from_min_size(
+                        origin + vec2(0., offsets[idx] - pad),
+                        vec2(1., cell.y + 2. * pad),
+                    ),
+                    None,
+                );
+            }
             let start = offsets
                 .partition_point(|&at| at <= viewport.top())
                 .saturating_sub(1);
@@ -212,7 +222,15 @@ fn tile(
     let (title, caption) = collection.unwrap_or((&name, &summary));
     let selected = app.session.is_selected(id);
     let key = ThumbKey::Asset(id, a.path.clone());
-    let (tex, pending) = app.thumbs.lookup(key, true);
+    let (tex, pending) = if a.is_edited() {
+        match crate::ui_versions::thumbs::edited(ui, app, a, false) {
+            Some(Some(tex)) => (Some(tex), false),
+            Some(None) => app.thumbs.lookup(key, true),
+            None => (None, true),
+        }
+    } else {
+        app.thumbs.lookup(key, true)
+    };
     let paint = ui.painter_at(rect);
     let light = crate::v2::light(ui.ctx());
     let animate = crate::v2::motion(ui.ctx());
@@ -315,15 +333,14 @@ pub(super) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
     let ids = app.review.order(app);
     let mut scroll = sweep::scroll(ui)
         .id_salt("v2-nearby")
-        .max_height(ui.available_height().min(610.));
-    let h = 178.;
+        .max_height(ui.available_height());
+    let h = (ui.available_width() * 0.43 + 54.).clamp(120., 320.);
     let active = app.session.active_id();
     let anchor = ui.id().with("strip-active");
     if app.review.sweep.is_none() && ui.data(|d| d.get_temp::<AssetId>(anchor)) != active {
         if let Some((index, &id)) = ids.iter().enumerate().find(|(_, id)| Some(**id) == active) {
             let center = (index as f32 + 0.5) * (h + ui.spacing().item_spacing.y);
-            scroll = scroll
-                .vertical_scroll_offset((center - ui.available_height().min(610.) * 0.5).max(0.));
+            scroll = scroll.vertical_scroll_offset((center - ui.available_height() * 0.5).max(0.));
             ui.data_mut(|d| d.insert_temp(anchor, id));
         }
     }

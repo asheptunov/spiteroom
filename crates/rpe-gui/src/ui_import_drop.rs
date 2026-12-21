@@ -6,6 +6,7 @@ fn key() -> Id {
     Id::new("gallery import sources")
 }
 pub(super) fn reset(ctx: &Context) {
+    super::gallery::plan::clear(ctx);
     super::tiles::clear(ctx);
     super::selection::reset(ctx);
     ctx.data_mut(|d| d.remove::<Vec<PathBuf>>(key()));

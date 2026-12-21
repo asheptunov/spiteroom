@@ -114,12 +114,11 @@ impl RpeApp {
                     // state relying on `crop::drag`'s early return to stay
                     // harmless.
                     let constrains = constrain_armed && !edit.locked && h != crop::Handle::Move;
-                    let shift_k = match (constrains, shift_k) {
+                    let mut shift_k = match (constrains, shift_k) {
                         (false, _) => None,
                         (true, Some(k)) => Some(k),
                         (true, None) => Some(edit.crop.width / edit.crop.height),
                     };
-                    edit.active = Some(CropDrag::Resize { handle: h, shift_k });
 
                     let d = resp.drag_delta();
                     let mut dx = d.x / img_rect.width();
@@ -141,22 +140,23 @@ impl RpeApp {
                     }
                     // Drag-to-flip: crossing the square diagonal on a corner
                     // swaps the ratio to its reciprocal, matching Lightroom.
-                    // Padlock only — a Shift-held free ratio has no reciprocal
-                    // preset to flip to, and swapping it would be the jump
-                    // #416 exists to avoid.
-                    if edit.locked
-                        && edit.ratio.is_flippable()
-                        && crop::flip_crossed(
-                            &edit.crop,
-                            h,
-                            dx,
-                            dy,
-                            aspect,
-                            edit.ratio.pixel_ratio(aspect),
-                        )
-                    {
-                        edit.ratio = edit.ratio.flipped();
+                    // A held ratio can also flip in the preview workspace.
+                    let pixel_ratio = if edit.locked {
+                        Some(edit.ratio.pixel_ratio(aspect))
+                    } else {
+                        shift_k.filter(|_| gallery).map(|k| k * aspect)
+                    };
+                    if pixel_ratio.is_some_and(|ratio| {
+                        (ratio - 1.).abs() > 0.001
+                            && crop::flip_crossed(&edit.crop, h, dx, dy, aspect, ratio)
+                    }) {
+                        if edit.locked {
+                            edit.ratio = edit.ratio.flipped();
+                        } else {
+                            shift_k = shift_k.map(|k| 1. / (k * aspect * aspect));
+                        }
                     }
+                    edit.active = Some(CropDrag::Resize { handle: h, shift_k });
                     // The padlock's preset if locked, else whatever Shift
                     // latched — the same resolver either way, differing only
                     // in where the ratio came from.
@@ -200,7 +200,12 @@ impl RpeApp {
             }
         }
         if let Some(delta) = pan_delta {
-            self.preview_state.zoom_mut().pan(delta);
+            if gallery {
+                crate::ui_preview::framing::pan(ctx, delta);
+                ctx.request_repaint();
+            } else {
+                self.preview_state.zoom_mut().pan(delta);
+            }
         }
         if resp.drag_stopped() {
             if let Some(CropDrag::Ruler { start, current }) = edit.active {

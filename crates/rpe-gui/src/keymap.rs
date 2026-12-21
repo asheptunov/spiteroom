@@ -1432,3 +1432,6 @@ fn write_replaceable(path: &Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 #[path = "keymap_tests.rs"]
 mod tests;
+
+#[path = "keymap_grid.rs"]
+pub(crate) mod grid;

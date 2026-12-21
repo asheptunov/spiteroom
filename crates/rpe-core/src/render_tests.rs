@@ -862,6 +862,11 @@ fn local_noise_only_affects_the_covered_half_and_denoises() {
 
 #[test]
 fn local_wb_gains_preserve_neutral_luma_and_direction() {
+    for (temp, tint) in [(300., 0.), (0., 300.), (-300., -300.), (300., 300.)] {
+        let gains = local_wb_gains(temp, tint);
+        assert!(gains.iter().all(|g| g.is_finite() && *g > 0.));
+        assert_ne!(gains, local_wb_gains(temp / 3., tint / 3.));
+    }
     let luma = |g: [f32; 3]| 0.2126 * g[0] + 0.7152 * g[1] + 0.0722 * g[2];
 
     // At rest the mapping is exactly the identity, so a mask that never

@@ -30,6 +30,16 @@ pub(crate) fn move_image(ctx: &Context, before: Crop, after: Crop) {
     });
 }
 
+pub(crate) fn pan(ctx: &Context, delta: Vec2) {
+    let viewport = ctx.content_rect().size();
+    ctx.data_mut(|d| {
+        if let Some(mut frame) = d.get_temp::<Frame>(key()) {
+            let limit = Vec2::splat(0.5) + viewport * 0.45 / frame.img.size();
+            frame.offset = (frame.offset + delta / frame.img.size()).clamp(-limit, limit);
+            d.insert_temp(key(), frame);
+        }
+    });
+}
 fn map_rect(full: Rect, source: Rect, target: Rect) -> Rect {
     let scale = target.size() / source.size();
     Rect::from_min_size(
@@ -209,9 +219,22 @@ pub(super) fn paint(
             ctx.data_mut(|d| d.insert_temp(key().with("last"), (asset, rect)));
             return Some(Rect::NOTHING);
         }
+        // Anchor the full image to the selection on entry. Framing stays
+        // constant throughout the gesture, even as the current crop changes.
+        let rect = if let Some(c) = edit.entered.filter(|c| !c.is_full_frame()) {
+            let selected = crop::crop_screen_rect(rect, &c);
+            let target = if app.preview_state.zoom().is_fit() {
+                zoom::fit_rect(inner, selected.size())
+            } else {
+                Rect::from_center_size(rect.center(), selected.size())
+            };
+            map_rect(rect, selected, target)
+        } else {
+            rect
+        };
         let offset = old
             .as_ref()
-            .filter(|f| f.leaving.is_none() && !edit.crop.is_full_frame())
+            .filter(|f| f.leaving.is_none())
             .map_or(Vec2::ZERO, |f| f.offset);
         frame = Frame {
             asset,

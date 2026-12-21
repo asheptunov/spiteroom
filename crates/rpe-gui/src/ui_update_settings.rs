@@ -251,7 +251,11 @@ impl RpeApp {
                 }
             }
             let submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let add_clicked = ui.button("Add").clicked();
+            let add_clicked = if crate::v2::enabled(ui.ctx()) {
+                crate::v2::icon(ui, "Add tag", "plus").clicked()
+            } else {
+                ui.button("Add").clicked()
+            };
             if submitted {
                 if let Some(i) = self.tag_input.suggestion_index() {
                     let s = suggestions[i].clone();

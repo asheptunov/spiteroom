@@ -133,6 +133,7 @@ fn restore(app: &mut RpeApp, reset: [bool; 3]) {
 pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
     ui.spacing_mut().button_padding.x = 6.;
     ui.spacing_mut().item_spacing.x = 4.;
+    super::grid_keys::slider(ui, false);
     let enabled = dirty(app);
     let all = ui
         .data_mut(|d| d.remove_temp::<bool>(reset_id().with("all")))

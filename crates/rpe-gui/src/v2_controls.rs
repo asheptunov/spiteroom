@@ -141,6 +141,7 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
             let d = if glyph == "prev" { 1. } else { -1. };
             line(&[(3. * d, -6.), (-3. * d, 0.), (3. * d, 6.)]);
         }
+        "minus" => line(&[(-7., 0.), (7., 0.)]),
         "plus" => {
             line(&[(-7., 0.), (7., 0.)]);
             line(&[(0., -7.), (0., 7.)]);

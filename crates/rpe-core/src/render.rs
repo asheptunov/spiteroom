@@ -1414,8 +1414,8 @@ const GRADE_LUMA_GAIN: f32 = 0.25;
 /// The gains are normalized to preserve a neutral pixel's luma, so these
 /// sliders shift color and never brightness — that stays Exposure's job.
 fn local_wb_gains(temp: f32, tint: f32) -> [f32; 3] {
-    let t = (temp / 100.0).clamp(-1.0, 1.0);
-    let u = (tint / 100.0).clamp(-1.0, 1.0);
+    let t = (temp / 100.0).clamp(-3.0, 3.0);
+    let u = (tint / 100.0).clamp(-3.0, 3.0);
     // +temp warms (red up, blue down); +tint goes magenta (green down, red and
     // blue up by half as much each, so the pair stays roughly luma-balanced
     // before normalization).

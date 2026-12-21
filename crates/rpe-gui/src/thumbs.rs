@@ -88,6 +88,7 @@ pub struct ThumbStore {
     /// file with no preview isn't re-requested every frame.
     textures: HashMap<ThumbKey, Option<TextureHandle>>,
     pub(crate) samples: HashMap<egui::TextureId, crate::v2_glass::Tile>,
+    recent: HashMap<ThumbKey, u64>,
     pool: Option<Pool>,
     /// Keys handed to a worker and not yet answered.
     in_flight: HashSet<ThumbKey>,
@@ -120,6 +121,9 @@ impl ThumbStore {
     /// mechanism, so surfaces must pass their real visibility here.
     pub(crate) fn lookup(&mut self, key: ThumbKey, enqueue: bool) -> (Option<TextureHandle>, bool) {
         if let Some(slot) = self.textures.get(&key) {
+            if enqueue {
+                self.recent.insert(key, self.frame);
+            }
             return (slot.clone(), false);
         }
         if enqueue {
@@ -189,7 +193,22 @@ impl ThumbStore {
                     crate::v2_glass::tiny(img.width as usize, img.height as usize, &img.rgba),
                 );
             }
+            self.recent.insert(key.clone(), self.frame);
             self.textures.insert(key, handle);
+            while self.textures.len() > 384 {
+                let Some(old) = self
+                    .recent
+                    .iter()
+                    .min_by_key(|(_, frame)| **frame)
+                    .map(|(k, _)| k.clone())
+                else {
+                    break;
+                };
+                self.recent.remove(&old);
+                if let Some(Some(t)) = self.textures.remove(&old) {
+                    self.samples.remove(&t.id());
+                }
+            }
         }
     }
 
@@ -206,7 +225,12 @@ impl ThumbStore {
             .retain(|(_, requested)| frame.saturating_sub(*requested) <= STALE_FRAMES);
 
         // Newest last, so popping from the back is newest-first.
-        while let Some((key, _)) = self.pending.pop() {
+        // Retain the backlog here where it can be reprioritized each frame.
+        self.pending.sort_by_key(|p| p.1);
+        while self.in_flight.len() < crate::thumb_pool::decode_threads() {
+            let Some((key, _)) = self.pending.pop() else {
+                break;
+            };
             if self.textures.contains_key(&key) || self.in_flight.contains(&key) {
                 continue;
             }
@@ -254,6 +278,7 @@ impl ThumbStore {
     /// N-thumbnail decode.
     pub fn clear(&mut self) {
         self.textures.clear();
+        self.recent.clear();
         self.samples.clear();
         self.pending.clear();
         // `in_flight` is intentionally kept: those decodes are already running

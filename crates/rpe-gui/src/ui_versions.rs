@@ -8,7 +8,7 @@ use super::*;
 #[path = "ui_versions_gallery.rs"]
 mod gallery;
 #[path = "ui_versions_thumbs.rs"]
-mod thumbs;
+pub(crate) mod thumbs;
 
 /// A profile can disappear or be reimported without changing recipes or history IDs.
 pub(crate) fn invalidate_thumbnails(ctx: &egui::Context) {

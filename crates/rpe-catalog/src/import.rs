@@ -580,7 +580,7 @@ fn repoint(file: &mut ProbedFile, path: &Path) {
 /// `YYYY/YYYY-MM-DD` for a copy's dated subfolder, from the frame's capture
 /// time ("YYYY-MM-DDTHH:MM:SS", normalized by the probe layer), falling back
 /// to the source file's modification date, then to `undated`.
-fn dated_subdir(captured_at: Option<&str>, src: &Path) -> PathBuf {
+pub fn dated_subdir(captured_at: Option<&str>, src: &Path) -> PathBuf {
     if let Some((year, day)) = captured_at.and_then(|ts| ts.get(..4).zip(ts.get(..10))) {
         return PathBuf::from(year).join(day);
     }

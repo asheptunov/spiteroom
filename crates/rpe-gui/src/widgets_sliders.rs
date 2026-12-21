@@ -227,23 +227,28 @@ fn slider_with_clamping(
     let logarithmic = !signed && lo > 0.0 && hi / lo >= 10.0;
     // Per-slider key for the drag anchor we stash across frames.
     let anchor_id = ui.id().with(label);
-    let mut anchor: Option<(f64, f64)> = ui.memory(|m| m.data.get_temp(anchor_id));
-
-    // Drive the value through get/set so the handle and the numeric readout (both
-    // painted from `get`) reflect the value live. The stock `Slider` maps the
-    // cursor's absolute position straight to the value; in fine mode that made the
-    // display track the cursor 1:1 and snap back to the scaled value only on
-    // release. Instead we anchor at the drag's start `(cursor_value, real_value)`
-    // and advance the real value by a scaled fraction of the cursor's travel since.
-    // That's a pure function of the *current* cursor position, so it stays correct
-    // even when egui re-runs a frame (a sizing pass would otherwise double-apply a
-    // relative delta). Coarse drags keep the absolute mapping, incl. click-to-jump.
+    // Measure pointer travel in points, even after the cursor leaves the rail.
+    // At a window edge keep travelling until release or the range endpoint.
+    let pointer = ui.input(|i| {
+        i.pointer
+            .interact_pos()
+            .filter(|_| i.pointer.primary_down())
+            .map(|p| (p.x, i.time))
+    });
+    let released = ui.input(|i| i.pointer.primary_released());
+    let mut anchor = ui.data(|d| d.get_temp::<(f32, f64)>(anchor_id));
+    let rail = (if crate::v2::enabled(ui.ctx()) {
+        ui.available_width() - 90.
+    } else {
+        ui.spacing().slider_width
+    })
+    .max(48.);
+    let bounds = ui.ctx().content_rect();
     let float = crate::v2_develop::slider_start(ui);
     let slider = egui::Slider::from_get_set(lo..=hi, |set| {
         if let Some(new_abs) = set {
-            *value = if fine {
-                let (a0, v0) = *anchor.get_or_insert((new_abs, *value as f64));
-                fine_adjust(v0 as f32, (new_abs - a0) as f32, &range)
+            *value = if fine && (pointer.is_some() || released || anchor.is_some()) {
+                *value
             } else {
                 (new_abs as f32).clamp(lo as f32, hi as f32)
             };
@@ -273,16 +278,40 @@ fn slider_with_clamping(
         None => resp,
     };
 
-    // Hold the anchor for the duration of the press; drop it on release so the
-    // next drag re-anchors.
     if fine && resp.is_pointer_button_down_on() {
-        if let Some(a) = anchor {
-            ui.memory_mut(|m| m.data.insert_temp(anchor_id, a));
+        if let Some((x, now)) = pointer {
+            let (last, time) = anchor.unwrap_or((x, now));
+            let edge = if x <= bounds.left() + 2. {
+                -1.
+            } else if x >= bounds.right() - 2. {
+                1.
+            } else {
+                0.
+            };
+            let dx = if x == last && edge != 0. {
+                ui.ctx().request_repaint();
+                edge * rail * (now - time).clamp(0., 0.05) as f32
+            } else {
+                x - last
+            };
+            if logarithmic {
+                *value = (*value * ((hi / lo) as f32).powf(dx / rail * FINE_ADJUST_SCALE))
+                    .clamp(lo as f32, hi as f32);
+            } else {
+                *value = fine_adjust(*value, dx / rail * (hi - lo) as f32, &range);
+            }
+            anchor = Some((x, now));
         }
     } else {
-        ui.memory_mut(|m| m.data.remove::<(f64, f64)>(anchor_id));
+        anchor = None;
     }
-
+    ui.data_mut(|d| {
+        if let Some(a) = anchor {
+            d.insert_temp(anchor_id, a);
+        } else {
+            d.remove::<(f32, f64)>(anchor_id);
+        }
+    });
     let mut changed = *value != before;
     // The slider rail doesn't reliably surface double-clicks through `ui.add`;
     // re-interact for click sensing so double-click-to-reset works.

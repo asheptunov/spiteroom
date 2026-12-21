@@ -253,7 +253,12 @@ pub(crate) fn show(
     });
     let alpha = ctx.animate_bool_with_time(
         key().with("awake"),
-        import || awake || focus_side.is_some() || s.active.is_some() || s.pinned.contains(&true),
+        import
+            || crate::v2::rename::open(&ctx)
+            || awake
+            || focus_side.is_some()
+            || s.active.is_some()
+            || s.pinned.contains(&true),
         if crate::v2::motion(&ctx) { 0.2 } else { 0. },
     );
     ctx.data_mut(|d| d.insert_temp(key().with("visibility"), alpha));

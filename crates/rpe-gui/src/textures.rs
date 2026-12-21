@@ -29,6 +29,7 @@ const RENDER_PREVIEW_MAX_DIM: usize = 1600;
 pub struct ImageStore {
     /// `None` means we tried and there was no preview (don't retry every frame).
     previews: HashMap<AssetId, CachedTexture>,
+    recent: std::collections::VecDeque<AssetId>,
 }
 
 #[derive(Clone)]
@@ -40,12 +41,29 @@ struct CachedTexture {
 impl ImageStore {
     /// Get (loading once) the full-resolution preview texture for an asset.
     pub fn preview(&mut self, ctx: &Context, id: AssetId, path: &Path) -> Option<TextureHandle> {
+        // Develop owns its settled render separately. Limit transient camera
+        // previews to the current photo and two neighbours during key repeat.
+        self.recent.retain(|&old| old != id);
+        self.recent.push_back(id);
+        if self.recent.len() > 3 {
+            if let Some(old) = self.recent.pop_front() {
+                self.previews.remove(&old);
+            }
+        }
         if let Some(slot) = self.previews.get(&id) {
             if slot.path == path {
                 return slot.handle.clone();
             }
         }
-        let handle = decode_thumb(path).map(|p| upload(ctx, &format!("preview-{id}"), &p));
+        let handle = decode_thumb(path).map(|p| {
+            let longest = p.width.max(p.height);
+            let preview = if longest > 2048 {
+                downscale(&p, ((p.width as u64 * 2048) / longest as u64).max(1) as u32)
+            } else {
+                p
+            };
+            upload(ctx, &format!("preview-{id}"), &preview)
+        });
         self.previews.insert(
             id,
             CachedTexture {
@@ -59,6 +77,7 @@ impl ImageStore {
     /// Drop cached preview textures (e.g. after the catalog reloads).
     pub fn clear(&mut self) {
         self.previews.clear();
+        self.recent.clear();
     }
 }
 
@@ -200,4 +219,15 @@ mod tests {
         assert!(images.preview(&ctx, id, new_path).is_none());
         assert_eq!(images.previews.get(&id).unwrap().path, new_path);
     }
+}
+
+#[test]
+fn browsing_cannot_keep_all_previous_camera_previews() {
+    let mut images = ImageStore::default();
+    let ctx = Context::default();
+    for id in 1..32 {
+        images.preview(&ctx, id, Path::new("missing.ARW"));
+    }
+    assert_eq!(images.previews.len(), 3);
+    assert!(images.previews.contains_key(&31));
 }

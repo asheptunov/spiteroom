@@ -24,6 +24,7 @@ impl RpeApp {
                 && ctx.input(|i| i.key_pressed(egui::Key::Escape))
                 && (egui::Popup::is_any_open(&ctx)
                     || ctx.any_popup_open()
+                    || crate::v2::rename::cancel(&ctx)
                     || crate::v2_develop::picker::cancel(&ctx)
                     || crate::ui_masking_list::cancel_rename(self)
                     || crate::v2_develop::leave_comparison(self)
