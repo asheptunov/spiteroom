@@ -65,6 +65,7 @@ mod float_sharpen;
 mod haze;
 pub mod highlight_recovery;
 mod linear;
+mod linear_white;
 mod luma_candidate;
 mod manual;
 use manual::ManualNr;
@@ -2393,6 +2394,7 @@ struct DisplayPipeline<'a> {
     cam2rgb: [[f32; 3]; 3],
     shoulder: [f32; 2],
     smooth_camera_highlights: bool,
+    smooth_linear_highlights: bool,
     tone_lut: Option<[f32; TONE_LUT_SIZE]>,
     color_adjust: Option<ColorAdjust>,
     grade: Option<GradePass>,
@@ -2522,6 +2524,10 @@ impl<'a> DisplayPipeline<'a> {
             cam2rgb,
             shoulder: look.shoulder,
             smooth_camera_highlights: camera_white::enabled(settings),
+            smooth_linear_highlights: settings.process_version == ProcessVersion::V2
+                && settings.smooth_linear_highlights
+                && settings.profile == Profile::Linear
+                && working_space == color::WorkingSpace::LinearSrgb,
             tone_lut,
             color_adjust,
             grade: GradePass::from_grade(&settings.color_grade),
@@ -2573,6 +2579,9 @@ impl<'a> DisplayPipeline<'a> {
         }
         if self.smooth_camera_highlights {
             return camera_white::encode(srgb);
+        }
+        if self.smooth_linear_highlights {
+            return linear_white::encode(srgb);
         }
         self.working_space.encode_srgb(srgb)
     }

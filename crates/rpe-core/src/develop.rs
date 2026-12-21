@@ -986,6 +986,10 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_camera_highlights: bool,
 
+    /// Keep over-white colors continuous in Linear sRGB on new V2 upgrades.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_linear_highlights: bool,
+
     /// Normalize integer DNG white balance in built-in looks on new V2 edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub normalize_short_neutral: bool,
@@ -1139,6 +1143,7 @@ impl Default for DevelopSettings {
             profile_xy_white: false,
             dcp_camera_tone: false,
             smooth_camera_highlights: false,
+            smooth_linear_highlights: false,
             normalize_short_neutral: false,
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
@@ -1283,6 +1288,7 @@ impl DevelopSettings {
                 self.process_version = ProcessVersion::V2;
                 self.profile_xy_white = true;
                 self.smooth_camera_highlights = true;
+                self.smooth_linear_highlights = true;
                 self.normalize_short_neutral = true;
                 self.bounded_sharpen = true;
                 self.sharpen_before_output = true;
@@ -1305,6 +1311,7 @@ impl DevelopSettings {
             process_version: self.process_version,
             profile_xy_white: self.profile_xy_white,
             smooth_camera_highlights: self.smooth_camera_highlights,
+            smooth_linear_highlights: self.smooth_linear_highlights,
             normalize_short_neutral: self.normalize_short_neutral,
             protect_color_fringes: self.protect_color_fringes,
             preserve_point_colors: self.preserve_point_colors,

@@ -70,6 +70,29 @@ fn renderer_with_curve(raw: &DecodedRaw, tone_curve: Option<Vec<[f32; 2]>>) -> C
 }
 
 #[test]
+fn linear_highlight_handling_never_changes_a_local_camera_profile() {
+    let mut raw = raw();
+    for row in raw.samples.chunks_exact_mut(raw.width).step_by(2) {
+        for sample in row.iter_mut().step_by(2) {
+            *sample = 3500;
+        }
+    }
+    let cpu = renderer(&raw);
+    for dcp_camera_tone in [false, true] {
+        let mut s = DevelopSettings {
+            exposure: 1.,
+            dcp_camera_tone,
+            ..edit()
+        };
+        let render =
+            |s: &DevelopSettings| cpu.render(&raw, s, &RenderParams::full()).unwrap().image;
+        let expected = render(&s);
+        s.smooth_linear_highlights = true;
+        assert_eq!(render(&s), expected);
+    }
+}
+
+#[test]
 fn camera_tone_round_trips_with_the_profile_and_defaults_off() {
     let mut settings = edit();
     let old = settings.to_json().unwrap();
