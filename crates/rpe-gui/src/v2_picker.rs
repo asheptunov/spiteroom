@@ -44,10 +44,12 @@ pub(crate) fn pick(app: &mut RpeApp, ctx: &Context, response: &egui::Response) -
         }
     }
     if clicked {
-        if let Some((temperature, tint)) = sample(app, ctx, id, response) {
-            app.develop.working_mut().white_balance = WhiteBalance::Custom { temperature, tint };
-            app.stage_working(DevelopAction::Auto);
-            app.commit_edit();
+        if let Some(balance) = sample(app, ctx, id, response) {
+            if balance != app.develop.working().white_balance {
+                app.develop.working_mut().white_balance = balance;
+                app.stage_working(DevelopAction::Auto);
+                app.commit_edit();
+            }
         } else {
             app.status = "Choose an unclipped neutral patch after the preview renders.".into();
         }
@@ -167,9 +169,19 @@ fn loupe(ctx: &Context, pos: egui::Pos2, w: usize, h: usize, buf: &[u8], x: usiz
     }
 }
 
-fn sample(app: &RpeApp, ctx: &Context, id: AssetId, r: &egui::Response) -> Option<(f32, f32)> {
+fn sample(app: &RpeApp, ctx: &Context, id: AssetId, r: &egui::Response) -> Option<WhiteBalance> {
     let asset = app.asset(id)?;
-    let (w, h, buf, x, y) = patch(app, ctx, id, r.interact_pointer_pos()?)?;
+    let pixels = patch(app, ctx, id, r.interact_pointer_pos()?)?;
+    let [r, g, b, _] = asset.metadata.wb_coeffs;
+    rpe_core::calibration::Calibration::default().pick_white_balance(
+        &asset.metadata.color_matrix,
+        [r, g, b],
+        app.develop.working(),
+        patch_sum(pixels),
+    )
+}
+
+fn patch_sum((w, h, buf, x, y): Patch<'_>) -> [f32; 3] {
     let mut sum = [0.; 3];
     for j in y.saturating_sub(2)..(y + 3).min(h) {
         for i in x.saturating_sub(2)..(x + 3).min(w) {
@@ -182,31 +194,17 @@ fn sample(app: &RpeApp, ctx: &Context, id: AssetId, r: &egui::Response) -> Optio
             }
         }
     }
-    if sum[1] <= 0. {
-        return None;
-    }
-    let c = asset.metadata.wb_coeffs;
-    let m = &asset.metadata.color_matrix;
-    let gains = match app.develop.working().white_balance {
-        WhiteBalance::AsShot => [c[0], c[1], c[2]],
-        WhiteBalance::Custom { temperature, tint } => {
-            rpe_core::color::wb_multipliers_for(m, temperature, tint)
-        }
-    };
-    let corrected = neutral_gains(gains, sum);
-    let (t, tint) = rpe_core::color::estimate_temp_tint(m, corrected);
-    let (t, tint) = rpe_core::calibration::Calibration::default().as_shot_wb_label(t, tint);
-    Some((t.clamp(2000., 50000.), tint.clamp(-150., 150.)))
+    sum
 }
 
-fn neutral_gains(gains: [f32; 3], channels: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|k| gains[k] * channels[1] / channels[k])
-}
 #[test]
-fn neutral_patch_keeps_gains_and_warm_patch_cools() {
-    let gains = [2., 1., 1.5];
-    assert_eq!(neutral_gains(gains, [0.5; 3]), gains);
-    assert_eq!(neutral_gains(gains, [1., 0.5, 0.25]), [1., 1., 3.]);
+fn clipped_pixels_do_not_bias_or_create_a_sample() {
+    let mut pixels = [255, 120, 120, 255].repeat(25);
+    pixels[..4].copy_from_slice(&[4, 200, 210, 255]);
+    assert_eq!(patch_sum((5, 5, &pixels, 2, 2)), [0.; 3]);
+    pixels[4..8].copy_from_slice(&[128, 128, 128, 255]);
+    let gray = egui::ecolor::linear_f32_from_gamma_u8(128);
+    assert_eq!(patch_sum((5, 5, &pixels, 2, 2)), [gray; 3]);
 }
 
 #[test]

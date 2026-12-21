@@ -12,6 +12,8 @@
 
 use serde::{Deserialize, Serialize};
 
+mod picker;
+
 /// Fixed x-positions (display domain, sRGB-encoded) of the base tone curve's
 /// knots. Only the y-values are fit — fixed x keeps the parameter space small
 /// and the curve identifiable. Denser toward the shadows, where camera looks
