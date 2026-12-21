@@ -152,9 +152,11 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     let mut dst = DevelopSettings::default();
     paste.apply(&mut dst);
     assert!(!dst.signed_color_guide);
+    assert!(!dst.noise_before_local);
     dst.process_version = rpe_core::ProcessVersion::V2;
     paste.apply(&mut dst);
     assert!(dst.signed_color_guide);
+    assert!(dst.noise_before_local);
 }
 
 #[test]
@@ -206,6 +208,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         process_version: rpe_core::ProcessVersion::V2,
         protect_color_fringes: true,
         preserve_point_colors: true,
+        noise_before_local: true,
         signed_color_guide: true,
         smooth_mottling: true,
         smooth_bayer_shadows: true,

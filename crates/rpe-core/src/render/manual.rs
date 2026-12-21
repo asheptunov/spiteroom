@@ -201,6 +201,34 @@ impl<'a> ManualNr<'a> {
     }
 }
 
+/// Each covered Noise adjustment replaces only the denoised sensor
+/// sample. At full coverage the last sample wins exactly. Earlier mask
+/// colors remain available for the subsequent local adjustment pass.
+#[inline]
+pub(super) fn blend_local(
+    head: &WorkingImage,
+    x: usize,
+    y: usize,
+    mut camera: [f32; 3],
+    locals: &[LocalPass<'_>],
+) -> [f32; 3] {
+    let i = y * head.width + x;
+    for pass in locals {
+        if let Some(noise) = &pass.noise {
+            let t = pass.coverage[i] * pass.opacity;
+            if t > 0. {
+                let sample = noise.pixel(head, x, y);
+                camera = if t >= 1. {
+                    sample
+                } else {
+                    std::array::from_fn(|j| camera[j] + (sample[j] - camera[j]) * t)
+                };
+            }
+        }
+    }
+    camera
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{synth_raw, XTRANS};

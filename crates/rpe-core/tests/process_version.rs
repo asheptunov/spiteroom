@@ -74,6 +74,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             process_version: ProcessVersion::V2,
             protect_color_fringes: true,
             preserve_point_colors: true,
+            noise_before_local: true,
             signed_color_guide: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,
@@ -91,11 +92,31 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             process_version: ProcessVersion::V2,
             protect_color_fringes: true,
             preserve_point_colors: true,
+            noise_before_local: true,
             signed_color_guide: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,
             ..Default::default()
         }
+    );
+}
+
+#[test]
+fn only_a_local_noise_edit_updates_old_v2_mask_compositing() {
+    let mut s = DevelopSettings::from_json(LEGACY).unwrap();
+    s.mark_local_noise_edit();
+    assert!(!s.noise_before_local);
+    s.process_version = ProcessVersion::V2;
+    s.mark_color_nr_edit();
+    s.mark_luma_nr_edit();
+    assert!(!s.to_json().unwrap().contains("noise_before_local"));
+    let mut restored = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
+    assert!(!restored.noise_before_local);
+    restored.mark_local_noise_edit();
+    assert!(restored.noise_before_local);
+    assert_eq!(
+        DevelopSettings::from_json(&restored.to_json().unwrap()).unwrap(),
+        restored
     );
 }
 

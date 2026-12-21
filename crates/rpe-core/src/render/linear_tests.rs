@@ -358,9 +358,70 @@ fn native_window_preview_and_output_transform_share_the_wide_tail() {
 
 #[test]
 fn overlapping_noise_replaces_only_noise_and_keeps_color_adjustments() {
+    check_noise_stack(settings());
+}
+
+#[test]
+fn overlapping_noise_keeps_color_edits_in_srgb() {
+    let mut s = settings();
+    assert!(s.set_working_space(LinearSrgb));
+    check_noise_stack(s.clone());
+    s.set_profile(Profile::Camera);
+    check_noise_stack(s);
+}
+
+#[test]
+fn older_noise_masks_keep_their_display_order_until_an_explicit_edit() {
     let raw = source();
     let cpu = CpuRenderer::default();
-    let mut local = settings();
+    let mut s = settings();
+    s.set_profile(Profile::Camera);
+    s.noise_before_local = false;
+    let mask = full(LocalAdjustments {
+        noise: 60.,
+        ..Default::default()
+    });
+    s.masks = vec![mask];
+    let noise_only = image(&cpu, &raw, &s);
+    s.masks.insert(
+        0,
+        full(LocalAdjustments {
+            saturation: -100.,
+            ..Default::default()
+        }),
+    );
+    let mut saved = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
+    assert!(image(&cpu, &raw, &saved).rgba == noise_only.rgba);
+    saved.mark_local_noise_edit();
+    let controls = image(&cpu, &raw, &saved);
+    assert!(controls.rgba != noise_only.rgba);
+    assert!(controls
+        .rgba
+        .chunks_exact(4)
+        .all(|p| p[0] == p[1] && p[1] == p[2]));
+    let window = (23, 17, 85, 69);
+    let params = viewport::params(&raw, &saved, window).unwrap();
+    let head = cpu
+        .working_image_for_settings(&raw, &params, &saved, None)
+        .unwrap();
+    let tile = viewport::render_checked(&cpu, &head, &raw, &saved, window, None)
+        .unwrap()
+        .unwrap();
+    for (j, row) in tile.rgba.chunks_exact(window.2 * 4).enumerate() {
+        let start = 4 * ((window.1 + j) * controls.width + window.0);
+        assert_eq!(row, &controls.rgba[start..start + window.2 * 4]);
+    }
+    let fit = RenderParams::for_max_dim(&raw, 64);
+    let proxy = cpu.render(&raw, &saved, &fit).unwrap().image;
+    assert!(proxy
+        .rgba
+        .chunks_exact(4)
+        .all(|p| p[0] == p[1] && p[1] == p[2]));
+}
+
+fn check_noise_stack(mut local: DevelopSettings) {
+    let raw = source();
+    let cpu = CpuRenderer::default();
     let color = full(LocalAdjustments {
         saturation: -100.,
         ..Default::default()
