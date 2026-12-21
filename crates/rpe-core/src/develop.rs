@@ -43,6 +43,8 @@ pub enum AdaptiveToneVersion {
     LocalContrastV6,
     /// Separate local weights when both tone controls brighten or both darken.
     LocalContrastV7,
+    /// Keep V7 tone mapping, with sensor repair at every Highlights position.
+    FixedRecovery,
 }
 
 impl AdaptiveToneVersion {
@@ -57,6 +59,7 @@ impl AdaptiveToneVersion {
                 | Self::LocalContrastV5
                 | Self::LocalContrastV6
                 | Self::LocalContrastV7
+                | Self::FixedRecovery
         )
     }
 
@@ -1213,6 +1216,11 @@ pub fn uses_builtin_short_neutral(edit: &DevelopSettings) -> bool {
         && !matches!(edit.profile, Profile::Dcp(_))
 }
 
+/// Fixed sensor repair requires an explicit choice within V2 Adaptive tone.
+pub fn uses_fixed_recovery(edit: &DevelopSettings) -> bool {
+    edit.uses_adaptive_tone() && edit.adaptive_tone_version == AdaptiveToneVersion::FixedRecovery
+}
+
 /// Defaults for this photo, including its saved processing revisions.
 /// Reset availability and partial resets use the same values as a full reset.
 pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
@@ -1293,6 +1301,23 @@ impl DevelopSettings {
 
     pub fn uses_local_tone(&self) -> bool {
         self.uses_adaptive_tone() && self.adaptive_tone_version != AdaptiveToneVersion::Global
+    }
+
+    /// Return true for supported requests, including reapplying the same state.
+    /// Never upgrade an earlier saved tone revision as a side effect.
+    pub fn set_fixed_recovery(&mut self, enabled: bool) -> bool {
+        use AdaptiveToneVersion::{FixedRecovery, LocalContrastV7};
+        if !self.uses_adaptive_tone()
+            || !matches!(self.adaptive_tone_version, LocalContrastV7 | FixedRecovery)
+        {
+            return false;
+        }
+        self.adaptive_tone_version = if enabled {
+            FixedRecovery
+        } else {
+            LocalContrastV7
+        };
+        true
     }
 
     pub fn uses_edge_demosaic(&self) -> bool {
@@ -1424,37 +1449,13 @@ impl DevelopSettings {
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        self.check_render_options()?;
+        check_render_options(self)?;
         serde_json::to_string(self)
-    }
-
-    fn check_render_options(&self) -> Result<(), serde_json::Error> {
-        if !self.working_space.is_srgb() && !self.uses_wide_linear() {
-            return Err(serde::de::Error::custom(
-                "ProPhoto requires the Linear profile on V2",
-            ));
-        }
-        if self.uses_wide_linear() && self.version != DEVELOP_SCHEMA_VERSION {
-            return Err(serde::de::Error::custom(
-                "ProPhoto requires develop settings schema 2",
-            ));
-        }
-        if !self.adaptive_tone_version.is_global() && !self.uses_adaptive_tone() {
-            return Err(serde::de::Error::custom(
-                "Local contrast requires Adaptive tone on V2",
-            ));
-        }
-        if matches!(self.profile, Profile::Dcp(_)) && self.process_version != ProcessVersion::V2 {
-            return Err(serde::de::Error::custom(
-                "A local camera profile requires V2",
-            ));
-        }
-        Ok(())
     }
 
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         let mut d: DevelopSettings = serde_json::from_str(s)?;
-        d.check_render_options()?;
+        check_render_options(&d)?;
         // Anchor back-fill (#270): components serialized before anchors
         // existed hold coordinates in the frame of the crop they were saved
         // with — which for a stored catalog is exactly the settings' own crop.
@@ -1469,6 +1470,30 @@ impl DevelopSettings {
         }
         Ok(d)
     }
+}
+
+fn check_render_options(edit: &DevelopSettings) -> Result<(), serde_json::Error> {
+    if !edit.working_space.is_srgb() && !edit.uses_wide_linear() {
+        return Err(serde::de::Error::custom(
+            "ProPhoto requires the Linear profile on V2",
+        ));
+    }
+    if edit.uses_wide_linear() && edit.version != DEVELOP_SCHEMA_VERSION {
+        return Err(serde::de::Error::custom(
+            "ProPhoto requires develop settings schema 2",
+        ));
+    }
+    if !edit.adaptive_tone_version.is_global() && !edit.uses_adaptive_tone() {
+        return Err(serde::de::Error::custom(
+            "Local contrast requires Adaptive tone on V2",
+        ));
+    }
+    if matches!(edit.profile, Profile::Dcp(_)) && edit.process_version != ProcessVersion::V2 {
+        return Err(serde::de::Error::custom(
+            "A local camera profile requires V2",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

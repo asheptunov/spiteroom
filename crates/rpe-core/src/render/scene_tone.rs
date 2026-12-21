@@ -104,6 +104,10 @@ pub(super) struct Curve {
 }
 
 impl Curve {
+    pub(super) fn is_identity(self) -> bool {
+        self.lift == 0. && self.recover == 0.
+    }
+
     // When opposing controls compress both ends, avoid stacking their
     // full slopes in the middle. Keep the deep toe and isolated edits.
     pub(super) fn combined(mut self, raw: &DecodedRaw, settings: &DevelopSettings) -> Self {

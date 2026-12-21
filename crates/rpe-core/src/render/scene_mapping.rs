@@ -73,7 +73,8 @@ impl Analysis {
             | Revision::LocalContrastV4
             | Revision::LocalContrastV5
             | Revision::LocalContrastV6
-            | Revision::LocalContrastV7 => &self.weighted_plan,
+            | Revision::LocalContrastV7
+            | Revision::FixedRecovery => &self.weighted_plan,
         };
         if let Some(plan) = cache.get() {
             return Some(plan);
@@ -97,6 +98,9 @@ pub(super) struct Mapping<'a> {
     guide: Option<Guide<'a>>,
     reconstruction: Option<&'a Arc<Plan>>,
     wb: Option<[f32; 3]>,
+    // The display roll-off always follows Highlights. Only the sensor
+    // repair can be held constant through zero and across local masks.
+    fixed: bool,
     mix: f32,
 }
 
@@ -119,7 +123,7 @@ impl<'a> Mapping<'a> {
             }
             h += highlights;
             b += shadows;
-        } else if h == 0. && b == 0. {
+        } else if h == 0. && b == 0. && !crate::develop::uses_fixed_recovery(s) {
             return Some(None);
         }
         Self::build(head, raw, s, short_gains, (h, b), cancel).map(Some)
@@ -134,6 +138,8 @@ impl<'a> Mapping<'a> {
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         let mix = smoothstep(0., 1., -h * 0.01);
+        let fixed = crate::develop::uses_fixed_recovery(s);
+        let repair = fixed || mix > 0.;
         let cache = &head.highlight_cache;
         let analysis = match short_gains {
             None => &cache.original,
@@ -156,14 +162,14 @@ impl<'a> Mapping<'a> {
         // X-Trans channels can plateau a few codes short of nominal white.
         // A shared plan may contain no exact clips at all on such a head.
         let (_, _, width, height) = super::roi(raw);
-        let wb = (mix > 0.
+        let wb = (repair
             && s.adaptive_tone_version.progressive_recovery()
             && raw.metadata.cfa_dims() == (6, 6)
             && width >= 6
             && height >= 6)
             .then(|| super::highlight_recovery::as_shot_wb(raw, analysis.gains));
         let mut reconstruction = None;
-        if mix > 0. {
+        if repair {
             // Bayer and sub-cell crops can share the original edge plan.
             let revision = if wb.is_some() {
                 s.adaptive_tone_version
@@ -178,13 +184,18 @@ impl<'a> Mapping<'a> {
                 reconstruction = Some(plan);
             }
         }
-        let guide = if s.uses_local_tone() && (h < 0. || b > 0.) {
+        // The guide also stabilizes X-Trans clipping evidence. Keep that
+        // evidence the same on either side of the Highlights zero point.
+        let guide = if s.uses_local_tone() && (h < 0. || b > 0. || wb.is_some()) {
             Some(Guide::prepare(
                 head,
                 raw,
                 &analysis.field,
                 curve,
-                s.adaptive_tone_version == Revision::LocalContrastV7,
+                matches!(
+                    s.adaptive_tone_version,
+                    Revision::LocalContrastV7 | Revision::FixedRecovery
+                ),
                 cancel,
             )?)
         } else {
@@ -196,6 +207,7 @@ impl<'a> Mapping<'a> {
             guide,
             curve,
             reconstruction,
+            fixed,
             mix,
         })
     }
@@ -223,10 +235,15 @@ impl<'a> Mapping<'a> {
                     (wb, shoulder)
                 });
                 let recovered = plan.apply_with_evidence(x, y, camera, evidence);
-                std::array::from_fn(|i| camera[i] + self.mix * (recovered[i] - camera[i]))
+                // Use the exact -100 blend, including its rounding.
+                let weight = if self.fixed { 1. } else { self.mix };
+                std::array::from_fn(|i| camera[i] + weight * (recovered[i] - camera[i]))
             }
             None => camera,
         };
+        if self.fixed && self.curve.is_identity() {
+            return rgb;
+        }
         match &self.guide {
             Some(guide) => guide.apply(self.curve, x, y, rgb),
             None => self.curve.apply(rgb),
@@ -359,6 +376,49 @@ mod tests {
             cache.progressive_plan.get().unwrap(),
             prior.reconstruction.as_ref().unwrap()
         ));
+    }
+
+    #[test]
+    fn fixed_recovery_reuses_the_negative_plan_and_keeps_signed_values() {
+        use super::super::{
+            tests::{synth_raw, XTRANS},
+            CpuRenderer, DevelopSettings, RenderParams,
+        };
+        use super::{Arc, AtomicBool, Mapping};
+        let mut raw = synth_raw(96, 72, 4096, [2., 1., 2., 1.], None, |_, _| 128);
+        raw.metadata.cfa_pattern = XTRANS.into();
+        raw.metadata.black_levels = vec![0.; 36];
+        let cpu = CpuRenderer::default();
+        let head = cpu
+            .working_image(&raw, &RenderParams::full(), None)
+            .unwrap();
+        let mut edit = DevelopSettings::default();
+        edit.upgrade_process();
+        edit.set_adaptive_tone(true);
+        let cache = &head.highlight_cache.original;
+        let prepare =
+            |s: &DevelopSettings| Mapping::prepare(&head, &raw, s, None, None, None).unwrap();
+        assert!(prepare(&edit).is_none());
+        assert!(cache.anchors.get().is_none());
+        assert!(edit.set_fixed_recovery(true));
+        cache.anchors(&raw, None).unwrap();
+        let stop = AtomicBool::new(true);
+        assert!(Mapping::prepare(&head, &raw, &edit, None, None, Some(&stop)).is_none());
+        assert!(cache.weighted_plan.get().is_none() && cache.field.get().is_none());
+        let fixed = prepare(&edit).unwrap();
+        let plan = fixed.reconstruction.unwrap();
+        assert!(cache.field.get().is_some());
+        let signed = [-0.1, 0.3, 0.55];
+        assert_eq!(fixed.apply(4, 6, signed), signed);
+        edit.highlights = -100.;
+        let full = prepare(&edit).unwrap();
+        assert!(full.apply(4, 6, signed)[0] < 0.);
+        assert!(edit.set_fixed_recovery(false));
+        let previous = prepare(&edit).unwrap();
+        assert!(Arc::ptr_eq(previous.reconstruction.unwrap(), plan));
+        assert_eq!(previous.apply(4, 6, signed), full.apply(4, 6, signed));
+        edit.highlights = 0.;
+        assert!(prepare(&edit).is_none());
     }
 
     #[test]
