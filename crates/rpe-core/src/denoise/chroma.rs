@@ -35,7 +35,7 @@ impl Tuning {
 }
 
 pub(super) struct EdgeGuard {
-    pub(super) xtrans_center: Option<f32>,
+    pub(super) xtrans_grid: Option<super::xtrans::Grid>,
     sensitivity: f32,
     protect_fringes: bool,
     protect_points: bool,
@@ -115,7 +115,7 @@ impl DenoiseApply<'_> {
     pub(crate) fn protect_color_edges(mut self, iso: Option<u32>) -> Self {
         let sensitivity = (iso.unwrap_or(400) as f32 / 100.).clamp(1., 64.);
         self.edge_guard = Some(EdgeGuard {
-            xtrans_center: None,
+            xtrans_grid: None,
             sensitivity,
             protect_fringes: false,
             protect_points: false,
