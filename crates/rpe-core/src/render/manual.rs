@@ -45,9 +45,11 @@ pub(super) enum ManualNr<'a> {
     Preview(preview_nr::Filter),
 }
 
-fn local_settings(amount: f32) -> DevelopSettings {
+fn local_settings(settings: &DevelopSettings, amount: f32) -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        smooth_color_steps: settings.smooth_color_steps,
+        match_xtrans_preview: settings.match_xtrans_preview,
         color_nr: amount,
         luma_nr: amount,
         ..Default::default()
@@ -67,7 +69,7 @@ pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -
     if ds > 1 {
         let global = preview_nr::support(settings, ds);
         return if local > 0. {
-            global.max(preview_nr::support(&local_settings(local), ds))
+            global.max(preview_nr::support(&local_settings(settings, local), ds))
         } else {
             global
         };
@@ -115,10 +117,7 @@ impl<'a> ManualNr<'a> {
             if settings.process_version == ProcessVersion::V1 {
                 return Some(None);
             }
-            let mask = local.map(|amount| DevelopSettings {
-                match_xtrans_preview: settings.match_xtrans_preview,
-                ..local_settings(amount)
-            });
+            let mask = local.map(|amount| local_settings(settings, amount));
             return Some(
                 preview_nr::Filter::prepare(
                     head,

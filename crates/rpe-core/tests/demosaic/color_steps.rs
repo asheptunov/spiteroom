@@ -132,11 +132,11 @@ fn fractional_mask_noise_matches_global_and_native_region() {
 }
 
 #[test]
-fn native_choice_is_inert_in_preview_ai_and_v1() {
+fn smooth_steps_preserve_default_preview_ai_and_v1() {
     let cpu = CpuRenderer::default();
     let raw = chart("RGGB");
     let mut edit = selected();
-    edit.color_nr = 42.;
+    edit.color_nr = 25.;
     edit.color_smoothness = 100.;
     let preview = RenderParams {
         downsample: 3,
@@ -144,6 +144,7 @@ fn native_choice_is_inert_in_preview_ai_and_v1() {
     };
     let render = |s: &DevelopSettings, p: &RenderParams| cpu.render(&raw, s, p).unwrap().image;
     assert!(render(&edit, &preview) == render(&integer_revision(&edit), &preview));
+    edit.color_nr = 42.;
     edit.ai_denoise.enabled = true;
     let plate = AiPlate::new(W, H, vec![[16000, 20000, 19000]; W * H]).unwrap();
     let ai = |s: &DevelopSettings| {

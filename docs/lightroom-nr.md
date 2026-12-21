@@ -171,10 +171,18 @@ settings, the filter reduces color spreading into the darker side of the
 edge. It can also mute real color close to a bright boundary. Check small
 colored details before settling on a high value. The same protection
 applies to strong **Local Noise**. Check at 1:1 or on a full-size export.
-Reduced previews still use the previous approximation.
+Fit estimates the same adjustment at a smaller size. Use 1:1 to judge
+detail and color bleed.
 
-Previously saved V2 edits keep the earlier filter, including after slider
-changes or pasting settings. Color at 25 and below stays unchanged.
+For a photo newly upgraded to V2, compare **Color** at 37 and 38, then
+at 70 and 71. You should see smaller changes between adjacent values
+near high-contrast edges. Try the same steps with **Color Smoothness**
+at 0 and 100, and with a mask covering the edge. Sharp color transitions
+can still change visibly in a single step.
+
+Previously saved V2 edits keep their Color response, including after a
+reset or pasting settings. The new adjustment leaves Color at 25 and
+below unchanged.
 
 [LightCraft's Color filter notes](https://github.com/storytold/lightcraft/blob/main/docs/nr-color-joint.md)
 describe estimating noise at several spacings and checking brightness and

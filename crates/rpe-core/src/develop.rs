@@ -1067,7 +1067,7 @@ pub struct DevelopSettings {
     /// boundaries. Only a process upgrade selects this revision.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_color_spread: bool,
-    /// Use continuous native Color filtering above the default amount.
+    /// Use continuous Color filtering above the default amount.
     /// Saved V2 recipes retain their choice through all later NR edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_color_steps: bool,
@@ -1307,7 +1307,13 @@ impl DevelopSettings {
 
     /// Reset the adjustments without reverting the selected rendering process.
     pub fn reset(&mut self) {
-        *self = Self {
+        *self = self.reset_defaults();
+    }
+
+    /// Defaults for this photo, including its saved processing revisions.
+    /// Reset availability and partial resets use the same values as a full reset.
+    pub fn reset_defaults(&self) -> Self {
+        Self {
             process_version: self.process_version,
             profile_xy_white: self.profile_xy_white,
             smooth_camera_highlights: self.smooth_camera_highlights,
@@ -1326,7 +1332,7 @@ impl DevelopSettings {
             signed_luminance: self.signed_luminance,
             match_xtrans_preview: self.match_xtrans_preview,
             ..Self::default()
-        };
+        }
     }
 
     /// A new Color or mask Noise adjustment selects the current filter

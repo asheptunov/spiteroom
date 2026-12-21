@@ -32,7 +32,11 @@ impl Plan {
         // flat limit Color approximates two radius-r box filters on the
         // quarter-size grid. Scale their variances into preview units.
         let tuning = denoise::ChromaTuning::new(s, None);
-        let r = (3.0 * (color / 25.0).max(1.0)).round() * tuning.smoothness.exp2();
+        // The pyramid already interpolates its final level. Give it the
+        // continuous radius so a tiny Color change cannot skip a whole box.
+        let radius = 3.0 * (color / 25.0).max(1.0);
+        let smooth = s.process_version == crate::ProcessVersion::V2 && s.smooth_color_steps;
+        let r = if smooth { radius } else { radius.round() } * tuning.smoothness.exp2();
         let scale = (ds as f32).recip().powi(2);
         Some(Self {
             y_var: 6.0 * scale,

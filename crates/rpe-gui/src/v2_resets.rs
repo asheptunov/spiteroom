@@ -23,25 +23,7 @@ fn target(app: &RpeApp) -> Id {
 
 pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
     let w = app.develop.working();
-    let d = DevelopSettings {
-        process_version: w.process_version,
-        protect_color_fringes: w.protect_color_fringes,
-        preserve_point_colors: w.preserve_point_colors,
-        noise_before_local: w.noise_before_local,
-        signed_color_guide: w.signed_color_guide,
-        align_xtrans_color: w.align_xtrans_color,
-        smooth_mottling: w.smooth_mottling,
-        smooth_bayer_shadows: w.smooth_bayer_shadows,
-        signed_luminance: w.signed_luminance,
-        match_xtrans_preview: w.match_xtrans_preview,
-        smooth_camera_highlights: w.smooth_camera_highlights,
-        bounded_sharpen: w.bounded_sharpen,
-        sharpen_before_output: w.sharpen_before_output,
-        limit_color_spread: w.limit_color_spread,
-        normalize_short_neutral: w.normalize_short_neutral,
-        profile_xy_white: w.profile_xy_white,
-        ..Default::default()
-    };
+    let d = w.reset_defaults();
     let mut detail = w.ai_denoise != d.ai_denoise
         || w.sharpen != d.sharpen
         || w.float_sharpen != d.float_sharpen
@@ -294,25 +276,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         return;
     }
     let mut next = app.develop.working().clone();
-    let defaults = DevelopSettings {
-        process_version: next.process_version,
-        protect_color_fringes: next.protect_color_fringes,
-        preserve_point_colors: next.preserve_point_colors,
-        noise_before_local: next.noise_before_local,
-        signed_color_guide: next.signed_color_guide,
-        align_xtrans_color: next.align_xtrans_color,
-        smooth_mottling: next.smooth_mottling,
-        smooth_bayer_shadows: next.smooth_bayer_shadows,
-        signed_luminance: next.signed_luminance,
-        match_xtrans_preview: next.match_xtrans_preview,
-        smooth_camera_highlights: next.smooth_camera_highlights,
-        bounded_sharpen: next.bounded_sharpen,
-        sharpen_before_output: next.sharpen_before_output,
-        limit_color_spread: next.limit_color_spread,
-        normalize_short_neutral: next.normalize_short_neutral,
-        profile_xy_white: next.profile_xy_white,
-        ..Default::default()
-    };
+    let defaults = next.reset_defaults();
     match side {
         Some(Side::Right | Side::Detail) if local.is_some() => {
             let Some(mask) = local.and_then(|i| next.masks.get_mut(i)) else {
@@ -504,6 +468,7 @@ mod tests {
             assert!(!app.develop.working().bounded_sharpen);
             assert!(!app.develop.working().sharpen_before_output);
             assert!(!app.develop.working().limit_color_spread);
+            assert!(!app.develop.working().smooth_color_steps);
             assert!(!app.develop.working().normalize_short_neutral);
             assert!(!app.develop.working().profile_xy_white);
             app.redo();
@@ -532,6 +497,7 @@ mod tests {
             assert!(app.develop.working().bounded_sharpen);
             assert!(app.develop.working().sharpen_before_output);
             assert!(app.develop.working().limit_color_spread);
+            assert!(app.develop.working().smooth_color_steps);
             assert!(app.develop.working().normalize_short_neutral);
             assert!(app.develop.working().profile_xy_white);
             assert_eq!(
@@ -544,6 +510,21 @@ mod tests {
         assert!(!ctx
             .data(|d| d.get_temp::<bool>(key().with(Side::Versions)))
             .unwrap());
+    }
+
+    #[test]
+    fn reset_keeps_the_previous_v2_color_steps_with_spread_protection() {
+        let (mut app, _) = app_in_develop();
+        let edit = app.develop.working_mut();
+        assert!(edit.upgrade_process());
+        edit.smooth_color_steps = false;
+        edit.color_nr = 75.;
+        app.commit_edit();
+        reset(&mut app, None, None);
+        let result = app.develop.working();
+        assert_eq!(result.color_nr, 25.);
+        assert!(result.limit_color_spread);
+        assert!(!result.smooth_color_steps);
     }
 
     #[test]
