@@ -10,8 +10,8 @@ from xml.etree import ElementTree
 CASES = ("default", "highlights-100", "shadows+100", "recovery",
          "nr-0", "nr-25", "nr-50", "nr-100")
 EXTRA = ("highlights-50", "shadows+50", "nr-color-0")
-SLIDERS = {"dehaze-50": (-50, 0), "dehaze+50": (50, 0),
-           "vibrance-50": (0, -50), "vibrance+50": (0, 50)}
+SLIDERS = {f"{name.lower()}{value:+d}": (name, value)
+           for name in ("Dehaze", "Vibrance", "Saturation") for value in (-50, 50)}
 PROFILE = "adobe-standard"
 TONE = {
     "default": (0, 0), "highlights-100": (-100, 0), "shadows+100": (0, 100),
@@ -92,11 +92,10 @@ def verify_settings(packet, key, case):
         "Sharpness": 0 if nr else 40, "LuminanceSmoothing": luma,
         "ColorNoiseReduction": 0 if case == "nr-color-0" else 25,
     }
-    dehaze, vibrance = SLIDERS.get(case, (0, 0))
-    for name, value in (("Dehaze", dehaze), ("Vibrance", vibrance), ("Saturation", 0),
-                        ("Texture", 0), ("Clarity2012", 0)):
+    slider, amount = SLIDERS.get(case, (None, 0))
+    for name in ("Dehaze", "Vibrance", "Saturation", "Texture", "Clarity2012"):
         if case in SLIDERS or case == PROFILE or crs + name in develop.attrib:
-            expected[name] = value
+            expected[name] = amount if name == slider else 0
     if luma:
         expected.update(LuminanceNoiseReductionDetail=50, LuminanceNoiseReductionContrast=0)
     if case != "nr-color-0":

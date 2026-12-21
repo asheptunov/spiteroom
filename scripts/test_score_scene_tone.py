@@ -291,7 +291,8 @@ class Pipeline(unittest.TestCase):
         return list(measure(self.root, [self.engine], self.cases, ["SR001"]))
 
     def test_slider_responses_against_separate_defaults(self):
-        for slider in ("dehaze-50", "dehaze+50", "vibrance-50", "vibrance+50"):
+        for slider in ("dehaze-50", "dehaze+50", "vibrance-50", "vibrance+50",
+                       "saturation-50", "saturation+50"):
             self.cases = ("default", slider)
             for folder in (self.root / "Exports", self.engine):
                 (folder / slider).mkdir()
