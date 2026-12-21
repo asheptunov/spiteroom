@@ -52,6 +52,24 @@ to the centers of the sensor blocks and limits how much color bright
 surroundings can add to the dark side. Check saturated detail next to
 the boundary for any loss of color.
 
+### Blend in more noise reduction with a mask
+
+At 0, **Local Noise** leaves the existing noise reduction alone. At full
+coverage and opacity, any positive value replaces both **Luminance** and
+**Color** in the masked area. For example, with Luminance at 80 and Color
+at 25, moving Local Noise from 0 to 1 sets both amounts to 1 there. Grain
+can suddenly become more visible.
+
+To blend in a stronger setting gradually, create a separate mask over the
+area and leave its other adjustments at their defaults. **Opacity** affects
+every adjustment on that mask.
+
+1. Set the mask’s **Opacity** to 0. In Spiteroom 2.0, look under **Mask properties**.
+2. With the mask selected, set **Local Noise** to 100 in **Detail**.
+3. Slowly raise **Opacity** toward 1 while checking grain, color and fine
+   texture at 1:1. Stop when the balance looks right. A higher opacity
+   gives the mask more weight, but may not reduce visible grain at every step.
+
 In a fresh V2 edit, Local Noise changes the camera samples before the
 other mask adjustments. Try desaturating an area and painting a second
 mask with Local Noise across it. The area stays gray. Where two Noise
