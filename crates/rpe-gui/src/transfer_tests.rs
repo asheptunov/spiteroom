@@ -284,6 +284,12 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     assert_eq!(dst, local);
     paste(&DevelopSettings::default(), &mut dst);
     assert_eq!(dst, local);
+    let mut full = local.clone();
+    assert!(full.set_fixed_recovery(true));
+    paste(&full, &mut dst);
+    assert_eq!(dst, full);
+    paste(&local, &mut dst);
+    assert_eq!(dst, local);
     use rpe_core::AdaptiveToneVersion as Rev;
     for revision in [
         Rev::LocalContrast,
