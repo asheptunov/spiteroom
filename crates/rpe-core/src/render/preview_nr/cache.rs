@@ -46,7 +46,7 @@ impl Plan {
         let count = terminal_len(pixels, ds);
         // Sampling a missing difference from the saved pyramid is exact
         // only if the final pass did not update its Y values in place.
-        (count == pixels || y == 0.).then_some((step, count))
+        (count == pixels || (self.smooth_color_steps && y == 0.)).then_some((step, count))
     }
 
     pub(super) fn last_color_level(&self) -> (usize, f32) {
@@ -98,6 +98,16 @@ impl Pyramid {
         }
         if plan.color == 0. {
             return true;
+        }
+        // Whole-radius edits rarely change levels during a drag. Keep their
+        // cached result cheap on unrelated edits, even after switching history.
+        if !plan.smooth_color_steps
+            && self
+                .terminal
+                .as_ref()
+                .is_some_and(|t| t.delta.len() < self.target.len())
+        {
+            return false;
         }
         self.edge_variance == plan.edge_variance
             && (self.color_variance == plan.c_var
@@ -187,7 +197,15 @@ mod tests {
         assert_eq!(plan.terminal_prefix(n, 18), Some((1, n)));
         assert_eq!(plan.terminal_prefix(n + 1, 18), None);
         for ds in [3, 4] {
-            let plan = Plan::new(&DevelopSettings::default(), ds).unwrap();
+            let mut edit = DevelopSettings::default();
+            edit.upgrade_process();
+            edit.smooth_color_steps = false;
+            assert!(Plan::new(&edit, ds)
+                .unwrap()
+                .terminal_prefix(1_800_000, ds)
+                .is_none());
+            edit.smooth_color_steps = true;
+            let plan = Plan::new(&edit, ds).unwrap();
             let (step, len) = plan.terminal_prefix(1_800_000, ds).unwrap();
             assert!(len > 0 && len < 1_800_000);
             assert_eq!(step, plan.last_color_level().0);
@@ -212,6 +230,7 @@ mod tests {
                 .unwrap();
             let edit = DevelopSettings {
                 process_version: ProcessVersion::V2,
+                smooth_color_steps: true,
                 color_nr: 60.,
                 luma_nr: 80.,
                 luma_detail: 78.,
@@ -236,6 +255,12 @@ mod tests {
                     .unwrap(),
                 );
                 assert_eq!(data.terminal.as_ref().unwrap().delta.capacity(), count);
+                let prior = DevelopSettings {
+                    smooth_color_steps: false,
+                    color_nr: 50.,
+                    ..edit.clone()
+                };
+                assert!(!data.matches(&Plan::new(&prior, ds).unwrap(), data.gains));
                 *head.preview_filter.0.lock().unwrap() = Some(Arc::clone(&data));
                 let stop = AtomicBool::new(true);
                 assert!(Filter::prepare(&head, &raw, &edit, true, Some(&stop)).is_none());

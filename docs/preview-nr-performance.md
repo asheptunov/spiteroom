@@ -59,9 +59,12 @@ headless probe does not simulate gestures or measure native refinements.
   slider. Try `--fit-only --repeats 20` to see smaller steps. After a radius
   change, Color and Color Smoothness can reuse the final filter level while
   its tap spacing stays the same. A change in Color Detail or a jump in
-  spacing can still rebuild the filter. Larger previews fall back to a
-  single fixed-radius result or recomputation to keep the retained noise
-  data within 32 MiB per preview. Check the pixel comparison with
+  spacing can still rebuild the filter. On larger Fit previews, new V2 upgrades
+  keep as much of the last Color level as fits and recalculate the rest
+  on demand if that level leaves luminance unchanged. This reduces work
+  during Color drags, but a later Exposure change can cost more on these
+  previews. The limit remains 32 MiB per preview. Older edits keep the
+  previous policy of caching the complete level or a fixed result. Check the pixel comparison with
   `cargo test -p rpe-core --lib radius_drag_reuses_full_steps`.
 - `ms` is elapsed wall time for the named stage. For completed renders
   `hist_ms` measures the 256-bin histogram separately. Each resolution runs

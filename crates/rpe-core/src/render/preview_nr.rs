@@ -16,6 +16,7 @@ struct Plan {
     // Target variance of each spatial kernel, in preview pixels squared.
     y_var: f32,
     c_var: f32,
+    smooth_color_steps: bool,
     edge_variance: f32,
     luminance: f32,
     color: f32,
@@ -40,6 +41,7 @@ impl Plan {
         let scale = (ds as f32).recip().powi(2);
         Some(Self {
             y_var: 6.0 * scale,
+            smooth_color_steps: smooth,
             edge_variance: tuning.variance,
             c_var: (2.0 * 16.0 / 3.0) * r * (r + 1.0) * scale,
             luminance: luma + 0.35 * (1.0 - luma) * smoothstep(0.0, 0.25, luma),
