@@ -13,7 +13,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Preview colors with your display’s profile and soft proofing, then convert JPEGs to the proof profile and embed it in Export.
 - Develop: In V2, Color noise reduction limits color casts in shadows, Color Detail preserves fine edges and Color Smoothness reduces larger patches of color noise.
 - Develop: In V2, high Luminance smooths mottled shadows on Bayer photos and on X-Trans photos with Recover fine detail enabled.
-- Develop: Turn on Adaptive tone in V2 to retain more texture when lifting shadows or recovering highlights.
+- Develop: Turn on Adaptive tone in V2 to retain texture and contrast when lifting shadows and recovering highlights together.
 - Develop: In V2, use Camera tone to brighten photos when an imported DCP profile has no tone curve.
 - Develop: In V2, use Adaptive Dehaze to bring out distant detail while preserving contrast in clearer areas.
 - Develop: In V2, turn on Recover fine detail to reduce false color along fine edges in Bayer and X-Trans RAW photos.
@@ -23,7 +23,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Changed
 
 - Develop: V2 Color noise reduction preserves the colors of small lights and reduces color spill where bright subjects meet darker backgrounds.
-- Develop: Pan faster at 1:1, see noise reduction changes sooner in Fit view and keep a sharper preview when zooming in during an adjustment.
+- Develop: Pan faster at 1:1, see noise reduction changes sooner in Fit view and preserve overlapping mask colors when adjusting Noise in V2.
 - Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.

@@ -5,5 +5,5 @@
   "area": "Develop",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "Turn on Adaptive tone in V2 to retain more texture when lifting shadows or recovering highlights."
+  "summary": "Turn on Adaptive tone in V2 to retain texture and contrast when lifting shadows and recovering highlights together."
 }
