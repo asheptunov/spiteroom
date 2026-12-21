@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "516",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "At 1:1, Color Smoothness adjusts faster on large photos, especially near the top of the frame."
+}

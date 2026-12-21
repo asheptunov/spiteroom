@@ -20,6 +20,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Precision sharpening brings out fine detail with fewer halos in V2, and clipping warnings stay hidden while you preview the sharpening mask.
 - Develop: In Spiteroom 2.0, set white balance with the picker, which preserves Custom temperature and tint when you sample neutral gray.
 - Develop: In Adaptive tone, turn on Reduce highlight casts to soften pink or green tints in clipped whites at any Highlights setting.
+- Develop: In V2, turn on Blend Local Noise to increase noise reduction gradually without fading the mask’s other adjustments.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 
 ### Changed
@@ -30,6 +31,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
 - Develop: When you enable Adaptive tone, raising Shadows with Highlights above zero keeps bright details from getting darker.
 - Develop: With imported dual-illuminant profiles in V2, previews and exports keep working as you fine-tune Custom white balance between nearby temperatures.
+- Develop: Zoomed previews update faster when masks with Local Noise fall entirely outside the preview area.
+- Develop: At 1:1, Color Smoothness adjusts faster on large photos, especially near the top of the frame.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.

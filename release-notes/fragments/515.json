@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "515",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Zoomed previews update faster when masks with Local Noise fall entirely outside the preview area."
+}
