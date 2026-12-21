@@ -388,3 +388,45 @@ fn signed_reconstruction_with_haze_and_local_edits_matches_native_export() {
         compare(&raw, &s, &[(32, 47, 19, 23), (0, 0, 12, 11)]);
     }
 }
+
+#[test]
+fn native_color_prefix_tracks_padded_windows_and_overlapping_noise_masks() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["GRBG", rpe_core::test_support::XTRANS] {
+        let mut raw = mosaic();
+        raw.metadata.cfa_pattern = pattern.into();
+        raw.metadata.black_levels = vec![2048.; pattern.len()];
+        let raw = std::sync::Arc::new(raw);
+        let mut cache = viewport::NativeHeadCache::default();
+        let mut s = DevelopSettings::default();
+        assert!(s.upgrade_process());
+        for (amount, opacity) in [(65., 0.75), (29., 0.6)] {
+            let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+                start: [0.06, 0.87],
+                end: [0.83, 0.14],
+            });
+            mask.adjustments.noise = amount;
+            mask.opacity = opacity;
+            s.masks.push(mask);
+        }
+        for (edge, color, smooth) in [(false, 29., 98.), (true, 63.5, 15.)] {
+            s.set_edge_demosaic(edge);
+            s.color_nr = color;
+            s.color_smoothness = smooth;
+            let full = cpu.render(&raw, &s, &RenderParams::full()).unwrap().image;
+            for window in [
+                (7, 0, 39, 19),
+                (36, 52, 41, 17),
+                (160, 103, 23, 16),
+                (7, 0, 39, 19),
+            ] {
+                let params = viewport::params(&raw, &s, window).unwrap();
+                let head = cache.prepare(&cpu, &raw, &params, &s, None).unwrap();
+                let patch = viewport::render_checked(&cpu, head, &raw, &s, window, None)
+                    .unwrap()
+                    .unwrap();
+                compare_rows(&full, &patch, window);
+            }
+        }
+    }
+}

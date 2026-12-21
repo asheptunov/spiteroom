@@ -101,7 +101,29 @@ impl Cache {
     }
 }
 
+/// Only temporary pairs may stop at the last native sample. Retained
+/// targets must be reusable by a later pan anywhere on the same guide.
+#[derive(Clone, Copy)]
+pub(crate) struct Scope {
+    retain: bool,
+    pub(super) rows: usize,
+}
+
 impl DenoisePlanes {
+    pub(crate) fn scope(&self, retain: bool, bottom: usize) -> Scope {
+        // The padded working head is relative to the active image. Its last
+        // pixel can touch the next guide row in either interpolation grid.
+        let rows = bottom.div_ceil(super::SCALE).saturating_add(1).min(self.qh);
+        Scope { retain, rows }
+    }
+
+    pub(super) fn full(&self, retain: bool) -> Scope {
+        Scope {
+            retain,
+            rows: self.qh,
+        }
+    }
+
     pub(crate) fn retained_bytes(&self) -> usize {
         let values = [
             &self.y,
@@ -130,13 +152,15 @@ impl DenoisePlanes {
         &self,
         radius: f32,
         epsilon: f32,
-        retain: bool,
+        scope: Scope,
         spread_gain: f32,
         cancel: Option<&AtomicBool>,
     ) -> Option<Pair> {
         let key = Key::new(radius, epsilon, spread_gain);
+        let retain = scope.retain && fits(self.y.len(), self.y.len());
         self.stronger.get_or_build(key, retain, cancel, || {
-            self.guided_color(radius, epsilon, key.spread_gain, cancel)
+            let rows = if retain { self.qh } else { scope.rows };
+            self.guided_color(radius, epsilon, key.spread_gain, rows, cancel)
         })
     }
 }

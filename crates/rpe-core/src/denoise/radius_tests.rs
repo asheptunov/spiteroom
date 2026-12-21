@@ -61,7 +61,7 @@ fn retained_pair_depends_on_fractional_reach_and_effective_gain() {
     )
     .unwrap();
     let target = |radius, gain, retain| {
-        p.stronger_target(radius, 0.001, retain, gain, None)
+        p.stronger_target(radius, 0.001, p.full(retain), gain, None)
             .unwrap()
     };
     let pair = target(4.3, 0.25, true);
@@ -71,7 +71,7 @@ fn retained_pair_depends_on_fractional_reach_and_effective_gain() {
     assert!(Arc::ptr_eq(&pair, &target(4.3, 0.25, true)));
     let cancel = AtomicBool::new(true);
     assert!(p
-        .stronger_target(4.3, 0.001, true, 0.25, Some(&cancel))
+        .stronger_target(4.3, 0.001, p.full(true), 0.25, Some(&cancel))
         .is_none());
     assert!(Arc::ptr_eq(&pair, &target(4.3, 0.25, true)));
 }
@@ -113,7 +113,7 @@ fn positive_and_signed_camera_fields_cross_radius_and_guard_boundaries_smoothly(
                 let mut t = ChromaTuning::new(&edit, None);
                 t.filter.smooth = smooth;
                 let mut pass =
-                    DenoiseApply::prepare_scoped(&p, color, 0., &c, true, t.filter, None)
+                    DenoiseApply::prepare_scoped(&p, color, 0., &c, p.full(true), t.filter, None)
                         .unwrap()
                         .tune_color(Some(800), t, &c, None)
                         .unwrap();
@@ -184,10 +184,11 @@ fn same_side_evidence_survives_crossing_the_noise_floor_and_the_end_of_the_fade(
     let draw = |amount, ratio, smooth| {
         let mut tuning = ChromaTuning::new(&edit, None);
         tuning.filter.smooth = smooth;
-        let mut pass = DenoiseApply::prepare_scoped(&p, amount, 0., &c, false, tuning.filter, None)
-            .unwrap()
-            .tune_color(Some(8000), tuning, &c, None)
-            .unwrap();
+        let mut pass =
+            DenoiseApply::prepare_scoped(&p, amount, 0., &c, p.full(false), tuning.filter, None)
+                .unwrap()
+                .tune_color(Some(8000), tuning, &c, None)
+                .unwrap();
         pass.stronger = Some(Arc::new([
             vec![target(ratio); p.y.len()],
             vec![0.; p.y.len()],
