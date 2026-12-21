@@ -10,6 +10,18 @@ from PIL import Image
 import tone_dng
 
 
+def selected_dngs(root, selected):
+    """Index only requested originals. Leave lens metadata unopened until a retry."""
+    originals = {}
+    for path in (root / "RAW").glob("*"):
+        key = path.stem.upper()
+        if key in selected and path.suffix.lower() == ".dng" and path.is_file():
+            if key in originals:
+                raise ValueError(f"multiple originals for {key}")
+            originals[key] = path
+    return originals
+
+
 class Unsupported(ValueError):
     """An image pair cannot support a native, pixel-wise comparison."""
 
