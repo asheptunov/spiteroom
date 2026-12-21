@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "In Adaptive tone, turn on Full highlight repair to recover clipped colors at every Highlights setting, including zero."
+  "summary": "In Adaptive tone, turn on Reduce highlight casts to soften pink or green tints in clipped whites at any Highlights setting."
 }
