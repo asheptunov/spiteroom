@@ -171,24 +171,10 @@ impl Cache {
         let head = self
             .head
             .prepare(renderer, raw, &params, &req.settings, cancel)?;
-        let result = if let Some(transform) = &req.screen {
-            rpe_core::render::render_preview_pair(
-                renderer,
-                head,
-                raw,
-                &req.settings,
-                Some(window),
-                &screen::converter(transform),
-                cancel,
-            )
-            .map(|result| {
-                result.map(|(image, display)| Frame::Patch(image, window, Some(display.rgba)))
-            })
-        } else {
-            viewport::render_checked(renderer, head, raw, &req.settings, window, cancel)
-                .map(|result| result.map(|image| Frame::Patch(image, window, None)))
-        };
-        result.map_err(|e| e.to_string()).transpose()
+        screen::photo(renderer, head, raw, &req.settings, Some(window), req)
+            .map(|frame| frame.map(|(image, display)| Frame::Patch(image, window, display)))
+            .map_err(|e| e.to_string())
+            .transpose()
     }
 }
 

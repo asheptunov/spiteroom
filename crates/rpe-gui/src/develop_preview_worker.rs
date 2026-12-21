@@ -349,8 +349,6 @@ pub(super) fn render_pass_with_ai(
     let head = &mut caches.heads[head_index].2;
     renderer.set_ai_plate(head, plate);
     let decoded = &caches.decoded.as_ref().expect("decoded ensured").2;
-    // Scopes and sampled edits always use the original sRGB bytes. Only
-    // the photo gets the screen transform, never a mask overlay.
     let (image, screen) = if req.sharpen_mask {
         match renderer.render_sharpen_mask(head, decoded, &settings, cancel) {
             Some(image) => (image, None),
@@ -361,25 +359,9 @@ pub(super) fn render_pass_with_ai(
                 ))
             }
         }
-    } else if let Some(transform) = &req.screen {
-        match rpe_core::render::render_preview_pair(
-            renderer,
-            head,
-            decoded,
-            &settings,
-            None,
-            &screen::converter(transform),
-            cancel,
-        ) {
-            Ok(result) => {
-                let (image, display) = result?;
-                (image, Some(display.rgba))
-            }
-            Err(error) => return Some(Err(error.to_string())),
-        }
     } else {
-        match renderer.render_working_checked(head, decoded, &settings, cancel) {
-            Ok(result) => (result?, None),
+        match screen::photo(renderer, head, decoded, &settings, None, req) {
+            Ok(result) => result?,
             Err(error) => return Some(Err(error.to_string())),
         }
     };

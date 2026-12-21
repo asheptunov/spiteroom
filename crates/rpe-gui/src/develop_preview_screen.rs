@@ -1,5 +1,39 @@
 use super::*;
 
+type Photo = (RenderedImage, Option<Vec<u8>>);
+
+/// Fit and native windows use the same two outputs. Only the photo gets a
+/// screen transform. Scopes and sampled edits always use the original sRGB.
+pub(super) fn photo(
+    renderer: &CpuRenderer,
+    head: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    window: Option<rpe_core::render::viewport::Window>,
+    req: &Request,
+) -> rpe_core::Result<Option<Photo>> {
+    let cancel = Some(req.cancel.as_ref());
+    if let Some(transform) = &req.screen {
+        let pair = rpe_core::render::render_preview_pair(
+            renderer,
+            head,
+            raw,
+            settings,
+            window,
+            &converter(transform),
+            cancel,
+        )?;
+        return Ok(pair.map(|(image, display)| (image, Some(display.rgba))));
+    }
+    let image = match window {
+        Some(w) => {
+            rpe_core::render::viewport::render_checked(renderer, head, raw, settings, w, cancel)
+        }
+        None => renderer.render_working_checked(head, raw, settings, cancel),
+    }?;
+    Ok(image.map(|image| (image, None)))
+}
+
 /// A screen change supersedes even a queued response to the same recipe.
 /// Clear both dormant and active lanes before poll can accept that response.
 pub(crate) fn set_screen(preview: &mut LivePreview, transform: Option<rpe_icc::Transform>) {
