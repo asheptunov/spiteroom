@@ -300,3 +300,61 @@ Processing visits one photo and engine at a time. Pillow decodes one full
 image at once. The scorer reads strips from up to four temporary packed
 RGB files. Allow about 600 MB of free system temporary space for four
 50-megapixel frames. The temporary files close after scoring the pair.
+
+### Optional check for persistent new halos
+
+Run this separate diagnostic on an existing native engine export. It uses
+the same manifest, file layout, registration checks and overlap requirements
+as the full-size scorer. It leaves the original scores and gates unchanged.
+Use one edit per run and a new private CSV path for each report.
+
+```sh
+python scripts/test_score_persistent_halos.py
+python scripts/score_persistent_halos.py PATH_TO_SET --engine PATH_TO_TRIAL --split train --case shadows+100 --csv TRAIN_REPORT.csv
+python scripts/score_persistent_halos.py PATH_TO_SET --engine PATH_TO_TRIAL --split holdout --case recovery --csv HOLDOUT_REPORT.csv
+```
+
+Training and Shadows +100 are the defaults. Select holdout only after
+freezing the candidate. Each selected ID needs both a default and the edit
+in both sets of exports. To retry rejected DNG pairs, repeat `--id SR001`
+with the rejected IDs, add `--dng-geometry` and choose a fresh CSV path.
+Registration failures and missing pairs produce rejected rows and exit 1.
+Compare only matching accepted IDs. Keep scores and coordinates local.
+
+Each observation represents one side of a step on one native scanline.
+The diagnostic scans both axes without averaging neighboring lines. It
+uses a Lightroom default luma step of at least 12 levels and locates the
+strongest same-direction step within two pixels in the registered engine
+default. Each edit uses its own default's center. On both defaults the
+step needs 32 levels of contrast at two distances, 12–15 and 24–31 pixels
+from the transition. A stable side has at most three levels of difference
+between these medians and standard deviation at most three over 12–31.
+
+- `eligible_flanks` counts stable sides with at most two pixels of
+  overshoot against either distance in both defaults.
+- `comparable_flanks` counts the subset that still meets the stability
+  and contrast requirements after editing in both renderers.
+- `lr_new` and `engine_new` count comparable sides that develop at least six
+  contiguous pixels of outward overshoot against both distances in the
+  corresponding edit. Each pixel must exceed both three levels and twice
+  the local standard deviation. Its outward deviation from each median
+  must increase by more than three levels relative to that renderer's
+  default. As in the original score, up to two transition pixels can be
+  skipped and the maximum width is 12 pixels.
+- `engine_only` counts new engine halos where the Lightroom edit still
+  has at most two pixels of overshoot. For the strongest such candidate,
+  `max_growth_px` gives the qualifying width minus the wider
+  default width for that engine side. Inspect `x`, `y` and `flank` at 100%.
+  Coordinates start at zero on the Lightroom grid at the first pixel
+  after the transition, going right or down.
+
+All counts require matching evidence on the previous and next scanlines
+at the same side and polarity. Both centers may move by up to one pixel
+per line. One edge can yield many samples or appear on both axes.
+With zero comparable flanks, detection counts stay blank in the CSV.
+The set of stable edges can change across edits and engines, so check
+coverage before interpreting differences in counts.
+The check favors clean steps and may miss short, gradual or textured
+halos, changes to existing halos and weak edges. Radial registration can
+repeat native samples. Inspect candidates visually to distinguish artifacts
+from scene structure.
