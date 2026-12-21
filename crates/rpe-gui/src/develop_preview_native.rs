@@ -171,34 +171,24 @@ impl Cache {
         let head = self
             .head
             .prepare(renderer, raw, &params, &req.settings, cancel)?;
-        let render = |output: Option<&rpe_core::render::OutputTransform<'_>>| {
-            viewport::render_checked_with_output(
+        let result = if let Some(transform) = &req.screen {
+            rpe_core::render::render_preview_pair(
                 renderer,
                 head,
                 raw,
                 &req.settings,
-                window,
-                output,
+                Some(window),
+                &screen::converter(transform),
                 cancel,
             )
-            .map_err(|e| e.to_string())
-            .transpose()
-        };
-        let image = match render(None)? {
-            Ok(image) => image,
-            Err(e) => return Some(Err(e)),
-        };
-        // Convert the same padded head before quantization, never the sRGB
-        // texture. Keep those original bytes available for the WB picker.
-        let screen = if let Some(transform) = req.screen.as_ref() {
-            match render(Some(&screen::converter(transform)))? {
-                Ok(frame) => Some(frame.rgba),
-                Err(e) => return Some(Err(e)),
-            }
+            .map(|result| {
+                result.map(|(image, display)| Frame::Patch(image, window, Some(display.rgba)))
+            })
         } else {
-            None
+            viewport::render_checked(renderer, head, raw, &req.settings, window, cancel)
+                .map(|result| result.map(|image| Frame::Patch(image, window, None)))
         };
-        Some(Ok(Frame::Patch(image, window, screen)))
+        result.map_err(|e| e.to_string()).transpose()
     }
 }
 

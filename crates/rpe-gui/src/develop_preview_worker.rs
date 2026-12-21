@@ -349,9 +349,11 @@ pub(super) fn render_pass_with_ai(
     let head = &mut caches.heads[head_index].2;
     renderer.set_ai_plate(head, plate);
     let decoded = &caches.decoded.as_ref().expect("decoded ensured").2;
-    let image = if req.sharpen_mask {
+    // Scopes and sampled edits always use the original sRGB bytes. Only
+    // the photo gets the screen transform, never a mask overlay.
+    let (image, screen) = if req.sharpen_mask {
         match renderer.render_sharpen_mask(head, decoded, &settings, cancel) {
-            Some(image) => image,
+            Some(image) => (image, None),
             None if req.cancel.load(Ordering::Relaxed) => return None,
             None => {
                 return Some(Err(
@@ -359,26 +361,29 @@ pub(super) fn render_pass_with_ai(
                 ))
             }
         }
+    } else if let Some(transform) = &req.screen {
+        match rpe_core::render::render_preview_pair(
+            renderer,
+            head,
+            decoded,
+            &settings,
+            None,
+            &screen::converter(transform),
+            cancel,
+        ) {
+            Ok(result) => {
+                let (image, display) = result?;
+                (image, Some(display.rgba))
+            }
+            Err(error) => return Some(Err(error.to_string())),
+        }
     } else {
         match renderer.render_working_checked(head, decoded, &settings, cancel) {
-            Ok(result) => result?,
+            Ok(result) => (result?, None),
             Err(error) => return Some(Err(error.to_string())),
         }
     };
     let hist = image.histogram(HISTOGRAM_BINS);
-    // Retain the original sRGB render for scopes, clipping and sampled edits.
-    // Only an explicit screen profile needs a second tail on the cached head.
-    // Never apply a display or proof transform to sharpening or mask overlays.
-    let screen = if let Some(transform) = req.screen.as_ref().filter(|_| !req.sharpen_mask) {
-        let convert = screen::converter(transform);
-        match renderer.render_working_with_output(head, decoded, &settings, Some(&convert), cancel)
-        {
-            Ok(result) => Some(result?.rgba),
-            Err(error) => return Some(Err(error.to_string())),
-        }
-    } else {
-        None
-    };
     let mask_overlay = if req.sharpen_mask {
         None
     } else if let Some(index) = req.mask_overlay {

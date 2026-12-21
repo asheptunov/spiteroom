@@ -5,6 +5,42 @@ use super::*;
 /// the full destination or return an error to abandon the render.
 pub type OutputTransform<'a> = dyn Fn(&[f32], &mut [f32]) -> Result<()> + Sync + 'a;
 
+/// Managed previews also retain sRGB for the picker, histogram and overlays.
+/// Both byte buffers are final outputs. Only the active rows need float storage.
+#[derive(Default)]
+pub(super) struct Target<'a> {
+    pub convert: Option<&'a OutputTransform<'a>>,
+    pub original: Option<&'a mut RenderedImage>,
+}
+
+impl<'a> Target<'a> {
+    pub fn single(convert: Option<&'a OutputTransform<'a>>) -> Self {
+        Self {
+            convert,
+            original: None,
+        }
+    }
+
+    pub fn rows<'b>(
+        &'b mut self,
+        rgba: &'b mut [u8],
+        width: usize,
+        top: usize,
+    ) -> impl IndexedParallelIterator<Item = (&'b mut [u8], Option<&'b mut [u8]>)> {
+        use rayon::iter::Either;
+        let stride = width * 4;
+        let bytes = rgba.len();
+        let rows = rgba.par_chunks_mut(stride);
+        if let Some(image) = &mut self.original {
+            let start = top * stride;
+            let paired = image.rgba[start..start + bytes].par_chunks_mut(stride);
+            Either::Left(rows.zip(paired.map(Some)))
+        } else {
+            Either::Right(rows.map(|row| (row, None)))
+        }
+    }
+}
+
 /// Per-worker row storage. The regular path has no intermediate allocation.
 pub(super) struct Row<'a> {
     transform: Option<&'a OutputTransform<'a>>,
@@ -31,8 +67,13 @@ impl<'a> Row<'a> {
         }
     }
 
-    pub(super) fn finish(&mut self, row: &mut [u8]) -> Result<()> {
+    pub(super) fn finish(&mut self, row: &mut [u8], original: Option<&mut [u8]>) -> Result<()> {
         if let Some(transform) = self.transform {
+            if let Some(bytes) = original {
+                for (pixel, rgb) in bytes.chunks_exact_mut(4).zip(self.source.chunks_exact(3)) {
+                    quantize(pixel, rgb);
+                }
+            }
             self.device.fill(f32::NAN);
             transform(&self.source, &mut self.device)?;
             if !self.device.iter().all(|v| (0.0..=1.0).contains(v)) {
@@ -78,7 +119,7 @@ pub(super) fn sharpened(
     locals: &[LocalPass<'_>],
     global: Option<SharpenPass>,
     pixel: impl Fn(usize, usize) -> [f32; 3] + Sync,
-    convert: &OutputTransform<'_>,
+    mut output: Target<'_>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
     let (width, height) = (working.width, working.height);
@@ -137,23 +178,27 @@ pub(super) fn sharpened(
                 return Ok(None);
             }
         }
-        rgba[4 * top * width..4 * bottom * width]
-            .par_chunks_mut(4 * width)
+        let convert = output.convert;
+        output
+            .rows(&mut rgba[4 * top * width..4 * bottom * width], width, top)
             .enumerate()
             .try_for_each_init(
-                || Row::new(Some(convert), width),
-                |line, (y, row)| {
+                || Row::new(convert, width),
+                |line, (y, (row, original))| {
                     if is_cancelled(cancel) {
                         return Ok(());
                     }
                     let offset = (top - start + y) * width;
+                    if let Some(bytes) = original {
+                        bytes.copy_from_slice(&strip.rgba[4 * offset..4 * (offset + width)]);
+                    }
                     for (x, rgb) in line.source.chunks_exact_mut(3).enumerate() {
                         let i = offset + x;
                         for (k, v) in rgb.iter_mut().enumerate() {
                             *v = corrected(source[i][k], strip.rgba[4 * i + k]);
                         }
                     }
-                    line.finish(row)
+                    line.finish(row, None)
                 },
             )?;
     }

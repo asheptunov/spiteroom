@@ -30,6 +30,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
 - Develop: When you enable Adaptive tone, raising Shadows with Highlights above zero keeps bright details from getting darker.
 - Develop: With imported dual-illuminant profiles in V2, previews and exports keep working as you fine-tune Custom white balance between nearby temperatures.
+- Develop: Previews update faster while you adjust a photo with a display profile or soft proofing enabled.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.

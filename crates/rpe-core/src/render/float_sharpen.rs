@@ -158,7 +158,7 @@ pub(super) fn render(
     global: Option<SharpenPass>,
     overlay: bool,
     pixel: impl Fn(usize, usize) -> Pixel + Sync,
-    output: Option<&OutputTransform<'_>>,
+    mut output: output::Target<'_>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
     let (width, height) = (working.width, working.height);
@@ -224,19 +224,20 @@ pub(super) fn render(
         // Only final rows reach the transform. The halo rows overlap
         // adjacent strips and exist exclusively for sharpening support.
         let final_pixels = &strip.pixels[(top - start) * width..(bottom - start) * width];
-        rgba[4 * width * top..4 * width * bottom]
-            .par_chunks_mut(4 * width)
+        let convert = output.convert;
+        output
+            .rows(&mut rgba[4 * width * top..4 * width * bottom], width, top)
             .zip(final_pixels.par_chunks(width))
             .try_for_each_init(
-                || output::Row::new(output, width),
-                |color_row, (row, pixels)| {
+                || output::Row::new(convert, width),
+                |color_row, ((row, original), pixels)| {
                     if is_cancelled(cancel) {
                         return Ok(());
                     }
                     for (x, (px, &rgb)) in row.chunks_exact_mut(4).zip(pixels).enumerate() {
                         color_row.push(x, rgb, px);
                     }
-                    color_row.finish(row)
+                    color_row.finish(row, original)
                 },
             )?;
     }

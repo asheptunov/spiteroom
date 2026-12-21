@@ -87,7 +87,22 @@ fn screen_transform_is_applied_only_to_the_photo_texture() {
             .unwrap();
         assert_eq!(original, base);
         assert_eq!(hist.r, managed_hist.r);
-        assert_ne!(screen.unwrap(), original.rgba);
+        assert_eq!(hist.g, managed_hist.g);
+        assert_eq!(hist.b, managed_hist.b);
+        let raw = &caches.decoded.as_ref().unwrap().2;
+        let head = &caches
+            .heads
+            .iter()
+            .find(|(_, scale, _)| *scale == ds)
+            .unwrap()
+            .2;
+        let convert = super::screen::converter(&transform);
+        let separate = renderer
+            .render_working_with_output(head, raw, &req.settings, Some(&convert), None)
+            .unwrap()
+            .unwrap();
+        assert_ne!(separate, original);
+        assert_eq!(screen.unwrap(), separate.rgba);
     }
     req.sharpen_mask = true;
     let (_, _, _, _, screen) = render_pass(&renderer, &mut caches, &req, 1)

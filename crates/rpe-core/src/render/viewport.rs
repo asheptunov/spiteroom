@@ -252,6 +252,32 @@ pub fn render_checked_with_output(
     if is_cancelled(cancel) {
         return Ok(None);
     }
+    let plan = checked_plan(head, raw, settings, window)?;
+    let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
+    let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
+        return Ok(None);
+    };
+    let Some(image) = develop_display(
+        &head,
+        raw,
+        settings,
+        &pipeline,
+        false,
+        output::Target::single(output),
+        cancel,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(plan.finish(image, window, cancel))
+}
+
+fn checked_plan(
+    head: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    window: Window,
+) -> Result<Plan> {
     let plan = plan(raw, settings, window)
         .ok_or_else(|| CoreError::Decode("This preview needs the whole photo.".into()))?;
     let (_, _, w, h) = roi(raw);
@@ -269,16 +295,68 @@ pub fn render_checked_with_output(
             "The cached preview does not match the requested area.".into(),
         ));
     }
+    Ok(plan)
+}
+
+impl Plan {
+    fn finish(
+        &self,
+        mut image: RenderedImage,
+        window: Window,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<RenderedImage> {
+        if let Some((x, y, w, h)) = self.trim {
+            image = crop_rendered(image, x, y, w, h);
+        }
+        self.frame.finish(image, window, self.bounds, cancel)
+    }
+}
+
+/// Develop a cached preview once and return (original sRGB, transformed display).
+/// Pass the same native window used by [params], or None for a whole preview.
+/// Both outputs use identical geometry. Errors and cancellation discard both.
+pub fn render_preview_pair(
+    renderer: &CpuRenderer,
+    head: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    window: Option<Window>,
+    convert: &OutputTransform<'_>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<(RenderedImage, RenderedImage)>> {
+    if is_cancelled(cancel) {
+        return Ok(None);
+    }
+    let native = window
+        .map(|w| checked_plan(head, raw, settings, w))
+        .transpose()?
+        .zip(window);
     let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
     let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
         return Ok(None);
     };
-    let Some(mut image) = develop_display(&head, raw, settings, &pipeline, false, output, cancel)?
+    let mut original = RenderedImage {
+        width: head.width,
+        height: head.height,
+        rgba: vec![0; 4 * head.width * head.height],
+    };
+    let target = output::Target {
+        convert: Some(convert),
+        original: Some(&mut original),
+    };
+    let Some(display) = develop_display(&head, raw, settings, &pipeline, false, target, cancel)?
     else {
         return Ok(None);
     };
-    if let Some((x, y, w, h)) = plan.trim {
-        image = crop_rendered(image, x, y, w, h);
-    }
-    Ok(plan.frame.finish(image, window, plan.bounds, cancel))
+    let finish = |image| {
+        if is_cancelled(cancel) {
+            return None;
+        }
+        match &native {
+            Some((plan, window)) => plan.finish(image, *window, cancel),
+            None => Some(apply_geometry(image, raw.metadata.orientation, settings)),
+        }
+    };
+    let pair = finish(original).zip(finish(display));
+    Ok(pair.filter(|_| !is_cancelled(cancel)))
 }

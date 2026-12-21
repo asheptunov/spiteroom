@@ -154,6 +154,118 @@ fn identity_matches_both_processes_regions_and_ai() {
     assert_eq!(reference.image, converted.image);
 }
 
+fn channel_curve(src: &[f32], dst: &mut [f32]) -> Result<()> {
+    for (p, q) in src.chunks_exact(3).zip(dst.chunks_exact_mut(3)) {
+        q.copy_from_slice(&[p[1] * p[1], p[0].sqrt(), 0.25 + p[2] * 0.5]);
+    }
+    Ok(())
+}
+
+fn compare_preview_pair(
+    raw: &DecodedRaw,
+    s: &DevelopSettings,
+    params: RenderParams,
+    window: Option<viewport::Window>,
+) {
+    let cpu = CpuRenderer::default();
+    let mut head = cpu
+        .working_image_for_settings(raw, &params, s, None)
+        .unwrap();
+    if s.ai_denoise.enabled {
+        let (w, h) = (head.width, head.height);
+        let plate = AiPlate::new(w, h, vec![[4600, 4900, 4200]; w * h]).unwrap();
+        assert!(cpu.set_ai_plate(&mut head, Some(plate)));
+    }
+    let single = |output: Option<&OutputTransform<'_>>| {
+        match window {
+            Some(w) => viewport::render_checked_with_output(&cpu, &head, raw, s, w, output, None),
+            None => cpu.render_working_with_output(&head, raw, s, output, None),
+        }
+        .unwrap()
+        .unwrap()
+    };
+    let base = single(None);
+    let device = single(Some(&channel_curve));
+    assert_ne!(base, device);
+    let calls = AtomicUsize::new(0);
+    let transform = |src: &[f32], dst: &mut [f32]| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        channel_curve(src, dst)
+    };
+    let (original, screen) = render_preview_pair(&cpu, &head, raw, s, window, &transform, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), head.height);
+    assert_eq!(original, base);
+    assert_eq!(screen, device);
+}
+
+#[test]
+fn preview_pair_matches_both_outputs_across_strips_masks_and_geometry() {
+    let (raw, mut s) = sharpened_strips();
+    s.masks[0].adjustments.noise = 37.;
+    s.luma_nr = 45.;
+    s.color_nr = 32.;
+    s.orientation = Some(crate::metadata::Orientation::Rotate90);
+    s.crop = Some(crate::develop::Crop {
+        x: 0.07,
+        y: 0.14,
+        width: 0.8,
+        height: 0.72,
+        angle: 3.5,
+    });
+    for (version, before, float) in [
+        (ProcessVersion::V1, false, false),
+        (ProcessVersion::V2, false, false),
+        (ProcessVersion::V2, true, false),
+        (ProcessVersion::V2, true, true),
+    ] {
+        s.process_version = version;
+        s.sharpen_before_output = before;
+        s.float_sharpen = float;
+        compare_preview_pair(&raw, &s, RenderParams::full(), None);
+        compare_preview_pair(&raw, &s, RenderParams::for_max_dim(&raw, 120), None);
+        let win = (36, 4, 50, 16);
+        let p = viewport::params(&raw, &s, win).unwrap();
+        compare_preview_pair(&raw, &s, p, Some(win));
+    }
+    s.sharpen.amount = 0.;
+    s.masks[0].adjustments.sharpness = 0.;
+    s.ai_denoise.enabled = true;
+    s.ai_denoise.amount = 100.;
+    compare_preview_pair(&raw, &s, RenderParams::full(), None);
+}
+
+#[test]
+fn preview_pair_cancellation_and_bad_output_discard_both_buffers() {
+    let (raw, mut s) = sharpened_strips();
+    let cpu = CpuRenderer::default();
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let cancel = AtomicBool::new(true);
+    let stop = |src: &[f32], dst: &mut [f32]| {
+        cancel.store(true, Ordering::Relaxed);
+        identity(src, dst)
+    };
+    let render = |s: &DevelopSettings, window, f: &OutputTransform<'_>| {
+        render_preview_pair(&cpu, &head, &raw, s, window, f, Some(&cancel))
+    };
+    assert!(render(&s, None, &identity).unwrap().is_none());
+    cancel.store(false, Ordering::Relaxed);
+    assert!(render(&s, Some((0, 0, 0, 1)), &identity).is_err());
+    for (before, float) in [(false, false), (true, false), (true, true)] {
+        s.sharpen_before_output = before;
+        s.float_sharpen = float;
+        assert!(matches!(
+            render(&s, None, &|_, _| Ok(())),
+            Err(CoreError::OutputColor(_))
+        ));
+        assert!(render(&s, None, &stop).unwrap().is_none());
+        cancel.store(false, Ordering::Relaxed);
+    }
+}
+
 #[test]
 fn conversion_receives_unquantized_final_pixels_and_skips_overlays() {
     let raw = mosaic();
@@ -283,10 +395,20 @@ fn managed_standard_strips_develop_each_pixel_once_even_at_seams() {
         count.fetch_add(1, Ordering::Relaxed);
         [((x + 5 * y) % 151) as f32 / 255.; 3]
     };
-    let image = super::sharpened(&head, &settings, &[], pass, pixel, &identity, None)
+    let mut original = RenderedImage {
+        width: head.width,
+        height: head.height,
+        rgba: vec![0; 4 * head.width * head.height],
+    };
+    let target = super::Target {
+        convert: Some(&identity),
+        original: Some(&mut original),
+    };
+    let image = super::sharpened(&head, &settings, &[], pass, pixel, target, None)
         .unwrap()
         .unwrap();
     assert_eq!(count.load(Ordering::Relaxed), head.width * head.height);
+    assert!(original == image);
     let mut expected = image.clone();
     for (i, rgba) in expected.rgba.chunks_exact_mut(4).enumerate() {
         super::quantize(rgba, &pixel(i % head.width, i / head.width));

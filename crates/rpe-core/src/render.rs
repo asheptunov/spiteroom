@@ -71,6 +71,7 @@ mod manual;
 use manual::ManualNr;
 mod output;
 pub use output::OutputTransform;
+pub use viewport::render_preview_pair;
 pub mod preview_nr;
 mod scene_mapping;
 pub mod scene_tone;
@@ -662,8 +663,16 @@ impl CpuRenderer {
         let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
         let head = demosaic::matching(self, working, raw, settings, cancel)?;
         let working = head.as_ref();
-        let mask =
-            develop_display(working, raw, settings, &pipeline, true, None, cancel).ok()??;
+        let mask = develop_display(
+            working,
+            raw,
+            settings,
+            &pipeline,
+            true,
+            Default::default(),
+            cancel,
+        )
+        .ok()??;
         Some(apply_geometry(mask, raw.metadata.orientation, settings))
     }
 
@@ -2291,7 +2300,15 @@ fn develop_working(
     output: Option<&OutputTransform<'_>>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
-    let Some(mut image) = develop_display(working, raw, settings, pipeline, false, output, cancel)?
+    let Some(mut image) = develop_display(
+        working,
+        raw,
+        settings,
+        pipeline,
+        false,
+        output::Target::single(output),
+        cancel,
+    )?
     else {
         return Ok(None);
     };
@@ -2654,7 +2671,7 @@ fn develop_display(
     settings: &DevelopSettings,
     pipeline: &DisplayPipeline<'_>,
     overlay: bool,
-    output: Option<&OutputTransform<'_>>,
+    mut output: output::Target<'_>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
     let out_w = working.width;
@@ -2803,28 +2820,32 @@ fn develop_display(
 
     // Standard edge detection and clipping limits depend on the channel
     // values. Keep them independent of the monitor or proof device.
-    if let Some(convert) = output.filter(|_| {
-        !overlay && settings.process_version == ProcessVersion::V2 && settings.sharpen_before_output
-    }) {
+    if output.convert.is_some()
+        && !overlay
+        && settings.process_version == ProcessVersion::V2
+        && settings.sharpen_before_output
+    {
         let global = SharpenPass::for_render(settings, calib, working);
         if global.is_some() || locals.iter().any(|p| p.sharpen.is_some()) {
-            return output::sharpened(working, settings, &locals, global, pixel, convert, cancel);
+            return output::sharpened(working, settings, &locals, global, pixel, output, cancel);
         }
     }
 
     let mut rgba = vec![0u8; out_w * out_h * 4];
-    rgba.par_chunks_mut(out_w * 4)
+    let convert = output.convert;
+    output
+        .rows(&mut rgba, out_w, 0)
         .enumerate()
         .try_for_each_init(
-            || output::Row::new(output, out_w),
-            |color_row, (oy, row)| {
+            || output::Row::new(convert, out_w),
+            |color_row, (oy, (row, original))| {
                 if is_cancelled(cancel) {
                     return Ok(());
                 }
                 for (ox, px) in row.chunks_exact_mut(4).enumerate() {
                     color_row.push(ox, pixel(ox, oy), px);
                 }
-                color_row.finish(row)
+                color_row.finish(row, original)
             },
         )?;
     if is_cancelled(cancel) {
@@ -2838,6 +2859,19 @@ fn develop_display(
     };
     if sharpen_locals(&mut image, 0, &locals, settings, cancel).is_none() {
         return Ok(None);
+    }
+
+    // Legacy recipes sharpen the converted bytes. Run the same passes on
+    // their unconverted copy so the picker matches an unmanaged preview.
+    if let Some(original) = output.original {
+        if sharpen_locals(original, 0, &locals, settings, cancel).is_none() {
+            return Ok(None);
+        }
+        if let Some(pass) = SharpenPass::for_render(settings, calib, working) {
+            if pass.apply(original, settings, cancel).is_none() {
+                return Ok(None);
+            }
+        }
     }
 
     if overlay {
