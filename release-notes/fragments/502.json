@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "502",
+  "section": "Fixed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "After upgrading to V2 or enabling Adaptive tone, small Exposure and Highlights adjustments keep bright colors from turning abruptly pale in the Camera profile."
+}

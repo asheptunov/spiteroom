@@ -33,6 +33,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- Develop: After upgrading to V2 or enabling Adaptive tone, small Exposure and Highlights adjustments keep bright colors from turning abruptly pale in the Camera profile.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 
