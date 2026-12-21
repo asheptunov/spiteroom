@@ -59,6 +59,11 @@ pub(crate) struct DenoisePlanes {
 }
 
 impl DenoisePlanes {
+    #[cfg(test)]
+    pub(crate) fn guide_allocation(&self) -> *const f32 {
+        self.y.as_ptr()
+    }
+
     pub(crate) fn neutral_gains(&self) -> [f32; 2] {
         self.wb
     }
