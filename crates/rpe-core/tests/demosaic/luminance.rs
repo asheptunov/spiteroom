@@ -105,7 +105,7 @@ fn low_amounts_are_continuous_and_zero_preserves_previous_edits() {
         .working_image_for_settings(&raw, &RenderParams::full(), &s, None)
         .unwrap();
     let render = |e: &DevelopSettings| cpu.render_working(&head, &raw, e, None).unwrap();
-    for (color, luma) in [(25., 0.), (0., 100.)] {
+    for (color, luma) in [(25., 0.), (0., 25.), (0., 50.), (0., 100.)] {
         let mut curve = s.clone();
         let mut value = |step: f32| {
             curve.color_nr = if color == 0. { step } else { color };
