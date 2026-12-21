@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "Pan faster at 1:1, see noise reduction changes sooner in Fit view and preserve overlapping mask colors when adjusting Noise in V2."
+  "summary": "In V2, pan faster at 1:1, preview X-Trans Luminance more accurately with Recover fine detail and preserve overlapping mask colors when adjusting Local Noise."
 }

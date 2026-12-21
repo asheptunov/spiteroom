@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "In V2, Color noise reduction limits color casts in shadows, Color Detail preserves fine edges and Color Smoothness reduces larger patches of color noise."
+  "summary": "In V2, Color noise reduction limits shadow casts and X-Trans edge fringes, while Color Detail and Color Smoothness help preserve texture and reduce blotches."
 }
