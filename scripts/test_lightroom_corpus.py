@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from lightroom_corpus import CASES, EXTRA, check, verify_settings
+from lightroom_corpus import CASES, EXTRA, SLIDERS, check, verify_settings
 from score_lightroom_tone import EDITS, score
 
 
@@ -82,15 +82,25 @@ class CorpusTest(unittest.TestCase):
             verify_settings(plain.replace(b"Standard v2", b"Neutral"), "SR001", "adobe-standard")
         with self.assertRaisesRegex(ValueError, "Adobe Color"):
             verify_settings(plain, "SR001", "default")
-        for slider in ("Dehaze", "Vibrance"):
+        for slider in ("Dehaze", "Vibrance", "Saturation"):
             for sign in ("+", "-"):
                 edited = baseline.replace(f'{slider}="0"'.encode(), f'{slider}="{sign}50"'.encode())
                 case = slider.lower() + sign + "50"
+                self.assertIn(case, SLIDERS)
                 verify_settings(edited, "SR001", case)
                 with self.assertRaisesRegex(ValueError, slider):
                     verify_settings(baseline, "SR001", case)
                 with self.assertRaisesRegex(ValueError, slider):
                     verify_settings(edited, "SR001", "default")
+                opposite = "-" if sign == "+" else "+"
+                with self.assertRaisesRegex(ValueError, slider):
+                    verify_settings(edited, "SR001", slider.lower() + opposite + "50")
+        mixed = baseline.replace(b'Saturation="0"', b'Saturation="+50"').replace(
+            b'Vibrance="0"', b'Vibrance="-50"')
+        with self.assertRaisesRegex(ValueError, "Vibrance"):
+            verify_settings(mixed, "SR001", "saturation+50")
+        with self.assertRaisesRegex(ValueError, "Saturation"):
+            verify_settings(mixed, "SR001", "vibrance-50")
         with self.assertRaisesRegex(ValueError, "source ID"):
             verify_settings(packet, "SR002", "shadows+50")
         with self.assertRaisesRegex(ValueError, "Shadows2012"):

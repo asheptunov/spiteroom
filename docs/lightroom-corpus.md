@@ -100,9 +100,10 @@ Adobe Color is absent from the applied look. Its underlying camera profile can a
 be Adobe Standard. If a camera lacks this option, omit its ID for this comparison
 and note the omission locally.
 
-For `dehaze-50`, `dehaze+50`, `vibrance-50` and `vibrance+50`, start each pass
-from the Adobe Color default and change just the named slider. Keep all five
-batches optional. Neither the standard check nor `--extended` requires them.
+For `dehaze-50`, `dehaze+50`, `vibrance-50`, `vibrance+50`, `saturation-50`
+and `saturation+50`, start each pass from the Adobe Color default and change
+just the named slider. These profile and slider batches are optional.
+Neither the standard check nor `--extended` requires them.
 
 Repeat `--id` for every expected photo, including any whose export might be missing.
 The checker compares JPEG dimensions with the selected defaults and validates
@@ -129,17 +130,45 @@ Use the [paired Dehaze comparison](spatial-haze.md#measure-native-lightroom-resp
 to check both signs across candidates with common geometry, bright-edge
 halo growth and texture retention.
 
-## Compare signed Vibrance responses
+## Compare signed Vibrance and Saturation responses
 
-Use the default, `vibrance-50` and `vibrance+50` batches described above in
-both renderers. Keep the exports and any CSV outside the checkout. Check
-`--settings` before scoring. The diagnostic defaults to training IDs only.
-Repeat `--id` to select a subset from one split. Run the held-out command
-only after freezing the candidate.
+Reuse the same `default` batch and select one slider at a time. The scorer
+expects `vibrance-50` and `vibrance+50` unless you pass `--slider saturation`,
+which selects `saturation-50` and `saturation+50`. Each pair can be scored
+independently. Keep the other slider at zero for both signs. Check `--settings`
+before scoring. Repeat `--id` to select the same photos from one split.
+The diagnostic defaults to training IDs. Use `--split holdout` only after
+freezing the candidate.
+
+Keep the catalog, exports and reports outside the checkout. Use a separate
+test catalog with the same RAWs and unedited settings. Save full-size sRGB PNGs
+to matching folders under `ENGINE`. For example, replace `ID` with the catalog
+ID for the example stem `SR001` and create the output folders first. This
+example uses V2 Camera and explicitly resets both color sliders for the default.
 
 ```sh
+rpe --catalog TEST_CATALOG develop set ID --upgrade-v2 --profile camera --vibrance 0 --saturation 0
+rpe --catalog TEST_CATALOG render ID --out ENGINE/default/SR001.png
+rpe --catalog TEST_CATALOG develop set ID --saturation=-50
+rpe --catalog TEST_CATALOG render ID --out ENGINE/saturation-50/SR001.png
+rpe --catalog TEST_CATALOG develop set ID --saturation=50
+rpe --catalog TEST_CATALOG render ID --out ENGINE/saturation+50/SR001.png
+```
+
+Verify the matching Lightroom exports, then score the Saturation pair.
+
+```sh
+python scripts/lightroom_corpus.py PATH_TO_SET --settings --case default --case saturation-50 --case saturation+50 --id SR001
+python scripts/score_vibrance.py PATH_TO_SET --engine ENGINE --slider saturation --split train --id SR001
+```
+
+For Vibrance, reset Saturation to zero and render the two Vibrance values
+into their own folders. You can reuse the same default PNG.
+
+```sh
+python scripts/lightroom_corpus.py PATH_TO_SET --settings --case default --case vibrance-50 --case vibrance+50 --id SR001
 python scripts/score_vibrance.py PATH_TO_SET --engine ENGINE --split train --id SR001
-python scripts/score_vibrance.py PATH_TO_SET --engine ENGINE --split holdout
+python scripts/test_score_vibrance.py
 cargo test -p rpe-core --test vibrance_response -- --nocapture
 ```
 
@@ -154,8 +183,12 @@ rounding or JPEG artifacts. It cannot measure the original scene gamut.
 The same Lightroom-default pixels define each group for both signs.
 Skin-like and foliage-like describe colors, without identifying subjects.
 The summary averages per-photo results within each camera, sign and group.
-Empty color or hue groups have no estimate. Missing files, a changed crop
-within a slider series, or unreliable registration fail the comparison.
+Empty color or hue groups have no estimate. Registration requires at least
+90% native overlap. Add `--dng-geometry` to try the [validated DNG lens
+map](scene-tone.md#measure-full-size-exported-photos) if registration between
+the two defaults fails. The scorer reuses that alignment for both signs.
+Missing files, a changed crop within a slider series, or unreliable
+registration fail the comparison.
 
 The Rust test uses a synthetic color grid across exposure and Saturation.
 With the standard fixtures available it also checks both signs on public

@@ -1,4 +1,4 @@
-"""Measure signed Vibrance changes from each renderer's own default on matched pixels."""
+"""Measure signed Vibrance or Saturation changes from each renderer's own default."""
 import argparse
 from collections import defaultdict
 import csv
@@ -11,9 +11,10 @@ import numpy as np
 from lightroom_corpus import read_manifest
 from score_camera_looks import categories, CODES, GROUPS, lab
 from score_scene_tone import pairs
-from tone_registration import mapped_strip, overlap, stage, Unsupported
+from tone_registration import mapped_strip, overlap, selected_dngs, stage, Unsupported
 
 CASES = ("vibrance-50", "vibrance+50")
+SLIDER_CASES = {"vibrance": CASES, "saturation": ("saturation-50", "saturation+50")}
 
 
 def response(rgb, base, before):
@@ -78,7 +79,10 @@ def compare(lr0, out0, lr, out):
         yield row
 
 
-def measure(root, engine, split, ids=None):
+def measure(root, engine, split, ids=None, *, slider="vibrance", dng_geometry=False):
+    if slider not in SLIDER_CASES:
+        raise ValueError("choose vibrance or saturation")
+    cases = SLIDER_CASES[slider]
     records = read_manifest(root / "manifest.csv")
     available = {key for key, data in records.items() if data["split"] == split}
     selected = set(ids or available)
@@ -86,9 +90,11 @@ def measure(root, engine, split, ids=None):
         raise ValueError("select at least one ID, all from the requested split")
     if engine.resolve() == (root / "Exports").resolve():
         raise ValueError("engine and Lightroom directories must differ")
-    for key, paths in pairs(root, engine, selected, CASES, set(records)):
-        with stage(paths["default"][0]) as lr0, stage(paths["default"][1], lr0) as out0:
-            for case in CASES:
+    originals = selected_dngs(root, selected) if dng_geometry else {}
+    for key, paths in pairs(root, engine, selected, cases, set(records)):
+        with stage(paths["default"][0]) as lr0, \
+                stage(paths["default"][1], lr0, dng=originals.get(key)) as out0:
+            for case in cases:
                 with stage(paths[case][0], lr0, same_source=True) as lr, \
                         stage(paths[case][1], out0, same_source=True) as out:
                     for row in compare(lr0, out0, lr, out):
@@ -117,12 +123,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--engine", type=Path, required=True)
+    parser.add_argument("--slider", choices=tuple(SLIDER_CASES), default="vibrance",
+                        help="score both signs of one slider (default: vibrance)")
+    parser.add_argument("--dng-geometry", action="store_true",
+                        help="try a validated DNG lens map if default registration fails")
     parser.add_argument("--split", choices=("train", "holdout"), default="train")
     parser.add_argument("--id", action="append", help="repeat to select a subset of this split")
     parser.add_argument("--csv", type=Path)
     args = parser.parse_args()
     try:
-        rows = list(measure(args.root, args.engine, args.split, args.id))
+        rows = list(measure(args.root, args.engine, args.split, args.id,
+                            slider=args.slider, dng_geometry=args.dng_geometry))
         if args.csv:
             with args.csv.open("x", encoding="utf-8", newline="") as stream:
                 writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
