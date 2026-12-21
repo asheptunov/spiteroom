@@ -1,11 +1,14 @@
 """Deterministic full-size registration and tone tests, no photo fixtures."""
 import csv
+import struct
 from pathlib import Path
 import tempfile
 import unittest
 
 import numpy as np
 from PIL import Image
+
+import tone_dng
 
 from score_scene_tone import edges, measure, read_timings, texture_statistics
 from tone_registration import HALF, Unsupported, mapped_strip, overlap, radial, register, stage
@@ -17,6 +20,86 @@ def chart():
     gray[:, 245:320] = 60
     gray[:, 320:395] = 175
     return np.repeat(gray[:, :, None], 3, axis=2)
+
+
+class LensMap(unittest.TestCase):
+    @staticmethod
+    def original(order="<", orientation=1, planes=1, k=(1.02, -.085, .016, .019, 0., 0.)):
+        # Minimal TIFF directory. Opcode payload is big endian for both orders.
+        payload = struct.pack(">6I", 1, 1, 0x01030000, 1, 20 + 48*planes, planes)
+        payload += struct.pack(">" + "6d"*planes + "2d", *(k*planes), .5, .5)
+        fields = [(256, 4, (2016,)), (257, 4, (1616,)), (274, 3, (orientation,)),
+                  (50706, 1, (1, 4, 0, 0)), (50719, 3, (8, 8)), (50720, 3, (2000, 1600))]
+        pack = lambda fmt, *args: struct.pack(order + fmt, *args)
+        n = len(fields) + 1
+        data = (b"II" if order == "<" else b"MM") + pack("HIH", 42, 8, n)
+        for tag, kind, values in fields:
+            data += pack("HHI", tag, kind, len(values))
+            data += pack({1: "B", 3: "H", 4: "I"}[kind]*len(values), *values).ljust(4, b"\0")
+        return data + pack("HHIII", 51022, 7, len(payload), 14 + 12*n, 0) + payload
+
+    def test_lens_restricts_geometry_and_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "sample.dng"
+            for order in ("<", ">"):
+                for direction in (1, 3, 6, 8):
+                    p.write_bytes(self.original(order, direction, 3))
+                    size = (1600, 2000) if direction in (6, 8) else (2000, 1600)
+                    lens = tone_dng.lens(p, size)
+                    self.assertAlmostEqual(lens["cx"], (size[0]-1)/2)
+                    self.assertEqual(lens["sextic"], .019)
+                    self.assertIsNone(tone_dng.lens(p, size[::-1]))
+            for bad in (b"", self.original()[:-1], self.original(orientation=2),
+                        self.original(k=(.97, 0., 0., 0., 0., 0.)),
+                        self.original(k=(1., .0, .0, .0, .001, 0.)),
+                        self.original(k=(1., -.2, -.2, 0., 0., 0.)),
+                        self.original(k=(float("nan"), 0., 0., 0., 0., 0.))):
+                p.write_bytes(bad)
+                self.assertIsNone(tone_dng.lens(p, (2000, 1600)))
+
+    def test_lens_fallback_preserves_matches_and_same_source_checks(self):
+        from unittest.mock import patch
+        size = (2000, 1600)
+        x, y = np.meshgrid(np.linspace(110, 1890, 7), np.linspace(120, 1480, 7))
+        xy = np.column_stack((x.ravel(), y.ravel()))
+        delta = xy - [999.5, 799.5]
+        r = (delta**2).sum(axis=1) / (1007.5**2 + 807.5**2)
+        shifts = delta * (.02 - .085*r + .016*r**2 + .019*r**3)[:, None]
+        hits = np.column_stack((xy, np.rint(shifts), np.full(len(xy), .97)))
+        class Frame:
+            anchors = []
+            reserve = []
+
+            def strip(self, x, y, w, h):
+                return np.stack(np.meshgrid(np.arange(x, x+w), np.arange(y, y+h)), axis=-1)
+        ref = Frame()
+        ref.size = size
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "sample.dng"
+            p.write_bytes(self.original())
+            with patch("tone_registration._matches", return_value=hits.tolist()):
+                with self.assertRaises(Unsupported):
+                    register(ref, ref)
+                with self.assertRaises(Unsupported):
+                    register(ref, ref, same_source=True, dng=p)
+                ref.alignment = register(ref, ref, dng=p)
+            self.assertEqual(ref.alignment["model"], "dng")
+            self.assertLess(ref.alignment["held_out_max_px"], 1.)
+            left, top, width, height = overlap(size, ref)
+            for row in [top, top + height - 1]:
+                mapped, = mapped_strip(size, ref.alignment, (left, row, width, 1), ref)
+                self.assertEqual(mapped.shape, (1, width, 2))
+                for i in [0, width-1]:
+                    point = np.array([left+i, row])
+                    v = point - [999.5, 799.5]
+                    r = (v@v) / (1007.5**2 + 807.5**2)
+                    expected = point + v * (.02 - .085*r + .016*r**2 + .019*r**3)
+                    self.assertLess(np.abs(mapped[0, i] - expected).max(), 1.)
+            lens = tone_dng.lens(p, size)
+            bad = hits.copy()
+            bad[-1, 2] += 5
+            for data in (bad, hits[:8], hits[:14], hits + [0., 0., 7., 0., 0.]):
+                self.assertIsNone(tone_dng.validate(lens, data, size))
 
 
 class Alignment(unittest.TestCase):

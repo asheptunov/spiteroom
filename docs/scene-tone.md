@@ -111,6 +111,26 @@ render stages consistent across variants. Missing render times remain
 blank. `evaluation_ms` measures scoring overhead including temporary I/O.
 The first selected case includes default decoding and registration.
 
+### DNG lens corrections
+
+Add `--dng-geometry` to the scorer command to try the original's lens
+correction when registration of a default pair fails. Keep the corresponding
+originals in `RAW` with the manifest IDs as filenames. The option reads local
+metadata only. It leaves successful registrations and the checks for framing
+changes within each series alone.
+
+The fallback supports classic TIFF DNGs with a single radial
+[WarpRectilinear opcode](https://paulbourke.org/dataformats/dng/dng_spec_1_6_0_0.pdf#page=90)
+in OpcodeList3, square pixels, full active area and a native default crop.
+The input and reference must have the same upright dimensions. The model
+uses the green plane and rotates the lens center with the image. It keeps
+the distortion coefficients fixed and permits a translation of up to two
+pixels per axis and a scale adjustment of at most two pixels at the farthest
+corner. Every matched landmark must pass the two-pixel leave-one-out test.
+The same radial coverage checks and 90% minimum overlap apply. The CSV
+labels these rows `dng` and records `crop_delta` separately from the adjusted
+`scale`. An unsupported or unreliable lens map leaves the pair rejected.
+
 ### Registration and limits
 
 Each pair of defaults defines one map reused for all edits. A 5×5 grid
