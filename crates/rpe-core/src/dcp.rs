@@ -74,6 +74,14 @@ pub struct CameraProfile {
     pub tone_curve: Option<Vec<[f32; 2]>>,
 }
 
+/// Rendering requirements detected before registering a standalone profile.
+/// These affect new imports only. Keep the prior interpretation for saved IDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportRequirements {
+    pub hdr: bool,
+    pub gain_map: bool,
+}
+
 impl CameraProfile {
     /// Read one explicitly selected profile, capped even if the file grows.
     pub fn read(path: &Path) -> Result<Self> {
@@ -102,11 +110,19 @@ impl CameraProfile {
             .eq_ignore_ascii_case(unique_camera_model.trim())
     }
 
-    /// Probe ProfileDynamicRange on the same bytes used for parsing. Check this
-    /// before importing a new profile. Saved edits may already depend on the
-    /// older SDR interpretation, so ordinary parsing remains replay-compatible.
+    /// Probe the same bytes used for parsing. Saved edits may already depend
+    /// on an older interpretation, so ordinary parsing remains replay-compatible.
+    pub fn import_requirements(bytes: &[u8]) -> Result<ImportRequirements> {
+        let dir = Directory::parse(bytes)?;
+        Ok(ImportRequirements {
+            hdr: dir.requires_hdr()?,
+            gain_map: dir.has_gain_map(),
+        })
+    }
+
+    /// Read only the HDR requirement from the import checks.
     pub fn requires_hdr(bytes: &[u8]) -> Result<bool> {
-        Directory::parse(bytes)?.requires_hdr()
+        Ok(Self::import_requirements(bytes)?.hdr)
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {

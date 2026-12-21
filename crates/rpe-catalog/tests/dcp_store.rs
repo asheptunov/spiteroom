@@ -101,6 +101,23 @@ fn registration_distinguishes_repair_from_a_different_profile_with_the_same_name
 
 #[test]
 fn new_hdr_imports_are_blocked_but_existing_profiles_can_be_replayed_and_repaired() {
+    check_import_and_repair(
+        &synthetic::build(true, "Test Camera", false, Some(1), None),
+        ProfileError::UnsupportedHdr,
+    );
+}
+
+#[test]
+fn spatial_gain_maps_are_blocked_only_for_new_imports() {
+    for tag in [52525, 52544] {
+        check_import_and_repair(
+            &synthetic::build(true, "Test Camera", false, None, Some(tag)),
+            ProfileError::UnsupportedGainMap,
+        );
+    }
+}
+
+fn check_import_and_repair(bytes: &[u8], expected: ProfileError) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("profiles");
     let selected = dir.path().join("private.dcp");
@@ -110,13 +127,12 @@ fn new_hdr_imports_are_blocked_but_existing_profiles_can_be_replayed_and_repaire
     let mut settings = DevelopSettings::default();
     settings.upgrade_process();
     let fresh = settings.clone();
-    let tagged = |range| synthetic::build(true, "Test Camera", false, Some(range));
-    let hdr = tagged(1);
-    let id = rpe_core::dcp::ProfileId::from_sha256(Sha256::digest(&hdr).into());
+    let tagged = |range| synthetic::build(true, "Test Camera", false, Some(range), None);
+    let id = rpe_core::dcp::ProfileId::from_sha256(Sha256::digest(bytes).into());
     let stored = root.join(format!("{id}.dcp"));
-    fs::write(&selected, &hdr).unwrap();
+    fs::write(&selected, bytes).unwrap();
     let error = store.bind(&mut settings, &input(), &selected).unwrap_err();
-    assert!(matches!(error, ProfileError::UnsupportedHdr));
+    assert_eq!(error.to_string(), expected.to_string());
     assert!(!error.to_string().contains("private"));
     assert_eq!(settings, fresh);
     assert!(!root.exists());
@@ -132,15 +148,13 @@ fn new_hdr_imports_are_blocked_but_existing_profiles_can_be_replayed_and_repaire
     // An explicitly marked SDR profile with the same name is supported.
     fs::write(&selected, tagged(0)).unwrap();
     store.bind(&mut settings, &input(), &selected).unwrap();
-    fs::write(&selected, &hdr).unwrap();
-    assert!(matches!(
-        store.bind(&mut settings, &input(), &selected),
-        Err(ProfileError::UnsupportedHdr)
-    ));
+    fs::write(&selected, bytes).unwrap();
+    let error = store.bind(&mut settings, &input(), &selected).unwrap_err();
+    assert_eq!(error.to_string(), expected.to_string());
 
     // Simulate a previously registered profile. Both the picker and CLI can
     // use it, and the exact same file can restore a missing active profile.
-    fs::write(&stored, &hdr).unwrap();
+    fs::write(&stored, bytes).unwrap();
     assert!(store
         .compatible(&input())
         .unwrap()

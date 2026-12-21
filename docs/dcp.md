@@ -27,9 +27,10 @@ Open a RAW photo in a saved catalog. Select **Use V2…** if the active version
 still uses V1. Review the catalog compatibility warning before confirming.
 Select **Import DCP…** and choose a standalone camera profile that matches
 the RAW. This applies it to the current version and saves a local copy.
-Choose an SDR profile. HDR camera profiles require different table and
-tone processing, so Spiteroom declines new HDR imports before copying the file
-or changing the edit. A missing dynamic range tag means SDR.
+Choose an SDR profile without a gain map. Spiteroom declines new HDR profiles
+and profiles with spatial gain maps before copying the file or changing the
+edit. A missing dynamic range tag means SDR. Ordinary hue and saturation
+tables and look tables are supported.
 
 Use **Profile** to switch among compatible profiles. **Clear profile** returns
 to Camera default and keeps the local copy for history and other photos.
@@ -51,8 +52,9 @@ disables both additions, even if an edit explicitly sets the flag.
 When pasting edits that include a local profile, incompatible cameras and V1
 versions are skipped. Exclude the profile to copy the other adjustments.
 Previously registered profiles remain available with their original rendering,
-including any HDR profile previously processed as SDR. If a stored file goes
-missing, switch to a saved version that uses it and choose **Import DCP…**
+including profiles previously processed as SDR or without their gain map.
+If a stored file goes missing, switch to a saved version that uses it and
+choose **Import DCP…**
 with the exact original file. In the CLI, use `develop set` with `--dcp` on
 that version. Spiteroom checks the file contents against the saved ID.
 A different file with the same name cannot repair the link. Keep the
@@ -134,12 +136,17 @@ It uses rawler tag identifiers where available. Standalone DCP files begin with
 `IIRC` or `MMCR`, followed by an offset to a single TIFF-style directory.
 Ordinary TIFF images and embedded DNG profiles are outside this entry point.
 
-Before registering a new file, the catalog calls `CameraProfile::requires_hdr`
+Before registering a new file, the catalog calls `CameraProfile::import_requirements`
 on the selected bytes. It validates `ProfileDynamicRange` using the
 [DNG 1.7.1 specification, pp. 94–95](https://helpx.adobe.com/content/dam/help/en/camera-raw/digital-negative/jcr_content/root/content/flex/items/position/position-par/download_section_733958301/download-1/DNG_Spec_1_7_1_0.pdf#page=94).
 The version field distinguishes the [big-endian payload used by ExifTool](https://raw.githubusercontent.com/exiftool/exiftool/master/lib/Image/ExifTool/Exif.pm#:~:text=ProfileDynamicRange)
 from one using the directory's byte order. Only the dynamic range flag selects HDR. The output
 hint never selects it. Parsing alone remains compatible with saved profiles.
+
+The same check detects `ProfileGainTableMap2` (pp. 86–88), which varies gain
+by location and brightness. It also declines `ProfileGainTableMap` (p. 71)
+if that earlier image tag appears in a standalone profile. These checks apply
+only to the imported DCP file. They leave RAW and DNG image decoding unchanged.
 
 - Profile name, full camera ID and the first nonsingular 3 × 3 ColorMatrix are
   required. The signature, copyright, embedding policy and profile exposure offset
