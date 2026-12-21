@@ -11,7 +11,7 @@ fn inspect(saturation: f32, vibrance: f32, test: impl FnOnce(&Pipeline<'_>)) {
     };
     settings.upgrade_process();
     let head = cpu
-        .working_image(&raw, &RenderParams::full(), None)
+        .working_image_for_settings(&raw, &RenderParams::full(), &settings, None)
         .unwrap();
     let pipeline = Pipeline::prepare(&cpu, &head, &raw, &settings, None)
         .unwrap()
