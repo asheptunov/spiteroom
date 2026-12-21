@@ -465,6 +465,7 @@ mod tests {
             app.undo();
             assert_eq!(app.develop.working().adaptive_tone_version, Current);
             assert!(!app.develop.working().smooth_camera_highlights);
+            assert!(!app.develop.working().smooth_linear_highlights);
             assert!(!app.develop.working().bounded_sharpen);
             assert!(!app.develop.working().sharpen_before_output);
             assert!(!app.develop.working().limit_color_spread);
@@ -494,6 +495,7 @@ mod tests {
             assert_eq!(app.develop.working().profile, rpe_core::Profile::Camera);
             assert!(!app.develop.working().dcp_camera_tone);
             assert!(app.develop.working().smooth_camera_highlights);
+            assert!(app.develop.working().smooth_linear_highlights);
             assert!(app.develop.working().bounded_sharpen);
             assert!(app.develop.working().sharpen_before_output);
             assert!(app.develop.working().limit_color_spread);

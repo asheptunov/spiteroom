@@ -2361,6 +2361,14 @@ fn process_upgrade_changes_native_nr_without_changing_the_head_or_ai() {
     legacy.ai_denoise.enabled = true;
     local.ai_denoise.enabled = true;
     upgraded.ai_denoise.enabled = true;
+    // This Linear fixture contains channels above white. Compare AI bypass
+    // against zero manual NR for each rendering of those highlights.
+    let mut clean = nr_settings(0., 0.);
+    clean.upgrade_process();
+    assert_eq!(cached(&clean), cached(&upgraded));
+    assert_eq!(cached(&clean), cached(&local));
+    upgraded.smooth_linear_highlights = false;
+    local.smooth_linear_highlights = false;
     assert_eq!(cached(&legacy), cached(&upgraded));
     assert_eq!(cached(&legacy), cached(&local));
 }

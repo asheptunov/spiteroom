@@ -356,6 +356,16 @@ to operate in display sRGB.
 rendered output of a synthetic Bayer chart. This isolates color math
 from the accuracy of any particular camera profile.
 
+**V2 Linear in sRGB (#510).** New upgrades set
+`smooth_linear_highlights`. The in-range transfer is unchanged.
+Above white, divide linear RGB by its largest channel and mix toward
+white by the fourth power of the fraction of the peak above white.
+For example, a peak of 2 mixes in 1/16 white. This keeps the strongest
+channel at white and preserves the relative channel differences for
+nonnegative inputs. Negative channels are floored before the mix.
+Older edits keep their previous response. The flag belongs to the
+photo and survives reset and paste independently of Adaptive tone.
+
 **V2 Linear working space (#294).** Select `Profile::Linear` in V2, then call
 `settings.set_working_space(WorkingSpace::LinearProPhoto)`. This selects
 linear ProPhoto (RIMM) primaries with a D50 white in the ordinary renderer.

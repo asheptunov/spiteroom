@@ -81,6 +81,7 @@ fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
     assert!(restored.signed_luminance);
     assert!(restored.match_xtrans_preview);
     assert!(!restored.smooth_camera_highlights);
+    assert!(!restored.smooth_linear_highlights);
     assert!(!restored.bounded_sharpen);
     assert!(!restored.sharpen_before_output);
     assert!(!restored.limit_color_spread);
@@ -313,6 +314,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             signed_luminance: true,
             match_xtrans_preview: true,
             smooth_camera_highlights: true,
+            smooth_linear_highlights: true,
             bounded_sharpen: true,
             sharpen_before_output: true,
             limit_color_spread: true,
@@ -396,6 +398,7 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     };
     local.set_adaptive_tone(true);
     assert!(!local.smooth_camera_highlights);
+    assert!(!local.smooth_linear_highlights);
     assert!(!local.bounded_sharpen);
     assert!(!local.sharpen_before_output);
     assert!(!local.limit_color_spread);

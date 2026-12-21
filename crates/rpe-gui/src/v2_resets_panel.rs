@@ -44,6 +44,7 @@ fn reset_keeps_the_previous_v2_color_steps_with_spread_protection() {
     let edit = app.develop.working_mut();
     assert!(edit.upgrade_process());
     edit.smooth_color_steps = false;
+    edit.smooth_linear_highlights = false;
     edit.color_nr = 75.;
     app.commit_edit();
     reset(&mut app, None, None);
@@ -51,4 +52,6 @@ fn reset_keeps_the_previous_v2_color_steps_with_spread_protection() {
     assert_eq!(result.color_nr, 25.);
     assert!(result.limit_color_spread);
     assert!(!result.smooth_color_steps);
+    assert!(!result.smooth_linear_highlights);
+    assert!(result.smooth_camera_highlights);
 }

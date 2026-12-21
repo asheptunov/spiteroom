@@ -23,6 +23,21 @@ Highlights and Shadows are both zero. Photos already using an older
 Adaptive tone revision keep that revision until you switch it off and on
 again. Linear, Monochrome and local profiles retain their own handling.
 
+### Linear highlights
+
+Choose **Use V2** on a V1 photo, then select **Linear** with the sRGB
+working space. Inspect a bright colored light at 1:1. With **Adaptive
+tone** enabled, move Highlights slowly above zero. The brightest channel
+stays at white as the other channels approach it gradually. The same
+transition applies to Exposure, even with Adaptive tone off. Bright
+reds and yellows can stay more saturated and very bright yellow
+surfaces may show less texture. In noisy images the extra saturation
+can also make color noise more visible.
+
+On older V2 photos, selecting Linear or switching Adaptive tone back
+on keeps the previous behavior. Reset and paste preserve the destination
+photo’s transition. ProPhoto has its own handling of bright colors.
+
 ### Checking dark edges
 
 After **Use V2**, standard sharpening protects detail near black and white.
