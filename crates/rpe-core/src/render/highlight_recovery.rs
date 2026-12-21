@@ -5,6 +5,9 @@
 use super::{is_cancelled, roi, AtomicBool, DecodedRaw, Frame, WorkingImage};
 use rayon::prelude::*;
 
+#[path = "progressive.rs"]
+mod progressive;
+
 type Rgb = [f32; 3];
 
 /// Number of **sensor blocks**, not pixels. At 1:1 one block spans a CFA
@@ -38,8 +41,20 @@ struct Run {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fix {
     Neutral(Rgb),
+    Plateau {
+        target: Rgb,
+        weight: f32,
+    },
+    Boundary {
+        target: Rgb,
+        weight: f32,
+    },
     // Zero ratios mark measured channels that must remain untouched.
-    Partial { reference: usize, ratio: Rgb },
+    Partial {
+        reference: usize,
+        ratio: Rgb,
+        weight: f32,
+    },
 }
 
 struct Block {
@@ -51,6 +66,8 @@ struct Block {
 struct Sensor<'a> {
     frame: Frame<'a>,
     white: u16,
+    trigger: u16,
+    pad: usize,
     bounds: (usize, usize, usize, usize),
     block: usize,
     neutral: Rgb,
@@ -63,12 +80,12 @@ impl Sensor<'_> {
     }
 
     // Most blocks are not clipped. Avoid demosaicing them a second time.
-    fn saturated(&self, x: usize, y: usize) -> bool {
+    fn reaches(&self, x: usize, y: usize, threshold: u16) -> bool {
         (y..y + self.block).any(|row| {
             let start = row * self.frame.width + x;
             self.frame.samples[start..start + self.block]
                 .iter()
-                .any(|&v| v >= self.white)
+                .any(|&v| v >= threshold)
         })
     }
 
@@ -105,10 +122,18 @@ impl Sensor<'_> {
     }
 
     fn repair(&self, x: usize, y: usize, counts: &mut Counts) -> Option<Fix> {
-        if !self.contains(x, y) || !self.saturated(x, y) {
+        if !self.contains(x, y) || !self.reaches(x, y, self.trigger) {
             return None;
         }
-        let source = self.sample(x, y);
+        let mut source = self.sample(x, y);
+        let confidence = if self.trigger < self.white && source.clipped != 0b111 {
+            if let Some(fix) = self.plateau(x, y, source.mean) {
+                return Some(fix);
+            }
+            progressive::support(&mut source)?
+        } else {
+            1.
+        };
         match source.clipped.count_ones() {
             0 => return None,
             1 => counts.one += 1,
@@ -120,12 +145,20 @@ impl Sensor<'_> {
                 return Some(Fix::Neutral(self.neutral));
             }
         }
-        let fix = self.estimate(x, y, source)?;
+        let fix = self.estimate(x, y, source, confidence)?;
         counts.recovered_partial += 1;
         Some(fix)
     }
 
-    fn estimate(&self, x: usize, y: usize, source: Block) -> Option<Fix> {
+    fn estimate(&self, x: usize, y: usize, source: Block, confidence: f32) -> Option<Fix> {
+        let progressive = self.trigger < self.white;
+        // At odd scales a valid donor can lie in the gap between doubling
+        // distances. Include intermediate cells on the longer rays.
+        let radii: &[usize] = if progressive {
+            &[1, 2, 3, 4, 5, 6, 8, 12, 16]
+        } else {
+            &[1, 2, 4, 8, 16, 32]
+        };
         let missing = |c: usize| source.clipped & (1 << c) != 0;
         let reference = (0..3)
             .filter(|&c| !missing(c))
@@ -138,6 +171,7 @@ impl Sensor<'_> {
         // brightness, are transferred. Reject a different surviving hue or
         // a prediction inconsistent with the fact of sensor saturation.
         let mut weight = 0.;
+        let mut reliability = 0.;
         let mut donors = 0;
         let mut sum = [0.; 3];
         let mut squares = [0.; 3];
@@ -153,7 +187,7 @@ impl Sensor<'_> {
         ] {
             // Align probes with the same sampling grid, especially at odd
             // scales where straddling two blocks can mix unrelated colors.
-            for distance in [1, 2, 4, 8, 16, 32] {
+            for &distance in radii {
                 let step = (self.block * distance) as isize;
                 if step > 96 {
                     break;
@@ -167,10 +201,12 @@ impl Sensor<'_> {
                 if !self.contains(i, j) {
                     break;
                 }
-                if self.saturated(i, j) {
+                if self.reaches(i, j, self.white) {
                     continue;
                 }
                 let donor = self.sample(i, j);
+                // A near-white block may itself be on the plateau.
+                let peak = donor.mean.into_iter().fold(0f32, f32::max);
                 if !donor.clean {
                     continue;
                 }
@@ -181,7 +217,7 @@ impl Sensor<'_> {
                 let predicted = donor.mean.map(|v| v * scale);
                 if !(0..3).all(|c| {
                     if missing(c) {
-                        predicted[c] >= 1.
+                        predicted[c] >= if progressive { 0.9 } else { 1. }
                     } else {
                         (predicted[c] - source.mean[c]).abs() <= 0.015 + 0.08 * source.mean[c]
                     }
@@ -193,15 +229,23 @@ impl Sensor<'_> {
                     sum[c] += predicted[c] * w;
                     squares[c] += predicted[c] * predicted[c] * w;
                 }
+                if progressive {
+                    reliability += w * (1. - super::smoothstep(0.91, progressive::START, peak));
+                }
                 weight += w;
                 donors += 1;
                 break;
             }
         }
-        if donors < 2 {
+        if donors < 2 || (progressive && reliability == 0.) {
             return None;
         }
         let mut ratio = [0.; 3];
+        let mut confidence = if progressive {
+            confidence * reliability / weight
+        } else {
+            confidence
+        };
         for c in 0..3 {
             if missing(c) {
                 let mean = sum[c] / weight;
@@ -210,10 +254,30 @@ impl Sensor<'_> {
                     return None;
                 }
                 ratio[c] = mean / level;
+                // Taper confidence over the same 10% uncertainty allowed
+                // across donors. Full support starts at sensor white.
+                if progressive {
+                    confidence = confidence.min(super::smoothstep(0.90, 1., mean));
+                }
             }
         }
-        Some(Fix::Partial { reference, ratio })
+        Some(Fix::Partial {
+            reference,
+            ratio,
+            weight: confidence,
+        })
     }
+}
+
+pub(super) fn as_shot_wb(raw: &DecodedRaw) -> Rgb {
+    let coeffs = raw.metadata.wb_coeffs;
+    [coeffs[0], coeffs[1], coeffs[2]].map(|v| {
+        if v.is_finite() && v > 0. {
+            v.clamp(0.1, 10.)
+        } else {
+            1.
+        }
+    })
 }
 
 impl Plan {
@@ -224,13 +288,14 @@ impl Plan {
         raw: &DecodedRaw,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
-        Self::build_for_tone(head, raw, true, cancel)
+        Self::build_for_tone(head, raw, true, false, cancel)
     }
 
     pub(super) fn build_for_tone(
         head: &WorkingImage,
         raw: &DecodedRaw,
         cover_edges: bool,
+        progressive: bool,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         if is_cancelled(cancel) {
@@ -252,18 +317,18 @@ impl Plan {
                 pos
             }
         };
-        let coeffs = raw.metadata.wb_coeffs;
-        let wb = [coeffs[0], coeffs[1], coeffs[2]].map(|v| {
-            if v.is_finite() && v > 0. {
-                v.clamp(0.1, 10.)
-            } else {
-                1.
-            }
-        });
+        let wb = as_shot_wb(raw);
         let peak = wb[0].max(wb[1]).max(wb[2]);
+        let white = raw.metadata.white_level.clamp(1, u16::MAX.into()) as u16;
         let sensor = Sensor {
             frame,
-            white: raw.metadata.white_level.clamp(1, u16::MAX.into()) as u16,
+            white,
+            pad: if ds == 1 { block / 2 } else { 0 },
+            trigger: if progressive {
+                (progressive::START * white as f32) as u16
+            } else {
+                white
+            },
             bounds: (left, top, left + w, top + h),
             block,
             neutral: wb.map(|v| peak / v),
@@ -285,7 +350,10 @@ impl Plan {
                         return None;
                     }
                     let x = left + origin(x0 - offset.0 + i * step * ds, w);
-                    if let Some(fix) = sensor.repair(x, y, &mut counts) {
+                    if let Some(fix) = sensor
+                        .repair(x, y, &mut counts)
+                        .or_else(|| progressive.then(|| sensor.edge_estimate(x, y)).flatten())
+                    {
                         if let Some(last) = row.last_mut().filter(|r| r.end == i && r.fix == fix) {
                             last.end += 1;
                         } else {
@@ -317,43 +385,5 @@ impl Plan {
 
     pub fn counts(&self) -> Counts {
         self.counts
-    }
-
-    /// Coordinates are local to the working head used to build this plan.
-    #[inline]
-    pub fn apply(&self, x: usize, y: usize, camera: Rgb) -> Rgb {
-        let row = &self.rows[(y + self.offset.1) / self.step];
-        if row.is_empty() {
-            return camera;
-        }
-        let column = (x + self.offset.0) / self.step;
-        let index = row.partition_point(|r| r.end <= column);
-        let Some(run) = row.get(index).filter(|r| r.start <= column) else {
-            return camera;
-        };
-        match run.fix {
-            Fix::Neutral(neutral) => neutral,
-            Fix::Partial { reference, ratio } => std::array::from_fn(|c| {
-                if ratio[c] == 0. {
-                    camera[c]
-                } else {
-                    camera[c].max((camera[reference] * ratio[c]).min(4.))
-                }
-            }),
-        }
-    }
-
-    /// For offline comparisons on a private copy. Use Color and Luminance
-    /// zero so subsequent NR cannot alter the reconstructed channel ratios.
-    pub fn apply_to(&self, head: &mut WorkingImage) {
-        head.preview_filter = Default::default();
-        head.cam
-            .par_chunks_mut(head.width)
-            .enumerate()
-            .for_each(|(y, row)| {
-                for (x, camera) in row.iter_mut().enumerate() {
-                    *camera = self.apply(x, y, *camera);
-                }
-            });
     }
 }

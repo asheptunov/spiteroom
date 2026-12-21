@@ -215,6 +215,10 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     expected.upgrade_process();
     expected.set_adaptive_tone(true);
     assert!(settings().uses_local_tone());
+    assert_eq!(
+        settings().adaptive_tone_version,
+        rpe_core::AdaptiveToneVersion::LocalContrastV2
+    );
     expected.edge_demosaic = true;
     expected.spatial_dehaze = true;
     expected.float_sharpen = true;
@@ -233,6 +237,20 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .stdout(predicate::str::contains("Recover fine detail on"))
         .stdout(predicate::str::contains("Luminance Contrast 12.5"))
         .stdout(predicate::str::contains("Color Smoothness 100"));
+    // Reasserting an old edit while changing another slider must not upgrade it.
+    expected.adaptive_tone_version = rpe_core::AdaptiveToneVersion::LocalContrast;
+    {
+        let cat = Catalog::open(&db).unwrap();
+        let version = cat.primary_version(id).unwrap().id;
+        cat.commit_develop(version, &expected, rpe_catalog::DevelopAction::Auto)
+            .unwrap();
+    }
+    set()
+        .args(["--adaptive-tone", "true", "--exposure", "0.5"])
+        .assert()
+        .success();
+    expected.exposure = 0.5;
+    assert_eq!(settings(), expected);
     set()
         .args(["--adaptive-tone", "false", "--color-detail", "50"])
         .assert()

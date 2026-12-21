@@ -397,6 +397,15 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     assert_eq!(dst, local);
     paste(&DevelopSettings::default(), &mut dst);
     assert_eq!(dst, local);
+    let mut previous = local.clone();
+    previous.adaptive_tone_version = rpe_core::AdaptiveToneVersion::LocalContrast;
+    paste(&previous, &mut dst);
+    assert_eq!(dst, previous);
     paste(&legacy, &mut dst);
     assert_eq!(dst, legacy);
+    paste(&local, &mut dst);
+    assert_eq!(
+        dst.adaptive_tone_version,
+        rpe_core::AdaptiveToneVersion::LocalContrastV2
+    );
 }
