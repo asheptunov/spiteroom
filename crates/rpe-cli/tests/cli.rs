@@ -249,6 +249,30 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .stdout(predicate::str::contains("Recover fine detail on"))
         .stdout(predicate::str::contains("Luminance Contrast 12.5"))
         .stdout(predicate::str::contains("Color Smoothness 100"));
+    set()
+        .args(["--full-highlight-repair", "true"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Full highlight repair on"));
+    let mut full = expected.clone();
+    assert!(full.set_fixed_recovery(true));
+    assert_eq!(settings(), full);
+    set()
+        .args(["--full-highlight-repair", "false"])
+        .assert()
+        .success();
+    assert_eq!(settings(), expected);
+    set()
+        .args([
+            "--adaptive-tone",
+            "false",
+            "--full-highlight-repair",
+            "true",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--adaptive-tone true"));
+    assert_eq!(settings(), expected);
     // Reasserting an old edit while changing another slider must not upgrade it.
     use rpe_core::AdaptiveToneVersion as Rev;
     expected.smooth_camera_highlights = false;
@@ -275,6 +299,12 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
             cat.commit_develop(version, &expected, rpe_catalog::DevelopAction::Auto)
                 .unwrap();
         }
+        set()
+            .args(["--full-highlight-repair", "true"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("older adjustment"));
+        assert_eq!(settings(), expected);
         set()
             .args([
                 "--upgrade-v2",

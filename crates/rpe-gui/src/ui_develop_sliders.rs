@@ -3,6 +3,8 @@
 use super::*;
 #[path = "ui_denoise_controls.rs"]
 pub(crate) mod denoise;
+#[path = "ui_adaptive_tone.rs"]
+mod tone;
 
 impl RpeApp {
     /// Live-render histogram with per-channel clip summary and sticky toggles.
@@ -159,14 +161,7 @@ impl RpeApp {
         );
         edited |= exposure_changed;
         if w.process_version == rpe_core::ProcessVersion::V2 {
-            let mut enabled = w.adaptive_tone;
-            let response = crate::v2::toggle(ui, &mut enabled, "Adaptive tone");
-            if response.changed() {
-                w.set_adaptive_tone(enabled);
-                edited = true;
-            }
-            let help = "Use the whole photo’s brightness to adjust Highlights and Shadows before bright colors clip.";
-            crate::v2::help(response, help);
+            edited |= tone::controls(ui, w);
         }
         edited |= slider(
             ui,

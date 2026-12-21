@@ -13,6 +13,7 @@ pub(super) fn enabled(edit: &DevelopSettings) -> bool {
                     AdaptiveToneVersion::LocalContrastV5
                         | AdaptiveToneVersion::LocalContrastV6
                         | AdaptiveToneVersion::LocalContrastV7
+                        | AdaptiveToneVersion::FixedRecovery
                 )))
 }
 

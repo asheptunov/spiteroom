@@ -8,7 +8,7 @@ pub(in crate::render) fn combine_masks(settings: &DevelopSettings) -> bool {
     settings.uses_adaptive_tone()
         && matches!(
             settings.adaptive_tone_version,
-            Revision::LocalContrastV6 | Revision::LocalContrastV7
+            Revision::LocalContrastV6 | Revision::LocalContrastV7 | Revision::FixedRecovery
         )
 }
 
@@ -37,8 +37,8 @@ impl<'a, 'b> MaskTone<'a, 'b> {
             return Some(None);
         }
         // A negative total may need highlight evidence even if no single
-        // mask offsets the global Highlights value on its own. Conversely
-        // only positive Shadows or negative Highlights can need the guide.
+        // mask offsets the global Highlights value on its own. The guide
+        // can also supply clipping evidence outside the tone adjustments.
         let mut h = settings.highlights;
         let mut s = settings.shadows;
         for p in &passes {
@@ -99,16 +99,16 @@ impl<'a, 'b> MaskTone<'a, 'b> {
         raw: &DecodedRaw,
         settings: &DevelopSettings,
     ) -> Option<Mapping<'a>> {
-        if h == 0. && s == 0. {
+        if h == 0. && s == 0. && !self.template.fixed {
             return None;
         }
         let mut sample = self.template;
         sample.curve = sample.curve.with_controls(h, s, raw, settings);
         sample.mix = smoothstep(0., 1., -h * 0.01);
-        if sample.mix == 0. {
+        if sample.mix == 0. && !sample.fixed {
             sample.reconstruction = None;
         }
-        sample.guide = if h < 0. || s > 0. {
+        sample.guide = if h < 0. || s > 0. || (sample.fixed && sample.wb.is_some()) {
             sample.guide.map(|g| g.for_curve(sample.curve))
         } else {
             None

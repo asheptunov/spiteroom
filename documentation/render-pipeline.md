@@ -220,6 +220,14 @@ local guide, at the same strength as the isolated adjustment. This
 prevents the other control from moving that ramp when the two sliders
 have the same sign. Opposing adjustments keep their V6 response.
 
+The optional `fixed_recovery` Adaptive tone revision shares the V7 guide
+and uses the full sensor reconstruction at all slider positions. It also
+prepares reconstruction with both controls at zero. The mix for the tone
+curve remains independent of the sensor correction. A zero Highlights
+setting can therefore change clipped colors when the option is on.
+Other revisions retain their original mix and avoid preparing the plan
+while Highlights is nonnegative.
+
 V2 Camera smooths the transition through white when the process flag
 `smooth_camera_highlights` is set or Adaptive tone is active with
 revision V5 or later. A V1 upgrade sets the process flag. Reset keeps it
