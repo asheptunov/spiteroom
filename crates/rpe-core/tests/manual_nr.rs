@@ -294,8 +294,36 @@ fn candidate_retains_more_texture_at_matched_flat_noise() {
         );
     }
 
-    // Compare at equal noise reduction, regardless of slider calibration.
-    let [target, old_fine, old_coarse] = measure(&legacy(50.0));
+    check_matched_noise(&original, &legacy(50.0), candidate);
+    assert_eq!(legacy(0.0), original);
+}
+
+#[test]
+fn v2_retains_more_texture_at_matched_flat_noise() {
+    let renderer = CpuRenderer::default();
+    let raw = chart();
+    let render = |settings: &DevelopSettings| {
+        renderer
+            .render(&raw, settings, &RenderParams::full())
+            .unwrap()
+            .image
+    };
+    // Exercise the production V2 Color guide and Luminance pass together.
+    check_matched_noise(&render(&manual(0.)), &render(&manual(50.)), |amount| {
+        let mut edit = manual(amount);
+        assert!(edit.upgrade_process());
+        render(&edit)
+    });
+}
+
+// Compare at equal noise reduction, regardless of slider calibration.
+fn check_matched_noise(
+    original: &RenderedImage,
+    legacy: &RenderedImage,
+    candidate: impl Fn(f32) -> RenderedImage,
+) {
+    let [_, fine, coarse] = measure(original);
+    let [target, old_fine, old_coarse] = measure(legacy);
     let (mut low, mut high) = (0.0, 100.0);
     for _ in 0..7 {
         let mid = (low + high) / 2.0;
@@ -314,7 +342,6 @@ fn candidate_retains_more_texture_at_matched_flat_noise() {
         "must gain at least ten percentage points"
     );
     assert!(b >= old_coarse, "must preserve broad texture");
-    assert_eq!(legacy(0.0), original);
 }
 
 #[test]
