@@ -192,15 +192,8 @@ impl<'a> DenoiseApply<'a> {
         calib: &Calibration,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
-        Self::prepare_scoped(
-            planes,
-            color_nr,
-            luma_nr,
-            calib,
-            true,
-            ColorFilter::default(),
-            cancel,
-        )
+        let filter = ColorFilter::default();
+        Self::prepare_scoped(planes, color_nr, luma_nr, calib, true, filter, cancel)
     }
 
     pub(crate) fn prepare_scoped(
