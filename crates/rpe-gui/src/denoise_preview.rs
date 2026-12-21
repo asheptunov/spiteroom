@@ -30,13 +30,13 @@ pub(crate) struct DenoiseFailure {
     pub reason: String,
     pub details: String,
     pub retryable: bool,
-    pub download: bool,
+    pub download: Option<crate::denoise_job::Download>,
 }
 
 impl DenoiseFailure {
     pub fn download(reason: &str, details: impl Into<String>, retryable: bool) -> Self {
         Self {
-            download: true,
+            download: Some(crate::denoise_job::Download::Model),
             ..Self::new(reason, details, retryable)
         }
     }
@@ -45,7 +45,7 @@ impl DenoiseFailure {
             reason: reason.into(),
             details: details.into(),
             retryable,
-            download: false,
+            download: None,
         }
     }
 }
@@ -104,7 +104,7 @@ impl Estimate {
     }
 }
 
-fn progress(ui: &mut egui::Ui, completed: u64, total: u64, unit: &str, scale: f64) {
+pub(crate) fn progress(ui: &mut egui::Ui, completed: u64, total: u64, unit: &str, scale: f64) {
     let key = ui.id().with(("denoise", unit, total));
     let now = ui.input(|i| i.time);
     let eta = ui.data_mut(|d| {
@@ -143,7 +143,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
         DenoiseStatus::Unavailable(error) => {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
-                if error.download {
+                if error.download.is_some() {
                     "Download failed"
                 } else {
                     "AI denoise not applied"
@@ -159,20 +159,12 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
             ui.small("Preparing AI denoise.");
         }
         DenoiseStatus::NeedsDownload => {
-            let size = rpe_ai::denoise_store::download_bytes().div_ceil(1_000_000);
+            let size =
+                (rpe_ai::denoise::GRAPH.bytes + rpe_ai::denoise::WEIGHTS.bytes).div_ceil(1_000_000);
             ui.label(format!(
                 "Download up to {size} MB to use AI noise reduction."
             ));
             ui.small("Your photos stay on this computer. The model works offline after download.");
-            if rpe_ai::rtx_store::eligible() {
-                ui.small(
-                    "Includes NVIDIA acceleration. Downloading accepts the NVIDIA runtime terms.",
-                );
-                ui.hyperlink_to(
-                    "NVIDIA runtime terms",
-                    "https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html",
-                );
-            }
         }
         DenoiseStatus::Downloading { downloaded, total } => {
             progress(ui, *downloaded, *total, "MB", 1_000_000.);
@@ -192,7 +184,8 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
 }
 
 pub(crate) fn acceleration_download(ui: &mut egui::Ui, denoise_status: &DenoiseStatus) -> bool {
-    if rpe_ai::rtx_store::eligible()
+    if !running(denoise_status)
+        && rpe_ai::rtx_store::eligible()
         && !rpe_ai::rtx_store::present(&rpe_ai::denoise_store::models_dir())
         && !matches!(
             denoise_status,

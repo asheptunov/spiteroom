@@ -172,3 +172,15 @@ Track each row through implementation, automated verification and hands-on check
 | Denoise | Distinct model download, cancellation, failure and retry actions with a single labeled button. | Tested failure and cancellation states with simulated outcomes. Real download and GPU timing remain manual. |
 | Canvas | Stationary photo, moving shadow, consistent crop falloff. | Tested shared rotated shadow geometry. Check perceived intensity on target displays. |
 | Editor | Before and After toggle, Escape, clear stars, reset all ratings, split scope state and rotating icon. | Comparison, rating reset and undo, and scope layout tests passed. |
+
+## Opale QA pass
+
+| Area | Changes to check | Verification |
+| --- | --- | --- |
+| Import | File handling, Browse rows, source tree with folder inclusion, in-place mirror, dated destination and edge fade. | Windows checked 4 → 6 photos with recursion, branch deselection, disabled mirror and Copy controls. Only folders with scan candidates appear. Dated preview shows the pattern until metadata is read. |
+| Gallery | Compact Add lens and reveal a file in its folder. | Opened Add in Windows. Tested Explorer quoting for spaces, Unicode and UNC paths and missing-file errors. Native file selection still needs a live check. |
+| Diagnostics | Red outlines when changing stacked scopes, toggling sections and moving between views. | Reproduced egui’s debug overlay in a regression test. Verified suppression in both themes while preserving duplicate ID diagnostics. |
+| Masks | Hold eye to hide panel, component thumbnails, operations, removal and transfers, geometry fields, AI properties, Enter. | Tested Enter, component rows, transfers under all three operators and gradient midpoint. AI selections are raster masks with refinement. |
+| AI | First-use denoise and selection, shared progress, model info, clear tooltips and product-neutral copy. | Checked shared first-use copy and retry states. Model downloads and GPU execution remain manual. |
+| Compare | Wipe without slider, blur in all modes, cold previews for Before and masks. | Tested both comparison lanes, stale texture rejection and embedded orientation before cropping. Check perceived blur on hardware. |
+| Copy edits | Group toggles, collapsible sections and select all or none. | Verified all groups cover the settings once and tested selective profile paste through Color. |

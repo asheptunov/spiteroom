@@ -26,7 +26,7 @@ pub(super) fn request(s: DevelopSettings) -> Request {
         mask_overlay: None,
         cancel: Arc::new(AtomicBool::new(false)),
         retry_ai: false,
-        download_ai: false,
+        download_ai: None,
         cancel_ai: false,
     }
 }
@@ -120,7 +120,7 @@ fn real_model_worker_keeps_full_image_and_applies_latest_edits_when_configured()
     let worker = thread::spawn(move || super::worker::worker_loop_cached(rx, results, ctx, cached));
     let mut req = request(settings(50.0));
     req.retry_ai = download;
-    req.download_ai = download;
+    req.download_ai = download.then_some(crate::denoise_job::Download::Model);
     tx.send(req.clone()).unwrap();
     let first = responses.recv_timeout(Duration::from_secs(15)).unwrap();
     assert!(first.finished && !first.status_only);
@@ -128,7 +128,7 @@ fn real_model_worker_keeps_full_image_and_applies_latest_edits_when_configured()
     assert_ne!(first.denoise, DenoiseStatus::Applied);
     req.cancel.store(true, Ordering::Relaxed);
     req.retry_ai = false;
-    req.download_ai = false;
+    req.download_ai = None;
     req.cancel = Arc::new(AtomicBool::new(false));
     req.generation = 2;
     req.settings.exposure = 1.0;
@@ -387,7 +387,7 @@ fn proxy_does_not_finish_request_and_failure_remains_visible_after_full_image() 
         requests.try_recv().is_err(),
         "no automatic retry each frame"
     );
-    preview.retry_denoise(false);
+    preview.retry_denoise(None);
     preview.update(
         &ctx,
         1,

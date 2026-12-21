@@ -43,6 +43,36 @@ fn ease(elapsed: f64) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+// Embedded previews already include EXIF orientation. Apply the user's
+// additional rotate/mirror transform to the four corners before straightening.
+fn embedded_quad(
+    texture: egui::TextureId,
+    rect: Rect,
+    crop: Crop,
+    orientation: Orientation,
+) -> egui::Mesh {
+    let mut mesh = egui::Mesh::with_texture(texture);
+    let unit = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
+    mesh.add_rect_with_uv(unit, unit, egui::Color32::WHITE);
+    let full = map_rect(unit, crop::crop_screen_rect(unit, &crop), rect);
+    let rotation = egui::emath::Rot2::from_angle(crop.angle.to_radians());
+    for v in &mut mesh.vertices {
+        let point = remap_crop(
+            Crop {
+                x: v.uv.x,
+                y: v.uv.y,
+                width: 0.,
+                height: 0.,
+                angle: 0.,
+            },
+            orientation,
+        );
+        let p = full.lerp_inside(egui::vec2(point.x, point.y));
+        v.pos = rect.center() + rotation * (p - rect.center());
+    }
+    mesh
+}
+
 /// Keep the entire selected rectangle visible, even for a rotated image.
 /// The additional dimmed region shrinks in from the outer edges.
 fn wipe(visible: Rect, surface: Rect, fraction: f32) -> Rect {
@@ -202,28 +232,17 @@ pub(super) fn paint(
         };
     } else {
         ctx.data_mut(|d| d.insert_temp(key().with("last"), (asset, rect)));
-        if old.is_none()
-            && app
-                .preview_state
-                .preview()
-                .shown_crop_for(tex.id())
-                .is_none()
-        {
-            if let Some(crop) = app.develop.working().crop.filter(|c| !c.is_full_frame()) {
-                let img = Rect::from_min_size(
-                    rect.min,
-                    rect.size() / egui::vec2(crop.width, crop.height),
-                );
-                let fallback = Frame {
-                    asset,
-                    tex: tex.clone(),
-                    img,
+        if old.is_none() && !native::owns_texture(app.preview_state.preview(), tex.id()) {
+            let crop = app.develop.working().crop.unwrap_or_default();
+            let orientation = app.develop.working().orientation.unwrap_or_default();
+            if !crop.is_full_frame() || orientation != Orientation::Normal {
+                shadow(ui, rect);
+                ui.painter_at(rect).add(egui::Shape::mesh(embedded_quad(
+                    tex.id(),
+                    rect,
                     crop,
-                    offset: Vec2::ZERO,
-                    entering: None,
-                    leaving: None,
-                };
-                draw(ui, &fallback, crop, rect, 0.);
+                    orientation,
+                )));
                 return Some(Rect::NOTHING);
             }
         }
@@ -320,6 +339,20 @@ pub(super) fn popup_owns_gesture(ctx: &egui::Context) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn embedded_orientation_precedes_crop_and_straighten() {
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100., 300.));
+        let crop = Crop {
+            x: 0.5,
+            width: 0.5,
+            ..Crop::default()
+        };
+        let mesh = embedded_quad(egui::TextureId::User(8), rect, crop, Orientation::Rotate90);
+        for v in mesh.vertices {
+            assert_eq!(v.pos, egui::pos2(100. - 200. * v.uv.y, 300. * v.uv.x));
+        }
+    }
+
     #[test]
     fn wipe_moves_all_four_sides_from_print_to_selection() {
         let print = Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(900., 600.));

@@ -188,6 +188,7 @@ impl RpeApp {
             if let Some((asset, path)) = &subject_input {
                 ui.separator();
                 let choices: &[_] = if v2::enabled(ui.ctx()) {
+                    crate::ui_progress::mask_info(ui);
                     &subject_select::AiTarget::GALLERY
                 } else {
                     &subject_select::AiTarget::ALL
@@ -205,31 +206,10 @@ impl RpeApp {
             }
         };
         if venn {
-            let label = combine_op_label(op);
+            let label = "Add component";
             let button = ui.add(egui::Button::new(format!("         {label}")));
-            let p = ui.painter();
             let center = egui::pos2(button.rect.left() + 21., button.rect.center().y);
-            let ink = ui.visuals().text_color();
-            let left = center - egui::vec2(4., 0.);
-            let right = center + egui::vec2(4., 0.);
-            for step in -6..=6 {
-                let y = step as f32;
-                let x = (49. - y * y).sqrt();
-                let (a, b) = match op {
-                    CombineOp::Add => (-4. - x, 4. + x),
-                    CombineOp::Subtract => (-4. - x, (-4. + x).min(4. - x)),
-                    CombineOp::Intersect => (4. - x, -4. + x),
-                };
-                if b > a {
-                    p.line_segment(
-                        [center + egui::vec2(a, y), center + egui::vec2(b, y)],
-                        egui::Stroke::new(1., ink.gamma_multiply(0.68)),
-                    );
-                }
-            }
-            for c in [left, right] {
-                p.circle_stroke(c, 7., egui::Stroke::new(1., ink));
-            }
+            draw_operation(ui, center, op);
             egui::Popup::menu(&button).show(choices);
             button.on_hover_text(hint);
         } else {
@@ -323,5 +303,30 @@ impl RpeApp {
             }
             Err(e) => self.subject_error = Some(e),
         }
+    }
+}
+
+pub(crate) fn draw_operation(ui: &egui::Ui, center: egui::Pos2, op: CombineOp) {
+    let p = ui.painter();
+    let ink = ui.visuals().text_color();
+    let left = center - egui::vec2(4., 0.);
+    let right = center + egui::vec2(4., 0.);
+    for step in -6..=6 {
+        let y = step as f32;
+        let x = (49. - y * y).sqrt();
+        let (a, b) = match op {
+            CombineOp::Add => (-4. - x, 4. + x),
+            CombineOp::Subtract => (-4. - x, (-4. + x).min(4. - x)),
+            CombineOp::Intersect => (4. - x, -4. + x),
+        };
+        if b > a {
+            p.line_segment(
+                [center + egui::vec2(a, y), center + egui::vec2(b, y)],
+                egui::Stroke::new(1., ink.gamma_multiply(0.68)),
+            );
+        }
+    }
+    for c in [left, right] {
+        p.circle_stroke(c, 7., egui::Stroke::new(1., ink));
     }
 }

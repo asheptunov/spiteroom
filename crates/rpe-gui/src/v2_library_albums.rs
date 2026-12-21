@@ -237,7 +237,10 @@ pub(super) fn add_panel(app: &mut RpeApp, ui: &mut Ui) {
         app.review.add = Some(Dialog::Name(None, String::new(), Vec::new()));
     }
     if !app.session.selection().is_empty()
-        && ui.button("Add selected photos to collection…").clicked()
+        && ui
+            .button("Add to collection…")
+            .on_hover_text("Add selected photos to a collection")
+            .clicked()
     {
         app.review.add = Some(Dialog::Choose(app.session.selection().to_vec()));
     }

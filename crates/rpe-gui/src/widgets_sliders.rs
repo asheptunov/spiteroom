@@ -30,6 +30,10 @@ pub(crate) fn slider_description(label: &str) -> Option<&'static str> {
         "Vibrance" => "Vibrance — boosts muted colors while protecting skin tones",
         "Saturation" => "Saturation — boosts all colors' intensity equally",
         "Dehaze" => "Dehaze — cuts atmospheric haze and adds local contrast",
+        "Radius X" => "Radius X — adjusts the horizontal radius as a fraction of the frame width",
+        "Radius Y" => "Radius Y — adjusts the vertical radius as a fraction of the frame height",
+        "Gradient width" => "Gradient width — adjusts the transition between the two outer lines in normalized frame units",
+        "Mask angle" => "Mask angle — rotates the gradient around the center in degrees",
         "Grade Hue" => "Grade Hue — tint color for the selected tonal band's wheel",
         "Grade Saturation" => {
             "Grade Saturation — tint strength for the selected band; 0 disables the wheel"

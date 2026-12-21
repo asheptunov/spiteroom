@@ -12,6 +12,12 @@ struct Optics {
     light: bool,
     crop: Option<(Rect, f32)>,
     guides: Option<(Pos2, Pos2)>,
+    before: Option<(TextureId, u64, Rect, f32)>,
+}
+
+/// Share the actual fitted pane rectangles with the optical sampler.
+pub(crate) fn split(ctx: &Context, left: Rect, right: Rect) {
+    ctx.data_mut(|d| d.insert_temp(id().with("split"), (left, right)));
 }
 
 impl Optics {
@@ -35,6 +41,7 @@ impl Optics {
             light: crate::v2::light(ctx),
             crop,
             guides,
+            before: None,
         }
     }
     fn matte(self) -> Color32 {
@@ -69,9 +76,7 @@ pub(crate) fn prepare(app: &crate::RpeApp, ctx: &Context, photo: bool) {
         return;
     }
     ctx.data_mut(|d| d.remove::<Tiles>(id()));
-    let ready = enabled(ctx)
-        && app.comparison().display() == crate::DisplayImage::After
-        && app.comparison().shell == crate::ComparisonShell::Single;
+    let ready = enabled(ctx);
     let preview = app.preview_state.preview();
     let Some(asset) = app
         .session
@@ -83,16 +88,39 @@ pub(crate) fn prepare(app: &crate::RpeApp, ctx: &Context, photo: bool) {
         return;
     };
     let version = app.develop.working_version.unwrap_or(-1);
-    let Some((tex, image)) = preview
+    let Some((tex, mut image)) = preview
         .texture_for(asset.id, version, &asset.path)
         .zip(crate::ui_preview::photo_rect(ctx))
     else {
         ctx.data_mut(|d| d.remove::<Frost>(id()));
         return;
     };
+    let mut optics = Optics::for_photo(app, ctx, image);
+    let compare = app.comparison();
+    let before = app.preview_state.before_preview();
+    let previous = compare
+        .needs_before()
+        .then(|| {
+            let tex = crate::develop_preview::native::comparison_texture(before)?;
+            let pixels = before.rgba_for(asset.id, version, &asset.path)?;
+            let (left, edge) = match compare.shell {
+                crate::ComparisonShell::Single => (image, image.right()),
+                crate::ComparisonShell::Wipe => {
+                    (image, image.left() + image.width() * compare.wipe)
+                }
+                crate::ComparisonShell::Split => {
+                    let (left, right) =
+                        ctx.data(|d| d.get_temp::<(Rect, Rect)>(id().with("split")))?;
+                    image = right;
+                    (left, left.right())
+                }
+            };
+            optics.before = Some((tex.id(), before.shown_generation(), left, edge));
+            Some(pixels)
+        })
+        .flatten();
     let screen = ctx.content_rect();
     let key = (tex.id(), preview.shown_generation(), image, screen);
-    let optics = Optics::for_photo(app, ctx, image);
     if ctx.data(|d| {
         d.get_temp::<Frost>(id())
             .is_some_and(|f| f.key == key && f.optics == optics)
@@ -100,7 +128,7 @@ pub(crate) fn prepare(app: &crate::RpeApp, ctx: &Context, photo: bool) {
         return;
     }
     if let Some((w, h, pixels)) = preview.rgba_for(asset.id, version, &asset.path) {
-        let map = sample(screen, image, w, h, pixels, optics);
+        let map = sample(screen, image, w, h, pixels, optics, previous);
         let texture = ctx.load_texture("Frost", map, egui::TextureOptions::LINEAR);
         ctx.data_mut(|d| {
             d.insert_temp(
@@ -115,75 +143,9 @@ pub(crate) fn prepare(app: &crate::RpeApp, ctx: &Context, photo: bool) {
     }
 }
 
-fn sample(
-    screen: Rect,
-    image: Rect,
-    w: usize,
-    h: usize,
-    pixels: &[u8],
-    optics: Optics,
-) -> egui::ColorImage {
-    let (nx, ny) = (96, 64);
-    let matte = optics.matte();
-    let mut map = egui::ColorImage::filled([nx, ny], matte);
-    let background = matte.to_array();
-    let inverse = optics
-        .crop
-        .map(|(r, angle)| (r, egui::emath::Rot2::from_angle(-angle.to_radians())));
-    let guides = optics
-        .guides
-        .map(|(a, b)| (a.lerp(b, 0.5), (b - a).normalized(), a.distance(b) * 0.5));
-    if w == 0 || h == 0 || pixels.len() < w * h * 4 {
-        return map;
-    }
-    let uv = egui::emath::RectTransform::from_to(
-        Rect::from_min_size(Pos2::ZERO, vec2(nx as f32, ny as f32)),
-        screen,
-    );
-    let texel = egui::emath::RectTransform::from_to(
-        image,
-        Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32)),
-    );
-    for y in 0..ny {
-        for x in 0..nx {
-            let p = uv * pos2(x as f32 + 0.5, y as f32 + 0.5);
-            let mut sum = [0u16; 3];
-            for offset in [vec2(-4., -4.), vec2(-4., 4.), vec2(4., -4.), vec2(4., 4.)] {
-                let point = p + offset;
-                let q = inverse.map_or(point, |(crop, rotation)| {
-                    crop.center() + rotation * (point - crop.center())
-                });
-                let value = if image.contains(q) {
-                    let at = texel * q;
-                    let i = ((at.y as usize).min(h - 1) * w + (at.x as usize).min(w - 1)) * 4;
-                    &pixels[i..i + 3]
-                } else {
-                    &background[..3]
-                };
-                for i in 0..3 {
-                    let v = u16::from(value[i]);
-                    sum[i] += if image.contains(q)
-                        && inverse.is_some_and(|(crop, _)| !crop.contains(point))
-                    {
-                        v * 155 / 255
-                    } else {
-                        v
-                    };
-                }
-            }
-            // Integrate thin guides analytically rather than sampling a
-            // one-pixel stroke that would shimmer as a handle moves.
-            let glow = guides.map_or(0., |(center, axis, half)| {
-                let along = (p - center).dot(axis).abs();
-                let distance = along.min((along - half).abs());
-                (1. - distance / 22.).max(0.) * if image.contains(p) { 0.025 } else { 0.012 }
-            });
-            let channel = |v: u16| egui::lerp((v / 4) as f32..=255., glow) as u8;
-            map[(x, y)] = Color32::from_rgb(channel(sum[0]), channel(sum[1]), channel(sum[2]));
-        }
-    }
-    map
-}
+#[path = "v2_frost_sample.rs"]
+mod sampler;
+use sampler::sample;
 
 pub(crate) fn backdrop(ctx: &Context, rect: Rect, radius: u8, alpha: f32) -> Option<Shape> {
     if !enabled(ctx) {
@@ -304,6 +266,35 @@ fn gallery(app: &crate::RpeApp, ctx: &Context) {
 }
 
 #[test]
+fn frosted_glass_samples_both_comparison_lanes() {
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(960., 640.));
+    let paint = |left: Rect, right: Rect, edge: f32| {
+        let optics = Optics {
+            before: Some((TextureId::User(2), 4, left, edge)),
+            ..Default::default()
+        };
+        sample(
+            screen,
+            right,
+            1,
+            1,
+            &[123, 1, 1, 255],
+            optics,
+            Some((2, 1, &[15, 1, 1, 255, 24, 1, 1, 255])),
+        )
+    };
+    let before = paint(screen, screen, screen.right());
+    assert_eq!(before[(80, 32)].r(), 24);
+    let wipe = paint(screen, screen, 480.);
+    assert_eq!(wipe[(20, 32)].r(), 15);
+    assert_eq!(wipe[(80, 32)].r(), 123);
+    let split = paint(screen.with_max_x(440.), screen.with_min_x(520.), 440.);
+    assert_eq!(split[(36, 32)].r(), 24);
+    assert_eq!(split[(48, 32)].r(), 33);
+    assert_eq!(split[(80, 32)].r(), 123);
+}
+
+#[test]
 fn backdrop_is_bounded_and_preserves_matte() {
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440., 960.));
     let map = sample(
@@ -313,6 +304,7 @@ fn backdrop_is_bounded_and_preserves_matte() {
         1,
         &[225, 130, 2, 255],
         Optics::default(),
+        None,
     );
     assert_eq!(map.size, [96, 64]);
     assert_eq!(map[(0, 0)], Color32::from_rgb(33, 33, 35));
@@ -323,7 +315,7 @@ fn backdrop_is_bounded_and_preserves_matte() {
 fn matte_diffuses_guides_and_rotation_preserves_the_image_center() {
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(960., 640.));
     let image = screen.shrink(120.);
-    let paint = |optics| sample(screen, image, 1, 1, &[212, 101, 29, 255], optics);
+    let paint = |optics| sample(screen, image, 1, 1, &[212, 101, 29, 255], optics, None);
     let guides = paint(Optics {
         guides: Some((pos2(100., 105.), pos2(100., 205.))),
         ..Default::default()

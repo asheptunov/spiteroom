@@ -10,7 +10,7 @@ use std::sync::{
 };
 pub(super) fn run_job(
     dir: &std::path::Path,
-    download: bool,
+    download: Option<super::Download>,
     cancel: Arc<AtomicBool>,
     image: (&[[f32; 3]], (usize, usize), DenoiseColor),
     gate: &DenoiseGate,
@@ -18,7 +18,7 @@ pub(super) fn run_job(
 ) -> Result<AiPlate, DenoiseFailure> {
     let (input, dims, color) = image;
     let canceled = || cancel.load(Ordering::Relaxed);
-    if download {
+    if let Some(request) = download {
         *gate.session.lock().map_err(|e| {
             DenoiseFailure::new(
                 "The denoise session could not be recovered.",
@@ -26,7 +26,10 @@ pub(super) fn run_job(
                 true,
             )
         })? = Default::default();
-        let total = denoise_store::download_bytes();
+        let total = match request {
+            super::Download::Model => denoise::GRAPH.bytes + denoise::WEIGHTS.bytes,
+            super::Download::Acceleration => denoise_store::download_bytes(),
+        };
         let mut previous = 0;
         for spec in [denoise::WEIGHTS, denoise::GRAPH] {
             if canceled() {
@@ -64,7 +67,7 @@ pub(super) fn run_job(
             previous += spec.bytes;
         }
         #[cfg(windows)]
-        if rpe_ai::rtx_store::eligible() {
+        if request == super::Download::Acceleration && rpe_ai::rtx_store::eligible() {
             rpe_ai::rtx_store::download(
                 dir,
                 |done, _| {
@@ -75,8 +78,9 @@ pub(super) fn run_job(
                 },
                 canceled,
             )
-            .map_err(|e| {
-                DenoiseFailure::download(
+            .map_err(|e| DenoiseFailure {
+                download: Some(super::Download::Acceleration),
+                ..DenoiseFailure::new(
                     "NVIDIA denoise acceleration could not be downloaded or verified.",
                     e,
                     true,

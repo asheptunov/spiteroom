@@ -95,7 +95,7 @@ struct Request {
     /// render abandons instead of finishing work nobody will show.
     cancel: Arc<AtomicBool>,
     retry_ai: bool,
-    download_ai: bool,
+    download_ai: Option<crate::denoise_job::Download>,
     cancel_ai: bool,
 }
 
@@ -193,7 +193,7 @@ struct PreviewStatus {
     error: Option<String>,
     denoise: DenoiseStatus,
     retry_ai: bool,
-    download_ai: bool,
+    download_ai: Option<crate::denoise_job::Download>,
     cancel_ai: bool,
     ai_gate: Arc<crate::denoise_job::DenoiseGate>,
 }
@@ -491,7 +491,7 @@ impl LivePreview {
     }
 
     /// Retry preparation without changing saved edits or adding an undo entry.
-    pub(crate) fn retry_denoise(&mut self, download: bool) {
+    pub(crate) fn retry_denoise(&mut self, download: Option<crate::denoise_job::Download>) {
         self.invalidate();
         self.status = PreviewStatus {
             retry_ai: true,

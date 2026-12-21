@@ -123,7 +123,7 @@ impl RpeApp {
             .set_shell(ComparisonShell::Single);
         self.preview_state.before_after_mut().toggled_before = false;
         self.catalog_flow.mask_entry = Some(self.develop.working().clone());
-        self.canvas = CanvasMode::Mask(MaskEdit {
+        self.canvas = CanvasMode::Mask(Box::new(MaskEdit {
             review: Default::default(),
             active: self.develop.working().masks.len().checked_sub(1),
             brush: BrushParams::default(),
@@ -134,7 +134,7 @@ impl RpeApp {
             handle_drag: None,
             body_drag: None,
             active_component: 0,
-        });
+        }));
     }
 
     pub(crate) fn exit_mask_mode(&mut self) {

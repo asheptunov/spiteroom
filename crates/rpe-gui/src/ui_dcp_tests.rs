@@ -42,7 +42,9 @@ fn setup() -> (TempDir, RpeApp, Vec<AssetId>, PathBuf) {
 }
 
 fn harness(app: RpeApp, file: Option<PathBuf>) -> Harness<'static, RpeApp> {
-    let mut h = Harness::new_ui_state(
+    // The animated Copy sections and profile dropdown can both change scrollbar
+    // visibility. Wait for layout to settle and still fail on a repaint loop.
+    let mut h = Harness::builder().with_max_steps(16).build_ui_state(
         move |ui, app: &mut RpeApp| {
             controls(app, ui, || file.clone());
             app.record_history(ui.ctx());
@@ -356,6 +358,9 @@ fn mixed_paste_skips_wrong_camera_and_v1_but_can_copy_sliders_alone() {
         transfer::run(h.state_mut(), &ctx, ids[0], true);
         h.run();
         if without_profile {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "Color")
+                .click();
+            h.run();
             h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Profile")
                 .click();
             h.run();

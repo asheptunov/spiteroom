@@ -268,7 +268,7 @@ fn spill(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
 
 // Only cover content that actually scrolled into the margin. Fade into the
 // workspace color, since the glass panel color leaves a visible band on it.
-fn fade_edges(ui: &egui::Ui, outer: egui::Rect, gap: f32, height: f32) {
+pub(crate) fn fade_edges(ui: &egui::Ui, outer: egui::Rect, gap: f32, height: f32) {
     if gap < 1. {
         return;
     }

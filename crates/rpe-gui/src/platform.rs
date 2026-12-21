@@ -252,6 +252,14 @@ pub fn open_url(url: &str) -> Result<(), String> {
 /// parent directory via the `open` crate's `xdg-open` shell-out. Returns an
 /// error string the caller can surface in the status line.
 pub fn reveal_path(path: &std::path::Path) -> Result<(), String> {
+    let absolute = std::path::absolute(path)
+        .map_err(|e| format!("Could not resolve {}. {e}", path.display()))?;
+    let path = absolute.as_path();
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("Could not find {}. {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a file.", path.display()));
+    }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
@@ -263,8 +271,9 @@ pub fn reveal_path(path: &std::path::Path) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path.display()))
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer.exe")
+            .raw_arg(explorer_selection(path)?)
             .spawn()
             .map(|_| ())
             .map_err(|e| format!("failed to reveal {}: {e}", path.display()))
@@ -273,5 +282,78 @@ pub fn reveal_path(path: &std::path::Path) -> Result<(), String> {
     {
         let dir = path.parent().unwrap_or(path);
         open::that(dir).map_err(|e| format!("failed to open {}: {e}", dir.display()))
+    }
+}
+
+// Explorer parses its own switch grammar. Command::arg quotes the *entire*
+// switch for a filename with spaces, but Explorer needs /select,"path".
+// Preserve the native filename, including names that cannot round-trip as UTF-8.
+#[cfg(windows)]
+fn explorer_selection(path: &std::path::Path) -> Result<std::ffi::OsString, String> {
+    use std::{
+        ffi::OsString,
+        os::windows::ffi::OsStrExt,
+        path::{Component, Prefix},
+    };
+    let invalid = || "File Explorer cannot select this path.".to_owned();
+    if !path.is_absolute() || path.as_os_str().encode_wide().any(|c| c == 34 || c == 0) {
+        return Err(invalid());
+    }
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return Err(invalid());
+    };
+    let mut normal = match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            PathBuf::from(format!("{}:\\", char::from(letter)))
+        }
+        Prefix::UNC(host, share) | Prefix::VerbatimUNC(host, share) => {
+            PathBuf::from(r"\\").join(host).join(share)
+        }
+        _ => return Err(invalid()),
+    };
+    for part in parts {
+        match part {
+            Component::RootDir | Component::CurDir => {}
+            Component::Normal(name) => normal.push(name),
+            _ => return Err(invalid()),
+        }
+    }
+    let mut arg = OsString::from("/select,\"");
+    arg.push(normal);
+    arg.push("\"");
+    Ok(arg)
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::*;
+    #[test]
+    fn reveal_rejects_missing_files_and_folders_before_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(reveal_path(&dir.path().join("DSC08132.ARW")).is_err());
+        assert!(reveal_path(dir.path()).is_err());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn explorer_quotes_only_the_filename_and_handles_extended_paths() {
+        for (input, expected) in [
+            (
+                r"H:/Photos to cull/DSC08132.ARW",
+                r#"/select,"H:\Photos to cull\DSC08132.ARW""#,
+            ),
+            (
+                r"\\?\H:\Photos\IMG, 5.arw",
+                r#"/select,"H:\Photos\IMG, 5.arw""#,
+            ),
+            (
+                r"\\?\UNC\NAS\Photos\東京 1.arw",
+                r#"/select,"\\NAS\Photos\東京 1.arw""#,
+            ),
+            (r"\\NAS\Photos\img.arw", r#"/select,"\\NAS\Photos\img.arw""#),
+        ] {
+            assert_eq!(explorer_selection(input.as_ref()).unwrap(), expected);
+        }
+        assert!(explorer_selection(r#"H:\Photos\a"b.arw"#.as_ref()).is_err());
     }
 }

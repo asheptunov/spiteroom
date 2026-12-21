@@ -57,56 +57,25 @@ struct Actions {
     pick: bool,
     import: bool,
 }
+#[path = "ui_import_folders.rs"]
+mod tree;
+
 fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions) {
     v2::section(ui, "Source", true, |ui| {
-        if ui.button("Choose folder…").clicked() {
-            a.pick = true;
-        }
-        let r = ui.add(
-            v2::field(&mut ov.dir)
-                .hint_text("Folder path")
-                .desired_width(ui.available_width() - 24.),
-        );
-        if r.changed() {
+        let (browse, response) = tree::path_row(ui, &mut ov.dir, "Source folder");
+        a.pick = browse;
+        if response.changed() {
             drop::reset(ui.ctx());
             ov.scanned = false;
             ov.rows.clear();
             ov.error = None;
         }
-        a.scan |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        a.scan |= response.lost_focus() && !ov.scanned && !ov.dir.trim().is_empty();
         a.scan |= v2::toggle(ui, &mut ov.recursive, "Include subfolders").changed()
             && (ov.scanned || !ov.dir.is_empty());
-        a.scan |= ui.button("Scan").clicked();
+        tree::source(ui, ov, false);
     });
     v2::section(ui, "Destination", true, |ui| {
-        if !ov.copy {
-            ui.label("Add uses the original location. Choose Copy in Import options to set a destination.");
-            return;
-        }
-        if ui.button("Choose destination…").clicked() {
-            if let Some(dir) = platform::pick_folder() {
-                ov.copy_dest = dir.display().to_string();
-            }
-        }
-        ui.add(
-            v2::field(&mut ov.copy_dest)
-                .hint_text("Destination folder")
-                .desired_width(ui.available_width() - 24.),
-        );
-        v2::toggle(ui, &mut ov.dated, "Dated subfolders");
-    });
-}
-fn warning(ui: &mut Ui, ov: &ImportOverlay) {
-    if ov.extract_frames && ov.rolls == rpe_catalog::RollPolicy::Unpack {
-        if ov.copy {
-            ui.small("Separate DNGs need extra space. Copy keeps your original bursts.");
-        } else {
-            ui.colored_label(ui.visuals().error_fg_color,"After verifying the DNGs, Spiteroom will move the original bursts to the Trash or Recycle Bin. Choose Copy to keep them.");
-        }
-    }
-}
-fn options(ui: &mut Ui, ov: &mut ImportOverlay) {
-    v2::section(ui, "Files", true, |ui| {
         ui.horizontal(|ui| {
             ui.label("File handling");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -124,10 +93,30 @@ fn options(ui: &mut Ui, ov: &mut ImportOverlay) {
                     });
             });
         });
-        if ov.copy && ov.copy_dest.trim().is_empty() {
-            ui.label("Choose a destination in Folders.");
+
+        if !ov.copy {
+            tree::source(ui, ov, true);
+            return;
         }
+        if tree::path_row(ui, &mut ov.copy_dest, "Destination folder").0 {
+            if let Some(dir) = platform::pick_folder() {
+                ov.copy_dest = dir.display().to_string();
+            }
+        }
+        v2::toggle(ui, &mut ov.dated, "Dated subfolders");
+        tree::destination(ui, ov);
     });
+}
+fn warning(ui: &mut Ui, ov: &ImportOverlay) {
+    if ov.extract_frames && ov.rolls == rpe_catalog::RollPolicy::Unpack {
+        if ov.copy {
+            ui.small("Separate DNGs need extra space. Copy keeps your original bursts.");
+        } else {
+            ui.colored_label(ui.visuals().error_fg_color,"After verifying the DNGs, Spiteroom will move the original bursts to the Trash or Recycle Bin. Choose Copy to keep them.");
+        }
+    }
+}
+fn options(ui: &mut Ui, ov: &mut ImportOverlay) {
     v2::section(ui, "Frames", true, |ui| {
         ui.horizontal(|ui| {
             ui.label("RAW bursts");
@@ -217,12 +206,19 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
     let back = ui_settings_overlay::page(ctx, &title, |ui| {
         let outer = ctx.content_rect();
         let inner = v2_glass::inset(outer, true);
+        let mut viewport = inner;
+        let mut pad = 0.;
+        if !ov.rows.is_empty() && ov.error.is_none() {
+            viewport.min.y = ui.max_rect().top();
+            viewport.max.y = ui.max_rect().bottom();
+            pad = (inner.top() - viewport.top()).clamp(0., viewport.height().max(0.) * 0.3);
+        }
         let mut grid = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("import grid")
-                .max_rect(inner),
+                .max_rect(viewport),
         );
-        grid.set_clip_rect(inner);
+        grid.set_clip_rect(viewport);
         if let Some(e) = &ov.error {
             grid.colored_label(
                 grid.visuals().error_fg_color,
@@ -237,7 +233,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
                 })
             });
         } else {
-            tiles::grid(&mut grid, ov, &mut app.thumbs);
+            tiles::grid(&mut grid, ov, &mut app.thumbs, pad);
         }
         let mut lenses = ui.new_child(
             egui::UiBuilder::new()

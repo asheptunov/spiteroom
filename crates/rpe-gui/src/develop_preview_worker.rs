@@ -124,7 +124,7 @@ pub(super) fn worker_loop_cached(
             caches.ai.cancel();
         }
         req.retry_ai = false;
-        req.download_ai = false;
+        req.download_ai = None;
         req.cancel_ai = false;
         latest = Some(req.clone());
 

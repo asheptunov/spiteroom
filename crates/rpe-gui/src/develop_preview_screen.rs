@@ -93,7 +93,7 @@ mod tests {
         assert!(lane.rgba_for(1, 1, path).is_none());
         let managed = requests.recv().unwrap();
         assert!(managed.screen.is_some());
-        lane.retry_denoise(false);
+        lane.retry_denoise(None);
         update(&mut lane);
         assert!(requests.recv().unwrap().screen.is_some());
         set_screen(&mut lane, None);

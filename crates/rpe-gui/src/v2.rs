@@ -9,7 +9,7 @@ pub(crate) mod actions;
 mod controls;
 #[path = "v2_section.rs"]
 mod sections;
-pub(crate) use sections::{section, settle_scroll};
+pub(crate) use sections::{section, section_action, settle_scroll};
 #[path = "v2_lenses.rs"]
 pub(crate) mod lenses;
 #[path = "v2_material.rs"]
@@ -20,7 +20,7 @@ pub(crate) use material::{appearance, glass_color, instant, light, motion};
 mod navigation;
 #[path = "v2_theme.rs"]
 mod theme;
-pub(crate) use controls::{dropdown, icon, import_check, labeled_dropdown, toggle};
+pub(crate) use controls::{dropdown, icon, import_branch, import_check, labeled_dropdown, toggle};
 #[path = "v2_segments.rs"]
 mod segments;
 pub(crate) use segments::{channels, segment, segment_icons};
@@ -278,7 +278,6 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     utility.spacing_mut().interact_size.y = 38.;
     utility.spacing_mut().item_spacing.x = 5.;
     app.file_menu(&mut utility);
-    app.tasks_strip(&mut utility);
     let key = Id::new("gallery status");
     let now = ui.input(|i| i.time);
     let since = ui.ctx().data_mut(|d| {

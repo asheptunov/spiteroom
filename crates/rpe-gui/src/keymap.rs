@@ -24,7 +24,7 @@ const BACKUP_EXT: &str = "bak";
 /// A file's schema tells load which defaults the user has actually seen, so a
 /// default shipped after they saved can yield to their own binding instead of
 /// invalidating the whole file (#420).
-const CONFIG_SCHEMA: u32 = 4;
+const CONFIG_SCHEMA: u32 = 5;
 
 /// Key binding ids that were given a *default key* after a given schema,
 /// newest first. A file at schema `n` has never shown the user any id listed
@@ -35,6 +35,7 @@ const CONFIG_SCHEMA: u32 = 4;
 /// contend for a key, so they do not belong here — `develop.label-purple` and
 /// `develop.label-none` arrived with these but have no default.
 const BINDINGS_SINCE: &[(u32, &[&str])] = &[
+    (5, &["develop.finish-mask"]),
     (4, &["app.copy-edits", "app.paste-edits"]),
     (
         3,
@@ -89,6 +90,7 @@ pub enum Action {
     CropFlipRatio,
     EnterCropMode,
     ToggleMaskMode,
+    FinishMask,
     NavigatePrevious,
     NavigateNext,
     InterfaceLarger,
@@ -142,6 +144,7 @@ impl Action {
             Action::CropFlipRatio => "Flip crop ratio".into(),
             Action::EnterCropMode => "Enter crop mode".into(),
             Action::ToggleMaskMode => "Toggle masking".into(),
+            Action::FinishMask => "Finish masking".into(),
             Action::NavigatePrevious => "Previous photo".into(),
             Action::NavigateNext => "Next photo".into(),
             Action::InterfaceLarger => "Increase interface size".into(),
@@ -198,6 +201,7 @@ impl Action {
                 InputContext::Crop
             }
             Action::EnterCropMode
+            | Action::FinishMask
             | Action::ToggleMaskMode
             | Action::NavigatePrevious
             | Action::NavigateNext
@@ -225,6 +229,7 @@ impl fmt::Display for Action {
             Action::CropCancel => f.write_str("crop-cancel"),
             Action::CropFlipRatio => f.write_str("crop-flip-ratio"),
             Action::EnterCropMode => f.write_str("enter-crop"),
+            Action::FinishMask => f.write_str("finish-mask"),
             Action::ToggleMaskMode => f.write_str("toggle-mask"),
             Action::NavigatePrevious => f.write_str("previous-photo"),
             Action::NavigateNext => f.write_str("next-photo"),
@@ -273,6 +278,7 @@ impl FromStr for Action {
             "crop-cancel" => return Ok(Action::CropCancel),
             "crop-flip-ratio" => return Ok(Action::CropFlipRatio),
             "enter-crop" => return Ok(Action::EnterCropMode),
+            "finish-mask" => return Ok(Action::FinishMask),
             "toggle-mask" => return Ok(Action::ToggleMaskMode),
             "previous-photo" => return Ok(Action::NavigatePrevious),
             "next-photo" => return Ok(Action::NavigateNext),
@@ -839,6 +845,12 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::Develop,
         action: Action::ClipToggle,
         default: None,
+    },
+    KeyBindingDef {
+        id: "develop.finish-mask",
+        context: InputContext::Develop,
+        action: Action::FinishMask,
+        default: Some(Chord::key(Key::Enter)),
     },
     KeyBindingDef {
         id: "crop.commit",

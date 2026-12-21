@@ -24,13 +24,19 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             !gallery || rpe_ai::denoise_store::present(&rpe_ai::denoise_store::models_dir());
 
         let mut retry_denoise = false;
-        ui.add_enabled_ui(installed || w.ai_denoise.enabled, |ui| {
+        ui.horizontal(|ui| {
+            if gallery {
+                let bytes = rpe_ai::denoise::GRAPH.bytes + rpe_ai::denoise::WEIGHTS.bytes;
+                crate::ui_progress::info(ui,&format!("The first time you turn on AI noise reduction, Spiteroom downloads a model ({} MB). Your photos stay on this computer.", bytes.div_ceil(1_000_000)));
+            }
+            ui.vertical(|ui| {
             let response = crate::v2::toggle(ui, &mut w.ai_denoise.enabled, "Denoise");
             edited |= response.changed();
             retry_denoise = response.changed() && w.ai_denoise.enabled;
             if retry_denoise && w.ai_denoise.amount == 0. {
                 w.ai_denoise.amount = d.ai_denoise.amount;
             }
+            });
         });
         ui.add_enabled_ui(
             !gallery
@@ -59,9 +65,14 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
         } else {
             denoise_status.clone()
         };
-        denoise_preview::controls(ui, &denoise_status);
-        let mut download_denoise = false;
-        if let Some((caption, download)) = action(&denoise_status, installed) {
+        if !gallery || matches!(denoise_status, DenoiseStatus::Unavailable(_)) {
+            denoise_preview::controls(ui, &denoise_status);
+        }
+        let mut download_denoise = first_download(retry_denoise, installed);
+        let mut acceleration = false;
+        if let Some((caption, download)) =
+            action(&denoise_status, installed).filter(|(label, _)| !gallery || *label != "Download")
+        {
             use crate::v2::actions::{action, Symbol};
             if action(
                 ui,
@@ -74,6 +85,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             )
             .clicked()
             {
+                acceleration = matches!(&denoise_status, DenoiseStatus::Unavailable(e) if e.download==Some(crate::denoise_job::Download::Acceleration));
                 download_denoise = download;
                 retry_denoise = !download;
             }
@@ -86,9 +98,11 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             }
         }
         if installed {
-            download_denoise |= denoise_preview::acceleration_download(ui, &denoise_status);
+            acceleration |= denoise_preview::acceleration_download(ui, &denoise_status);
         }
-        let cancel_denoise = denoise_preview::running(&denoise_status)
+        download_denoise |= acceleration;
+        let cancel_denoise = !gallery
+            && denoise_preview::running(&denoise_status)
             && ui
                 .button(
                     if matches!(denoise_status, DenoiseStatus::Downloading { .. }) {
@@ -108,7 +122,11 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
         if retry_denoise || download_denoise {
             app.preview_state
                 .preview_mut()
-                .retry_denoise(download_denoise);
+                .retry_denoise(if acceleration {
+                    Some(crate::denoise_job::Download::Acceleration)
+                } else {
+                    download_denoise.then_some(crate::denoise_job::Download::Model)
+                });
         }
         if cancel_denoise {
             app.preview_state.preview_mut().cancel_denoise();
@@ -132,7 +150,7 @@ fn attempt(app: &RpeApp) -> egui::Id {
         app.develop.working_version,
     ))
 }
-fn status(app: &RpeApp) -> DenoiseStatus {
+pub(crate) fn status(app: &RpeApp) -> DenoiseStatus {
     app.develop
         .working_id
         .and_then(|id| {
@@ -169,7 +187,9 @@ fn action(status: &DenoiseStatus, installed: bool) -> Option<(&'static str, bool
     match status {
         DenoiseStatus::NeedsDownload => Some(("Download", true)),
         DenoiseStatus::Canceled if !installed => Some(("Download", true)),
-        DenoiseStatus::Unavailable(e) if e.download || !installed => Some(("Retry download", true)),
+        DenoiseStatus::Unavailable(e) if e.download.is_some() || !installed => {
+            Some(("Retry download", true))
+        }
         DenoiseStatus::Unavailable(e) if e.retryable => Some(("Retry denoise", false)),
         _ => None,
     }
@@ -187,4 +207,16 @@ fn retry_matches_the_stage() {
         action(&DenoiseStatus::Canceled, false),
         Some(("Download", true))
     );
+}
+
+fn first_download(turned_on: bool, installed: bool) -> bool {
+    turned_on && !installed
+}
+
+#[test]
+fn only_an_explicit_enable_requests_a_missing_model() {
+    assert!(first_download(true, false));
+    assert!(!first_download(false, false));
+    assert!(!first_download(true, true));
+    assert!(!first_download(false, true));
 }

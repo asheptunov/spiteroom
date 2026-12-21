@@ -48,7 +48,7 @@ pub(crate) enum CanvasMode {
     /// Active masking-mode session (Develop only), toggled with `M`. While
     /// present a primary drag on the photo paints the active local-adjustment
     /// mask instead of panning.
-    Mask(MaskEdit),
+    Mask(Box<MaskEdit>),
     Versions,
 }
 

@@ -52,8 +52,8 @@ impl RpeApp {
             let gallery = crate::v2::enabled(ui.ctx());
             let mut properties = |ui: &mut egui::Ui| {
                 // --- component list (Lightroom's combine model) ---
-                ui.strong(if gallery { "Combine" } else { "Components" });
-                if !gallery || ncomp > 1 {
+                if !gallery {
+                    ui.strong("Components");
                     ui.horizontal_wrapped(|ui| {
                         for c in 0..ncomp {
                             let comp = &self.develop.working().masks[idx].components[c];
@@ -72,29 +72,44 @@ impl RpeApp {
                         }
                     });
                 }
-                // Each operation is a compact menu whose choices create a component
-                // with that operation preset. This keeps the Lightroom workflow
-                // discoverable without expanding the panel by one row per operation.
-                let mut menus = |ui: &mut egui::Ui| {
-                    for op in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
-                        if let Some(action) = self.component_operation_menu(
-                            ui,
-                            idx,
-                            op,
-                            subject_input.clone(),
-                            subject_busy,
-                            gallery,
-                        ) {
-                            comp_action = Some(action);
-                        }
-                    }
-                };
-                if gallery {
-                    ui.horizontal_wrapped(menus);
+                // New components default to Add. A non-base component owns the
+                // operation on all coverage accumulated before that component.
+                let operations: &[_] = if gallery {
+                    &[CombineOp::Add]
                 } else {
-                    menus(ui);
+                    &[CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect]
+                };
+                for &op in operations {
+                    if let Some(action) = self.component_operation_menu(
+                        ui,
+                        idx,
+                        op,
+                        subject_input.clone(),
+                        subject_busy,
+                        gallery,
+                    ) {
+                        comp_action = Some(action);
+                    }
                 }
-                if ncomp > 1 && ui.button("Remove component").clicked() {
+                if gallery && ci > 0 {
+                    let op = &mut self.develop.working_mut().masks[idx].components[ci].op;
+                    ui.strong("Combine");
+                    if let Some(next) = crate::v2::segment_icons(
+                        ui,
+                        ui.id().with("component operation"),
+                        *op,
+                        &[
+                            (CombineOp::Add, "Add"),
+                            (CombineOp::Subtract, "Subtract"),
+                            (CombineOp::Intersect, "Intersect"),
+                        ],
+                        Some(crate::app_mask::draw_operation),
+                    ) {
+                        changed |= *op != next;
+                        *op = next;
+                    }
+                }
+                if !gallery && ncomp > 1 && ui.button("Remove component").clicked() {
                     comp_action = Some(ComponentAction::Delete);
                 }
                 changed |= slider(
@@ -121,6 +136,9 @@ impl RpeApp {
             }
 
             if changed {
+                if let Some(edit) = self.mask_edit_mut() {
+                    edit.overlay = None;
+                }
                 self.stage_working(DevelopAction::Mask);
             }
 
@@ -151,7 +169,7 @@ impl RpeApp {
     ) -> bool {
         let mut changed = false;
         if ci < ncomp {
-            if ci > 0 {
+            if ci > 0 && !crate::v2::enabled(ui.ctx()) {
                 let mut op = self.develop.working().masks[idx].components[ci].op;
                 crate::v2::labeled_dropdown("Combine")
                     .selected_text(combine_op_label(op))
@@ -177,11 +195,13 @@ impl RpeApp {
             }
 
             if crate::v2::enabled(ui.ctx()) {
-                let title =
-                    geometry_label(&self.develop.working().masks[idx].components[ci].geometry);
-                crate::v2::section(ui, &format!("{title} properties"), true, |ui| {
-                    changed |= self.mask_tool_controls(ui, idx, ci, fine);
-                });
+                let geometry = &self.develop.working().masks[idx].components[ci].geometry;
+                if !matches!(geometry, MaskGeometry::Raster { .. }) {
+                    let title = geometry_label(geometry);
+                    crate::v2::section(ui, &format!("{title} properties"), true, |ui| {
+                        changed |= self.mask_tool_controls(ui, idx, ci, fine);
+                    });
+                }
             } else {
                 changed |= self.mask_tool_controls(ui, idx, ci, fine);
             }

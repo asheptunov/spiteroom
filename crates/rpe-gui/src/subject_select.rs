@@ -100,15 +100,10 @@ impl AiTarget {
     /// Hover text explaining what the entry selects.
     pub fn tooltip(self) -> &'static str {
         match self {
-            AiTarget::Subject => {
-                "Select the photo's subject automatically (downloads a model on first use)"
-            }
-            AiTarget::Background => {
-                "Select everything except the subject — the complement of Subject (same model). \
-                 Unlike Lightroom, this is the complement of the detected subject only, not of people."
-            }
+            AiTarget::Subject => "Select the main subject in the photo",
+            AiTarget::Background => "Select everything outside the detected subject",
             AiTarget::Semantic(t) => match t {
-                rpe_ai::SemanticTarget::Sky => "Select the sky (downloads a scene model on first use)",
+                rpe_ai::SemanticTarget::Sky => "Select the sky",
                 rpe_ai::SemanticTarget::Vegetation => "Select trees, grass, and plants",
                 rpe_ai::SemanticTarget::Water => "Select water, sea, river, and lake",
                 rpe_ai::SemanticTarget::Building => "Select buildings and houses",
@@ -201,6 +196,13 @@ pub struct SubjectSelector {
 impl SubjectSelector {
     pub fn is_busy(&self) -> bool {
         self.in_flight.is_some()
+    }
+
+    pub(crate) fn download_progress(&self) -> Option<(u64, u64)> {
+        match self.phase.filter(|_| self.is_busy())? {
+            SubjectPhase::Fetching { downloaded, total } if total > 0 => Some((downloaded, total)),
+            _ => None,
+        }
     }
 
     /// The current phase's status line, while busy.
