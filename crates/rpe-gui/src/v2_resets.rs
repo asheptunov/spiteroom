@@ -54,6 +54,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.spatial_dehaze != d.spatial_dehaze
         || w.color_grade != d.color_grade
         || w.profile != d.profile
+        || w.working_space != d.working_space
         || w.dcp_camera_tone != d.dcp_camera_tone
         || w.white_balance != d.white_balance;
     if let Some(e) = app.mask_edit() {
@@ -357,10 +358,13 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
 }
 
 #[cfg(test)]
+#[path = "v2_resets_panel.rs"]
+mod panel;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::smoke_helpers::app_in_develop;
-    use egui_kittest::{kittest::Queryable, Harness};
 
     #[test]
     fn reset_availability_tracks_active_edits() {
@@ -376,30 +380,6 @@ mod tests {
         availability(&app, &ctx);
         assert!(!enabled(Side::Versions));
     }
-    #[test]
-    fn panel_reset_requires_confirmation_and_keeps_other_sections() {
-        let (mut app, _) = app_in_develop();
-        app.develop.working_mut().exposure = 1.;
-        app.develop.working_mut().luma_nr = 12.;
-        let mut h = Harness::new_ui_state(
-            |ui, app: &mut RpeApp| {
-                header(ui, Side::Right);
-                confirm(app, ui.ctx());
-            },
-            app,
-        );
-        h.run();
-        for choice in ["Cancel", "Confirm reset"] {
-            h.get_by_label("Reset").click();
-            h.run();
-            assert_eq!(h.state().develop.working().exposure, 1.);
-            h.get_by_label(choice).click();
-            h.run();
-        }
-        assert_eq!(h.state().develop.working().exposure, 0.);
-        assert_eq!(h.state().develop.working().luma_nr, 12.);
-    }
-
     #[test]
     fn edge_demosaic_is_a_detail_setting() {
         let (mut app, _) = app_in_develop();

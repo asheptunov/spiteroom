@@ -8,6 +8,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- Develop: Preserve more color in bright, saturated areas by turning on ProPhoto RGB with the Linear profile in V2.
 - Develop: In V2, import a DCP profile and apply it to photos taken with the matching camera model.
 - Develop: Preview colors with your display’s profile and soft proofing, then convert JPEGs to the proof profile and embed it in Export.
 - Develop: In V2, Color noise reduction limits color casts in shadows, Color Detail preserves fine edges and Color Smoothness reduces larger patches of color noise.

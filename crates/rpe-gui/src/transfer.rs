@@ -69,6 +69,18 @@ impl Recipe {
                 .enumerate()
                 .any(|(i, label)| *label == name && self.selected & (1 << i) != 0)
         };
+        if selected("Profile") {
+            // Choosing a different profile also clears a previous wide edit.
+            // Copying Linear to V1 never opts the destination into V2.
+            let space = if self.source.uses_wide_linear()
+                && to.process_version == rpe_core::ProcessVersion::V2
+            {
+                self.source.working_space
+            } else {
+                rpe_core::color::WorkingSpace::LinearSrgb
+            };
+            to.set_working_space(space);
+        }
         if selected("Manual noise reduction")
             || (selected("Masks and local edits")
                 && to.masks.iter().any(|mask| mask.adjustments.noise > 0.))

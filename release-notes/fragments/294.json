@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "294",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Preserve more color in bright, saturated areas by turning on ProPhoto RGB with the Linear profile in V2."
+}

@@ -80,6 +80,69 @@ fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
 }
 
 #[test]
+fn working_space_survives_reopen_copy_snapshot_and_history() {
+    use rpe_core::{color::WorkingSpace, Profile};
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("wide.rpedb");
+    let cat = Catalog::open(&path).unwrap();
+    let (asset, version) = insert(&cat, "wide");
+    let mut edit = cat.upgrade_process(version).unwrap().unwrap().develop;
+    edit.set_profile(Profile::Linear);
+    let save = |edit: &DevelopSettings| {
+        cat.commit_develop(version, edit, DevelopAction::Auto)
+            .unwrap()
+            .unwrap()
+    };
+    let linear = save(&edit);
+    assert_eq!(linear.action_key, "profile");
+    edit.set_working_space(WorkingSpace::LinearProPhoto);
+    let wide = save(&edit);
+    assert_eq!(wide.action_key, "working_space");
+    assert_eq!(wide.label, "Working space changed to ProPhoto RGB");
+    let snap = cat
+        .create_snapshot(version, rpe_catalog::SnapshotSource::Current, "wide")
+        .unwrap();
+    let copy = cat.create_develop_version(asset).unwrap();
+    drop(cat);
+    let cat = Catalog::open(&path).unwrap();
+    assert_eq!(cat.primary_version(asset).unwrap().develop, edit);
+    assert_eq!(
+        cat.develop_versions(asset)
+            .unwrap()
+            .into_iter()
+            .find(|v| v.id == copy.id)
+            .unwrap()
+            .develop,
+        edit
+    );
+    edit.set_working_space(WorkingSpace::LinearSrgb);
+    let srgb = cat
+        .commit_develop(version, &edit, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    assert_eq!(srgb.action_key, "working_space");
+    assert_eq!(srgb.label, "Working space changed to sRGB");
+    let mut restored = cat.restore_snapshot(version, snap.id).unwrap().develop;
+    assert!(restored.uses_wide_linear());
+    restored.set_profile(Profile::Camera);
+    let camera = cat
+        .commit_develop(version, &restored, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    assert_eq!(camera.action_key, "profile");
+    assert_eq!(camera.develop.version, 1);
+    assert!(cat
+        .restore_history(version, wide.id)
+        .unwrap()
+        .develop
+        .uses_wide_linear());
+    assert_eq!(
+        cat.restore_history(version, linear.id).unwrap().develop,
+        edit
+    );
+}
+
+#[test]
 fn edge_demosaic_round_trips_through_history_reopen_and_restore() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("detail.rpedb");
@@ -151,6 +214,17 @@ fn unknown_process_cannot_be_overwritten_or_copied() {
     next.upgrade_process();
     next.set_adaptive_tone(true);
     verify_unsupported_recipe(next.to_json().unwrap().replace("local_contrast", "future"));
+}
+
+#[test]
+fn working_space_unknown_or_incompatible_settings_cannot_be_overwritten() {
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    edit.set_profile(rpe_core::Profile::Linear);
+    edit.set_working_space(rpe_core::color::WorkingSpace::LinearProPhoto);
+    let saved = edit.to_json().unwrap();
+    verify_unsupported_recipe(saved.replace("linear_prophoto", "future_space"));
+    verify_unsupported_recipe(saved.replace(r#""profile":"linear""#, r#""profile":"camera""#));
 }
 
 fn verify_unsupported_recipe(future: String) {

@@ -1,4 +1,5 @@
-//! Opt-in, headless linear ProPhoto trial. No persisted setting selects this path.
+//! Shared SDR gamut mapping and explicit, headless ProPhoto comparisons.
+//! V2 Linear uses the same radial mapping with its own highlight response.
 //! See documentation/render-pipeline.md for limitations and the output mapping.
 
 use super::*;
@@ -52,7 +53,7 @@ pub fn compress_output(prophoto: [f32; 3]) -> Result<Mapped> {
     compress(prophoto, 0.9, 0.85, f64::max)
 }
 
-fn compress(
+pub(super) fn compress(
     prophoto: [f32; 3],
     white_knee: f64,
     chroma_knee: f64,
@@ -136,7 +137,11 @@ impl<'a> Pipeline<'a> {
         let inverse = color::invert3(&t).expect("fixed ProPhoto primaries");
         // C maps camera to sRGB, M is the fitted look in sRGB. Precompose
         // (T⁻¹ M T)(T⁻¹ C) = T⁻¹ (M C). No intermediate gamut mapping.
-        let camera_to_wide = color::mat3_mul(&inverse, &base.cam2rgb);
+        let camera_to_wide = if base.working_space == WIDE {
+            base.cam2rgb
+        } else {
+            color::mat3_mul(&inverse, &base.cam2rgb)
+        };
         let y_weights = color::mat3_mul(&color::SRGB_TO_XYZ_D65, &t)[1];
         Ok(Some(Self {
             base,

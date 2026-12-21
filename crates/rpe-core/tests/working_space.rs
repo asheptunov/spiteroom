@@ -1,4 +1,4 @@
-//! Reference colors for the V1 and experimental wide-gamut transforms.
+//! Reference colors for V1, V2 Linear and the separate wide-gamut comparisons.
 
 use rpe_core::{
     color::{self, mat3_apply, WorkingSpace},
@@ -298,11 +298,14 @@ fn calibrated_camera_is_an_explicit_per_call_v2_trial() {
 fn calibrated_camera_trial_rejects_unsupported_edits_and_honors_cancellation() {
     let cpu = CpuRenderer::default();
     let raw = bayer_colorchecker();
-    let head = cpu
-        .working_image(&raw, &RenderParams::full(), None)
-        .unwrap();
     let mut edit = DevelopSettings::default();
     edit.upgrade_process();
+    let head = cpu
+        .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
+        .unwrap();
+    assert!(wide::render_camera_working(&cpu, &head, &raw, &edit, None)
+        .unwrap()
+        .is_some());
     let cancel = std::sync::atomic::AtomicBool::new(true);
     assert!(
         wide::render_camera_working(&cpu, &head, &raw, &edit, Some(&cancel))
@@ -438,4 +441,78 @@ fn gamut_mapping_preserves_linear_hue_and_luminance_at_both_bounds() {
     for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         assert_eq!(WIDE.encode_srgb([v, 0.1, 0.2]), [0.; 3]);
     }
+}
+
+#[test]
+fn wide_linear_uses_the_selected_space_only_for_opted_in_v2_linear_edits() {
+    let cpu = CpuRenderer::default();
+    let raw = bayer_colorchecker();
+    let params = RenderParams {
+        downsample: 4,
+        region: None,
+    };
+    let head = cpu.working_image(&raw, &params, None).unwrap();
+    let render = |s: &DevelopSettings| {
+        cpu.render_working_checked(&head, &raw, s, None)
+            .unwrap()
+            .unwrap()
+            .rgba
+    };
+    let mut s = DevelopSettings {
+        profile: Profile::Linear,
+        color_nr: 0.,
+        ..Default::default()
+    };
+    s.sharpen.amount = 0.;
+    let legacy = render(&s);
+    assert!(!s.set_working_space(WIDE));
+    assert_eq!(legacy, render(&s));
+    s.upgrade_process();
+    let ordinary = render(&s);
+    assert_eq!(ordinary, legacy);
+    assert!(s.set_working_space(WIDE));
+    let actual = render(&s);
+    assert_ne!(actual, ordinary);
+    let matrix = WIDE.camera_matrix(&raw.metadata.color_matrix);
+    for (cam, pixel) in head.camera_rgb().iter().zip(actual.chunks_exact(4)) {
+        let wide_rgb = mat3_apply(&matrix, *cam);
+        // Gamut compression must preserve the target display luminance.
+        // Compare the rendered chart against independently rolled D65 Y,
+        // allowing for the final eight-bit rounding.
+        let rgb = WIDE.to_linear_srgb(wide_rgb);
+        let y = mat3_apply(&color::SRGB_TO_XYZ_D65, rgb)[1];
+        let d = (y - 0.825).max(0.);
+        let target = y.min(0.825) + d / (1. + d / 0.175);
+        let actual_rgb = std::array::from_fn(|i| color::srgb_linearize(f32::from(pixel[i]) / 255.));
+        let actual_y = mat3_apply(&color::SRGB_TO_XYZ_D65, actual_rgb)[1];
+        assert!((actual_y - target).abs() < 0.0045);
+        if rgb.iter().all(|&v| v > 0.15 && v < 0.65) {
+            for (v, code) in rgb.into_iter().zip(pixel) {
+                assert!((color::srgb_gamma(v) * 255. - f32::from(*code)).abs() <= 0.51);
+            }
+        }
+    }
+    let scalar = wide::Pipeline::prepare(&cpu, &head, &raw, &s, None)
+        .unwrap()
+        .unwrap();
+    // The explicit scalar experiment also accepts this head. It must not
+    // transform the camera matrix into ProPhoto a second time.
+    close(
+        scalar.working_pixel(0, 0, head.camera_rgb()[0]),
+        mat3_apply(&matrix, head.camera_rgb()[0]),
+    );
+    assert_eq!(actual, cpu.render(&raw, &s, &params).unwrap().image.rgba);
+    s.saturation = -100.;
+    s.vibrance = -100.;
+    for p in render(&s).chunks_exact(4) {
+        assert_eq!(p, &[p[0], p[0], p[0], 255]);
+    }
+    s.saturation = 0.;
+    s.vibrance = 0.;
+    assert!(s.set_working_space(WorkingSpace::LinearSrgb));
+    assert_eq!(ordinary, render(&s));
+    s.set_profile(Profile::Camera);
+    let camera = render(&s);
+    assert!(!s.set_working_space(WIDE));
+    assert_eq!(camera, render(&s));
 }

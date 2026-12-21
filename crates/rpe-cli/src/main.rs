@@ -992,10 +992,10 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             if upgrade_v2 {
                 d.upgrade_process();
             }
-            v2.apply(&mut d)?;
             if let Some(p) = profile {
                 d.set_profile(p);
             }
+            v2.apply(&mut d)?;
             if dcp.is_some() || camera_tone == Some(true) {
                 if d.process_version != rpe_core::ProcessVersion::V2 {
                     anyhow::bail!(

@@ -32,6 +32,37 @@ fn edge_demosaic_pastes_only_between_v2_versions() {
 }
 
 #[test]
+fn working_space_travels_with_profile_and_never_upgrades_v1() {
+    use rpe_core::color::WorkingSpace;
+    let mut source = DevelopSettings::default();
+    source.upgrade_process();
+    source.set_profile(Profile::Linear);
+    assert!(source.set_working_space(WorkingSpace::LinearProPhoto));
+    let mut recipe = Recipe {
+        source: Arc::new(source),
+        selected: 1,
+    };
+    assert_eq!(recipe.changed(), recipe.selected);
+    let mut dst = DevelopSettings::default();
+    recipe.apply(&mut dst);
+    assert_eq!(dst.profile, Profile::Linear);
+    assert_eq!(dst.working_space, WorkingSpace::LinearSrgb);
+    assert!(dst.upgrade_process());
+    recipe.apply(&mut dst);
+    assert!(dst.uses_wide_linear());
+    assert_eq!(dst.version, 2);
+    recipe.source = Arc::new(DevelopSettings::default());
+    recipe.selected = !1;
+    recipe.apply(&mut dst);
+    assert!(dst.uses_wide_linear());
+    recipe.selected = 1;
+    recipe.apply(&mut dst);
+    assert_eq!(dst.profile, Profile::Camera);
+    assert_eq!(dst.working_space, WorkingSpace::LinearSrgb);
+    assert_eq!(dst.version, 1);
+}
+
+#[test]
 fn float_sharpen_pastes_with_sharpening_only_between_v2_photos() {
     let mut source = DevelopSettings::default();
     source.upgrade_process();

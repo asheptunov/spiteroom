@@ -1,10 +1,13 @@
 //! Reproduce V2 Develop edits from the CLI without implicitly upgrading a photo.
 use anyhow::{bail, Result};
 use clap::Args;
-use rpe_core::{DevelopSettings, ProcessVersion};
+use rpe_core::{color::WorkingSpace, DevelopSettings, ProcessVersion, Profile};
 
 #[derive(Args, Default, PartialEq)]
 pub(super) struct Options {
+    /// Linear RGB working space for the V2 Linear profile.
+    #[arg(long, value_parser = working_space, value_name = "srgb|prophoto", conflicts_with = "dcp")]
+    working_space: Option<WorkingSpace>,
     /// Use scene-dependent Highlights and Shadows in V2.
     #[arg(long)]
     adaptive_tone: Option<bool>,
@@ -31,6 +34,14 @@ pub(super) struct Options {
     color_smoothness: Option<f32>,
 }
 
+fn working_space(text: &str) -> Result<WorkingSpace, &'static str> {
+    match text {
+        "srgb" => Ok(WorkingSpace::LinearSrgb),
+        "prophoto" => Ok(WorkingSpace::LinearProPhoto),
+        _ => Err("Choose srgb or prophoto."),
+    }
+}
+
 fn amount(text: &str) -> Result<f32, &'static str> {
     text.parse::<f32>()
         .ok()
@@ -45,6 +56,11 @@ impl Options {
         }
         if d.process_version != ProcessVersion::V2 {
             bail!("Use --upgrade-v2 to enable these adjustments for this edit.");
+        }
+        if let Some(space) = self.working_space {
+            if d.profile != Profile::Linear || !d.set_working_space(space) {
+                bail!("Use --profile linear to choose a working space.");
+            }
         }
         if let Some(enabled) = self.adaptive_tone {
             d.set_adaptive_tone(enabled);
@@ -71,6 +87,14 @@ impl Options {
 }
 
 pub(super) fn show(d: &DevelopSettings) {
+    if d.profile == Profile::Linear {
+        let space = if d.uses_wide_linear() {
+            "ProPhoto RGB"
+        } else {
+            "sRGB"
+        };
+        println!("  Working space {space}");
+    }
     for (name, enabled) in [
         ("Adaptive tone", d.adaptive_tone),
         ("Recover fine detail", d.edge_demosaic),

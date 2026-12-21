@@ -3,7 +3,7 @@
 use crate::{egui, AssetId, DevelopAction, DevelopSettings, Profile, RpeApp};
 use egui::{Context, Id, Ui};
 use rpe_catalog::dcp::{ProfileError, ProfileStore, ProfileSummary};
-use rpe_core::{dcp::ProfileId, raw::probe_dcp_input, ProcessVersion};
+use rpe_core::{color::WorkingSpace, dcp::ProfileId, raw::probe_dcp_input, ProcessVersion};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -11,6 +11,7 @@ const HELP: &str = "Choose the starting colors and tones for this photo.";
 const IMPORT: &str = "Import DCP…";
 const NO_STORE: &str = "Open a saved catalog to use local camera profiles.";
 const NO_INPUT: &str = "Check that the original RAW photo is available.";
+const SPACE_HELP: &str = "Keep a wider range of colors while editing. Turn off to edit in sRGB. Colors are mapped to sRGB before display and export.";
 
 fn store(app: &RpeApp) -> Result<ProfileStore, String> {
     app.session
@@ -210,6 +211,24 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
             combo.response.labelled_by(field.id).on_hover_text(HELP);
         });
     });
+    if v2 && before == Profile::Linear && choice == before {
+        let mut wide = app.develop.working().uses_wide_linear();
+        let response = crate::v2::toggle(ui, &mut wide, "ProPhoto RGB");
+        if response.changed() {
+            let space = if wide {
+                WorkingSpace::LinearProPhoto
+            } else {
+                WorkingSpace::LinearSrgb
+            };
+            if app.develop.working_mut().set_working_space(space) {
+                app.stage_working(DevelopAction::Auto);
+            }
+        }
+        if response.has_focus() {
+            ui.weak(SPACE_HELP);
+        }
+        response.on_hover_text(SPACE_HELP);
+    }
     let mut selected = None;
     if v2 && app.session.catalog.path().is_some() {
         ui.horizontal(|ui| {

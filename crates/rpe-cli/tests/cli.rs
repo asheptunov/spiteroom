@@ -267,6 +267,106 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
 }
 
 #[test]
+fn working_space_requires_v2_linear_and_round_trips() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("working-space.rpedb");
+    let id = insert_missing_asset(
+        &Catalog::open(&db).unwrap(),
+        &dir.path().join("test.arw"),
+        "linear",
+        "2026-07-16T10:00:00",
+    );
+    let saved = || {
+        Catalog::open(&db)
+            .unwrap()
+            .get(id)
+            .unwrap()
+            .unwrap()
+            .develop
+    };
+    let set = || {
+        let mut command = rpe(&db);
+        command.args(["develop", "set", &id.to_string()]);
+        command
+    };
+    set()
+        .args(["--profile", "linear", "--working-space", "prophoto"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--upgrade-v2"));
+    set()
+        .args(["--upgrade-v2", "--working-space", "prophoto"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--profile linear"));
+    set()
+        .args([
+            "--upgrade-v2",
+            "--profile",
+            "linear",
+            "--working-space",
+            "bogus",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("srgb or prophoto"));
+    set()
+        .args([
+            "--upgrade-v2",
+            "--dcp",
+            "unused.dcp",
+            "--working-space",
+            "prophoto",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cannot be used"));
+    assert_eq!(saved(), DevelopSettings::default());
+    set()
+        .args([
+            "--working-space",
+            "prophoto",
+            "--upgrade-v2",
+            "--profile",
+            "linear",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Working space ProPhoto RGB"));
+    assert!(saved().uses_wide_linear());
+    set()
+        .args(["--profile", "monochrome", "--working-space", "prophoto"])
+        .assert()
+        .failure();
+    assert!(saved().uses_wide_linear());
+    set()
+        .args(["--profile", "linear", "--exposure", "0.5"])
+        .assert()
+        .success();
+    rpe(&db)
+        .args(["develop", "show", &id.to_string()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Working space ProPhoto RGB"));
+    set()
+        .args(["--working-space", "srgb"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Working space sRGB"));
+    assert_eq!(saved().version, 1);
+    set()
+        .args(["--working-space", "prophoto"])
+        .assert()
+        .success();
+    set().args(["--profile", "camera"]).assert().success();
+    set().args(["--profile", "linear"]).assert().success();
+    assert_eq!(
+        saved().working_space,
+        rpe_core::color::WorkingSpace::LinearSrgb
+    );
+}
+
+#[test]
 fn develop_noise_reduction_set_show_and_catalog_reload() {
     let dir = tempdir().unwrap();
     let cat_path = dir.path().join("t.rpedb");

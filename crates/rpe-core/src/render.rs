@@ -10,7 +10,7 @@
 //!      applied in camera space. The native head retains full-roi
 //!      quarter-resolution planes; the tail resolves amounts and optional
 //!      stronger filtering before both range/auto-mask masks and final output.
-//!   5. **Color space** — camera-native RGB → linear sRGB via the color matrix.
+//!   5. **Color space** — camera-native RGB → the chosen working primaries.
 //!   6. **Camera profile** — the base look applied on every render: a baseline
 //!      exposure (linear) plus a medium-contrast base tone curve, so a default
 //!      render reads like a camera-matched image instead of a flat scene-linear
@@ -33,9 +33,9 @@
 //!  12. **Crop/geometry** — orientation (EXIF + user override), straighten, and
 //!      crop on the gamma-encoded RGBA; a no-op at default settings.
 //!
-//! Tone and color operate on the gamma-encoded (display-referred) value; the
-//! base profile means a default render is a deliberate camera-matched look, not
-//! a passthrough.
+//! The default tone and color adjustments use display sRGB. V2 Linear can
+//! instead carry signed linear ProPhoto through global and masked edits
+//! until the display conversion before grading.
 //!
 //! [`build_plan`] still reports the ordered stages and their status so the
 //! architecture stays introspectable, and a luminance [`Histogram`] is computed
@@ -63,6 +63,7 @@ pub mod demosaic;
 mod float_sharpen;
 mod haze;
 pub mod highlight_recovery;
+mod linear;
 mod luma_candidate;
 mod manual;
 use manual::ManualNr;
@@ -1374,9 +1375,8 @@ const GRADE_LUMA_GAIN: f32 = 0.25;
 ///
 /// Deliberately *not* the global white balance ([`effective_wb`]): that is a
 /// **camera-space** gain applied before `cam2rgb`, and it doesn't commute with
-/// the matrix, so a [`LocalPass`] — which only ever sees display-referred
-/// pixels, long after the matrix — cannot replay it. (That non-commutation is
-/// why P1 deferred local WB entirely.) This is Lightroom's own model for local
+/// the matrix, so a [`LocalPass`] after camera conversion cannot replay it.
+/// This is Lightroom's own model for local
 /// temp/tint: a relative working-space channel gain, documented as a
 /// divergence from the global Kelvin slider rather than an estimate of it.
 ///
@@ -1490,8 +1490,8 @@ impl GradePass {
 }
 
 /// One local-adjustment mask resolved against a specific render: rasterized
-/// coverage plus the mask's adjustments compiled into apply-ready form. The
-/// tonal chain — exposure applied in linear light, then the shared
+/// coverage plus the mask's adjustments compiled into apply-ready form.
+/// In the default space the tonal chain — exposure applied in linear light, then the shared
 /// [`ToneCurve`] — folds into a single display-domain LUT sampled exactly
 /// like the global one. (A linear gain commutes with the color matrix, so
 /// applying exposure here matches the global slider except where the
@@ -1500,6 +1500,9 @@ impl GradePass {
 /// slider math, they never fork it.
 struct LocalPass<'a> {
     spatial_dehaze: f32,
+    /// V2 wide Linear defers exposure until global and local light gains
+    /// can be applied together, ahead of tone curves and the SDR boundary.
+    linear_exposure: f32,
     scene: Option<scene_mapping::Mapping<'a>>,
     /// `[0,1]` coverage per working pixel (see [`crate::mask`]).
     coverage: Vec<f32>,
@@ -1566,7 +1569,9 @@ impl<'a> LocalPass<'a> {
         // parameterized `chroma_gain` exactly. Ordering matters for that
         // equivalence — globally, exposure is a linear gain applied *before*
         // the LUT and the LUT runs `look.tone → dehaze → slider tone`. Here
-        // exposure is folded into the LUT's front and there is no base look,
+        // default-space exposure is folded into the LUT's front. Wide
+        // Linear instead combines gains before the common tone pass. With
+        // the Linear profile there is no base look,
         // so `exposure → dehaze → tone` reproduces the global order, and a
         // full-coverage mask matches the global slider bit for bit.
         let (dehaze, spatial_dehaze) = if settings.uses_spatial_dehaze() {
@@ -1576,11 +1581,16 @@ impl<'a> LocalPass<'a> {
         };
         let dehaze_amount =
             (dehaze * Calibration::signed(calib.dehaze_strength, dehaze)).clamp(-0.9, 0.9);
-        let lut = (a.exposure != 0.0 || tone.is_some() || dehaze_amount != 0.0).then(|| {
-            let gain = 2.0f32.powf(a.exposure);
+        let (exposure, linear_exposure) = if settings.uses_wide_linear() {
+            (0., 2.0f32.powf(a.exposure))
+        } else {
+            (a.exposure, 1.)
+        };
+        let lut = (exposure != 0.0 || tone.is_some() || dehaze_amount != 0.0).then(|| {
+            let gain = 2.0f32.powf(exposure);
             Box::new(std::array::from_fn(|i| {
                 let v = i as f32 / (TONE_LUT_SIZE - 1) as f32;
-                let mut v = if a.exposure != 0.0 {
+                let mut v = if exposure != 0.0 {
                     color::srgb_gamma(color::srgb_linearize(v) * gain).clamp(0.0, 1.0)
                 } else {
                     v
@@ -1620,6 +1630,7 @@ impl<'a> LocalPass<'a> {
         let coverage = resolve_mask_coverage(m, working, raw, settings, pre_local);
         Some(LocalPass {
             spatial_dehaze,
+            linear_exposure,
             scene,
             coverage,
             opacity: m.opacity.clamp(0.0, 1.0),
@@ -2366,8 +2377,12 @@ impl<'a> DisplayPipeline<'a> {
             }
             ProcessVersion::V2 => raw.v2_exposure_gain(settings, look.exposure_ev),
         };
-        // The V1 look matrix and monochrome weights are calibrated in these primaries.
-        let working_space = color::WorkingSpace::LinearSrgb;
+        // Camera and Monochrome stay in their calibrated sRGB primaries.
+        let working_space = if settings.uses_wide_linear() {
+            color::WorkingSpace::LinearProPhoto
+        } else {
+            color::WorkingSpace::LinearSrgb
+        };
         let camera = working_space.camera_matrix(&raw.metadata.color_matrix);
         let mut cam2rgb = match &look.look_matrix {
             Some(matrix) => color::mat3_mul(matrix, &camera),
@@ -2419,10 +2434,17 @@ impl<'a> DisplayPipeline<'a> {
         if let Some(dcp) = &self.dcp {
             return dcp.linear_with_gain(camera, self.exposure_gain);
         }
+        // Wide Linear measures atmospheric light before exposure so a masked
+        // EV change and a global EV change can use the same source field.
+        let gain = if self.working_space == color::WorkingSpace::LinearProPhoto {
+            1.
+        } else {
+            self.exposure_gain
+        };
         let linear = [
-            camera[0] * self.wb[0] * self.exposure_gain,
-            camera[1] * self.wb[1] * self.exposure_gain,
-            camera[2] * self.wb[2] * self.exposure_gain,
+            camera[0] * self.wb[0] * gain,
+            camera[1] * self.wb[1] * gain,
+            camera[2] * self.wb[2] * gain,
         ];
         color::mat3_apply(&self.cam2rgb, linear)
     }
@@ -2501,7 +2523,12 @@ fn pre_local_pixels(
                 Some(pass) => denoised_camera_pixel(working, pass, x, y),
                 None => ai_camera_pixel(working, settings, x, y),
             };
-            pipeline.apply(x, y, cam, scene, haze.map(|h| h.sample(x, y, 0.)))
+            let sample = haze.map(|h| h.sample(x, y, 0.));
+            if pipeline.working_space == color::WorkingSpace::LinearProPhoto {
+                pipeline.wide_pixel(working, (x, y), cam, scene, sample, &[])
+            } else {
+                pipeline.apply(x, y, cam, scene, sample)
+            }
         })
         .collect()
 }
@@ -2586,6 +2613,9 @@ fn develop_display(
                 .sum();
             h.sample(ox, oy, delta)
         });
+        if pipeline.working_space == color::WorkingSpace::LinearProPhoto {
+            return pipeline.wide_pixel(working, (ox, oy), cam, scene.as_ref(), sample, &locals);
+        }
         let global = pipeline.apply(ox, oy, cam, scene.as_ref(), sample);
         let mut disp = global;
         for pass in &locals {
