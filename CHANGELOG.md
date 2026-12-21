@@ -24,7 +24,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Changed
 
 - Develop: V2 Color noise reduction preserves the colors of small lights and reduces color spill where bright subjects meet darker backgrounds.
-- Develop: In V2, pan faster with Color noise reduction, preview X-Trans Luminance more accurately with Recover fine detail and preserve overlapping mask colors with Local Noise.
+- Develop: Color noise reduction uses less memory, and V2 speeds panning with Color, improves X-Trans Luminance previews with Recover fine detail and preserves overlapping Local Noise mask colors.
 - Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.

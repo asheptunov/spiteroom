@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "In V2, pan faster with Color noise reduction, preview X-Trans Luminance more accurately with Recover fine detail and preserve overlapping mask colors with Local Noise."
+  "summary": "Color noise reduction uses less memory, and V2 speeds panning with Color, improves X-Trans Luminance previews with Recover fine detail and preserves overlapping Local Noise mask colors."
 }
