@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "In V2, use Color Detail to preserve fine color edges and Color Smoothness to reduce larger patches of color noise."
+  "summary": "In V2, Color noise reduction limits color casts in shadows, Color Detail preserves fine edges and Color Smoothness reduces larger patches of color noise."
 }

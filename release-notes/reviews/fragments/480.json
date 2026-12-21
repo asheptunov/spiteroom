@@ -1,1 +1,15 @@
-{"schema_version":1,"rubric_version":1,"subject":{"kind":"fragment","id":"480","sha256":"fc7682fe30abe39e9d458437c98d8c176d2d1a56d2df0e41198b9e98a39cf431","context_sha256":"fdcd0cf91335abf04c08d84aef12bc080522265d85c43dbb3a86a6a81cf0dfea"},"reviewed_entries":["480"],"verdict":"pass","findings":[]}
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "480",
+    "sha256": "0d814f37c732b9cbfe43925af25832bfe55474f3516248d06ec96f917570079b",
+    "context_sha256": "adac89a3d2562002399c18bbbc6f1f08499613a4c4d20aa1e45c088620b4f952"
+  },
+  "reviewed_entries": [
+    "480"
+  ],
+  "verdict": "pass",
+  "findings": []
+}
