@@ -3,8 +3,11 @@
 //! Build once for a cached head. Apply after NR, before exposure and WB.
 
 use super::{is_cancelled, roi, AtomicBool, DecodedRaw, Frame, WorkingImage};
+use crate::AdaptiveToneVersion as Revision;
 use rayon::prelude::*;
 
+#[path = "highlight_donors.rs"]
+mod donors;
 #[path = "progressive.rs"]
 mod progressive;
 
@@ -67,6 +70,7 @@ struct Sensor<'a> {
     frame: Frame<'a>,
     white: u16,
     trigger: u16,
+    weighted_donors: bool,
     pad: usize,
     bounds: (usize, usize, usize, usize),
     block: usize,
@@ -149,124 +153,6 @@ impl Sensor<'_> {
         counts.recovered_partial += 1;
         Some(fix)
     }
-
-    fn estimate(&self, x: usize, y: usize, source: Block, confidence: f32) -> Option<Fix> {
-        let progressive = self.trigger < self.white;
-        // At odd scales a valid donor can lie in the gap between doubling
-        // distances. Include intermediate cells on the longer rays.
-        let radii: &[usize] = if progressive {
-            &[1, 2, 3, 4, 5, 6, 8, 12, 16]
-        } else {
-            &[1, 2, 4, 8, 16, 32]
-        };
-        let missing = |c: usize| source.clipped & (1 << c) != 0;
-        let reference = (0..3)
-            .filter(|&c| !missing(c))
-            .max_by(|&a, &b| source.mean[a].total_cmp(&source.mean[b]))?;
-        let level = source.mean[reference];
-        if level < 0.05 {
-            return None;
-        }
-        // Seek the nearest intact color on each ray. Ratios, never spatial
-        // brightness, are transferred. Reject a different surviving hue or
-        // a prediction inconsistent with the fact of sensor saturation.
-        let mut weight = 0.;
-        let mut reliability = 0.;
-        let mut donors = 0;
-        let mut sum = [0.; 3];
-        let mut squares = [0.; 3];
-        for (dx, dy) in [
-            (0, -1),
-            (1, -1),
-            (1, 0),
-            (1, 1),
-            (0, 1),
-            (-1, 1),
-            (-1, 0),
-            (-1, -1),
-        ] {
-            // Align probes with the same sampling grid, especially at odd
-            // scales where straddling two blocks can mix unrelated colors.
-            for &distance in radii {
-                let step = (self.block * distance) as isize;
-                if step > 96 {
-                    break;
-                }
-                let (Some(i), Some(j)) = (
-                    x.checked_add_signed(dx * step),
-                    y.checked_add_signed(dy * step),
-                ) else {
-                    break;
-                };
-                if !self.contains(i, j) {
-                    break;
-                }
-                if self.reaches(i, j, self.white) {
-                    continue;
-                }
-                let donor = self.sample(i, j);
-                // A near-white block may itself be on the plateau.
-                let peak = donor.mean.into_iter().fold(0f32, f32::max);
-                if !donor.clean {
-                    continue;
-                }
-                let scale = level / donor.mean[reference];
-                if !(1.0..=4.0).contains(&scale) {
-                    break;
-                }
-                let predicted = donor.mean.map(|v| v * scale);
-                if !(0..3).all(|c| {
-                    if missing(c) {
-                        predicted[c] >= if progressive { 0.9 } else { 1. }
-                    } else {
-                        (predicted[c] - source.mean[c]).abs() <= 0.015 + 0.08 * source.mean[c]
-                    }
-                }) {
-                    break;
-                }
-                let w = 1. / distance as f32;
-                for c in 0..3 {
-                    sum[c] += predicted[c] * w;
-                    squares[c] += predicted[c] * predicted[c] * w;
-                }
-                if progressive {
-                    reliability += w * (1. - super::smoothstep(0.91, progressive::START, peak));
-                }
-                weight += w;
-                donors += 1;
-                break;
-            }
-        }
-        if donors < 2 || (progressive && reliability == 0.) {
-            return None;
-        }
-        let mut ratio = [0.; 3];
-        let mut confidence = if progressive {
-            confidence * reliability / weight
-        } else {
-            confidence
-        };
-        for c in 0..3 {
-            if missing(c) {
-                let mean = sum[c] / weight;
-                // Conflicting evidence across an edge is not usable color.
-                if squares[c] / weight - mean * mean > (mean * 0.10).powi(2) {
-                    return None;
-                }
-                ratio[c] = mean / level;
-                // Taper confidence over the same 10% uncertainty allowed
-                // across donors. Full support starts at sensor white.
-                if progressive {
-                    confidence = confidence.min(super::smoothstep(0.90, 1., mean));
-                }
-            }
-        }
-        Some(Fix::Partial {
-            reference,
-            ratio,
-            weight: confidence,
-        })
-    }
 }
 
 pub(super) fn as_shot_wb(raw: &DecodedRaw) -> Rgb {
@@ -288,19 +174,23 @@ impl Plan {
         raw: &DecodedRaw,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
-        Self::build_for_tone(head, raw, true, false, cancel)
+        Self::build_for_tone(head, raw, Revision::LocalContrast, cancel)
     }
 
     pub(super) fn build_for_tone(
         head: &WorkingImage,
         raw: &DecodedRaw,
-        cover_edges: bool,
-        progressive: bool,
+        revision: Revision,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         if is_cancelled(cancel) {
             return None;
         }
+        let cover_edges = revision != Revision::Global;
+        let progressive = matches!(
+            revision,
+            Revision::LocalContrastV2 | Revision::LocalContrastV3
+        );
         let frame = Frame::new(raw);
         let ds = head.downsample;
         let block = ds.max(frame.cfa_period());
@@ -324,6 +214,7 @@ impl Plan {
             frame,
             white,
             pad: if ds == 1 { block / 2 } else { 0 },
+            weighted_donors: revision == Revision::LocalContrastV3,
             trigger: if progressive {
                 (progressive::START * white as f32) as u16
             } else {

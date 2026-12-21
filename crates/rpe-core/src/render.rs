@@ -1491,7 +1491,7 @@ impl GradePass {
 /// slider math, they never fork it.
 struct LocalPass<'a> {
     spatial_dehaze: f32,
-    scene: Option<scene_mapping::Mapping>,
+    scene: Option<scene_mapping::Mapping<'a>>,
     /// `[0,1]` coverage per working pixel (see [`crate::mask`]).
     coverage: Vec<f32>,
     opacity: f32,
