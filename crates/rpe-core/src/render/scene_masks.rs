@@ -1,6 +1,6 @@
 //! Current Adaptive tone composes Highlights and Shadows in slider units.
-//! Measure mask ranges on the global render, then evaluate the scene once
-//! at the covered settings. Older edits add differences in display color.
+//! Measure mask ranges on the global render, then blend the jointly
+//! covered regions at feathered edges. Older edits add differences in display color.
 use super::super::LocalPass;
 use super::{smoothstep, AtomicBool, DecodedRaw, DevelopSettings, Mapping, Revision, WorkingImage};
 
@@ -45,21 +45,56 @@ impl<'a, 'b> MaskTone<'a, 'b> {
         Some(Some(Self { template, passes }))
     }
 
+    // Treat each feather as fractional area. With 30% and 80% coverage,
+    // 30% receives both edits, 50% just the second and 20% neither.
+    // Opacity scales slider amounts inside a region. Feeding the feather
+    // itself to nonlinear highlight reconstruction can create a colored
+    // band even when both endpoint colors are identical.
     #[inline]
-    pub(in crate::render) fn at(
+    pub(in crate::render) fn render(
         &self,
         i: usize,
         raw: &DecodedRaw,
         settings: &DevelopSettings,
-    ) -> Option<Mapping<'a>> {
-        let mut h = f64::from(settings.highlights);
-        let mut s = f64::from(settings.shadows);
-        for p in &self.passes {
-            let w = f64::from(p.opacity * p.coverage[i]);
-            h += w * f64::from(p.tone_amounts[0]);
-            s += w * f64::from(p.tone_amounts[1]);
+        draw: impl Fn(Option<&Mapping<'a>>) -> [f32; 3],
+    ) -> [f32; 3] {
+        let mut start = 0.;
+        let mut rgb = [0.; 3];
+        loop {
+            let mut end = 1.0_f32;
+            let mut h = f64::from(settings.highlights);
+            let mut s = f64::from(settings.shadows);
+            for p in &self.passes {
+                let coverage = p.coverage[i];
+                if coverage > start {
+                    end = end.min(coverage);
+                    h += f64::from(p.opacity) * f64::from(p.tone_amounts[0]);
+                    s += f64::from(p.opacity) * f64::from(p.tone_amounts[1]);
+                }
+            }
+            let mapping = self.at(h as f32, s as f32, raw, settings);
+            let color = draw(mapping.as_ref());
+            rgb = if start == 0. {
+                color
+            } else {
+                let weight = (end - start) / end;
+                std::array::from_fn(|k| rgb[k] + (color[k] - rgb[k]) * weight)
+            };
+            if end >= 1. {
+                return rgb;
+            }
+            start = end;
         }
-        let (h, s) = (h as f32, s as f32);
+    }
+
+    #[inline]
+    fn at(
+        &self,
+        h: f32,
+        s: f32,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+    ) -> Option<Mapping<'a>> {
         if h == 0. && s == 0. {
             return None;
         }

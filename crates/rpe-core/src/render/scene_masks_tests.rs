@@ -121,3 +121,61 @@ fn covered_controls_share_the_global_curve_and_clip_only_after_summing() {
         }
     }
 }
+
+#[test]
+fn feathered_masks_blend_the_joint_and_individual_regions() {
+    let (w, h) = (120, 48);
+    let raw = synth_raw(w, h, 65535, [1.; 4], None, |x, _| {
+        (65535. * ((x / 4) as f32 / 28.).powi(3)) as u16
+    });
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    edit.set_adaptive_tone(true);
+    edit.sharpen.amount = 0.;
+    edit.color_nr = 0.;
+    let cpu = CpuRenderer::default();
+    let render = |s: &DevelopSettings| {
+        cpu.render(&raw, s, &RenderParams::full())
+            .unwrap()
+            .image
+            .rgba
+    };
+    let mut a = mask(-100., 0., 1.);
+    let mut b = mask(0., 100., 1.);
+    a.components[0].geometry = MaskGeometry::Linear {
+        start: [0., 0.5],
+        end: [1., 0.5],
+    };
+    b.components[0].geometry = MaskGeometry::Linear {
+        start: [1., 0.5],
+        end: [0., 0.5],
+    };
+    let coverage = |m: &Mask| crate::mask::coverage_in_frame(m, w, h, (w, h), Default::default());
+    let (ca, cb) = (coverage(&a), coverage(&b));
+    let global = |highlights, shadows| {
+        render(&DevelopSettings {
+            highlights,
+            shadows,
+            ..edit.clone()
+        })
+    };
+    let none = global(0., 0.);
+    let both = global(-100., 100.);
+    let first = global(-100., 0.);
+    let second = global(0., 100.);
+    edit.masks = vec![a, b];
+    let actual = render(&edit);
+    edit.masks.reverse();
+    assert!(actual == render(&edit));
+    for i in 0..w * h {
+        let shared = ca[i].min(cb[i]);
+        let uncovered = 1. - ca[i].max(cb[i]);
+        for k in i * 4..i * 4 + 3 {
+            let expected = shared * f32::from(both[k])
+                + uncovered * f32::from(none[k])
+                + (ca[i] - shared) * f32::from(first[k])
+                + (cb[i] - shared) * f32::from(second[k]);
+            assert!((expected - f32::from(actual[k])).abs() <= 1.01, "{i} {k}");
+        }
+    }
+}
