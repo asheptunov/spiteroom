@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "In V2, use Camera tone to brighten photos when an imported DCP profile has no tone curve."
+  "summary": "Upgrading to V2 restores brightness in some DNGs that opened nearly black, and Camera tone is available for DCP profiles without a tone curve."
 }
