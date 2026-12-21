@@ -95,6 +95,53 @@ fn solid(width: usize, height: usize, n: u8) -> RenderedImage {
 }
 
 #[test]
+fn zoom_during_a_fit_edit_cancels_the_coarse_pass_despite_an_older_fine_texture() {
+    let (mut preview, rx, tx) = headless();
+    let ctx = Context::default();
+    let path = Path::new("synthetic.raw");
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    let view = |ds| PreviewOptions {
+        downsample: Some(ds),
+        ..Default::default()
+    };
+    let whole = |ds, value| {
+        let image = solid(640 / ds, 320 / ds, value);
+        let hist = image.histogram(HISTOGRAM_BINS);
+        Frame::Whole((image, hist, ds, None, None), (640, 320))
+    };
+
+    preview.update(&ctx, 1, 1, path, &settings, view(2));
+    let initial = rx.try_recv().unwrap();
+    deliver(&tx, initial.generation, whole(2, 10), true);
+    settings.set_slider("color_nr", 63.);
+    preview.update(&ctx, 1, 1, path, &settings, view(5));
+    let fit = rx.try_recv().unwrap();
+    assert_eq!(preview.shown_downsample, Some(2));
+
+    // Return to 50% before either the Fit proxy or its final image arrives.
+    preview.update(&ctx, 1, 1, path, &settings, view(2));
+    assert!(fit.cancel.load(Ordering::Relaxed));
+    let zoom = rx.try_recv().unwrap();
+    assert_eq!(zoom.downsample, Some(2));
+    assert_eq!(zoom.settings, settings);
+    deliver(&tx, fit.generation, whole(5, 20), true);
+    // Repaints and a brief zoom out can keep this pending finer request.
+    for ds in [2, 2, 5, 2] {
+        preview.update(&ctx, 1, 1, path, &settings, view(ds));
+    }
+    assert!(preview.is_rendering());
+    assert!(!zoom.cancel.load(Ordering::Relaxed));
+    assert_eq!(preview.rgba_for(1, 1, path).unwrap().2[0], 10);
+    assert!(rx.try_recv().is_err());
+    deliver(&tx, zoom.generation, whole(2, 30), true);
+    preview.update(&ctx, 1, 1, path, &settings, view(5));
+    assert!(!preview.is_rendering());
+    assert_eq!(preview.rgba_for(1, 1, path).unwrap().2[0], 30);
+    assert!(rx.try_recv().is_err(), "settled finer image covers Fit");
+}
+
+#[test]
 fn both_shells_draw_native_pixels_with_a_stable_base_and_no_history_changes() {
     for gallery in [false, true] {
         let dir = tempfile::tempdir().unwrap();
