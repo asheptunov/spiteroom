@@ -189,7 +189,12 @@ fn edit_versions_use_independent_histories() {
 #[test]
 fn custom_white_balance_returns_to_as_shot() {
     let mut h = workspace();
-    click(&mut h, "Color");
+    // Independent sections remain available with Color adjustments closed.
+    let color = h.get_by_label("Color adjustments").rect();
+    let grade = h.get_by_label("Color grading").rect();
+    let proof = h.get_by_label("Display and soft proof").rect();
+    assert!(color.bottom() <= grade.top() && grade.bottom() <= proof.top());
+    click(&mut h, "Color adjustments");
     let initial = h.state().develop.working().white_balance;
     assert_eq!(initial, WhiteBalance::AsShot);
     click(&mut h, "Custom");

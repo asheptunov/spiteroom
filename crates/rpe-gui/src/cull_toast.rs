@@ -41,12 +41,14 @@ pub struct CullToast {
     /// The message and the instant it stops being visible. `None` before the
     /// first keystroke, and after the caller observes an expired toast.
     shown: Option<(ToastMessage, Instant)>,
+    pub(crate) shortcut: Option<String>,
 }
 
 impl CullToast {
     /// Show `message`, replacing any toast already up, for [`TOAST_DWELL`]
     /// starting at `now`.
     pub fn show(&mut self, message: ToastMessage, now: Instant) {
+        self.shortcut = None;
         self.shown = Some((message, now + TOAST_DWELL));
     }
 
@@ -107,3 +109,185 @@ pub fn label_message(label: ColorLabel) -> ToastMessage {
 #[cfg(test)]
 #[path = "cull_toast_tests.rs"]
 mod tests;
+
+use crate::{v2, Action, InputContext, RpeApp};
+
+fn enabled(ctx: &egui::Context) -> bool {
+    v2::enabled(ctx) && v2::lenses::options(ctx).action_feedback
+}
+
+/// Called only for actions dispatched by the keymap. Never echo text input.
+pub(crate) fn shortcut(
+    app: &mut RpeApp,
+    ctx: &egui::Context,
+    context: InputContext,
+    action: Action,
+) {
+    if !enabled(ctx) {
+        return;
+    }
+    let chord = ctx.input(|i| app.settings_flow.keymap.pressed_label(context, action, i));
+    if let Some(chord) = chord {
+        app.cull_toast.show(
+            ToastMessage {
+                text: action.label(),
+                ..Default::default()
+            },
+            Instant::now(),
+        );
+        app.cull_toast.shortcut = Some(chord);
+    }
+}
+
+pub(crate) fn rating(
+    app: &mut RpeApp,
+    ctx: &egui::Context,
+    context: InputContext,
+    action: Action,
+    id: crate::AssetId,
+) {
+    let Some(asset) = app.asset(id) else { return };
+    let feedback = enabled(ctx);
+    let message = match action {
+        Action::Rate(_) => rating_message(asset.cull.rating),
+        Action::Label(_) => label_message(asset.cull.label),
+        Action::Flag(_) if feedback => ToastMessage {
+            text: action.label(),
+            ..Default::default()
+        },
+        _ => return,
+    };
+    app.cull_toast.show(message, Instant::now());
+    if feedback {
+        app.cull_toast.shortcut =
+            ctx.input(|i| app.settings_flow.keymap.pressed_label(context, action, i));
+    }
+}
+
+fn activation(event: &egui::output::OutputEvent) -> Option<&str> {
+    use egui::{output::OutputEvent as E, WidgetType as W};
+    let (E::Clicked(info)
+    | E::DoubleClicked(info)
+    | E::TripleClicked(info)
+    | E::ValueChanged(info)) = event
+    else {
+        return None;
+    };
+    if !info.enabled
+        || !matches!(
+            info.typ,
+            W::Button | W::Checkbox | W::RadioButton | W::SelectableLabel | W::Slider
+        )
+    {
+        return None;
+    }
+    info.label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 56 && !s.contains(['\n', '\\', '/']))
+}
+
+pub(crate) fn finish_frame(app: &mut RpeApp, ctx: &egui::Context) {
+    if enabled(ctx) {
+        if let Some(text) = ctx.output(|o| {
+            o.events
+                .iter()
+                .rev()
+                .find_map(activation)
+                .map(str::to_owned)
+        }) {
+            app.cull_toast.show(
+                ToastMessage {
+                    text,
+                    ..Default::default()
+                },
+                Instant::now(),
+            );
+        }
+    }
+    app.cull_toast_ui(ctx, ctx.content_rect());
+}
+
+impl RpeApp {
+    /// The transient rating/color-label confirmation, centered under the image
+    /// (#411). Deliberately painted on every Develop path, including while a
+    /// render is still in flight and in fullscreen — fullscreen culling, where
+    /// the filmstrip is hidden, is the case that most needs the feedback.
+    ///
+    /// Non-interactive: it must never take clicks or hover away from the photo
+    /// underneath it during a cull pass.
+    ///
+    /// `image_area` is the Develop CentralPanel's rect, and the toast is placed
+    /// against *that* rather than anchored to the context. An anchored `Area`
+    /// resolves against the whole window, which in the default layout would put
+    /// this over the filmstrip and off-center from the image, since the sidebar
+    /// and filmstrip have already claimed their edges.
+    pub(crate) fn cull_toast_ui(&mut self, ctx: &egui::Context, image_area: egui::Rect) {
+        let now = Instant::now();
+        // Without this the toast would linger on screen until some unrelated
+        // input happened to wake the next frame.
+        if let Some(remaining) = self.cull_toast.remaining_at(now) {
+            ctx.request_repaint_after(remaining);
+        }
+        let Some(message) = self.cull_toast.visible_at(now).cloned() else {
+            return;
+        };
+        egui::Area::new(egui::Id::new("cull_toast"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(image_area.center_bottom() - egui::vec2(0.0, 32.0))
+            // The fixed position is the toast's bottom center, not its top-left.
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            // Deliberately *not* `constrain_to(image_area)`: with a CENTER_BOTTOM
+            // pivot that clamps the layout width to the gap between the pivot and
+            // the rect's edge, which wrapped the label to one or two characters
+            // per line. The Area sizes to its content instead, and the pivot
+            // keeps it centered over the image.
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    // Center within this message, not the previous Area width.
+                    let chord = self.cull_toast.shortcut.as_deref();
+                    let keys = chord.map_or(0., |text| crate::widgets_misc::keycap_width(ui, text));
+                    let width = |text: &str, size| {
+                        ui.painter()
+                            .layout_no_wrap(
+                                text.to_owned(),
+                                egui::FontId::proportional(size),
+                                ui.visuals().text_color(),
+                            )
+                            .size()
+                            .x
+                    };
+                    let available = (image_area.width() - 38.).max(48.);
+                    ui.set_width(
+                        width(&message.text, 14.)
+                            .max(width(&message.glyph, 24.))
+                            .max(28.)
+                            .max(keys)
+                            .ceil()
+                            .min(available),
+                    );
+                    ui.vertical_centered(|ui| {
+                        if let Some(chord) = chord {
+                            crate::widgets_misc::keycaps(ui, chord, keys, false);
+                        }
+                        // The glyph line: stars as text, or a square in the
+                        // label's own color — the same palette the thumbnail
+                        // borders use, so the toast and the grid agree.
+                        if let Some(label) = message.swatch {
+                            let size = egui::vec2(28.0, 28.0);
+                            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                            ui.painter().rect_filled(
+                                rect,
+                                4.0,
+                                crate::widgets_thumbs::label_color(label),
+                            );
+                        } else if !message.glyph.is_empty() {
+                            ui.label(egui::RichText::new(&message.glyph).size(24.0).strong());
+                        }
+                        ui.label(egui::RichText::new(&message.text).size(14.0));
+                    });
+                });
+            });
+    }
+}

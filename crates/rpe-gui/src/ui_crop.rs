@@ -209,7 +209,9 @@ impl RpeApp {
         }
 
         if let Some(o) = self.mask_edit().and_then(|e| e.overlay.as_ref()) {
-            egui::Image::new(SizedTexture::new(o.tex.id(), img_rect.size())).paint_at(ui, img_rect);
+            egui::Image::new(SizedTexture::new(o.tex.id(), img_rect.size()))
+                .tint(crate::v2::lenses::coverage_tint(ctx))
+                .paint_at(ui, img_rect);
         }
     }
 

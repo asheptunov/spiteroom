@@ -273,7 +273,7 @@ impl PanicRecoveryFlow {
         let mut send_report = false;
         let mut delete = false;
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::new("crash report")).show(ctx, |ui| {
+        let modal = crate::v2::utility_dialog(ctx, "crash report").show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 70.).clamp(225., 540.));
             ui.horizontal(|ui| {
                 ui.heading("Review Crash Report");

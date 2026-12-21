@@ -145,7 +145,7 @@ fn confirm_changes_only_this_photo_and_undo_keeps_catalog_upgrade() {
     assert_eq!(h.state().develop.working(), &before);
     h.get_by_label("Use V2").click();
     h.run();
-    assert!(h.query_by_label("Process V2").is_some());
+    assert!(h.query_by_label("V2").is_some());
     assert!(h.query_by_label("Use V2…").is_none());
     let after = h.state().develop.working().clone();
     assert_eq!(after.process_version, ProcessVersion::V2);

@@ -47,7 +47,6 @@ impl RpeApp {
     pub(crate) fn develop_profile_controls(&mut self, ui: &mut egui::Ui) {
         crate::ui_process::controls(self, ui);
         crate::ui_dcp::controls(self, ui, platform::pick_camera_profile);
-        crate::ui_screen::controls(&mut self.preview_state, ui, platform::pick_rgb_profile);
     }
 
     /// White balance: As-shot / Custom with Temp and Tint sliders.
@@ -141,7 +140,10 @@ impl RpeApp {
     /// Tone/colour sliders (exposure, contrast, HSL-ish, colour grading).
     /// Returns whether any control changed, for the caller to stage once.
     pub(crate) fn develop_tone_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
-        self.light_controls(ui, fine) | self.color_controls(ui, fine)
+        let changed = self.light_controls(ui, fine) | self.color_controls(ui, fine);
+        ui.separator();
+        ui.strong("Color Grading");
+        changed | self.grade_controls(ui, fine)
     }
     pub(crate) fn light_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
         let d = DevelopSettings::default();
@@ -164,10 +166,7 @@ impl RpeApp {
                 edited = true;
             }
             let help = "Use the whole photo’s brightness to adjust Highlights and Shadows before bright colors clip.";
-            if response.has_focus() {
-                ui.weak(help);
-            }
-            response.on_hover_text(help);
+            crate::v2::help(response, help);
         }
         edited |= slider(
             ui,
@@ -219,7 +218,9 @@ impl RpeApp {
             (clip_gesture && whites_resp.is_pointer_button_down_on()) || exposure_dragging,
             (clip_gesture && blacks_resp.is_pointer_button_down_on()) || exposure_dragging,
         );
-        ui.separator();
+        if !crate::v2::enabled(ui.ctx()) {
+            ui.separator();
+        }
         edited
     }
     pub(crate) fn color_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
@@ -247,23 +248,16 @@ impl RpeApp {
         edited |= crate::ui_process::adaptive_dehaze(ui, w);
         edited |= slider(ui, "Dehaze", &mut w.dehaze, -100.0..=100.0, d.dehaze, fine);
 
-        ui.separator();
-        let mut grade = |ui: &mut egui::Ui| {
-            edited |= color_grading_controls(
-                ui,
-                &mut w.color_grade,
-                self.preview_state.grade_band_mut(),
-                fine,
-            );
-        };
-        if crate::v2::enabled(ui.ctx()) {
-            crate::v2::section(ui, "Color grading", true, grade)
-        } else {
-            ui.strong("Color Grading");
-            grade(ui);
-        }
-
         edited
+    }
+
+    pub(crate) fn grade_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
+        color_grading_controls(
+            ui,
+            &mut self.develop.working_mut().color_grade,
+            self.preview_state.grade_band_mut(),
+            fine,
+        )
     }
 
     /// Detail panel: AI denoise, sharpening, and manual noise reduction.

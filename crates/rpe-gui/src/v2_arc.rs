@@ -155,6 +155,8 @@ impl Side {
         }
     }
 }
+pub(super) const ADD_WIDTH: f32 = 210.;
+pub(super) const REVIEW_WIDTH: f32 = 520.;
 impl Reveal {
     pub(super) fn location(
         &self,
@@ -188,6 +190,35 @@ impl Reveal {
             at = center + delta * arc_progress(ctx, photo);
         }
         if side.action().is_some() || (!photo && matches!(side, Side::Bottom | Side::Add)) {
+            if !photo && side.direction() == Side::Bottom {
+                let width = if side != Side::Bottom && self.open(Side::Bottom) {
+                    Some(REVIEW_WIDTH)
+                } else if side != Side::Add && self.open(Side::Add) {
+                    Some(ADD_WIDTH)
+                } else {
+                    None
+                };
+                // Include panel margins, the lens radius and a gap. Animate the target
+                // itself so that closing Add never jumps to Review's wider clearance.
+                let edge =
+                    width.map_or(delta.x.abs(), |w| w * 0.5 + 16. + o.size as f32 * 0.5 + 18.);
+                let limit = (outer.width() * 0.5 - 30.).max(0.);
+                let duration = if crate::v2::motion(ctx) { 0.18 } else { 0. };
+                let target = if side == Side::Next { edge } else { -edge };
+                let x = ctx.animate_value_with_time(
+                    side.id().with("gallery spread"),
+                    target.clamp(-limit, limit),
+                    duration,
+                );
+                at.x = center.x + x;
+                at.y -= 98.
+                    * ctx.animate_bool_with_time(
+                        side.id().with("gallery lift"),
+                        width.is_some() && edge > limit,
+                        duration,
+                    );
+                return at;
+            }
             let distance: f32 = if !photo && side.direction() == Side::Top {
                 250.
             } else if side.direction() == Side::Top {
@@ -196,30 +227,18 @@ impl Reveal {
                         .unwrap_or(320.)
                 }) * 0.5
                     + 51.
-            } else if !photo {
-                320.
             } else {
                 350.
             };
-            let open = if !photo && side.direction() == Side::Bottom {
-                (side != Side::Bottom && self.open(Side::Bottom))
-                    || (side != Side::Add && self.open(Side::Add))
-            } else {
-                self.open(side.direction())
-            };
+            let open = self.open(side.direction());
             let t = ctx.animate_bool_with_time(
                 side.id().with("spread"),
                 open,
                 if crate::v2::motion(ctx) { 0.18 } else { 0. },
             );
             let x = at.x - outer.center().x;
-            if !photo && side == Side::Add {
-                at.x -= distance.min(outer.width() * 0.5 - 30.) * t;
-            } else {
-                let edge = distance.min(outer.width() * 0.5 - 30.);
-                at.x += x.signum() * (edge - x.abs()) * t;
-            }
             let edge = distance.min(outer.width() * 0.5 - 30.);
+            at.x += x.signum() * (edge - x.abs()) * t;
             if edge < distance {
                 at.y += if side.direction() == Side::Top {
                     t * 98.
@@ -230,4 +249,20 @@ impl Reveal {
         }
         at
     }
+}
+
+#[test]
+fn add_clearance_matches_the_narrow_panel() {
+    let ctx = egui::Context::default();
+    let outer = Rect::from_min_size(Pos2::ZERO, vec2(1280., 900.));
+    let inner = outer.shrink(90.);
+    let state = Reveal {
+        active: Some(Side::Add),
+        ..Default::default()
+    };
+    let left = state.location(&ctx, Side::Bottom, outer, inner, false);
+    let right = state.location(&ctx, Side::Next, outer, inner, false);
+    let gap = right.x - outer.center().x - ADD_WIDTH * 0.5 - 16.;
+    assert!((30.0..60.0).contains(&gap), "{gap}");
+    assert_eq!(outer.center().x - left.x, right.x - outer.center().x);
 }

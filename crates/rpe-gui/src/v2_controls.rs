@@ -10,7 +10,7 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
         .animate_bool_with_time(r.id, r.hovered() || r.has_focus(), 0.11);
     let c = rect.center();
     let active = r.is_pointer_button_down_on() || glyph == "unpin";
-    let ink = if glyph == "trash" {
+    let ink = if matches!(glyph, "trash" | "remove") {
         Color32::from_rgb(255, 126, 124)
     } else if super::light(ui.ctx()) {
         Color32::from_gray(35)
@@ -145,7 +145,7 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
             line(&[(-7., 0.), (7., 0.)]);
             line(&[(0., -7.), (0., 7.)]);
         }
-        "close" => {
+        "close" | "remove" => {
             line(&[(-5., -5.), (5., 5.)]);
             line(&[(-5., 5.), (5., -5.)]);
         }
@@ -247,11 +247,30 @@ pub(crate) fn toggle(
         return ui.checkbox(checked, label);
     }
     let caption = label.text().to_owned();
-    let width = ui.available_width().max(54.);
+    draw_switch(ui, checked, label, &caption, true)
+}
+
+/// Compact trailing switch for a row that already draws a label or heading.
+pub(crate) fn switch(ui: &mut Ui, checked: &mut bool, caption: &str) -> Response {
+    draw_switch(ui, checked, "".into(), caption, false)
+}
+
+fn draw_switch(
+    ui: &mut Ui,
+    checked: &mut bool,
+    label: egui::WidgetText,
+    caption: &str,
+    full: bool,
+) -> Response {
+    let width = if full {
+        ui.available_width().max(54.)
+    } else {
+        44.
+    };
     let galley = label.into_galley(
         ui,
         Some(egui::TextWrapMode::Wrap),
-        width - 54.,
+        (width - 54.).max(1.),
         egui::TextStyle::Body,
     );
     let (rect, mut r) =
@@ -265,7 +284,7 @@ pub(crate) fn toggle(
             egui::WidgetType::Checkbox,
             ui.is_enabled(),
             *checked,
-            caption.clone(),
+            caption,
         )
     });
     let t = ui.ctx().animate_bool_with_time(

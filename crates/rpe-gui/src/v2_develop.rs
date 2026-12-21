@@ -26,10 +26,8 @@ pub(crate) fn canvas(app: &mut RpeApp, ui: &mut Ui) {
         end_drag(&ctx);
     }
     app.preview_state.clip_mut().resolve(held);
-    let area = ui.max_rect();
     crate::ui_masking_list::prepare(app, ui.ctx());
     app.photo_surface(ui, &ctx, id, true);
-    app.cull_toast_ui(&ctx, area);
 }
 
 pub(crate) fn finish(app: &mut RpeApp, ctx: &Context) {
@@ -193,8 +191,8 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui, side: Side, local: Op
         }
         return;
     }
-    for title in ["Light", "Color"] {
-        v2::section(ui, title, title != "Color", |ui| {
+    for title in ["Light", "Color adjustments", "Color grading"] {
+        v2::section(ui, title, title == "Light", |ui| {
             if let Some(idx) = local {
                 if app.masking_local_adjustments(ui, idx, fine, title) {
                     app.stage_working(DevelopAction::Mask);
@@ -203,6 +201,8 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui, side: Side, local: Op
             }
             let edited = if title == "Light" {
                 app.light_controls(ui, fine)
+            } else if title == "Color grading" {
+                app.grade_controls(ui, fine)
             } else {
                 app.develop_profile_controls(ui);
                 app.develop_wb_controls(ui, id, fine);
@@ -212,6 +212,13 @@ fn adjustments(app: &mut RpeApp, id: AssetId, ui: &mut Ui, side: Side, local: Op
                 app.stage_working(DevelopAction::Auto);
             }
         });
+    }
+    if local.is_none() {
+        crate::ui_screen::controls(
+            &mut app.preview_state,
+            ui,
+            crate::platform::pick_rgb_profile,
+        );
     }
 }
 

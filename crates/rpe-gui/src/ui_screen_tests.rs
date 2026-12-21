@@ -42,15 +42,21 @@ fn keyboard_display_and_proof_are_screen_only_in_both_workspaces() {
         let mut h = harness(Some(file.clone()), gallery);
         let recipe = h.state().develop.working().to_json().unwrap();
         let history = h.state().develop.develop_history.len();
-        h.get_by_label("sRGB (default)");
+        let display = h.get_by_label("Display").rect();
+        let srgb = h.get_by_label("sRGB (default)").rect();
+        assert!(display.right() < srgb.left() && display.y_range().contains(srgb.center().y));
+        let proof = h.get_by_label("Soft proof").rect();
+        let choose = h.get_by_label("Choose profile…").rect();
+        assert!(proof.right() < choose.left() && choose.y_range().contains(proof.center().y));
+        assert!(h.query_by_label("Proof intent").is_none());
         h.get_by_label("Manual display conversion").click();
         h.run();
-        h.get_by_label("Choose display profile…").focus();
+        h.get_by_label("Choose display…").focus();
         h.run();
         h.key_press(egui::Key::Enter);
         settle(&mut h);
         assert!(h.state().preview_state.screen.current.display.is_some());
-        h.get_by_label("Choose proof profile…").click();
+        h.get_by_label("Choose profile…").click();
         settle(&mut h);
         assert!(h.state().preview_state.screen.current.proof_enabled);
         h.get_by_label("Show soft proof").click();
@@ -92,10 +98,10 @@ fn profile_help_and_picker_work_at_two_scales_with_keyboard_and_pointer() {
         h.run();
         h.key_press(egui::Key::Space);
         h.run();
-        h.get_by_label("Choose display profile…").click();
+        h.get_by_label("Choose display…").click();
         h.run();
         h.get_by_label("sRGB (default)");
-        h.get_by_label("Choose proof profile…");
+        h.get_by_label("Choose profile…");
         assert!(!h.state().preview_state.screen.active());
     }
 }
@@ -106,7 +112,7 @@ fn cancelled_or_invalid_selection_preserves_the_last_good_profile() {
     let path = temp.path().join("valid.icc");
     std::fs::write(&path, ColorProfile::new_display_p3().encode().unwrap()).unwrap();
     let mut h = harness(None, false);
-    h.get_by_label("Choose proof profile…").click();
+    h.get_by_label("Choose profile…").click();
     h.run();
     assert!(!h.state().preview_state.screen.active());
     let ctx = h.ctx.clone();
@@ -130,7 +136,6 @@ fn cancelled_or_invalid_selection_preserves_the_last_good_profile() {
         .request(&ctx, Change::Proof(path));
     settle(&mut h);
     h.get_by_label("Couldn’t use this file. Choose a valid RGB ICC or ICM profile.");
-    h.get_by_label("The previous preview settings are still active.");
     assert!(Arc::ptr_eq(
         &proof,
         h.state()
@@ -187,14 +192,14 @@ fn current_display_is_opt_in_and_refreshes_only_on_request_in_both_shells() {
     let file = temp.path().join("proof.icc");
     let bytes = ColorProfile::new_display_p3().encode().unwrap();
     std::fs::write(&file, &bytes).unwrap();
-    let button = "Use this display’s profile";
+    let button = "Detect profile";
     for gallery in [false, true] {
         let mut h = harness(Some(file.clone()), gallery);
         let ctx = h.ctx.clone();
         let recipe = h.state().develop.working().clone();
         let history = h.state().develop.develop_history.len();
         assert!(h.query_by_label(button).is_none());
-        h.get_by_label("Choose proof profile…").click();
+        h.get_by_label("Choose profile…").click();
         settle(&mut h);
         let proof = h.state().preview_state.screen.proof().unwrap().0;
         h.get_by_label("Manual display conversion").focus();
@@ -202,7 +207,7 @@ fn current_display_is_opt_in_and_refreshes_only_on_request_in_both_shells() {
         h.key_press(egui::Key::Space);
         h.run();
         h.get_by_label(button).focus();
-        h.run();
+        h.run_steps(4);
         h.get_by_label(
             "Check again after moving this window to another display or changing its profile.",
         );
@@ -245,7 +250,6 @@ fn current_display_is_opt_in_and_refreshes_only_on_request_in_both_shells() {
                     })
                 });
             settle(&mut h);
-            h.get_by_label("The previous preview settings are still active.");
             assert!(Arc::ptr_eq(
                 &previous,
                 h.state()

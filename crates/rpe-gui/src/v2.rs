@@ -9,18 +9,23 @@ pub(crate) mod actions;
 mod controls;
 #[path = "v2_section.rs"]
 mod sections;
-pub(crate) use sections::{section, section_action, settle_scroll};
+pub(crate) use sections::{help, section, section_action, setting_row, settle_scroll};
+#[path = "v2_info.rs"]
+mod help_marker;
 #[path = "v2_lenses.rs"]
 pub(crate) mod lenses;
 #[path = "v2_material.rs"]
 mod material;
+pub(crate) use help_marker::info;
 pub(crate) use lenses::{colorblind, lens_settings};
 pub(crate) use material::{appearance, glass_color, instant, light, motion};
 #[path = "v2_navigation.rs"]
 mod navigation;
 #[path = "v2_theme.rs"]
 mod theme;
-pub(crate) use controls::{dropdown, icon, import_branch, import_check, labeled_dropdown, toggle};
+pub(crate) use controls::{
+    dropdown, icon, import_branch, import_check, labeled_dropdown, switch, toggle,
+};
 #[path = "v2_segments.rs"]
 mod segments;
 pub(crate) use segments::{channels, segment, segment_icons};
@@ -102,6 +107,15 @@ pub(crate) fn interface_size(ui: &mut Ui) {
             .labelled_by(label.id);
         });
     });
+}
+
+/// Give utility dialogs a single outer frame so the glass pass covers
+/// the heading, scrolling body and fixed actions together.
+pub(crate) fn utility_dialog(ctx: &egui::Context, id: &'static str) -> egui::Modal {
+    let frame = egui::Frame::window(&ctx.global_style())
+        .inner_margin(20)
+        .corner_radius(20);
+    egui::Modal::new(egui::Id::new(id)).frame(frame)
 }
 
 pub(crate) fn workspace_frame(ctx: &egui::Context) -> egui::Frame {

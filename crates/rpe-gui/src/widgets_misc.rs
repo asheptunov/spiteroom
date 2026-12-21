@@ -233,6 +233,19 @@ fn key_label(key: &str) -> &str {
         other => other,
     }
 }
+pub(crate) fn keycap_width(ui: &egui::Ui, chord: &str) -> f32 {
+    let mut width = 4.;
+    for label in chord.split('+').map(key_label).filter(|x| !x.is_empty()) {
+        let text = ui.painter().layout_no_wrap(
+            label.to_owned(),
+            egui::FontId::proportional(13.),
+            ui.visuals().text_color(),
+        );
+        width += (text.size().x + 12.).max(26.) + 4.;
+    }
+    width
+}
+
 pub(crate) fn keycaps(
     ui: &mut egui::Ui,
     chord: &str,

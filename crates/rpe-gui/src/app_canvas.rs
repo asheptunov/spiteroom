@@ -56,6 +56,10 @@ impl RpeApp {
     pub(crate) fn comparison(&self) -> BeforeAfter {
         match self.canvas {
             CanvasMode::Crop(_) => BeforeAfter::default(),
+            _ if self.preview_state.mask_peek.is_some() => BeforeAfter {
+                holding_before: true,
+                ..BeforeAfter::default()
+            },
             CanvasMode::Mask(_) => BeforeAfter {
                 holding_before: self.mask_before_preview_active(),
                 ..BeforeAfter::default()
@@ -176,15 +180,12 @@ impl RpeApp {
     /// omitted. The same semantic hold-before key used by normal Develop
     /// comparison becomes mask-specific while a mask session owns the canvas.
     pub(crate) fn mask_before_preview_active(&self) -> bool {
-        self.mask_edit().is_some_and(|edit| {
-            edit.review
-                .held
-                .is_some_and(|i| i < self.develop.working().masks.len())
-                || (edit
-                    .active
+        self.preview_state.mask_peek.is_some()
+            || self.mask_edit().is_some_and(|edit| {
+                edit.active
                     .is_some_and(|index| index < self.develop.working().masks.len())
-                    && (edit.preview_before || self.preview_state.before_after().holding_before))
-        })
+                    && (edit.preview_before || self.preview_state.before_after().holding_before)
+            })
     }
 
     /// Toggle Mask mode's sticky before preview. Unlike generic before/after,
@@ -208,8 +209,20 @@ impl RpeApp {
         if !self.mask_before_preview_active() {
             return None;
         }
-        let edit = self.mask_edit()?;
-        let active = edit.review.held.or(edit.active)?;
+        if let Some((index, component)) = self.preview_state.mask_peek {
+            if let Some(c) = component {
+                let mut before = self.develop.working().clone();
+                let mask = before.masks.get_mut(index)?;
+                if c >= mask.components.len() || mask.components.len() < 2 {
+                    return None;
+                }
+                mask.components.remove(c);
+                mask.components[0].op = CombineOp::Add;
+                return Some(before);
+            }
+            return mask_before_compare_settings(self.develop.working(), index);
+        }
+        let active = self.mask_edit()?.active?;
         mask_before_compare_settings(self.develop.working(), active)
     }
 

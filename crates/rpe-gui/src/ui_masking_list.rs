@@ -143,7 +143,6 @@ impl RpeApp {
             Some(MaskAction::Select(i)) => {
                 if let Some(edit) = self.mask_edit_mut() {
                     if gallery {
-                        edit.show_overlay = true;
                         edit.preview_before = false;
                         edit.body_drag = None;
                     }
@@ -230,41 +229,33 @@ impl RpeApp {
                 // One menu for every AI selection (#236), rather than a button
                 // per target — the Add row is already wide, and this is the
                 // shape Lightroom's "Create Mask" list uses.
-                ui.menu_button(
-                    if crate::v2::enabled(ui.ctx()) {
-                        "AI Select"
-                    } else {
-                        "AI Select ⏷"
-                    },
-                    |ui| {
-                        crate::v2::menu(ui);
-                        crate::ui_progress::mask_info(ui);
-                        for ai in subject_select::AiTarget::ALL {
-                            if ui
-                                .add_enabled(!subject_busy, egui::Button::new(ai.label()))
-                                .on_hover_text(ai.tooltip())
-                                .clicked()
-                            {
-                                self.subject_error = None;
-                                self.subject.start(
-                                    ui.ctx(),
-                                    path.clone(),
-                                    self.session.catalog.path(),
-                                    self.develop.working().clone(),
-                                    subject_select::SubjectTarget {
-                                        asset: *id,
-                                        kind: subject_select::SubjectTargetKind::NewMask,
-                                        // A new mask's single component is the base; op is ignored.
-                                        op: CombineOp::Add,
-                                        ai,
-                                        anchor: self.develop.working().crop.unwrap_or_default(),
-                                    },
-                                );
-                                ui.close();
-                            }
+                crate::ui_progress::mask_menu(ui, |ui| {
+                    crate::v2::menu(ui);
+                    for ai in subject_select::AiTarget::ALL {
+                        if ui
+                            .add_enabled(!subject_busy, egui::Button::new(ai.label()))
+                            .on_hover_text(ai.tooltip())
+                            .clicked()
+                        {
+                            self.subject_error = None;
+                            self.subject.start(
+                                ui.ctx(),
+                                path.clone(),
+                                self.session.catalog.path(),
+                                self.develop.working().clone(),
+                                subject_select::SubjectTarget {
+                                    asset: *id,
+                                    kind: subject_select::SubjectTargetKind::NewMask,
+                                    // A new mask's single component is the base; op is ignored.
+                                    op: CombineOp::Add,
+                                    ai,
+                                    anchor: self.develop.working().crop.unwrap_or_default(),
+                                },
+                            );
+                            ui.close();
                         }
-                    },
-                );
+                    }
+                });
             }
         });
 

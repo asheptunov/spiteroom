@@ -21,10 +21,14 @@ pub(super) fn rows(app: &mut RpeApp, ui: &mut Ui, index: usize, command: &mut Op
     for c in 0..count {
         ui.push_id(("component", c), |ui| {
             ui.horizontal(|ui| {
-                ui.add_space(18.);
+                ui.spacing_mut().item_spacing.x = 5.;
+                ui.add_space(14.);
                 let child = Child(index, c);
                 let component = &app.develop.working().masks[index].components[c];
-                let name = geometry_label(&component.geometry);
+                let name = component
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| geometry_label(&component.geometry).to_owned());
                 let op = if c == 0 { CombineOp::Add } else { component.op };
                 let selected = app.active_mask_component() == Some((index, c));
                 let (rect, thumb) =
@@ -84,22 +88,35 @@ pub(super) fn rows(app: &mut RpeApp, ui: &mut Ui, index: usize, command: &mut Op
                 {
                     *command = Some(Command::Cycle(child));
                 }
-                let label = ui.add(
-                    egui::Label::new(name)
-                        .truncate()
-                        .sense(egui::Sense::click()),
-                );
-                if label
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                if app.mask_edit().is_some_and(|e| {
+                    e.review.rename_child == Some(c)
+                        && e.review.rename.as_ref().is_some_and(|r| r.0 == index)
+                }) {
+                    rename_field(app, ui, index);
+                    return;
+                }
+                if ui
+                    .add_sized(
+                        [(ui.available_width() - 74.).max(36.), 34.],
+                        egui::Button::selectable(selected, name.clone()).truncate(),
+                    )
+                    .on_hover_text("Rename component")
                     .clicked()
                 {
-                    *command = Some(Command::Select(child));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icon(ui, &format!("Remove {name} component {}", c + 1), "close").clicked() {
-                        *command = Some(Command::Remove(child));
+                    let draft = app.develop.working().masks[index].components[c]
+                        .name
+                        .clone()
+                        .unwrap_or_default();
+                    app.enter_mask_mode();
+                    if let Some(edit) = app.mask_edit_mut() {
+                        edit.review.rename_child = Some(c);
+                        edit.review.rename = Some((index, draft));
                     }
-                });
+                }
+                eye_button(app, ui, index, Some(c));
+                if icon(ui, &format!("Remove {name} component {}", c + 1), "remove").clicked() {
+                    *command = Some(Command::Remove(child));
+                }
             });
         });
     }
@@ -175,12 +192,16 @@ pub(super) fn apply(app: &mut RpeApp, command: Command) {
             (i, c.saturating_sub(1))
         }
     };
+    if masks[i].components.len() == 1 {
+        if let Some(name) = masks[i].components[0].name.take() {
+            masks[i].name = Some(name);
+        }
+    }
     if let Some(edit) = app.mask_edit_mut() {
         edit.active = Some(target);
         edit.active_component = component;
         edit.handle_drag = None;
         edit.body_drag = None;
-        edit.show_overlay = true;
         edit.preview_before = false;
         edit.overlay = None;
         edit.review.rename = None;
@@ -239,6 +260,35 @@ mod tests {
             .click();
         h.run_steps(3);
         assert_eq!(h.state().develop.working().masks[0].components.len(), 1);
+    }
+
+    #[test]
+    fn component_peek_is_temporary_and_last_child_supplies_the_name() {
+        let (mut app, _) = crate::smoke_helpers::app_in_develop();
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_linear_geometry());
+        app.add_component(default_radial_geometry(), CombineOp::Subtract);
+        let mask = &mut app.develop.working_mut().masks[0];
+        mask.name = Some("Parent".into());
+        mask.components[1].name = Some("Tree".into());
+        app.exit_mask_mode();
+        app.preview_state.mask_peek = Some((0, Some(1)));
+        assert!(app.comparison().needs_before());
+        assert_eq!(
+            app.mask_before_settings().unwrap().masks[0]
+                .components
+                .len(),
+            1
+        );
+        assert_eq!(app.develop.working().masks[0].components.len(), 2);
+        assert!(app.mask_edit().is_none());
+        app.preview_state.mask_peek = None;
+        apply(&mut app, Command::Remove(Child(0, 0)));
+        assert_eq!(app.develop.working().masks[0].name.as_deref(), Some("Tree"));
+        let edit = app.mask_edit_mut().unwrap();
+        edit.show_overlay = false;
+        edit.review.hover = Some(0);
+        assert!(display_index(edit).is_none());
     }
 
     #[test]

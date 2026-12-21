@@ -175,7 +175,7 @@ impl RecoveryScreen {
         }
         let close = dialog(ctx, "Catalog backups", |ui| {
             if copying {
-                ui.label("Open a backup as a separate catalog. Your original will stay in place.");
+                ui.label("Open a backup as a separate catalog.");
             }
             if let Some(e) = &self.restore_error {
                 ui.colored_label(ui.visuals().error_fg_color, e);

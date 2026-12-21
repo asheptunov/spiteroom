@@ -143,82 +143,30 @@ impl RpeApp {
     ) -> Option<ComponentAction> {
         let (label, hint) = match op {
             CombineOp::Add => ("Add", "Add another mask component to the active mask"),
-            CombineOp::Subtract => (
-                "Subtract",
-                "Remove another mask component from the active mask",
-            ),
+            CombineOp::Subtract => ("Subtract", "Exclude the new selection from the mask"),
             CombineOp::Intersect => (
                 "Intersect with",
                 "Keep only the overlap between the active mask and another component",
             ),
         };
-        let mut action = None;
-        let mut ai_choice = None;
-        let choices = |ui: &mut egui::Ui| {
-            crate::v2::menu(ui);
-            ui.set_min_width(150.0);
-
-            for (name, geometry, option_hint) in [
-                (
-                    "Brush",
-                    empty_brush_geometry(),
-                    "Paint this component on the photo",
-                ),
-                (
-                    "Linear",
-                    default_linear_geometry(),
-                    "Use a linear gradient component",
-                ),
-                (
-                    "Radial",
-                    default_radial_geometry(),
-                    "Use a radial gradient component",
-                ),
-                (
-                    "Rectangle",
-                    default_rect_geometry(),
-                    "Constrain the component to an axis-aligned rectangle",
-                ),
-            ] {
-                if ui.button(name).on_hover_text(option_hint).clicked() {
-                    action = Some(ComponentAction::Add(geometry, op));
-                    ui.close();
-                }
-            }
-            if let Some((asset, path)) = &subject_input {
-                ui.separator();
-                let choices: &[_] = if v2::enabled(ui.ctx()) {
-                    crate::ui_progress::mask_info(ui);
-                    &subject_select::AiTarget::GALLERY
-                } else {
-                    &subject_select::AiTarget::ALL
-                };
-                for &ai in choices {
-                    if ui
-                        .add_enabled(!subject_busy, egui::Button::new(ai.label()))
-                        .on_hover_text(ai.tooltip())
-                        .clicked()
-                    {
-                        ai_choice = Some((*asset, path.clone(), ai));
-                        ui.close();
-                    }
-                }
-            }
-        };
+        let mut choice = None;
+        let choices =
+            |ui: &mut egui::Ui| choice = picker::choices(ui, subject_input.is_some(), subject_busy);
         if venn {
-            let label = "Add component";
-            let button = ui.add(egui::Button::new(format!("         {label}")));
-            let center = egui::pos2(button.rect.left() + 21., button.rect.center().y);
-            draw_operation(ui, center, op);
+            let button = picker::operation_button(ui, op);
             egui::Popup::menu(&button).show(choices);
             button.on_hover_text(hint);
         } else {
             ui.menu_button(label, choices).response.on_hover_text(hint);
         }
-        if let Some((asset, path, ai)) = ai_choice {
-            self.start_subject_component(ui.ctx(), asset, path, mask_idx, op, ai);
+        match choice? {
+            Choice::Geometry(g) => Some(ComponentAction::Add(g, op)),
+            Choice::Ai(ai) => {
+                let (asset, path) = subject_input?;
+                self.start_subject_component(ui.ctx(), asset, path, mask_idx, op, ai);
+                None
+            }
         }
-        action
     }
 
     /// Launch an AI selection as a combine component on mask `mask_idx` with the
@@ -330,3 +278,7 @@ pub(crate) fn draw_operation(ui: &egui::Ui, center: egui::Pos2, op: CombineOp) {
         p.circle_stroke(c, 7., egui::Stroke::new(1., ink));
     }
 }
+
+#[path = "ui_mask_picker.rs"]
+mod picker;
+pub(crate) use picker::{choices, invert_button, Choice};

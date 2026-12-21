@@ -195,7 +195,7 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
         let (title, description) = match p.side {
             Some(Side::Bottom) => (
                 "Reset rating?",
-                "Clear the stars, flag and color label for this photo. Tags will stay unchanged.",
+                "Clear the stars, flag and color label for this photo.",
             ),
             Some(Side::Crop) => (
                 "Reset crop and rotation?",
@@ -219,7 +219,7 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
             ),
             Some(Side::Right) => (
                 "Reset light and color?",
-                "Detail settings, crop and masks will stay unchanged.",
+                "Reset only the light and color adjustments on this version.",
             ),
             _ => (
                 "Reset all adjustments?",

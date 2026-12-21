@@ -10,6 +10,8 @@ pub(crate) struct Options {
     pub hover_open: bool,
     pub auto_pin: bool,
     pub colorblind: bool,
+    pub action_feedback: bool,
+    pub overlay_color: u8,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -22,6 +24,8 @@ impl Default for Options {
             hover_open: false,
             auto_pin: false,
             colorblind: false,
+            action_feedback: false,
+            overlay_color: 0,
         }
     }
 }
@@ -45,6 +49,21 @@ pub(crate) fn lens_settings(ui: &mut Ui, clipping: impl FnOnce(&mut Ui)) {
     super::material::motion_setting(ui);
     super::toggle(ui, &mut o.colorblind, "Colorblind mode")
         .on_hover_text("Adds distinguishing marks to color labels.");
+    super::toggle(ui, &mut o.action_feedback, "Show recent actions").on_hover_text(
+        "Briefly show the last control or shortcut you used. Useful when recording the screen.",
+    );
+    ui.horizontal(|ui| {
+        ui.label("Mask coverage color");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            super::dropdown("coverage color")
+                .selected_text(color(o.overlay_color).0)
+                .show_ui(ui, |ui| {
+                    for (i, (label, _)) in COLORS.iter().enumerate() {
+                        ui.selectable_value(&mut o.overlay_color, i as u8, *label);
+                    }
+                });
+        });
+    });
     clipping(ui);
     ui.add_space(8.);
     crate::ui_settings_overlay::heading(ui, "Lenses");
@@ -75,4 +94,32 @@ pub(crate) fn lens_settings(ui: &mut Ui, clipping: impl FnOnce(&mut Ui)) {
         });
     });
     restore(ui.ctx(), o);
+}
+
+const COLORS: &[(&str, [u8; 3])] = &[
+    ("Red", [255, 60, 60]),
+    ("Cyan", [40, 225, 255]),
+    ("Yellow", [255, 222, 25]),
+    ("Green", [30, 245, 100]),
+    ("Magenta", [255, 60, 210]),
+    ("White", [255; 3]),
+    ("Black", [0; 3]),
+];
+fn color(value: u8) -> (&'static str, [u8; 3]) {
+    COLORS.get(value as usize).copied().unwrap_or(COLORS[0])
+}
+pub(crate) fn coverage_tint(ctx: &Context) -> egui::Color32 {
+    let [r, g, b] = color(options(ctx).overlay_color).1;
+    egui::Color32::from_rgb(r, g, b)
+}
+#[test]
+fn older_accessibility_settings_preserve_defaults() {
+    let mut options: Options = serde_json::from_str(r#"{"colorblind":true}"#).unwrap();
+    assert!(!options.action_feedback);
+    assert_eq!(color(options.overlay_color), color(255));
+    options.action_feedback = true;
+    options.overlay_color = 1;
+    let restored: Options = serde_json::from_value(serde_json::to_value(options).unwrap()).unwrap();
+    assert!(restored.colorblind && restored.action_feedback);
+    assert_eq!(color(restored.overlay_color).0, "Cyan");
 }

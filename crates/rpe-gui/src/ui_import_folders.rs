@@ -8,7 +8,8 @@ pub(super) fn path_row(ui: &mut Ui, path: &mut String, hint: &str) -> (bool, egu
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let pick = ui.button("Browse…").on_hover_text(hint).clicked();
-            let width = (ui.available_width() - 22.).max(30.);
+            // TextEdit includes its own horizontal margins in desired_width.
+            let width = ui.available_width().max(30.);
             let response = ui.add(v2::field(path).hint_text(hint).desired_width(width));
             (pick, response)
         })
@@ -186,4 +187,19 @@ mod tests {
         set_branch(&mut rows, &folder.join("two"), false);
         assert!(rows[0].1 && !rows[1].1);
     }
+}
+
+#[test]
+fn folder_field_uses_the_full_row() {
+    egui_kittest::Harness::new_ui(|ui| {
+        let mut path = String::new();
+        ui.set_width(330.);
+        let left = ui.next_widget_position().x;
+        let (_, field) = path_row(ui, &mut path, "Folder");
+        assert!(
+            (field.rect.left() - left).abs() < 2.,
+            "{:?} vs {left}",
+            field.rect
+        );
+    });
 }

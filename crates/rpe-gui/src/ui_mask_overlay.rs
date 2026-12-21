@@ -6,7 +6,7 @@ use egui::{Color32, Context, Rect, TextureHandle, Ui};
 #[derive(Default)]
 pub(crate) struct MaskReview {
     pub(crate) hover: Option<usize>,
-    pub(crate) held: Option<usize>,
+    pub(crate) rename_child: Option<usize>,
     pub(crate) pass: u64,
     pub(crate) rename: Option<(usize, String)>,
     pub(crate) rotation: Option<f32>,
@@ -22,23 +22,28 @@ impl MaskReview {
 }
 
 pub(crate) fn prepare(app: &mut RpeApp, ctx: &Context) {
+    if !ctx.input(|i| i.pointer.primary_down())
+        || ctx
+            .data(|d| d.get_temp::<u64>(egui::Id::new("mask eye frame")))
+            .is_none_or(|pass| pass + 1 < ctx.cumulative_pass_nr())
+    {
+        app.preview_state.mask_peek = None;
+    }
     let Some(edit) = app.mask_edit_mut() else {
         return;
     };
     let review = &mut edit.review;
     if review.pass + 1 < ctx.cumulative_pass_nr() {
         review.hover = None;
-        review.held = None;
-    }
-    if !ctx.input(|i| i.pointer.primary_down()) {
-        review.held = None;
     }
 }
 
 pub(crate) fn display_index(edit: &MaskEdit) -> Option<usize> {
-    edit.review
-        .hover
-        .or(if edit.show_overlay { edit.active } else { None })
+    if edit.show_overlay {
+        edit.review.hover.or(edit.active)
+    } else {
+        None
+    }
 }
 
 /// Cache a small geometry preview while the existing worker computes full
@@ -83,7 +88,9 @@ pub(crate) fn paint_proxy(app: &mut RpeApp, ui: &Ui, idx: usize, image: Rect) {
             tex
         }
     };
-    egui::Image::new(SizedTexture::new(tex.id(), image.size())).paint_at(ui, image);
+    egui::Image::new(SizedTexture::new(tex.id(), image.size()))
+        .tint(crate::v2::lenses::coverage_tint(ui.ctx()))
+        .paint_at(ui, image);
 }
 
 pub(super) fn thumbnail(app: &mut RpeApp, ui: &Ui, idx: usize, rect: Rect) {

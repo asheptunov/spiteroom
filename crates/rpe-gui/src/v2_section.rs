@@ -33,9 +33,13 @@ pub(crate) fn section_action(
     let shift = (clip.top() - slot.top()).clamp(0., (bottom - slot.bottom()).max(0.));
     let rect = slot.translate(vec2(0., shift));
     // Allocate the same child IDs even when the animated panel clips the header.
-    let font = egui::FontId::proportional(18.);
+    // Use the bundled heading face, even when body copy happens to be 18pt.
+    let mut font = egui::TextStyle::Heading.resolve(ui.style());
+    font.size = 18.;
     let color = ui.visuals().strong_text_color();
-    let galley = ui.painter().layout_no_wrap(title.into(), font, color);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title.into(), font.clone(), color);
     let start = rect.left() + galley.size().x + 8.;
     let mut action_ui = ui.new_child(
         egui::UiBuilder::new()
@@ -74,19 +78,20 @@ pub(crate) fn section_action(
             title,
         )
     });
+    // Keep the boundary on the last line of the section, including when collapsed.
+    let y = bottom.max(slot.bottom()) + ui.spacing().item_spacing.y * 0.5;
+    ui.painter().hline(
+        slot.x_range(),
+        y,
+        ui.visuals().widgets.noninteractive.bg_stroke,
+    );
     let p = ui.painter_at(rect);
     let ink = if r.hovered() || r.has_focus() {
         ui.visuals().hyperlink_color
     } else {
         color
     };
-    p.text(
-        rect.left_center(),
-        Align2::LEFT_CENTER,
-        title,
-        egui::FontId::proportional(18.),
-        ink,
-    );
+    p.text(rect.left_center(), Align2::LEFT_CENTER, title, font, ink);
     let dy = if state.is_open() { 3. } else { -3. };
     p.add(Shape::line(
         vec![
@@ -123,4 +128,30 @@ pub(crate) fn settle_scroll<T>(
             out.state.store(ctx, out.id);
         }
     }
+}
+
+/// One explanation for keyboard focus, hover and a disabled control.
+pub(crate) fn help(response: egui::Response, text: &str) -> egui::Response {
+    if response.has_focus() {
+        super::help_marker::focus_hint(&response, text);
+        response
+    } else {
+        response.on_hover_text(text).on_disabled_hover_text(text)
+    }
+}
+
+/// Reserve the leading label and anchor a control or a read-only value to the
+/// trailing edge. Long values can truncate without changing the panel width.
+pub(crate) fn setting_row<T>(
+    ui: &mut Ui,
+    label: &str,
+    hint: &str,
+    control: impl FnOnce(&mut Ui) -> T,
+) -> T {
+    ui.horizontal(|ui| {
+        ui.label(label).on_hover_text(hint);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
+            .inner
+    })
+    .inner
 }

@@ -437,8 +437,14 @@ fn edge_demosaic_keyboard_click_and_undo_cover_both_interfaces() {
         ai.enabled = true;
         ai.amount = 50.;
         h.run();
-        h.get_by_label("Turn off Denoise to recover fine detail.");
-        h.get_by_label(label).click();
+        let reason = "Turn off Denoise to recover fine detail.";
+        if gallery {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, reason);
+        } else {
+            h.get_by_label(reason);
+        }
+        h.get_by_role_and_label(egui::accesskit::Role::CheckBox, label)
+            .click();
         h.run();
         let edit = h.state().develop.working();
         assert!(edit.edge_demosaic && !edit.uses_edge_demosaic());

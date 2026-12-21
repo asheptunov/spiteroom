@@ -643,6 +643,7 @@ fn two_disc_mask(op: CombineOp) -> Mask {
         strokes: vec![dot([0.4, 0.5], 0.2, 0.0, 1.0, 1.0)],
     });
     let b = MaskComponent {
+        name: None,
         geometry: MaskGeometry::Brush {
             strokes: vec![dot([0.6, 0.5], 0.2, 0.0, 1.0, 1.0)],
         },
@@ -1386,4 +1387,23 @@ fn legacy_json_renders_bit_identically_at_its_saved_crop() {
             "legacy render must match the back-filled render exactly"
         );
     }
+}
+
+#[test]
+fn component_labels_are_optional_in_existing_recipes() {
+    let mut component = MaskComponent::new(MaskGeometry::Brush {
+        strokes: Vec::new(),
+    });
+    let legacy = serde_json::to_string(&component).unwrap();
+    assert!(!legacy.contains("\"name\""));
+    assert_eq!(
+        serde_json::from_str::<MaskComponent>(&legacy).unwrap(),
+        component
+    );
+    component.name = Some("Trees".into());
+    let named = serde_json::to_string(&component).unwrap();
+    assert_eq!(
+        serde_json::from_str::<MaskComponent>(&named).unwrap(),
+        component
+    );
 }

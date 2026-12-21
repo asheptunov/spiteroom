@@ -59,3 +59,68 @@ pub(super) fn menu(
         ui.close();
     }
 }
+
+pub(super) fn start_rename(app: &mut RpeApp, index: usize) {
+    app.enter_mask_mode();
+    let name = app.develop.working().masks[index]
+        .name
+        .clone()
+        .unwrap_or_default();
+    if let Some(edit) = app.mask_edit_mut() {
+        edit.review.rename_child = None;
+        edit.review.rename = Some((index, name));
+    }
+}
+
+pub(super) fn rename_field(app: &mut RpeApp, ui: &mut Ui, index: usize) {
+    let Some((row, draft)) = app.mask_edit_mut().and_then(|e| e.review.rename.as_mut()) else {
+        return;
+    };
+    if *row != index {
+        return;
+    }
+    let width = (ui.available_width() - 74.).max(36.);
+    let response = ui.add_sized(
+        [width, 34.],
+        crate::v2::field(draft)
+            .hint_text("Mask name")
+            .char_limit(80)
+            .desired_width((width - 22.).max(1.)),
+    );
+    if ui.ctx().memory(|m| m.focused().is_none()) && !response.lost_focus() {
+        response.request_focus();
+    }
+    let save = icon(ui, "Save mask name", "check").clicked();
+    let cancel = icon(ui, "Cancel rename", "close").clicked();
+    if save || cancel {
+        finish_rename(app, save);
+    }
+}
+
+pub(super) fn finish_rename(app: &mut RpeApp, save: bool) {
+    let Some((index, draft)) = app.mask_edit_mut().and_then(|e| e.review.rename.take()) else {
+        return;
+    };
+    let component = app
+        .mask_edit_mut()
+        .and_then(|edit| edit.review.rename_child.take());
+    if save {
+        if let Some(mask) = app.develop.working_mut().masks.get_mut(index) {
+            let name = draft.trim();
+            let new = (!name.is_empty()).then(|| name.to_owned());
+            let slot = match component {
+                Some(c) => {
+                    let Some(child) = mask.components.get_mut(c) else {
+                        return;
+                    };
+                    &mut child.name
+                }
+                None => &mut mask.name,
+            };
+            if *slot != new {
+                *slot = new;
+                app.stage_working(DevelopAction::Mask);
+            }
+        }
+    }
+}

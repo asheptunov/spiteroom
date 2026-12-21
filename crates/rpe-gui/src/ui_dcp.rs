@@ -186,7 +186,10 @@ fn local_menu(app: &RpeApp, ui: &mut Ui, key: Id, choice: &mut Profile) {
                 {
                     text.push_str(&format!(" ({})", &id.to_string()[..8]));
                 }
-                ui.selectable_value(choice, Profile::Dcp(*id), text);
+                crate::v2::help(
+                    ui.selectable_value(choice, Profile::Dcp(*id), text),
+                    "Apply this camera profile to the current photo.",
+                );
             }
         }
         Some(Ok(_)) => {
@@ -224,7 +227,16 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
                 .selected_text(label(app, ui.ctx(), choice))
                 .show_ui(ui, |ui| {
                     for p in Profile::ALL {
-                        ui.selectable_value(&mut choice, p, label(app, ui.ctx(), p));
+                        let hint = match p {
+                            Profile::Camera => "Use the camera’s default colors and contrast.",
+                            Profile::Monochrome => "Preview the photo in black and white.",
+                            Profile::Linear => "Start with a linear tone response.",
+                            Profile::Dcp(_) => "Apply a local camera profile.",
+                        };
+                        crate::v2::help(
+                            ui.selectable_value(&mut choice, p, label(app, ui.ctx(), p)),
+                            hint,
+                        );
                     }
                     if v2 {
                         local_menu(app, ui, key, &mut choice);
@@ -251,31 +263,24 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
                 app.stage_working(DevelopAction::Auto);
             }
         }
-        if response.has_focus() {
-            ui.weak(SPACE_HELP);
-        }
-        response.on_hover_text(SPACE_HELP);
+        crate::v2::help(response, SPACE_HELP);
     }
     let mut selected = None;
     if v2 && app.session.catalog.path().is_some() {
-        ui.horizontal(|ui| {
-            if ui
-                .button(IMPORT)
-                .on_hover_text("Copy a DCP file to the catalog folder and apply it to this photo.")
-                .clicked()
-            {
-                selected = picker();
-            }
-            if matches!(before, Profile::Dcp(_))
-                && ui
-                    .button("Clear profile")
-                    .on_hover_text("Return to camera default and keep the local file.")
-                    .clicked()
-            {
-                choice = Profile::Camera;
-            }
-        });
-        ui.weak("Import applies the profile to this photo and saves a copy beside the catalog.");
+        let hint = "Copy a DCP file beside this catalog and apply the profile to this photo.";
+        if crate::v2::setting_row(ui, "Camera profile", hint, |ui| {
+            crate::v2::help(ui.button(IMPORT), hint).clicked()
+        }) {
+            selected = picker();
+        }
+        let reset = "Return to the camera default without deleting the local profile.";
+        if matches!(before, Profile::Dcp(_))
+            && crate::v2::setting_row(ui, "Local profile", reset, |ui| {
+                crate::v2::help(ui.button("Clear profile"), reset).clicked()
+            })
+        {
+            choice = Profile::Camera;
+        }
         if let Profile::Dcp(id) = before {
             if summary(app, ui.ctx(), id).is_some_and(|info| !info.has_tone_curve) {
                 let response = crate::v2::toggle(
@@ -288,10 +293,7 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
                 }
                 let help =
                     "Use the brightness and contrast of Camera default with this profile’s colors.";
-                if response.has_focus() {
-                    ui.weak(help);
-                }
-                response.on_hover_text(help);
+                crate::v2::help(response, help);
             }
         }
     }

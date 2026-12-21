@@ -6,18 +6,12 @@ use crate::{
 };
 use egui::{Context, Ui};
 
-pub(crate) fn info(ui: &mut Ui, text: &str) {
-    let response = v2::icon(ui, text, "info");
-    if response.clicked() || response.has_focus() {
-        response.show_tooltip_text(text);
-    }
-}
-
-pub(crate) fn mask_info(ui: &mut Ui) {
-    info(
-        ui,
-        "Spiteroom downloads each selection model on first use. Your photos stay on this computer.",
-    );
+pub(crate) fn mask_menu(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui|{
+        let label=if v2::enabled(ui.ctx()){"AI Select"}else{"AI Select ⏷"};
+        ui.menu_button(label, body);
+        v2::info(ui,"Spiteroom downloads a model on first use to select areas of your photo on this computer.");
+    });
 }
 
 fn task(ui: &mut Ui, label: &str, progress: Option<(usize, usize)>, unit: &str) {
