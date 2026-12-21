@@ -41,14 +41,14 @@ impl CameraInput {
     }
 
     pub(crate) fn from_short_neutral(model: String, values: [u16; 3]) -> Result<Self> {
-        let white = normalize(values.map(f32::from))?;
+        let white = short_neutral(values)?;
         let mut input = Self::new(model, CameraWhite::Neutral(white));
         input.short_gains = Some(white.map(f32::recip));
         Ok(input)
     }
 
     /// As-shot RGB multipliers for DCP edits of a SHORT AsShotNeutral DNG.
-    /// Other encodings and built-in looks use the original decoder gains.
+    /// Other encodings use the original decoder gains.
     /// These remain the as-shot values even when choosing a custom white.
     pub fn short_neutral_gains(&self) -> Option<[f32; 3]> {
         self.short_gains
@@ -227,6 +227,10 @@ fn positive(v: [f32; 3]) -> Result<[f32; 3]> {
     } else {
         Err(invalid("invalid camera white or balance"))
     }
+}
+
+pub(crate) fn short_neutral(values: [u16; 3]) -> Result<[f32; 3]> {
+    normalize(values.map(f32::from))
 }
 
 fn normalize(v: [f32; 3]) -> Result<[f32; 3]> {

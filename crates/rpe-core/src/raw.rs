@@ -43,6 +43,14 @@ pub fn is_supported(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Decoded white balance kept outside catalog metadata. The legacy CCT
+/// estimate and unit-scale DNG neutral must survive undo on the same RAW.
+#[derive(Debug, Clone, Default)]
+pub struct AsShotEstimate {
+    decoder: OnceLock<(f32, f32)>,
+    pub(crate) short_white: Option<crate::dcp::NormalizedWhite>,
+}
+
 /// A fully decoded RAW: domain metadata plus the demosaic-able sensor samples.
 #[derive(Debug, Clone)]
 pub struct DecodedRaw {
@@ -56,15 +64,23 @@ pub struct DecodedRaw {
     pub dng_baseline_ev: Option<f32>,
     /// Lazily computed [`Self::as_shot_temp_tint`] (the CCT-model grid search
     /// is ~ms of work; renders re-run per slider tick, so cache per image).
-    pub as_shot_estimate: OnceLock<(f32, f32)>,
+    pub as_shot_estimate: AsShotEstimate,
 }
 
 impl DecodedRaw {
+    /// Unit-scale gains for a valid SHORT DNG neutral, independent of the edit.
+    pub fn short_neutral_gains(&self) -> Option<[f32; 3]> {
+        self.as_shot_estimate
+            .short_white
+            .as_ref()
+            .map(|white| white.gains)
+    }
+
     /// The `(temperature K, tint)` the as-shot white balance reads as through
     /// the CCT model inversion ([`crate::color::estimate_temp_tint`]),
     /// computed once per image and cached.
     pub fn as_shot_temp_tint(&self) -> (f32, f32) {
-        *self.as_shot_estimate.get_or_init(|| {
+        *self.as_shot_estimate.decoder.get_or_init(|| {
             let c = self.metadata.wb_coeffs;
             crate::color::estimate_temp_tint(&self.metadata.color_matrix, [c[0], c[1], c[2]])
         })
@@ -151,6 +167,8 @@ fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
         RawImageData::Float(d) => d.iter().map(|&f| (f * u16::MAX as f32) as u16).collect(),
     };
 
+    let short_white = dng::short_gains(decoder.as_ref())
+        .map(|gains| crate::dcp::NormalizedWhite::new(gains, &metadata));
     Ok(DecodedRaw {
         metadata,
         width: raw.width,
@@ -158,7 +176,10 @@ fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
         samples,
         // Optional render metadata must never prevent decoding a legacy edit.
         dng_baseline_ev: dng::baseline_ev(decoder.as_ref()).unwrap_or(None),
-        as_shot_estimate: OnceLock::new(),
+        as_shot_estimate: AsShotEstimate {
+            decoder: OnceLock::new(),
+            short_white,
+        },
     })
 }
 

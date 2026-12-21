@@ -973,6 +973,10 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_camera_highlights: bool,
 
+    /// Normalize integer DNG white balance in built-in looks on new V2 edits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub normalize_short_neutral: bool,
+
     pub white_balance: WhiteBalance,
 
     /// Exposure in stops (EV), default 0.0.
@@ -1109,6 +1113,7 @@ impl Default for DevelopSettings {
             working_space: WorkingSpace::LinearSrgb,
             dcp_camera_tone: false,
             smooth_camera_highlights: false,
+            normalize_short_neutral: false,
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
             contrast: 0.0,
@@ -1154,6 +1159,14 @@ pub fn use_current_noise_filters(edit: &mut DevelopSettings) {
         edit.mark_luma_nr_edit();
         edit.noise_before_local = true;
     }
+}
+
+/// Whether to use the DNG SHORT neutral for a built-in look. Local DCPs
+/// independently validate the neutral and have always used its unit scale.
+pub fn uses_builtin_short_neutral(edit: &DevelopSettings) -> bool {
+    edit.process_version == ProcessVersion::V2
+        && edit.normalize_short_neutral
+        && !matches!(edit.profile, Profile::Dcp(_))
 }
 
 impl DevelopSettings {
@@ -1240,6 +1253,7 @@ impl DevelopSettings {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
                 self.smooth_camera_highlights = true;
+                self.normalize_short_neutral = true;
                 use_current_noise_filters(self);
                 true
             }
@@ -1257,6 +1271,7 @@ impl DevelopSettings {
         *self = Self {
             process_version: self.process_version,
             smooth_camera_highlights: self.smooth_camera_highlights,
+            normalize_short_neutral: self.normalize_short_neutral,
             protect_color_fringes: self.protect_color_fringes,
             preserve_point_colors: self.preserve_point_colors,
             noise_before_local: self.noise_before_local,

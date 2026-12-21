@@ -45,7 +45,7 @@ fn dcp_worker_with_neutral((raw, profile): (Vec<u8>, Vec<u8>), expected_gains: O
     let handle = thread::spawn(move || {
         worker::worker_loop_cached(rx, results, Context::default(), Caches::default());
     });
-    let run = |generation, ds, sharpen_mask| {
+    let run = |generation, ds, sharpen_mask, settings: &DevelopSettings| {
         tx.send(Request {
             window: None,
             reuse_base: None,
@@ -68,14 +68,17 @@ fn dcp_worker_with_neutral((raw, profile): (Vec<u8>, Vec<u8>), expected_gains: O
         assert_eq!(reply.generation, generation);
         assert!(reply.finished);
         if reply.result.is_ok() {
-            assert_eq!(reply.short_white, expected_gains.map(|gains| (id, gains)));
+            assert_eq!(
+                reply.short_white,
+                expected_gains.map(|gains| (settings.profile, gains))
+            );
         } else {
             assert!(reply.short_white.is_none());
         }
         reply.result.map(native::Frame::whole)
     };
     for (n, ds) in [(1, 2), (2, 1)] {
-        let (image, _, scale, mask, _) = run(n, ds, false).unwrap();
+        let (image, _, scale, mask, _) = run(n, ds, false, &settings).unwrap();
         let params = RenderParams {
             downsample: ds,
             ..Default::default()
@@ -90,14 +93,26 @@ fn dcp_worker_with_neutral((raw, profile): (Vec<u8>, Vec<u8>), expected_gains: O
         assert_eq!(scale, ds);
         assert_eq!(mask.unwrap().1.coverage.len(), image.width * image.height);
     }
-    assert!(run(3, 1, true).is_ok());
+    assert!(run(3, 1, true, &settings).is_ok());
     std::fs::remove_file(dir.path().join("dcp-profiles").join(format!("{id}.dcp"))).unwrap();
-    assert!(run(4, 1, false).unwrap_err().contains("missing"));
-    assert!(run(5, 1, true).unwrap_err().contains("missing"));
+    assert!(run(4, 1, false, &settings).unwrap_err().contains("missing"));
+    assert!(run(5, 1, true, &settings).unwrap_err().contains("missing"));
     store
         .bind(&mut settings.clone(), &input, &selected)
         .unwrap();
-    assert!(run(6, 1, false).is_ok());
+    assert!(run(6, 1, false, &settings).is_ok());
+    use rpe_core::Renderer;
+    let mut built_in = settings.clone();
+    built_in.set_profile(rpe_core::Profile::Camera);
+    for (generation, normalized) in [(7, false), (8, true), (9, false)] {
+        built_in.normalize_short_neutral = normalized;
+        let image = run(generation, 1, false, &built_in).unwrap().0;
+        let fresh = CpuRenderer::default()
+            .render(&decoded, &built_in, &RenderParams::full())
+            .unwrap()
+            .image;
+        assert_eq!(image, fresh);
+    }
     drop(tx);
     handle.join().unwrap();
 }

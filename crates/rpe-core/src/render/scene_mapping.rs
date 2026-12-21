@@ -13,8 +13,8 @@ use std::sync::{Arc, OnceLock};
 #[derive(Clone, Debug, Default)]
 pub(super) struct Cache {
     pub(super) original: Analysis,
-    // Only a newly supported DCP on a SHORT DNG can use the second
-    // scale. Undo and comparison reuse the same settings-free head.
+    // Local profiles and upgraded built-in looks share the same unit-scale
+    // SHORT neutral. Undo and comparison can still use the decoder scale.
     normalized: OnceLock<Arc<Analysis>>,
 }
 

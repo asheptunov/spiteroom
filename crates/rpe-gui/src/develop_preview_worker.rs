@@ -118,13 +118,13 @@ pub(super) fn worker_loop_cached(
             }
         };
 
-        // Send the validated neutral with both passes. Sliders and picker
-        // can then share the render's WB anchor without reopening the RAW.
-        let short_white = renderer.dcp.as_ref().and_then(|profile| {
-            profile
-                .short_neutral_gains()
-                .map(|gains| (profile.id(), gains))
-        });
+        // Keep the validated anchor with each preview so an upgrade can
+        // seed Custom immediately, without reopening the RAW.
+        let gains = match &renderer.dcp {
+            Some(profile) => profile.short_neutral_gains(),
+            None => caches.decoded().short_neutral_gains(),
+        };
+        let short_white = gains.map(|gains| (req.settings.profile, gains));
         let send = |result, started: Instant, finished, denoise| {
             tx.send(Response {
                 generation: req.generation,

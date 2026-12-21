@@ -27,10 +27,16 @@ fn input(app: &RpeApp, target: AssetId) -> Result<rpe_core::dcp::CameraInput, St
 }
 
 /// Use the same as-shot anchor for both sets of sliders and the picker.
-/// A built-in look always retains its original catalog coefficients.
+/// A saved built-in look keeps the original decoder scale until upgraded.
 pub(crate) fn as_shot_gains(app: &RpeApp, id: AssetId) -> Option<[f32; 3]> {
     let asset = app.asset(id)?;
     let [r, g, b, _] = asset.metadata.wb_coeffs;
+    let edit = app.develop.working();
+    if !matches!(edit.profile, Profile::Dcp(_))
+        && !rpe_core::develop::uses_builtin_short_neutral(edit)
+    {
+        return Some([r, g, b]);
+    }
     let normalized = app
         .develop
         .working_version
@@ -41,7 +47,7 @@ pub(crate) fn as_shot_gains(app: &RpeApp, id: AssetId) -> Option<[f32; 3]> {
                 id,
                 version,
                 &asset.path,
-                app.develop.working().profile,
+                edit.profile,
             )
         });
     normalized.or(Some([r, g, b]))

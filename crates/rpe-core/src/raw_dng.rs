@@ -27,6 +27,23 @@ pub fn dng_baseline_exposure(path: &Path) -> Result<Option<f32>> {
     })
 }
 
+/// Only a three-channel integer neutral carries the scale corrected on V2
+/// upgrade. Avoid guessing from the magnitude of the decoder's reciprocals.
+pub(super) fn short_gains(decoder: &dyn Decoder) -> Option<[f32; 3]> {
+    if !matches!(decoder.format_hint(), FormatHint::DNG) {
+        return None;
+    }
+    let root = decoder.ifd(WellKnownIFD::Root).ok()??;
+    if root.get_entry(DngTag::AsShotWhiteXY).is_some() {
+        return None;
+    }
+    let Value::Short(v) = &root.get_entry(DngTag::AsShotNeutral)?.value else {
+        return None;
+    };
+    let neutral = crate::dcp::short_neutral(v.as_slice().try_into().ok()?).ok()?;
+    Some(neutral.map(f32::recip))
+}
+
 /// Reuse the active decoder on the render path. Rawler 0.7.2 copies
 /// BaselineExposure to this IFD and leaves the mosaic unscaled.
 pub(super) fn baseline_ev(decoder: &dyn Decoder) -> Result<Option<f32>> {
@@ -73,6 +90,34 @@ mod tests {
         }
         writer.build(root).unwrap();
         dng_baseline_exposure(&path).unwrap()
+    }
+
+    #[test]
+    fn short_neutral_requires_three_positive_coordinates_without_white_xy() {
+        use rawler::formats::tiff::Rational;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("neutral.dng");
+        let read = |values: Vec<u16>, xy: bool| {
+            let writer = TiffWriter::new(std::fs::File::create(&path).unwrap()).unwrap();
+            let mut root = writer.new_directory();
+            root.add_tag(DngTag::DNGVersion, Value::Byte(vec![1, 4, 0, 0]));
+            root.add_tag(DngTag::UniqueCameraModel, "Test Camera");
+            root.add_tag(DngTag::AsShotNeutral, Value::Short(values));
+            if xy {
+                root.add_tag(
+                    DngTag::AsShotWhiteXY,
+                    Value::Rational(vec![Rational::new(1, 3); 2]),
+                );
+            }
+            writer.build(root).unwrap();
+            let src = RawSource::new(&path).unwrap();
+            short_gains(rawler::get_decoder(&src).unwrap().as_ref())
+        };
+        assert_eq!(read(vec![4, 1, 2], false), Some([1., 4., 2.]));
+        assert_eq!(read(vec![4, 1, 2], true), None);
+        for malformed in [vec![1, 2], vec![4, 0, 1], vec![1, 2, 3, 4]] {
+            assert_eq!(read(malformed, false), None);
+        }
     }
 
     fn rational(n: i32, d: i32) -> Value {

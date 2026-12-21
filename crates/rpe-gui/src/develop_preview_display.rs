@@ -11,8 +11,7 @@ pub(crate) fn short_gains_for(
     profile: rpe_core::Profile,
 ) -> Option<[f32; 3]> {
     let (bound, gains) = preview.native.short_white?;
-    (profile == rpe_core::Profile::Dcp(bound) && shows_source(preview, id, version, path))
-        .then_some(gains)
+    (profile == bound && shows_source(preview, id, version, path)).then_some(gains)
 }
 
 pub(crate) fn owns_texture(preview: &LivePreview, texture: egui::TextureId) -> bool {
