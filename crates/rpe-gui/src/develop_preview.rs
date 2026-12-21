@@ -449,7 +449,11 @@ impl LivePreview {
             return false;
         };
         self.requested.as_ref().is_some_and(|requested| {
-            requested.window.is_none() && native::same_recipe(requested, desired)
+            // The texture can still belong to an older edit. A pending Fit
+            // render must also cover the new zoom before we can keep it.
+            requested.window.is_none()
+                && native::same_recipe(requested, desired)
+                && (!self.in_flight || requested.downsample.is_some_and(|ds| ds <= want))
         }) && self.shown.as_ref().is_some_and(|(id, version, path)| {
             *id == desired.id && *version == desired.version && path == &desired.path
         }) && self.shown_downsample.is_some_and(|have| have <= want)
