@@ -55,3 +55,29 @@ fn reset_keeps_the_previous_v2_color_steps_with_spread_protection() {
     assert!(!result.smooth_linear_highlights);
     assert!(result.smooth_camera_highlights);
 }
+
+#[test]
+fn local_noise_blend_resets_only_with_mask_detail() {
+    let (mut app, _) = app_in_develop();
+    app.develop.working_mut().upgrade_process();
+    app.enter_mask_mode();
+    app.add_brush_mask();
+    let a = &mut app.develop.working_mut().masks[0].adjustments;
+    a.exposure = 0.5;
+    a.blend_noise = true;
+    app.commit_edit();
+    reset(&mut app, Some(Side::Right), Some(0));
+    let a = app.develop.working().masks[0].adjustments;
+    assert!(a.blend_noise);
+    assert_eq!(a.exposure, 0.);
+    let ctx = Context::default();
+    availability(&app, &ctx);
+    assert_eq!(
+        ctx.data(|d| d.get_temp::<bool>(key().with(Side::Detail))),
+        Some(true)
+    );
+    reset(&mut app, Some(Side::Detail), Some(0));
+    assert!(!app.develop.working().masks[0].adjustments.blend_noise);
+    app.undo();
+    assert!(app.develop.working().masks[0].adjustments.blend_noise);
+}

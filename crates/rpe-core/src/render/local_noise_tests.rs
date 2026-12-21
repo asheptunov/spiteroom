@@ -37,7 +37,7 @@ fn local_noise_skips_uncovered_native_head_but_keeps_other_adjustments() {
         let pipeline = DisplayPipeline::new(&raw, &settings, &cpu).unwrap();
         let pass = LocalPass::build(
             &settings.masks[0],
-            &head,
+            &mut blend_cache::Source::new(&head),
             &raw,
             &settings,
             &pipeline,
@@ -97,7 +97,17 @@ fn local_noise_keeps_a_faint_feather_only_in_the_padding() {
         .working_image_for_settings(&raw, &params, &settings, None)
         .unwrap();
     let pipeline = DisplayPipeline::new(&raw, &settings, &cpu).unwrap();
-    let build = |m: &Mask| LocalPass::build(m, &head, &raw, &settings, &pipeline, None, None);
+    let build = |m: &Mask| {
+        LocalPass::build(
+            m,
+            &mut blend_cache::Source::new(&head),
+            &raw,
+            &settings,
+            &pipeline,
+            None,
+            None,
+        )
+    };
     let pass = build(&mask).unwrap();
     assert!(pass.coverage.iter().any(|&c| c > 0. && c < 1.));
     let start = window.0 - head.origin.0 as usize;
@@ -133,20 +143,37 @@ fn local_noise_resolves_range_early_only_for_cropped_previews() {
     // Whole heads build Noise before rasterization, even if the range
     // later rejects every pixel.
     let dark = vec![[0.; 3]; full.width * full.height];
-    let pass =
-        LocalPass::build(&mask, &full, &raw, &settings, &pipeline, Some(&dark), None).unwrap();
+    let pass = LocalPass::build(
+        &mask,
+        &mut blend_cache::Source::new(&full),
+        &raw,
+        &settings,
+        &pipeline,
+        Some(&dark),
+        None,
+    )
+    .unwrap();
     assert!(pass.coverage.iter().all(|&c| c == 0.));
     assert!(pass.noise.is_some());
 
     let mut pixels = vec![[0.; 3]; head.width * head.height];
     let build = |p: &[[f32; 3]]| {
-        LocalPass::build(&mask, &head, &raw, &settings, &pipeline, Some(p), None).unwrap()
+        LocalPass::build(
+            &mask,
+            &mut blend_cache::Source::new(&head),
+            &raw,
+            &settings,
+            &pipeline,
+            Some(p),
+            None,
+        )
+        .unwrap()
     };
     assert!(build(&pixels).noise.is_none());
     let cancel = AtomicBool::new(true);
     assert!(LocalPass::build(
         &mask,
-        &head,
+        &mut blend_cache::Source::new(&head),
         &raw,
         &settings,
         &pipeline,

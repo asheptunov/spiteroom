@@ -131,3 +131,133 @@ fn local_noise_and_global_color_use_the_same_fractional_radius() {
     s.smooth_color_steps = false;
     assert!(render(&s) == render(&local));
 }
+
+// A separate Noise-only mask with a matching opacity is the reference.
+// The exposure and saturation on the original mask must retain full strength.
+#[test]
+fn gradual_local_noise_matches_an_independent_opacity_blend() {
+    use rpe_core::{render::viewport, Renderer};
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let raw = chart(pattern);
+        let mut s = DevelopSettings::default();
+        s.upgrade_process();
+        s.color_nr = 25.;
+        s.luma_nr = 80.;
+        s.sharpen.amount = 0.;
+        let mut earlier = Mask::from_geometry(MaskGeometry::Linear {
+            start: [0.7, 0.],
+            end: [0.2, 1.],
+        });
+        earlier.adjustments.noise = 18.;
+        s.masks.push(earlier);
+        let mut m = Mask::from_geometry(MaskGeometry::Linear {
+            start: [0.3, 0.],
+            end: [0.62, 0.],
+        });
+        m.adjustments.exposure = 0.75;
+        m.adjustments.saturation = -42.;
+        m.opacity = 0.75;
+        s.masks.push(m);
+        let saved = s.to_json().unwrap();
+        assert!(!saved.contains("blend_noise"));
+        let mut blended = DevelopSettings::from_json(&saved).unwrap();
+        blended.masks[1].adjustments.blend_noise = true;
+        for ds in [1, 3] {
+            let params = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let render = |s: &DevelopSettings| cpu.render(&raw, s, &params).unwrap().image;
+            let base = render(&s);
+            for amount in [0., 0.001, 1., 37.5, 100.] {
+                blended.masks[1].adjustments.noise = amount;
+                let mut split = s.clone();
+                let mut noise = split.masks[1].clone();
+                noise.adjustments = Default::default();
+                noise.adjustments.noise = 100.;
+                noise.opacity *= amount / 100.;
+                split.masks.push(noise);
+                let out = render(&blended);
+                assert!(out == render(&split), "{pattern} {ds} {amount}");
+                if amount == 0. {
+                    assert!(out == base);
+                }
+                if amount == 0.001 {
+                    assert!(peak(&base, &out) <= 1);
+                }
+                if amount == 37.5 && ds == 1 {
+                    assert!(out != base);
+                    let win = (101, 31, 77, 45);
+                    let p = viewport::params(&raw, &blended, win).unwrap();
+                    let head = cpu
+                        .working_image_for_settings(&raw, &p, &blended, None)
+                        .unwrap();
+                    let patch = viewport::render_checked(&cpu, &head, &raw, &blended, win, None)
+                        .unwrap()
+                        .unwrap();
+                    for y in 0..win.3 {
+                        let start = 4 * ((win.1 + y) * out.width + win.0);
+                        let stride = 4 * win.2;
+                        assert_eq!(
+                            &patch.rgba[y * stride..(y + 1) * stride],
+                            &out.rgba[start..start + stride]
+                        );
+                    }
+                }
+                if amount == 100. {
+                    let mut full = blended.clone();
+                    full.masks[1].adjustments.blend_noise = false;
+                    assert!(out == render(&full));
+                }
+            }
+            let replay = DevelopSettings::from_json(&blended.to_json().unwrap()).unwrap();
+            assert_eq!(replay, blended);
+        }
+    }
+}
+
+#[test]
+fn gradual_noise_only_applies_to_current_manual_processing() {
+    let raw = chart("RGGB");
+    let cpu = CpuRenderer::default();
+    let mut s = DevelopSettings::default();
+    let mut m = Mask::from_geometry(MaskGeometry::Linear {
+        start: [0., 0.],
+        end: [0.5, 0.],
+    });
+    m.adjustments.blend_noise = true;
+    assert!(m.adjustments.is_identity());
+    m.adjustments.noise = 1.;
+    s.masks.push(m);
+    let render = |s: &DevelopSettings| {
+        cpu.render_working(
+            &cpu.working_image_for_settings(&raw, &RenderParams::full(), s, None)
+                .unwrap(),
+            &raw,
+            s,
+            None,
+        )
+        .unwrap()
+    };
+    for version in 0..4 {
+        if version == 1 {
+            s.upgrade_process();
+            s.noise_before_local = false;
+        }
+        if version == 2 {
+            s.noise_before_local = true;
+        }
+        if version == 3 {
+            s.ai_denoise.enabled = true;
+        }
+        let mut absolute = s.clone();
+        absolute.masks[0].adjustments.blend_noise = false;
+        assert_eq!(render(&s) == render(&absolute), version != 2);
+        if version == 3 {
+            let mut none = s.clone();
+            none.masks.clear();
+            assert!(render(&s) == render(&none));
+        }
+    }
+}
