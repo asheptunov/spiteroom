@@ -75,12 +75,21 @@ fn native_input(make: &str, model: &str, [r, g, b, _]: [f32; 4]) -> Result<Camer
 fn dng_input<'a>(tag: impl Fn(Tag) -> Option<&'a Value>) -> Result<CameraInput> {
     let model =
         text(tag(Tag::UniqueCameraModel).ok_or_else(|| invalid("missing UniqueCameraModel"))?)?;
-    let white = match (tag(Tag::AsShotNeutral), tag(Tag::AsShotWhiteXY)) {
-        (Some(n), None) => CameraWhite::Neutral(unsigned(n)?),
-        (None, Some(xy)) => CameraWhite::Xy(unsigned(xy)?),
+    let mut input = match (tag(Tag::AsShotNeutral), tag(Tag::AsShotWhiteXY)) {
+        // DNG 1.7.1 p. 36 also allows SHORT for this tag. Interpret the
+        // three coordinates relative to their peak before inverting them.
+        (Some(Value::Short(v)), None) => {
+            let values = v
+                .as_slice()
+                .try_into()
+                .map_err(|_| invalid("invalid SHORT AsShotNeutral count"))?;
+            CameraInput::from_short_neutral(model, values)
+                .map_err(|_| invalid("invalid SHORT AsShotNeutral"))?
+        }
+        (Some(n), None) => CameraInput::new(model, CameraWhite::Neutral(unsigned(n)?)),
+        (None, Some(xy)) => CameraInput::new(model, CameraWhite::Xy(unsigned(xy)?)),
         _ => return Err(invalid("expected one as-shot white")),
     };
-    let mut input = CameraInput::new(model, white);
     if let Some(v) = tag(Tag::AnalogBalance) {
         input.analog_balance = unsigned(v)?;
     }

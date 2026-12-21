@@ -7,6 +7,7 @@ mod mapping;
 mod tone;
 mod transform;
 
+pub(crate) use binding::NormalizedWhite;
 pub use binding::{ProfileId, ResolvedProfile};
 pub use mapping::PreparedProfile;
 pub use transform::{CameraInput, CameraTransform, CameraWhite};

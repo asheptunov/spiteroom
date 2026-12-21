@@ -155,9 +155,9 @@ impl Sensor<'_> {
     }
 }
 
-pub(super) fn as_shot_wb(raw: &DecodedRaw) -> Rgb {
+pub(super) fn as_shot_wb(raw: &DecodedRaw, gains: Option<Rgb>) -> Rgb {
     let coeffs = raw.metadata.wb_coeffs;
-    [coeffs[0], coeffs[1], coeffs[2]].map(|v| {
+    gains.unwrap_or([coeffs[0], coeffs[1], coeffs[2]]).map(|v| {
         if v.is_finite() && v > 0. {
             v.clamp(0.1, 10.)
         } else {
@@ -174,13 +174,14 @@ impl Plan {
         raw: &DecodedRaw,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
-        Self::build_for_tone(head, raw, Revision::LocalContrast, cancel)
+        Self::build_for_tone(head, raw, Revision::LocalContrast, None, cancel)
     }
 
     pub(super) fn build_for_tone(
         head: &WorkingImage,
         raw: &DecodedRaw,
         revision: Revision,
+        gains: Option<Rgb>,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         if is_cancelled(cancel) {
@@ -204,7 +205,7 @@ impl Plan {
                 pos
             }
         };
-        let wb = as_shot_wb(raw);
+        let wb = as_shot_wb(raw, gains);
         let peak = wb[0].max(wb[1]).max(wb[2]);
         let white = raw.metadata.white_level.clamp(1, u16::MAX.into()) as u16;
         let sensor = Sensor {
