@@ -11,7 +11,7 @@ import sys
 import numpy as np
 
 from lightroom_corpus import PROFILE, index, read_manifest
-from tone_registration import mapped_strip, overlap, stage, Unsupported
+from tone_registration import mapped_strip, overlap, selected_dngs, stage, Unsupported
 
 
 def linear_table():
@@ -104,7 +104,7 @@ def compare(reference, frames):
                        pixels=n, overlap_pct=100 * w * h / largest, **scores, **frame.alignment)
 
 
-def evaluate(files, reference="default"):
+def evaluate(files, reference="default", *, dng=None):
     with ExitStack() as stack:
         ref = None
         frames = {}
@@ -113,7 +113,7 @@ def evaluate(files, reference="default"):
                 case = reference if name is None else "default"
                 raise Unsupported(f"{name or 'Lightroom'} missing {case}")
             try:
-                frame = stack.enter_context(stage(path, ref))
+                frame = stack.enter_context(stage(path, ref, dng=dng if ref is not None else None))
             except Unsupported as exc:
                 raise Unsupported(f"{name or 'Lightroom'}: {exc}") from exc
             if name is None:
@@ -123,7 +123,8 @@ def evaluate(files, reference="default"):
         yield from compare(ref, frames)
 
 
-def measure(root, engines, ids=None, reference="default", *, split="train", group_by=()):
+def measure(root, engines, ids=None, reference="default", *, split="train", group_by=(),
+            dng_geometry=False):
     if reference not in ("default", PROFILE):
         raise ValueError("unknown reference batch")
     if set(group_by) - set(LABELS):
@@ -152,13 +153,15 @@ def measure(root, engines, ids=None, reference="default", *, split="train", grou
                             skip_ids=records.keys() - selected)
         if errors_found:
             raise ValueError("\n".join(errors_found))
+    originals = selected_dngs(root, selected) if dng_geometry else {}
     for key in sorted(selected):
         photo = dict(id=key, camera=records[key]["camera"], split=records[key]["split"],
                      reference=reference)
         for label in group_by:
             photo[label] = (records[key].get(label) or "").strip() or "unlabeled"
         try:
-            for row in evaluate({name: files.get(key) for name, files in paths.items()}, reference):
+            files = {name: entries.get(key) for name, entries in paths.items()}
+            for row in evaluate(files, reference, dng=originals.get(key)):
                 yield dict(**photo, **row)
         except Unsupported as exc:
             for engine in engines:
@@ -198,11 +201,13 @@ def main():
     parser.add_argument("--reference", choices=("default", PROFILE), default="default",
                         help="Lightroom batch to compare with each engine's default renders")
     parser.add_argument("--csv", type=Path, help="create a new local per-photo report")
+    parser.add_argument("--dng-geometry", action="store_true",
+                        help="try a validated lens map from RAW/*.DNG if normal registration fails")
     args = parser.parse_args()
     try:
         group_by = tuple(dict.fromkeys(args.group_by or ()))
         rows = list(measure(args.root, args.engine, args.id, args.reference,
-                            split=args.split, group_by=group_by))
+                            split=args.split, group_by=group_by, dng_geometry=args.dng_geometry))
         print("Lightroom reference", args.reference)
         if args.csv:
             with args.csv.open("x", encoding="utf-8", newline="") as stream:

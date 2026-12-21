@@ -12,7 +12,7 @@ import numpy as np
 
 from compare_scene_tone import TONE
 from lightroom_corpus import SLIDERS, index, read_manifest
-from tone_registration import mapped_strip, overlap, stage, Unsupported
+from tone_registration import mapped_strip, overlap, selected_dngs, stage, Unsupported
 
 
 RADIUS = 16
@@ -249,14 +249,7 @@ def measure(root, engines, cases=DEFAULT_CASES, ids=None, *, dng_geometry=False)
         raise ValueError("unknown manifest ID")
     if len({p.name for p in engines}) != len(engines):
         raise ValueError("engine directories need distinct names")
-    originals = {}
-    if dng_geometry:
-        for path in (root / "RAW").glob("*"):
-            key = path.stem.upper()
-            if key in selected and path.suffix.lower() == ".dng" and path.is_file():
-                if key in originals:
-                    raise ValueError(f"multiple originals for {key}")
-                originals[key] = path
+    originals = selected_dngs(root, selected) if dng_geometry else {}
     for engine in engines:
         times = read_timings(engine)
         for key, paths in pairs(root, engine, selected, cases, set(records)):

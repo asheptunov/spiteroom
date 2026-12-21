@@ -73,6 +73,14 @@ JPEG encoding and slight disagreements in edge position. Inspect outliers at
 three bytes per pixel per image, including the reference. Three variants of
 a 50-megapixel photo need about 600 MB of free temporary storage.
 
+Add `--dng-geometry` to retry failed registrations with lens metadata from
+the matching original in `RAW`. Use upright native renders of the full DNG
+default crop. Each engine must independently pass the [tone registration
+checks](scene-tone.md#registration-and-limits). Existing accepted matches
+keep their original mapping. A successful lens retry records `dng` in the
+CSV model column. The same shared area and split rules apply to both the
+default and Adobe Standard batches.
+
 A missing selected export, unsupported geometry or inadequate shared area excludes the
 photo from **every** variant. The report records a reason and the command
 returns 1 after scoring the remaining photos. Invalid manifests, duplicate IDs,

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
@@ -59,6 +60,34 @@ class CameraLooks(unittest.TestCase):
         self.assertTrue(all(r["reference"] == "adobe-standard" for r in rows))
         self.assertTrue(all(r["de76"] > 0 for r in rows if r["group"] == "all"))
         self.assertTrue(all(r["de76"] == 0 for r in self.rows() if r["group"] == "all"))
+
+    def test_lens_retry_is_opt_in_and_only_passes_selected_original_to_engines(self):
+        from tone_registration import stage
+        self.save(self.engines[1], self.ref)
+        raw = self.root / "RAW"
+        raw.mkdir()
+        selected = raw / "sr001.dNg"
+        selected.write_bytes(b"invalid")
+        (raw / "SR002.DNG").write_bytes(b"holdout")
+        with patch("score_camera_looks.stage", wraps=stage) as opened:
+            baseline = self.rows()
+            self.assertTrue(all(call.kwargs.get("dng") is None for call in opened.call_args_list))
+            opened.reset_mock()
+            rows = list(measure(self.root, self.engines, dng_geometry=True))
+            self.assertEqual([call.kwargs["dng"] for call in opened.call_args_list],
+                             [None, selected, selected])
+        self.assertEqual(rows, baseline)
+        result = self.cli("--dng-geometry")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_bad_lens_metadata_does_not_admit_a_bad_camera_look(self):
+        self.save(self.engines[1], self.ref[:, ::-1])
+        raw = self.root / "RAW"
+        raw.mkdir()
+        (raw / "SR001.DNG").write_bytes(b"invalid")
+        rows = list(measure(self.root, self.engines, dng_geometry=True))
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(r["status"] == "rejected" for r in rows))
 
     def test_lab_primary_and_achromatic_endpoints(self):
         light, a, b, _ = lab(np.array([[0, 0, 0], [255, 255, 255], [255, 0, 0]], np.uint8))
