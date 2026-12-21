@@ -7,6 +7,8 @@ import tempfile
 import numpy as np
 from PIL import Image
 
+import tone_dng
+
 
 class Unsupported(ValueError):
     """An image pair cannot support a native, pixel-wise comparison."""
@@ -148,7 +150,7 @@ def _held_out_error(design, target):
     return worst
 
 
-def register(reference, image, same_source=False):
+def register(reference, image, same_source=False, *, dng=None):
     """Map a reference coordinate to (x + dx, y + dy) in the new export."""
     w, h = reference.size
     if same_source and image.size != (w, h):
@@ -159,6 +161,20 @@ def register(reference, image, same_source=False):
     radius = 8 if same_source else SEARCH
     hits = _matches(reference.anchors, image, cx, cy, radius)
     try:
+        return _register(reference, image, same_source, hits, cx, cy, radius)
+    except Unsupported:
+        # Only an explicit original and native, equal-sized defaults can
+        # supply a geometry prior. Never excuse changes within an edit series.
+        if dng is not None and not same_source and image.size == reference.size:
+            lens = tone_dng.lens(dng, reference.size)
+            validated = tone_dng.validate(lens, hits, reference.size)
+            if validated is not None:
+                return validated
+        raise
+
+
+def _register(reference, image, same_source, hits, cx, cy, radius):
+    try:
         return _alignment(reference.size, hits, same_source)
     except Sparse as exc:
         # Retain every original observation and all thresholds. In
@@ -166,9 +182,10 @@ def register(reference, image, same_source=False):
         more = _matches(reference.reserve, image, cx, cy, radius)
         if not more:
             raise
+        hits.extend(more)
         if isinstance(exc, SparseRadial):
-            return radial(reference.size, np.asarray(hits + more), dense=True)
-        return _alignment(reference.size, hits + more, same_source, dense=True)
+            return radial(reference.size, np.asarray(hits), dense=True)
+        return _alignment(reference.size, hits, same_source, dense=True)
 
 
 def _matches(anchors, image, cx, cy, radius):
@@ -208,6 +225,9 @@ def _alignment(size, hits, same_source, dense=False):
 def overlap(size, engine):
     """Conservative inner rectangle, excluding any outward lens displacement."""
     align = engine.alignment
+    if align["model"] == "dng":
+        x, y = tone_dng.inset(align, size)
+        return x, y, max(0, size[0] - 2*x), max(0, size[1] - 2*y)
     radius2 = sum((d / max(size)) ** 2 for d in size)
     expansion = max(0., align.get("scale", 0.)
                     + max(0., align.get("curve", 0.) * radius2)
@@ -227,6 +247,13 @@ def mapped_strip(size, align, rect, *frames):
     x, y, w, h = rect
     if align["model"] == "shift":
         return [f.strip(x + align["dx"], y + align["dy"], w, h) for f in frames]
+    if align["model"] == "dng":
+        px = np.arange(x, x + w)
+        py = np.arange(y, y + h)[:, None]
+        dx, dy = tone_dng.displacement(align, px, py)
+        ix = np.rint(px + dx + align["dx"]).astype(np.int32)
+        iy = np.rint(py + dy + align["dy"]).astype(np.int32)
+        return _gather(frames, ix, iy)
     px = np.arange(x, x + w, dtype=np.float32) - size[0] / 2
     py = np.arange(y, y + h, dtype=np.float32)[:, None] - size[1] / 2
     scale = align["scale"] + align["curve"] * (px ** 2 + py ** 2) / (max(size) / 2) ** 2
@@ -235,6 +262,10 @@ def mapped_strip(size, align, rect, *frames):
         scale += align["quartic"] * radius2 ** 2
     ix = np.rint(px * (1 + scale) + size[0] / 2 + align["dx"]).astype(np.int32)
     iy = np.rint(py * (1 + scale) + size[1] / 2 + align["dy"]).astype(np.int32)
+    return _gather(frames, ix, iy)
+
+
+def _gather(frames, ix, iy):
     first, last = int(iy.min()), int(iy.max())
     width, height = frames[0].size
     if first < 0 or last >= height or ix.min() < 0 or ix.max() >= width:
@@ -258,13 +289,13 @@ class Frame:
 
 
 @contextmanager
-def stage(path, reference=None, *, same_source=False):
+def stage(path, reference=None, *, same_source=False, dng=None):
     """Decode once. Retain packed RGB on temporary storage, never four decoded frames."""
     with tempfile.TemporaryFile() as stream:
         with Image.open(path) as image:
             if image.mode not in ("RGB", "RGBA") or image.getexif().get(274, 1) != 1:
                 raise Unsupported("expected upright RGB or opaque RGBA pixels")
-            align = register(reference, image, same_source) if reference else {}
+            align = register(reference, image, same_source, dng=dng) if reference else {}
             reserve = []
             anchors = [] if same_source else landmarks(image, reserve)
             size = image.size

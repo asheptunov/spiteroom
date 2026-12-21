@@ -217,10 +217,10 @@ def pairs(root, engine, ids, cases, known):
                     for case in dict.fromkeys(("default", *cases))}
 
 
-def evaluate(paths, cases):
+def evaluate(paths, cases, *, dng=None):
     start = perf_counter()
     try:
-        with stage(paths["default"][0]) as lr0, stage(paths["default"][1], lr0) as out0:
+        with stage(paths["default"][0]) as lr0, stage(paths["default"][1], lr0, dng=dng) as out0:
             for case in cases:
                 row = dict(case=case, **out0.alignment)
                 try:
@@ -241,7 +241,7 @@ def evaluate(paths, cases):
             yield dict(case=case, status="rejected", reason=f"default: {exc}")
 
 
-def measure(root, engines, cases=DEFAULT_CASES, ids=None):
+def measure(root, engines, cases=DEFAULT_CASES, ids=None, *, dng_geometry=False):
     records = read_manifest(root / "manifest.csv")
     selected = set(ids or records)
     cases = tuple(dict.fromkeys(cases))
@@ -249,10 +249,18 @@ def measure(root, engines, cases=DEFAULT_CASES, ids=None):
         raise ValueError("unknown manifest ID")
     if len({p.name for p in engines}) != len(engines):
         raise ValueError("engine directories need distinct names")
+    originals = {}
+    if dng_geometry:
+        for path in (root / "RAW").glob("*"):
+            key = path.stem.upper()
+            if key in selected and path.suffix.lower() == ".dng" and path.is_file():
+                if key in originals:
+                    raise ValueError(f"multiple originals for {key}")
+                originals[key] = path
     for engine in engines:
         times = read_timings(engine)
         for key, paths in pairs(root, engine, selected, cases, set(records)):
-            for metrics in evaluate(paths, cases):
+            for metrics in evaluate(paths, cases, dng=originals.get(key)):
                 yield dict(engine=engine.name, id=key, camera=records[key]["camera"],
                            split=records[key]["split"], render_ms=times.get((key, metrics["case"])),
                            **metrics)
@@ -293,9 +301,12 @@ def main():
     parser.add_argument("--case", choices=(*TONE, *SLIDERS), action="append")
     parser.add_argument("--id", action="append", help="repeat for a subset of manifest IDs")
     parser.add_argument("--csv", type=Path, help="write a new local per-photo report")
+    parser.add_argument("--dng-geometry", action="store_true",
+                        help="try a validated lens map from RAW/*.DNG if normal registration fails")
     args = parser.parse_args()
     try:
-        rows = list(measure(args.root, args.engine, args.case or DEFAULT_CASES, args.id))
+        rows = list(measure(args.root, args.engine, args.case or DEFAULT_CASES, args.id,
+                            dng_geometry=args.dng_geometry))
         report(rows)
         if args.csv:
             with args.csv.open("x", encoding="utf-8", newline="") as stream:
