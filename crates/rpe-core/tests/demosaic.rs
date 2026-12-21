@@ -149,6 +149,9 @@ fn old_edits_unsupported_sensors_and_ai_keep_standard_mosaics() {
         edit.ai_denoise.amount = 45.;
     }
     assert!(standard.matches_demosaic(&raw, &s));
+    let mut zero = off.clone();
+    zero.ai_denoise.amount = 0.;
+    assert!(!standard.matches_demosaic(&raw, &zero));
     let expected = cpu
         .render_with_ai_plate(&raw, &off, &params, Some(plate))
         .unwrap()

@@ -130,10 +130,10 @@ impl WorkingImage {
                 edge,
                 signed_guide: signed,
             } => {
-                // AI only consumes camera RGB and bypasses manual noise.
-                // Both versions use the same standard model input.
+                // Active AI only consumes camera RGB. At zero strength
+                // the manual fallback still needs the requested guide.
                 edge == selected(raw, settings)
-                    && (settings.ai_denoise.enabled
+                    && ((settings.ai_denoise.enabled && settings.ai_denoise.amount > 0.)
                         || signed == signed_guide(raw, &params, settings))
             }
         }

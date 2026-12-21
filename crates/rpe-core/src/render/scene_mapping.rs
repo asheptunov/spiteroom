@@ -200,13 +200,17 @@ mod tests {
         let head = cpu
             .working_image(&raw, &RenderParams::full(), None)
             .unwrap();
-        let cache = &head.highlight_cache;
         let mut edit = DevelopSettings {
             shadows: 40.,
             ..Default::default()
         };
         cpu.render_working(&head, &raw, &edit, None).unwrap();
+        assert!(head.highlight_cache.anchors.get().is_none());
         edit.upgrade_process();
+        let head = cpu
+            .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
+            .unwrap();
+        let cache = &head.highlight_cache;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(cache.anchors.get().is_none());
         assert!(cache.anchors(&raw, Some(&AtomicBool::new(true))).is_none());
