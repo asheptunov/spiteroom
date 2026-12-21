@@ -1117,6 +1117,17 @@ impl Default for DevelopSettings {
     }
 }
 
+/// A process upgrade or Local Noise edit selects both manual filters
+/// and the current order for overlapping masks. Other changes leave
+/// the saved choices alone unless they target a specific filter.
+pub fn use_current_noise_filters(edit: &mut DevelopSettings) {
+    if edit.process_version == ProcessVersion::V2 {
+        edit.mark_color_nr_edit();
+        edit.mark_luma_nr_edit();
+        edit.noise_before_local = true;
+    }
+}
+
 impl DevelopSettings {
     pub fn uses_float_sharpen(&self) -> bool {
         self.process_version == ProcessVersion::V2 && self.float_sharpen
@@ -1198,9 +1209,7 @@ impl DevelopSettings {
         match self.process_version {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
-                self.noise_before_local = true;
-                self.mark_color_nr_edit();
-                self.mark_luma_nr_edit();
+                use_current_noise_filters(self);
                 true
             }
             ProcessVersion::V2 => false,
@@ -1224,17 +1233,6 @@ impl DevelopSettings {
             smooth_bayer_shadows: self.smooth_bayer_shadows,
             ..Self::default()
         };
-    }
-
-    /// A Local Noise adjustment selects both manual filters and the
-    /// current order for overlapping masks. Keep saved V2 edits pinned
-    /// until the user edits or pastes a mask with Noise.
-    pub fn mark_local_noise_edit(&mut self) {
-        if self.process_version == ProcessVersion::V2 {
-            self.mark_color_nr_edit();
-            self.mark_luma_nr_edit();
-            self.noise_before_local = true;
-        }
     }
 
     /// A new Color or mask Noise adjustment selects the current filter

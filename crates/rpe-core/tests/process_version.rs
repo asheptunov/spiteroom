@@ -104,7 +104,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
 #[test]
 fn only_a_local_noise_edit_updates_old_v2_mask_compositing() {
     let mut s = DevelopSettings::from_json(LEGACY).unwrap();
-    s.mark_local_noise_edit();
+    rpe_core::develop::use_current_noise_filters(&mut s);
     assert!(!s.noise_before_local);
     s.process_version = ProcessVersion::V2;
     s.mark_color_nr_edit();
@@ -112,7 +112,7 @@ fn only_a_local_noise_edit_updates_old_v2_mask_compositing() {
     assert!(!s.to_json().unwrap().contains("noise_before_local"));
     let mut restored = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
     assert!(!restored.noise_before_local);
-    restored.mark_local_noise_edit();
+    rpe_core::develop::use_current_noise_filters(&mut restored);
     assert!(restored.noise_before_local);
     assert_eq!(
         DevelopSettings::from_json(&restored.to_json().unwrap()).unwrap(),

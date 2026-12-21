@@ -84,7 +84,7 @@ impl Recipe {
         if selected("Masks and local edits")
             && to.masks.iter().any(|mask| mask.adjustments.noise > 0.)
         {
-            to.mark_local_noise_edit();
+            rpe_core::develop::use_current_noise_filters(to);
         } else if selected("Manual noise reduction") {
             to.mark_color_nr_edit();
             to.mark_luma_nr_edit();
