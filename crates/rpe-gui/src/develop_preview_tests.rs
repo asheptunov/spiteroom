@@ -877,3 +877,65 @@ fn pending_uncrop_cannot_mislabel_an_already_cropped_refinement() {
     assert_eq!(preview.shown_crop_for(egui::TextureId::User(92)), None);
     assert!(preview.is_rendering());
 }
+
+#[test]
+fn neutral_picker_skips_gray_and_undoes_one_cast_correction() {
+    use crate::smoke_helpers::{app_in_develop, primary_clicks};
+    use crate::v2_develop::picker;
+    use egui_kittest::{kittest::Queryable, Harness};
+    use rpe_core::WhiteBalance;
+
+    let (mut app, id) = app_in_develop();
+    let original = WhiteBalance::Custom {
+        temperature: 5500.,
+        tint: 5.,
+    };
+    app.develop.working_mut().white_balance = original;
+    app.commit_edit();
+    let steps = app.develop.history.undo.len();
+    let version = app.develop.working_version.unwrap();
+    let path = app.asset(id).unwrap().path.clone();
+    let mut h = Harness::new_ui_state(
+        move |ui, app: &mut crate::RpeApp| {
+            picker::button(ui, id);
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(120., 120.), egui::Sense::click());
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::new("gallery current photo"), rect));
+            picker::pick(app, ui.ctx(), &response);
+        },
+        app,
+    );
+    h.run();
+    for (rgb, expected) in [
+        ([128, 128, 128, 255], steps),
+        ([155, 128, 100, 255], steps + 1),
+    ] {
+        let pixels = rgb.repeat(25);
+        let texture = rgba_to_texture(&h.ctx, "picker", [5, 5], &pixels);
+        let preview = h.state_mut().preview_state.preview_mut();
+        preview.shown = Some((id, version, path.clone()));
+        preview.texture = Some(texture);
+        preview.shown_rgba = Some((5, 5, pixels));
+
+        let status = h.state().status.clone();
+        let button = h
+            .get_by_label("Pick a neutral area in the photo")
+            .rect()
+            .center();
+        primary_clicks(&mut h, button, 1);
+        let photo = crate::ui_preview::photo_rect(&h.ctx).unwrap();
+        primary_clicks(&mut h, photo.center(), 1);
+        assert!(!picker::cancel(&h.ctx));
+        if expected == steps {
+            assert_eq!(h.state().status, status, "gray was rejected");
+        }
+        assert_eq!(h.state().develop.history.undo.len(), expected);
+        assert_eq!(
+            h.state().develop.working().white_balance == original,
+            expected == steps
+        );
+    }
+    h.state_mut().undo();
+    assert_eq!(h.state().develop.working().white_balance, original);
+}

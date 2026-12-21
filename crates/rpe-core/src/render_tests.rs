@@ -1753,6 +1753,9 @@ fn custom_wb_warms_and_cools() {
     );
 }
 
+#[path = "render_picker_tests.rs"]
+mod picker_tests;
+
 #[test]
 fn as_shot_equals_custom_at_calibrated_label() {
     // #38: a Custom WB seeded with the calibrated as-shot *label* must
