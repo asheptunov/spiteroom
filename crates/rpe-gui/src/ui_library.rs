@@ -63,8 +63,10 @@ impl RpeApp {
             ui.weak("Select a photo to view and edit its tags.");
             return;
         };
-        ui.heading(truncate(&self.asset(id).unwrap().display_name(), 28));
-        ui.separator();
+        if !crate::v2::enabled(ui.ctx()) {
+            ui.heading(truncate(&self.asset(id).unwrap().display_name(), 28));
+            ui.separator();
+        }
         self.tag_editor(ui, id);
     }
 

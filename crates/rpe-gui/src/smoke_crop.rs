@@ -474,3 +474,19 @@ fn space_still_toggles_zoom_outside_crop_mode() {
         "Space in Develop must still toggle zoom"
     );
 }
+
+#[test]
+fn preview_flips_locked_ratio_when_crossing_diagonal() {
+    let (app, _) = app_in_develop();
+    let mut h = crop_canvas_harness(app);
+    crate::v2::enable(&h.ctx, true);
+    h.state_mut().set_crop_ratio(crop::AspectRatio::Ratio(3, 2));
+    h.run_steps(3);
+    let rect = crop::crop_screen_rect(CROP_CANVAS_IMG, &h.state().crop_edit().unwrap().crop);
+    let to = rect.left_top() + egui::vec2(rect.width() * 0.18, rect.height() * 0.87);
+    drag_pointer(&mut h, rect.right_bottom(), to);
+    assert_eq!(
+        h.state().crop_edit().unwrap().ratio,
+        crop::AspectRatio::Ratio(2, 3)
+    );
+}

@@ -15,6 +15,7 @@ pub mod integrity;
 pub mod management;
 pub mod model;
 pub mod query;
+pub mod rename;
 pub mod rescan;
 pub mod session;
 pub mod store;

@@ -148,14 +148,7 @@ pub(super) fn destination(ui: &mut Ui, ov: &ImportOverlay) {
     ui.add(egui::Label::new(folder_name(dest)).truncate())
         .on_hover_text(dest.display().to_string());
     if ov.dated {
-        // Capture dates are available only after probing, during import.
-        for (indent, label) in [(14., "YYYY"), (28., "YYYY-MM-DD")] {
-            ui.horizontal(|ui| {
-                ui.add_space(indent);
-                ui.label(label);
-            });
-        }
-        ui.weak("Spiteroom uses the capture date, then the file date. Photos without a date go in “undated”.");
+        super::plan::folders(ui, ov);
     }
 }
 

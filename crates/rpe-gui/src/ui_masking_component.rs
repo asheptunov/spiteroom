@@ -250,7 +250,7 @@ impl RpeApp {
             changed |= slider(ui, "Blacks", &mut a.blacks, -100.0..=100.0, d.blacks, fine);
         } else if section == "Color" || section == "Color adjustments" {
             // Lightroom's mask "Color" group. Temp/Tint are relative
-            // −100..+100 shifts here, not the global panel's absolute Kelvin —
+            // −300..+300 shifts here, not the global panel's absolute Kelvin —
             // a mask has no illuminant of its own to be absolute about. The
             // labels "Tint" and "Dehaze" repeat the global panel's, which is
             // safe (and already the pattern for Exposure/Contrast/…):
@@ -260,8 +260,8 @@ impl RpeApp {
                 ui.separator();
                 ui.label("Color");
             }
-            changed |= slider(ui, "Temp", &mut a.temp, -100.0..=100.0, d.temp, fine);
-            changed |= slider(ui, "Tint", &mut a.tint, -100.0..=100.0, d.tint, fine);
+            changed |= slider(ui, "Temp", &mut a.temp, -300.0..=300.0, d.temp, fine);
+            changed |= slider(ui, "Tint", &mut a.tint, -300.0..=300.0, d.tint, fine);
             changed |= slider(ui, "Hue", &mut a.hue, -100.0..=100.0, d.hue, fine);
             changed |= slider(
                 ui,

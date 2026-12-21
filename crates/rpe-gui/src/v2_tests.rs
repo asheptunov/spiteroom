@@ -117,7 +117,8 @@ fn back_restores_grid_and_preserves_edits() {
     h.step();
     assert_eq!(h.state().develop.working().shadows, 36.);
     h.get_by_label("Back").click();
-    h.run();
+    // Edited thumbnail completion can schedule another repaint.
+    h.run_steps(8);
     assert_eq!(h.state().session.module(), Module::Library);
     h.get_by_label("Library");
     assert_eq!(h.state().session.active_id(), Some(id));
@@ -557,4 +558,25 @@ fn gallery_to_import_does_not_reuse_lens_ids_across_layers() {
     h.run_steps(5);
     h.get_by_label("Folders");
     h.get_by_label("Import options");
+}
+
+#[test]
+fn gallery_arrows_range_and_open() {
+    let (mut app, ids) = app_with_photos(8);
+    app.session.select_single(ids[0]);
+    let mut h = gallery(app);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(5);
+    assert_eq!(h.state().session.active_id(), Some(ids[1]));
+    h.input_mut().modifiers = egui::Modifiers::SHIFT;
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(5);
+    assert_eq!(h.state().session.selection(), &ids[1..3]);
+    h.key_press(egui::Key::ArrowLeft);
+    h.run_steps(5);
+    assert_eq!(h.state().session.selection(), &ids[1..2]);
+    h.input_mut().modifiers = egui::Modifiers::NONE;
+    h.key_press(egui::Key::Enter);
+    h.run_steps(5);
+    assert_eq!(h.state().session.module(), Module::Develop);
 }

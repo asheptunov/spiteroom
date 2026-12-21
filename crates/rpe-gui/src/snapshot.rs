@@ -41,6 +41,8 @@ pub struct AssetSnapshot {
     /// The ordering authority. Never reordered except by [`Self::replace_all`]
     /// and [`Self::insert_sorted`].
     assets: Vec<Asset>,
+    epoch: u64,
+    revisions: HashMap<AssetId, u64>,
     /// `id → position in `assets``. Maintained by every mutating method.
     index: HashMap<AssetId, usize>,
 }
@@ -49,6 +51,8 @@ impl AssetSnapshot {
     /// Replace the whole snapshot, e.g. from a fresh `all_assets()` load.
     pub fn replace_all(&mut self, assets: Vec<Asset>) {
         self.index = assets.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
+        self.epoch = self.epoch.wrapping_add(1);
+        self.revisions.clear();
         self.assets = assets;
         self.debug_assert_consistent();
     }
@@ -84,7 +88,16 @@ impl AssetSnapshot {
     /// not touch `id`, `captured_at`, or `filename`, which would invalidate the
     /// index or the ordering.
     pub fn get_mut(&mut self, id: AssetId) -> Option<&mut Asset> {
-        self.index.get(&id).map(|&i| &mut self.assets[i])
+        let pos = *self.index.get(&id)?;
+        *self.revisions.entry(id).or_default() += 1;
+        Some(&mut self.assets[pos])
+    }
+
+    pub(crate) fn revision(&self, id: AssetId) -> (u64, u64) {
+        (
+            self.epoch,
+            self.revisions.get(&id).copied().unwrap_or_default(),
+        )
     }
 
     /// The snapshot as a slice, in `all_assets()` order.

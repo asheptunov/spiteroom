@@ -237,7 +237,10 @@ pub(super) fn show(
                 paint::rim(&mut shapes, rect, pointer, t);
             }
             painter.set(bg, Shape::Vec(shapes));
-            if open && t >= 1. && (scope || !(compact || photo && side == Side::Left)) {
+            if open && t >= 1. && (scope || !compact) {
+                if photo && side == Side::Left {
+                    resize(ui, dims, rect, side, true, width, previous, max_h);
+                }
                 resize(ui, dims, rect, side, scope, width, previous, max_h);
             }
         }
@@ -272,7 +275,11 @@ fn resize(
         };
         let grip = Rect::from_center_size(center, size);
         let r = ui
-            .interact(grip, id.with(sign > 0.), egui::Sense::click_and_drag())
+            .interact(
+                grip,
+                id.with((horizontal, sign > 0.)),
+                egui::Sense::click_and_drag(),
+            )
             .on_hover_cursor(if horizontal {
                 egui::CursorIcon::ResizeHorizontal
             } else {
@@ -309,8 +316,12 @@ fn resize(
             let mut next = previous.unwrap_or(actual);
             if horizontal {
                 let max_width = (ui.ctx().content_rect().width() - 200.).clamp(320., 860.);
-                next.x = (actual.x + 2. * sign * r.drag_delta().x).clamp(320., max_width);
-                next.y = max_h;
+                if side == Side::Left {
+                    next.x = (actual.x + sign * r.drag_delta().x).clamp(180., max_width.min(600.));
+                } else {
+                    next.x = (actual.x + 2. * sign * r.drag_delta().x).clamp(320., max_width);
+                    next.y = max_h;
+                }
             } else {
                 next.x = minimum;
                 let factor = if matches!(side, Side::Top | Side::Bottom | Side::Add) {

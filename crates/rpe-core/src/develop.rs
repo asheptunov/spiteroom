@@ -441,7 +441,7 @@ pub struct LocalAdjustments {
     pub vibrance: f32,
     #[serde(default)]
     pub saturation: f32,
-    /// Local white balance, each -100..=100 — *relative* shifts (Lightroom's
+    /// Local white balance, each -300..=300 — *relative* shifts (Lightroom's
     /// local Temp/Tint scale), not the global panel's absolute Kelvin/tint.
     /// `+temp` warms, `+tint` goes magenta.
     #[serde(default)]

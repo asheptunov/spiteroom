@@ -222,6 +222,8 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
         });
 }
 
+#[path = "v2_rename.rs"]
+pub(crate) mod rename;
 fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     let rect = ui.max_rect();
     let (title, subtitle, back) = if photo {
@@ -276,9 +278,15 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
         }
     }
     row.add_space(86.);
-    if subtitle.is_empty() {
+    if rename::editor(app, &mut row) {
+    } else if subtitle.is_empty() {
         row.add(egui::Label::new(egui::RichText::new(&title).heading().strong()).truncate())
             .on_hover_text(&title);
+        if photo && icon(&mut row, "Rename photo", "pencil").clicked() {
+            if let Some(id) = app.session.active_id() {
+                rename::start(app, ui.ctx(), id);
+            }
+        }
     } else {
         row.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.;

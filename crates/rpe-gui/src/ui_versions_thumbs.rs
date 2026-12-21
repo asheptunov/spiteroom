@@ -24,7 +24,11 @@ type Shared = Arc<Mutex<Bank>>;
 pub(super) fn invalidate(ctx: &Context) {
     // The worker holds a weak reference. Replacing the bank also prevents
     // late failures from repopulating the new cache after registration.
-    ctx.data_mut(|d| d.remove::<Shared>(Id::new("versions thumbnails")));
+    ctx.data_mut(|d| {
+        for limit in [144, 320, 1600] {
+            d.remove::<Shared>(bank_id(limit));
+        }
+    });
 }
 
 struct Job {
@@ -33,6 +37,8 @@ struct Job {
     key: Id,
     path: PathBuf,
     recipe: DevelopSettings,
+    frame: usize,
+    limit: usize,
 }
 
 fn worker(bank: std::sync::Weak<Mutex<Bank>>) -> SyncSender<Job> {
@@ -41,12 +47,16 @@ fn worker(bank: std::sync::Weak<Mutex<Bank>>) -> SyncSender<Job> {
         let mut source = None;
         while let Ok(job) = rx.recv_timeout(Duration::from_secs(2)) {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if !matches!(&source,Some((p,_)) if p==&job.path) {
+                if !matches!(&source,Some((p,f,_)) if p==&job.path && *f==job.frame) {
                     drop(source.take());
-                    source = Some((job.path.clone(), rpe_core::decode(&job.path).ok()));
+                    source = Some((
+                        job.path.clone(),
+                        job.frame,
+                        rpe_core::decode_frame(&job.path, job.frame).ok(),
+                    ));
                 }
-                let raw = source.as_ref()?.1.as_ref()?;
-                let params = RenderParams::for_max_dim(raw, 144);
+                let raw = source.as_ref()?.2.as_ref()?;
+                let params = RenderParams::for_max_dim(raw, job.limit);
                 let img = rpe_catalog::dcp::renderer_for(
                     job.catalog.as_deref(),
                     raw,
@@ -70,7 +80,11 @@ fn worker(bank: std::sync::Weak<Mutex<Bank>>) -> SyncSender<Job> {
             if let Ok(mut b) = shared.lock() {
                 b.pending.retain(|key| *key != job.key);
                 b.images.push_front((job.key, result));
-                b.images.truncate(48);
+                b.images.truncate(match job.limit {
+                    1600 => 2,
+                    320 => 192,
+                    _ => 48,
+                });
             }
             job.ctx.request_repaint();
         }
@@ -78,6 +92,47 @@ fn worker(bank: std::sync::Weak<Mutex<Bank>>) -> SyncSender<Job> {
     tx
 }
 
+fn bank_id(limit: usize) -> Id {
+    if limit == 144 {
+        Id::new("versions thumbnails")
+    } else {
+        Id::new(("edited previews", limit))
+    }
+}
+pub(crate) fn edited(
+    ui: &Ui,
+    app: &RpeApp,
+    asset: &Asset,
+    large: bool,
+) -> Option<Option<TextureHandle>> {
+    let limit = if large { 1600 } else { 320 };
+    let recipe = if app.develop.working_id == Some(asset.id) {
+        app.develop.working()
+    } else {
+        &asset.develop
+    };
+    let catalog = app.session.catalog.path();
+    let key = Id::new((
+        catalog,
+        &asset.path,
+        asset.frame_index,
+        asset.versions.active_version_id,
+        app.assets.revision(asset.id),
+    ));
+    request(
+        ui,
+        key,
+        catalog,
+        &asset.path,
+        recipe,
+        asset.frame_index as usize,
+        limit,
+    )
+    .map(|result| match result {
+        Thumbnail::Ready(t) => Some(t),
+        Thumbnail::Unavailable => None,
+    })
+}
 enum Thumbnail {
     Ready(TextureHandle),
     Unavailable,
@@ -89,11 +144,12 @@ fn request(
     catalog: Option<&Path>,
     path: &Path,
     recipe: &DevelopSettings,
+    frame: usize,
+    limit: usize,
 ) -> Option<Thumbnail> {
-    let bank = ui.ctx().data_mut(|d| {
-        d.get_temp_mut_or_default::<Shared>(Id::new("versions thumbnails"))
-            .clone()
-    });
+    let bank = ui
+        .ctx()
+        .data_mut(|d| d.get_temp_mut_or_default::<Shared>(bank_id(limit)).clone());
     let mut b = bank.lock().ok()?;
     if let Some(index) = b.images.iter().position(|(id, _)| *id == key) {
         let entry = b.images.remove(index)?;
@@ -109,6 +165,8 @@ fn request(
         key,
         path: path.to_owned(),
         recipe: recipe.clone(),
+        frame,
+        limit,
     };
     let tx = b.jobs.get_or_insert_with(|| worker(Arc::downgrade(&bank)));
     match tx.try_send(job) {
@@ -176,7 +234,15 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
         salt,
         revision,
     ));
-    let thumb = request(ui, key, app.session.catalog.path(), &asset.path, recipe);
+    let thumb = request(
+        ui,
+        key,
+        app.session.catalog.path(),
+        &asset.path,
+        recipe,
+        asset.frame_index as usize,
+        144,
+    );
     let unavailable = matches!(thumb, Some(Thumbnail::Unavailable));
     // Keep the full hit area but fit both outlines to the visible image.
     let rect = if let Some(Thumbnail::Ready(tex)) = thumb {

@@ -207,3 +207,15 @@ Track each row through implementation, automated verification and hands-on check
 | Scopes | Use three columns at minimum width. Drag the single-line labels to swap scopes. |
 | Accessibility | Enable Show recent actions. Switch photos, adjust sliders and check the red cue for Reset panel layout. |
 | Diagnostics | Track standalone uploads and optional crash attachments together in [#504](https://github.com/asheptunov/spiteroom/issues/504). |
+
+## Opal QA pass
+
+| Area | Regression check |
+| --- | --- |
+| Gallery and Import | Change thumbnail size in the top lens. Try arrows, Shift range expansion and contraction, Space and Ctrl/Command+A. Enter opens a photo or toggles the highlighted import group. Clear an offscreen selection, scroll back and check for flashes. |
+| Browsing | Hold Right across many RAWs, then jump deep into a large grid. Check bounded preview memory and that visible thumbnail requests overtake queued work. |
+| Edits | Compare two edited photos from the context menu. Hold backslash to see originals. Check edited thumbnails in Gallery and Photos. Resize Photos along each axis. |
+| Properties and rename | Check multi-selection title and tag button. Try the editor pencil and gallery rename on disposable copies. Check extension retention, shared frames and collision refusal. |
+| Import | Check actual dated folders against checked files, no burst warning for ordinary photos, burst extraction warning for applicable options, and minimize/restore progress. |
+| Adjust and Masks | Shift-drag across the full range and hold against a screen edge. Check local temperature and tint beyond ±100. |
+| Crop | Reopen an off-center crop, Space-drag at fit and zoom, and pull a locked landscape corner across the diagonal to portrait. |

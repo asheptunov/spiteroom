@@ -173,12 +173,12 @@ pub(super) fn collection(
     }
 }
 
-pub(super) fn compare_button(app: &mut RpeApp, ui: &mut Ui) {
+pub(crate) fn compare_button(app: &mut RpeApp, ui: &mut Ui) {
     if let [a, b] = app.session.selection() {
         if !comparing(app)
             && ui
                 .button("Compare")
-                .on_hover_text("View two original previews side by side")
+                .on_hover_text("Compare two edited photos side by side")
                 .clicked()
         {
             app.review.pair = Some([*a, *b]);
@@ -258,11 +258,38 @@ fn preview(ui: &Ui, slot: usize, path: PathBuf) -> Ready {
 pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
     let bounds = ui.max_rect();
     let split = bounds.width() > bounds.height();
+    let before = !ui.ctx().text_edit_focused()
+        && ui.input(|i| {
+            app.settings_flow
+                .keymap
+                .action_active(InputContext::Develop, i, Action::HoldBefore)
+        });
+    let toggle = ui.id().with(("comparison before", pair));
+    let pinned = ui.data(|d| d.get_temp::<bool>(toggle).unwrap_or(false));
+    let pressed = !ui.ctx().text_edit_focused()
+        && ui.input(|i| {
+            app.settings_flow
+                .keymap
+                .actions(InputContext::Develop, i)
+                .contains(&Action::ToggleBeforeAfter)
+        });
+    if pressed {
+        ui.data_mut(|d| d.insert_temp(toggle, !pinned));
+    }
+    let before = before || (pinned ^ pressed);
     for (index, id) in pair.into_iter().enumerate() {
         let Some(asset) = app.asset(id) else {
             continue;
         };
-        let texture = preview(ui, index, asset.path.clone());
+        let original;
+        let developed;
+        let texture = if before {
+            original = preview(ui, index, asset.path.clone());
+            original.get()
+        } else {
+            developed = crate::ui_versions::thumbs::edited(ui, app, asset, true);
+            developed.as_ref()
+        };
         let mut rect = bounds;
         if split {
             if index == 0 {
@@ -276,7 +303,11 @@ pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
             rect.min.y = bounds.center().y + 6.;
         }
         let paint = ui.painter_at(rect);
-        let name = asset.display_name();
+        let name = if before {
+            format!("Before · {}", asset.display_name())
+        } else {
+            asset.display_name()
+        };
         paint.text(
             rect.center_bottom(),
             egui::Align2::CENTER_BOTTOM,
@@ -285,7 +316,7 @@ pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
             Color32::LIGHT_GRAY,
         );
         rect.max.y -= 28.;
-        if let Some(Some(tex)) = texture.get() {
+        if let Some(Some(tex)) = texture {
             let size = tex.size_vec2() * zoom::fit_scale(tex.size_vec2(), rect.size());
             paint.image(
                 tex.id(),
@@ -297,8 +328,8 @@ pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
             paint.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                if texture.get().is_some() {
-                    "No preview"
+                if texture.is_some() {
+                    "Edited preview unavailable"
                 } else {
                     "Loading…"
                 },

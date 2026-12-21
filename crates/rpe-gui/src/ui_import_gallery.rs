@@ -107,22 +107,15 @@ fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions) {
         tree::destination(ui, ov);
     });
 }
-fn warning(ui: &mut Ui, ov: &ImportOverlay) {
-    if ov.extract_frames && ov.rolls == rpe_catalog::RollPolicy::Unpack {
-        if ov.copy {
-            ui.small("Separate DNGs need extra space. Copy keeps your original bursts.");
-        } else {
-            ui.colored_label(ui.visuals().error_fg_color,"After verifying the DNGs, Spiteroom will move the original bursts to the Trash or Recycle Bin. Choose Copy to keep them.");
-        }
-    }
-}
+#[path = "ui_import_plan.rs"]
+pub(super) mod plan;
 fn options(ui: &mut Ui, ov: &mut ImportOverlay) {
     v2::section(ui, "Frames", true, |ui| {
         ui.horizontal(|ui| {
             ui.label("RAW bursts");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| burst(ui, ov));
         });
-        warning(ui, ov);
+        plan::warning(ui, ov);
     });
 }
 
@@ -151,6 +144,7 @@ fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, busy:
         Side::Left => folders(ui, ov, a),
         Side::Right => options(ui, ov),
         Side::Top => {
+            crate::v2_library::grid_keys::slider(ui, true);
             summary(ui, ov);
             ui.horizontal_wrapped(|ui| {
                 for (label, value) in [("Check all", true), ("Uncheck all", false)] {
@@ -174,8 +168,9 @@ fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, busy:
             } else {
                 ui.label("Add in place");
             }
-            warning(ui, ov);
-            let ready = count > 0 && !busy && (!ov.copy || !ov.copy_dest.trim().is_empty());
+            let checked = plan::warning(ui, ov);
+            let ready =
+                checked && count > 0 && !busy && (!ov.copy || !ov.copy_dest.trim().is_empty());
             a.import = ui
                 .add_enabled(ready, egui::Button::new("Import checked photos"))
                 .clicked();
@@ -233,7 +228,12 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
                 })
             });
         } else {
-            tiles::grid(&mut grid, ov, &mut app.thumbs, pad);
+            let cmd = if pending.is_none() && ctx.memory(|m| m.focused().is_none()) {
+                crate::keymap::grid::read(ctx, &app.settings_flow.keymap)
+            } else {
+                None
+            };
+            tiles::grid(&mut grid, ov, &mut app.thumbs, pad, cmd);
         }
         let mut lenses = ui.new_child(
             egui::UiBuilder::new()
@@ -307,12 +307,14 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
         }
     }
     if a.scan {
+        plan::clear(ctx);
         tiles::clear(ctx);
         if !drop::rescan(ctx, &app.session.catalog, ov) {
             app.import_flow.rescan(&app.session.catalog);
         }
     }
     if a.import || leave {
+        plan::clear(ctx);
         v2_glass::reset_import(ctx);
         drop::reset(ctx);
         if let Some(ov) = app.import_flow.overlay.take() {

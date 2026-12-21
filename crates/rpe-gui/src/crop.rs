@@ -366,7 +366,7 @@ fn edge_ratio(mut crop: Crop, handle: Handle, dx: f32, dy: f32, k: f32) -> Crop 
 /// pixel-square diagonal by this factor before the ratio flips, giving the
 /// boundary a dead zone instead of a hair trigger that oscillates under
 /// pointer jitter.
-const FLIP_GRACE: f32 = 1.2;
+const FLIP_GRACE: f32 = 1.12;
 
 /// True if a corner drag by `(dx, dy)` pushes the dragged corner decisively
 /// across the square (portrait↔landscape) diagonal through the anchor corner —

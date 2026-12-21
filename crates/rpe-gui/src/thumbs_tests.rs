@@ -232,3 +232,16 @@ fn asset_and_path_keys_for_one_file_are_distinct() {
     let path = PathBuf::from("/a.arw");
     assert_ne!(ThumbKey::Asset(1, path.clone()), ThumbKey::Path(path));
 }
+
+#[test]
+fn a_viewport_of_requests_does_not_flood_the_worker_queue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut store = store(&tmp);
+    let ctx = Context::default();
+    for i in 0..100 {
+        store.lookup(key(i), true);
+    }
+    assert!(store.pump(&ctx));
+    assert!(store.in_flight.len() <= crate::thumb_pool::decode_threads());
+    assert!(!store.pending.is_empty());
+}

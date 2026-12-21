@@ -13,6 +13,9 @@ pub(crate) mod filter;
 mod review;
 #[path = "v2_library_select.rs"]
 mod select;
+pub(crate) use select::compare_button;
+#[path = "v2_grid_keys.rs"]
+pub(crate) mod grid_keys;
 #[path = "v2_library_strips.rs"]
 mod strips;
 #[path = "v2_library_tags.rs"]
@@ -215,7 +218,25 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
 fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
     let n = selected(app);
     select::compare_button(app, ui);
-    ui.label(format!("{n} selected"));
+    match app
+        .session
+        .active_id()
+        .and_then(|id| app.asset(id))
+        .filter(|_| n > 0)
+    {
+        Some(a) => {
+            let suffix = match n {
+                1 => String::new(),
+                2 => " & 1 other".into(),
+                _ => format!(" & {} others", n - 1),
+            };
+            ui.add(egui::Label::new(format!("{}{suffix}", a.display_name())).truncate())
+                .on_hover_text(format!("{n} selected"));
+        }
+        None => {
+            ui.label("No photos selected");
+        }
+    }
     ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(

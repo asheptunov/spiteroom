@@ -293,12 +293,8 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
         } else {
             3.
         });
-    let width = ((w - reserve - actions - if multi { 42. } else { 0. }) / count).clamp(18., 36.);
+    let width = ((w - reserve - actions) / count).clamp(18., 36.);
     ui.horizontal(|ui| {
-        if multi {
-            ui.label(format!("×{}", app.session.selection_len()))
-                .on_hover_text("Apply to all selected photos");
-        }
         let mut track = Track::start(ui);
         for n in 1..=5 {
             let on = n <= rating;
