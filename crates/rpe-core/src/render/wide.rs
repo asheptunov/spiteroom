@@ -130,7 +130,9 @@ impl<'a> Pipeline<'a> {
             ));
         }
         let base = DisplayPipeline::new(raw, settings, cpu)?;
-        let Some(scene) = scene_mapping::Mapping::prepare(head, raw, settings, None, cancel) else {
+        let Some(scene) =
+            scene_mapping::Mapping::prepare(head, raw, settings, base.short_gains, None, cancel)
+        else {
             return Ok(None);
         };
         let t = WIDE.to_linear_srgb_matrix();

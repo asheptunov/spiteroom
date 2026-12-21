@@ -194,6 +194,14 @@ It makes no claim of matching Lightroom's rendering or highlight recovery.
    AnalogBalance, camera calibration and BaselineExposure. Missing analog balance
    and per-unit calibration default to identity. Use the two camera calibration
    slots in file order only when the camera and profile signatures match exactly.
+   [DNG 1.7.1, page 36](https://helpx.adobe.com/content/dam/help/en/photoshop/pdf/DNG_Spec_1_7_1_0.pdf#page=36)
+   allows SHORT or RATIONAL for AsShotNeutral. With three positive SHORT values,
+   a selected DCP uses the unit-peak neutral for custom white balance, scene
+   analysis and highlight recovery. Built-in looks still use the decoder's
+   original gains to preserve saved edits. AsShotWhiteXY and AnalogBalance
+   require RATIONAL. Both `CameraInput::short_neutral_gains()` and
+   `ResolvedProfile::short_neutral_gains()` return the normalized as-shot
+   multipliers for a SHORT source without further file access.
 2. Call `profile.transform(&input)?` once per selected white. For a different
    white, set `input.white` to `CameraWhite::Xy([x, y])` or
    `CameraWhite::Neutral([r, g, b])` first. Camera neutrals are scaled to unit

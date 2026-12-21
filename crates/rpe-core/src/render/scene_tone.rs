@@ -137,6 +137,7 @@ impl Curve {
         }
         Some(
             head.highlight_cache
+                .original
                 .anchors(raw, None)?
                 .curve(settings.highlights, settings.shadows),
         )

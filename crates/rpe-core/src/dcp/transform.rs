@@ -17,6 +17,8 @@ pub enum CameraWhite {
 pub struct CameraInput {
     pub unique_camera_model: String,
     pub white: CameraWhite,
+    /// Rawler leaves the integer scale in a DNG SHORT neutral's reciprocals.
+    short_gains: Option<[f32; 3]>,
     pub analog_balance: [f32; 3],
     pub calibration_signature: String,
     /// CameraCalibration1 and CameraCalibration2 in profile illuminant order.
@@ -30,11 +32,26 @@ impl CameraInput {
         Self {
             unique_camera_model,
             white,
+            short_gains: None,
             analog_balance: [1.; 3],
             calibration_signature: String::new(),
             calibration: [IDENTITY; 2],
             baseline_exposure: None,
         }
+    }
+
+    pub(crate) fn from_short_neutral(model: String, values: [u16; 3]) -> Result<Self> {
+        let white = normalize(values.map(f32::from))?;
+        let mut input = Self::new(model, CameraWhite::Neutral(white));
+        input.short_gains = Some(white.map(f32::recip));
+        Ok(input)
+    }
+
+    /// As-shot RGB multipliers for DCP edits of a SHORT AsShotNeutral DNG.
+    /// Other encodings and built-in looks use the original decoder gains.
+    /// These remain the as-shot values even when choosing a custom white.
+    pub fn short_neutral_gains(&self) -> Option<[f32; 3]> {
+        self.short_gains
     }
 
     fn to_reference(&self, profile: &CameraProfile, weight: f32) -> Result<Matrix> {

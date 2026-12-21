@@ -233,6 +233,11 @@ pub fn lr_sweep_cases(family: Option<&str>) -> Vec<(String, DevelopSettings)> {
 /// Synthetic RGGB DNG and matching standalone camera profile, for testing
 /// real file selection, rendering and export without installed profiles.
 pub fn dcp_pair() -> (Vec<u8>, Vec<u8>) {
+    dcp_pair_with_neutral([1; 3], Some(1))
+}
+
+/// Write AsShotNeutral as SHORT, or as RATIONAL with a shared denominator.
+pub fn dcp_pair_with_neutral(neutral: [u16; 3], denominator: Option<u16>) -> (Vec<u8>, Vec<u8>) {
     use rawler::formats::tiff::{Rational, SRational, TiffWriter, Value};
     use rawler::tags::{DngTag, TiffCommonTag as Tag};
     use std::io::Cursor;
@@ -250,7 +255,10 @@ pub fn dcp_pair() -> (Vec<u8>, Vec<u8>) {
     root.add_tag(DngTag::UniqueCameraModel, "Test Camera");
     root.add_tag(
         DngTag::AsShotNeutral,
-        Value::Rational(vec![Rational::new(1, 1); 3]),
+        match denominator {
+            None => Value::Short(neutral.into()),
+            Some(d) => Value::Rational(neutral.map(|n| Rational::new(n.into(), d.into())).into()),
+        },
     );
     root.add_tag(DngTag::ColorMatrix1, identity.clone());
     root.add_tag(Tag::ImageWidth, 32u32);

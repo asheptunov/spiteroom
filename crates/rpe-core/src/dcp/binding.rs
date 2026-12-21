@@ -58,6 +58,24 @@ impl From<ProfileId> for String {
     }
 }
 
+/// Keep the as-shot gains and their CCT anchor on the same scale. DNG
+/// neutral coordinates are relative, so use peak-normalized reciprocals
+/// before applying any absolute thresholds in scene analysis or custom WB.
+#[derive(Debug)]
+pub(crate) struct NormalizedWhite {
+    pub gains: [f32; 3],
+    pub estimate: (f32, f32),
+}
+
+impl NormalizedWhite {
+    fn new(gains: [f32; 3], metadata: &ImageMetadata) -> Self {
+        Self {
+            gains,
+            estimate: crate::color::estimate_temp_tint(&metadata.color_matrix, gains),
+        }
+    }
+}
+
 /// Immutable per-RAW snapshot. Share it across renders of the same decoded file.
 /// The outer storage layer verifies the file digest before constructing this.
 #[derive(Debug)]
@@ -66,6 +84,7 @@ pub struct ResolvedProfile {
     profile: CameraProfile,
     input: CameraInput,
     metadata: ImageMetadata,
+    pub(crate) short_white: Option<NormalizedWhite>,
 }
 
 impl ResolvedProfile {
@@ -83,11 +102,15 @@ impl ResolvedProfile {
             ));
         }
         profile.transform(&input)?;
+        let short_white = input
+            .short_neutral_gains()
+            .map(|gains| NormalizedWhite::new(gains, &raw.metadata));
         Ok(Self {
             id,
             profile,
             input,
             metadata: raw.metadata.clone(),
+            short_white,
         })
     }
 
@@ -97,6 +120,11 @@ impl ResolvedProfile {
 
     pub fn name(&self) -> &str {
         &self.profile.name
+    }
+
+    /// Access the camera's normalized as-shot gains without reopening the RAW.
+    pub fn short_neutral_gains(&self) -> Option<[f32; 3]> {
+        self.input.short_neutral_gains()
     }
 
     pub(crate) fn prepare(

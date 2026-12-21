@@ -12,6 +12,15 @@ use std::sync::{Arc, OnceLock};
 /// Populating it cannot change head equality or the cached camera samples.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Cache {
+    pub(super) original: Analysis,
+    // Only a newly supported DCP on a SHORT DNG can use the second
+    // scale. Undo and comparison reuse the same settings-free head.
+    normalized: OnceLock<Arc<Analysis>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Analysis {
+    gains: Option<[f32; 3]>,
     plan: OnceLock<Arc<Plan>>,
     progressive_plan: OnceLock<Arc<Plan>>,
     weighted_plan: OnceLock<Arc<Plan>>,
@@ -26,7 +35,7 @@ impl PartialEq for Cache {
     }
 }
 
-impl Cache {
+impl Analysis {
     pub(super) fn anchors(
         &self,
         raw: &DecodedRaw,
@@ -41,13 +50,15 @@ impl Cache {
         let value = super::scene_tone::Anchors::sample(
             &super::Frame::new(raw),
             super::roi(raw),
-            raw.metadata.wb_coeffs,
+            self.gains
+                .map_or(raw.metadata.wb_coeffs, |[r, g, b]| [r, g, b, g]),
             cancel,
         )?;
         Some(*self.anchors.get_or_init(|| value))
     }
 
     fn resolve(
+        &self,
         head: &WorkingImage,
         raw: &DecodedRaw,
         revision: Revision,
@@ -55,19 +66,17 @@ impl Cache {
     ) -> Option<Arc<Plan>> {
         // Undo and redo may switch revisions on the same settings-free head.
         let cache = match revision {
-            Revision::Global => &head.highlight_cache.global_plan,
-            Revision::LocalContrast => &head.highlight_cache.plan,
-            Revision::LocalContrastV2 => &head.highlight_cache.progressive_plan,
-            Revision::LocalContrastV3 | Revision::LocalContrastV4 => {
-                &head.highlight_cache.weighted_plan
-            }
+            Revision::Global => &self.global_plan,
+            Revision::LocalContrast => &self.plan,
+            Revision::LocalContrastV2 => &self.progressive_plan,
+            Revision::LocalContrastV3 | Revision::LocalContrastV4 => &self.weighted_plan,
         };
         if let Some(plan) = cache.get() {
             return Some(Arc::clone(plan));
         }
         // A cancelled scan leaves the cache cold. Concurrent renders may
         // finish independently, but only one result is retained.
-        let plan = Plan::build_for_tone(head, raw, revision, cancel)?;
+        let plan = Plan::build_for_tone(head, raw, revision, self.gains, cancel)?;
         if is_cancelled(cancel) {
             return None;
         }
@@ -91,6 +100,7 @@ impl<'a> Mapping<'a> {
         head: &'a WorkingImage,
         raw: &DecodedRaw,
         s: &DevelopSettings,
+        short_gains: Option<[f32; 3]>,
         local: Option<(f32, f32)>,
         cancel: Option<&AtomicBool>,
     ) -> Option<Option<Self>> {
@@ -108,7 +118,20 @@ impl<'a> Mapping<'a> {
             return Some(None);
         }
         let mix = smoothstep(0., 1., -h * 0.01);
-        let curve = head.highlight_cache.anchors(raw, cancel)?.curve(h, b);
+        let cache = &head.highlight_cache;
+        let analysis = match short_gains {
+            None => &cache.original,
+            Some(_) => cache
+                .normalized
+                .get_or_init(|| {
+                    Arc::new(Analysis {
+                        gains: short_gains,
+                        ..Default::default()
+                    })
+                })
+                .as_ref(),
+        };
+        let curve = analysis.anchors(raw, cancel)?.curve(h, b);
         let curve = if s.adaptive_tone_version == Revision::LocalContrastV4 {
             curve.combined(raw, s)
         } else {
@@ -122,7 +145,7 @@ impl<'a> Mapping<'a> {
             && raw.metadata.cfa_dims() == (6, 6)
             && width >= 6
             && height >= 6)
-            .then(|| super::highlight_recovery::as_shot_wb(raw));
+            .then(|| super::highlight_recovery::as_shot_wb(raw, analysis.gains));
         let mut reconstruction = None;
         if mix > 0. {
             // Bayer and sub-cell crops can share the original edge plan.
@@ -133,20 +156,14 @@ impl<'a> Mapping<'a> {
             } else {
                 Revision::Global
             };
-            let plan = Cache::resolve(head, raw, revision, cancel)?;
+            let plan = analysis.resolve(head, raw, revision, cancel)?;
             let counts = plan.counts();
             if wb.is_some() || counts.all != 0 || counts.recovered_partial != 0 {
                 reconstruction = Some(plan);
             }
         }
         let guide = if s.uses_local_tone() && (h < 0. || b > 0.) {
-            Some(Guide::prepare(
-                head,
-                raw,
-                &head.highlight_cache.field,
-                curve,
-                cancel,
-            )?)
+            Some(Guide::prepare(head, raw, &analysis.field, curve, cancel)?)
         } else {
             None
         };
@@ -230,12 +247,12 @@ mod tests {
             ..Default::default()
         };
         cpu.render_working(&head, &raw, &edit, None).unwrap();
-        assert!(head.highlight_cache.anchors.get().is_none());
+        assert!(head.highlight_cache.original.anchors.get().is_none());
         edit.upgrade_process();
         let head = cpu
             .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
             .unwrap();
-        let cache = &head.highlight_cache;
+        let cache = &head.highlight_cache.original;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(cache.anchors.get().is_none());
         assert!(cache.anchors(&raw, Some(&AtomicBool::new(true))).is_none());
@@ -248,7 +265,7 @@ mod tests {
         edit.set_adaptive_tone(false);
         edit.set_adaptive_tone(true);
         let stopped = AtomicBool::new(true);
-        assert!(super::Mapping::prepare(&head, &raw, &edit, None, Some(&stopped)).is_none());
+        assert!(super::Mapping::prepare(&head, &raw, &edit, None, None, Some(&stopped)).is_none());
         assert!(cache.field.get().is_none());
         edit.shadows = -80.;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
@@ -274,7 +291,7 @@ mod tests {
         let head = cpu
             .working_image(&raw, &RenderParams::full(), None)
             .unwrap();
-        let cache = &head.highlight_cache;
+        let cache = &head.highlight_cache.original;
         let mut edit = DevelopSettings::default();
         edit.upgrade_process();
         edit.set_adaptive_tone(true);
@@ -282,9 +299,9 @@ mod tests {
         edit.color_nr = 25.;
         cache.anchors(&raw, None).unwrap();
         let stopped = AtomicBool::new(true);
-        assert!(Mapping::prepare(&head, &raw, &edit, None, Some(&stopped)).is_none());
+        assert!(Mapping::prepare(&head, &raw, &edit, None, None, Some(&stopped)).is_none());
         assert!(cache.weighted_plan.get().is_none());
-        let global = Mapping::prepare(&head, &raw, &edit, None, None)
+        let global = Mapping::prepare(&head, &raw, &edit, None, None, None)
             .unwrap()
             .unwrap();
         let plan = cache.weighted_plan.get().unwrap();
@@ -293,20 +310,20 @@ mod tests {
         assert!(cache.progressive_plan.get().is_none());
         for color in [0., 15., 25., 75., 100.] {
             edit.color_nr = color;
-            let local = Mapping::prepare(&head, &raw, &edit, Some((10., 0.)), None)
+            let local = Mapping::prepare(&head, &raw, &edit, None, Some((10., 0.)), None)
                 .unwrap()
                 .unwrap();
             assert!(std::ptr::eq(local.source.unwrap(), &head));
             assert!(Arc::ptr_eq(local.reconstruction.as_ref().unwrap(), plan));
         }
         edit.adaptive_tone_version = Revision::LocalContrastV3;
-        let previous = Mapping::prepare(&head, &raw, &edit, None, None)
+        let previous = Mapping::prepare(&head, &raw, &edit, None, None, None)
             .unwrap()
             .unwrap();
         assert!(std::ptr::eq(previous.source.unwrap(), &head));
         assert!(Arc::ptr_eq(previous.reconstruction.as_ref().unwrap(), plan));
         edit.adaptive_tone_version = Revision::LocalContrastV2;
-        let prior = Mapping::prepare(&head, &raw, &edit, None, None)
+        let prior = Mapping::prepare(&head, &raw, &edit, None, None, None)
             .unwrap()
             .unwrap();
         assert!(prior.source.is_none());

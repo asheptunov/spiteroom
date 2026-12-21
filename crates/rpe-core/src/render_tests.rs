@@ -1778,8 +1778,8 @@ fn as_shot_equals_custom_at_calibrated_label() {
         ..Default::default()
     };
 
-    let wb_as_shot = effective_wb(&raw, &as_shot, &calib);
-    let wb_custom = effective_wb(&raw, &custom, &calib);
+    let wb_as_shot = effective_wb(&raw, &as_shot, &calib, None);
+    let wb_custom = effective_wb(&raw, &custom, &calib, None);
     for i in 0..3 {
         assert!(
             (wb_as_shot[i] - wb_custom[i]).abs() < 1e-3,

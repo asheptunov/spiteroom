@@ -683,7 +683,14 @@ impl CpuRenderer {
         // never be shown over a stale preview after a binding failure.
         let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
         let pre_local = if mask.coverage_needs_pixels() {
-            let scene = scene_mapping::Mapping::prepare(working, raw, settings, None, cancel)?;
+            let scene = scene_mapping::Mapping::prepare(
+                working,
+                raw,
+                settings,
+                pipeline.short_gains,
+                None,
+                cancel,
+            )?;
             let haze = haze::Pass::prepare(working, raw, settings, &pipeline, cancel)?;
             Some(pre_local_pixels(
                 working,
@@ -849,14 +856,20 @@ fn roi(raw: &DecodedRaw) -> (usize, usize, usize, usize) {
 /// semantic, and the fix for the "As-shot renders cooler than reported"
 /// mismatch, #38). The calibration's gains map Lightroom's slider units onto
 /// the model's.
-fn effective_wb(raw: &DecodedRaw, settings: &DevelopSettings, calib: &Calibration) -> [f32; 3] {
+fn effective_wb(
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    calib: &Calibration,
+    normalized: Option<&crate::dcp::NormalizedWhite>,
+) -> [f32; 3] {
     let c = raw.metadata.wb_coeffs;
-    let as_shot = [c[0], c[1], c[2]];
+    let as_shot = normalized.map_or([c[0], c[1], c[2]], |white| white.gains);
     match settings.white_balance {
         WhiteBalance::AsShot => as_shot,
         WhiteBalance::Custom { temperature, tint } => {
             let m = &raw.metadata.color_matrix;
-            let (t0, tint0) = raw.as_shot_temp_tint();
+            let (t0, tint0) =
+                normalized.map_or_else(|| raw.as_shot_temp_tint(), |white| white.estimate);
             // What this white balance is *labeled* on the user's scale: our
             // model estimate corrected by the fitted estimator-vs-Lightroom
             // label bias. The user's setting is an offset from that label —
@@ -1542,7 +1555,7 @@ impl<'a> LocalPass<'a> {
         working: &'a WorkingImage,
         raw: &DecodedRaw,
         settings: &DevelopSettings,
-        calib: &Calibration,
+        pipeline: &DisplayPipeline<'_>,
         pre_local: Option<&[[f32; 3]]>,
         cancel: Option<&AtomicBool>,
     ) -> Option<LocalPass<'a>> {
@@ -1550,10 +1563,12 @@ impl<'a> LocalPass<'a> {
         if a.is_identity() || m.opacity <= 0.0 {
             return None;
         }
+        let calib = pipeline.calib;
         let scene = scene_mapping::Mapping::prepare(
             working,
             raw,
             settings,
+            pipeline.short_gains,
             Some((a.highlights, a.shadows)),
             cancel,
         )?;
@@ -2316,6 +2331,7 @@ fn ai_camera_pixel(
 struct DisplayPipeline<'a> {
     calib: &'a Calibration,
     dcp: Option<crate::dcp::CameraTransform<'a>>,
+    short_gains: Option<[f32; 3]>,
     wb: [f32; 3],
     exposure_gain: f32,
     working_space: color::WorkingSpace,
@@ -2335,14 +2351,21 @@ impl<'a> DisplayPipeline<'a> {
         // Shared by the display pass and range-mask coverage, including cached previews.
         let calib = &renderer.calibration;
         let mut look = BaseLook::for_profile(settings.profile, calib);
-        let mut wb = effective_wb(raw, settings, calib);
+        // A renderer can retain its profile while undo or comparison shows
+        // a built-in look. Keep the original rawler coefficients there.
+        let selected = renderer
+            .dcp
+            .as_deref()
+            .filter(|_| matches!(settings.profile, Profile::Dcp(_)));
+        let normalized = selected.and_then(|p| p.short_white.as_ref());
+        let mut wb = effective_wb(raw, settings, calib, normalized);
         let dcp = if let Profile::Dcp(id) = settings.profile {
             if settings.process_version != ProcessVersion::V2 {
                 return Err(CoreError::Profile(
                     "A local camera profile requires V2.".into(),
                 ));
             }
-            let profile = renderer.dcp.as_ref().ok_or_else(|| {
+            let profile = selected.ok_or_else(|| {
                 CoreError::Profile(
                     "The selected camera profile is unavailable. Select it again.".into(),
                 )
@@ -2419,6 +2442,7 @@ impl<'a> DisplayPipeline<'a> {
         Ok(DisplayPipeline {
             calib,
             dcp,
+            short_gains: normalized.map(|white| white.gains),
             wb,
             exposure_gain,
             working_space,
@@ -2554,7 +2578,9 @@ fn develop_display(
         return Ok(None);
     };
 
-    let Some(scene) = scene_mapping::Mapping::prepare(working, raw, settings, None, cancel) else {
+    let Some(scene) =
+        scene_mapping::Mapping::prepare(working, raw, settings, pipeline.short_gains, None, cancel)
+    else {
         return Ok(None);
     };
     let Some(haze) = haze::Pass::prepare(working, raw, settings, pipeline, cancel) else {
@@ -2590,7 +2616,7 @@ fn develop_display(
             working,
             raw,
             settings,
-            calib,
+            pipeline,
             pre_local_disp.as_deref(),
             cancel,
         ) {
