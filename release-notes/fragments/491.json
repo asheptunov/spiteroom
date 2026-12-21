@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "See noise reduction changes sooner at 1:1 and when adjusting Color or Color Smoothness in Fit view."
+  "summary": "See noise reduction changes sooner at 1:1 and in Fit view, and keep a sharper preview when zooming in during an adjustment."
 }
