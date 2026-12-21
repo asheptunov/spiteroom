@@ -10,7 +10,7 @@
 //! so hotkey handlers ([`crate::RpeApp::handle_keys`]) can zoom about the
 //! pointer or viewport center without re-deriving the layout.
 
-use egui::{Pos2, Rect, Vec2};
+use egui::{emath::GuiRounding, Pos2, Rect, Vec2};
 
 /// Zoom limits (device px per image px). 5% leaves generous margin for
 /// print-border visualization; 200% is plenty past 1:1 for pixel peeping.
@@ -87,7 +87,7 @@ impl PreviewZoom {
         };
         self.frame = Some(frame);
         self.clamp_center(frame);
-        self.rect_in(frame)
+        self.display_rect(frame)
     }
 
     /// Current zoom as a percentage (100 = 1:1 device pixels), or `None`
@@ -145,7 +145,7 @@ impl PreviewZoom {
             return None;
         }
         let frame = self.frame?;
-        let rect = self.rect_in(frame);
+        let rect = self.display_rect(frame);
         let visible = rect.intersect(frame.viewport);
         if !visible.is_positive() {
             return None;
@@ -191,6 +191,20 @@ impl PreviewZoom {
     fn rect_in(&self, frame: Frame) -> Rect {
         let size = frame.full * self.scale_points(frame);
         Rect::from_min_size(frame.viewport.center() - self.center * size, size)
+    }
+
+    /// At 1:1 egui can round opposite half-pixel edges away from zero and
+    /// stretch a native tile by one pixel. Align the shared photo origin for
+    /// painting, picking and tile requests. Keep the pan and zoom anchor continuous.
+    fn display_rect(&self, frame: Frame) -> Rect {
+        let rect = self.rect_in(frame);
+        // A keyboard step out and back through a fractional display scale
+        // can return one floating-point step short of 1.0.
+        if self.zoomed && (self.level - 1.0).abs() <= f32::EPSILON {
+            Rect::from_min_size(rect.min.round_to_pixels(frame.ppp), frame.full / frame.ppp)
+        } else {
+            rect
+        }
     }
 
     /// UI points per image pixel of the current view.
