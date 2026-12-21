@@ -1,8 +1,6 @@
 //! Headless V2 manual NR probe. See docs/preview-nr-performance.md.
 //! No catalog, GUI, files written or filenames in the JSONL output.
-use rpe_core::{
-    CpuRenderer, DecodedRaw, DevelopSettings, ProcessVersion, RenderParams, WorkingImage,
-};
+use rpe_core::{CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, WorkingImage};
 use serde_json::{json, Value};
 use std::{
     ffi::OsString,
@@ -92,12 +90,13 @@ fn measure<T>(mut event: Value, run: impl FnOnce() -> T) -> (Value, T) {
 }
 
 fn edits(color: f32, luma: f32) -> DevelopSettings {
-    DevelopSettings {
-        process_version: ProcessVersion::V2,
+    let mut edit = DevelopSettings {
         color_nr: color,
         luma_nr: luma,
         ..Default::default()
-    }
+    };
+    edit.upgrade_process();
+    edit
 }
 
 struct Pass<'a> {
@@ -168,6 +167,7 @@ impl Pass<'_> {
     fn run(&self, heads: &mut Vec<(usize, WorkingImage)>, repeats: usize) {
         // Mirror the Develop worker. A miss builds the new head before
         // evicting the oldest insertion. A hit does not reorder the pair.
+        let baseline = edits(25., 50.);
         let hit = heads.iter().any(|(ds, _)| *ds == self.ds);
         let (mut row, ()) = measure(self.event("head"), || {
             if !hit {
@@ -177,7 +177,7 @@ impl Pass<'_> {
                 };
                 let next = self
                     .cpu
-                    .working_image(self.raw, &p, None)
+                    .working_image_for_settings(self.raw, &p, &baseline, None)
                     .expect("head failed");
                 if heads.len() == 2 {
                     heads.remove(0);
@@ -193,7 +193,8 @@ impl Pass<'_> {
             .map(|(_, h)| std::mem::size_of_val(h.camera_rgb()))
             .sum::<usize>());
         println!("{row}");
-        let baseline = edits(25., 50.);
+        // A stale head triggers a hidden rebuild inside the timed render.
+        assert!(head.matches_demosaic(self.raw, &baseline));
         let expected = self.render(head, "first", &baseline);
         if repeats == 0 {
             return;
@@ -239,9 +240,12 @@ fn run(opts: Options) -> Result<(), String> {
     let cpu = CpuRenderer::default();
     let mut heads = Vec::new();
     let mut previous = None;
+    let recipe = edits(25., 50.);
     println!(
         "{}",
         json!({"kind":"config", "threads":rayon::current_num_threads(),
+        "signed_color_guide":recipe.signed_color_guide, "smooth_mottling":recipe.smooth_mottling,
+        "protect_color_fringes":recipe.protect_color_fringes, "preserve_point_colors":recipe.preserve_point_colors,
         "repeats":opts.repeats, "fit_only":opts.fit_only, "cancel_ms":ms(CANCEL_AFTER)})
     );
     for (index, path) in opts.paths.iter().enumerate() {
@@ -347,6 +351,16 @@ mod tests {
         }
         assert_eq!(heads.len(), 2);
         assert_eq!((heads[0].0, heads[1].0), (2, 1));
+        let mut current = DevelopSettings::default();
+        assert!(current.upgrade_process());
+        for (color, luma) in [(25., 50.), (43., 70.), (100., 50.), (25., 100.)] {
+            current.color_nr = color;
+            current.luma_nr = luma;
+            assert_eq!(edits(color, luma), current);
+            assert!(heads
+                .iter()
+                .all(|(_, h)| h.matches_demosaic(&raw, &current)));
+        }
     }
 
     #[test]
