@@ -5,5 +5,5 @@
   "area": "Develop",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "In V2, preview noise reduction at any zoom and use Recover fine detail with high Luminance to smooth mottled shadows in X-Trans photos."
+  "summary": "In V2, high Luminance smooths mottled shadows on Bayer photos and on X-Trans photos with Recover fine detail enabled."
 }
