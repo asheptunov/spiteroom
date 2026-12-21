@@ -36,6 +36,7 @@ groups! {"Profile"=>[profile,dcp_camera_tone],"White balance"=>[white_balance],"
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.
+        let edge = to.edge_demosaic;
         let original = (
             to.luma_detail,
             to.luma_contrast,
@@ -43,11 +44,11 @@ impl Recipe {
             to.color_smoothness,
             to.adaptive_tone,
             to.adaptive_tone_version,
-            to.edge_demosaic,
             to.spatial_dehaze,
             to.float_sharpen,
         );
         self.apply_fields(to);
+        let enabled = std::mem::replace(&mut to.edge_demosaic, edge);
         if to.process_version != self.source.process_version {
             (
                 to.luma_detail,
@@ -56,10 +57,11 @@ impl Recipe {
                 to.color_smoothness,
                 to.adaptive_tone,
                 to.adaptive_tone_version,
-                to.edge_demosaic,
                 to.spatial_dehaze,
                 to.float_sharpen,
             ) = original;
+        } else {
+            to.set_edge_demosaic(enabled);
         }
         let selected = |name: &str| {
             LABELS

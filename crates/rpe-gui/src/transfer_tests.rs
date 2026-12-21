@@ -20,9 +20,12 @@ fn edge_demosaic_pastes_only_between_v2_versions() {
     let mut dst = DevelopSettings::default();
     recipe.apply(&mut dst);
     assert!(!dst.edge_demosaic);
+    assert!(!dst.signed_color_guide);
     dst.upgrade_process();
+    dst.signed_color_guide = false;
     recipe.apply(&mut dst);
     assert!(dst.uses_edge_demosaic());
+    assert!(dst.signed_color_guide);
     recipe.source = Arc::new(DevelopSettings::default());
     recipe.apply(&mut dst);
     assert!(dst.uses_edge_demosaic());
@@ -84,13 +87,41 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert_eq!((dst.color_detail, dst.color_smoothness), (50., 50.));
     dst.protect_color_fringes = false;
     dst.preserve_point_colors = false;
+    dst.signed_color_guide = false;
     dst.smooth_mottling = false;
     recipe.apply(&mut dst);
     assert!(dst.protect_color_fringes);
     assert!(dst.preserve_point_colors);
+    assert!(dst.signed_color_guide);
     assert!(dst.smooth_mottling);
     assert_eq!((dst.color_detail, dst.color_smoothness), (67., 22.));
     assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
+}
+
+#[test]
+fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
+    let mut source = DevelopSettings::default();
+    source.upgrade_process();
+    let mut mask = rpe_core::Mask::from_geometry(rpe_core::MaskGeometry::Linear {
+        start: [0., 0.],
+        end: [1., 1.],
+    });
+    mask.adjustments.noise = 30.;
+    source.masks.push(mask);
+    let paste = Recipe {
+        source: Arc::new(source),
+        selected: 1
+            << LABELS
+                .iter()
+                .position(|&label| label == "Masks and local edits")
+                .unwrap(),
+    };
+    let mut dst = DevelopSettings::default();
+    paste.apply(&mut dst);
+    assert!(!dst.signed_color_guide);
+    dst.process_version = rpe_core::ProcessVersion::V2;
+    paste.apply(&mut dst);
+    assert!(dst.signed_color_guide);
 }
 
 #[test]
@@ -142,6 +173,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         process_version: rpe_core::ProcessVersion::V2,
         protect_color_fringes: true,
         preserve_point_colors: true,
+        signed_color_guide: true,
         smooth_mottling: true,
         adaptive_tone: true,
         ..Default::default()

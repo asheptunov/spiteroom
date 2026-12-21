@@ -49,7 +49,9 @@ impl Options {
         if let Some(enabled) = self.adaptive_tone {
             d.set_adaptive_tone(enabled);
         }
-        d.edge_demosaic = self.recover_fine_detail.unwrap_or(d.edge_demosaic);
+        if let Some(enabled) = self.recover_fine_detail {
+            d.set_edge_demosaic(enabled);
+        }
         d.spatial_dehaze = self.adaptive_dehaze.unwrap_or(d.spatial_dehaze);
         d.float_sharpen = self.precision_sharpening.unwrap_or(d.float_sharpen);
         if let Some(value) = self.luma_detail {

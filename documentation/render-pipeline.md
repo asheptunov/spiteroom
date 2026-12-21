@@ -195,11 +195,19 @@ before white balance and exposure. V1 skips NR on block-average previews.
 V2 approximates the full filter at each preview scale. Judge fine detail
 at 100% zoom.
 
-The settings-free cached head retains five quarter-resolution scalar planes
+The cached head retains five quarter-resolution scalar planes
 over the full sensor roi: raw `Y/Cr/Cb` plus the exact guided-filtered Cr/Cb
 targets used by the former automatic Color-25 pass. A 50MP frame therefore
 keeps roughly 15MP scalar values, not a full-resolution camera-RGB duplicate.
 Plane sample (0,0) stays anchored to the full roi even for region heads.
+
+For new V2 Bayer and X-Trans edits, the full-resolution head averages signed
+samples after per-site black subtraction when it builds the Color guide.
+This lets read noise cancel near black. Blocks crossing the right or bottom
+boundary shift inward to stay within the RAW image area. Native cache
+identity includes the saved guide revision. A change of Color strength
+within that revision reuses the same head. Reduced previews filter their
+own reconstructed pixels and have no native guide.
 
 In V1 the settings-dependent tail prepares one application object per render. Color
 0 bypasses recombination; 0–25 blends toward the retained target, with 25

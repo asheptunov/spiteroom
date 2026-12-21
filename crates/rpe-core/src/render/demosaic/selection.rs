@@ -11,7 +11,18 @@ use std::{borrow::Cow, sync::atomic::AtomicBool};
 pub(in crate::render) enum Head {
     /// Explicit diagnostic heads must stay inspectable with default edits.
     Probe,
-    Cached(RenderParams, bool),
+    Cached {
+        params: RenderParams,
+        edge: bool,
+        signed_guide: bool,
+    },
+}
+
+fn signed_guide(raw: &DecodedRaw, params: &RenderParams, settings: &DevelopSettings) -> bool {
+    params.downsample <= 1
+        && settings.process_version == crate::ProcessVersion::V2
+        && settings.signed_color_guide
+        && supported(&raw.metadata)
 }
 
 /// Sensor layouts supported by the V2 fine-detail reconstruction.
@@ -41,7 +52,10 @@ impl WorkingImage {
         min_scale: usize,
         cancel: Option<&AtomicBool>,
     ) -> Option<(usize, Self)> {
-        let Head::Cached(params, true) = self.demosaic else {
+        let Head::Cached {
+            params, edge: true, ..
+        } = self.demosaic
+        else {
             return None;
         };
         if params.region.is_some()
@@ -89,13 +103,14 @@ impl WorkingImage {
                 height,
                 cam,
                 downsample,
-                demosaic: Head::Cached(
-                    RenderParams {
+                demosaic: Head::Cached {
+                    params: RenderParams {
                         downsample,
                         region: None,
                     },
-                    true,
-                ),
+                    edge: true,
+                    signed_guide: false,
+                },
                 full_dims: (width, height),
                 origin: (0., 0.),
                 highlight_cache: Default::default(),
@@ -110,7 +125,17 @@ impl WorkingImage {
     pub fn matches_demosaic(&self, raw: &DecodedRaw, settings: &DevelopSettings) -> bool {
         match self.demosaic {
             Head::Probe => true,
-            Head::Cached(_, edge) => edge == selected(raw, settings),
+            Head::Cached {
+                params,
+                edge,
+                signed_guide: signed,
+            } => {
+                // Active AI only consumes camera RGB. At zero strength
+                // the manual fallback still needs the requested guide.
+                edge == selected(raw, settings)
+                    && ((settings.ai_denoise.enabled && settings.ai_denoise.amount > 0.)
+                        || signed == signed_guide(raw, &params, settings))
+            }
         }
     }
 }
@@ -128,10 +153,11 @@ impl CpuRenderer {
         if is_cancelled(cancel) {
             return None;
         }
+        let signed = signed_guide(raw, params, settings);
         if selected(raw, settings) {
-            build_working::<true>(raw, params, cancel, &self.calibration)
+            build_working::<true>(raw, params, cancel, &self.calibration, signed)
         } else {
-            self.working_image(raw, params, cancel)
+            build_working::<false>(raw, params, cancel, &self.calibration, signed)
         }
     }
 }
@@ -148,7 +174,7 @@ pub(in crate::render) fn matching<'a>(
     if is_cancelled(cancel) {
         return None;
     }
-    if let Head::Cached(params, _) = working.demosaic {
+    if let Head::Cached { params, .. } = working.demosaic {
         if !working.matches_demosaic(raw, settings) {
             let mut replacement =
                 renderer.working_image_for_settings(raw, &params, settings, cancel)?;
