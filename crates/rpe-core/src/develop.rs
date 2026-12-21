@@ -961,6 +961,11 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dcp_camera_tone: bool,
 
+    /// Smooth the transition through white for built-in V2 Camera edits.
+    /// Older recipes keep the original clipping behavior.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_camera_highlights: bool,
+
     pub white_balance: WhiteBalance,
 
     /// Exposure in stops (EV), default 0.0.
@@ -1092,6 +1097,7 @@ impl Default for DevelopSettings {
             profile: Profile::default(),
             working_space: WorkingSpace::LinearSrgb,
             dcp_camera_tone: false,
+            smooth_camera_highlights: false,
             white_balance: WhiteBalance::default(),
             exposure: 0.0,
             contrast: 0.0,
