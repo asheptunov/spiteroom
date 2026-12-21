@@ -4,6 +4,9 @@
 use super::*;
 use color::WorkingSpace;
 
+mod camera;
+pub use camera::render_camera_working;
+
 const WIDE: WorkingSpace = WorkingSpace::LinearProPhoto;
 
 /// Output decisions per pixel, before gamma encoding or capture sharpening.
@@ -46,8 +49,15 @@ fn shoulder(value: f64, knee: f64) -> f64 {
 /// including across both boundaries at once. Use f64 for the ray so almost
 /// cancelling signed channels and very bright samples don't overflow.
 pub fn compress_output(prophoto: [f32; 3]) -> Result<Mapped> {
-    const WHITE_KNEE: f64 = 0.9;
-    const CHROMA_KNEE: f64 = 0.85;
+    compress(prophoto, 0.9, 0.85, f64::max)
+}
+
+fn compress(
+    prophoto: [f32; 3],
+    white_knee: f64,
+    chroma_knee: f64,
+    combine: impl FnOnce(f64, f64) -> f64,
+) -> Result<Mapped> {
     let [r, g, b] = WIDE.to_linear_srgb(prophoto).map(f64::from);
     if ![r, g, b].iter().all(|v| v.is_finite()) {
         return Err(CoreError::Decode("Non-finite wide-gamut color".into()));
@@ -63,25 +73,21 @@ pub fn compress_output(prophoto: [f32; 3]) -> Result<Mapped> {
         });
     }
     // Keep a positive distance from white even for very large finite inputs.
-    let target = shoulder(y, WHITE_KNEE).min(1.0 - f64::from(f32::EPSILON));
+    let target = shoulder(y, white_knee).min(1.0 - f64::from(f32::EPSILON));
     let delta = [r, g, b].map(|v| (v - y) * (target / y));
-    // Relative distance to the first cube face. One is the boundary.
-    let extent = delta.iter().fold(0.0_f64, |e, &d| {
-        e.max(if d < 0.0 {
-            -d / target
-        } else {
-            d / (1.0 - target)
-        })
-    });
-    let scale = if extent > CHROMA_KNEE {
-        shoulder(extent, CHROMA_KNEE).min(1.0 - f64::from(f32::EPSILON)) / extent
+    // Relative distances to the black and white faces. One is the boundary.
+    let dark = -delta.into_iter().fold(0.0, f64::min) / target;
+    let bright = delta.into_iter().fold(0.0, f64::max) / (1.0 - target);
+    let extent = combine(dark, bright);
+    let scale = if extent > chroma_knee {
+        shoulder(extent, chroma_knee).min(1.0 - f64::from(f32::EPSILON)) / extent
     } else {
         1.0
     };
     Ok(Mapped {
         linear_srgb: delta.map(|v| (target + v * scale) as f32),
-        rolled_off: y > WHITE_KNEE,
-        compressed: extent > CHROMA_KNEE,
+        rolled_off: y > white_knee,
+        compressed: extent > chroma_knee,
         mapped_to_black: false,
     })
 }
@@ -91,6 +97,7 @@ pub struct Pipeline<'a> {
     base: DisplayPipeline<'a>,
     scene: Option<scene_mapping::Mapping>,
     camera_to_wide: [[f32; 3]; 3],
+    srgb_to_wide: [[f32; 3]; 3],
     y_weights: [f32; 3],
 }
 
@@ -135,6 +142,7 @@ impl<'a> Pipeline<'a> {
             base,
             scene,
             camera_to_wide,
+            srgb_to_wide: inverse,
             y_weights,
         }))
     }
@@ -215,6 +223,19 @@ pub fn render_working(
                 diagnostics: None,
             }));
     }
+    render_trial(cpu, head, raw, settings, cancel, |pipe, x, y, camera| {
+        compress_output(pipe.working_pixel(x, y, camera))
+    })
+}
+
+fn render_trial(
+    cpu: &CpuRenderer,
+    head: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    cancel: Option<&AtomicBool>,
+    map: impl Fn(&Pipeline<'_>, usize, usize, [f32; 3]) -> Result<Mapped> + Sync,
+) -> Result<Option<Trial>> {
     let Some(matched) = demosaic::matching(cpu, head, raw, settings, cancel) else {
         return Ok(None);
     };
@@ -252,7 +273,7 @@ pub fn render_working(
                     Some(pass) => denoised_camera_pixel(head, pass, x, y),
                     None => ai_camera_pixel(head, settings, x, y),
                 };
-                let mapped = compress_output(pipeline.working_pixel(x, y, camera))?;
+                let mapped = map(&pipeline, x, y, camera)?;
                 stats.rolled_off += usize::from(mapped.rolled_off);
                 stats.compressed += usize::from(mapped.compressed);
                 stats.mapped_to_black += usize::from(mapped.mapped_to_black);

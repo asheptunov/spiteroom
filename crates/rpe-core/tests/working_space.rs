@@ -2,6 +2,7 @@
 
 use rpe_core::{
     color::{self, mat3_apply, WorkingSpace},
+    render::wide,
     CpuRenderer, DecodedRaw, DevelopSettings, Profile, RenderParams, Renderer, Sharpen,
 };
 
@@ -167,8 +168,7 @@ fn colorchecker_linear_transform_keeps_signed_color_within_delta_e_tolerance() {
     }
 }
 
-#[test]
-fn linear_profile_renders_synthetic_bayer_colorchecker() {
+fn bayer_colorchecker() -> DecodedRaw {
     // Each 4×4 tile maps to one preview pixel. This tests the real render
     // path without interpolation between adjacent, differently colored tiles.
     let samples = (0..24 * 16)
@@ -179,7 +179,7 @@ fn linear_profile_renders_synthetic_bayer_colorchecker() {
             (sensor(PATCHES[patch].0)[channel] * 65535.0).round() as u16
         })
         .collect();
-    let raw = DecodedRaw {
+    DecodedRaw {
         metadata: serde_json::from_str(
             r#"{
             "make":"test","model":"XYZ","orientation":"Normal","width":24,"height":16,
@@ -193,7 +193,12 @@ fn linear_profile_renders_synthetic_bayer_colorchecker() {
         samples,
         dng_baseline_ev: None,
         as_shot_estimate: Default::default(),
-    };
+    }
+}
+
+#[test]
+fn linear_profile_renders_synthetic_bayer_colorchecker() {
+    let raw = bayer_colorchecker();
     let settings = DevelopSettings {
         profile: Profile::Linear,
         sharpen: Sharpen {
@@ -221,6 +226,117 @@ fn linear_profile_renders_synthetic_bayer_colorchecker() {
             );
         }
     }
+}
+
+#[test]
+fn calibrated_camera_is_an_explicit_per_call_v2_trial() {
+    let cpu = CpuRenderer::default();
+    let raw = bayer_colorchecker();
+    let head = cpu
+        .working_image(
+            &raw,
+            &RenderParams {
+                downsample: 4,
+                region: None,
+            },
+            None,
+        )
+        .unwrap();
+    let mut edit = DevelopSettings {
+        color_nr: 0.,
+        ..Default::default()
+    };
+    edit.sharpen.amount = 0.;
+    let render = |s: &DevelopSettings| wide::render_camera_working(&cpu, &head, &raw, s, None);
+    let standard = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap().rgba;
+    let legacy = standard(&edit);
+    assert!(render(&edit).is_err());
+    assert_eq!(legacy, standard(&edit));
+    edit.upgrade_process();
+    let baseline = standard(&edit);
+    let scalar = wide::render_working(&cpu, &head, &raw, &edit, WIDE, None)
+        .unwrap()
+        .unwrap();
+    let trial = render(&edit).unwrap().unwrap();
+    assert!(trial.diagnostics.is_some());
+    assert_eq!((trial.image.width, trial.image.height), (6, 4));
+    let difference = |rgba: &[u8]| {
+        rgba.iter()
+            .zip(&baseline)
+            .map(|(a, b)| u32::from(a.abs_diff(*b)))
+            .sum::<u32>()
+    };
+    assert!(difference(&trial.image.rgba) < difference(&scalar.image.rgba));
+    assert_eq!(baseline, standard(&edit));
+    assert_eq!(
+        scalar.image.rgba,
+        wide::render_working(&cpu, &head, &raw, &edit, WIDE, None)
+            .unwrap()
+            .unwrap()
+            .image
+            .rgba
+    );
+
+    edit.exposure = 2.;
+    let bright = render(&edit).unwrap().unwrap();
+    assert_ne!(bright.image.rgba, trial.image.rgba);
+    assert!(bright.diagnostics.unwrap().rolled_off > 0);
+    edit.set_adaptive_tone(true);
+    edit.highlights = -100.;
+    assert_ne!(
+        render(&edit).unwrap().unwrap().image.rgba,
+        bright.image.rgba
+    );
+    edit.saturation = -100.;
+    let neutral = render(&edit).unwrap().unwrap();
+    for p in neutral.image.rgba.chunks_exact(4) {
+        assert!(p[0].abs_diff(p[1]) <= 1 && p[2].abs_diff(p[1]) <= 1 && p[3] == 255);
+    }
+}
+
+#[test]
+fn calibrated_camera_trial_rejects_unsupported_edits_and_honors_cancellation() {
+    let cpu = CpuRenderer::default();
+    let raw = bayer_colorchecker();
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    assert!(
+        wide::render_camera_working(&cpu, &head, &raw, &edit, Some(&cancel))
+            .unwrap()
+            .is_none()
+    );
+    let reject = |s: &DevelopSettings| {
+        assert!(wide::render_camera_working(&cpu, &head, &raw, s, None).is_err())
+    };
+    edit.profile = Profile::Linear;
+    reject(&edit);
+    edit.profile = Profile::Camera;
+    edit.dcp_camera_tone = true;
+    reject(&edit);
+    edit.dcp_camera_tone = false;
+    edit.float_sharpen = true;
+    reject(&edit);
+    edit.float_sharpen = false;
+    edit.spatial_dehaze = true;
+    reject(&edit);
+    edit.spatial_dehaze = false;
+    edit.color_grade.global.sat = 25.;
+    reject(&edit);
+    edit.color_grade = Default::default();
+    edit.ai_denoise.enabled = true;
+    reject(&edit);
+    edit.ai_denoise.enabled = false;
+    edit.masks.push(rpe_core::develop::Mask::from_geometry(
+        rpe_core::develop::MaskGeometry::Linear {
+            start: [0., 0.],
+            end: [1., 0.],
+        },
+    ));
+    reject(&edit);
 }
 
 #[test]
