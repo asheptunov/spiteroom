@@ -219,10 +219,64 @@ fn native_window_tracks_pan_and_display_scaling() {
     assert_eq!(zoom.visible_window(), Some(((1200, 900, 1600, 1200), full)));
     zoom.pan(Vec2::new(50., -25.));
     assert_eq!(zoom.visible_window().unwrap().0, (1100, 950, 1600, 1200));
-    zoom.pan(Vec2::new(0.25, -0.25));
-    assert_eq!(zoom.visible_window().unwrap().0, (1099, 950, 1601, 1201));
+    zoom.pan(Vec2::new(0.2, -0.3));
+    assert_eq!(zoom.visible_window().unwrap().0, (1100, 951, 1600, 1200));
     zoom.pan(Vec2::splat(9000.));
     assert_eq!(zoom.visible_window().unwrap().0, (0, 0, 1600, 1200));
     zoom.zoom_by(0.4, None);
     assert!(zoom.visible_window().is_none());
+}
+
+#[test]
+fn native_paint_uses_one_device_pixel_per_image_pixel() {
+    let full = Vec2::new(6000., 4000.);
+    for ppp in [1., 1.25, 1.5, 1.7, 1.75, 2.] {
+        let vp = Rect::from_min_size(Pos2::ZERO, Vec2::new(1281., 853.) / ppp);
+        let mut zoom = PreviewZoom::default();
+        zoom.image_rect(vp, full, ppp);
+        zoom.toggle(None);
+        zoom.zoom_by(KEY_STEP, None);
+        zoom.zoom_by(1. / KEY_STEP, None);
+        assert!((zoom.percent().unwrap() - 100.).abs() < 0.001);
+        for drag in [Vec2::ZERO, Vec2::new(-35.2, 7.33), Vec2::new(301., -185.6)] {
+            zoom.pan(drag);
+            let rect = zoom.image_rect(vp, full, ppp);
+            assert!(rect.min.x < 0. && rect.min.y < 0.);
+            // Image::paint_at rounds both ends separately.
+            let painted = rect.round_to_pixels(ppp);
+            assert_eq!((painted.size() * ppp).round(), full);
+            assert!(((rect.min - painted.min) * ppp).length() < 0.001);
+        }
+    }
+}
+
+#[test]
+fn pixel_alignment_does_not_quantize_fit_pan_or_other_zoom_levels() {
+    let vp = Rect::from_min_size(Pos2::ZERO, Vec2::new(901., 679.));
+    let full = Vec2::new(4000., 3000.);
+    let mut zoom = PreviewZoom::default();
+    let fit = zoom.image_rect(vp, full, 1.);
+    assert_eq!(fit.center(), vp.center());
+    zoom.toggle(None);
+    zoom.pan(Vec2::splat(0.2));
+    let start = zoom.image_rect(vp, full, 1.);
+    for _ in 0..5 {
+        zoom.pan(Vec2::splat(0.2));
+        zoom.image_rect(vp, full, 1.);
+    }
+    assert_eq!(
+        zoom.image_rect(vp, full, 1.).min - start.min,
+        Vec2::splat(1.)
+    );
+    let center = zoom.center();
+    for factor in [KEY_STEP, 1. / KEY_STEP, 1. / KEY_STEP] {
+        zoom.zoom_by(factor, None);
+        let rect = zoom.image_rect(vp, full, 1.);
+        if zoom.level != 1. {
+            assert!((rect.min - (vp.center() - center * rect.size())).length() < 0.001);
+        }
+    }
+    assert_eq!(zoom.percent(), Some(80.));
+    zoom.toggle(None);
+    assert_eq!(zoom.image_rect(vp, full, 1.), fit);
 }

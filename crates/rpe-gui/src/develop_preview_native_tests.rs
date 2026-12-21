@@ -338,11 +338,19 @@ fn both_shells_draw_native_pixels_with_a_stable_base_and_no_history_changes() {
         let app = h.state();
         let preview = app.preview_state.preview();
         let tile = preview.native.patch.as_ref().unwrap();
-        assert!(h
+        let painted = h
             .output()
             .shapes
             .iter()
-            .any(|s| s.shape.texture_id() == tile.texture.id()));
+            .find(|s| s.shape.texture_id() == tile.texture.id())
+            .expect("native patch drawn");
+        let egui::Shape::Rect(rect) = &painted.shape else {
+            panic!("expected a textured rectangle");
+        };
+        assert_eq!(
+            (rect.rect.size() * h.ctx.pixels_per_point()).round(),
+            vec2(window.2 as f32, window.3 as f32)
+        );
         assert_eq!(preview.histogram(id, version, &path), Some(&hist));
         assert_eq!(preview.full_size_for(id, version, &path), Some(full));
         assert_eq!(preview.rgba_for(id, version, &path).unwrap().2[0], 20);
@@ -377,6 +385,48 @@ fn both_shells_draw_native_pixels_with_a_stable_base_and_no_history_changes() {
         let clip = rx.try_recv().unwrap();
         assert_eq!(clip.window, None);
         assert!(edit.cancel.load(Ordering::Relaxed));
+    }
+}
+
+#[test]
+fn native_tiles_keep_pixel_alignment_across_overscan_boundaries() {
+    use egui::emath::GuiRounding;
+    let ctx = Context::default();
+    let (mut preview, _rx, _tx) = headless();
+    let full = vec2(6000., 4000.);
+    let texture = rgba_to_texture(&ctx, "base", [1, 1], &[0; 4]);
+    let base = texture.id();
+    preview.texture = Some(texture);
+    preview.shown = Some((1, 1, "synthetic.dng".into()));
+    preview.native.geometry = Some((full, None));
+    for ppp in [1., 1.25, 1.5, 1.75, 2.] {
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(895., 601.) / ppp);
+        let mut zoom = crate::zoom::PreviewZoom::default();
+        zoom.image_rect(viewport, full, ppp);
+        zoom.toggle(None);
+        let mut previous = None;
+        for (delta, reuse) in [(0., false), (34.25, true), (210.5, false), (-1.3, true)] {
+            zoom.pan(vec2(delta, -0.4 * delta));
+            let photo = zoom.image_rect(viewport, full, ppp);
+            let (visible, _) = zoom.visible_window().unwrap();
+            let window = overscan(visible, previous, (6000, 4000)).unwrap();
+            assert_eq!(previous == Some(window), reuse);
+            previous = Some(window);
+            let (x, y, w, h) = window;
+            // Only geometry matters here. The shell test checks real textures.
+            preview.native.patch = Some(Patch {
+                texture: preview.texture.clone().unwrap(),
+                img: solid(1, 1, 0),
+                window,
+            });
+            let (_, rect) = patch_for(&preview, base, photo).unwrap();
+            let painted = rect.round_to_pixels(ppp);
+            assert_eq!((painted.size() * ppp).round(), vec2(w as f32, h as f32));
+            assert_eq!(
+                ((painted.min - photo.min) * ppp).round(),
+                vec2(x as f32, y as f32)
+            );
+        }
     }
 }
 
