@@ -271,6 +271,7 @@ fn v2_manual_noise_controls_have_tooltips_and_undoable_reset() {
     edit.luma_nr = 60.;
     edit.protect_color_fringes = false;
     edit.preserve_point_colors = false;
+    edit.signed_color_guide = false;
     edit.smooth_mottling = false;
     edit.luma_detail = 83.;
     edit.color_detail = 17.;
@@ -289,6 +290,7 @@ fn v2_manual_noise_controls_have_tooltips_and_undoable_reset() {
     assert_eq!((saved.color_detail, saved.color_smoothness), (50., 50.));
     assert!(saved.protect_color_fringes);
     assert!(saved.preserve_point_colors);
+    assert!(saved.signed_color_guide);
     assert!(saved.smooth_mottling);
     for _ in labels {
         h.state_mut().undo();

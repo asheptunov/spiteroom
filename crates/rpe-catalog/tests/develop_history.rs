@@ -74,6 +74,7 @@ fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
     let restored = cat.restore_history(version, saved.id).unwrap().develop;
     assert!(restored.protect_color_fringes);
     assert!(restored.preserve_point_colors);
+    assert!(restored.signed_color_guide);
     assert!(restored.smooth_mottling);
     assert_eq!(restored.masks[0].adjustments.noise, 60.);
 }
@@ -219,6 +220,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             process_version: ProcessVersion::V2,
             protect_color_fringes: true,
             preserve_point_colors: true,
+            signed_color_guide: true,
             smooth_mottling: true,
             ..original.clone()
         }

@@ -47,15 +47,15 @@ pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
     } else {
         "Rebuild fine edges from the original RAW samples. The first preview can take longer."
     };
+    let mut enabled = app.develop.working().edge_demosaic;
     let response = ui
         .add_enabled_ui(supported && !ai, |ui| {
-            v2::toggle(
-                ui,
-                &mut app.develop.working_mut().edge_demosaic,
-                "Recover fine detail",
-            )
+            v2::toggle(ui, &mut enabled, "Recover fine detail")
         })
         .inner;
+    if response.changed() {
+        app.develop.working_mut().set_edge_demosaic(enabled);
+    }
     if !supported || ai {
         // Disabled controls are skipped by keyboard navigation.
         ui.small(help);

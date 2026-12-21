@@ -573,7 +573,7 @@ impl CpuRenderer {
         params: &RenderParams,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
-        build_working::<false>(raw, params, cancel, &self.calibration)
+        build_working::<false>(raw, params, cancel, &self.calibration, false)
     }
 
     /// Attach or replace the cached AI plate without rebuilding the RAW head.
@@ -1081,19 +1081,28 @@ impl<'a> Frame<'a> {
     /// Cheap, parallel-friendly, and artifact-free — ideal for previews.
     #[inline]
     fn demosaic_block(&self, x0: usize, y0: usize, n: usize) -> [f32; 3] {
+        self.block_mean::<false>(x0, y0, n, n)
+    }
+
+    #[inline]
+    fn block_mean<const SIGNED: bool>(&self, x0: usize, y0: usize, w: usize, h: usize) -> [f32; 3] {
         let mut sum = [0.0f32; 3];
         let mut cnt = [0u32; 3];
-        for dy in 0..n {
+        for dy in 0..h {
             let y = y0 + dy;
             if y >= self.height {
                 break;
             }
-            for dx in 0..n {
+            for dx in 0..w {
                 let x = x0 + dx;
                 if x >= self.width {
                     break;
                 }
-                sum[self.plane_at(x, y)] += self.norm_at(x, y);
+                sum[self.plane_at(x, y)] += if SIGNED {
+                    self.signed_at(x, y)
+                } else {
+                    self.norm_at(x, y)
+                };
                 cnt[self.plane_at(x, y)] += 1;
             }
         }
@@ -2079,6 +2088,7 @@ fn build_working<const EDGE_AWARE: bool>(
     params: &RenderParams,
     cancel: Option<&AtomicBool>,
     calib: &Calibration,
+    signed_guide: bool,
 ) -> Option<WorkingImage> {
     let full_roi = roi(raw);
     let (mut x0, mut y0, mut rw, mut rh) = full_roi;
@@ -2112,7 +2122,20 @@ fn build_working<const EDGE_AWARE: bool>(
             full_roi,
             nr_wb,
             calib,
-            |mx, my| frame.demosaic_block(mx, my, block),
+            |mx, my| {
+                if !signed_guide {
+                    return frame.demosaic_block(mx, my, block);
+                }
+                // Use the last complete block at an odd right or bottom
+                // edge. Masked margins must never tint the Color guide.
+                let (left, top, width, height) = full_roi;
+                frame.block_mean::<true>(
+                    mx.min(left + width.saturating_sub(block)),
+                    my.min(top + height.saturating_sub(block)),
+                    width.min(block),
+                    height.min(block),
+                )
+            },
             cancel,
         )?)
     } else {
@@ -2150,7 +2173,11 @@ fn build_working<const EDGE_AWARE: bool>(
     Some(WorkingImage {
         width: out_w,
         height: out_h,
-        demosaic: demosaic::Head::Cached(*params, EDGE_AWARE),
+        demosaic: demosaic::Head::Cached {
+            params: *params,
+            edge: EDGE_AWARE,
+            signed_guide,
+        },
         downsample: ds,
         full_dims: ((full_roi.2 / ds).max(1), (full_roi.3 / ds).max(1)),
         origin: (

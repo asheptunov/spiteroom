@@ -19,6 +19,12 @@ Only missing neighbors are excluded at the edges of the active area.
 Interpolation limits dark undershoot to the darkest contributing sample
 or zero, whichever is lower. The standard reconstruction is unchanged.
 
+For Bayer and X-Trans, both reconstruction modes use signed samples for the
+full-resolution Color noise reduction guide on new V2 edits. The guide
+uses only samples within the image area to keep sensor margins from tinting
+the edges. Earlier V2 edits keep their original guide until you change
+Color, Color Detail, Color Smoothness, local Noise or Recover fine detail.
+
 ## Reproduce
 
 From the repository root, run the synthetic charts and the optional local

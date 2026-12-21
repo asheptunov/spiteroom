@@ -28,7 +28,7 @@ impl Spectrum {
     ) -> Self {
         if head.downsample != 1 || raw.metadata.cfa_dims() != (6, 6) {
             Self::White
-        } else if matches!(head.demosaic, Head::Cached(_, false)) {
+        } else if matches!(head.demosaic, Head::Cached { edge: false, .. }) {
             Self::SixPixelBox
         } else if version == ProcessVersion::V2 {
             Self::EdgeXTrans
