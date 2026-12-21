@@ -56,10 +56,13 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         if let Some(m) = e.active.and_then(|i| w.masks.get(i)) {
             let mut a = m.adjustments;
             let base = LocalAdjustments::default();
-            detail =
-                a.sharpness != base.sharpness || a.noise != base.noise || a.dehaze != base.dehaze;
+            detail = a.sharpness != base.sharpness
+                || a.noise != base.noise
+                || a.blend_noise
+                || a.dehaze != base.dehaze;
             a.sharpness = base.sharpness;
             a.noise = base.noise;
+            a.blend_noise = base.blend_noise;
             a.dehaze = base.dehaze;
             adjust = a != base;
         }
@@ -287,11 +290,13 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
             if side == Some(Side::Detail) {
                 a.sharpness = d.sharpness;
                 a.noise = d.noise;
+                a.blend_noise = d.blend_noise;
                 a.dehaze = d.dehaze;
             } else {
                 *a = LocalAdjustments {
                     sharpness: a.sharpness,
                     noise: a.noise,
+                    blend_noise: a.blend_noise,
                     dehaze: a.dehaze,
                     ..d
                 };

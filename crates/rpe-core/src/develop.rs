@@ -472,7 +472,7 @@ pub struct LocalAdjustments {
     /// no-op (the same `#[serde(default)]` discipline as the rest).
     #[serde(default)]
     pub sharpness: f32,
-    /// Local noise reduction, 0..=100 — unlike every other field here, this
+    /// Local noise reduction, 0..=100. By default this
     /// is an *absolute* replacement of the region's denoise strength, not an
     /// add-on-top: Lightroom's masking-panel Noise slider sets how strongly
     /// the masked region is denoised, independent of the global Detail panel's
@@ -482,12 +482,20 @@ pub struct LocalAdjustments {
     /// panel's two-slider split isn't exposed per-mask). 0 is a no-op.
     #[serde(default)]
     pub noise: f32,
+    /// In V2, use Noise as the blend toward the strongest local filter.
+    /// Missing or false preserves the absolute setting on existing masks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blend_noise: bool,
 }
 
 impl LocalAdjustments {
     /// True when every slider is at rest (the mask changes nothing).
     pub fn is_identity(&self) -> bool {
-        *self == LocalAdjustments::default()
+        // Selecting the blend mode by itself has no effect at zero Noise.
+        Self {
+            blend_noise: false,
+            ..*self
+        } == Self::default()
     }
 }
 

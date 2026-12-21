@@ -60,7 +60,10 @@ impl Plan {
 // the filter. Color and Smoothness can share the last level on a drag.
 // Retain one target on a fit head, independent of the number of slider edits.
 #[derive(Default)]
-pub(in crate::render) struct Cache(pub(super) Mutex<Option<Arc<Pyramid>>>);
+pub(in crate::render) struct Cache {
+    pub(super) pyramid: Mutex<Option<Arc<Pyramid>>>,
+    pub(in crate::render) blend: crate::render::blend_cache::Cache,
+}
 
 // Only the original camera pixels define a head. Its memoized derivative
 // neither participates in equality nor travels to a mutable scratch clone.
@@ -136,7 +139,7 @@ impl Cache {
         let store = store && pixels <= 2 * 1024 * 1024;
         let mut changing_radius = false;
         {
-            let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut slot = self.pyramid.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(saved) = slot.as_ref() {
                 if saved.matches(plan, gains) {
                     return Some(Arc::clone(saved));
@@ -168,7 +171,7 @@ impl Cache {
             return None;
         }
         if store {
-            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&target));
+            *self.pyramid.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&target));
         }
         Some(target)
     }
@@ -261,7 +264,7 @@ mod tests {
                     ..edit.clone()
                 };
                 assert!(!data.matches(&Plan::new(&prior, ds).unwrap(), data.gains));
-                *head.preview_filter.0.lock().unwrap() = Some(Arc::clone(&data));
+                *head.preview_filter.pyramid.lock().unwrap() = Some(Arc::clone(&data));
                 let stop = AtomicBool::new(true);
                 assert!(Filter::prepare(&head, &raw, &edit, true, Some(&stop)).is_none());
                 for color in [60., 50., 0.] {

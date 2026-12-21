@@ -1,11 +1,9 @@
-//! Prepared data and settings-dependent application for the global Color and
-//! Luminance noise-reduction controls.
+//! Manual Color and Luminance noise reduction for global and local edits.
 //!
 //! The settings-free render head retains full-roi quarter-resolution raw
 //! `Y/Cr/Cb` planes plus the exact legacy Color-25 filtered Cr/Cb targets.
-//! The tail applies the chosen amounts: Color 0 bypasses recombination, 25
-//! reuses the legacy targets byte-for-byte, values above 25 can reuse one
-//! stronger target, and positive Luminance builds one filtered Y target.
+//! Color 0 bypasses recombination. Color 25 reuses the exact legacy targets.
+//! Higher amounts reuse one full global target and trim temporary filters.
 //! No full-resolution duplicate camera buffer is allocated.
 //!
 //! Both controls run in as-shot-neutralized linear camera RGB before white
@@ -180,6 +178,7 @@ pub(crate) struct DenoiseApply<'a> {
     color_amount: f32,
     color_strength: f32,
     stronger: Option<stronger::Pair>,
+    target_rows: usize,
     luma_amount: f32,
     luma_target: Option<Vec<f32>>,
 }
@@ -193,7 +192,8 @@ impl<'a> DenoiseApply<'a> {
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         let filter = ColorFilter::default();
-        Self::prepare_scoped(planes, color_nr, luma_nr, calib, true, filter, cancel)
+        let scope = planes.full(true);
+        Self::prepare_scoped(planes, color_nr, luma_nr, calib, scope, filter, cancel)
     }
 
     pub(crate) fn prepare_scoped(
@@ -201,7 +201,7 @@ impl<'a> DenoiseApply<'a> {
         color_nr: f32,
         luma_nr: f32,
         calib: &Calibration,
-        retain: bool,
+        scope: stronger::Scope,
         filter: ColorFilter,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
@@ -217,7 +217,7 @@ impl<'a> DenoiseApply<'a> {
             let radius = filter.reach(calib.chroma_nr_radius, scale);
             let gain = filter.spread_gain(calib.chroma_nr_radius, radius);
             let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
-            Some(planes.stronger_target(radius, eps, retain, gain, cancel)?)
+            Some(planes.stronger_target(radius, eps, scope, gain, cancel)?)
         } else {
             None
         };
@@ -249,6 +249,7 @@ impl<'a> DenoiseApply<'a> {
                 base
             },
             stronger,
+            target_rows: scope.rows,
             luma_amount,
             luma_target,
         })

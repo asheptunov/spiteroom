@@ -91,11 +91,22 @@ impl DenoisePlanes {
         radius: f32,
         eps: f32,
         spread_gain: f32,
+        rows: usize,
         cancel: Option<&AtomicBool>,
     ) -> Option<[Vec<f32>; 2]> {
-        let guide = Guide::new(&self.y, self.qw, self.qh, radius, eps, cancel)?;
-        let mut pair = guide.pair(&self.raw_cr, &self.raw_cb)?;
+        // Keep every preceding row: starting a running sum at a crop's
+        // upper halo would change its rounding. Both guided-filter boxes
+        // reach ceil(radius) rows below their output, as does spread's
+        // lookup into the first mean. The raw edge tests still use the
+        // complete guide. Borrow row prefixes without packing new planes.
+        let halo = (radius.ceil() as usize).saturating_mul(2);
+        let h = rows.saturating_add(halo).min(self.qh);
+        let n = self.qw * h;
+        let guide = Guide::new(&self.y[..n], self.qw, h, radius, eps, cancel)?;
+        let mut pair = guide.pair(&self.raw_cr[..n], &self.raw_cb[..n])?;
         let [cr, cb] = &mut pair;
+        cr.truncate(rows * self.qw);
+        cb.truncate(rows * self.qw);
         self.limit_spread(cr, cb, &guide.mean, radius, spread_gain, cancel)?;
         Some(pair)
     }

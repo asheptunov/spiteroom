@@ -54,27 +54,35 @@ the boundary for any loss of color.
 
 ### Blend in more noise reduction with a mask
 
-At 0, **Local Noise** leaves the existing noise reduction alone. At full
-coverage and opacity, any positive value replaces both **Luminance** and
-**Color** in the masked area. For example, with Luminance at 80 and Color
-at 25, moving Local Noise from 0 to 1 sets both amounts to 1 there. Grain
-can suddenly become more visible.
+On a V2 photo, select a mask and open **Detail**. Turn on **Blend Local
+Noise** and move **Local Noise** slowly up from 0. At 0 you see the current
+noise reduction, including any earlier masks. At 100 you get the strongest
+local noise reduction. Intermediate values mix those two results before
+tone and color adjustments. The other adjustments on this mask keep their
+strength.
 
-To blend in a stronger setting gradually, create a separate mask over the
-area and leave its other adjustments at their defaults. **Opacity** affects
-every adjustment on that mask.
+Check grain and texture at 1:1. A small blend still runs the full local
+filter, so the first change can take longer. **Opacity** and feathering
+affect the entire mask, including the blend. AI noise reduction bypasses
+manual noise reduction.
 
-1. Set the mask’s **Opacity** to 0. In Spiteroom 2.0, look under **Mask properties**.
-2. With the mask selected, set **Local Noise** to 100 in **Detail**.
-3. Slowly raise **Opacity** toward 1 while checking grain, color and fine
-   texture at 1:1. Stop when the balance looks right. A higher opacity
-   gives the mask more weight, but may not reduce visible grain at every step.
+The switch defaults to off. With it off, any positive **Local Noise**
+amount replaces both **Luminance** and **Color** at full coverage and
+opacity. For example, with Luminance at 80 and Color at 25, moving Local
+Noise from 0 to 1 sets both amounts to 1 there. Grain can suddenly become
+more visible.
+
+Copying masks between V2 photos includes the switch. Pasting a blended
+mask onto V1 skips its noise adjustment and copies its other adjustments.
+On V1 you can make a separate mask with Local Noise at 100 and adjust its
+Opacity to blend the result.
 
 In a fresh V2 edit, Local Noise changes the camera samples before the
 other mask adjustments. Try desaturating an area and painting a second
 mask with Local Noise across it. The area stays gray. Where two Noise
-masks overlap, the later one replaces the earlier noise reduction at
-full coverage and blends with it at partial coverage.
+masks overlap, the later one can blend with the earlier noise reduction.
+With its blend switch off, the later mask replaces the earlier noise
+reduction at full opacity and coverage.
 
 Existing V2 sRGB edits keep the previous mask order until you change
 Local Noise or paste masks containing it. Moving a global Luminance

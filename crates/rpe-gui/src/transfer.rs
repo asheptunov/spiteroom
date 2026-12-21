@@ -81,6 +81,15 @@ impl Recipe {
             };
             to.set_working_space(space);
         }
+        if selected("Masks and local edits") && to.process_version == rpe_core::ProcessVersion::V1 {
+            // A blend percentage has no equivalent absolute strength on V1.
+            for m in &mut to.masks {
+                if m.adjustments.blend_noise {
+                    m.adjustments.blend_noise = false;
+                    m.adjustments.noise = 0.;
+                }
+            }
+        }
         if selected("Masks and local edits")
             && to.masks.iter().any(|mask| mask.adjustments.noise > 0.)
         {

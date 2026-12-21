@@ -46,7 +46,7 @@ pub(crate) fn slider_description(label: &str) -> Option<&'static str> {
         "Local Sharpness" => {
             "Local Sharpness — adds extra edge sharpening within the masked area"
         }
-        "Local Noise" => "Local Noise — denoises the masked area independently of the global Detail panel",
+        "Local Noise" => "Local Noise — controls how much noise reduction applies in this mask",
         "Amount" => "Amount — sharpening strength",
         "Radius" => "Radius — size of the sharpened edge detail",
         "Detail" => "Detail — how strongly sharpening affects fine texture vs. edges",

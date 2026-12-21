@@ -81,7 +81,7 @@ fn spread_revision_shares_only_equivalent_pairs_on_the_same_guide() {
             amount,
             0.,
             &c,
-            global,
+            p.full(global),
             super::super::ColorFilter {
                 smooth: false,
                 limit_spread: limit,
@@ -179,7 +179,7 @@ fn mask_and_smoothness_do_not_displace_or_modify_the_global_target() {
     let p = guide();
     let c = Calibration::default();
     let masked = |value| {
-        DenoiseApply::prepare_scoped(&p, value, 0., &c, false, Default::default(), None)
+        DenoiseApply::prepare_scoped(&p, value, 0., &c, p.full(false), Default::default(), None)
             .unwrap()
             .stronger
             .unwrap()
@@ -265,5 +265,82 @@ fn parallel_readers_keep_their_exact_pairs_across_replacement() {
         assert_eq!(Arc::strong_count(&replace), 2);
         assert_eq!(a[0], [3.]);
         assert_eq!(b[0], [other as f32]);
+    }
+}
+
+#[test]
+fn temporary_targets_stop_after_the_last_tap_without_changing_a_bit() {
+    let c = Calibration::default();
+    let sample = |x: usize, y: usize| {
+        let l = if (2 * y + x) % 47 < 18 { 0.009 } else { 0.7 };
+        let t = ((x * 31 + y * 59) % 125) as f32 * 0.002 - 0.13;
+        [l + t, l, l - t]
+    };
+    let p = DenoisePlanes::build((3, 7, 113, 283), [1.7, 1.3], &c, sample, None).unwrap();
+    for bottom in [1, 4, 39, 130, 281, 283] {
+        let scope = p.scope(false, bottom);
+        for radius in [1., 1.01, 3., 6.84, 12., 23.125] {
+            let run = |s| p.stronger_target(radius, 0.0002, s, 0.9, None).unwrap();
+            let full = run(p.full(false));
+            let short = run(scope);
+            for (a, b) in full.iter().zip(short.iter()) {
+                assert_eq!(b.len(), scope.rows * p.qw);
+                if bottom < 40 {
+                    assert!(b.capacity() < a.capacity());
+                }
+                assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()));
+            }
+        }
+    }
+    let cancel = AtomicBool::new(true);
+    assert!(p
+        .stronger_target(4.2, 0.01, p.scope(false, 12), 1., Some(&cancel))
+        .is_none());
+    assert_eq!(p.retained_bytes(), 5 * p.y.len() * size_of::<f32>());
+}
+
+#[test]
+fn smoothness_and_transition_share_full_primary_across_pans() {
+    let p = guide();
+    let c = Calibration::default();
+    let mut edit = DevelopSettings::default();
+    assert!(edit.upgrade_process());
+    for (color, smoothness) in [
+        (25., 90.),
+        (25.01, 80.),
+        (29., 0.),
+        (32.99, 100.),
+        (63., 90.),
+    ] {
+        edit.color_smoothness = smoothness;
+        let run = |scope| {
+            let tuning = ChromaTuning::new(&edit, None);
+            let mut pass =
+                DenoiseApply::prepare_scoped(&p, color, 0., &c, scope, tuning.filter, None)
+                    .unwrap()
+                    .tune_color(Some(3200), tuning, &c, None)
+                    .unwrap();
+            pass.align_xtrans(true, Some((147, 99)));
+            pass
+        };
+        let first = run(p.scope(true, 21));
+        let retained = (color > 25.).then(|| p.retained_color());
+        let last = run(p.scope(true, 99));
+        if let Some(weak) = retained {
+            let pair = weak.upgrade().expect("pan must reuse the global pair");
+            assert_eq!(pair[0].len(), p.y.len());
+        }
+        assert!(
+            first.stronger.as_ref().unwrap()[0].len() < last.stronger.as_ref().unwrap()[0].len()
+        );
+        for y in 0..21 {
+            for x in 0..147 {
+                let pixel = [0.017, 0.023, -0.005];
+                let result =
+                    |pass: &DenoiseApply<'_>| pass.apply_relative(x, y, pixel).map(f32::to_bits);
+                assert_eq!(result(&first), result(&last));
+            }
+        }
+        assert_eq!(run(p.scope(true, 21)).stronger, first.stronger);
     }
 }

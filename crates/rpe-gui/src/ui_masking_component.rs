@@ -9,6 +9,9 @@ use crate::v2::toggle;
 #[path = "ui_mask_tools.rs"]
 mod tools;
 
+const BLEND: &str = "Blend Local Noise";
+const BLEND_HELP: &str = "Move Local Noise from the current result at 0 to full noise reduction at 100 without fading other adjustments on this mask.";
+
 impl RpeApp {
     /// The active mask's editor: delete/invert/opacity, the component list and
     /// operation menus, the active component, and its local adjustments.
@@ -208,6 +211,7 @@ impl RpeApp {
         let mut changed = false;
         let gallery = crate::v2::enabled(ui.ctx());
         let d = LocalAdjustments::default();
+        let current = self.develop.working().process_version == rpe_core::ProcessVersion::V2;
         let a = &mut self.develop.working_mut().masks[idx].adjustments;
         if section == "Light" {
             if !gallery {
@@ -310,12 +314,74 @@ impl RpeApp {
                 d.sharpness,
                 fine,
             );
-            if slider(ui, "Local Noise", &mut a.noise, 0.0..=100.0, d.noise, fine) {
+            let toggled = current
+                && crate::v2::help(toggle(ui, &mut a.blend_noise, BLEND), BLEND_HELP).changed();
+            let moved = slider(ui, "Local Noise", &mut a.noise, 0.0..=100.0, d.noise, fine);
+            if moved || (toggled && a.noise > 0.) {
                 rpe_core::develop::use_current_noise_filters(self.develop.working_mut());
-                changed = true;
             }
+            changed |= moved || toggled;
         }
 
         changed
+    }
+}
+
+#[cfg(test)]
+mod noise_tests {
+    use super::*;
+    use crate::smoke_helpers::app_in_develop;
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    #[test]
+    fn mask_noise_blend_supports_focus_keyboard_and_undo() {
+        for gallery in [false, true] {
+            for theme in [egui::Theme::Light, egui::Theme::Dark] {
+                let (mut app, _) = app_in_develop();
+                app.enter_mask_mode();
+                app.add_brush_mask();
+                let mut h = Harness::new_ui_state(
+                    |ui, app: &mut RpeApp| {
+                        if app.masking_local_adjustments(ui, 0, false, "Detail") {
+                            app.stage_working(DevelopAction::Mask);
+                        }
+                        app.record_history(ui.ctx());
+                    },
+                    app,
+                );
+                crate::v2::enable(&h.ctx, gallery);
+                h.ctx.set_theme(theme);
+                h.set_size(egui::vec2(265., 560.));
+                h.run();
+                assert!(h.query_by_label(BLEND).is_none());
+                let app = h.state_mut();
+                let edit = app.develop.working_mut();
+                edit.upgrade_process();
+                edit.noise_before_local = false;
+                edit.masks[0].adjustments.noise = 25.;
+                app.commit_edit();
+                h.run();
+                let ctrl = h.get_by_label(BLEND);
+                assert!(ctrl.rect().right() <= 265.);
+                ctrl.focus();
+                h.run();
+                assert!(h.query_by_label(BLEND_HELP).is_some());
+                h.key_press(egui::Key::Space);
+                h.run();
+                let enabled = |app: &RpeApp| app.develop.working().masks[0].adjustments.blend_noise;
+                assert!(enabled(h.state()));
+                assert!(h.state().develop.working().noise_before_local);
+                h.state_mut().undo();
+                h.run();
+                assert!(!enabled(h.state()));
+                assert!(!h.state().develop.working().noise_before_local);
+                h.state_mut().redo();
+                h.run();
+                assert!(enabled(h.state()));
+                h.get_by_label(BLEND).click();
+                h.run();
+                assert!(!enabled(h.state()));
+            }
+        }
     }
 }

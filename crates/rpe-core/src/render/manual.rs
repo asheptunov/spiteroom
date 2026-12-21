@@ -43,6 +43,7 @@ pub(super) enum ManualNr<'a> {
         wb: [f32; 2],
     },
     Preview(preview_nr::Filter),
+    Blend(std::sync::Arc<Vec<[f32; 3]>>),
 }
 
 fn local_settings(settings: &DevelopSettings, amount: f32) -> DevelopSettings {
@@ -56,6 +57,22 @@ fn local_settings(settings: &DevelopSettings, amount: f32) -> DevelopSettings {
     }
 }
 
+// The filter and the preview footprint must agree even for a tiny blend.
+// Legacy edits use their original amount and opacity independently.
+pub(super) fn local_noise(settings: &DevelopSettings, mask: &Mask) -> (f32, f32, bool) {
+    let a = &mask.adjustments;
+    let opacity = mask.opacity.clamp(0., 1.);
+    if a.blend_noise
+        && a.noise > 0.
+        && settings.process_version == ProcessVersion::V2
+        && settings.noise_before_local
+    {
+        (100., opacity * (a.noise.min(100.) / 100.), true)
+    } else {
+        (a.noise, opacity, false)
+    }
+}
+
 pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -> usize {
     if settings.process_version == ProcessVersion::V1 || settings.ai_denoise.enabled {
         return 0;
@@ -64,7 +81,7 @@ pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -
         .masks
         .iter()
         .filter(|m| m.opacity > 0.)
-        .map(|m| m.adjustments.noise)
+        .map(|m| local_noise(settings, m).0)
         .fold(0.0_f32, f32::max);
     if ds > 1 {
         let global = preview_nr::support(settings, ds);
@@ -139,7 +156,7 @@ impl<'a> ManualNr<'a> {
                 color,
                 luma,
                 calib,
-                local.is_none(),
+                planes.scope(local.is_none(), head.origin.1 as usize + head.height),
                 filter,
                 cancel,
             )
@@ -208,6 +225,7 @@ impl<'a> ManualNr<'a> {
     pub(super) fn pixel(&self, head: &WorkingImage, x: usize, y: usize) -> [f32; 3] {
         let index = y * head.width + x;
         let (pass, luma, wb) = match self {
+            Self::Blend(values) => return values[index],
             Self::Preview(filter) => return filter.pixel(index, head.cam[index]),
             Self::Native { pass, luma, wb } => (pass, luma, wb),
         };
@@ -242,7 +260,7 @@ pub(super) fn blend_local(
     let i = y * head.width + x;
     for pass in locals {
         if let Some(noise) = &pass.noise {
-            let t = pass.coverage[i] * pass.opacity;
+            let t = pass.coverage[i] * pass.noise_opacity;
             if t > 0. {
                 let sample = noise.pixel(head, x, y);
                 camera = if t >= 1. {
