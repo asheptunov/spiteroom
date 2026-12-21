@@ -9,7 +9,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Added
 
 - Develop: Preserve more color in bright, saturated areas by turning on ProPhoto RGB with the Linear profile in V2.
-- Develop: After upgrading to V2, import matching DCP profiles and switch DNG white balance from As Shot to Custom without an unexpected color shift.
+- Develop: After upgrading to V2, import matching SDR camera profiles and switch DNG white balance from As Shot to Custom without an unexpected color shift.
 - Develop: Preview colors with your display’s profile and soft proofing, then convert JPEGs to the proof profile and embed it in Export.
 - Develop: In V2, Color noise reduction limits shadow casts and X-Trans edge fringes, while Color Detail and Color Smoothness help preserve texture and reduce blotches.
 - Develop: In V2, use high Luminance with Color noise reduction to smooth mottled shadows and reduce bright speckles.
@@ -35,6 +35,8 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Develop: After upgrading to V2 or enabling Adaptive tone, small Exposure and Highlights adjustments keep bright colors from turning abruptly pale in the Camera profile.
 - Develop: After upgrading to V2, standard sharpening and local Sharpness protect dark and bright detail from clipping.
+- Develop: After upgrading to V2, standard sharpening stays consistent when you switch display, soft proof or export profiles.
+- Develop: At 1:1, photo pixels stay aligned with screen pixels as you pan, keeping fine detail sharp.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 

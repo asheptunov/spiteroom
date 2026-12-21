@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "After upgrading to V2, import matching DCP profiles and switch DNG white balance from As Shot to Custom without an unexpected color shift."
+  "summary": "After upgrading to V2, import matching SDR camera profiles and switch DNG white balance from As Shot to Custom without an unexpected color shift."
 }

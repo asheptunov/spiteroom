@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "505",
+  "section": "Fixed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "After upgrading to V2, standard sharpening stays consistent when you switch display, soft proof or export profiles."
+}
