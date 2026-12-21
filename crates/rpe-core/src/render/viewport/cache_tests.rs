@@ -184,3 +184,68 @@ fn cancellation_never_promotes_a_partial_or_foreign_head() {
     assert!(cache.head.is_none() && cache.pending.is_none());
     compare(&mut cache, &cpu, &replacement, &s, w);
 }
+
+#[test]
+fn native_strong_color_follows_the_guide_across_pans_edits_and_masks() {
+    let cpu = CpuRenderer::default();
+    let first = (7, 11, 63, 49);
+    let second = (137, 121, 63, 49);
+    let bytes = 259usize.div_ceil(4) * 199usize.div_ceil(4) * size_of::<f32>();
+    for xtrans in [false, true] {
+        let raw = source(xtrans);
+        for v2 in [false, true] {
+            let mut cache = NativeHeadCache::default();
+            let mut s = DevelopSettings::default();
+            if v2 {
+                s.upgrade_process();
+            }
+            let p = params(&raw, &s, first).unwrap();
+            let head = cache.prepare(&cpu, &raw, &p, &s, None).unwrap();
+            assert_eq!(head.native_guide_bytes(), 5 * bytes);
+            let fit = cpu
+                .working_image_for_settings(
+                    &raw,
+                    &RenderParams {
+                        downsample: 3,
+                        region: None,
+                    },
+                    &s,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(fit.native_guide_bytes(), 0);
+            s.color_nr = 60.;
+            compare(&mut cache, &cpu, &raw, &s, first);
+            let head = &cache.head.as_ref().unwrap().1;
+            assert_eq!(head.native_guide_bytes(), 7 * bytes);
+            let pair = head.denoise.as_ref().unwrap().retained_color();
+            s.exposure = 1.;
+            s.luma_nr = 35.;
+            s.set_edge_demosaic(true);
+            compare(&mut cache, &cpu, &raw, &s, second);
+            assert!(pair.upgrade().is_some());
+            let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+                min: [0.1, 0.2],
+                max: [0.9, 0.8],
+                feather: 0.3,
+            });
+            mask.adjustments.noise = 85.;
+            s.masks.push(mask);
+            s.color_smoothness = 80.;
+            compare(&mut cache, &cpu, &raw, &s, first);
+            assert!(pair.upgrade().is_some());
+            s.color_nr = 61.;
+            compare(&mut cache, &cpu, &raw, &s, second);
+            assert!(pair.upgrade().is_none());
+            let head = &cache.head.as_ref().unwrap().1;
+            assert_eq!(head.native_guide_bytes(), 7 * bytes);
+            let latest = head.denoise.as_ref().unwrap().retained_color();
+            let replacement = source(xtrans);
+            let stop = AtomicBool::new(true);
+            assert!(cache
+                .prepare(&cpu, &replacement, &p, &s, Some(&stop))
+                .is_none());
+            assert!(latest.upgrade().is_none());
+        }
+    }
+}

@@ -122,6 +122,7 @@ impl Pass<'_> {
         let start = Instant::now();
         std::hint::black_box(frame.histogram(256));
         row["hist_ms"] = json!(ms(start.elapsed()));
+        row["native_guide_bytes"] = json!(head.native_guide_bytes());
         row["color"] = json!(edit.color_nr);
         row["luma"] = json!(edit.luma_nr);
         println!("{row}");
