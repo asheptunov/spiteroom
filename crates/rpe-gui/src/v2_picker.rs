@@ -172,10 +172,9 @@ fn loupe(ctx: &Context, pos: egui::Pos2, w: usize, h: usize, buf: &[u8], x: usiz
 fn sample(app: &RpeApp, ctx: &Context, id: AssetId, r: &egui::Response) -> Option<WhiteBalance> {
     let asset = app.asset(id)?;
     let pixels = patch(app, ctx, id, r.interact_pointer_pos()?)?;
-    let [r, g, b, _] = asset.metadata.wb_coeffs;
     rpe_core::calibration::Calibration::default().pick_white_balance(
         &asset.metadata.color_matrix,
-        [r, g, b],
+        crate::ui_dcp::as_shot_gains(app, id)?,
         app.develop.working(),
         patch_sum(pixels),
     )

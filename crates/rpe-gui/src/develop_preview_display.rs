@@ -10,13 +10,9 @@ pub(crate) fn short_gains_for(
     path: &Path,
     profile: rpe_core::Profile,
 ) -> Option<[f32; 3]> {
-    let (shown_id, shown_version, shown_path) = preview.shown.as_ref()?;
     let (bound, gains) = preview.native.short_white?;
-    (*shown_id == id
-        && *shown_version == version
-        && shown_path == path
-        && profile == rpe_core::Profile::Dcp(bound))
-    .then_some(gains)
+    (profile == rpe_core::Profile::Dcp(bound) && shows_source(preview, id, version, path))
+        .then_some(gains)
 }
 
 pub(crate) fn owns_texture(preview: &LivePreview, texture: egui::TextureId) -> bool {

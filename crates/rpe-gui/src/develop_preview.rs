@@ -208,6 +208,22 @@ impl Drop for LivePreview {
     }
 }
 
+// Bind pixels, statistics and white balance to the displayed source even
+// while a different version or path is loading.
+fn shows_source(
+    preview: &LivePreview,
+    id: AssetId,
+    version: DevelopVersionId,
+    path: &Path,
+) -> bool {
+    preview
+        .shown
+        .as_ref()
+        .is_some_and(|(shown_id, shown_version, shown_path)| {
+            *shown_id == id && *shown_version == version && shown_path == path
+        })
+}
+
 impl LivePreview {
     /// Render `settings` for `id`'s `version` at `downsample` (`None`: the
     /// default resolution cap) if anything changed, and absorb any finished
@@ -310,14 +326,10 @@ impl LivePreview {
         version: DevelopVersionId,
         path: &Path,
     ) -> Option<&TextureHandle> {
-        match &self.shown {
-            Some((sid, sversion, shown_path))
-                if *sid == id && *sversion == version && shown_path == path =>
-            {
-                self.texture.as_ref()
-            }
-            _ => None,
+        if !shows_source(self, id, version, path) {
+            return None;
         }
+        self.texture.as_ref()
     }
 
     /// The histogram of the currently-shown render for `id`'s `version`, if any.
@@ -327,14 +339,10 @@ impl LivePreview {
         version: DevelopVersionId,
         path: &Path,
     ) -> Option<&RgbHistogram> {
-        match &self.shown {
-            Some((sid, sversion, shown_path))
-                if *sid == id && *sversion == version && shown_path == path =>
-            {
-                self.histogram.as_ref()
-            }
-            _ => None,
+        if !shows_source(self, id, version, path) {
+            return None;
         }
+        self.histogram.as_ref()
     }
 
     /// The raw RGBA bytes + dims backing the currently-shown texture for
@@ -348,16 +356,12 @@ impl LivePreview {
         version: DevelopVersionId,
         path: &Path,
     ) -> Option<(usize, usize, &[u8])> {
-        match &self.shown {
-            Some((sid, sversion, shown_path))
-                if *sid == id && *sversion == version && shown_path == path =>
-            {
-                self.shown_rgba
-                    .as_ref()
-                    .map(|(w, h, buf)| (*w, *h, buf.as_slice()))
-            }
-            _ => None,
+        if !shows_source(self, id, version, path) {
+            return None;
         }
+        self.shown_rgba
+            .as_ref()
+            .map(|(w, h, buf)| (*w, *h, buf.as_slice()))
     }
 
     /// Exact effective mask coverage matching the currently shown photo's
@@ -370,17 +374,13 @@ impl LivePreview {
         path: &Path,
         mask_index: usize,
     ) -> Option<&RenderedMaskCoverage> {
-        match &self.shown {
-            Some((shown_id, shown_version, shown_path))
-                if *shown_id == id && *shown_version == version && shown_path == path =>
-            {
-                self.shown_mask_overlay
-                    .as_ref()
-                    .filter(|(index, _)| *index == mask_index)
-                    .map(|(_, coverage)| coverage)
-            }
-            _ => None,
+        if !shows_source(self, id, version, path) {
+            return None;
         }
+        self.shown_mask_overlay
+            .as_ref()
+            .filter(|(index, _)| *index == mask_index)
+            .map(|(_, coverage)| coverage)
     }
 
     #[cfg(test)]
@@ -413,14 +413,10 @@ impl LivePreview {
         version: DevelopVersionId,
         path: &Path,
     ) -> Option<egui::Vec2> {
-        match &self.shown {
-            Some((sid, sversion, shown_path))
-                if *sid == id && *sversion == version && shown_path == path =>
-            {
-                self.native.geometry.map(|(size, _)| size)
-            }
-            _ => None,
+        if !shows_source(self, id, version, path) {
+            return None;
         }
+        self.native.geometry.map(|(size, _)| size)
     }
 
     /// Always describe the actual pixels on screen. The request may already
@@ -453,9 +449,7 @@ impl LivePreview {
         self.requested
             .as_ref()
             .is_some_and(|key| key.covers_zoom(desired, want, self.in_flight))
-            && self.shown.as_ref().is_some_and(|(id, version, path)| {
-                *id == desired.id && *version == desired.version && path == &desired.path
-            })
+            && shows_source(self, desired.id, desired.version, &desired.path)
             && self.shown_downsample.is_some_and(|have| have <= want)
     }
 
