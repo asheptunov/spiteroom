@@ -2,6 +2,7 @@
 //! same correction adds positive speckles to dark samples below black.
 use super::*;
 use rpe_core::{render::viewport, ProcessVersion, Profile, RenderedImage};
+use std::sync::Arc;
 
 fn shadows(pattern: &str) -> DecodedRaw {
     let mut raw = mosaic(pattern, |_, _| [0.; 3]);
@@ -163,22 +164,69 @@ fn local_and_global_use_the_same_signed_correction_across_windows() {
                     .unwrap()
                     .image
         );
-        let window = (43, 15, 122, 98);
-        let params = viewport::params(&raw, &s, window).unwrap();
-        let head = cpu
-            .working_image_for_settings(&raw, &params, &s, None)
-            .unwrap();
+        compare_pans(
+            &cpu,
+            &Arc::new(raw),
+            &s,
+            &global,
+            &mut viewport::NativeHeadCache::default(),
+        );
+    }
+}
+
+fn compare_pans(
+    cpu: &CpuRenderer,
+    raw: &Arc<DecodedRaw>,
+    settings: &DevelopSettings,
+    full: &RenderedImage,
+    cache: &mut viewport::NativeHeadCache,
+) {
+    for window in [(0, 0, 80, 60), (43, 15, 122, 98), (W - 80, H - 60, 80, 60)] {
+        let params = viewport::params(raw, settings, window).unwrap();
+        let head = cache.prepare(cpu, raw, &params, settings, None).unwrap();
         let stop = AtomicBool::new(true);
         let render =
-            |cancel| viewport::render_checked(&cpu, &head, &raw, &s, window, cancel).unwrap();
+            |cancel| viewport::render_checked(cpu, head, raw, settings, window, cancel).unwrap();
         assert!(render(Some(&stop)).is_none());
         let region = render(None).unwrap();
+        assert_eq!((region.width, region.height), (window.2, window.3));
         for (j, row) in region.rgba.chunks_exact(window.2 * 4).enumerate() {
             let i = ((j + window.1) * W + window.0) * 4;
-            assert_eq!(row, &global.rgba[i..i + row.len()]);
+            assert_eq!(row, &full.rgba[i..i + row.len()]);
         }
+    }
+}
+
+#[test]
+fn signed_luminance_matches_full_frame_on_pans_and_bypasses_both_filters_for_ai() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let raw = Arc::new(shadows(pattern));
+        let mut cache = viewport::NativeHeadCache::default();
+        let mut s = edit();
+        s.color_nr = 25.;
+        s.luma_nr = 100.;
+        assert!(s.signed_luminance);
+        let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+            min: [0.15, 0.2],
+            max: [0.85, 0.9],
+            feather: 0.1,
+        });
+        mask.adjustments.noise = 65.;
+        for edge in [false, true] {
+            s.set_edge_demosaic(edge);
+            s.masks.clear();
+            let global = cpu.render(&raw, &s, &RenderParams::full()).unwrap().image;
+            compare_pans(&cpu, &raw, &s, &global, &mut cache);
+            s.masks.push(mask.clone());
+            let masked = cpu.render(&raw, &s, &RenderParams::full()).unwrap().image;
+            assert!(global != masked);
+            compare_pans(&cpu, &raw, &s, &masked, &mut cache);
+        }
+        // Active AI always uses the full-frame plate, even after a native pan.
         s.ai_denoise.enabled = true;
         s.ai_denoise.amount = 50.;
+        assert!(viewport::params(&raw, &s, (43, 15, 122, 98)).is_none());
         let ai = |e: &DevelopSettings| {
             cpu.render_with_ai_plate(
                 &raw,
@@ -189,6 +237,11 @@ fn local_and_global_use_the_same_signed_correction_across_windows() {
             .unwrap()
             .image
         };
-        assert!(ai(&s) == ai(&old(&s)));
+        let applied = ai(&s);
+        assert!(applied == ai(&old(&s)));
+        s.color_nr = 0.;
+        s.luma_nr = 0.;
+        s.masks.clear();
+        assert!(applied == ai(&s));
     }
 }
