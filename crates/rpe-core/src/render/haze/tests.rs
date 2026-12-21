@@ -205,15 +205,15 @@ fn reactivating_adaptive_dehaze_updates_only_negative_amounts() {
         .unwrap();
     let render = |edit: &DevelopSettings| cpu.render_working(&head, &raw, edit, None).unwrap();
     let mut v1 = DevelopSettings::default();
-    v1.set_spatial_dehaze(true);
+    crate::develop::set_spatial_dehaze(&mut v1, true);
     assert!(!v1.scene_haze && !v1.spatial_dehaze);
     let saved = edits().to_json().unwrap();
     assert!(!saved.contains("scene_haze"));
     let mut current = DevelopSettings::from_json(&saved).unwrap();
-    current.set_spatial_dehaze(true);
+    crate::develop::set_spatial_dehaze(&mut current, true);
     assert_eq!(current, edits());
-    current.set_spatial_dehaze(false);
-    current.set_spatial_dehaze(true);
+    crate::develop::set_spatial_dehaze(&mut current, false);
+    crate::develop::set_spatial_dehaze(&mut current, true);
     assert!(current.scene_haze);
     assert_eq!(
         DevelopSettings::from_json(&current.to_json().unwrap()).unwrap(),

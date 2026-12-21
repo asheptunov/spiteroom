@@ -1210,6 +1210,14 @@ impl Default for DevelopSettings {
     }
 }
 
+/// Reapplying an already enabled option must preserve its saved response.
+pub fn set_spatial_dehaze(edit: &mut DevelopSettings, enabled: bool) {
+    if edit.process_version == ProcessVersion::V2 && edit.spatial_dehaze != enabled {
+        edit.spatial_dehaze = enabled;
+        edit.scene_haze = enabled;
+    }
+}
+
 /// A process upgrade or Local Noise edit selects both manual filters
 /// and the current order for overlapping masks. Other changes leave
 /// the saved choices alone unless they target a specific filter.
@@ -1347,14 +1355,6 @@ impl DevelopSettings {
             self.signed_color_guide = true;
             self.align_xtrans_color = true;
             self.match_xtrans_preview = true;
-        }
-    }
-
-    /// Reapplying an already enabled option must preserve its saved response.
-    pub fn set_spatial_dehaze(&mut self, enabled: bool) {
-        if self.process_version == ProcessVersion::V2 && self.spatial_dehaze != enabled {
-            self.spatial_dehaze = enabled;
-            self.scene_haze = enabled;
         }
     }
 

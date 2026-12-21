@@ -4,7 +4,7 @@ use super::*;
 fn copying_dehaze_preserves_its_response_only_between_v2_edits() {
     let mut current = DevelopSettings::default();
     current.upgrade_process();
-    current.set_spatial_dehaze(true);
+    rpe_core::develop::set_spatial_dehaze(&mut current, true);
     let paste = |from: &DevelopSettings, to: &mut DevelopSettings| {
         Recipe {
             source: Arc::new(from.clone()),

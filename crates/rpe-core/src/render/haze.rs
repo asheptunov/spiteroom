@@ -196,4 +196,5 @@ impl Sample<'_> {
 }
 
 #[cfg(test)]
+#[path = "haze/tests.rs"]
 mod tests;

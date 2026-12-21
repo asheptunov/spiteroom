@@ -80,7 +80,7 @@ impl Options {
             d.set_edge_demosaic(enabled);
         }
         if let Some(enabled) = self.adaptive_dehaze {
-            d.set_spatial_dehaze(enabled);
+            rpe_core::develop::set_spatial_dehaze(d, enabled);
         }
         d.float_sharpen = self.precision_sharpening.unwrap_or(d.float_sharpen);
         if let Some(value) = self.luma_detail {

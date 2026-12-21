@@ -112,7 +112,7 @@ pub(crate) fn adaptive_dehaze(ui: &mut Ui, settings: &mut rpe_core::DevelopSetti
         "Adjust Dehaze to the amount of haze in each area of the photo, including inside masks.",
     );
     if changed {
-        settings.set_spatial_dehaze(enabled);
+        rpe_core::develop::set_spatial_dehaze(settings, enabled);
     }
     changed
 }
