@@ -223,6 +223,22 @@ The same radial coverage checks and 90% minimum overlap apply. The CSV
 labels these rows `dng` and records `crop_delta` separately from the adjusted
 `scale`. An unsupported or unreliable lens map leaves the pair rejected.
 
+Under `--dng-geometry`, a final retry can recover equal-size defaults
+whose local magnification varies across a landmark. It samples each
+engine search window through the DNG map before matching gradients. It
+requires a complete window and limits each source dimension to twice
+the search width. Bilinear sampling is confined to this search. Pixel
+comparisons still use nearest native samples.
+
+The retry must match every previously accepted landmark center. Each
+original shift must agree within two pixels on both axes with the
+predicted displacement somewhere in its own template. The scorer tests
+the whole-pixel correlation peaks and a subpixel refinement separately.
+Both must meet the same registration limits, including the leave-one-out
+test at every matched center. A successful retry uses the refined map
+and records `landmark_retry=warped` in the CSV. Existing accepted pairs
+and comparisons within an edit series keep their original checks.
+
 ### Registration and limits
 
 Each pair of defaults defines one map reused for all edits. A 5×5 grid

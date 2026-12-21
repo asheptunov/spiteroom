@@ -112,6 +112,42 @@ def displacement(model, x, y):
     return x*d, y*d
 
 
+def search_patch(model, image, x, y, half):
+    """Sample a complete search window on the reference grid, for registration only."""
+    u = x + np.arange(-half, half)
+    v = y + np.arange(-half, half)[:, None]
+    dx, dy = displacement(model, u, v)
+    u, v = u + dx, v + dy
+    # Never size a crop directly from untrusted metadata. Limit each input
+    # dimension to twice the search window and require all four neighbors.
+    box = []
+    for pos, extent in zip((u, v), image.size):
+        if not np.isfinite(pos).all() or pos.min() < 0 or pos.max() >= extent - 1:
+            return None
+        start, end = int(pos.min()), int(pos.max()) + 2
+        if end - start > 4 * half:
+            return None
+        box.append((start, end))
+    (left, right), (top, bottom) = box
+    a = np.asarray(image.crop((left, top, right, bottom)).convert("L"), dtype=np.float32)
+    u, v = u - left, v - top
+    i, j = u.astype(np.int32), v.astype(np.int32)
+    fx, fy = (u - i).astype(np.float32), (v - j).astype(np.float32)
+    return ((1 - fy) * ((1 - fx) * a[j, i] + fx * a[j, i+1])
+            + fy * ((1 - fx) * a[j+1, i] + fx * a[j+1, i+1]))
+
+
+def explains_shifts(model, hits, half):
+    """An original translation can describe a feature away from its template center."""
+    offset = np.arange(-half, half)
+    for x, y, dx, dy, _ in hits:
+        u, v = displacement(model, x + offset, y + offset[:, None])
+        # Both components must agree at the same pixel of the original patch.
+        if not np.any((abs(u + model["dx"] - dx) <= 2) & (abs(v + model["dy"] - dy) <= 2)):
+            return False
+    return True
+
+
 def validate(model, hits, size):
     """Require broad coverage and predict every point from all remaining points."""
     if model is None or len(hits) < 10:
