@@ -5,5 +5,5 @@
   "area": "Develop",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and in bright X-Trans highlights."
+  "summary": "With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction."
 }

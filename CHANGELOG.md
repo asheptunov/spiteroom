@@ -23,7 +23,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Develop: V2 Color noise reduction preserves the colors of small lights and reduces color spill where bright subjects meet darker backgrounds.
 - Develop: See noise reduction changes sooner at 1:1 and in Fit view, and keep a sharper preview when zooming in during an adjustment.
-- Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and in bright X-Trans highlights.
+- Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
