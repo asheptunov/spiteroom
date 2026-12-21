@@ -98,8 +98,13 @@ pub(in crate::render) struct Guide<'a> {
     field: &'a Field,
     origin: (f32, f32),
     scale: [f32; 2],
-    strength: f32,
+    strengths: [f32; 2],
+    separate: bool,
 }
+
+#[cfg(test)]
+#[path = "scene_tone_controls_tests.rs"]
+mod controls;
 
 impl<'a> Guide<'a> {
     pub(in crate::render) fn prepare(
@@ -107,6 +112,7 @@ impl<'a> Guide<'a> {
         raw: &DecodedRaw,
         cache: &'a OnceLock<Arc<Field>>,
         curve: Curve,
+        separate: bool,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         let field = if let Some(existing) = cache.get() {
@@ -122,15 +128,31 @@ impl<'a> Guide<'a> {
             field,
             origin: head.origin,
             scale: [dx, dy],
-            strength: Self::strength(curve),
+            strengths: Self::strengths(curve, separate),
+            separate,
         })
     }
 
     pub(in crate::render) fn for_curve(self, curve: Curve) -> Self {
         Self {
-            strength: Self::strength(curve),
+            strengths: Self::strengths(curve, self.separate),
             ..self
         }
+    }
+
+    fn strengths(curve: Curve, separate: bool) -> [f32; 2] {
+        // When both controls brighten or both darken, the expanding
+        // ramp is pointwise. Sharing the local shift would let it move
+        // when the other slider changes, even outside that slider's range.
+        if separate {
+            if curve.lift > 0. && curve.recover > 0. {
+                return [0.85, 0.];
+            }
+            if curve.lift < 0. && curve.recover < 0. {
+                return [0., 0.85 * 0.15];
+            }
+        }
+        [Self::strength(curve); 2]
     }
 
     fn strength(curve: Curve) -> f32 {
@@ -220,7 +242,9 @@ impl<'a> Guide<'a> {
         };
         let a = row(j);
         let b = row((j + 1).min(f.height - 1));
-        let gain = curve.gain(ev + self.strength * (a + (b - a) * fy));
+        let delta = a + (b - a) * fy;
+        let [dark, bright] = self.strengths;
+        let gain = curve.gain_at(ev + dark * delta, ev + bright * delta);
         camera.map(|v| v * gain)
     }
 }

@@ -8,6 +8,20 @@ those edits, turn Adaptive tone off and back on. Undo both changes to
 restore the earlier response. Copying Adaptive tone between V2 photos
 carries its saved revision. Each photo keeps its own process settings.
 
+### Checking both sliders
+
+Enable **Adaptive tone** on a V2 photo with bright, textured detail and
+a dark foreground. Set **Highlights** to +100, then raise **Shadows**
+from 0 to +100. The foreground should get brighter without darkening
+fine detail in bright areas. Try the same adjustment with Shadows in
+a mask. Check at 1:1 with sharpening off to isolate the tone response.
+
+Newly enabled edits also keep the two adjustments separate when both
+sliders are negative. Single-slider adjustments and combinations
+with opposite signs keep their previous response.
+Highlight reconstruction, clipping, sharpening and masking can still
+affect individual channels.
+
 ### Camera highlights
 
 When a bright color crosses white, the **Camera** profile can now keep

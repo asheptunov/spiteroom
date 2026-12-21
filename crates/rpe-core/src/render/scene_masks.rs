@@ -5,7 +5,11 @@ use super::super::LocalPass;
 use super::{smoothstep, AtomicBool, DecodedRaw, DevelopSettings, Mapping, Revision, WorkingImage};
 
 pub(in crate::render) fn combine_masks(settings: &DevelopSettings) -> bool {
-    settings.uses_adaptive_tone() && settings.adaptive_tone_version == Revision::LocalContrastV6
+    settings.uses_adaptive_tone()
+        && matches!(
+            settings.adaptive_tone_version,
+            Revision::LocalContrastV6 | Revision::LocalContrastV7
+        )
 }
 
 pub(in crate::render) struct MaskTone<'a, 'b> {

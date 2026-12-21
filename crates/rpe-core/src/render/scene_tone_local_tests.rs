@@ -175,7 +175,7 @@ fn fixed_neighborhood_is_monotone_with_both_signs_and_preserves_channel_ratios()
             ] {
                 let curve = anchors.curve(h, s);
                 for curve in [curve, curve.combined(&raw, &settings())] {
-                    let guide = Guide::prepare(&head, &raw, &cache, curve, None).unwrap();
+                    let guide = Guide::prepare(&head, &raw, &cache, curve, false, None).unwrap();
                     assert_eq!(guide.apply(curve, 100, 8, [0.; 3]), [0.; 3]);
                     for x in [30, 100, 450] {
                         let mut prev = 0.;

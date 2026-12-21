@@ -161,7 +161,11 @@ impl Curve {
     }
 
     fn gain(&self, ev: f32) -> f32 {
-        let bright = smoothstep(self.anchors.high - 2.7, self.anchors.high + 1.2, ev);
+        self.gain_at(ev, ev)
+    }
+
+    fn gain_at(&self, ev: f32, bright_ev: f32) -> f32 {
+        let bright = smoothstep(self.anchors.high - 2.7, self.anchors.high + 1.2, bright_ev);
         let dark = 1. - smoothstep(self.anchors.low - 0.8, self.anchors.low + 3.8, ev);
         // A bounded extra stop below both ramps lets dark detail survive
         // the base look's toe. Its slope never overlaps either ramp. No
