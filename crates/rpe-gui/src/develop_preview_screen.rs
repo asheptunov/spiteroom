@@ -69,6 +69,7 @@ mod tests {
                     render_ms: 1.,
                     finished: true,
                     status_only: false,
+                    short_white: None,
                     denoise: DenoiseStatus::Off,
                 })
                 .unwrap();

@@ -1,6 +1,24 @@
 //! Select accepted preview pixels and position their native refinements.
 use super::*;
 
+/// The as-shot neutral belongs to the source. Keep it with the accepted
+/// whole view through edits and pans.
+pub(crate) fn short_gains_for(
+    preview: &LivePreview,
+    id: AssetId,
+    version: DevelopVersionId,
+    path: &Path,
+    profile: rpe_core::Profile,
+) -> Option<[f32; 3]> {
+    let (shown_id, shown_version, shown_path) = preview.shown.as_ref()?;
+    let (bound, gains) = preview.native.short_white?;
+    (*shown_id == id
+        && *shown_version == version
+        && shown_path == path
+        && profile == rpe_core::Profile::Dcp(bound))
+    .then_some(gains)
+}
+
 pub(crate) fn owns_texture(preview: &LivePreview, texture: egui::TextureId) -> bool {
     preview.texture.as_ref().is_some_and(|t| t.id() == texture)
 }

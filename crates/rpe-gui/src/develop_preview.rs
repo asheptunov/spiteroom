@@ -105,6 +105,7 @@ struct Request {
 /// both tagged with the same `generation`.
 struct Response {
     generation: u64,
+    short_white: Option<(rpe_core::dcp::ProfileId, [f32; 3])>,
     result: Result<native::Frame, String>,
     /// Wall-clock time of the render pass that produced this response (the
     /// settings-dependent tail only, not decode), for the debug overlay.
@@ -118,6 +119,7 @@ impl Response {
     fn status(generation: u64, denoise: DenoiseStatus) -> Self {
         Self {
             generation,
+            short_white: None,
             result: Err(String::new()),
             render_ms: 0.0,
             finished: true,
@@ -465,6 +467,7 @@ impl LivePreview {
     /// Retry an unchanged edit after its profile or AI resources become available.
     pub(crate) fn invalidate(&mut self) {
         self.requested = None;
+        self.native.short_white = None;
     }
 
     pub(crate) fn denoise_status_for(

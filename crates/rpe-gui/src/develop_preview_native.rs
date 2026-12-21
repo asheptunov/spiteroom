@@ -23,6 +23,7 @@ impl Frame {
 #[derive(Default)]
 pub(super) struct View {
     rendered_generation: Option<u64>,
+    pub(super) short_white: Option<(rpe_core::dcp::ProfileId, [f32; 3])>,
     pub(super) geometry: Option<(egui::Vec2, Option<rpe_core::Crop>)>,
     base: Option<u64>,
     patch: Option<Patch>,
@@ -32,7 +33,7 @@ pub(super) struct View {
 #[path = "develop_preview_display.rs"]
 mod display;
 pub(crate) use display::{
-    comparison_texture, owns_texture, paint, patch_for, showing_sharpening_mask,
+    comparison_texture, owns_texture, paint, patch_for, short_gains_for, showing_sharpening_mask,
 };
 
 pub(crate) struct Patch {
@@ -299,6 +300,7 @@ impl LivePreview {
                 )) => {
                     self.native.patch = None;
                     self.native.rendered_generation = Some(resp.generation);
+                    self.native.short_white = resp.short_white;
                     self.native.sharpening_mask =
                         self.requested.as_ref().is_some_and(|key| key.sharpen_mask);
                     // The fit worker can finish after this poll but before
