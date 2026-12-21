@@ -252,6 +252,36 @@ fn edits() -> DevelopSettings {
 }
 
 #[test]
+fn scene_sampling_is_independent_of_worker_count_and_honors_cancellation() {
+    let cpu = CpuRenderer::default();
+    let raw = synth_raw(199, 147, 4096, [1.; 4], None, |x, y| {
+        ((19 * x + 79 * y) % 3001) as u16
+    });
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let stop = AtomicBool::new(true);
+    let pool = |n| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build()
+            .unwrap()
+    };
+    let (serial, parallel) = (pool(1), pool(3));
+    for dehaze in [-50., 50.] {
+        let s = DevelopSettings {
+            dehaze,
+            scene_haze: true,
+            ..edits()
+        };
+        let pipeline = DisplayPipeline::new(&raw, &s, &cpu).unwrap();
+        assert!(Pass::prepare(&head, &raw, &s, &pipeline, Some(&stop)).is_none());
+        let render = || cpu.render_working(&head, &raw, &s, None).unwrap();
+        assert_eq!(serial.install(render), parallel.install(render));
+    }
+}
+
+#[test]
 fn bounded_whole_sensor_anchors_match_native_crop_and_preview() {
     for scene_haze in [false, true] {
         check_anchors(scene_haze);

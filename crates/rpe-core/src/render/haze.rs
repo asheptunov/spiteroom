@@ -64,19 +64,19 @@ fn measure(
     let center = |i: usize, size: usize, n: usize| {
         i * size / n + ((i + 1) * size / n - i * size / n).saturating_sub(block) / 2
     };
-    let mut samples = Vec::with_capacity(nx * ny);
-    let mut brightness = Vec::new();
-    for y in 0..ny {
+    let mut samples = vec![[0.; 3]; nx * ny];
+    let mut brightness = vec![0.; if adding { nx * ny } else { 0 }];
+    let row = |y: usize, pixels: &mut [[f32; 3]], light: &mut [f32]| {
         if is_cancelled(cancel) {
             return None;
         }
         let sy = top + center(y, h, ny);
-        for x in 0..nx {
+        for (x, sample) in pixels.iter_mut().enumerate() {
             let sx = left + center(x, w, nx);
             let camera = frame.demosaic_block(sx, sy, block);
             let linear = pipeline.linear_rgb(camera);
-            samples.push(linear);
-            if adding {
+            *sample = linear;
+            if !light.is_empty() {
                 // Match the global display pipeline before spatial adjustments.
                 // The wide path applies exposure after entering the working space.
                 let [r, g, b] = if pipeline.working_space == color::WorkingSpace::LinearProPhoto {
@@ -84,17 +84,32 @@ fn measure(
                 } else {
                     pipeline.adjust(pipeline.finish_linear(linear, None))
                 };
-                brightness.push(0.2126 * r + 0.7152 * g + 0.0722 * b);
+                light[x] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             }
         }
+        Some(())
+    };
+    // Assign each sensor row a fixed slot. Scene statistics must not depend
+    // on how the preview or export pool schedules its workers.
+    let rows = samples.par_chunks_mut(nx).enumerate();
+    if adding {
+        rows.zip(brightness.par_chunks_mut(nx))
+            .try_for_each(|((y, pixels), light)| row(y, pixels, light))?;
+    } else {
+        rows.try_for_each(|(y, pixels)| row(y, pixels, &mut []))?;
     }
     let space = if pipeline.dcp.is_some() {
         color::WorkingSpace::LinearProPhoto
     } else {
         pipeline.working_space
     };
-    let field = Field::fit(nx, ny, space.to_xyz_matrix()[1], &samples, cancel)?;
-    Some((field, adding.then(|| Mist::fit(brightness))))
+    let fit = || Field::fit(nx, ny, space.to_xyz_matrix()[1], &samples, cancel);
+    if adding {
+        let (field, mist) = rayon::join(fit, || Mist::fit(brightness));
+        Some((field?, Some(mist)))
+    } else {
+        Some((fit()?, None))
+    }
 }
 
 pub(super) struct Pass {
