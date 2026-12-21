@@ -35,6 +35,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         signed_luminance: w.signed_luminance,
         match_xtrans_preview: w.match_xtrans_preview,
         smooth_camera_highlights: w.smooth_camera_highlights,
+        bounded_sharpen: w.bounded_sharpen,
         normalize_short_neutral: w.normalize_short_neutral,
         ..Default::default()
     };
@@ -302,6 +303,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         signed_luminance: next.signed_luminance,
         match_xtrans_preview: next.match_xtrans_preview,
         smooth_camera_highlights: next.smooth_camera_highlights,
+        bounded_sharpen: next.bounded_sharpen,
         normalize_short_neutral: next.normalize_short_neutral,
         ..Default::default()
     };
@@ -493,6 +495,7 @@ mod tests {
             app.undo();
             assert_eq!(app.develop.working().adaptive_tone_version, Current);
             assert!(!app.develop.working().smooth_camera_highlights);
+            assert!(!app.develop.working().bounded_sharpen);
             assert!(!app.develop.working().normalize_short_neutral);
             app.redo();
             assert!(!app.develop.working().adaptive_tone);
@@ -517,6 +520,7 @@ mod tests {
             assert_eq!(app.develop.working().profile, rpe_core::Profile::Camera);
             assert!(!app.develop.working().dcp_camera_tone);
             assert!(app.develop.working().smooth_camera_highlights);
+            assert!(app.develop.working().bounded_sharpen);
             assert!(app.develop.working().normalize_short_neutral);
             assert_eq!(
                 app.develop.working().process_version,

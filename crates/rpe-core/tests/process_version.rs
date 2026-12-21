@@ -82,6 +82,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             signed_luminance: true,
             match_xtrans_preview: true,
             smooth_camera_highlights: true,
+            bounded_sharpen: true,
             normalize_short_neutral: true,
             ..legacy
         }
@@ -105,6 +106,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             signed_luminance: true,
             match_xtrans_preview: true,
             smooth_camera_highlights: true,
+            bounded_sharpen: true,
             normalize_short_neutral: true,
             ..Default::default()
         }

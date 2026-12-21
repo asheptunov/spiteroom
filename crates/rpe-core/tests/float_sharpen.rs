@@ -314,9 +314,16 @@ fn local_coverage_overlay_and_cancellation() {
 
 #[test]
 fn stacked_sharpening_agrees_across_strips_regions_cached_heads_and_export() {
+    check_stacked_sharpening(true);
+    check_stacked_sharpening(false);
+}
+
+fn check_stacked_sharpening(precision: bool) {
     let raw = chart();
     let cpu = CpuRenderer::default();
     let mut s = settings(120.);
+    s.float_sharpen = precision;
+    s.bounded_sharpen = !precision;
     s.sharpen.masking = 12.;
     s.sharpen.radius = 2.3;
     s.luma_nr = 40.;
@@ -359,5 +366,78 @@ fn stacked_sharpening_agrees_across_strips_regions_cached_heads_and_export() {
                 "scale 1/{downsample} row {y}"
             );
         }
+    }
+}
+
+#[test]
+fn upgraded_byte_sharpening_rounds_without_creating_clipped_channels() {
+    let cpu = CpuRenderer::default();
+    let mut raw = scene(|x, y| {
+        let step = [0.012, 0.51, 0.93, 0.23, 0.055, 0.985, 0.12, 0.76];
+        step[(x / 8 + y / 23) % step.len()]
+    });
+    raw.metadata.wb_coeffs = [1.15, 1., 1.05, 1.];
+    let mut edit = DevelopSettings::default();
+    assert!(edit.upgrade_process());
+    edit.set_profile(Profile::Linear);
+    edit.color_nr = 0.;
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
+    edit.sharpen.amount = 0.;
+    let base = render(&edit);
+    edit.sharpen.amount = 0.001;
+    assert!(render(&edit) == base);
+    let mut old = edit.clone();
+    old.bounded_sharpen = false;
+    let saved = old.to_json().unwrap();
+    assert!(!saved.contains("bounded_sharpen"));
+    let mut old = DevelopSettings::from_json(&saved).unwrap();
+    assert!(!old.upgrade_process());
+    assert!(render(&old) != base);
+    for local in [false, true] {
+        edit.sharpen.amount = if local { 0. } else { 100. };
+        if local {
+            edit.masks = vec![right_half(100.)];
+        }
+        old = edit.clone();
+        old.bounded_sharpen = false;
+        let legacy = render(&old);
+        let current = render(&edit);
+        let mut avoided = [0; 2];
+        let mut changed = 0;
+        for ((src, dst), prior) in base
+            .rgba
+            .chunks_exact(4)
+            .zip(current.rgba.chunks_exact(4))
+            .zip(legacy.rgba.chunks_exact(4))
+        {
+            let delta = i16::from(dst[0]) - i16::from(src[0]);
+            changed += usize::from(delta != 0);
+            for k in 0..3 {
+                assert_eq!(i16::from(dst[k]) - i16::from(src[k]), delta);
+                for (j, edge) in [0, 255].into_iter().enumerate() {
+                    if src[k] != edge {
+                        assert_ne!(dst[k], edge);
+                        avoided[j] += usize::from(prior[k] == edge);
+                    }
+                }
+            }
+        }
+        assert!(
+            changed > 1000 && avoided.iter().all(|&n| n > 0),
+            "{local} {changed} {avoided:?}"
+        );
+        for s in [&mut old, &mut edit] {
+            s.float_sharpen = true;
+        }
+        assert!(render(&old) == render(&edit));
+        for s in [&mut old, &mut edit] {
+            s.process_version = ProcessVersion::V1;
+        }
+        assert!(render(&old) == render(&edit));
+        edit.process_version = ProcessVersion::V2;
+        edit.float_sharpen = false;
     }
 }

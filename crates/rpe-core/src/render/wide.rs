@@ -309,7 +309,7 @@ fn render_trial(
         rgba,
     };
     if let Some(pass) = SharpenPass::for_render(settings, &cpu.calibration, head) {
-        if pass.apply(&mut image, cancel).is_none() {
+        if pass.apply(&mut image, settings, cancel).is_none() {
             return Ok(None);
         }
     }

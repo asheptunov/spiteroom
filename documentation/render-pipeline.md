@@ -179,6 +179,22 @@ nearby samples. A settled fit preview averages these same linear RGB values
 in bounded strips. AI denoise temporarily uses the standard reconstruction
 for the model input, preview and export.
 
+### Standard sharpening
+
+A V1 upgrade sets `bounded_sharpen` for global and local sharpening.
+On quantized RGB, rounding the signed luma change once keeps tiny negative
+corrections from darkening a pixel by a whole level. The darkest channel
+limits negative corrections and the brightest limits positive ones.
+An interior input stays within 1–254. An existing endpoint can move
+inward. This keeps the differences between channels unchanged and can
+reduce edge contrast near clipping. The rule applies at each sharpening
+pass, before any local opacity blend.
+
+Older V1 and V2 edits keep truncating to bytes. Reset preserves the
+destination's choice and copying sharpening never replaces it.
+Precision sharpening operates on floating-point samples and bypasses
+this step. The sharpening mask still comes from the blurred luma gradient.
+
 ### Adaptive tone
 
 V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction

@@ -1729,6 +1729,26 @@ const MIN_SHARPEN_SIGMA: f32 = 0.35;
 const LOCAL_SHARPEN_RADIUS: f32 = 1.0;
 const LOCAL_SHARPEN_DETAIL: f32 = 25.0;
 
+/// Round the luma change once. Truncating the result per channel darkens
+/// even a flat patch with a tiny negative correction. Stop one code before
+/// a new black or white endpoint, keeping the RGB differences intact.
+/// Already clipped channels can move inward, never further outward.
+fn sharpen_bytes(rgb: &mut [u8], correction: f32) {
+    let step = correction.round() as i16;
+    if step == 0 {
+        return;
+    }
+    let [r, g, b] = [rgb[0], rgb[1], rgb[2]];
+    let delta = if step < 0 {
+        step.max(-i16::from(r.min(g).min(b).saturating_sub(1)))
+    } else {
+        step.min(i16::from(254_u8.saturating_sub(r.max(g).max(b))))
+    };
+    for channel in rgb {
+        *channel = (i16::from(*channel) + delta) as u8;
+    }
+}
+
 /// The Detail-panel sharpening pass, resolved from settings + calibration at
 /// one render's resolution: a **luma-only unsharp mask** over the final
 /// display-referred RGBA. The high-pass is soft-knee compressed (halo
@@ -1876,7 +1896,14 @@ impl SharpenPass {
     /// Sharpen `image` in place: add the (masked, knee-compressed) luma
     /// high-pass equally to R, G and B — a luma-only move that leaves chroma
     /// differences untouched. Returns `None` if cancelled.
-    fn apply(&self, image: &mut RenderedImage, cancel: Option<&AtomicBool>) -> Option<()> {
+    fn apply(
+        &self,
+        image: &mut RenderedImage,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<()> {
+        let bounded =
+            settings.process_version == crate::ProcessVersion::V2 && settings.bounded_sharpen;
         let w = image.width;
         let (luma, blurred, weights) = self.planes(image, cancel)?;
         image
@@ -1896,8 +1923,11 @@ impl SharpenPass {
                     let hp = soft + (hp - soft) * self.detail;
                     let m = weights.as_ref().map_or(1.0, |ws| ws[i]);
                     let d = self.gain * m * hp * 255.0;
-                    if d != 0.0 {
-                        for c in &mut row[x * 4..x * 4 + 3] {
+                    let rgb = &mut row[x * 4..x * 4 + 3];
+                    if bounded {
+                        sharpen_bytes(rgb, d);
+                    } else if d != 0.0 {
+                        for c in rgb {
                             *c = (*c as f32 + d).clamp(0.0, 255.0) as u8;
                         }
                     }
@@ -2772,7 +2802,7 @@ fn develop_display(
     for pass in &locals {
         if let Some(sharpen) = &pass.sharpen {
             let mut sharpened = image.clone();
-            if sharpen.apply(&mut sharpened, cancel).is_none() {
+            if sharpen.apply(&mut sharpened, settings, cancel).is_none() {
                 return Ok(None);
             }
             for i in 0..out_w * out_h {
@@ -2803,7 +2833,7 @@ fn develop_display(
         });
     }
     if let Some(pass) = SharpenPass::for_render(settings, calib, working) {
-        if pass.apply(&mut image, cancel).is_none() {
+        if pass.apply(&mut image, settings, cancel).is_none() {
             return Ok(None);
         }
     }

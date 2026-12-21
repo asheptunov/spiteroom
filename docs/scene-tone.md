@@ -23,6 +23,20 @@ Highlights and Shadows are both zero. Photos already using an older
 Adaptive tone revision keep that revision until you switch it off and on
 again. Linear, Monochrome and local profiles retain their own handling.
 
+### Checking dark edges
+
+After **Use V2**, standard sharpening protects detail near black and white.
+Both global sharpening and local Sharpness limit the change to what all
+three color channels can accept. A dark edge can look a little softer,
+especially if one channel is already black. A channel that was clipped
+before sharpening can still be clipped afterward.
+
+At 1:1, raise Shadows and compare sharpening Amount at 0, 1 and 40.
+Check a dark edge against a bright background, then try a mask with
+Sharpness on just one side. Very small adjustments can round to zero.
+**Precision sharpening** keeps its separate response. Older V2 edits
+keep their previous sharpening after reset, paste or reopening.
+
 ### Comparing tone response
 
 The comparison measures what moving a slider changes. It subtracts

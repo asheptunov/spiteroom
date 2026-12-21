@@ -1018,6 +1018,11 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub float_sharpen: bool,
 
+    /// Round byte-domain sharpening and protect each channel from clipping.
+    /// Old edits truncate each output channel to the lower byte.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bounded_sharpen: bool,
+
     /// AI denoise. Old catalogs load this as disabled with amount 50.
     #[serde(default)]
     pub ai_denoise: AiDenoise,
@@ -1132,6 +1137,7 @@ impl Default for DevelopSettings {
             color_grade: ColorGrade::default(),
             sharpen: Sharpen::default(),
             float_sharpen: false,
+            bounded_sharpen: false,
             ai_denoise: AiDenoise::default(),
             color_nr: default_color_nr(),
             protect_color_fringes: false,
@@ -1259,6 +1265,7 @@ impl DevelopSettings {
                 self.process_version = ProcessVersion::V2;
                 self.smooth_camera_highlights = true;
                 self.normalize_short_neutral = true;
+                self.bounded_sharpen = true;
                 use_current_noise_filters(self);
                 true
             }
@@ -1284,6 +1291,7 @@ impl DevelopSettings {
             align_xtrans_color: self.align_xtrans_color,
             smooth_mottling: self.smooth_mottling,
             smooth_bayer_shadows: self.smooth_bayer_shadows,
+            bounded_sharpen: self.bounded_sharpen,
             signed_luminance: self.signed_luminance,
             match_xtrans_preview: self.match_xtrans_preview,
             ..Self::default()
