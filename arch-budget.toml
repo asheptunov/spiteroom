@@ -117,11 +117,6 @@ issue = 400
 note = "1365 production lines / 400"
 
 [[debt]]
-id = "file-production-lines:crates/rpe-core/src/denoise.rs"
-issue = 400
-note = "418 production lines / 400"
-
-[[debt]]
 id = "file-production-lines:crates/rpe-core/src/develop.rs"
 issue = 398
 note = "1031 production lines / 400"

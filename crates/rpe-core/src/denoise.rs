@@ -20,9 +20,12 @@ use rayon::prelude::*;
 use crate::calibration::Calibration;
 
 mod chroma;
+mod guided;
 mod stronger;
 mod xtrans;
 pub(crate) use chroma::Tuning as ChromaTuning;
+pub(crate) use guided::guided_filter;
+use guided::guided_pair;
 
 /// Full-res pixels per quarter-res plane sample (per axis).
 const SCALE: usize = 4;
@@ -114,8 +117,8 @@ impl DenoisePlanes {
 
         let radius = (calib.chroma_nr_radius.round() as usize).max(1);
         let eps = calib.chroma_nr_epsilon.max(1e-8);
-        let default_cr = guided_filter(&y, &raw_cr, qw, qh, radius, eps, cancel)?;
-        let default_cb = guided_filter(&y, &raw_cb, qw, qh, radius, eps, cancel)?;
+        let [default_cr, default_cb] =
+            guided_pair(&y, [&raw_cr, &raw_cb], qw, qh, radius, eps, cancel)?;
         if is_cancelled(cancel) {
             return None;
         }
@@ -376,63 +379,6 @@ pub(crate) fn box_blur(
             }
             cnt -= 1;
         }
-    }
-    if is_cancelled(cancel) {
-        None
-    } else {
-        Some(out)
-    }
-}
-
-/// He et al.'s guided filter: smooth `src` while keeping the edges `guide`
-/// can see. Locally fits `q ≈ a·guide + b` over each `(2r+1)²` window; where
-/// the guide varies well above `eps` the fit follows it (edges survive),
-/// where it's flat the output collapses to the window mean (noise dies).
-pub(crate) fn guided_filter(
-    guide: &[f32],
-    src: &[f32],
-    w: usize,
-    h: usize,
-    r: usize,
-    eps: f32,
-    cancel: Option<&AtomicBool>,
-) -> Option<Vec<f32>> {
-    let mul = |left: &[f32], right: &[f32]| -> Option<Vec<f32>> {
-        let mut out = Vec::with_capacity(left.len());
-        for (i, (&x, &y)) in left.iter().zip(right).enumerate() {
-            if i % 4096 == 0 && is_cancelled(cancel) {
-                return None;
-            }
-            out.push(x * y);
-        }
-        Some(out)
-    };
-    let mean_i = box_blur(guide, w, h, r, cancel)?;
-    let mean_p = box_blur(src, w, h, r, cancel)?;
-    let ii = mul(guide, guide)?;
-    let corr_ii = box_blur(&ii, w, h, r, cancel)?;
-    let ip = mul(guide, src)?;
-    let corr_ip = box_blur(&ip, w, h, r, cancel)?;
-
-    let mut a = vec![0.0f32; w * h];
-    let mut b = vec![0.0f32; w * h];
-    for i in 0..w * h {
-        if i % 4096 == 0 && is_cancelled(cancel) {
-            return None;
-        }
-        let var = (corr_ii[i] - mean_i[i] * mean_i[i]).max(0.0);
-        let cov = corr_ip[i] - mean_i[i] * mean_p[i];
-        a[i] = cov / (var + eps);
-        b[i] = mean_p[i] - a[i] * mean_i[i];
-    }
-    let mean_a = box_blur(&a, w, h, r, cancel)?;
-    let mean_b = box_blur(&b, w, h, r, cancel)?;
-    let mut out = Vec::with_capacity(w * h);
-    for i in 0..w * h {
-        if i % 4096 == 0 && is_cancelled(cancel) {
-            return None;
-        }
-        out.push(mean_a[i] * guide[i] + mean_b[i]);
     }
     if is_cancelled(cancel) {
         None

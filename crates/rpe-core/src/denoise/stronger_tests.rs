@@ -1,6 +1,6 @@
 use super::*;
 use crate::calibration::Calibration;
-use crate::denoise::ChromaTuning;
+use crate::denoise::{guided_filter, ChromaTuning};
 use crate::DevelopSettings;
 use std::sync::{atomic::Ordering, Barrier};
 

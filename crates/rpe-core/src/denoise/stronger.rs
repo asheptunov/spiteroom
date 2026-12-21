@@ -1,6 +1,6 @@
 //! A native guide can move between viewports. Keep one exact guided
 //! pair with the guide, independent of the reconstruction and later edits.
-use super::{guided_filter, is_cancelled, AtomicBool, DenoiseApply, DenoisePlanes};
+use super::{guided_pair, is_cancelled, AtomicBool, DenoiseApply, DenoisePlanes};
 use std::sync::{Arc, Mutex};
 
 const LIMIT: usize = 32 * 1024 * 1024;
@@ -122,10 +122,15 @@ impl DenoisePlanes {
     ) -> Option<Pair> {
         self.stronger
             .get_or_build(radius, epsilon, retain, cancel, || {
-                let filter = |input: &[f32]| {
-                    guided_filter(&self.y, input, self.qw, self.qh, radius, epsilon, cancel)
-                };
-                Some([filter(&self.raw_cr)?, filter(&self.raw_cb)?])
+                guided_pair(
+                    &self.y,
+                    [&self.raw_cr, &self.raw_cb],
+                    self.qw,
+                    self.qh,
+                    radius,
+                    epsilon,
+                    cancel,
+                )
             })
     }
 }
