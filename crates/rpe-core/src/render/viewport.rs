@@ -312,9 +312,10 @@ impl Plan {
     }
 }
 
-/// Develop a cached preview once and return (original sRGB, transformed display).
+/// Return (original sRGB, transformed display) from a cached preview.
 /// Pass the same native window used by [params], or None for a whole preview.
 /// Both outputs use identical geometry. Errors and cancellation discard both.
+/// Large crops can use two passes to bound temporary storage before geometry.
 pub fn render_preview_pair(
     renderer: &CpuRenderer,
     head: &WorkingImage,
@@ -331,6 +332,22 @@ pub fn render_preview_pair(
         .map(|w| checked_plan(head, raw, settings, w))
         .transpose()?
         .zip(window);
+    if native.is_none() && (head.origin != (0., 0.) || (head.width, head.height) != head.full_dims)
+    {
+        return Err(CoreError::Decode(
+            "A whole preview needs the entire cached image.".into(),
+        ));
+    }
+    // A full-resolution fallback (e.g. AI) can be much larger than its
+    // visible crop. Limit the extra untrimmed sRGB plane to 32 MiB. For
+    // larger crops finish geometry before allocating the device image.
+    if needs_separate_passes(head.width, head.height, window, settings) {
+        let render = |output: Option<&OutputTransform<'_>>| match window {
+            Some(w) => render_checked_with_output(renderer, head, raw, settings, w, output, cancel),
+            None => renderer.render_working_with_output(head, raw, settings, output, cancel),
+        };
+        return output::separate_previews(render, convert, cancel);
+    }
     let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
     let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
         return Ok(None);
@@ -359,4 +376,18 @@ pub fn render_preview_pair(
     };
     let pair = finish(original).zip(finish(display));
     Ok(pair.filter(|_| !is_cancelled(cancel)))
+}
+
+pub(super) fn needs_separate_passes(
+    width: usize,
+    height: usize,
+    window: Option<Window>,
+    settings: &DevelopSettings,
+) -> bool {
+    const LIMIT: usize = 32 * 1024 * 1024 / 4;
+    let pixels = width.saturating_mul(height);
+    match window {
+        Some((_, _, w, h)) => pixels.saturating_sub(w.saturating_mul(h)) > LIMIT,
+        None => pixels > LIMIT && settings.crop.as_ref().is_some_and(|c| !c.is_full_frame()),
+    }
 }

@@ -5,6 +5,23 @@ use super::*;
 /// the full destination or return an error to abandon the render.
 pub type OutputTransform<'a> = dyn Fn(&[f32], &mut [f32]) -> Result<()> + Sync + 'a;
 
+/// Keep only the trimmed first image while developing a large second one.
+pub(super) fn separate_previews<'a>(
+    render: impl Fn(Option<&'a OutputTransform<'a>>) -> Result<Option<RenderedImage>>,
+    convert: &'a OutputTransform<'a>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<(RenderedImage, RenderedImage)>> {
+    let Some(original) = render(None)? else {
+        return Ok(None);
+    };
+    if is_cancelled(cancel) {
+        return Ok(None);
+    }
+    Ok(render(Some(convert))?
+        .filter(|_| !is_cancelled(cancel))
+        .map(|display| (original, display)))
+}
+
 /// Managed previews also retain sRGB for the picker, histogram and overlays.
 /// Both byte buffers are final outputs. Only the active rows need float storage.
 #[derive(Default)]

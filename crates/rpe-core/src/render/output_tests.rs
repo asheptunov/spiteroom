@@ -198,6 +198,64 @@ fn compare_preview_pair(
     assert_eq!(calls.load(Ordering::Relaxed), head.height);
     assert_eq!(original, base);
     assert_eq!(screen, device);
+    let split = super::separate_previews(|output| Ok(Some(single(output))), &channel_curve, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(split, (base, device));
+}
+
+#[test]
+fn preview_pair_bounds_extra_crop_storage_and_rejects_incomplete_heads() {
+    use viewport::needs_separate_passes as split;
+    let mut s = DevelopSettings::default();
+    assert!(!split(6000, 4000, None, &s));
+    s.crop = Some(crate::develop::Crop {
+        x: 0.12,
+        y: 0.2,
+        width: 0.25,
+        height: 0.25,
+        angle: 2.,
+    });
+    assert!(split(6000, 4000, None, &s));
+    assert!(!split(4096, 2048, None, &s));
+    assert!(split(4096, 2049, None, &s));
+    assert!(split(6000, 4000, Some((0, 0, 512, 384)), &s));
+    assert!(!split(6000, 4000, Some((0, 0, 6000, 3900)), &s));
+    let raw = mosaic();
+    let cpu = CpuRenderer::default();
+    for x in [0, 8] {
+        let p = RenderParams::for_region(x, 0, 24, 16);
+        let head = cpu.working_image(&raw, &p, None).unwrap();
+        assert!(render_preview_pair(&cpu, &head, &raw, &s, None, &identity, None).is_err());
+    }
+}
+
+#[test]
+fn large_preview_stops_between_passes_and_propagates_device_errors() {
+    let blank = || RenderedImage {
+        width: 1,
+        height: 1,
+        rgba: vec![0, 0, 0, 255],
+    };
+    let cancelled = AtomicBool::new(false);
+    let interrupt = |transform: Option<&OutputTransform<'_>>| {
+        assert!(transform.is_none());
+        cancelled.store(true, Ordering::Relaxed);
+        Ok(Some(blank()))
+    };
+    assert!(
+        super::separate_previews(interrupt, &identity, Some(&cancelled))
+            .unwrap()
+            .is_none()
+    );
+    assert!(super::separate_previews(|_| Ok(None), &identity, None)
+        .unwrap()
+        .is_none());
+    let fail = |transform: Option<&OutputTransform<'_>>| match transform {
+        None => Ok(Some(blank())),
+        Some(_) => Err(CoreError::OutputColor("device".into())),
+    };
+    assert!(super::separate_previews(fail, &identity, None).is_err());
 }
 
 #[test]
