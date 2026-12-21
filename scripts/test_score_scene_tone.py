@@ -4,13 +4,14 @@ import struct
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 
 import tone_dng
 
-from score_scene_tone import edges, measure, read_timings, texture_statistics
+from score_scene_tone import DEHAZE, edges, main, measure, read_timings, texture_statistics
 from tone_registration import HALF, Unsupported, mapped_strip, overlap, radial, register, stage
 
 
@@ -344,6 +345,99 @@ class Pipeline(unittest.TestCase):
         self.assertNotIn("response_mae", edit)
         with self.assertRaisesRegex(ValueError, "missing SR002"):
             list(measure(self.root, [self.engine], self.cases))
+
+    def dehaze_inputs(self):
+        self.chart[:, 320:395] = 205
+        other = self.root / "other"
+        for folder, bias in ((self.root / "Exports", 0), (self.engine, 5), (other, 10)):
+            base = self.chart + bias
+            if folder == other:
+                base[:100, :150] = 120
+            for case, delta in zip(("default", *DEHAZE), (0, -12, 12)):
+                (folder / case).mkdir(parents=True, exist_ok=True)
+                img = base.astype(np.int16) + delta
+                if folder == other and delta > 0:
+                    img = (img + 120) // 2
+                    img[:, 320:324] += 12
+                Image.fromarray(img.astype(np.uint8)).save(folder / case / "SR001.png")
+        return other
+
+    def test_dehaze_cli_skips_missing_references_without_reading_holdout(self):
+        csv_path = self.root / "scores.csv"
+        argv = ["score_scene_tone.py", str(self.root), "--engine", str(self.engine),
+                "--dehaze", "--csv", str(csv_path)]
+        with patch("sys.argv", argv), patch("builtins.print"):
+            self.assertEqual(main(), 0)
+        with csv_path.open(encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([r["status"] for r in rows], ["skipped"] * 2)
+        self.assertEqual({r["split"] for r in rows}, {"train"})
+
+    def test_dehaze_halo_growth_excludes_existing_halos_and_reference_growth(self):
+        self.dehaze_inputs()
+        for folder, case, width in ((self.engine, "default", 2),
+                                    (self.root / "Exports", "dehaze-50", 3),
+                                    (self.engine, "dehaze-50", 6)):
+            frame = self.chart.copy()
+            frame[:, 320:320+width] += 14
+            Image.fromarray(frame).save(folder / case / "SR001.png")
+        first, second = measure(self.root, [self.engine], dehaze_split="train")
+        self.assertEqual(first["engine_sky_halo_growth_p95_px"], 4.)
+        self.assertEqual(first["lr_sky_halo_growth_p95_px"], 3.)
+        self.assertEqual(first["extra_sky_halo_growth_p95_px"], 1.)
+        self.assertEqual(second["extra_sky_halo_growth_p95_px"], 0.)
+
+    def test_dehaze_common_support_signed_baselines_and_added_halo(self):
+        other = self.dehaze_inputs()
+        (self.root / "RAW").mkdir()
+        original = self.root / "RAW/SR001.DNG"
+        original.write_bytes(b"only for fallback")
+        with patch("score_scene_tone.stage", wraps=stage) as calls:
+            rows = list(measure(self.root, [self.engine, other], dng_geometry=True,
+                                dehaze_split="train"))
+        self.assertEqual([c.kwargs["dng"] for c in calls.call_args_list if "dng" in c.kwargs],
+                         [original])
+        self.assertEqual([r["status"] for r in rows], ["ok"] * 4, rows)
+        self.assertEqual([r["case"] for r in rows], [DEHAZE[0]] * 2 + [DEHAZE[1]] * 2)
+        for key in ("texture_samples", "sky_edge_samples", "pixels", "correlation"):
+            self.assertEqual(len({r[key] for r in rows}), 1)
+        for r, signed in zip(rows, (-12, -12, 12, 12)):
+            self.assertEqual(r["split"], "train")
+            self.assertAlmostEqual(r["lr_luma_change"], signed, places=4)
+            if r is not rows[-1]:
+                self.assertAlmostEqual(r["engine_luma_change"], signed, places=4)
+                self.assertAlmostEqual(r["response_mae"], 0., places=4)
+                self.assertAlmostEqual(r["texture_shortfall"], 0., places=4)
+                self.assertEqual(r["extra_sky_halo_growth_p95_px"], 0.)
+        self.assertAlmostEqual(rows[-1]["texture_shortfall"], .5, delta=.02)
+        self.assertEqual(rows[-1]["extra_sky_halo_growth_p95_px"], 4.)
+
+    def test_dehaze_skip_unavailable_and_reject_changed_geometry_together(self):
+        # Missing optional references need no engine exports.
+        none = list(measure(self.root, [self.root / "absent"], dehaze_split="train"))
+        self.assertEqual([r["status"] for r in none], ["skipped"] * 2)
+        other = self.dehaze_inputs()
+        engines = [self.engine, other]
+        (self.root / "Exports/dehaze-50/SR001.png").unlink()
+        Image.fromarray(self.chart[1:]).save(other / "dehaze+50/SR001.png")
+        rows = list(measure(self.root, engines, dehaze_split="train"))
+        self.assertEqual([r["status"] for r in rows], ["skipped"] * 2 + ["rejected"] * 2)
+        self.assertFalse(any("response_mae" in row for row in rows))
+        Image.fromarray(np.roll(self.chart, 4, axis=1)).save(other / "default/SR001.png")
+        rows = list(measure(self.root, engines, dehaze_split="train"))
+        self.assertTrue(all(r["reason"].startswith("default:") for r in rows[2:]))
+
+    def test_dehaze_reads_one_split_and_requires_common_engine_coverage(self):
+        with self.assertRaisesRegex(ValueError, "split"):
+            list(measure(self.root, [self.engine], ids=["SR002"], dehaze_split="train"))
+        with self.assertRaisesRegex(ValueError, "differ"):
+            list(measure(self.root, [self.root / "Exports"], dehaze_split="train"))
+        other = self.dehaze_inputs()
+        (self.root / "Exports/dehaze+50/SR002.png").touch()
+        (other / "dehaze-50/SR001.png").unlink()
+        rows = list(measure(self.root, [self.engine, other], dehaze_split="train"))
+        self.assertEqual([r["status"] for r in rows], ["rejected"] * 2 + ["ok"] * 2)
+        self.assertEqual({r["id"] for r in rows}, {"SR001"})
 
     def test_invalid_timing(self):
         with (self.engine / "timings.csv").open("a", newline="") as stream:
