@@ -359,34 +359,9 @@ pub(super) fn render_pass_with_ai(
                 ))
             }
         }
-    } else if let Some(index) = req.mask_overlay.filter(|&i| i < settings.masks.len()) {
-        let transform = req.screen.as_ref().map(screen::converter);
-        let preview = match rpe_core::render::render_mask_preview(
-            renderer,
-            head,
-            decoded,
-            &settings,
-            index,
-            transform
-                .as_ref()
-                .map(|f| f as &rpe_core::render::OutputTransform<'_>),
-            cancel,
-        ) {
-            Ok(result) => result?,
-            Err(error) => return Some(Err(error.to_string())),
-        };
-        (
-            preview.image,
-            preview.screen.map(|s| s.rgba),
-            Some((index, preview.coverage)),
-        )
     } else {
-        // A queued request may outlive the selected mask. Still show the photo.
         match screen::photo(renderer, head, decoded, &settings, None, req) {
-            Ok(result) => {
-                let (image, screen) = result?;
-                (image, screen, None)
-            }
+            Ok(result) => result?,
             Err(error) => return Some(Err(error.to_string())),
         }
     };

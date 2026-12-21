@@ -4,12 +4,14 @@
 use super::*;
 
 mod cache;
+mod mask;
 use crate::{
     develop::MaskGeometry,
     geometry::{self, CropSampler},
     metadata::Orientation,
 };
 pub use cache::NativeHeadCache;
+pub use mask::render_mask_checked;
 
 /// (x, y, width, height), in pixels with an inclusive origin.
 pub type Window = (usize, usize, usize, usize);

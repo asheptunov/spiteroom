@@ -134,9 +134,10 @@ impl RpeApp {
     /// pixel gates; this layer only applies the red visualization tint.
     pub(crate) fn draw_coverage_overlay(
         &mut self,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
         ctx: &egui::Context,
         img_rect: egui::Rect,
+        native_mask: Option<crate::develop_preview::native::CoveragePatch>,
     ) {
         let gallery = crate::v2::enabled(ctx);
         if gallery && crate::v2_develop::slider_active(ctx) {
@@ -209,9 +210,13 @@ impl RpeApp {
         }
 
         if let Some(o) = self.mask_edit().and_then(|e| e.overlay.as_ref()) {
-            egui::Image::new(SizedTexture::new(o.tex.id(), img_rect.size()))
-                .tint(crate::v2::lenses::coverage_tint(ctx))
-                .paint_at(ui, img_rect);
+            let tint = crate::v2::lenses::coverage_tint(ctx);
+            let base = egui::Image::new(SizedTexture::new(o.tex.id(), img_rect.size())).tint(tint);
+            if let Some(patch) = native_mask.filter(|p| p.index == idx) {
+                patch.paint(ui, &base, img_rect, tint);
+            } else {
+                base.paint_at(ui, img_rect);
+            }
         }
     }
 

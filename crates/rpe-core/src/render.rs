@@ -694,42 +694,12 @@ impl CpuRenderer {
         mask: &Mask,
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedMaskCoverage> {
-        let head = demosaic::matching(self, working, raw, settings, cancel)?;
-        let working = head.as_ref();
-        let denoise = if mask.coverage_needs_pixels() {
-            ManualNr::prepare(working, raw, settings, &self.calibration, None, cancel)?
-        } else {
-            None
-        };
-        // Verify the profile for geometry-only overlays too. A mask should
-        // never be shown over a stale preview after a binding failure.
-        let pipeline = DisplayPipeline::new(raw, settings, self).ok()?;
-        let pre_local = if mask.coverage_needs_pixels() {
-            let scene = scene_mapping::Mapping::prepare(
-                working,
-                raw,
-                settings,
-                pipeline.short_gains,
-                None,
-                cancel,
-            )?;
-            let haze = haze::Pass::prepare(working, raw, settings, &pipeline, cancel)?;
-            Some(pre_local_pixels(
-                working,
-                settings,
-                denoise.as_ref(),
-                &pipeline,
-                scene.as_ref(),
-                haze.as_ref(),
-            ))
-        } else {
-            None
-        };
-        if is_cancelled(cancel) {
-            return None;
-        }
-        let coverage = resolve_mask_coverage(mask, working, raw, settings, pre_local.as_deref());
-        Some(mask_preview::finish(coverage, mask, working, raw, settings))
+        let plane = mask_preview::coverage(self, working, raw, settings, mask, cancel)?;
+        Some(apply_mask_geometry(
+            plane,
+            raw.metadata.orientation,
+            settings,
+        ))
     }
 }
 

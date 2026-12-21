@@ -7,7 +7,12 @@ pub(crate) use viewport::Window;
 #[derive(Debug)]
 pub(super) enum Frame {
     Whole(RenderPassOutput, (usize, usize)),
-    Patch(RenderedImage, Window, Option<Vec<u8>>),
+    Patch(
+        RenderedImage,
+        Window,
+        Option<Vec<u8>>,
+        Option<(usize, RenderedMaskCoverage)>,
+    ),
 }
 
 #[cfg(test)]
@@ -34,9 +39,11 @@ pub(super) struct View {
 mod display;
 pub(crate) use display::{
     comparison_texture, owns_texture, paint, patch_for, short_gains_for, showing_sharpening_mask,
+    CoveragePatch,
 };
 
 pub(crate) struct Patch {
+    coverage: Option<(usize, TextureHandle)>,
     pub(crate) texture: TextureHandle,
     pub(crate) img: RenderedImage,
     window: Window,
@@ -70,11 +77,25 @@ impl View {
         img: RenderedImage,
         window: Window,
         screen: Option<Vec<u8>>,
+        mask: Option<(usize, RenderedMaskCoverage)>,
     ) {
         if self.base.is_none() || requested.and_then(|key| key.window) != Some(window) {
             return;
         }
+        if requested.and_then(|k| k.mask_overlay) != mask.as_ref().map(|(i, _)| *i) {
+            return;
+        }
         self.patch = Some(Patch {
+            coverage: mask.map(|(i, values)| {
+                (
+                    i,
+                    crate::textures::overlay(
+                        ctx,
+                        "native-mask",
+                        crate::mask_overlay_image(&values),
+                    ),
+                )
+            }),
             texture: rgba_to_texture(
                 ctx,
                 "develop-native",
@@ -111,7 +132,9 @@ pub(super) fn window(
     let (bounds, full) = visible?;
     if key.downsample != Some(1)
         || key.sharpen_mask
-        || key.mask_overlay.is_some()
+        || key
+            .mask_overlay
+            .is_some_and(|i| i >= key.settings.masks.len())
         || !viewport::supports(&key.settings)
         || preview.full_size_for(key.id, key.version, &key.path) != Some(full)
         || preview.native.geometry?.1 != key.settings.crop
@@ -172,7 +195,9 @@ impl Cache {
             .head
             .prepare(renderer, raw, &params, &req.settings, cancel)?;
         screen::photo(renderer, head, raw, &req.settings, Some(window), req)
-            .map(|frame| frame.map(|(image, display)| Frame::Patch(image, window, display)))
+            .map(|frame| {
+                frame.map(|(image, display, mask)| Frame::Patch(image, window, display, mask))
+            })
             .map_err(|e| e.to_string())
             .transpose()
     }
@@ -212,14 +237,19 @@ pub(super) fn base_pass(
     req: &Request,
     proxy: usize,
 ) -> Option<RenderPassResult> {
+    if req.window.is_some() && req.mask_overlay.is_some() {
+        // Keep exact pixels for range coverage. Reuse an eligible Fit head
+        // directly so edge reconstruction need not run again for the base.
+        let scale = base_scale(caches, req, proxy);
+        return worker::render_pass(renderer, caches, req, scale);
+    }
     let derived = match caches.heads.as_slice() {
         [(id, _, head)]
             if *id == req.id
                 && req.window.is_some()
                 && req.settings.uses_edge_demosaic()
                 && viewport::supports(&req.settings)
-                && !req.sharpen_mask
-                && req.mask_overlay.is_none() =>
+                && !req.sharpen_mask =>
         {
             head.zoom_background(proxy, Some(&req.cancel))
         }
@@ -241,7 +271,13 @@ pub(super) fn target(
     proxy_ds: usize,
 ) -> Option<(Window, RenderParams)> {
     let window = req.window?;
-    if full_ds != 1 || proxy_ds == 1 || req.sharpen_mask || req.mask_overlay.is_some() {
+    if full_ds != 1
+        || proxy_ds == 1
+        || req.sharpen_mask
+        || req
+            .mask_overlay
+            .is_some_and(|i| i >= req.settings.masks.len())
+    {
         return None;
     }
     Some((window, viewport::params(raw, &req.settings, window)?))
@@ -266,9 +302,15 @@ impl LivePreview {
             self.in_flight = !resp.finished;
             self.last_render_ms = Some(resp.render_ms);
             match resp.result {
-                Ok(Frame::Patch(img, window, screen)) => {
-                    self.native
-                        .accept_patch(ctx, self.requested.as_ref(), img, window, screen);
+                Ok(Frame::Patch(img, window, screen, mask)) => {
+                    self.native.accept_patch(
+                        ctx,
+                        self.requested.as_ref(),
+                        img,
+                        window,
+                        screen,
+                        mask,
+                    );
                 }
                 Ok(Frame::Whole(
                     (img, hist, downsample, mask_overlay, screen),

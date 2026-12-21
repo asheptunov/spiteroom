@@ -22,6 +22,7 @@ impl RpeApp {
         ctx: &egui::Context,
         img_rect: egui::Rect,
         area: egui::Rect,
+        native_mask: Option<crate::develop_preview::native::CoveragePatch>,
     ) {
         if self.mask_edit().is_none() {
             return;
@@ -46,7 +47,7 @@ impl RpeApp {
         // image can't paint it over neighboring panels.
         ui.scope(|ui| {
             ui.set_clip_rect(area.intersect(ui.clip_rect()));
-            self.draw_coverage_overlay(ui, ctx, img_rect);
+            self.draw_coverage_overlay(ui, ctx, img_rect, native_mask);
         });
 
         if gradient {

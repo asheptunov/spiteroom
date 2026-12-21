@@ -272,7 +272,7 @@ fn a_pointer_drag_over_the_preview_paints_the_active_mask() {
     let mut harness = egui_kittest::Harness::new_ui_state(
         move |ui, app: &mut RpeApp| {
             let ctx = ui.ctx().clone();
-            app.mask_interact_and_paint(ui, &ctx, rect, rect);
+            app.mask_interact_and_paint(ui, &ctx, rect, rect, None);
         },
         app,
     );
@@ -437,7 +437,7 @@ fn dragging_inside_a_radial_body_moves_the_whole_mask() {
     let mut harness = egui_kittest::Harness::new_ui_state(
         move |ui, app: &mut RpeApp| {
             let ctx = ui.ctx().clone();
-            app.mask_interact_and_paint(ui, &ctx, rect, rect);
+            app.mask_interact_and_paint(ui, &ctx, rect, rect, None);
         },
         app,
     );
@@ -589,7 +589,7 @@ fn a_pointer_drag_on_a_gradient_handle_moves_it() {
     let mut harness = egui_kittest::Harness::new_ui_state(
         move |ui, app: &mut RpeApp| {
             let ctx = ui.ctx().clone();
-            app.mask_interact_and_paint(ui, &ctx, rect, rect);
+            app.mask_interact_and_paint(ui, &ctx, rect, rect, None);
         },
         app,
     );

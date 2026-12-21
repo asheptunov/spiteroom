@@ -216,6 +216,7 @@ impl RpeApp {
         // never over a Before pane, and at Split's own right-hand rect, not
         // the undivided `img_rect`). An extra clip rect narrows Wipe's after
         // region to the same slice the after image itself is clipped to.
+        let mut native_mask = None;
         let mut after_overlay_rect: Option<egui::Rect> = None;
         let mut after_overlay_clip: Option<egui::Rect> = None;
         // A zoomed (or rotated) image pokes past its area; clip so it can't
@@ -226,7 +227,12 @@ impl RpeApp {
                 (_, None) => {
                     image.paint_at(ui, img_rect);
                     if !fitted {
-                        native::paint(ui, self.preview_state.preview(), after_tex.id(), img_rect);
+                        native_mask = native::paint(
+                            ui,
+                            self.preview_state.preview(),
+                            after_tex.id(),
+                            img_rect,
+                        );
                     }
                     after_overlay_rect = Some(img_rect);
                 }
@@ -351,7 +357,7 @@ impl RpeApp {
                     crate::v2_develop::extend_guides(self, ui, img_rect, area);
                 }
             }
-            self.mask_interact_and_paint(ui, ctx, img_rect, area);
+            self.mask_interact_and_paint(ui, ctx, img_rect, area, native_mask);
             ui.set_opacity(opacity);
         }
 

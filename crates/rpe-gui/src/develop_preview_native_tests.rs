@@ -49,7 +49,7 @@ fn worker_pan_reuses_base_and_full_frame_fallback_is_unchanged() {
         let patch = receive();
         assert!(patch.finished);
         assert_eq!(patch.generation, req.generation);
-        let Frame::Patch(image, window, None) = patch.result.unwrap() else {
+        let Frame::Patch(image, window, None, None) = patch.result.unwrap() else {
             panic!("expected a patch")
         };
         assert_eq!(window, (x, 0, 256, 32));
@@ -153,7 +153,7 @@ fn short_neutral_tracks_the_accepted_source_through_proxy_pan_and_errors() {
     preview.requested.as_mut().unwrap().window = Some((0, 0, 2, 2));
     send(
         next,
-        Ok(Frame::Patch(solid(2, 2, 60), (0, 0, 2, 2), None)),
+        Ok(Frame::Patch(solid(2, 2, 60), (0, 0, 2, 2), None, None)),
         [3.; 3],
         true,
     );
@@ -332,7 +332,7 @@ fn both_shells_draw_native_pixels_with_a_stable_base_and_no_history_changes() {
         let req = rx.try_iter().last().unwrap();
         let window = req.window.expect("zoom into a subregion");
         assert_eq!(req.reuse_base, Some(first.generation));
-        let patch = || Frame::Patch(solid(window.2, window.3, 150), window, None);
+        let patch = || Frame::Patch(solid(window.2, window.3, 150), window, None, None);
         deliver(&tx, req.generation, patch(), true);
         h.step();
         let app = h.state();
@@ -415,6 +415,7 @@ fn native_tiles_keep_pixel_alignment_across_overscan_boundaries() {
             let (x, y, w, h) = window;
             // Only geometry matters here. The shell test checks real textures.
             preview.native.patch = Some(Patch {
+                coverage: None,
                 texture: preview.texture.clone().unwrap(),
                 img: solid(1, 1, 0),
                 window,
@@ -493,7 +494,7 @@ fn screen_and_proof_windows_match_whole_texture_and_keep_picker_srgb() {
             .unwrap();
         let raw = &cached.decoded.as_ref().unwrap().2;
         let target = target(&req, raw, 1, 2).unwrap();
-        let Frame::Patch(patch, _, Some(converted)) = native
+        let Frame::Patch(patch, _, Some(converted), None) = native
             .render(&renderer, raw, &req, target)
             .unwrap()
             .unwrap()
@@ -597,7 +598,7 @@ fn upgraded_v2_keeps_standard_sharpening_in_srgb_for_proof_and_display() {
             .unwrap();
         let raw = &cached.decoded.as_ref().unwrap().2;
         let target = target(&req, raw, 1, 2).unwrap();
-        let Frame::Patch(patch, _, Some(device)) = native
+        let Frame::Patch(patch, _, Some(device), None) = native
             .render(&renderer, raw, &req, target)
             .unwrap()
             .unwrap()
@@ -628,3 +629,6 @@ fn upgraded_v2_keeps_standard_sharpening_in_srgb_for_proof_and_display() {
         assert!(worst <= 2, "linear display differed by {worst} levels");
     }
 }
+
+#[path = "develop_preview_mask_zoom_tests.rs"]
+mod mask_zoom;

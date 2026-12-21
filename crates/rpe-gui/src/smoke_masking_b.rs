@@ -204,7 +204,7 @@ fn overlay_cache_invalidates_when_the_crop_changes() {
     let mut harness = egui_kittest::Harness::new_ui_state(
         move |ui, app: &mut RpeApp| {
             let ctx = ui.ctx().clone();
-            app.mask_interact_and_paint(ui, &ctx, rect, rect);
+            app.mask_interact_and_paint(ui, &ctx, rect, rect, None);
         },
         app,
     );

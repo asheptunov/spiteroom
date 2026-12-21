@@ -430,3 +430,6 @@ fn native_color_prefix_tracks_padded_windows_and_overlapping_noise_masks() {
         }
     }
 }
+
+#[path = "viewport/mask.rs"]
+mod mask;

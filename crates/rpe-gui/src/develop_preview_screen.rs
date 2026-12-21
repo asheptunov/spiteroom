@@ -1,6 +1,10 @@
 use super::*;
 
-type Photo = (RenderedImage, Option<Vec<u8>>);
+type Photo = (
+    RenderedImage,
+    Option<Vec<u8>>,
+    Option<(usize, RenderedMaskCoverage)>,
+);
 
 /// Fit and native windows use the same two outputs. Only the photo gets a
 /// screen transform. Scopes and sampled edits always use the original sRGB.
@@ -13,6 +17,26 @@ pub(super) fn photo(
     req: &Request,
 ) -> rpe_core::Result<Option<Photo>> {
     let cancel = Some(req.cancel.as_ref());
+    // A queued request may outlive the selected mask. A deleted mask
+    // suppresses the overlay only, never the photo.
+    if let Some(index) = req.mask_overlay.filter(|&i| i < settings.masks.len()) {
+        use rpe_core::render::{render_mask_preview, viewport, OutputTransform};
+        let transform = req.screen.as_ref().map(converter);
+        let output = transform.as_ref().map(|f| f as &OutputTransform<'_>);
+        let preview = match window {
+            Some(w) => viewport::render_mask_checked(
+                renderer,
+                head,
+                raw,
+                settings,
+                (w, index),
+                output,
+                cancel,
+            ),
+            None => render_mask_preview(renderer, head, raw, settings, index, output, cancel),
+        }?;
+        return Ok(preview.map(|p| (p.image, p.screen.map(|s| s.rgba), Some((index, p.coverage)))));
+    }
     if let Some(transform) = &req.screen {
         let pair = rpe_core::render::render_preview_pair(
             renderer,
@@ -23,7 +47,7 @@ pub(super) fn photo(
             &converter(transform),
             cancel,
         )?;
-        return Ok(pair.map(|(image, display)| (image, Some(display.rgba))));
+        return Ok(pair.map(|(image, display)| (image, Some(display.rgba), None)));
     }
     let image = match window {
         Some(w) => {
@@ -31,7 +55,7 @@ pub(super) fn photo(
         }
         None => renderer.render_working_checked(head, raw, settings, cancel),
     }?;
-    Ok(image.map(|image| (image, None)))
+    Ok(image.map(|image| (image, None, None)))
 }
 
 /// A screen change supersedes even a queued response to the same recipe.

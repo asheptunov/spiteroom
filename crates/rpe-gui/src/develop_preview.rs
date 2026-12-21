@@ -287,14 +287,17 @@ impl LivePreview {
                 download_ai: self.status.download_ai,
                 cancel_ai: self.status.cancel_ai,
             };
+            let reuse = req.reuse_base.is_some();
             if let Some(w) = &self.worker {
                 if w.tx.send(req).is_ok() {
                     self.cancel = Some(cancel);
                     self.requested = Some(desired);
                     self.in_flight = true;
-                    // Never show coverage from an older settings generation
-                    // while the matching photo/coverage pair is in flight.
-                    self.shown_mask_overlay = None;
+                    // A same-recipe pan can deliver just a patch. Keep its
+                    // matching base mask until a new whole frame replaces it.
+                    if !reuse {
+                        self.shown_mask_overlay = None;
+                    }
                     self.status = PreviewStatus {
                         screen: self.status.screen.clone(),
                         ai_gate: self.status.ai_gate.clone(),

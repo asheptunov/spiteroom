@@ -102,29 +102,68 @@ impl<'a> Prepared<'a> {
     }
 }
 
-pub(super) fn finish(
-    mut coverage: Vec<f32>,
-    mask: &Mask,
+/// Independent coverage for callers without an active photo pass.
+/// Return the sensor-aligned plane so whole photos and windows can each
+/// apply their own geometry once.
+pub(super) fn coverage(
+    renderer: &CpuRenderer,
     working: &WorkingImage,
     raw: &DecodedRaw,
     settings: &DevelopSettings,
-) -> RenderedMaskCoverage {
-    let opacity = mask.opacity.clamp(0.0, 1.0);
-    for value in &mut coverage {
-        *value *= opacity;
+    mask: &Mask,
+    cancel: Option<&AtomicBool>,
+) -> Option<RenderedMaskCoverage> {
+    let head = demosaic::matching(renderer, working, raw, settings, cancel)?;
+    let working = head.as_ref();
+    let denoise = if mask.coverage_needs_pixels() {
+        ManualNr::prepare(working, raw, settings, &renderer.calibration, None, cancel)?
+    } else {
+        None
+    };
+    // Verify the profile for geometry-only overlays too. A mask should
+    // never be shown over a stale preview after a binding failure.
+    let pipeline = DisplayPipeline::new(raw, settings, renderer).ok()?;
+    let pre_local = if mask.coverage_needs_pixels() {
+        let scene = scene_mapping::Mapping::prepare(
+            working,
+            raw,
+            settings,
+            pipeline.short_gains,
+            None,
+            cancel,
+        )?;
+        let haze = haze::Pass::prepare(working, raw, settings, &pipeline, cancel)?;
+        Some(pre_local_pixels(
+            working,
+            settings,
+            denoise.as_ref(),
+            &pipeline,
+            scene.as_ref(),
+            haze.as_ref(),
+        ))
+    } else {
+        None
+    };
+    if is_cancelled(cancel) {
+        return None;
     }
-    apply_mask_geometry(
-        RenderedMaskCoverage {
-            width: working.width,
-            height: working.height,
-            coverage,
-        },
-        raw.metadata.orientation,
-        settings,
-    )
+    let coverage = resolve_mask_coverage(mask, working, raw, settings, pre_local.as_deref());
+    Some(effective(coverage, mask, working))
 }
 
-/// A whole preview with its selected mask. The optional screen image has
+fn effective(mut coverage: Vec<f32>, mask: &Mask, working: &WorkingImage) -> RenderedMaskCoverage {
+    let opacity = mask.opacity.clamp(0., 1.);
+    for x in &mut coverage {
+        *x *= opacity;
+    }
+    RenderedMaskCoverage {
+        width: working.width,
+        height: working.height,
+        coverage,
+    }
+}
+
+/// A preview with its selected mask. The optional screen image has
 /// the same geometry as the original sRGB image used for sampling.
 pub struct MaskPreview {
     pub image: RenderedImage,
@@ -155,15 +194,49 @@ pub fn render_mask_preview(
             "A whole preview needs the entire cached image.".into(),
         ));
     }
+    if needs_separate(head, settings, mask) {
+        return separate(renderer, head, raw, settings, mask, convert, cancel);
+    }
+    let Some(planes) = planes(renderer, head, raw, settings, index, convert, cancel)? else {
+        return Ok(None);
+    };
+    let geometry = |img| apply_geometry(img, raw.metadata.orientation, settings);
+    let image = geometry(planes.image);
+    if is_cancelled(cancel) {
+        return Ok(None);
+    }
+    let screen = planes.screen.map(geometry);
+    if is_cancelled(cancel) {
+        return Ok(None);
+    }
+    let coverage = apply_mask_geometry(planes.coverage, raw.metadata.orientation, settings);
+    Ok((!is_cancelled(cancel)).then_some(MaskPreview {
+        image,
+        screen,
+        coverage,
+    }))
+}
+
+pub(super) fn needs_separate(head: &WorkingImage, settings: &DevelopSettings, mask: &Mask) -> bool {
     // Keep the existing allocation schedule on large frames. If only the
     // overlay needs image pixels, avoid keeping an extra float RGB plane
     // through construction of other masks (especially local Noise).
     let extra_pixels = settings.masks.len() > 1
         && mask.coverage_needs_pixels()
         && !settings.masks.iter().any(Mask::needs_pixels);
-    if extra_pixels || head.width.saturating_mul(head.height) > 8 * 1024 * 1024 {
-        return separate(renderer, head, raw, settings, mask, convert, cancel);
-    }
+    extra_pixels || head.width.saturating_mul(head.height) > 8 * 1024 * 1024
+}
+
+/// Untrimmed, sensor-aligned planes for a validated mask index.
+pub(super) fn planes(
+    renderer: &CpuRenderer,
+    head: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    index: usize,
+    convert: Option<&OutputTransform<'_>>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<MaskPreview>> {
     let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
     let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
         return Ok(None);
@@ -191,21 +264,11 @@ pub fn render_mask_preview(
     let Some(values) = prepared.into_coverage() else {
         return Ok(None);
     };
-    let geometry = |img| apply_geometry(img, raw.metadata.orientation, settings);
     let (image, screen) = match original {
-        Some(image) => {
-            let image = geometry(image);
-            if is_cancelled(cancel) {
-                return Ok(None);
-            }
-            (image, Some(geometry(display)))
-        }
-        None => (geometry(display), None),
+        Some(image) => (image, Some(display)),
+        None => (display, None),
     };
-    if is_cancelled(cancel) {
-        return Ok(None);
-    }
-    let coverage = finish(values, mask, &head, raw, settings);
+    let coverage = effective(values, &settings.masks[index], &head);
     Ok((!is_cancelled(cancel)).then_some(MaskPreview {
         image,
         screen,

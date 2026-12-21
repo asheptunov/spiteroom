@@ -156,17 +156,14 @@ impl RpeApp {
         // The one gate for #245: a comparison shell reaches the renderer
         // only from Edit/Versions. See [`Self::comparison`].
         let compare = self.comparison();
-        // Comparison panes and interactive overlays use whole-frame coordinates.
-        // Keep both participants on their original matching render path.
-        let visible = if cropping
-            || self.mask_edit().is_some()
-            || compare.needs_before()
-            || self.preview_state.clip().any_visible()
-        {
-            None
-        } else {
-            self.preview_state.zoom().visible_window()
-        };
+        // Compare and clipping need whole-frame buffers. A native mask
+        // refinement uses the same visible rectangle as the photo.
+        let visible =
+            if cropping || compare.needs_before() || self.preview_state.clip().any_visible() {
+                None
+            } else {
+                self.preview_state.zoom().visible_window()
+            };
         self.preview_state.preview_mut().update(
             ctx,
             active_id,

@@ -331,7 +331,13 @@ pub(crate) fn sample_bilinear(
     out
 }
 
-fn sample_bilinear_scalar(values: &[f32], width: usize, height: usize, fx: f32, fy: f32) -> f32 {
+pub(crate) fn sample_bilinear_scalar(
+    values: &[f32],
+    width: usize,
+    height: usize,
+    fx: f32,
+    fy: f32,
+) -> f32 {
     let x0 = fx.floor();
     let y0 = fy.floor();
     let tx = fx - x0;
