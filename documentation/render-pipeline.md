@@ -252,8 +252,8 @@ aren't yet developed by this pipeline — see `ImageMetadata::is_renderable`.
 
 Stage ⑤ uses `color::WorkingSpace`. Process V1 pins `LinearSrgb` and its
 D65 white. The columns of the working RGB → XYZ matrix specify the scaled
-primaries and sum to the white point. White balance and exposure precede
-the camera transform. The optional look matrix and monochrome mix use
+primaries and sum to the white point. In V1, white balance and exposure
+precede the camera transform. The optional look matrix and monochrome mix use
 working RGB. Negative and over-range channels survive matrix conversion.
 After the highlight shoulder, `WorkingSpace::encode_srgb` handles clipping
 and the transfer curve. The V1 tone LUT and chroma adjustments continue
@@ -264,10 +264,12 @@ to operate in display sRGB.
 rendered output of a synthetic Bayer chart. This isolates color math
 from the accuracy of any particular camera profile.
 
-**Experimental wide-gamut math (#294).** `WorkingSpace::LinearProPhoto`
-provides linear ProPhoto (RIMM) primaries with a D50 white. It is available
-only to engine callers. Activating the new working space will need its
-own look calibration, parity measurements and process selection.
+**V2 Linear working space (#294).** Select `Profile::Linear` in V2, then call
+`settings.set_working_space(WorkingSpace::LinearProPhoto)`. This selects
+linear ProPhoto (RIMM) primaries with a D50 white in the ordinary renderer.
+Older settings retain linear sRGB. Changing profiles resets the selection.
+The Camera and Monochrome looks keep their calibrated coordinates. DCP
+profiles retain their own transforms and table domains.
 The native XYZ matrix follows the [ProPhoto primaries in CSS Color 4](https://www.w3.org/TR/css-color-4/#predefined-prophoto-rgb).
 The output matrix composes that transform, linear Bradford adaptation from
 D50 to the engine's existing D65, and the inverse sRGB matrix.
@@ -287,6 +289,38 @@ D50 to the engine's existing D65, and the inverse sRGB matrix.
   Luminances outside the display range go to black or white. This step
   follows any highlight rolloff. The final transfer function is sRGB.
 
+**V2 Linear with ProPhoto selected.** The split occurs after camera-space
+denoising and adaptive scene gain. White balance precedes the camera
+matrix. Spatial Dehaze measures and removes the veil in unexposed working
+RGB so local and global exposure use the same field. Multiply the global
+gain by each mask’s coverage-weighted linear gain, then apply highlight
+protection. A mask can pull an over-white channel back into range.
+
+Only D65 luminance indexes the interpolated tone LUT. Continue the curve
+at unit slope above diffuse white and add lifted blacks as neutral light.
+Saturation scales chroma about an equal-Y neutral. Reductions use a
+square-root estimate of the darkest channel’s distance to gray to slow
+its passage through the toe. Vibrance estimates saturation from ProPhoto
+channel spread. Local temperature, tint, hue, tone and color also act in
+these primaries. Masks blend signed float triples before gamut mapping.
+A local Noise or Adaptive tone change re-evaluates the affected source
+pixel with the same linear-light operations.
+
+At the SDR boundary the shared mapper rolls luminance above 0.825 and
+starts compressing chroma at 0.85 of the available range. It combines
+relative distances to the black and white faces using a fourth-power
+norm. This smooths the transition between limiting faces on bright,
+saturated colors. Global and masked grading and the
+display part of spatial Dehaze follow in sRGB. Range gates and Auto Mask
+sample the same mapped pre-local display values. The existing sharpening,
+ICC conversion, quantization, geometry and viewport paths remain shared.
+The working-space choice does not extend the sRGB input gamut of the
+output transform. No extra full-frame buffer holds ProPhoto pixels.
+
+Use `cargo test -p rpe-core --lib render::linear::` for signed colors,
+over-white mask recovery, coverage, grading, spatial Dehaze and native
+windows with a test output transform.
+
 **Headless ProPhoto trial (#294).** Call
 `render::wide::render_working(cpu, head, raw, settings, space, cancel)`
 twice on the same cached working image. `WorkingSpace::LinearSrgb` delegates
@@ -297,7 +331,8 @@ Both return `Result<Option<Trial>>` with an sRGB image on success and
 imported DCP profiles, Precision sharpening and Adaptive Dehaze. Positive
 AI denoise requires a matching full-resolution plate. Supply the head from
 `working_image_for_settings` for the selected demosaic method.
-There is no working-space preference in saved settings, catalogs or XMP.
+The headless trial itself remains per-call. Saved V2 Linear edits use the
+ordinary renderer described above.
 
 The trial reuses camera-space noise reduction, white balance, scene
 adjustments and exposure. For the matrix `T` from ProPhoto to linear sRGB,
