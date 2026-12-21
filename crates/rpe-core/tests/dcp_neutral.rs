@@ -73,6 +73,7 @@ fn loaded(neutral: [u16; 3], denominator: Option<u16>) -> (CpuRenderer, rpe_core
     let id = ProfileId::from_sha256([0x29; 32]);
     let profile = ResolvedProfile::new(id, p, input, &raw).unwrap();
     assert_eq!(profile.short_neutral_gains(), expected_gains);
+    assert_eq!(raw.short_neutral_gains(), expected_gains);
     let cpu = CpuRenderer {
         dcp: Some(profile.into()),
         ..Default::default()
@@ -177,4 +178,106 @@ fn profile_switches_keep_separate_scene_measurements_and_saved_camera_edits() {
             assert!(&cpu.render_working(&head, &raw, settings, None).unwrap() == expected);
         }
     }
+}
+
+#[test]
+fn builtin_upgrade_matches_unit_scale_for_as_shot_and_custom() {
+    for neutral in [[3000, 4096, 3500], [65535, 48000, 57400]] {
+        let (cpu, raw) = loaded(neutral, None);
+        let (_, reference) = loaded(neutral, neutral.iter().copied().max());
+        let label = reference.as_shot_temp_tint();
+        let (temperature, tint) = cpu.calibration.as_shot_wb_label(label.0, label.1);
+        for profile in [Profile::Camera, Profile::Linear, Profile::Monochrome] {
+            let mut s = DevelopSettings::default();
+            assert!(s.upgrade_process());
+            s.set_profile(profile);
+            let restored = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
+            for params in [RenderParams::full(), RenderParams::for_max_dim(&raw, 16)] {
+                let image = |input: &rpe_core::DecodedRaw, edit: &DevelopSettings| {
+                    cpu.render(input, edit, &params).unwrap().image
+                };
+                let expected = image(&reference, &restored);
+                assert!(expected.rgba.chunks_exact(4).any(|px| px[1] > 30));
+                assert_eq!(image(&raw, &restored), expected);
+                let mut custom = restored.clone();
+                custom.white_balance = WhiteBalance::Custom { temperature, tint };
+                assert_eq!(image(&raw, &custom), expected);
+                custom.white_balance = CUSTOM;
+                assert_eq!(image(&raw, &custom), image(&reference, &custom));
+            }
+        }
+    }
+}
+
+#[test]
+fn short_neutral_upgrade_and_undo_reuse_a_masked_native_head_without_stale_analysis() {
+    use rpe_core::{develop::Crop, render::viewport, Mask, MaskGeometry};
+    let neutral = [3, 4, 2];
+    let (cpu, raw) = loaded(neutral, None);
+    let (_, unit) = loaded(neutral, Some(4));
+    let (_, original) = loaded(neutral, Some(1));
+    let mut current = DevelopSettings::default();
+    current.upgrade_process();
+    current.set_adaptive_tone(true);
+    current.highlights = -70.;
+    current.shadows = 80.;
+    current.crop = Some(Crop {
+        x: 0.125,
+        y: 0.125,
+        width: 0.75,
+        height: 0.75,
+        angle: 0.,
+    });
+    let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+        start: [0.; 2],
+        end: [1.; 2],
+    });
+    mask.components[0].anchor = current.crop;
+    mask.adjustments.highlights = -20.;
+    mask.adjustments.shadows = 25.;
+    current.masks.push(mask);
+
+    let mut saved = current.clone();
+    saved.normalize_short_neutral = false;
+    let old = saved.to_json().unwrap();
+    assert!(!old.contains("normalize_short_neutral"));
+    let mut saved = DevelopSettings::from_json(&old).unwrap();
+    assert!(!saved.upgrade_process());
+    assert_eq!(saved.to_json().unwrap(), old);
+    let window = (3, 2, 15, 7);
+    let params = viewport::params(&raw, &current, window).unwrap();
+    let render = |head: &rpe_core::render::WorkingImage,
+                  raw: &rpe_core::DecodedRaw,
+                  settings: &DevelopSettings| {
+        viewport::render_checked(&cpu, head, raw, settings, window, None)
+            .unwrap()
+            .unwrap()
+    };
+    let fresh = |input: &rpe_core::DecodedRaw, settings: &DevelopSettings| {
+        let head = cpu
+            .working_image_for_settings(input, &params, settings, None)
+            .unwrap();
+        render(&head, input, settings)
+    };
+    let corrected = fresh(&unit, &current);
+    let legacy = fresh(&original, &saved);
+    assert_ne!(corrected, legacy);
+    for first in [&current, &saved] {
+        let head = cpu
+            .working_image_for_settings(&raw, &params, first, None)
+            .unwrap();
+        for s in [first, &saved, &current, &saved] {
+            let expected = if s.normalize_short_neutral {
+                &corrected
+            } else {
+                &legacy
+            };
+            assert_eq!(&render(&head, &raw, s), expected);
+        }
+    }
+    // A local profile has always normalized this neutral regardless of the flag.
+    for s in [&mut current, &mut saved] {
+        s.set_profile(Profile::Dcp(cpu.dcp.as_ref().unwrap().id()));
+    }
+    assert_eq!(fresh(&raw, &current), fresh(&raw, &saved));
 }

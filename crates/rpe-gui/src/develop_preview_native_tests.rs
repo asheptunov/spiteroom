@@ -116,7 +116,7 @@ fn short_neutral_tracks_the_accepted_source_through_proxy_pan_and_errors() {
             generation,
             result,
             finished,
-            short_white: Some((profile, gains)),
+            short_white: Some((selected, gains)),
             render_ms: 0.,
             denoise: DenoiseStatus::Off,
             status_only: false,
@@ -176,14 +176,21 @@ fn short_neutral_tracks_the_accepted_source_through_proxy_pan_and_errors() {
 fn short_neutral_seeds_custom_white_balance_in_both_interfaces() {
     use egui_kittest::kittest::Queryable;
     use rpe_core::{dcp::ProfileId, Profile, WhiteBalance};
-    for gallery in [false, true] {
+    for (gallery, profile) in [false, true].into_iter().flat_map(|gallery| {
+        [
+            Profile::Camera,
+            Profile::Linear,
+            Profile::Monochrome,
+            Profile::Dcp(ProfileId::from_sha256([7; 32])),
+        ]
+        .map(|profile| (gallery, profile))
+    }) {
         let path = Path::new("synthetic.dng");
         let (mut app, id) = crate::smoke_helpers::app_with_asset_path(path);
         let version = app.develop.working_version.unwrap();
-        let profile = ProfileId::from_sha256([7; 32]);
         let settings = app.develop.working_mut();
         settings.upgrade_process();
-        settings.set_profile(Profile::Dcp(profile));
+        settings.set_profile(profile);
         let gains = [1.03, 1., 1.13];
         let m = &app.asset(id).unwrap().metadata.color_matrix;
         let (t, tint) = rpe_core::color::estimate_temp_tint(m, gains);
@@ -216,10 +223,14 @@ fn short_neutral_seeds_custom_white_balance_in_both_interfaces() {
             h.state().develop.working().white_balance,
             WhiteBalance::AsShot
         );
-        h.state_mut()
-            .develop
-            .working_mut()
-            .set_profile(Profile::Camera);
+        // Changing from a local profile or restoring an older built-in edit
+        // must stop using the cached unit-scale gains immediately.
+        let edit = h.state_mut().develop.working_mut();
+        if matches!(profile, Profile::Dcp(_)) {
+            edit.set_profile(Profile::Camera);
+        } else {
+            edit.normalize_short_neutral = false;
+        }
         assert_eq!(
             crate::ui_dcp::as_shot_gains(h.state(), id),
             Some([2., 1., 1.7])

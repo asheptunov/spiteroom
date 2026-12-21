@@ -10,6 +10,7 @@ mod transform;
 pub(crate) use binding::NormalizedWhite;
 pub use binding::{ProfileId, ResolvedProfile};
 pub use mapping::PreparedProfile;
+pub(crate) use transform::short_neutral;
 pub use transform::{CameraInput, CameraTransform, CameraWhite};
 
 use std::io::Read;

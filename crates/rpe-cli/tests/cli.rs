@@ -234,6 +234,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().signed_luminance);
     assert!(settings().match_xtrans_preview);
     assert!(settings().smooth_camera_highlights);
+    assert!(settings().normalize_short_neutral);
     assert_eq!(settings(), expected);
     rpe(&db)
         .args(["develop", "show", &id.to_string()])
@@ -245,6 +246,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     // Reasserting an old edit while changing another slider must not upgrade it.
     use rpe_core::AdaptiveToneVersion as Rev;
     expected.smooth_camera_highlights = false;
+    expected.normalize_short_neutral = false;
     for revision in [
         Rev::LocalContrast,
         Rev::LocalContrastV2,
@@ -285,6 +287,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     expected.set_adaptive_tone(true);
     assert_eq!(settings(), expected);
     assert!(!settings().smooth_camera_highlights);
+    assert!(!settings().normalize_short_neutral);
 }
 
 #[test]

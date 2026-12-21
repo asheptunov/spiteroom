@@ -2369,12 +2369,16 @@ impl<'a> DisplayPipeline<'a> {
         let calib = &renderer.calibration;
         let mut look = BaseLook::for_profile(settings.profile, calib);
         // A renderer can retain its profile while undo or comparison shows
-        // a built-in look. Keep the original rawler coefficients there.
+        // a built-in look. Use the neutral selected by that edit.
         let selected = renderer
             .dcp
             .as_deref()
             .filter(|_| matches!(settings.profile, Profile::Dcp(_)));
-        let normalized = selected.and_then(|p| p.short_white.as_ref());
+        let normalized = if crate::develop::uses_builtin_short_neutral(settings) {
+            raw.as_shot_estimate.short_white.as_ref()
+        } else {
+            selected.and_then(|p| p.short_white.as_ref())
+        };
         let mut wb = effective_wb(raw, settings, calib, normalized);
         let dcp = if let Profile::Dcp(id) = settings.profile {
             if settings.process_version != ProcessVersion::V2 {

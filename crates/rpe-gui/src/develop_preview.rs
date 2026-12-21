@@ -105,7 +105,7 @@ struct Request {
 /// both tagged with the same `generation`.
 struct Response {
     generation: u64,
-    short_white: Option<(rpe_core::dcp::ProfileId, [f32; 3])>,
+    short_white: Option<(rpe_core::Profile, [f32; 3])>,
     result: Result<native::Frame, String>,
     /// Wall-clock time of the render pass that produced this response (the
     /// settings-dependent tail only, not decode), for the debug overlay.

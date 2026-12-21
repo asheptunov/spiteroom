@@ -23,7 +23,7 @@ impl Frame {
 #[derive(Default)]
 pub(super) struct View {
     rendered_generation: Option<u64>,
-    pub(super) short_white: Option<(rpe_core::dcp::ProfileId, [f32; 3])>,
+    pub(super) short_white: Option<(rpe_core::Profile, [f32; 3])>,
     pub(super) geometry: Option<(egui::Vec2, Option<rpe_core::Crop>)>,
     base: Option<u64>,
     patch: Option<Patch>,

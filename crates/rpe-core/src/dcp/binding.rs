@@ -61,14 +61,14 @@ impl From<ProfileId> for String {
 /// Keep the as-shot gains and their CCT anchor on the same scale. DNG
 /// neutral coordinates are relative, so use peak-normalized reciprocals
 /// before applying any absolute thresholds in scene analysis or custom WB.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct NormalizedWhite {
     pub gains: [f32; 3],
     pub estimate: (f32, f32),
 }
 
 impl NormalizedWhite {
-    fn new(gains: [f32; 3], metadata: &ImageMetadata) -> Self {
+    pub(crate) fn new(gains: [f32; 3], metadata: &ImageMetadata) -> Self {
         Self {
             gains,
             estimate: crate::color::estimate_temp_tint(&metadata.color_matrix, gains),
