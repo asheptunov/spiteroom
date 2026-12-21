@@ -4,6 +4,8 @@ use super::*;
 use crate::v2::{icon, toggle};
 use egui::{RichText, Ui};
 
+#[path = "ui_mask_children.rs"]
+mod children;
 type Subject = Option<(AssetId, PathBuf)>;
 
 pub(super) fn list(
@@ -35,7 +37,7 @@ pub(super) fn list(
             if let Some((asset, path)) = subject {
                 ui.menu_button("AI Select", |ui| {
                     crate::v2::menu(ui);
-                    ui.small("First use downloads a model.");
+                    crate::ui_progress::mask_info(ui);
                     for ai in subject_select::AiTarget::GALLERY {
                         if ui
                             .add_enabled(!app.subject.is_busy(), egui::Button::new(ai.label()))
@@ -64,12 +66,6 @@ pub(super) fn list(
             }
         });
     }
-    if let Some(status) = app.subject.status() {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(status);
-        });
-    }
     if let Some(err) = &app.subject_error {
         ui.colored_label(ui.visuals().error_fg_color, err);
     }
@@ -89,6 +85,7 @@ pub(super) fn list(
     let drag_id = key.with("reorder");
     let mut drag = ui.data(|d| d.get_temp::<usize>(drag_id));
     let mut target = None;
+    let mut child = None;
     let pointer = ui.ctx().pointer_latest_pos();
     ui.spacing_mut().scroll.floating_allocated_width = 15.;
     egui::ScrollArea::vertical()
@@ -101,7 +98,7 @@ pub(super) fn list(
                 let mask = &app.develop.working().masks[index];
                 let title = format!("{} · {}", index + 1, mask_kind_label(mask));
                 let inverted = mask.invert;
-                ui.push_id(index, |ui| {
+                let group = ui.push_id(index, |ui| {
                     let row = ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.;
                         ui.set_min_height(40.);
@@ -209,8 +206,15 @@ pub(super) fn list(
                         {
                             invert(app, index);
                         }
+                        let key = egui::Id::new("mask eye preview");
+                        let opacity = ui.opacity();
+                        if ui.data(|d| d.get_temp::<usize>(key)) == Some(index) {
+                            ui.set_opacity(1.);
+                        }
                         let eye = icon(ui, &format!("Hold to hide mask {}", index + 1), "eye");
+                        ui.set_opacity(opacity);
                         if eye.is_pointer_button_down_on() {
+                            ui.data_mut(|d| d.insert_temp(key, index));
                             app.enter_mask_mode();
                             held = Some(index);
                         }
@@ -253,7 +257,9 @@ pub(super) fn list(
                             );
                         }
                     }
+                    children::rows(app, ui, index, &mut child);
                 });
+                children::drop_zone(ui, &group.response, index, &mut child);
             }
         });
     if let Some(from) = drag {
@@ -294,6 +300,9 @@ pub(super) fn list(
             .show(ui, |ui| {
                 app.masking_active_mask_editor(ui, index, subject, app.subject.is_busy(), action);
             });
+    }
+    if let Some(command) = child {
+        children::apply(app, command);
     }
     if let Some(edit) = app.mask_edit_mut() {
         if edit.review.hover != hover || edit.review.held != held {

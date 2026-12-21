@@ -199,6 +199,78 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
         app.status = "Copy edits from a photo first.".into();
     }
 }
+const SECTIONS: &[&str] = &["Light", "Color", "Detail", "Crop and rotate", "Masks"];
+
+fn group(label: &str) -> &'static str {
+    match label {
+        "Exposure" | "Contrast" | "Highlights" | "Shadows" | "Whites" | "Blacks"
+        | "Adaptive tone" => "Light",
+        "Profile" | "White balance" | "Vibrance" | "Saturation" | "Color grading" | "Dehaze" => {
+            "Color"
+        }
+        "Sharpening" | "Manual noise reduction" | "AI noise reduction" | "Recover fine detail" => {
+            "Detail"
+        }
+        "Crop and straighten" | "Orientation" => "Crop and rotate",
+        "Masks and local edits" => "Masks",
+        _ => unreachable!("all copy settings must have a section"),
+    }
+}
+
+fn group_bits(title: &str) -> u32 {
+    LABELS
+        .iter()
+        .enumerate()
+        .filter(|(_, label)| group(label) == title)
+        .fold(0, |bits, (i, _)| bits | (1 << i))
+}
+
+fn toggle_group(ui: &mut Ui, selected: &mut u32, bits: u32, label: &str) {
+    let mut on = *selected & bits == bits;
+    if v2::toggle(ui, &mut on, label).changed() {
+        if on {
+            *selected |= bits;
+        } else {
+            *selected &= !bits;
+        }
+    }
+}
+
+fn copy_section(ui: &mut Ui, title: &str, selected: &mut u32) {
+    let bits = group_bits(title);
+    let before = *selected;
+    let mut header = before;
+    v2::section_action(
+        ui,
+        title,
+        false,
+        |ui| {
+            let width = (ui.available_width() - 34.).max(54.);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 34.),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    let total = bits.count_ones();
+                    let count = (bits & header).count_ones();
+                    toggle_group(ui, &mut header, bits, &format!("{count} of {total}"));
+                },
+            );
+        },
+        |ui| {
+            for (i, label) in LABELS.iter().enumerate() {
+                let bit = 1 << i;
+                if bits & bit != 0 {
+                    toggle_group(ui, selected, bit, label);
+                }
+            }
+        },
+    );
+    // The header is painted after the body. Apply only a header click.
+    if header != before {
+        *selected = header;
+    }
+}
+
 pub(crate) fn dialog(ctx: &Context) {
     let Some(mut r) = ctx.data(|d| d.get_temp::<Recipe>(draft())) else {
         return;
@@ -218,16 +290,18 @@ pub(crate) fn dialog(ctx: &Context) {
             ui.weak("Only V2 photos from a matching camera can use this profile.");
         }
         egui::ScrollArea::vertical()
-            .max_height((ctx.content_rect().height() - 210.).clamp(85., 480.))
+            .max_height((ctx.content_rect().height() - 260.).clamp(85., 480.))
             .show(ui, |ui| {
-                for (i, label) in LABELS.iter().enumerate() {
-                    let bit = 1 << i;
-                    let mut on = r.selected & bit != 0;
-                    if v2::toggle(ui, &mut on, *label).changed() {
-                        r.selected ^= bit;
-                    }
+                for &title in SECTIONS {
+                    copy_section(ui, title, &mut r.selected);
                 }
             });
+        toggle_group(
+            ui,
+            &mut r.selected,
+            (1 << LABELS.len()) - 1,
+            "Select all edits",
+        );
         ui.horizontal(|ui| {
             cancel |= ui.button("Cancel").clicked();
             copy = ui

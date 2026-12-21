@@ -238,6 +238,7 @@ impl RpeApp {
                     },
                     |ui| {
                         crate::v2::menu(ui);
+                        crate::ui_progress::mask_info(ui);
                         for ai in subject_select::AiTarget::ALL {
                             if ui
                                 .add_enabled(!subject_busy, egui::Button::new(ai.label()))

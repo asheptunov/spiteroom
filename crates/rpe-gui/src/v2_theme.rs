@@ -7,6 +7,32 @@ use std::sync::Arc;
 
 type Classic = (ThemePreference, Arc<Style>, f32);
 
+#[cfg(all(test, debug_assertions))]
+#[test]
+fn reflow_does_not_draw_debug_outlines_across_workspace_switches() {
+    let ctx = Context::default();
+    let frame = |n: usize| {
+        let out = ctx.run_ui(Default::default(), |ui| {
+            let rect = egui::Rect::from_min_size(egui::pos2(50., 50.), vec2(99., 33.));
+            ui.interact(rect, Id::new(("scope", n)), egui::Sense::hover());
+        });
+        out.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.color == Color32::RED && r.stroke.width == 2.)
+        })
+    };
+    // Positive control reproduces egui's warning with a new scope in one slot.
+    frame(0);
+    assert!(frame(1));
+    crate::configure_egui(&ctx);
+    for (n, gallery) in [false, true, false].into_iter().enumerate() {
+        super::enable(&ctx, gallery);
+        assert!(!frame(n + 2));
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            assert!(!ctx.style_of(theme).debug.warn_if_rect_changes_id);
+        }
+    }
+}
+
 pub(super) fn switch(ctx: &Context, gallery: bool) {
     let key = Id::new("classic appearance");
     if gallery {

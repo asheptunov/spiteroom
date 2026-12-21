@@ -48,7 +48,7 @@ fn dcp_worker_reuses_the_head_but_checks_profiles_for_each_edit() {
             mask_overlay: Some(0),
             cancel: Arc::new(AtomicBool::new(false)),
             retry_ai: false,
-            download_ai: false,
+            download_ai: None,
             cancel_ai: false,
         })
         .unwrap();
@@ -199,7 +199,7 @@ fn edge_demosaic_replaces_cached_heads_and_keeps_ai_input_standard() {
         mask_overlay: None,
         cancel: Arc::new(AtomicBool::new(false)),
         retry_ai: false,
-        download_ai: false,
+        download_ai: None,
         cancel_ai: false,
     };
     req.settings.upgrade_process();
@@ -493,7 +493,7 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
                 mask_overlay: None,
                 cancel: cancel.clone(),
                 retry_ai: false,
-                download_ai: false,
+                download_ai: None,
                 cancel_ai: false,
             })
             .unwrap();
@@ -595,7 +595,7 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         mask_overlay,
         cancel: Arc::new(AtomicBool::new(false)),
         retry_ai: false,
-        download_ai: false,
+        download_ai: None,
         cancel_ai: false,
     };
 
@@ -873,6 +873,7 @@ fn pending_uncrop_cannot_mislabel_an_already_cropped_refinement() {
     );
     let texture = preview.texture_for(ID, 1, path).unwrap();
     assert_eq!(preview.shown_crop_for(texture.id()), Some(crop));
+    assert!(native::comparison_texture(&preview).is_none());
     assert_eq!(preview.shown_crop_for(egui::TextureId::User(92)), None);
     assert!(preview.is_rendering());
 }

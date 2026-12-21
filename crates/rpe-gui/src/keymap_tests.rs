@@ -10,6 +10,7 @@ fn action_strings_round_trip() {
         Action::CropFlipRatio,
         Action::EnterCropMode,
         Action::ToggleMaskMode,
+        Action::FinishMask,
         Action::NavigatePrevious,
         Action::NavigateNext,
         Action::ZoomIn,
@@ -782,4 +783,14 @@ fn saved_config_records_the_current_schema() {
 fn rejects_a_malformed_schema_marker() {
     let err = Keymap::from_config("schema = later\n").expect_err("schema must be a number");
     assert!(err.contains("schema"), "{err}");
+}
+
+#[test]
+fn finish_mask_defaults_to_enter_without_overriding_old_keymaps() {
+    let press =
+        |map: &Keymap| map.actions_for(InputContext::Develop, Modifiers::NONE, |k| k == Key::Enter);
+    assert_eq!(press(&Keymap::default()), [Action::FinishMask]);
+    let custom = config_at_schema(4, &[("develop.rate-3", "Enter")]);
+    let km = Keymap::from_config(&custom).expect("preserve existing Enter binding");
+    assert_eq!(press(&km), [Action::Rate(3)]);
 }

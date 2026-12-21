@@ -17,13 +17,19 @@ pub(crate) fn section_action(
     let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), egui::Sense::hover());
     let clip = ui.clip_rect();
     let mut bottom = slot.bottom();
-    state.show_body_unindented(ui, |ui| {
+    let shown = state.show_body_unindented(ui, |ui| {
         let mut bounds = ui.clip_rect();
         bounds.min.y = bounds.min.y.max(clip.top() + slot.height());
         ui.set_clip_rect(bounds);
         body(ui);
         bottom = ui.min_rect().bottom();
     });
+    // show_body_unindented consumes one child slot until the closing
+    // animation finishes. Reserve it while closed so the header action
+    // and every subsequent control retain their IDs and keyboard focus.
+    if shown.is_none() {
+        ui.skip_ahead_auto_ids(1);
+    }
     let shift = (clip.top() - slot.top()).clamp(0., (bottom - slot.bottom()).max(0.));
     let rect = slot.translate(vec2(0., shift));
     // Allocate the same child IDs even when the animated panel clips the header.

@@ -22,55 +22,23 @@ impl Frame {
 
 #[derive(Default)]
 pub(super) struct View {
+    rendered_generation: Option<u64>,
     pub(super) geometry: Option<(egui::Vec2, Option<rpe_core::Crop>)>,
     base: Option<u64>,
     patch: Option<Patch>,
     sharpening_mask: bool,
 }
 
-/// While a photo render is in flight the visible texture can still be the
-/// sharpening mask, even after the user has released the slider.
-pub(crate) fn showing_sharpening_mask(preview: &LivePreview) -> bool {
-    preview.native.sharpening_mask
-}
+#[path = "develop_preview_display.rs"]
+mod display;
+pub(crate) use display::{
+    comparison_texture, owns_texture, paint, patch_for, showing_sharpening_mask,
+};
 
 pub(crate) struct Patch {
     pub(crate) texture: TextureHandle,
     pub(crate) img: RenderedImage,
     window: Window,
-}
-
-/// Map both the picker and the painter through the exact same image rect.
-/// Verify the base texture too, so an embedded JPEG cannot inherit a patch.
-pub(crate) fn patch_for(
-    preview: &LivePreview,
-    base: egui::TextureId,
-    photo: egui::Rect,
-) -> Option<(&Patch, egui::Rect)> {
-    if preview.texture.as_ref()?.id() != base || preview.shown.is_none() {
-        return None;
-    }
-    let patch = preview.native.patch.as_ref()?;
-    let scale = photo.size() / preview.native.geometry?.0;
-    let (x, y, w, h) = patch.window;
-    Some((
-        patch,
-        egui::Rect::from_min_size(
-            photo.min + scale * egui::vec2(x as f32, y as f32),
-            scale * egui::vec2(w as f32, h as f32),
-        ),
-    ))
-}
-
-pub(crate) fn paint(
-    ui: &egui::Ui,
-    preview: &LivePreview,
-    base: egui::TextureId,
-    photo: egui::Rect,
-) {
-    if let Some((patch, rect)) = patch_for(preview, base, photo) {
-        egui::Image::new(&patch.texture).paint_at(ui, rect);
-    }
 }
 
 impl RequestKey {
@@ -330,6 +298,7 @@ impl LivePreview {
                     (width, height),
                 )) => {
                     self.native.patch = None;
+                    self.native.rendered_generation = Some(resp.generation);
                     self.native.sharpening_mask =
                         self.requested.as_ref().is_some_and(|key| key.sharpen_mask);
                     // The fit worker can finish after this poll but before

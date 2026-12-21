@@ -1,9 +1,4 @@
-//! `impl RpeApp` methods for the per-frame UI driver: top-level ui, key handling and debug overlay.
-//!
-//! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
-//! privacy, split out only to keep any one file and `impl` block under the
-//! architecture budgets.
-
+//! Frame, input and debug overlay dispatch for RpeApp.
 use std::time::Instant;
 
 use super::*;
@@ -24,8 +19,7 @@ impl RpeApp {
             || self.develop.process_prompt.is_some()
             || crate::transfer::open(&ctx)
             || screen
-            || gallery
-                && (self.import_flow.overlay.is_some() || self.overlays.delete_prompt.is_some());
+            || gallery && self.overlays.delete_prompt.is_some();
         if !modal
             && !(gallery
                 && ctx.input(|i| i.key_pressed(egui::Key::Escape))
@@ -67,11 +61,11 @@ impl RpeApp {
         }
         if !gallery {
             self.top_bar(ui);
+            crate::ui_preview_choice::toast(self, &ctx);
+        } else if !modal {
+            crate::ui_progress::show(self, &ctx);
         }
         self.update_toast_ui(&ctx);
-        if !gallery {
-            crate::ui_preview_choice::toast(self, &ctx);
-        }
         self.support_flow
             .panic_recovery
             .ui(&ctx, &mut self.status, !screen);
@@ -240,6 +234,19 @@ impl RpeApp {
                     self.set_develop_tool_mode(target);
                 }
                 Action::ToggleMaskMode => self.toggle_mask_mode(),
+                Action::FinishMask => {
+                    if self.mask_edit().is_some_and(|e| {
+                        e.review.rename.is_none()
+                            && !e.painting
+                            && e.handle_drag.is_none()
+                            && e.body_drag.is_none()
+                    }) && !egui::Popup::is_any_open(ctx)
+                        && !ctx.any_popup_open()
+                    {
+                        self.exit_mask_mode();
+                        v2_glass::dismiss(ctx, v2_glass::Side::Masks);
+                    }
+                }
                 Action::NavigatePrevious => self.navigate(-1),
                 Action::NavigateNext => self.navigate(1),
                 Action::ZoomIn => self.preview_state.zoom_mut().zoom_by(zoom::KEY_STEP, None),
@@ -285,13 +292,14 @@ impl RpeApp {
                 Action::InterfaceLarger if !v2::enabled(ctx) => {
                     self.preview_state.zoom_mut().zoom_by(zoom::KEY_STEP, None)
                 }
-                Action::ToggleDebugOverlay | Action::InterfaceLarger | Action::InterfaceSmaller => {
-                }
-                Action::OpenImport => {}
-                Action::CheckForUpdates => {}
-                Action::SelectAll => {}
-                Action::DeletePhotos => {}
-                Action::FocusTagField => {}
+                Action::ToggleDebugOverlay
+                | Action::InterfaceLarger
+                | Action::InterfaceSmaller
+                | Action::OpenImport
+                | Action::CheckForUpdates
+                | Action::SelectAll
+                | Action::DeletePhotos
+                | Action::FocusTagField => {}
             }
         }
 

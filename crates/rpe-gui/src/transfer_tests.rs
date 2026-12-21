@@ -251,3 +251,15 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     paste(&local, &mut dst);
     assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV4);
 }
+
+#[test]
+fn copy_sections_cover_every_setting_once() {
+    let mut seen = 0;
+    for &title in SECTIONS {
+        let bits = group_bits(title);
+        assert_ne!(bits, 0);
+        assert_eq!(seen & bits, 0);
+        seen |= bits;
+    }
+    assert_eq!(seen, (1 << LABELS.len()) - 1);
+}

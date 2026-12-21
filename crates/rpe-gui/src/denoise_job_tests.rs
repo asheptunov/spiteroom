@@ -30,9 +30,9 @@ fn missing_model_requires_explicit_download_and_cancel_stays_canceled() {
     cache.cancel();
     cache.state_for(true);
     assert_eq!(cache.status, DenoiseStatus::Canceled);
-    cache.retry(false);
+    cache.retry(None);
     assert_eq!(cache.status, DenoiseStatus::NeedsDownload);
-    cache.retry(true);
+    cache.retry(Some(crate::denoise_job::Download::Model));
     assert!(cache.needs_head());
     cache.state_for(false);
     assert_eq!(cache.status, DenoiseStatus::Off);
@@ -100,8 +100,8 @@ fn shared_native_permit_waits_without_allocating_another_photo_and_releases_on_d
     let (mut first, _first_dir) = cache();
     let (mut second, _second_dir) = cache();
     second.gate = first.gate.clone();
-    first.retry(true);
-    second.retry(true);
+    first.retry(Some(crate::denoise_job::Download::Model));
+    second.retry(Some(crate::denoise_job::Download::Model));
     assert!(first.needs_head() && second.needs_head());
     first.gate.store(true, Ordering::Release);
     let permit = Permit(first.gate.clone());

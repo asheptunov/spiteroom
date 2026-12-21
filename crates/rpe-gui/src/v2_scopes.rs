@@ -70,8 +70,11 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
             .max(42.),
     );
     let mut swap = None;
+    let panel = ui.id();
     let mut draw = |ui: &mut Ui, i: usize| {
-        ui.push_id(i, |ui| {
+        // push_id salts the auto ID with the current slot. Anchor the
+        // entire subtree to the scope when its row or column changes.
+        ui.scope_builder(egui::UiBuilder::new().id(panel.with(("scope", i))), |ui| {
             if n > 1 {
                 let r = ui
                     .add(

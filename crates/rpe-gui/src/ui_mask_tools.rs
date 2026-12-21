@@ -48,9 +48,26 @@ impl RpeApp {
                 "Keep strokes inside edges by matching the color under the brush center",
             );
         } else {
-            ui.small("Drag the handles on the photo to position it.");
             match &mut self.develop.working_mut().masks[idx].components[ci].geometry {
-                MaskGeometry::Radial { feather, .. } => {
+                MaskGeometry::Linear { start, end } => {
+                    let delta = egui::Pos2::from(*end) - egui::Pos2::from(*start);
+                    let mut width = delta.length();
+                    let mut angle = (-delta.x).atan2(delta.y).to_degrees();
+                    changed |= slider(ui, "Gradient width", &mut width, 0.001..=2., 0.3, fine);
+                    changed |= slider(ui, "Mask angle", &mut angle, -180.0..=180., 0., fine);
+                    if changed {
+                        set_gradient(start, end, width, angle);
+                    }
+                }
+                MaskGeometry::Radial {
+                    feather,
+                    radius,
+                    angle,
+                    ..
+                } => {
+                    changed |= slider(ui, "Radius X", &mut radius[0], 0.001..=2., 0.3, fine);
+                    changed |= slider(ui, "Radius Y", &mut radius[1], 0.001..=2., 0.3, fine);
+                    changed |= slider(ui, "Mask angle", angle, -180.0..=180., 0., fine);
                     changed |= slider(ui, "Feather", feather, 0.0..=1.0, 0.5, fine);
                 }
                 MaskGeometry::Rect { feather, .. } => {
@@ -62,6 +79,24 @@ impl RpeApp {
 
         changed
     }
+}
+
+fn set_gradient(start: &mut [f32; 2], end: &mut [f32; 2], width: f32, angle: f32) {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    for (axis, dir) in [-sin, cos].into_iter().enumerate() {
+        let center = (start[axis] + end[axis]) * 0.5;
+        let offset = dir * width * 0.5;
+        start[axis] = center - offset;
+        end[axis] = center + offset;
+    }
+}
+
+#[test]
+fn linear_controls_keep_gradient_midpoint() {
+    let (mut a, mut b) = ([0.3, 0.1], [0.3, 0.5]);
+    set_gradient(&mut a, &mut b, 0.8, 90.);
+    assert!((a[0] - 0.7).abs() < 1e-5 && (b[0] + 0.1).abs() < 1e-5);
+    assert!((a[1] - 0.3).abs() < 1e-5 && (b[1] - 0.3).abs() < 1e-5);
 }
 
 pub(super) fn refine(ui: &mut egui::Ui, slot: &mut Option<RangeMask>, fine: bool) -> bool {

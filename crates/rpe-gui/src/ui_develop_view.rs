@@ -1,9 +1,4 @@
-//! `impl RpeApp` methods for the develop view shell and scroll-zoom.
-//!
-//! A `#[path]` sibling of `main.rs` (see #386): same compilation unit, same
-//! privacy, split out only to keep any one file and `impl` block under the
-//! architecture budgets.
-
+//! Develop view, embedded preview framing and scroll zoom.
 use std::time::Instant;
 
 use super::*;
@@ -243,13 +238,12 @@ impl RpeApp {
             .preview()
             .texture_for(active_id, version, &path)
             .cloned()
-            .or_else(|| fallback.clone());
+            .or(fallback);
+        // An embedded JPEG has no edits and would be stretched into the
+        // cropped rectangle. Only After has an embedded-preview framing pass.
         let before_tex = compare.needs_before().then(|| {
-            self.preview_state
-                .before_preview()
-                .texture_for(active_id, version, &path)
+            crate::develop_preview::native::comparison_texture(self.preview_state.before_preview())
                 .cloned()
-                .or_else(|| fallback.clone())
         });
 
         let area = ui.max_rect();
@@ -260,9 +254,16 @@ impl RpeApp {
                 .full_size_for(active_id, version, &path)
                 .or_else(|| {
                     self.asset(active_id).map(|asset| {
-                        let full = asset_preview_full_size(asset);
+                        let mut full = asset_preview_full_size(asset);
                         if gallery && !cropping {
-                            if let Some(c) = self.develop.working().crop {
+                            let recipe = self.develop.working();
+                            if recipe
+                                .orientation
+                                .is_some_and(Orientation::swaps_dimensions)
+                            {
+                                full = egui::vec2(full.y, full.x);
+                            }
+                            if let Some(c) = recipe.crop {
                                 return full * egui::vec2(c.width, c.height);
                             }
                         }

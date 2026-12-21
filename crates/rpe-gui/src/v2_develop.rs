@@ -136,14 +136,6 @@ pub(crate) fn comparison_controls(app: &mut RpeApp, ui: &mut Ui) {
             app.toggle_before();
         }
     }
-    if app.comparison().shell == ComparisonShell::Wipe {
-        ui.spacing_mut().slider_width = ui.available_width();
-        ui.add(
-            egui::Slider::new(&mut app.preview_state.before_after_mut().wipe, 0.0..=1.)
-                .show_value(false),
-        )
-        .on_hover_text("Move comparison divider");
-    }
 }
 
 fn editor(app: &mut RpeApp, id: AssetId, side: Side, ui: &mut Ui) {

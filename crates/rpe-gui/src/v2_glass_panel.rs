@@ -59,7 +59,7 @@ pub(super) fn show(
         ),
         Side::Top => (388., Align2::CENTER_TOP, vec2(0., -23.)),
         Side::Right => (408., Align2::RIGHT_CENTER, vec2(-42., 0.)),
-        Side::Add => (300., Align2::CENTER_BOTTOM, vec2(0., 23.)),
+        Side::Add => (210., Align2::CENTER_BOTTOM, vec2(0., 23.)),
         Side::Bottom => (
             520.,
             Align2::CENTER_BOTTOM,
@@ -112,7 +112,16 @@ pub(super) fn show(
                 .unwrap_or(button);
             ui.set_clip_rect(ui.clip_rect().intersect(expanding(last).shrink(6.)));
         }
-        ui.set_opacity(t * t);
+        let peeking = side == Side::Masks && {
+            let key = Id::new("mask eye preview");
+            if ctx.input(|i| i.pointer.primary_down()) {
+                ctx.data(|d| d.get_temp::<usize>(key).is_some())
+            } else {
+                ctx.data_mut(|d| d.remove::<usize>(key));
+                false
+            }
+        };
+        ui.set_opacity(if peeking { 0. } else { t * t });
         let response = egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             ui.set_width(w);
             ui.set_max_height(h);
@@ -190,7 +199,7 @@ pub(super) fn show(
         });
         let floating = side.direction() == Side::Right
             && ctx.data_mut(|d| d.get_temp::<bool>(key().with("float")).unwrap_or(false));
-        if !floating {
+        if !floating && !peeking {
             let full = response.response.rect;
             ctx.data_mut(|d| d.insert_temp(id.with("bounds"), full));
             let rect = expanding(full);

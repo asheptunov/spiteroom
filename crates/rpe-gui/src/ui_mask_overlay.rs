@@ -11,7 +11,7 @@ pub(crate) struct MaskReview {
     pub(crate) rename: Option<(usize, String)>,
     pub(crate) rotation: Option<f32>,
     proxy: Option<(usize, TextureHandle)>,
-    thumbnails: Vec<Option<TextureHandle>>,
+    thumbnails: std::collections::HashMap<(usize, Option<usize>), TextureHandle>,
 }
 impl MaskReview {
     pub(crate) fn invalidate(&mut self) {
@@ -87,22 +87,27 @@ pub(crate) fn paint_proxy(app: &mut RpeApp, ui: &Ui, idx: usize, image: Rect) {
 }
 
 pub(super) fn thumbnail(app: &mut RpeApp, ui: &Ui, idx: usize, rect: Rect) {
+    thumbnail_for(app, ui, idx, None, rect)
+}
+
+pub(super) fn thumbnail_for(
+    app: &mut RpeApp,
+    ui: &Ui,
+    idx: usize,
+    component: Option<usize>,
+    rect: Rect,
+) {
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let key = ui.id().with(("inactive mask", idx));
+    let key = ui.id().with(("inactive mask", idx, component));
     let generation = key.with((
         app.develop.working_id,
         app.develop.working_version,
         app.preview_state.preview().shown_generation(),
     ));
     let cached = match app.mask_edit() {
-        Some(edit) => edit
-            .review
-            .thumbnails
-            .get(idx)
-            .and_then(Option::as_ref)
-            .cloned(),
+        Some(edit) => edit.review.thumbnails.get(&(idx, component)).cloned(),
         None => ui.ctx().data(|d| {
             d.get_temp::<(egui::Id, TextureHandle)>(key)
                 .and_then(|(id, tex)| (id == generation).then_some(tex))
@@ -113,8 +118,14 @@ pub(super) fn thumbnail(app: &mut RpeApp, ui: &Ui, idx: usize, rect: Rect) {
         None => {
             let working = app.develop.working();
             let size = crate::ui_preview::photo_rect(ui.ctx()).map_or(rect.size(), |r| r.size());
+            let mask = &working.masks[idx];
+            let solo = component.map(|c| {
+                let mut solo = Mask::from_geometry(empty_brush_geometry());
+                solo.components[0] = mask.components[c].clone();
+                solo
+            });
             let image = coverage(
-                &working.masks[idx],
+                solo.as_ref().unwrap_or(mask),
                 size,
                 working.crop.unwrap_or_default(),
                 68.,
@@ -131,10 +142,7 @@ pub(super) fn thumbnail(app: &mut RpeApp, ui: &Ui, idx: usize, rect: Rect) {
             );
             if let Some(edit) = app.mask_edit_mut() {
                 let cache = &mut edit.review.thumbnails;
-                if cache.len() <= idx {
-                    cache.resize(idx + 1, None);
-                }
-                cache[idx] = Some(tex.clone());
+                cache.insert((idx, component), tex.clone());
             } else {
                 ui.ctx()
                     .data_mut(|d| d.insert_temp(key, (generation, tex.clone())));

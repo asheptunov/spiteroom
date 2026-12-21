@@ -67,7 +67,7 @@ pub(super) fn export_plate(
     };
     run_job(
         dir,
-        false,
+        None,
         Arc::new(AtomicBool::new(false)),
         (head.camera_rgb(), dims, DenoiseColor::new(metadata)),
         gate,
@@ -76,12 +76,19 @@ pub(super) fn export_plate(
     .map_err(|failure| format!("{} Check Denoise in Develop.", failure.reason))
 }
 
+/// An explicit foreground action authorizes only the requested files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Download {
+    Model,
+    Acceleration,
+}
+
 pub(super) struct DenoiseCache {
     pub status: DenoiseStatus,
     pub plate: Option<AiPlate>,
     job: Option<Job>,
     dir: PathBuf,
-    download: bool,
+    download: Option<Download>,
     model_stamp: Vec<(u64, Option<std::time::SystemTime>)>,
     pub(crate) gate: Arc<DenoiseGate>,
     #[cfg(test)]
@@ -94,7 +101,7 @@ impl Default for DenoiseCache {
             plate: None,
             job: None,
             dir: denoise_store::models_dir(),
-            download: false,
+            download: None,
             model_stamp: Vec::new(),
             gate: Arc::new(DenoiseGate::default()),
             #[cfg(test)]
@@ -123,7 +130,7 @@ impl DenoiseCache {
         } else if self.plate.is_some() {
             self.status = DenoiseStatus::Applied;
         } else if self.status == DenoiseStatus::Off {
-            self.status = if denoise_store::present(&self.dir) || self.download {
+            self.status = if denoise_store::present(&self.dir) || self.download.is_some() {
                 DenoiseStatus::Pending
             } else {
                 DenoiseStatus::NeedsDownload
@@ -134,7 +141,7 @@ impl DenoiseCache {
         self.job.is_none()
             && !self.gate.load(Ordering::Acquire)
             && self.plate.is_none()
-            && (denoise_store::present(&self.dir) || self.download)
+            && (denoise_store::present(&self.dir) || self.download.is_some())
             && matches!(self.status, DenoiseStatus::Pending | DenoiseStatus::Loading)
     }
     pub fn reset(&mut self) {
@@ -144,13 +151,13 @@ impl DenoiseCache {
         }
         self.plate = None;
         self.status = DenoiseStatus::Off;
-        self.download = false;
+        self.download = None;
         self.model_stamp.clear();
     }
-    pub fn retry(&mut self, download: bool) {
+    pub fn retry(&mut self, download: Option<Download>) {
         self.reset();
         self.download = download;
-        self.status = if download || denoise_store::present(&self.dir) {
+        self.status = if download.is_some() || denoise_store::present(&self.dir) {
             DenoiseStatus::Pending
         } else {
             DenoiseStatus::NeedsDownload
@@ -229,7 +236,7 @@ impl DenoiseCache {
         {
             return;
         }
-        if !denoise_store::present(&self.dir) && !self.download {
+        if !denoise_store::present(&self.dir) && self.download.is_none() {
             self.status = DenoiseStatus::NeedsDownload;
             return;
         }

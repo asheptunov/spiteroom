@@ -290,6 +290,7 @@ impl RpeApp {
                     let left_rect = zoom::fit_rect(left_area, full);
                     let right_rect = zoom::fit_rect(right_area, full);
                     if gallery {
+                        crate::v2_glass::frost::split(ctx, left_rect, right_rect);
                         framing::shadow(ui, left_rect);
                         framing::shadow(ui, right_rect);
                     }

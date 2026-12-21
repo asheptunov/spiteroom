@@ -70,6 +70,11 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
         p.add(Shape::line(path, stroke));
     };
     match glyph {
+        "info" => {
+            p.circle_filled(pt(0., -5.), 1.45 * scale, ink);
+            line(&[(-2., -1.), (0., -1.), (0., 6.)]);
+            line(&[(-2., 6.), (2., 6.)]);
+        }
         "rows" | "columns" => {
             let t = ui.ctx().animate_bool_with_time(
                 r.id.with("orientation"),
@@ -303,7 +308,16 @@ pub(crate) fn import_check(
     checked: &mut bool,
     label: impl Into<egui::WidgetText>,
 ) -> Response {
-    ui.checkbox(checked, label)
+    import_branch(ui, checked, label, false)
+}
+
+pub(crate) fn import_branch(
+    ui: &mut Ui,
+    checked: &mut bool,
+    label: impl Into<egui::WidgetText>,
+    mixed: bool,
+) -> Response {
+    ui.add(egui::Checkbox::new(checked, label).indeterminate(mixed))
 }
 
 /// An idle unselected egui button omits the frame stroke from its allocation.

@@ -91,6 +91,7 @@ mod ui_move_mask;
 mod ui_preview;
 mod ui_preview_choice;
 mod ui_process;
+mod ui_progress;
 mod ui_screen;
 mod ui_settings_overlay;
 mod ui_thumbs;
@@ -229,9 +230,7 @@ pub fn run() -> eframe::Result<()> {
         branding::APP_NAME,
         options,
         Box::new(move |cc| {
-            // Ctrl+= / Ctrl+- zoom the develop *image*, not the whole UI —
-            // egui's built-in UI scaling would otherwise eat those keys.
-            cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+            configure_egui(&cc.egui_ctx);
             v2::enable(&cc.egui_ctx, gallery);
             if gallery && matches!(&state, RpeAppState::Recovery(_)) {
                 settings::appearance::restore_startup(
@@ -242,6 +241,16 @@ pub fn run() -> eframe::Result<()> {
             Ok(Box::new(state))
         }),
     )
+}
+
+fn configure_egui(ctx: &egui::Context) {
+    // Let the app keymap handle image and interface zoom independently.
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    // egui paints unclipped red boxes when different IDs occupy the same
+    // rectangle on consecutive passes. Animated panels and reflowing lists
+    // do this by design. Keep same-frame ID clash checks enabled.
+    #[cfg(debug_assertions)]
+    ctx.all_styles_mut(|s| s.debug.warn_if_rect_changes_id = false);
 }
 
 /// At startup, show recovery over an empty workspace until a catalog opens.

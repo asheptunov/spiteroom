@@ -70,7 +70,7 @@ pub(super) fn clear(ctx: &egui::Context) -> bool {
     })
 }
 
-pub(super) fn grid(ui: &mut Ui, ov: &mut ImportOverlay, thumbs: &mut ThumbStore) {
+pub(super) fn grid(ui: &mut Ui, ov: &mut ImportOverlay, thumbs: &mut ThumbStore, pad: f32) {
     let ctx = ui.ctx().clone();
     let mut h = ctx
         .data_mut(|d| d.remove_temp::<Highlights>(key()))
@@ -94,14 +94,20 @@ pub(super) fn grid(ui: &mut Ui, ov: &mut ImportOverlay, thumbs: &mut ThumbStore)
     let cols = ((width / 175.) as usize).max(1);
     let cell = vec2(((width + gap) / cols as f32 - gap).floor().max(1.), 153.);
     let mut hit = false;
-    egui::ScrollArea::vertical()
+    let stride = cell.y + gap;
+    let rows = ov.rows.len().div_ceil(cols);
+    let scroll = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .scroll_source(egui::scroll_area::ScrollSource {
             drag: touch,
             ..Default::default()
         })
-        .show_rows(ui, cell.y, ov.rows.len().div_ceil(cols), |ui, range| {
-            for row in range {
+        .show_viewport(ui, |ui, viewport| {
+            ui.set_min_height(2. * pad + stride * rows as f32);
+            let first = ((viewport.top() - pad) / stride).floor() as usize;
+            let last = ((viewport.bottom() - pad) / stride).ceil() as usize;
+            ui.add_space(pad + first as f32 * stride);
+            for row in first..last.min(rows) {
                 ui.horizontal(|ui| {
                     for i in (row * cols)..((row + 1) * cols).min(ov.rows.len()) {
                         let (c, checked) = &ov.rows[i];
@@ -132,7 +138,9 @@ pub(super) fn grid(ui: &mut Ui, ov: &mut ImportOverlay, thumbs: &mut ThumbStore)
                     }
                 });
             }
+            crate::v2_library::fade_edges(ui, bounds, pad, stride * rows as f32);
         });
+    v2::settle_scroll(&ctx, scroll);
     if release {
         h.drag = None;
     }
