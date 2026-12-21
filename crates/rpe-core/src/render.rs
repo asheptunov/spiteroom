@@ -2685,17 +2685,25 @@ fn develop_display(
                 .sum();
             h.sample(ox, oy, delta)
         });
-        let masked;
-        let scene = if let Some(masks) = &masks {
-            masked = masks.at(oy * out_w + ox, raw, settings);
-            masked.as_ref()
-        } else {
-            scene.as_ref()
+        let wide = pipeline.working_space == color::WorkingSpace::LinearProPhoto;
+        let develop = |cam| {
+            let draw = |mapping: Option<&scene_mapping::Mapping>| {
+                if wide {
+                    pipeline.wide_pixel(working, (ox, oy), cam, mapping, sample, &locals)
+                } else {
+                    pipeline.apply(ox, oy, cam, mapping, sample)
+                }
+            };
+            if let Some(masks) = &masks {
+                masks.render(oy * out_w + ox, raw, settings, draw)
+            } else {
+                draw(scene.as_ref())
+            }
         };
-        if pipeline.working_space == color::WorkingSpace::LinearProPhoto {
-            return pipeline.wide_pixel(working, (ox, oy), cam, scene, sample, &locals);
+        let global = develop(cam);
+        if wide {
+            return global;
         }
-        let global = pipeline.apply(ox, oy, cam, scene, sample);
         let mut disp = global;
         for pass in &locals {
             let c = pass.coverage[oy * out_w + ox] * pass.opacity;
@@ -2712,7 +2720,7 @@ fn develop_display(
                     });
                 } else if let Some(noise) = legacy_noise {
                     let noise_cam = denoised_camera_pixel(working, noise, ox, oy);
-                    let noise_disp = pipeline.apply(ox, oy, noise_cam, scene, sample);
+                    let noise_disp = develop(noise_cam);
                     disp = std::array::from_fn(|i| disp[i] + (noise_disp[i] - disp[i]) * c);
                 }
                 disp = pass.apply(disp, c);

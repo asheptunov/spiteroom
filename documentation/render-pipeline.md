@@ -187,10 +187,11 @@ frame-relative linear gain. This applies to local adjustments and global
 edits, including pixel-derived mask coverage. Adaptive tone revisions V4
 through V6 ease compression when Highlights are lowered and Shadows raised
 together. The same sensor grid and weighted color donors serve V3 through
-V6. With V6 the renderer weights all local Highlights and Shadows settings
-by coverage and opacity, adds them to the global controls, then evaluates
-one curve per pixel. Range gates still sample the global render. V5 and
-earlier revisions blend each mask’s color difference separately.
+V6. With V6 each mask’s opacity scales its Highlights and Shadows settings.
+The renderer adds the controls within each region of overlap before
+evaluating the curve. Feathered edges blend the resulting colors in
+proportion to the area each region covers. Range gates still sample the
+global render. V5 and earlier revisions blend each mask’s color difference separately.
 Missing or disabled `adaptive_tone` retains the display-domain
 Highlights and Shadows curve.
 

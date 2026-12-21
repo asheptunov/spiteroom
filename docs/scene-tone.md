@@ -78,8 +78,9 @@ one slider keeps the same scene gain.
 Where masks overlap, the renderer now adds up Highlights and Shadows
 before it applies the tone curve. For example, two masks with Highlights
 at −100 and +100 cancel wherever both fully cover the photo. At 50%
-opacity, the first mask contributes −50. Feathering reduces the effect
-in the same way. The renderer limits each combined control to its slider
+opacity, the first mask contributes −50. A feathered edge blends the adjusted
+and unadjusted colors. Where the edges overlap, the shared area receives
+both adjustments together. The renderer limits each combined control to its slider
 range after adding the global setting and all mask contributions.
 
 This behavior starts with `local_contrast_v6`. Earlier revisions calculate
