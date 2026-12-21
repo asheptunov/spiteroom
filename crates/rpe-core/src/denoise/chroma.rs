@@ -1,7 +1,7 @@
 //! Preserve color boundaries that the V1 luminance guide cannot see.
 
 use super::{
-    guided_filter, is_cancelled, AtomicBool, Calibration, DenoiseApply, DenoisePlanes, SCALE,
+    guided_pair, is_cancelled, AtomicBool, Calibration, DenoiseApply, DenoisePlanes, SCALE,
 };
 use crate::{DevelopSettings, ProcessVersion};
 
@@ -70,9 +70,15 @@ impl DenoiseApply<'_> {
             .round()
             .max(1.) as usize;
         let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
-        let filter = |plane: &[f32]| guided_filter(&p.y, plane, p.qw, p.qh, radius, eps, cancel);
-        let mut cr = filter(&p.raw_cr)?;
-        let mut cb = filter(&p.raw_cb)?;
+        let [mut cr, mut cb] = guided_pair(
+            &p.y,
+            [&p.raw_cr, &p.raw_cb],
+            p.qw,
+            p.qh,
+            radius,
+            eps,
+            cancel,
+        )?;
         let [base_r, base_b] = pass.color_planes();
         for y in 0..p.qh {
             if is_cancelled(cancel) {
