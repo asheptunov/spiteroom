@@ -289,7 +289,7 @@ D50 to the engine's existing D65, and the inverse sRGB matrix.
   Luminances outside the display range go to black or white. This step
   follows any highlight rolloff. The final transfer function is sRGB.
 
-**V2 Linear with ProPhoto selected.** The split occurs after camera-space
+**[V2 Linear with ProPhoto selected](../docs/working-space.md).** The split occurs after camera-space
 denoising and adaptive scene gain. White balance precedes the camera
 matrix. Spatial Dehaze measures and removes the veil in unexposed working
 RGB so local and global exposure use the same field. Multiply the global
@@ -303,8 +303,10 @@ square-root estimate of the darkest channel’s distance to gray to slow
 its passage through the toe. Vibrance estimates saturation from ProPhoto
 channel spread. Local temperature, tint, hue, tone and color also act in
 these primaries. Masks blend signed float triples before gamut mapping.
-A local Noise or Adaptive tone change re-evaluates the affected source
-pixel with the same linear-light operations.
+Noise masks blend the chosen camera samples in mask order before local
+color adjustments. The last fully covering Noise mask sets the denoise
+amount and leaves earlier color edits intact. A local Adaptive tone
+adjustment uses those same samples.
 
 At the SDR boundary the shared mapper rolls luminance above 0.825 and
 starts compressing chroma at 0.85 of the available range. It combines

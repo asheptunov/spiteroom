@@ -137,7 +137,16 @@ impl DisplayPipeline<'_> {
         let i = y * working.width + x;
         let coverage = |p: &LocalPass| p.coverage[i] * p.opacity;
         let mut gain = self.exposure_gain;
+        // A Noise mask replaces camera samples, never earlier local colors.
+        // Resolve overlapping denoise amounts once before any tone passes.
+        let mut camera = camera;
         for p in locals {
+            if let Some(noise) = &p.noise {
+                let t = coverage(p);
+                if t > 0. {
+                    camera = blend(camera, denoised_camera_pixel(working, noise, x, y), t);
+                }
+            }
             if p.linear_exposure != 1. {
                 let t = coverage(p);
                 gain *= if t >= 1. {
@@ -168,17 +177,11 @@ impl DisplayPipeline<'_> {
             if t <= 0. {
                 continue;
             }
-            let cam = p
-                .noise
-                .as_ref()
-                .map_or(camera, |nr| denoised_camera_pixel(working, nr, x, y));
             let local = if let Some(mapping) = &p.scene {
-                let mapped = develop(cam, Some(mapping));
+                let mapped = develop(camera, Some(mapping));
                 // Retain preceding masks and avoid a subtract/add round
                 // trip for a single full-coverage tone adjustment.
                 std::array::from_fn(|j| mapped[j] + (rgb[j] - global[j]))
-            } else if p.noise.is_some() {
-                develop(cam, scene)
             } else {
                 rgb
             };

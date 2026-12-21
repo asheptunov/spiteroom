@@ -53,7 +53,7 @@ fn signed_colors_survive_until_desaturation_and_output() {
     let mut s = settings();
     s.saturation = -50.;
     let mut head = cpu
-        .working_image(&raw, &RenderParams::full(), None)
+        .working_image_for_settings(&raw, &RenderParams::full(), &s, None)
         .unwrap();
     head.cam[0] = [-0.12, 0.4, 0.5];
     head.cam[1] = [-0.02, 0.4, 0.5];
@@ -79,7 +79,7 @@ fn local_exposure_recovers_distinct_overwhite_values() {
     let raw = source();
     let mut s = settings();
     let mut head = cpu
-        .working_image(&raw, &RenderParams::full(), None)
+        .working_image_for_settings(&raw, &RenderParams::full(), &s, None)
         .unwrap();
     head.cam[0] = [0.45; 3];
     head.cam[1] = [0.8; 3];
@@ -228,7 +228,7 @@ fn range_refinement_uses_the_same_display_as_the_masked_render() {
     });
     s.masks.push(m);
     let head = cpu
-        .working_image(&raw, &RenderParams::full(), None)
+        .working_image_for_settings(&raw, &RenderParams::full(), &s, None)
         .unwrap();
     let coverage = cpu
         .render_mask_coverage(&head, &raw, &s, &s.masks[0], None)
@@ -354,6 +354,40 @@ fn native_window_preview_and_output_transform_share_the_wide_tail() {
             }
         }
     }
+}
+
+#[test]
+fn overlapping_noise_replaces_only_noise_and_keeps_color_adjustments() {
+    let raw = source();
+    let cpu = CpuRenderer::default();
+    let mut local = settings();
+    let color = full(LocalAdjustments {
+        saturation: -100.,
+        ..Default::default()
+    });
+    let noise = full(LocalAdjustments {
+        noise: 60.,
+        ..Default::default()
+    });
+    let mut global = local.clone();
+    global.color_nr = 60.;
+    global.luma_nr = 60.;
+    global.masks = vec![color.clone()];
+    let expected = image(&cpu, &raw, &global);
+    local.masks = vec![color, noise.clone()];
+    assert!(image(&cpu, &raw, &local).rgba == expected.rgba);
+    local.masks.reverse();
+    assert!(image(&cpu, &raw, &local).rgba == expected.rgba);
+    local.masks[0].adjustments.noise = 20.;
+    local.masks.push(noise);
+    assert!(image(&cpu, &raw, &local).rgba == expected.rgba);
+    local.masks[2].opacity = 0.5;
+    let mixed = image(&cpu, &raw, &local);
+    assert!(mixed.rgba != expected.rgba);
+    assert!(mixed
+        .rgba
+        .chunks_exact(4)
+        .all(|v| v[0] == v[1] && v[1] == v[2]));
 }
 
 #[test]

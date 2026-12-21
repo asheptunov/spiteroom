@@ -298,11 +298,14 @@ fn calibrated_camera_is_an_explicit_per_call_v2_trial() {
 fn calibrated_camera_trial_rejects_unsupported_edits_and_honors_cancellation() {
     let cpu = CpuRenderer::default();
     let raw = bayer_colorchecker();
-    let head = cpu
-        .working_image(&raw, &RenderParams::full(), None)
-        .unwrap();
     let mut edit = DevelopSettings::default();
     edit.upgrade_process();
+    let head = cpu
+        .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
+        .unwrap();
+    assert!(wide::render_camera_working(&cpu, &head, &raw, &edit, None)
+        .unwrap()
+        .is_some());
     let cancel = std::sync::atomic::AtomicBool::new(true);
     assert!(
         wide::render_camera_working(&cpu, &head, &raw, &edit, Some(&cancel))
