@@ -37,6 +37,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: After upgrading to V2, standard sharpening and local Sharpness protect dark and bright detail from clipping.
 - Develop: After upgrading to V2, standard sharpening stays consistent when you switch display, soft proof or export profiles.
 - Develop: At 1:1, photo pixels stay aligned with screen pixels as you pan, keeping fine detail sharp.
+- Develop: On photos newly upgraded to V2, high Color noise reduction settings leave less of a color cast across neutral shadows near bright colors.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 

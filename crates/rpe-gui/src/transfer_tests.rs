@@ -132,6 +132,8 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert!(dst.upgrade_process());
     assert_eq!((dst.color_detail, dst.color_smoothness), (50., 50.));
     dst.protect_color_fringes = false;
+    assert!(dst.limit_color_spread);
+    dst.limit_color_spread = false;
     dst.preserve_point_colors = false;
     dst.signed_color_guide = false;
     dst.align_xtrans_color = false;
@@ -141,6 +143,7 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     dst.match_xtrans_preview = false;
     recipe.apply(&mut dst);
     assert!(dst.protect_color_fringes);
+    assert!(!dst.limit_color_spread);
     assert!(dst.preserve_point_colors);
     assert!(dst.signed_color_guide);
     assert!(dst.align_xtrans_color);
@@ -150,6 +153,10 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert!(dst.match_xtrans_preview);
     assert_eq!((dst.color_detail, dst.color_smoothness), (67., 22.));
     assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
+    dst.limit_color_spread = true;
+    Arc::make_mut(&mut recipe.source).limit_color_spread = false;
+    recipe.apply(&mut dst);
+    assert!(dst.limit_color_spread);
 }
 
 #[test]

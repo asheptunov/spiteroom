@@ -236,6 +236,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().smooth_camera_highlights);
     assert!(settings().bounded_sharpen);
     assert!(settings().sharpen_before_output);
+    assert!(settings().limit_color_spread);
     assert!(settings().normalize_short_neutral);
     assert!(settings().profile_xy_white);
     assert_eq!(settings(), expected);
@@ -251,6 +252,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     expected.smooth_camera_highlights = false;
     expected.bounded_sharpen = false;
     expected.sharpen_before_output = false;
+    expected.limit_color_spread = false;
     expected.normalize_short_neutral = false;
     expected.profile_xy_white = false;
     for revision in [
@@ -295,6 +297,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(!settings().smooth_camera_highlights);
     assert!(!settings().bounded_sharpen);
     assert!(!settings().sharpen_before_output);
+    assert!(!settings().limit_color_spread);
     assert!(!settings().normalize_short_neutral);
     assert!(!settings().profile_xy_white);
 }

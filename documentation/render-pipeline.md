@@ -251,6 +251,17 @@ A 50 MP frame uses about 60 MiB for the five planes and an additional
 24 MiB with the pair. Pairs above 32 MiB are processed without retention.
 Concurrent renders may still hold a previous pair until they finish.
 
+Fresh upgrades set `limit_color_spread`. Missing means false, including
+for older V2 recipes. The cache for stronger targets distinguishes the two
+behaviors. Reset and settings transfer retain the destination revision.
+For strong Color and Local Noise, the new path compares a small local
+brightness estimate with the surrounding guide. When the surroundings
+are brighter, it can blend the wider color estimate toward a narrower
+one on the dark side. Only corrections that reduce chroma magnitude are
+eligible. The ordinary Color 25 estimate remains unchanged.
+The protection operates on the native guide. Block-average previews
+continue to approximate manual noise reduction without this correction.
+
 For new V2 Bayer and X-Trans edits, the full-resolution head averages signed
 samples after per-site black subtraction when it builds the Color guide.
 This lets read noise cancel near black. Blocks crossing the right or bottom
