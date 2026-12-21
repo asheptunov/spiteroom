@@ -322,6 +322,26 @@ black. Nonfinite colors return an error. The trial counts these black
 mappings, luminance rolloffs and chroma compressions before sharpening and
 geometry, so counts can overlap and include pixels outside the final crop.
 
+**Calibrated V2 Camera comparison (#294).** Call
+`render::wide::render_camera_working(cpu, head, raw, settings, cancel)`
+to compare a second ProPhoto path with the same head. It requires V2
+Camera and rejects DCP settings. The same mask, grading, sharpening,
+Dehaze and AI restrictions apply. The ordinary renderer and the scalar
+trial above remain separate. No catalog preference selects this comparison.
+
+The Camera shoulder, recovery protection, interpolated per-channel curve
+and base chroma use their fitted sRGB coordinates. Continue past white at
+slope 1/2.275 and bound the signed toe to 0.035 below the black knot.
+Decode without clipping. Scale chroma in linear ProPhoto around the
+equal-D65-Y neutral for Saturation and Vibrance. Continue the Vibrance
+power linearly over the last 0.008 of the unsaturated fraction.
+
+At output both shoulders start at 0.98. Combine relative excursions
+toward black and white with the 16th-power norm. This eases the change
+of limiting face on saturated highlights while preserving linear hue.
+The trial can change saturated colors even at default controls. Recheck
+color and tone against references before considering a saved setting.
+
 From the repository root, run `cargo test -p rpe-core --lib render::wide::`
 for the synthetic Bayer comparison, signed patches, neutral ramp and gamut
 sweep. Run `cargo test -p rpe-core --test working_space` for the reference
