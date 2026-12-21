@@ -169,8 +169,21 @@ fn masked_recovery_matches_native_window_with_manual_noise_reduction() {
     let cpu = CpuRenderer::default();
     for style in [Ceiling::Exact, Ceiling::Mixed, Ceiling::RedOnly] {
         let plate = ramp([1.85, 1., 2.05], 4096, style);
-        for edge in [false, true] {
-            let mut s = edit(Rev::LocalContrastV3);
+        let mut current = DevelopSettings {
+            profile: Profile::Linear,
+            exposure: -1.,
+            sharpen: Sharpen {
+                amount: 0.,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(current.upgrade_process());
+        current.set_adaptive_tone(true);
+        for (mut s, edge) in [edit(Rev::LocalContrastV3), current]
+            .into_iter()
+            .flat_map(|s| [(s.clone(), false), (s, true)])
+        {
             s.edge_demosaic = edge;
             s.highlights = 0.;
             s.color_nr = 25.;

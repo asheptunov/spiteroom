@@ -350,8 +350,10 @@ fn signed_reconstruction_with_haze_and_local_edits_matches_native_export() {
                 ..Default::default()
             },
             masks: vec![mask, second],
-            ..settings()
+            ..Default::default()
         };
+        assert!(s.upgrade_process());
+        assert!(s.noise_before_local && s.signed_luminance && s.signed_color_guide);
         s.set_adaptive_tone(true);
         let window = (76, 49, 24, 14);
         let params = viewport::params(&raw, &s, window).unwrap();
