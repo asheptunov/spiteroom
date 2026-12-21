@@ -110,6 +110,7 @@ fn cast_correction_inverts_the_renderers_relative_gain() {
                     },
                     &c,
                     None,
+                    None,
                 )
             };
             let (t0, tint0) = raw.as_shot_temp_tint();
