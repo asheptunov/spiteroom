@@ -1052,6 +1052,10 @@ pub struct DevelopSettings {
     /// Keep both older V2 variants stable until the next Luminance edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_bayer_shadows: bool,
+    /// Keep signed Color samples until the native Luminance correction.
+    /// Omitted in earlier edits, which clipped before subtracting noise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed_luminance: bool,
     /// Match the Luminance preview to edge-aware X-Trans reconstruction.
     /// Missing on earlier V2 settings to keep saved previews stable.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1117,6 +1121,7 @@ impl Default for DevelopSettings {
             luma_nr: 0.0,
             smooth_mottling: false,
             smooth_bayer_shadows: false,
+            signed_luminance: false,
             match_xtrans_preview: false,
             luma_detail: default_nr_midpoint(),
             luma_contrast: 0.0,
@@ -1244,6 +1249,7 @@ impl DevelopSettings {
             align_xtrans_color: self.align_xtrans_color,
             smooth_mottling: self.smooth_mottling,
             smooth_bayer_shadows: self.smooth_bayer_shadows,
+            signed_luminance: self.signed_luminance,
             match_xtrans_preview: self.match_xtrans_preview,
             ..Self::default()
         };
@@ -1266,6 +1272,7 @@ impl DevelopSettings {
         if self.process_version == ProcessVersion::V2 {
             self.smooth_mottling = true;
             self.smooth_bayer_shadows = true;
+            self.signed_luminance = true;
             self.match_xtrans_preview = true;
         }
     }

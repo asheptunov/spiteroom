@@ -231,6 +231,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().signed_color_guide);
     assert!(settings().smooth_mottling);
     assert!(settings().smooth_bayer_shadows);
+    assert!(settings().signed_luminance);
     assert!(settings().match_xtrans_preview);
     assert_eq!(settings(), expected);
     rpe(&db)

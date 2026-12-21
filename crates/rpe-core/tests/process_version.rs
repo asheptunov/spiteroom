@@ -79,6 +79,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             align_xtrans_color: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,
+            signed_luminance: true,
             match_xtrans_preview: true,
             ..legacy
         }
@@ -99,6 +100,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             align_xtrans_color: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,
+            signed_luminance: true,
             match_xtrans_preview: true,
             ..Default::default()
         }
@@ -113,11 +115,14 @@ fn only_a_local_noise_edit_updates_old_v2_mask_compositing() {
     s.process_version = ProcessVersion::V2;
     s.mark_color_nr_edit();
     s.mark_luma_nr_edit();
+    s.signed_luminance = false;
     assert!(!s.to_json().unwrap().contains("noise_before_local"));
     let mut restored = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
     assert!(!restored.noise_before_local);
+    assert!(!restored.signed_luminance);
     rpe_core::develop::use_current_noise_filters(&mut restored);
     assert!(restored.noise_before_local);
+    assert!(restored.signed_luminance);
     assert_eq!(
         DevelopSettings::from_json(&restored.to_json().unwrap()).unwrap(),
         restored
@@ -130,6 +135,7 @@ fn only_luminance_edits_select_the_new_shadow_filter_on_old_v2() {
     assert!(legacy.set_slider("luma_nr", 90.));
     assert!(!legacy.smooth_mottling);
     assert!(!legacy.smooth_bayer_shadows);
+    assert!(!legacy.signed_luminance);
     assert!(!legacy.match_xtrans_preview);
     legacy.process_version = ProcessVersion::V2;
     assert!(legacy.set_slider("color_detail", 75.));
@@ -137,12 +143,19 @@ fn only_luminance_edits_select_the_new_shadow_filter_on_old_v2() {
     legacy.smooth_mottling = true;
     let legacy = DevelopSettings::from_json(&legacy.to_json().unwrap()).unwrap();
     assert!(!legacy.to_json().unwrap().contains("smooth_bayer_shadows"));
+    assert!(!legacy.to_json().unwrap().contains("signed_luminance"));
     assert!(!legacy.to_json().unwrap().contains("match_xtrans_preview"));
+    for slider in ["color_nr", "color_detail", "color_smoothness"] {
+        let mut edit = legacy.clone();
+        assert!(edit.set_slider(slider, 35.));
+        assert!(!edit.signed_luminance);
+    }
     for slider in ["luma_nr", "luma_detail", "luma_contrast"] {
         let mut edit = legacy.clone();
         assert!(edit.set_slider(slider, 85.));
         assert!(edit.smooth_mottling);
         assert!(edit.smooth_bayer_shadows);
+        assert!(edit.signed_luminance);
         assert!(edit.match_xtrans_preview);
         assert_eq!(
             DevelopSettings::from_json(&edit.to_json().unwrap()).unwrap(),
@@ -182,6 +195,7 @@ fn older_v2_color_filter_survives_until_a_manual_color_edit() {
     assert!(!legacy.preserve_point_colors);
     assert!(!legacy.signed_color_guide);
     assert!(!legacy.align_xtrans_color);
+    edit.signed_luminance = false;
     edit.match_xtrans_preview = false;
     edit.set_edge_demosaic(false);
     assert!(!edit.signed_color_guide);
@@ -191,6 +205,7 @@ fn older_v2_color_filter_survives_until_a_manual_color_edit() {
     assert!(edit.signed_color_guide);
     assert!(edit.align_xtrans_color);
     assert!(edit.match_xtrans_preview);
+    assert!(!edit.signed_luminance);
 }
 
 #[test]

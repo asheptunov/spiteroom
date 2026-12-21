@@ -230,6 +230,17 @@ the regular frequency weights. One scalar correction per pixel is retained per a
 luminance filter. Regional renders request seven additional pixels of support
 before sharpening and trim them before geometry.
 
+For new V2 edits with native Luminance filtering, Color retains negative camera
+samples until the Luminance correction has been subtracted. Clipping earlier
+reintroduces noise on dark pixels because the correction uses signed luma.
+At full Color strength, negative samples blend from black toward the filtered
+endpoint using the existing Luminance weight. As Color approaches zero, this
+transitions continuously back to the signed Luminance-only correction.
+The `signed_luminance` flag is set on a V2 upgrade, a Luminance edit (including
+Detail or Contrast), or a Local Noise edit. Older recipes keep the original
+clipping order until one of those actions. Color edits alone preserve the
+saved Luminance revision. Color zero and Luminance zero keep their prior paths.
+
 **Luminance Detail** and **Luminance Contrast** are available in V2 when
 Luminance is above zero. Their defaults (50 and 0) preserve the original
 V2 filter. Both range from 0 to 100. Detail controls how much fine

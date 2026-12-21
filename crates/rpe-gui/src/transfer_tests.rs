@@ -128,6 +128,7 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     dst.align_xtrans_color = false;
     dst.smooth_mottling = false;
     dst.smooth_bayer_shadows = false;
+    dst.signed_luminance = false;
     dst.match_xtrans_preview = false;
     recipe.apply(&mut dst);
     assert!(dst.protect_color_fringes);
@@ -136,6 +137,7 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert!(dst.align_xtrans_color);
     assert!(dst.smooth_mottling);
     assert!(dst.smooth_bayer_shadows);
+    assert!(dst.signed_luminance);
     assert!(dst.match_xtrans_preview);
     assert_eq!((dst.color_detail, dst.color_smoothness), (67., 22.));
     assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
@@ -164,11 +166,13 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     assert!(!dst.signed_color_guide);
     assert!(!dst.align_xtrans_color);
     assert!(!dst.match_xtrans_preview);
+    assert!(!dst.signed_luminance);
     assert!(!dst.noise_before_local);
     dst.process_version = rpe_core::ProcessVersion::V2;
     paste.apply(&mut dst);
     assert!(dst.signed_color_guide);
     assert!(dst.align_xtrans_color);
+    assert!(dst.signed_luminance);
     assert!(dst.noise_before_local);
     assert!(dst.match_xtrans_preview);
 }
@@ -227,6 +231,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         align_xtrans_color: true,
         smooth_mottling: true,
         smooth_bayer_shadows: true,
+        signed_luminance: true,
         match_xtrans_preview: true,
         adaptive_tone: true,
         ..Default::default()
