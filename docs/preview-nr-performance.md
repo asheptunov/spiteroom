@@ -26,6 +26,12 @@ Use `--fit-only` to skip zoom and return. Small photos may already fit at 1:1.
 
 ## Reading the JSON lines
 
+The probe upgrades a fresh edit through the same V2 path as Develop.
+Compare the four noise settings on the `config` line across builds.
+Older reports without these fields used the first V2 defaults. The
+signed Color guide applies at native resolution. The probe checks that
+the cached reconstruction matches the edit before timing a render.
+
 The probe exercises the whole-frame path in `develop_preview_worker.rs`.
 The default pass order is an 800-pixel proxy,
 a 1600-pixel fit preview, a proxy before zoom, full-frame 1:1, then the

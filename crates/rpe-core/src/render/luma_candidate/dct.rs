@@ -5,38 +5,15 @@
 
 use rayon::prelude::*;
 
+#[path = "bayer.rs"]
+mod bayer;
 #[path = "midband.rs"]
 mod midband;
 
-use crate::render::{
-    demosaic::Head, manual::Luminance, smoothstep, DecodedRaw, ProcessVersion, WorkingImage,
-};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::render) enum Spectrum {
-    White,
-    SixPixelBox,
-    EdgeXTrans,
-}
-
-impl Spectrum {
-    // Probe heads always use edge reconstruction, even with the switch off.
-    pub(in crate::render) fn new(
-        head: &WorkingImage,
-        raw: &DecodedRaw,
-        version: ProcessVersion,
-    ) -> Self {
-        if head.downsample != 1 || raw.metadata.cfa_dims() != (6, 6) {
-            Self::White
-        } else if matches!(head.demosaic, Head::Cached { edge: false, .. }) {
-            Self::SixPixelBox
-        } else if version == ProcessVersion::V2 {
-            Self::EdgeXTrans
-        } else {
-            Self::White
-        }
-    }
-}
+#[path = "spectrum.rs"]
+mod spectrum;
+use crate::render::{manual::Luminance, smoothstep};
+pub(in crate::render) use spectrum::Spectrum;
 
 const N: usize = 8;
 const STEP: usize = N / 2;
@@ -211,7 +188,7 @@ fn residual(
     inverse: &Block,
     scales: &Block,
     knees: &Block,
-    flat_strength: f32,
+    (flat_strength, bayer_strength): (f32, f32),
     area: midband::Neighborhood<'_>,
 ) -> Block {
     let mut freq = project(forward, &project(forward, input));
@@ -223,6 +200,11 @@ fn residual(
     // Demosaic correlation makes this a robust scale proxy on real images.
     let sigma = (1.4826 * median).max(1e-8);
     let original_dc = freq[0][0];
+    let bayer_dc = if bayer_strength > 0. {
+        bayer_strength * bayer::correction(&area, &freq, sigma)
+    } else {
+        0.
+    };
     let (gain, dc, shadow, plane) = if flat_strength > 0. {
         // The DC coefficient is eight times mean linear luminance.
         // Allow some read noise near black and shot noise in brighter regions.
@@ -248,6 +230,7 @@ fn residual(
     {
         *c *= (knee - c.abs() * weight / sigma).clamp(0.0, 1.0);
     }
+    freq[0][0] = bayer_dc;
     if gain > 0. {
         // A shift in DC passes through the same overlap windows as the
         // other coefficients. Keep the fine band unchanged.
@@ -307,12 +290,13 @@ pub(in crate::render) fn correction(
     let height = y.len() / width;
     let forward = basis();
     let box_demosaic = spectrum == Spectrum::SixPixelBox;
-    let flat_strength = if spectrum == Spectrum::EdgeXTrans {
-        smoothstep(0.60, 1.0, controls.amount)
-            * (1. - controls.contrast)
-            * (1. - controls.detail.max(0.))
-    } else {
-        0.
+    let strength = smoothstep(0.60, 1.0, controls.amount)
+        * (1. - controls.contrast)
+        * (1. - controls.detail.max(0.));
+    let flat_strength = match spectrum {
+        Spectrum::EdgeXTrans => (strength, 0.),
+        Spectrum::Bayer if controls.smooth_bayer_shadows => (0., strength),
+        _ => (0., 0.),
     };
     let scales = inverse_noise_scales(&forward, box_demosaic);
     // Ease in extra blending near zero. Reserve the upper half for outliers.

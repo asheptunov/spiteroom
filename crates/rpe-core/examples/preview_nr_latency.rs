@@ -2,9 +2,7 @@
 //! cargo run -p rpe-core --example preview_nr_latency -- 5
 //! The optional downsample defaults to 5. Same camera data, five threads,
 //! no filesystem inputs. Compare checksums only on the same build target.
-use rpe_core::{
-    color, CpuRenderer, DecodedRaw, DevelopSettings, ProcessVersion, RenderParams, Sharpen,
-};
+use rpe_core::{color, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, Sharpen};
 use std::time::Instant;
 
 fn synthetic(width: usize, height: usize) -> DecodedRaw {
@@ -74,11 +72,6 @@ fn main() {
         let mut checksum = 0u64;
         for i in 0..=10 {
             let mut edits = DevelopSettings {
-                process_version: if run == "V1" {
-                    ProcessVersion::V1
-                } else {
-                    ProcessVersion::V2
-                },
                 color_nr: 25.,
                 luma_nr: 50.,
                 sharpen: Sharpen {
@@ -87,6 +80,10 @@ fn main() {
                 },
                 ..Default::default()
             };
+            if run != "V1" {
+                edits.upgrade_process();
+            }
+            assert!(head.matches_demosaic(&raw, &edits));
             match run {
                 "V2 luminance" => edits.luma_nr = 10. * i as f32,
                 "V2 detail" => {

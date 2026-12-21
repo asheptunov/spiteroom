@@ -61,6 +61,34 @@ fn mottling_filter_reduces_dark_noise_but_preserves_faint_gratings() {
 }
 
 fn check_chart(raw: DecodedRaw, revised: bool, flat_bound: f32, texture_bound: f32) {
+    check_filter(
+        raw,
+        dct::Spectrum::EdgeXTrans,
+        revised,
+        flat_bound,
+        texture_bound,
+    );
+}
+
+fn bayer_chart() -> DecodedRaw {
+    let mut raw = chart_at(58., 34., 13.);
+    raw.metadata.cfa_pattern = "RGGB".into();
+    raw.metadata.black_levels = vec![0.; 4];
+    raw
+}
+
+#[test]
+fn bayer_shadows_keep_coherent_detail_and_lose_broad_grain() {
+    check_filter(bayer_chart(), dct::Spectrum::Bayer, true, 0.96, 0.97);
+}
+
+fn check_filter(
+    raw: DecodedRaw,
+    filter: dct::Spectrum,
+    revised: bool,
+    flat_bound: f32,
+    texture_bound: f32,
+) {
     let cpu = CpuRenderer::default();
     let s = settings();
     let head = cpu
@@ -80,19 +108,20 @@ fn check_chart(raw: DecodedRaw, revised: bool, flat_bound: f32, texture_bound: f
                 amount,
                 detail,
                 contrast,
-                smooth_mottling,
+                smooth_mottling: smooth_mottling && filter == dct::Spectrum::EdgeXTrans,
+                smooth_bayer_shadows: smooth_mottling && filter == dct::Spectrum::Bayer,
             },
             model,
             None,
         )
         .unwrap()
     };
-    use dct::Spectrum::{EdgeXTrans, White};
+    use dct::Spectrum::White;
     // Leave low settings and explicit detail/contrast retention alone.
     for (amount, detail, contrast) in [(0.5, 0., 0.), (0.6, 0., 0.), (1., 1., 0.), (1., 0., 1.)] {
         assert!(
             compare(White, amount, detail, contrast, false)
-                == compare(EdgeXTrans, amount, detail, contrast, revised)
+                == compare(filter, amount, detail, contrast, revised)
         );
     }
     let measure = |model, enabled| {
@@ -116,8 +145,8 @@ fn check_chart(raw: DecodedRaw, revised: bool, flat_bound: f32, texture_bound: f
             measures[3],
         ]
     };
-    let old = measure(if revised { EdgeXTrans } else { White }, false);
-    let new = measure(EdgeXTrans, revised);
+    let old = measure(if revised { filter } else { White }, false);
+    let new = measure(filter, revised);
     println!("Dark patch at 3 and 6 px, 6 and 24 px texture, previous {old:?}, current {new:?}");
     for i in 0..2 {
         assert!(old[i] > 0. && new[i] < flat_bound * old[i]);
@@ -127,14 +156,23 @@ fn check_chart(raw: DecodedRaw, revised: bool, flat_bound: f32, texture_bound: f
 
 #[test]
 fn edge_x_trans_local_and_global_noise_match_inside_native_crops() {
-    let raw = chart_at(100., 35., 20.);
+    check_crops(chart_at(100., 35., 20.), 15);
+}
+
+#[test]
+fn bayer_local_and_global_noise_match_inside_native_crops() {
+    check_crops(bayer_chart(), 11);
+}
+
+fn check_crops(raw: DecodedRaw, margin: usize) {
     let cpu = CpuRenderer::default();
     let render = |s: &DevelopSettings, p| cpu.render(&raw, s, &p).unwrap().image;
     let global = DevelopSettings {
         smooth_mottling: true,
+        smooth_bayer_shadows: true,
         ..settings()
     };
-    assert_eq!(support(&raw, &global, 1), 15);
+    assert_eq!(support(&raw, &global, 1), margin);
     let off = DevelopSettings {
         luma_nr: 0.,
         ..global.clone()

@@ -125,6 +125,10 @@ Lightroom reference in each CSV row. No other reference substitutes for a missin
 export. The slider comparison reads the named subdirectory of both the engine and
 Lightroom batches, measuring each change from that renderer's own default.
 
+Use the [paired Dehaze comparison](spatial-haze.md#measure-native-lightroom-responses)
+to check both signs across candidates with common geometry, bright-edge
+halo growth and texture retention.
+
 ## Compare signed Vibrance responses
 
 Use the default, `vibrance-50` and `vibrance+50` batches described above in

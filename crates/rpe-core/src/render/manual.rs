@@ -10,6 +10,7 @@ pub(super) struct Luminance {
     pub detail: f32,
     pub contrast: f32,
     pub smooth_mottling: bool,
+    pub smooth_bayer_shadows: bool,
 }
 
 impl Luminance {
@@ -30,6 +31,7 @@ impl Luminance {
             detail,
             contrast,
             smooth_mottling: settings.smooth_mottling,
+            smooth_bayer_shadows: settings.smooth_bayer_shadows,
         }
     }
 }
@@ -80,6 +82,11 @@ pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -
             } else {
                 dct::WIDE_SUPPORT
             }
+        } else if raw.metadata.cfa_dims() == (2, 2)
+            && demosaic::supported(&raw.metadata)
+            && settings.smooth_bayer_shadows
+        {
+            dct::WIDE_SUPPORT
         } else {
             dct::SUPPORT
         }

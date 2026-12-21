@@ -18,7 +18,11 @@ pub(in crate::render) enum Head {
     },
 }
 
-fn signed_guide(raw: &DecodedRaw, params: &RenderParams, settings: &DevelopSettings) -> bool {
+pub(in crate::render) fn signed_guide(
+    raw: &DecodedRaw,
+    params: &RenderParams,
+    settings: &DevelopSettings,
+) -> bool {
     params.downsample <= 1
         && settings.process_version == crate::ProcessVersion::V2
         && settings.signed_color_guide
@@ -150,14 +154,25 @@ impl CpuRenderer {
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
+        self.working_image_with_guide(raw, params, settings, cancel, &mut None)
+    }
+
+    pub(in crate::render) fn working_image_with_guide(
+        &self,
+        raw: &DecodedRaw,
+        params: &RenderParams,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+        guide: &mut Option<crate::denoise::DenoisePlanes>,
+    ) -> Option<WorkingImage> {
         if is_cancelled(cancel) {
             return None;
         }
         let signed = signed_guide(raw, params, settings);
         if selected(raw, settings) {
-            build_working::<true>(raw, params, cancel, &self.calibration, signed)
+            build_working::<true>(raw, params, cancel, &self.calibration, signed, guide)
         } else {
-            build_working::<false>(raw, params, cancel, &self.calibration, signed)
+            build_working::<false>(raw, params, cancel, &self.calibration, signed, guide)
         }
     }
 }

@@ -29,6 +29,49 @@ with any channel at 0 or 255. Check for lost detail in the images before
 drawing conclusions about clipping. Both timings include the full render
 from a shared working image. Neither includes decoding or PNG encoding.
 
+## Measure native Lightroom responses
+
+Use the [local corpus](lightroom-corpus.md) and upright native-resolution
+exports. Supply one directory per engine with `default`, `dehaze-50` and
+`dehaze+50` subdirectories. Name each PNG or JPEG by its manifest ID.
+For each engine export the same recipe at zero and both signed amounts.
+Keep photographs, engine output and reports outside the checkout.
+
+```sh
+python scripts/test_score_scene_tone.py
+python scripts/lightroom_corpus.py PATH_TO_SET --settings --case default --case dehaze-50 --case dehaze+50 --id SR001
+python scripts/score_scene_tone.py PATH_TO_SET --dehaze --engine CONTROL --engine CANDIDATE --split train --id SR001 --dng-geometry --csv LOCAL_REPORT.csv
+```
+
+The scorer defaults to training photos. Repeat `--id` for a subset or
+omit it for the whole split. Use `--split holdout` only with a frozen
+candidate. Missing optional Lightroom pairs are marked `skipped`.
+A missing engine counterpart or failed registration rejects that photo
+and sign for every engine. Check the accepted counts before interpreting
+averages. An all-skipped run exits successfully without providing evidence.
+
+The first engine's default establishes the shared
+[native registration](scene-tone.md). The optional `--dng-geometry`
+retry uses a validated DNG lens map. Other engine defaults and edits
+must match the control framing. The scorer measures signed mean luma
+changes and per-pixel luma and chroma response errors relative to each
+renderer’s own default. All candidates use the same overlap and texture
+samples. The following additional measurements help locate artifacts.
+
+- `texture_shortfall` measures how far the engine's detail gain falls
+  below Lightroom's on pixels textured in every default. At least 100
+  samples are needed. Noise can also contribute to measured detail.
+- `extra_sky_halo_growth_p95_px` measures the 95th percentile of added
+  halo width beyond Lightroom's growth at the same edge. Each renderer
+  contributes only positive growth over its own default. At least 40
+  isolated edges with a smooth bright side at or above 190 on the
+  0–255 Lightroom default luma scale are needed. Inspect the selected
+  scenes for bright objects that meet this sky proxy and thin branches
+  the isolated-edge check can miss.
+
+Missing estimates are shown as `n/a`. Check both signs on clear scenes,
+haze at several depths and bright skies behind branches.
+
 ## Model and limits
 
 Each render builds one field shared by global and masked adjustments.
