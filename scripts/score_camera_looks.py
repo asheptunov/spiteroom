@@ -72,7 +72,7 @@ def errors(reference, ref_clip, candidate):
     yield 100 * (clipped(candidate) & ~ref_clip)
 
 
-def compare(reference, frames):
+def compare(reference, frames, *, control=None):
     """Intersect the native footprints before scoring any variant."""
     boxes = [overlap(reference.size, f) for f in frames.values()]
     x, y = max(b[0] for b in boxes), max(b[1] for b in boxes)
@@ -82,6 +82,9 @@ def compare(reference, frames):
     if min(w, h) <= 0 or w * h < .9 * largest:
         raise Unsupported("less than 90% common native overlap")
 
+    # Retain the original intersection and overlap gate even when sampling
+    # every accepted look at the first engine's native coordinates.
+    mappings = {name: (control or frame).alignment for name, frame in frames.items()}
     counts = np.zeros(len(CODES), dtype=np.int64)
     totals = {name: np.zeros((len(METRICS), len(CODES))) for name in frames}
     step = max(1, min(256, 512_000 // w))
@@ -92,39 +95,45 @@ def compare(reference, frames):
         codes = categories(base)
         counts += np.bincount(codes, minlength=len(CODES))
         for name, frame in frames.items():
-            out, = mapped_strip(reference.size, frame.alignment, rect, frame)
+            out, = mapped_strip(reference.size, mappings[name], rect, frame)
             for acc, values in zip(totals[name], errors(base, ref_clip, out)):
                 acc += np.bincount(codes, weights=values.ravel(), minlength=len(CODES))
 
     for name, frame in frames.items():
+        diagnostics = dict(mappings[name])
+        if control is not None:
+            diagnostics.update((f"independent_{k}", v) for k, v in frame.alignment.items())
         for group, mask in GROUPS.items():
             n = int(counts[mask].sum())
             scores = dict(zip(METRICS, totals[name][:, mask].sum(axis=1) / n)) if n else {}
             yield dict(engine=name, group=group, status="ok" if n else "empty",
-                       pixels=n, overlap_pct=100 * w * h / largest, **scores, **frame.alignment)
+                       pixels=n, overlap_pct=100 * w * h / largest, **scores, **diagnostics)
 
 
-def evaluate(files, reference="default", *, dng=None):
+def evaluate(files, reference="default", *, dng=None, shared_geometry=False):
     with ExitStack() as stack:
-        ref = None
+        ref = control = None
         frames = {}
         for name, path in files.items():
             if path is None:
                 case = reference if name is None else "default"
                 raise Unsupported(f"{name or 'Lightroom'} missing {case}")
             try:
-                frame = stack.enter_context(stage(path, ref, dng=dng if ref is not None else None))
+                frame = stack.enter_context(stage(path, ref, dng=dng if ref is not None else None,
+                                                  geometry_control=control))
             except Unsupported as exc:
                 raise Unsupported(f"{name or 'Lightroom'}: {exc}") from exc
             if name is None:
                 ref = frame
             else:
                 frames[name] = frame
-        yield from compare(ref, frames)
+                if shared_geometry and control is None:
+                    control = frame
+        yield from compare(ref, frames, control=control)
 
 
 def measure(root, engines, ids=None, reference="default", *, split="train", group_by=(),
-            dng_geometry=False):
+            dng_geometry=False, shared_geometry=False):
     if reference not in ("default", PROFILE):
         raise ValueError("unknown reference batch")
     if set(group_by) - set(LABELS):
@@ -157,11 +166,14 @@ def measure(root, engines, ids=None, reference="default", *, split="train", grou
     for key in sorted(selected):
         photo = dict(id=key, camera=records[key]["camera"], split=records[key]["split"],
                      reference=reference)
+        if shared_geometry:
+            photo["geometry_control"] = engines[0].name
         for label in group_by:
             photo[label] = (records[key].get(label) or "").strip() or "unlabeled"
         try:
             files = {name: entries.get(key) for name, entries in paths.items()}
-            for row in evaluate(files, reference, dng=originals.get(key)):
+            for row in evaluate(files, reference, dng=originals.get(key),
+                                shared_geometry=shared_geometry):
                 yield dict(**photo, **row)
         except Unsupported as exc:
             for engine in engines:
@@ -203,12 +215,17 @@ def main():
     parser.add_argument("--csv", type=Path, help="create a new local per-photo report")
     parser.add_argument("--dng-geometry", action="store_true",
                         help="try a validated lens map from RAW/*.DNG if normal registration fails")
+    parser.add_argument("--shared-geometry", action="store_true",
+                        help="verify identical engine framing and sample with the first engine's mapping")
     args = parser.parse_args()
     try:
         group_by = tuple(dict.fromkeys(args.group_by or ()))
         rows = list(measure(args.root, args.engine, args.id, args.reference,
-                            split=args.split, group_by=group_by, dng_geometry=args.dng_geometry))
+                            split=args.split, group_by=group_by, dng_geometry=args.dng_geometry,
+                            shared_geometry=args.shared_geometry))
         print("Lightroom reference", args.reference)
+        if args.shared_geometry:
+            print("Geometry control", args.engine[0].name)
         if args.csv:
             with args.csv.open("x", encoding="utf-8", newline="") as stream:
                 fields = list(dict.fromkeys(k for row in rows for k in row))
