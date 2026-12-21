@@ -235,6 +235,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().match_xtrans_preview);
     assert!(settings().smooth_camera_highlights);
     assert!(settings().bounded_sharpen);
+    assert!(settings().sharpen_before_output);
     assert!(settings().normalize_short_neutral);
     assert!(settings().profile_xy_white);
     assert_eq!(settings(), expected);
@@ -249,6 +250,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     use rpe_core::AdaptiveToneVersion as Rev;
     expected.smooth_camera_highlights = false;
     expected.bounded_sharpen = false;
+    expected.sharpen_before_output = false;
     expected.normalize_short_neutral = false;
     expected.profile_xy_white = false;
     for revision in [
@@ -292,6 +294,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert_eq!(settings(), expected);
     assert!(!settings().smooth_camera_highlights);
     assert!(!settings().bounded_sharpen);
+    assert!(!settings().sharpen_before_output);
     assert!(!settings().normalize_short_neutral);
     assert!(!settings().profile_xy_white);
 }

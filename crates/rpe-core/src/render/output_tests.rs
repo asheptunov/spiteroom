@@ -239,3 +239,166 @@ fn cancellation_and_transform_errors_discard_partial_rows() {
         .unwrap()
         .is_none());
 }
+
+#[test]
+fn standard_sharpening_preserves_fraction_and_exact_identity_at_rounding_boundaries() {
+    for code in 0..=255 {
+        let half = (code as f32 + 0.5) / 255.;
+        for input in [
+            half.next_down(),
+            half,
+            half.next_up(),
+            (code as f32 + 0.173) / 255.,
+        ] {
+            let input = input.min(1.);
+            let base = (input * 255. + 0.5) as u8;
+            for target in 0..=255 {
+                let value = super::corrected(input, target);
+                assert!((0.0..=1.0).contains(&value));
+                assert_eq!((value * 255. + 0.5) as u8, target);
+                if base == target {
+                    assert_eq!(value, input);
+                }
+                let expected = (input + (f32::from(target) - f32::from(base)) / 255.).clamp(0., 1.);
+                assert!((value - expected).abs() < 4e-7);
+            }
+        }
+    }
+}
+
+fn upgraded_strips() -> (DecodedRaw, DevelopSettings) {
+    let (raw, original) = sharpened_strips();
+    let mut s = DevelopSettings::default();
+    s.upgrade_process();
+    s.sharpen = original.sharpen;
+    s.masks = original.masks;
+    let mut vertical = Mask::from_geometry(crate::develop::MaskGeometry::Linear {
+        start: [0., 0.8],
+        end: [0., 1.],
+    });
+    vertical.adjustments.sharpness = 65.;
+    vertical.opacity = 0.7;
+    s.masks.push(vertical);
+    (raw, s)
+}
+
+#[test]
+fn upgraded_standard_output_sharpens_before_conversion_including_local_masks_and_strips() {
+    let (raw, s) = upgraded_strips();
+    let cpu = CpuRenderer::default();
+    for (global, local) in [(true, false), (false, true), (true, true)] {
+        let mut s = s.clone();
+        if !global {
+            s.sharpen.amount = 0.;
+        }
+        if !local {
+            s.masks.clear();
+        }
+        for downsample in [1, 2, 4] {
+            let params = RenderParams {
+                downsample,
+                region: None,
+            };
+            let srgb = cpu.render(&raw, &s, &params).unwrap().image;
+            let calls = AtomicUsize::new(0);
+            let fractional = AtomicBool::new(false);
+            let permute = |src: &[f32], dst: &mut [f32]| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                if src.iter().any(|v| (v * 255.).fract() > 0.05) {
+                    fractional.store(true, Ordering::Relaxed);
+                }
+                for (input, out) in src.chunks_exact(3).zip(dst.chunks_exact_mut(3)) {
+                    out.copy_from_slice(&[input[1], input[2], input[0]]);
+                }
+                Ok(())
+            };
+            let device = cpu
+                .render_with_output(&raw, &s, &params, None, Some(&permute))
+                .unwrap()
+                .image;
+            assert_eq!(calls.load(Ordering::Relaxed), srgb.height);
+            assert!(fractional.load(Ordering::Relaxed));
+            assert!(device
+                .rgba
+                .chunks_exact(4)
+                .zip(srgb.rgba.chunks_exact(4))
+                .all(|(a, b)| a == [b[1], b[2], b[0], 255]));
+            if downsample == 1 {
+                let region = RenderParams::for_region(13, 103, 38, 166);
+                let tile = cpu
+                    .render_with_output(&raw, &s, &region, None, Some(&permute))
+                    .unwrap()
+                    .image;
+                assert_eq!(tile, crop_rendered(device, 13, 103, 38, 166));
+            }
+        }
+    }
+}
+
+#[test]
+fn old_v2_keeps_device_sharpening_and_unmanaged_output_is_unchanged() {
+    let (raw, s) = upgraded_strips();
+    let cpu = CpuRenderer::default();
+    let mut old = s.clone();
+    old.sharpen_before_output = false;
+    let saved = old.to_json().unwrap();
+    assert!(!saved.contains("sharpen_before_output"));
+    let old = DevelopSettings::from_json(&saved).unwrap();
+    let full = RenderParams::full();
+    let convert = |src: &[f32], dst: &mut [f32]| {
+        for (a, b) in src.iter().zip(dst) {
+            *b = a * a;
+        }
+        Ok(())
+    };
+    let render = |s: &DevelopSettings, out: Option<&OutputTransform<'_>>| {
+        cpu.render_with_output(&raw, s, &full, None, out)
+            .unwrap()
+            .image
+    };
+    let plain = render(&s, None);
+    assert!(plain == render(&old, None));
+    assert!(plain == render(&s, Some(&identity)));
+    let device = render(&s, Some(&convert));
+    assert!(device != render(&old, Some(&convert)));
+    for (input, out) in plain.rgba.iter().zip(device.rgba) {
+        let expected = (f32::from(*input).powi(2) / 255.).round() as u8;
+        assert!(expected.abs_diff(out) <= 1);
+    }
+    let mut a = s;
+    let mut b = old;
+    a.float_sharpen = true;
+    b.float_sharpen = true;
+    assert!(render(&a, Some(&convert)) == render(&b, Some(&convert)));
+}
+
+#[test]
+fn standard_output_discards_partial_results_on_late_failure_or_cancellation() {
+    let (raw, s) = upgraded_strips();
+    let cpu = CpuRenderer::default();
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    for fail in [true, false] {
+        let rows = AtomicUsize::new(0);
+        let cancel = AtomicBool::new(false);
+        let convert = |src: &[f32], dst: &mut [f32]| {
+            if rows.fetch_add(1, Ordering::Relaxed) == 256 {
+                if fail {
+                    return Err(CoreError::OutputColor("device failed".into()));
+                }
+                cancel.store(true, Ordering::Relaxed);
+            }
+            identity(src, dst)
+        };
+        let result = cpu.render_working_with_output(&head, &raw, &s, Some(&convert), Some(&cancel));
+        assert!(rows.load(Ordering::Relaxed) > 256);
+        if fail {
+            assert!(
+                matches!(result, Err(CoreError::OutputColor(message)) if message == "device failed")
+            );
+        } else {
+            assert!(result.unwrap().is_none());
+        }
+    }
+}

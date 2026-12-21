@@ -68,6 +68,7 @@ fn working_space_travels_with_profile_and_never_upgrades_v1() {
     assert_eq!(dst.version, 1);
     assert!(dst.smooth_camera_highlights);
     assert!(dst.bounded_sharpen);
+    assert!(dst.sharpen_before_output);
     assert!(dst.normalize_short_neutral);
     assert!(dst.profile_xy_white);
 }
@@ -89,8 +90,10 @@ fn float_sharpen_pastes_with_sharpening_only_between_v2_photos() {
     assert!(!dst.float_sharpen);
     assert!(dst.upgrade_process());
     dst.bounded_sharpen = false;
+    dst.sharpen_before_output = false;
     recipe.apply(&mut dst);
     assert!(!dst.bounded_sharpen);
+    assert!(!dst.sharpen_before_output);
     assert!(dst.uses_float_sharpen());
     let mut legacy = DevelopSettings::default();
     legacy.sharpen.amount = 85.;
@@ -182,6 +185,7 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     assert!(dst.noise_before_local);
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.bounded_sharpen);
+    assert!(!dst.sharpen_before_output);
     assert!(!dst.normalize_short_neutral);
     assert!(!dst.profile_xy_white);
     assert!(dst.match_xtrans_preview);
@@ -281,6 +285,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     paste(&legacy, &mut dst);
     assert!(dst.smooth_camera_highlights);
     assert!(dst.bounded_sharpen);
+    assert!(dst.sharpen_before_output);
     assert!(dst.normalize_short_neutral);
     assert!(dst.profile_xy_white);
     assert_eq!(
@@ -288,6 +293,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         DevelopSettings {
             smooth_camera_highlights: true,
             bounded_sharpen: true,
+            sharpen_before_output: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..legacy
@@ -295,12 +301,14 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     );
     dst.smooth_camera_highlights = false;
     dst.bounded_sharpen = false;
+    dst.sharpen_before_output = false;
     dst.normalize_short_neutral = false;
     dst.profile_xy_white = false;
     paste(&local, &mut dst);
     assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV6);
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.bounded_sharpen);
+    assert!(!dst.sharpen_before_output);
     assert!(!dst.normalize_short_neutral);
     assert!(!dst.profile_xy_white);
 }

@@ -110,10 +110,22 @@ available. Omitting `--output-profile` uses the standard sRGB renderer.
 optional `render::OutputTransform`. `render_working_with_output` accepts
 the cached head and an optional cancellation flag. The callback receives
 packed display RGB after global and masked color adjustments and before
-quantization. On the legacy path local and global sharpening still operate
-on the resulting 8-bit device channels. With Precision sharpening, local
-and global sharpening both finish before conversion to device RGB. Geometry
-uses the same orientation and crop as an ordinary render.
+final quantization. After **Use V2**, standard sharpening measures the same
+edges in sRGB regardless of the selected display, proof or export profile.
+Changing the profile can still change the visible contrast of an edge.
+
+For these upgrades, `sharpen_before_output` records that the renderer must
+apply local Sharpness and then global sharpening before the ICC transform.
+The standard filter computes its usual byte corrections. The renderer applies
+those corrections to the floating-point samples and retains fractional
+channel values for the transform. Only the interior rows of each overlapping
+strip reach the transform. An identity transform produces the ordinary sRGB
+image byte for byte.
+
+Older edits without this setting keep their saved order, with standard
+sharpening applied to the converted 8-bit device channels. Precision
+sharpening already finishes before conversion. Geometry uses the same
+orientation and crop as an ordinary render.
 
 Image workers may call the callback concurrently. Return
 `CoreError::OutputColor` on failure. A cancelled preview returns `Ok(None)`

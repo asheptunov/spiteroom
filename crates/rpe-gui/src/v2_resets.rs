@@ -36,6 +36,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         match_xtrans_preview: w.match_xtrans_preview,
         smooth_camera_highlights: w.smooth_camera_highlights,
         bounded_sharpen: w.bounded_sharpen,
+        sharpen_before_output: w.sharpen_before_output,
         normalize_short_neutral: w.normalize_short_neutral,
         profile_xy_white: w.profile_xy_white,
         ..Default::default()
@@ -305,6 +306,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         match_xtrans_preview: next.match_xtrans_preview,
         smooth_camera_highlights: next.smooth_camera_highlights,
         bounded_sharpen: next.bounded_sharpen,
+        sharpen_before_output: next.sharpen_before_output,
         normalize_short_neutral: next.normalize_short_neutral,
         profile_xy_white: next.profile_xy_white,
         ..Default::default()
@@ -498,6 +500,7 @@ mod tests {
             assert_eq!(app.develop.working().adaptive_tone_version, Current);
             assert!(!app.develop.working().smooth_camera_highlights);
             assert!(!app.develop.working().bounded_sharpen);
+            assert!(!app.develop.working().sharpen_before_output);
             assert!(!app.develop.working().normalize_short_neutral);
             assert!(!app.develop.working().profile_xy_white);
             app.redo();
@@ -524,6 +527,7 @@ mod tests {
             assert!(!app.develop.working().dcp_camera_tone);
             assert!(app.develop.working().smooth_camera_highlights);
             assert!(app.develop.working().bounded_sharpen);
+            assert!(app.develop.working().sharpen_before_output);
             assert!(app.develop.working().normalize_short_neutral);
             assert!(app.develop.working().profile_xy_white);
             assert_eq!(

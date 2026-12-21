@@ -507,3 +507,74 @@ fn transient_fit_proxy_cannot_authorize_reuse_and_native_head_tracks_reconstruct
         assert!(native.head.matches(&cpu, raw, &target.1, &zoom.settings));
     }
 }
+
+#[test]
+fn upgraded_v2_keeps_standard_sharpening_in_srgb_for_proof_and_display() {
+    use moxcms::{ColorProfile, ToneReprCurve};
+    use rpe_icc::{Intent, Profile, Transform};
+
+    let mut linear = ColorProfile::new_srgb();
+    linear.cicp = None;
+    let trc = Some(ToneReprCurve::Parametric(vec![1.]));
+    linear.red_trc = trc.clone();
+    linear.green_trc = trc.clone();
+    linear.blue_trc = trc;
+    let display = Profile::from_bytes(&linear.encode().unwrap()).unwrap();
+    let proof = Profile::from_bytes(&ColorProfile::new_srgb().encode().unwrap()).unwrap();
+    let intent = Intent::RelativeColorimetric;
+
+    let mut cached = caches(905, true);
+    let renderer = CpuRenderer::default();
+    let mut req = request(DevelopSettings::default());
+    req.settings.upgrade_process();
+    req.settings.sharpen.amount = 120.;
+    let mut mask = rpe_core::Mask::from_geometry(rpe_core::MaskGeometry::Linear {
+        start: [0.2, 0.],
+        end: [0.7, 0.],
+    });
+    mask.adjustments.sharpness = 100.;
+    req.settings.masks.push(mask);
+    let window = (333, 4, 160, 16);
+    req.window = Some(window);
+    let mut native = Cache::default();
+    for transform in [
+        Transform::display(&display, intent).unwrap(),
+        Transform::proof(&proof, Some(&display), intent).unwrap(),
+    ] {
+        req.screen = Some(transform);
+        let (srgb, _, _, _, screen) = render_pass(&renderer, &mut cached, &req, 1)
+            .unwrap()
+            .unwrap();
+        let raw = &cached.decoded.as_ref().unwrap().2;
+        let target = target(&req, raw, 1, 2).unwrap();
+        let Frame::Patch(patch, _, Some(device)) = native
+            .render(&renderer, raw, &req, target)
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("missing color-managed native preview")
+        };
+        let screen = screen.unwrap();
+        let (x, y, w, h) = window;
+        for row in 0..h {
+            let pos = 4 * ((y + row) * srgb.width + x);
+            let i = 4 * w * row;
+            assert_eq!(patch.rgba[i..][..4 * w], srgb.rgba[pos..][..4 * w]);
+            assert_eq!(device[i..][..4 * w], screen[pos..][..4 * w]);
+        }
+        // The comparison starts from the quantized picker. Its half-code
+        // error can become just over one level near linear white.
+        let worst = patch
+            .rgba
+            .iter()
+            .zip(&device)
+            .map(|(s, d)| {
+                let expected =
+                    (rpe_core::color::srgb_linearize(f32::from(*s) / 255.) * 255.).round() as u8;
+                d.abs_diff(expected)
+            })
+            .max()
+            .unwrap();
+        assert!(worst <= 2, "linear display differed by {worst} levels");
+    }
+}

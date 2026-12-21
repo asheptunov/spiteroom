@@ -192,6 +192,9 @@ pass, before any local opacity blend.
 
 Older V1 and V2 edits keep truncating to bytes. Reset preserves the
 destination's choice and copying sharpening never replaces it.
+New V2 upgrades also set `sharpen_before_output` so the same corrections
+apply before [display, proof and output profile conversion](icc.md#renderer-boundary).
+Unmanaged rendering is unchanged. Older edits still sharpen device RGB.
 Precision sharpening operates on floating-point samples and bypasses
 this step. The sharpening mask still comes from the blurred luma gradient.
 

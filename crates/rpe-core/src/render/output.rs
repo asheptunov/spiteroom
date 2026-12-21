@@ -1,4 +1,4 @@
-use super::{CoreError, Result};
+use super::*;
 
 /// Convert packed float sRGB triples to packed device RGB in [0, 1].
 /// Called concurrently on independent rows before rounding to bytes. Fill
@@ -52,6 +52,105 @@ fn quantize(pixel: &mut [u8], rgb: &[f32]) {
     pixel[1] = (rgb[1] * 255.0 + 0.5) as u8;
     pixel[2] = (rgb[2] * 255.0 + 0.5) as u8;
     pixel[3] = 255;
+}
+
+// Retain the fractional sample for the ICC transform. Only the standard
+// sharpening decision uses byte values. A large move near a half-code
+// boundary can lose the last bit when added to a float, so keep the
+// result within the rounding interval of the sharpened byte.
+fn corrected(value: f32, target: u8) -> f32 {
+    let scaled = value * 255.;
+    let from = (scaled + 0.5) as u8;
+    if from == target {
+        return value;
+    }
+    const LIMIT: f32 = 0.5 - 255. * f32::EPSILON;
+    let fraction = (scaled - f32::from(from)).clamp(-LIMIT, LIMIT);
+    ((f32::from(target) + fraction) / 255.).clamp(0., 1.)
+}
+
+/// Sharpen overlapping strips, retaining float RGB only for the current
+/// strip. Discard padding before conversion, so the transform sees every
+/// output row exactly once and never sees the sharpening support rows.
+pub(super) fn sharpened(
+    working: &WorkingImage,
+    settings: &DevelopSettings,
+    locals: &[LocalPass<'_>],
+    global: Option<SharpenPass>,
+    pixel: impl Fn(usize, usize) -> [f32; 3] + Sync,
+    convert: &OutputTransform<'_>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<RenderedImage>> {
+    let (width, height) = (working.width, working.height);
+    let pad = locals
+        .iter()
+        .filter_map(|m| m.sharpen.as_ref())
+        .chain(&global)
+        .map(|pass| gaussian_half_width(pass.sigma) + usize::from(pass.mask_threshold.is_some()))
+        .sum::<usize>();
+    let mut rgba = vec![0; 4 * width * height];
+    const ROWS: usize = 256;
+    for top in (0..height).step_by(ROWS) {
+        if is_cancelled(cancel) {
+            return Ok(None);
+        }
+        let bottom = height.min(top + ROWS);
+        let start = top.saturating_sub(pad);
+        let rows = height.min(bottom + pad) - start;
+        let mut source = vec![[0.; 3]; width * rows];
+        let mut strip = RenderedImage {
+            width,
+            height: rows,
+            rgba: vec![0; 4 * width * rows],
+        };
+        source
+            .par_chunks_mut(width)
+            .zip(strip.rgba.par_chunks_mut(4 * width))
+            .enumerate()
+            .for_each(|(y, (samples, row))| {
+                if is_cancelled(cancel) {
+                    return;
+                }
+                for (x, (rgb, px)) in samples.iter_mut().zip(row.chunks_exact_mut(4)).enumerate() {
+                    *rgb = pixel(x, start + y);
+                    quantize(px, rgb);
+                }
+            });
+        if is_cancelled(cancel)
+            || sharpen_locals(&mut strip, start * width, locals, settings, cancel).is_none()
+        {
+            return Ok(None);
+        }
+        if let Some(pass) = &global {
+            if pass.apply(&mut strip, settings, cancel).is_none() {
+                return Ok(None);
+            }
+        }
+        rgba[4 * top * width..4 * bottom * width]
+            .par_chunks_mut(4 * width)
+            .enumerate()
+            .try_for_each_init(
+                || Row::new(Some(convert), width),
+                |line, (y, row)| {
+                    if is_cancelled(cancel) {
+                        return Ok(());
+                    }
+                    let offset = (top - start + y) * width;
+                    for (x, rgb) in line.source.chunks_exact_mut(3).enumerate() {
+                        let i = offset + x;
+                        for (k, v) in rgb.iter_mut().enumerate() {
+                            *v = corrected(source[i][k], strip.rgba[4 * i + k]);
+                        }
+                    }
+                    line.finish(row)
+                },
+            )?;
+    }
+    Ok((!is_cancelled(cancel)).then_some(RenderedImage {
+        width,
+        height,
+        rgba,
+    }))
 }
 
 #[cfg(test)]

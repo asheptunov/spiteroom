@@ -2792,6 +2792,17 @@ fn develop_display(
         return float_sharpen::render(working, &locals, global, overlay, pixel, output, cancel);
     }
 
+    // Standard edge detection and clipping limits depend on the channel
+    // values. Keep them independent of the monitor or proof device.
+    if let Some(convert) = output.filter(|_| {
+        !overlay && settings.process_version == ProcessVersion::V2 && settings.sharpen_before_output
+    }) {
+        let global = SharpenPass::for_render(settings, calib, working);
+        if global.is_some() || locals.iter().any(|p| p.sharpen.is_some()) {
+            return output::sharpened(working, settings, &locals, global, pixel, convert, cancel);
+        }
+    }
+
     let mut rgba = vec![0u8; out_w * out_h * 4];
     rgba.par_chunks_mut(out_w * 4)
         .enumerate()
@@ -2816,32 +2827,7 @@ fn develop_display(
         height: out_h,
         rgba,
     };
-    // Local Sharpness is a whole-image spatial pass (unlike the per-pixel
-    // fields `locals` already folded in above), so it runs as its own
-    // post-pass here: sharpen a scratch copy at this mask's amount, then
-    // blend it back in by coverage — same shape as the global capture-sharpen
-    // pass below, just scoped and run one mask earlier.
-    for pass in &locals {
-        if let Some(sharpen) = &pass.sharpen {
-            let mut sharpened = image.clone();
-            if sharpen.apply(&mut sharpened, settings, cancel).is_none() {
-                return Ok(None);
-            }
-            for i in 0..out_w * out_h {
-                let c = pass.coverage[i] * pass.opacity;
-                if c <= 0.0 {
-                    continue;
-                }
-                for ch in 0..3 {
-                    let base = image.rgba[i * 4 + ch] as f32;
-                    let sharp = sharpened.rgba[i * 4 + ch] as f32;
-                    image.rgba[i * 4 + ch] =
-                        (base + (sharp - base) * c).round().clamp(0.0, 255.0) as u8;
-                }
-            }
-        }
-    }
-    if is_cancelled(cancel) {
+    if sharpen_locals(&mut image, 0, &locals, settings, cancel).is_none() {
         return Ok(None);
     }
 
@@ -2860,6 +2846,40 @@ fn develop_display(
         }
     }
     Ok(Some(image))
+}
+
+fn sharpen_locals(
+    image: &mut RenderedImage,
+    offset: usize,
+    locals: &[LocalPass<'_>],
+    settings: &DevelopSettings,
+    cancel: Option<&AtomicBool>,
+) -> Option<()> {
+    // Each local pass sharpens the previous result, then blends by mask
+    // coverage. Managed strips address the same whole-head coverage map.
+    for pass in locals {
+        if let Some(sharpen) = &pass.sharpen {
+            let mut sharpened = image.clone();
+            sharpen.apply(&mut sharpened, settings, cancel)?;
+            for i in 0..image.width * image.height {
+                let c = pass.coverage[offset + i] * pass.opacity;
+                if c <= 0.0 {
+                    continue;
+                }
+                for ch in 0..3 {
+                    let base = image.rgba[i * 4 + ch] as f32;
+                    let sharp = sharpened.rgba[i * 4 + ch] as f32;
+                    image.rgba[i * 4 + ch] =
+                        (base + (sharp - base) * c).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+    if is_cancelled(cancel) {
+        return None;
+    }
+
+    Some(())
 }
 
 /// The `CropAndGeometry` stage: orient (the photo's EXIF orientation, then the
