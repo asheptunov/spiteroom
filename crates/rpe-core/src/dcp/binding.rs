@@ -58,9 +58,7 @@ impl From<ProfileId> for String {
     }
 }
 
-/// Keep the as-shot gains and their CCT anchor on the same scale. DNG
-/// neutral coordinates are relative, so use peak-normalized reciprocals
-/// before applying any absolute thresholds in scene analysis or custom WB.
+/// Peak-normalized camera gains and the model anchor used for relative WB edits.
 #[derive(Debug, Clone)]
 pub(crate) struct NormalizedWhite {
     pub gains: [f32; 3],
@@ -85,6 +83,7 @@ pub struct ResolvedProfile {
     input: CameraInput,
     metadata: ImageMetadata,
     pub(crate) short_white: Option<NormalizedWhite>,
+    pub(crate) xy_white: Option<NormalizedWhite>,
 }
 
 impl ResolvedProfile {
@@ -101,7 +100,14 @@ impl ResolvedProfile {
                 "The source exposure changed. Reload the photo.".into(),
             ));
         }
-        profile.transform(&input)?;
+        let transform = profile.transform(&input)?;
+        // XY describes the illuminant. Keep the slider and picker reference
+        // while anchoring the actual gains in this profile's interpolated
+        // matrix and per-camera calibration.
+        let xy_white = matches!(input.white, CameraWhite::Xy(_)).then(|| NormalizedWhite {
+            gains: transform.neutral.map(f32::recip),
+            estimate: raw.as_shot_temp_tint(),
+        });
         let short_white = input
             .short_neutral_gains()
             .map(|gains| NormalizedWhite::new(gains, &raw.metadata));
@@ -111,6 +117,7 @@ impl ResolvedProfile {
             input,
             metadata: raw.metadata.clone(),
             short_white,
+            xy_white,
         })
     }
 

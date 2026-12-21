@@ -36,6 +36,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         match_xtrans_preview: w.match_xtrans_preview,
         smooth_camera_highlights: w.smooth_camera_highlights,
         normalize_short_neutral: w.normalize_short_neutral,
+        profile_xy_white: w.profile_xy_white,
         ..Default::default()
     };
     let mut detail = w.ai_denoise != d.ai_denoise
@@ -303,6 +304,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         match_xtrans_preview: next.match_xtrans_preview,
         smooth_camera_highlights: next.smooth_camera_highlights,
         normalize_short_neutral: next.normalize_short_neutral,
+        profile_xy_white: next.profile_xy_white,
         ..Default::default()
     };
     match side {
@@ -494,6 +496,7 @@ mod tests {
             assert_eq!(app.develop.working().adaptive_tone_version, Current);
             assert!(!app.develop.working().smooth_camera_highlights);
             assert!(!app.develop.working().normalize_short_neutral);
+            assert!(!app.develop.working().profile_xy_white);
             app.redo();
             assert!(!app.develop.working().adaptive_tone);
         }
@@ -518,6 +521,7 @@ mod tests {
             assert!(!app.develop.working().dcp_camera_tone);
             assert!(app.develop.working().smooth_camera_highlights);
             assert!(app.develop.working().normalize_short_neutral);
+            assert!(app.develop.working().profile_xy_white);
             assert_eq!(
                 app.develop.working().process_version,
                 rpe_core::ProcessVersion::V2

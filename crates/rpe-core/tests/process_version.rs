@@ -83,6 +83,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             match_xtrans_preview: true,
             smooth_camera_highlights: true,
             normalize_short_neutral: true,
+            profile_xy_white: true,
             ..legacy
         }
     );
@@ -106,6 +107,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             match_xtrans_preview: true,
             smooth_camera_highlights: true,
             normalize_short_neutral: true,
+            profile_xy_white: true,
             ..Default::default()
         }
     );
