@@ -1,7 +1,7 @@
 # Compare camera looks against Lightroom defaults
 
 Use this offline check for #494 to compare two or more render variants on the
-same photos and the same native pixels. Keep all exports, names, CSVs and any
+same photos and native reference area. Keep all exports, names, CSVs and any
 profile files outside the repository. The synthetic tests require no photos.
 
 ## Run from the repository root
@@ -64,7 +64,7 @@ Standard comparison, add `--reference adobe-standard` after checking the
 
 ## Check comparability first
 
-Each export registers independently to the same Lightroom default with the
+By default each export registers independently to the selected Lightroom reference with the
 [native tone workflow](scene-tone.md#registration-and-limits). Only the
 intersection of all accepted footprints contributes. It must cover at least
 90% of the largest frame. Expect small residual errors from radial mapping,
@@ -80,6 +80,33 @@ checks](scene-tone.md#registration-and-limits). Existing accepted matches
 keep their original mapping. A successful lens retry records `dng` in the
 CSV model column. The same shared area and split rules apply to both the
 default and Adobe Standard batches.
+
+### Compare looks from the same renderer
+
+When only the look changes, a color or tone difference can move a landmark
+match by a pixel. Use `--shared-geometry` for variants known to share the
+same native pixel grid. Choose the first `--engine` as the control before
+comparing scores and keep the order fixed across runs.
+
+```sh
+python scripts/score_camera_looks.py ROOT --engine CAMERA --engine DCP --shared-geometry --dng-geometry --csv TRAIN_SHARED.csv
+```
+
+Every look still registers independently to Lightroom. The same 90% overlap
+rule applies to the intersection of all those mappings. Each additional look
+must also match the control's dimensions and pass a zero-shift landmark check
+against it. The DNG retry only applies to the independent Lightroom matches.
+A substantial tone change or a lack of clear landmarks can prevent that
+additional check from succeeding. Inspect the exclusions and use independent
+registration for variants with genuinely different borders.
+
+On the common reference area, the scorer samples all looks at the control's
+nearest native coordinates. The CSV names that engine in `geometry_control`
+and reports its mapping in the usual registration fields, including `model`.
+Fields starting with `independent_` preserve each look's own registration
+diagnostics. Both modes keep the same split and color-group rules.
+
+### Exclusions
 
 A missing selected export, unsupported geometry or inadequate shared area excludes the
 photo from **every** variant. The report records a reason and the command

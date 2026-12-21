@@ -62,7 +62,7 @@ class CameraLooks(unittest.TestCase):
         self.assertTrue(all(r["de76"] == 0 for r in self.rows() if r["group"] == "all"))
 
     def test_lens_retry_is_opt_in_and_only_passes_selected_original_to_engines(self):
-        from tone_registration import stage
+        from tone_registration import register, stage
         self.save(self.engines[1], self.ref)
         raw = self.root / "RAW"
         raw.mkdir()
@@ -77,6 +77,12 @@ class CameraLooks(unittest.TestCase):
             self.assertEqual([call.kwargs["dng"] for call in opened.call_args_list],
                              [None, selected, selected])
         self.assertEqual(rows, baseline)
+        with patch("tone_registration.register", wraps=register) as registered:
+            shared = list(measure(self.root, self.engines, shared_geometry=True, dng_geometry=True))
+            calls = registered.call_args_list
+            self.assertEqual([call.kwargs.get("dng") for call in calls], [selected, selected, None])
+            self.assertTrue(calls[-1].kwargs["same_source"])
+        self.assertTrue(all(r["status"] == "ok" for r in shared))
         result = self.cli("--dng-geometry")
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -85,9 +91,11 @@ class CameraLooks(unittest.TestCase):
         raw = self.root / "RAW"
         raw.mkdir()
         (raw / "SR001.DNG").write_bytes(b"invalid")
-        rows = list(measure(self.root, self.engines, dng_geometry=True))
-        self.assertEqual(len(rows), 2)
-        self.assertTrue(all(r["status"] == "rejected" for r in rows))
+        for shared in (False, True):
+            rows = list(measure(self.root, self.engines, dng_geometry=True, shared_geometry=shared))
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(all(r["status"] == "rejected" and "geometry control" not in r["reason"]
+                                for r in rows))
 
     def test_lab_primary_and_achromatic_endpoints(self):
         light, a, b, _ = lab(np.array([[0, 0, 0], [255, 255, 255], [255, 0, 0]], np.uint8))
@@ -128,6 +136,57 @@ class CameraLooks(unittest.TestCase):
             self.assertEqual(row["de76"], 0)
             if row["group"] == "all":
                 self.assertEqual(row["pixels"], (480 - 12) * (672 - 22))
+
+    def test_shared_geometry_samples_one_native_map_despite_color_dependent_registration(self):
+        # Both looks have the same one-pixel green fringe. A gain change
+        # alone moves the best Lightroom landmark match by a pixel.
+        rng = np.random.default_rng(294)
+        gray = rng.integers(32, 240, (80, 112), dtype=np.uint8).repeat(6, 0).repeat(6, 1)
+        reference = np.stack([gray] * 3, axis=2)
+        self.save(self.reference, reference)
+        for folder, gain in zip(self.engines, (.62, .78)):
+            green = (np.roll(gray, 1, axis=1) * gain).astype(np.uint8)
+            variant = np.stack((gray, green, gray), axis=2)
+            self.save(folder, variant)
+
+        independent = [r for r in self.rows() if r["group"] == "all"]
+        self.assertEqual([r["dx"] for r in independent], [0, 1])
+        self.assertNotIn("geometry_control", independent[0])
+        self.assertNotIn("independent_dx", independent[0])
+        out = self.root / "shared.csv"
+        result = self.cli("--shared-geometry", "--csv", out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Geometry control baseline", result.stdout)
+        with out.open(encoding="utf-8", newline="") as stream:
+            shared = [r for r in csv.DictReader(stream) if r["group"] == "all"]
+        self.assertEqual([r["independent_dx"] for r in shared], ["0", "1"])
+        self.assertTrue(all(r["geometry_control"] == "baseline" and r["dx"] == "0"
+                            and r["dy"] == "0" for r in shared))
+        self.assertEqual([int(r["pixels"]) for r in shared], [480 * 671] * 2)
+        self.assertEqual(float(shared[0]["de76"]), independent[0]["de76"])
+        # Score the second look directly at the control coordinates.
+        dl, da, db, _ = (a - b for a, b in zip(lab(variant[:, :-1]), lab(reference[:, :-1])))
+        expected = np.sqrt(dl * dl + (da * da + db * db)).mean(dtype=np.float64)
+        self.assertAlmostEqual(float(shared[1]["de76"]), expected)
+        self.assertNotAlmostEqual(independent[1]["de76"], expected)
+        reverse = list(measure(self.root, self.engines[::-1], shared_geometry=True))
+        self.assertTrue(all(r["geometry_control"] == "new" and r["dx"] == 1 for r in reverse))
+
+    def test_shared_geometry_rejects_changed_engine_framing_and_unsupported_inputs(self):
+        for bad, reason in ((np.roll(self.ref, 1, axis=1), "framing changed"),
+                            (self.ref[:, 2:], "dimensions changed")):
+            self.save(self.engines[1], bad)
+            self.assertTrue(all(r["status"] == "ok" for r in self.rows()))
+            rows = list(measure(self.root, self.engines, shared_geometry=True, dng_geometry=True))
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(all(r["status"] == "rejected" and r["geometry_control"] == "baseline"
+                                and f"geometry control: {reason}" in r["reason"] for r in rows))
+        alpha = np.full(self.ref.shape[:2], 255, dtype=np.uint8)
+        alpha[-1, -1] = 0
+        self.save(self.engines[1], np.dstack([self.ref, alpha]))
+        rows = list(measure(self.root, self.engines, shared_geometry=True))
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all("transparent pixels" in r["reason"] for r in rows))
 
     def test_unsupported_framing_rejects_every_variant(self):
         for bad in (self.ref[:, ::-1], self.ref[50:]):

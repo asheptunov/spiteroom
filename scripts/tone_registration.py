@@ -301,13 +301,20 @@ class Frame:
 
 
 @contextmanager
-def stage(path, reference=None, *, same_source=False, dng=None):
+def stage(path, reference=None, *, same_source=False, dng=None, geometry_control=None):
     """Decode once. Retain packed RGB on temporary storage, never four decoded frames."""
     with tempfile.TemporaryFile() as stream:
         with Image.open(path) as image:
             if image.mode not in ("RGB", "RGBA") or image.getexif().get(274, 1) != 1:
                 raise Unsupported("expected upright RGB or opaque RGBA pixels")
             align = register(reference, image, same_source, dng=dng) if reference else {}
+            # Same-head variants must pass both the independent reference
+            # registration and a zero-shift check against the control.
+            if geometry_control is not None:
+                try:
+                    register(geometry_control, image, same_source=True)
+                except Unsupported as exc:
+                    raise Unsupported(f"geometry control: {exc}") from exc
             reserve = []
             anchors = [] if same_source else landmarks(image, reserve)
             size = image.size
