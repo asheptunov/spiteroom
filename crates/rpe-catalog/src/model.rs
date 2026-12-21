@@ -159,6 +159,13 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
             profile => format!("Profile changed to {}", profile.name()),
         };
         changes.push(("profile", label));
+    } else if previous.working_space != current.working_space {
+        let space = if current.uses_wide_linear() {
+            "ProPhoto RGB"
+        } else {
+            "sRGB"
+        };
+        changes.push(("working_space", format!("Working space changed to {space}")));
     } else if previous.dcp_camera_tone != current.dcp_camera_tone {
         let state = if current.dcp_camera_tone { "on" } else { "off" };
         changes.push(("dcp_camera_tone", format!("Camera tone {state}")));

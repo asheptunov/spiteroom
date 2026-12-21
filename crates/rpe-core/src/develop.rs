@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{color::WorkingSpace, metadata::Orientation};
 
-/// Current schema version, bumped when the serialized shape changes so old
-/// catalogs can be migrated.
-pub const DEVELOP_SCHEMA_VERSION: u32 = 1;
+/// Highest settings schema supported. ProPhoto opts into schema 2.
+pub const DEVELOP_SCHEMA_VERSION: u32 = 2;
+/// Keep ordinary recipes byte-compatible, including V2 upgrades.
+const SRGB_SCHEMA_VERSION: u32 = 1;
 
 /// Which Spiteroom rendering algorithms interpret the saved slider values.
 /// Independent of both the settings schema and Adobe's XMP ProcessVersion.
@@ -1052,7 +1053,7 @@ pub struct DevelopSettings {
 impl Default for DevelopSettings {
     fn default() -> Self {
         DevelopSettings {
-            version: DEVELOP_SCHEMA_VERSION,
+            version: SRGB_SCHEMA_VERSION,
             process_version: ProcessVersion::default(),
             adaptive_tone: false,
             adaptive_tone_version: AdaptiveToneVersion::default(),
@@ -1102,7 +1103,7 @@ impl DevelopSettings {
         if self.profile != profile {
             self.profile = profile;
             self.dcp_camera_tone = false;
-            self.working_space = WorkingSpace::LinearSrgb;
+            self.set_working_space(WorkingSpace::LinearSrgb);
         }
     }
 
@@ -1120,6 +1121,10 @@ impl DevelopSettings {
             return false;
         }
         self.working_space = space;
+        self.version = match space {
+            WorkingSpace::LinearSrgb => SRGB_SCHEMA_VERSION,
+            WorkingSpace::LinearProPhoto => DEVELOP_SCHEMA_VERSION,
+        };
         true
     }
 
@@ -1270,6 +1275,11 @@ impl DevelopSettings {
         if !self.working_space.is_srgb() && !self.uses_wide_linear() {
             return Err(serde::de::Error::custom(
                 "ProPhoto requires the Linear profile on V2",
+            ));
+        }
+        if self.uses_wide_linear() && self.version != DEVELOP_SCHEMA_VERSION {
+            return Err(serde::de::Error::custom(
+                "ProPhoto requires develop settings schema 2",
             ));
         }
         if !self.adaptive_tone_version.is_global() && !self.uses_adaptive_tone() {

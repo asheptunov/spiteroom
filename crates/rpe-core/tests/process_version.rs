@@ -142,6 +142,72 @@ fn older_v2_color_filter_survives_until_a_manual_color_edit() {
 }
 
 #[test]
+fn working_space_is_opt_in_and_only_wide_recipes_need_schema_two() {
+    use rpe_core::{color::WorkingSpace::*, develop::DEVELOP_SCHEMA_VERSION, Profile};
+    let mut edit = DevelopSettings::from_json(LEGACY).unwrap();
+    edit.set_profile(Profile::Linear);
+    assert_eq!(edit.working_space, LinearSrgb);
+    assert!(!edit.set_working_space(LinearProPhoto));
+    assert_eq!(edit.version, 1);
+    assert!(!edit.to_json().unwrap().contains("working_space"));
+    edit.upgrade_process();
+    let ordinary = edit.to_json().unwrap();
+    assert_eq!(edit.version, 1);
+    assert!(!ordinary.contains("working_space"));
+    assert!(edit.set_working_space(LinearProPhoto));
+    edit.set_profile(Profile::Linear);
+    assert!(edit.uses_wide_linear());
+    assert_eq!(edit.version, DEVELOP_SCHEMA_VERSION);
+    assert_eq!(edit.version, 2);
+    let wide = edit.to_json().unwrap();
+    assert!(wide.contains(r#""working_space":"linear_prophoto""#));
+    assert_eq!(DevelopSettings::from_json(&wide).unwrap(), edit);
+    let mut reset = edit.clone();
+    reset.reset();
+    assert_eq!(reset.working_space, LinearSrgb);
+    assert_eq!(reset.version, 1);
+    for other in [
+        Profile::Camera,
+        Profile::Monochrome,
+        Profile::Dcp(rpe_core::dcp::ProfileId::from_sha256([1; 32])),
+    ] {
+        let mut changed = edit.clone();
+        changed.set_profile(other);
+        assert!(!changed.set_working_space(LinearProPhoto));
+        assert!(!changed.uses_wide_linear());
+        changed.set_profile(Profile::Linear);
+        assert_eq!(changed.to_json().unwrap(), ordinary);
+    }
+    assert!(edit.set_working_space(LinearSrgb));
+    assert_eq!(edit.to_json().unwrap(), ordinary);
+}
+
+#[test]
+fn working_space_rejects_mismatched_or_unknown_recipes() {
+    use rpe_core::{color::WorkingSpace, Profile};
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    edit.set_profile(Profile::Linear);
+    edit.set_working_space(WorkingSpace::LinearProPhoto);
+    let json = edit.to_json().unwrap();
+    for invalid in [
+        json.replace("linear_prophoto", "unknown_space"),
+        json.replace(r#""profile":"linear""#, r#""profile":"camera""#),
+        json.replace(r#""version":2"#, r#""version":1"#),
+        json.replace(r#""v2""#, r#""v1""#),
+    ] {
+        assert!(DevelopSettings::from_json(&invalid).is_err());
+    }
+    edit.process_version = ProcessVersion::V1;
+    assert!(!edit.uses_wide_linear());
+    assert!(edit.to_json().is_err());
+    edit.process_version = ProcessVersion::V2;
+    edit.profile = Profile::Camera;
+    assert!(!edit.uses_wide_linear());
+    assert!(edit.to_json().is_err());
+}
+
+#[test]
 fn process_version_rejects_unknown_values_instead_of_using_defaults() {
     let mut fields: serde_json::Value = serde_json::from_str(LEGACY).unwrap();
     for invalid in [

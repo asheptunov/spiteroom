@@ -18,6 +18,8 @@ Options:
           Use Camera default brightness and contrast with a V2 local profile that has no tone curve [possible values: true, false]
       --upgrade-v2
           Use V2 for this edit. The first use updates the catalog after a backup
+      --working-space <srgb|prophoto>
+          Linear RGB working space for the V2 Linear profile
       --adaptive-tone <ADAPTIVE_TONE>
           Use scene-dependent Highlights and Shadows in V2 [possible values: true, false]
       --recover-fine-detail <RECOVER_FINE_DETAIL>

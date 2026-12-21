@@ -83,6 +83,31 @@ Both formats need their first public reader recorded in `compatibility.rs`
 before a tagged build. Close older applications before opting in, since
 the version check runs when a catalog opens.
 
+### Working space on V2 Linear edits
+
+The Develop JSON schema is separate from the SQLite catalog format and
+the rendering process. Existing edits and ordinary V2 upgrades keep
+`version: 1`. An absent `working_space` means linear sRGB. Selecting
+ProPhoto RGB on a V2 Linear edit writes `version: 2` and
+`working_space: "linear_prophoto"` to that version and its History entry.
+Both schemas use the same V2 catalog compatibility check described above.
+The first public reader of format 9 must support both settings schemas.
+
+Use `DevelopSettings::set_working_space` to record the choice and settings
+version together. Unknown spaces and incompatible ProPhoto edits fail
+validation. Returning to sRGB, switching to another profile or resetting
+the edit restores schema 1 and omits the field. Selecting Linear again
+preserves the active choice. History and snapshots restore the saved pair.
+
+To try this from the repository root, replace `photos.rpedb` and `42` with
+your catalog and asset ID. The first command opts the edit into V2.
+
+```sh
+cargo run -p rpe-cli -- --catalog photos.rpedb develop set 42 --upgrade-v2 --profile linear --working-space prophoto
+cargo run -p rpe-cli -- --catalog photos.rpedb develop show 42
+cargo run -p rpe-cli -- --catalog photos.rpedb develop set 42 --working-space srgb
+```
+
 ## Backups
 
 Backups are plain SQLite files, taken via the [SQLite Online Backup
