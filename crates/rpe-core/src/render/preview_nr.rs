@@ -229,7 +229,7 @@ impl Filter {
         if is_cancelled(cancel) {
             return None;
         }
-        let Some(plan) = Plan::new(settings, working.downsample) else {
+        let Some(mut plan) = Plan::new(settings, working.downsample) else {
             return Some(None);
         };
         let wb = raw.metadata.wb_coeffs;
@@ -237,6 +237,21 @@ impl Filter {
         let gains = [(wb[0] / g).clamp(0.1, 10.0), (wb[2] / g).clamp(0.1, 10.0)];
 
         let controls = Luminance::new(settings, None);
+        // An edge-aware X-Trans head already averages reconstructed
+        // pixels. A full blend here smooths broad structure that survives
+        // the native 8x8 transform. Scale only the final Y blend, keeping
+        // the pyramid, Color guide and padding independent of the slider.
+        // Native shadow smoothing starts above the same 60% knee.
+        if settings.match_xtrans_preview
+            && settings.process_version == crate::ProcessVersion::V2
+            && raw.metadata.cfa_dims() == (6, 6)
+            && matches!(
+                working.demosaic,
+                super::demosaic::Head::Cached { edge: true, .. }
+            )
+        {
+            plan.luminance *= 0.25 * (1. + smoothstep(0.6, 1., controls.amount));
+        }
         let tune = controls.detail != 0. || controls.contrast != 0.;
         let data = working
             .preview_filter

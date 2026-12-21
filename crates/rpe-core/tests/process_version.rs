@@ -79,6 +79,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             align_xtrans_color: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,
+            match_xtrans_preview: true,
             ..legacy
         }
     );
@@ -98,6 +99,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             align_xtrans_color: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,
+            match_xtrans_preview: true,
             ..Default::default()
         }
     );
@@ -128,17 +130,20 @@ fn only_luminance_edits_select_the_new_shadow_filter_on_old_v2() {
     assert!(legacy.set_slider("luma_nr", 90.));
     assert!(!legacy.smooth_mottling);
     assert!(!legacy.smooth_bayer_shadows);
+    assert!(!legacy.match_xtrans_preview);
     legacy.process_version = ProcessVersion::V2;
     assert!(legacy.set_slider("color_detail", 75.));
     assert!(!legacy.to_json().unwrap().contains("smooth_mottling"));
     legacy.smooth_mottling = true;
     let legacy = DevelopSettings::from_json(&legacy.to_json().unwrap()).unwrap();
     assert!(!legacy.to_json().unwrap().contains("smooth_bayer_shadows"));
+    assert!(!legacy.to_json().unwrap().contains("match_xtrans_preview"));
     for slider in ["luma_nr", "luma_detail", "luma_contrast"] {
         let mut edit = legacy.clone();
         assert!(edit.set_slider(slider, 85.));
         assert!(edit.smooth_mottling);
         assert!(edit.smooth_bayer_shadows);
+        assert!(edit.match_xtrans_preview);
         assert_eq!(
             DevelopSettings::from_json(&edit.to_json().unwrap()).unwrap(),
             edit

@@ -121,12 +121,14 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     dst.signed_color_guide = false;
     dst.smooth_mottling = false;
     dst.smooth_bayer_shadows = false;
+    dst.match_xtrans_preview = false;
     recipe.apply(&mut dst);
     assert!(dst.protect_color_fringes);
     assert!(dst.preserve_point_colors);
     assert!(dst.signed_color_guide);
     assert!(dst.smooth_mottling);
     assert!(dst.smooth_bayer_shadows);
+    assert!(dst.match_xtrans_preview);
     assert_eq!((dst.color_detail, dst.color_smoothness), (67., 22.));
     assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
 }
@@ -213,6 +215,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         align_xtrans_color: true,
         smooth_mottling: true,
         smooth_bayer_shadows: true,
+        match_xtrans_preview: true,
         adaptive_tone: true,
         ..Default::default()
     };

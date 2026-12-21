@@ -275,6 +275,7 @@ fn v2_manual_noise_controls_have_tooltips_and_undoable_reset() {
     edit.align_xtrans_color = false;
     edit.smooth_mottling = false;
     edit.smooth_bayer_shadows = false;
+    edit.match_xtrans_preview = false;
     edit.luma_detail = 83.;
     edit.color_detail = 17.;
     edit.color_smoothness = 66.;
@@ -296,6 +297,7 @@ fn v2_manual_noise_controls_have_tooltips_and_undoable_reset() {
     assert!(saved.align_xtrans_color);
     assert!(saved.smooth_mottling);
     assert!(saved.smooth_bayer_shadows);
+    assert!(saved.match_xtrans_preview);
     for _ in labels {
         h.state_mut().undo();
     }

@@ -1052,6 +1052,10 @@ pub struct DevelopSettings {
     /// Keep both older V2 variants stable until the next Luminance edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_bayer_shadows: bool,
+    /// Match the Luminance preview to edge-aware X-Trans reconstruction.
+    /// Missing on earlier V2 settings to keep saved previews stable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub match_xtrans_preview: bool,
 
     /// V2 fine texture retention, 0..=100. Defaults preserve the original
     /// V2 filter, and are omitted so a V1 round trip keeps its JSON shape.
@@ -1113,6 +1117,7 @@ impl Default for DevelopSettings {
             luma_nr: 0.0,
             smooth_mottling: false,
             smooth_bayer_shadows: false,
+            match_xtrans_preview: false,
             luma_detail: default_nr_midpoint(),
             luma_contrast: 0.0,
             crop: None,
@@ -1237,6 +1242,7 @@ impl DevelopSettings {
             align_xtrans_color: self.align_xtrans_color,
             smooth_mottling: self.smooth_mottling,
             smooth_bayer_shadows: self.smooth_bayer_shadows,
+            match_xtrans_preview: self.match_xtrans_preview,
             ..Self::default()
         };
     }
@@ -1258,6 +1264,7 @@ impl DevelopSettings {
         if self.process_version == ProcessVersion::V2 {
             self.smooth_mottling = true;
             self.smooth_bayer_shadows = true;
+            self.match_xtrans_preview = true;
         }
     }
 

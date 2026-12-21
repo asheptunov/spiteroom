@@ -25,6 +25,14 @@ use the extra shadow smoothing. Increase Detail or Contrast to retain
 more structure. At 100, either retention control turns off the extra
 smoothing. Fit previews use a separate reduced-resolution filter.
 
+On X-Trans photos with **Recover fine detail**, Fit used to exaggerate
+Luminance changes because it smoothed pixels already averaged from the
+full reconstruction. The revised preview uses a lighter blend that grows
+above Luminance 60 as the native filter also starts treating wider areas.
+This applies to Local Noise too. The preview change leaves 1:1 and export
+pixels untouched. To try it on a saved V2 edit, adjust Luminance. Undo
+restores the previous preview.
+
 For a repeatable check, run `cargo test -p rpe-core --lib manual::edge_tests`.
 The Bayer chart measures variation across three and six pixels in a dark
 flat area and the response to slanted gratings six and 24 pixels apart.
