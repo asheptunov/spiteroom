@@ -74,8 +74,12 @@ complete block inside the photo for the right and bottom edges.
 
 On X-Trans photos, a bright area can stop just below sensor white. Newly
 enabled Adaptive tone edits check for consistent nearby color ratios even
-there. A donor has less influence if its own readings approach sensor
-white or all reference channels are nearly clipped. A floor of one third
+there. The estimate favors agreement across several directions. A
+match near the limit of the hue tolerance has little influence. At a
+color boundary, a continuous patch on one side can supply color at the
+edge. Its influence fades with distance into the clipped area. A donor
+also has less influence if its own readings approach sensor white or
+all reference channels are nearly clipped. A floor of one third
 of the neutral lift keeps weak color predictions from undoing recovery.
 Similar neighbors on the local contrast grid stabilize the estimate in
 noisy areas. This changes the confidence of recovery without blurring

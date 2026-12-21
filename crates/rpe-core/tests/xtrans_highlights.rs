@@ -579,3 +579,6 @@ fn stronger_intact_donors_never_darken_the_recovered_channel() {
         }
     }
 }
+
+#[path = "xtrans_highlights/donors.rs"]
+mod donors;
