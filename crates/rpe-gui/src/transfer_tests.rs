@@ -207,6 +207,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         protect_color_fringes: true,
         preserve_point_colors: true,
         signed_color_guide: true,
+        align_xtrans_color: true,
         smooth_mottling: true,
         smooth_bayer_shadows: true,
         adaptive_tone: true,

@@ -35,6 +35,7 @@ impl Tuning {
 }
 
 pub(super) struct EdgeGuard {
+    pub(super) xtrans_center: Option<f32>,
     sensitivity: f32,
     protect_fringes: bool,
     protect_points: bool,
@@ -114,6 +115,7 @@ impl DenoiseApply<'_> {
     pub(crate) fn protect_color_edges(mut self, iso: Option<u32>) -> Self {
         let sensitivity = (iso.unwrap_or(400) as f32 / 100.).clamp(1., 64.);
         self.edge_guard = Some(EdgeGuard {
+            xtrans_center: None,
             sensitivity,
             protect_fringes: false,
             protect_points: false,
@@ -123,6 +125,9 @@ impl DenoiseApply<'_> {
 }
 
 impl EdgeGuard {
+    pub(super) fn variance(&self, l: f32) -> f32 {
+        self.sensitivity * (0.00018 * l.max(0.) + 0.000002)
+    }
     // A small light can have no other samples at its peak brightness.
     // Require both a darker surround and agreement from nearby sensor
     // blocks. A chroma speck on a uniform surface lacks that support.
@@ -259,7 +264,7 @@ impl EdgeGuard {
     ) -> [f32; 2] {
         // Approximate shot + read noise in white-balanced linear camera RGB.
         // This is a rejection scale, independent of the user's Color amount.
-        let var = self.sensitivity * (0.00018 * l.max(0.) + 0.000002);
+        let var = self.variance(l);
         let filtered = self.edge_target(p, (x, y), [l, cr, cb], target, var);
         if !self.protect_points {
             return filtered;

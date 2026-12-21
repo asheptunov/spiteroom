@@ -2,6 +2,8 @@
 
 #[path = "demosaic/background.rs"]
 mod background;
+#[path = "demosaic/color.rs"]
+mod color_edges;
 #[path = "demosaic/signed.rs"]
 mod signed;
 

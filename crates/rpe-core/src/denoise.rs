@@ -20,6 +20,7 @@ use rayon::prelude::*;
 use crate::calibration::Calibration;
 
 mod chroma;
+mod xtrans;
 pub(crate) use chroma::Tuning as ChromaTuning;
 
 /// Full-res pixels per quarter-res plane sample (per axis).
@@ -269,7 +270,7 @@ impl<'a> DenoiseApply<'a> {
                     p,
                     (x - p.x0, y - p.y0),
                     [y_pix, rn - y_pix, bn - y_pix],
-                    [cr, cb],
+                    guard.align_target(p, (x, y), y_pix, [cr_plane, cb_plane], [cr, cb]),
                 ),
                 None => [cr, cb],
             };

@@ -1008,6 +1008,10 @@ pub struct DevelopSettings {
     /// Missing on older recipes, including earlier Recover fine detail edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed_color_guide: bool,
+    /// Reconstruct native X-Trans Color at the brightness and position of
+    /// each pixel. Missing keeps earlier V2 global and mask edits intact.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub align_xtrans_color: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1088,6 +1092,7 @@ impl Default for DevelopSettings {
             protect_color_fringes: false,
             preserve_point_colors: false,
             signed_color_guide: false,
+            align_xtrans_color: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1209,6 +1214,7 @@ impl DevelopSettings {
             protect_color_fringes: self.protect_color_fringes,
             preserve_point_colors: self.preserve_point_colors,
             signed_color_guide: self.signed_color_guide,
+            align_xtrans_color: self.align_xtrans_color,
             smooth_mottling: self.smooth_mottling,
             smooth_bayer_shadows: self.smooth_bayer_shadows,
             ..Self::default()
@@ -1221,6 +1227,7 @@ impl DevelopSettings {
         if self.process_version == ProcessVersion::V2 {
             self.protect_color_fringes = true;
             self.preserve_point_colors = true;
+            self.align_xtrans_color = true;
             self.signed_color_guide = true;
         }
     }

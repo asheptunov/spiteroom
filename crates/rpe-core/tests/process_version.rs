@@ -75,6 +75,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             protect_color_fringes: true,
             preserve_point_colors: true,
             signed_color_guide: true,
+            align_xtrans_color: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,
             ..legacy
@@ -92,6 +93,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             protect_color_fringes: true,
             preserve_point_colors: true,
             signed_color_guide: true,
+            align_xtrans_color: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,
             ..Default::default()
@@ -135,12 +137,14 @@ fn older_v2_color_filter_survives_until_a_manual_color_edit() {
     assert!(!edit.to_json().unwrap().contains("protect_color_fringes"));
     assert!(!edit.to_json().unwrap().contains("preserve_point_colors"));
     assert!(!edit.to_json().unwrap().contains("signed_color_guide"));
+    assert!(!edit.to_json().unwrap().contains("align_xtrans_color"));
     for slider in ["color_nr", "color_detail", "color_smoothness"] {
         let mut changed = edit.clone();
         assert!(changed.set_slider(slider, 75.));
         assert!(changed.protect_color_fringes);
         assert!(changed.preserve_point_colors);
         assert!(changed.signed_color_guide);
+        assert!(changed.align_xtrans_color);
         assert_eq!(
             DevelopSettings::from_json(&changed.to_json().unwrap()).unwrap(),
             changed
@@ -151,6 +155,7 @@ fn older_v2_color_filter_survives_until_a_manual_color_edit() {
     assert!(!legacy.protect_color_fringes);
     assert!(!legacy.preserve_point_colors);
     assert!(!legacy.signed_color_guide);
+    assert!(!legacy.align_xtrans_color);
     edit.set_edge_demosaic(false);
     assert!(!edit.signed_color_guide);
     edit.set_edge_demosaic(true);
