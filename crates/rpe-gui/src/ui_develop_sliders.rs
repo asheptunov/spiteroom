@@ -112,7 +112,7 @@ impl RpeApp {
         // The slider helper maps the wide Kelvin range logarithmically so
         // mid-drag sensitivity stays usable near daylight; double-click resets
         // to the as-shot value.
-        let temp_changed = slider(
+        let temp_changed = wb_slider(
             ui,
             "Temp (K)",
             &mut temp,
@@ -120,7 +120,7 @@ impl RpeApp {
             label_temp,
             fine,
         );
-        let tint_changed = slider(ui, "Tint", &mut tint, -150.0..=150.0, label_tint, fine);
+        let tint_changed = wb_slider(ui, "Tint", &mut tint, -150.0..=150.0, label_tint, fine);
         if (temp_changed || tint_changed) && !is_custom {
             is_custom = true; // editing WB while As-shot converts to Custom, like Lightroom
         }

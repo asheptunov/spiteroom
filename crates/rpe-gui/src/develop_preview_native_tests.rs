@@ -191,11 +191,20 @@ fn short_neutral_seeds_custom_white_balance_in_both_interfaces() {
         let settings = app.develop.working_mut();
         settings.upgrade_process();
         settings.set_profile(profile);
-        let gains = [1.03, 1., 1.13];
+        // This valid SHORT white has a calibrated Tint outside the slider.
+        let extreme = matches!(profile, Profile::Camera | Profile::Dcp(_));
+        let gains = if extreme {
+            [65535_u16, 48000, 57400].map(|v| (f32::from(v) / 65535.).recip())
+        } else {
+            [1.03, 1., 1.13]
+        };
         let m = &app.asset(id).unwrap().metadata.color_matrix;
         let (t, tint) = rpe_core::color::estimate_temp_tint(m, gains);
         let (temperature, tint) =
             rpe_core::calibration::Calibration::default().as_shot_wb_label(t, tint);
+        if extreme {
+            assert!(tint < -150.);
+        }
         let p = app.preview_state.preview_mut();
         p.shown = Some((id, version, path.to_owned()));
         p.native.short_white = Some((profile, gains));
@@ -209,6 +218,10 @@ fn short_neutral_seeds_custom_white_balance_in_both_interfaces() {
         h.set_size(vec2(400., 300.));
         h.run();
         assert_eq!(crate::ui_dcp::as_shot_gains(h.state(), id), Some(gains));
+        assert_eq!(
+            h.state().develop.working().white_balance,
+            WhiteBalance::AsShot
+        );
         h.get_by_label("Custom").focus();
         h.run();
         h.key_press(egui::Key::Enter);
