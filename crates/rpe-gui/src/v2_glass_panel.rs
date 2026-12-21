@@ -59,9 +59,9 @@ pub(super) fn show(
         ),
         Side::Top => (388., Align2::CENTER_TOP, vec2(0., -23.)),
         Side::Right => (408., Align2::RIGHT_CENTER, vec2(-42., 0.)),
-        Side::Add => (210., Align2::CENTER_BOTTOM, vec2(0., 23.)),
+        Side::Add => (super::arc::ADD_WIDTH, Align2::CENTER_BOTTOM, vec2(0., 23.)),
         Side::Bottom => (
-            520.,
+            super::arc::REVIEW_WIDTH,
             Align2::CENTER_BOTTOM,
             vec2(outer.center().x - anchor.x, 23.),
         ),

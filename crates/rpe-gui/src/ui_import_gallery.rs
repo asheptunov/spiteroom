@@ -258,10 +258,10 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
         let mut stay = false;
         let close = dialog::surface(ctx, "Leave Import?", |ui| {
             if n == 0 {
-                ui.label("Discard the current import selection? Your files will stay in place.");
+                ui.label("Discard the current import selection?");
             } else {
                 ui.label(format!(
-                    "Cancel importing {n} photo{}? Your files will stay in place.",
+                    "Cancel importing {n} photo{}?",
                     if n == 1 { "" } else { "s" }
                 ));
             }

@@ -193,7 +193,7 @@ pub(crate) fn mask_overlay_image(coverage: &RenderedMaskCoverage) -> egui::Color
         .iter()
         .map(|&value| {
             let alpha = (value * OVERLAY_ALPHA).clamp(0.0, 1.0);
-            egui::Color32::from_rgba_unmultiplied(255, 60, 60, (alpha * 255.0) as u8)
+            egui::Color32::from_white_alpha((alpha * 255.0) as u8)
         })
         .collect();
     egui::ColorImage::new([coverage.width, coverage.height], pixels)

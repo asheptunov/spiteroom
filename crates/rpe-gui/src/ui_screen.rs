@@ -249,13 +249,15 @@ pub(crate) fn controls(
 }
 
 fn panel(screen: &mut Screen, ui: &mut Ui, picker: &impl Fn() -> Option<PathBuf>) {
-    ui.weak("Preview colors in Develop for this session. Saved edits and exports stay unchanged.");
     if screen.pending.is_some() {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label("Preparing profile…");
             if ui
-                .add(egui::Button::new("Cancel").stroke((1., ui.visuals().error_fg_color)))
+                .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.button("Cancel")
+                })
+                .inner
                 .clicked()
             {
                 screen.pending = None;
@@ -265,20 +267,34 @@ fn panel(screen: &mut Screen, ui: &mut Ui, picker: &impl Fn() -> Option<PathBuf>
     }
     let choice = &screen.current;
     let mut change = None;
-    ui.strong("Display");
-    ui.label(
+    let action = |ui: &mut Ui, label: &str, caption: &str, help: &str| {
+        v2::setting_row(ui, label, help, |ui| {
+            v2::help(ui.button(caption), help).clicked()
+        })
+    };
+    let value = |ui: &mut Ui, label: &str, name: &str, hint: &str| {
+        v2::setting_row(ui, label, hint, |ui| {
+            ui.add(egui::Label::new(name).truncate())
+                .on_hover_text(format!("{name}\n{hint}"));
+        });
+    };
+    value(
+        ui,
+        "Display",
         choice
             .display
             .as_ref()
             .map_or("sRGB (default)", |p| &p.label),
+        "Preview colors on this display for this session without changing the photo.",
     );
     let help =
-        "Use a display profile only if the system doesn’t already manage this window’s colors.";
-    ui.weak(help);
+        "Use a monitor profile only if the system doesn’t already manage this window’s colors.";
     let mut manual = screen.manual;
-    if v2::toggle(ui, &mut manual, "Manual display conversion")
-        .on_hover_text(help)
-        .changed()
+    if v2::help(
+        v2::toggle(ui, &mut manual, "Manual display conversion"),
+        help,
+    )
+    .changed()
     {
         if !manual && choice.display.is_some() {
             change = Some(Change::Srgb);
@@ -288,65 +304,63 @@ fn panel(screen: &mut Screen, ui: &mut Ui, picker: &impl Fn() -> Option<PathBuf>
     }
     if screen.manual {
         #[cfg(any(windows, target_os = "macos", test))]
-        {
-            let help =
-                "Check again after moving this window to another display or changing its profile.";
-            if ui
-                .button("Use this display’s profile")
-                .on_hover_text(help)
-                .clicked()
-            {
-                screen.detect = true;
-            }
-            ui.weak(help);
+        if action(
+            ui,
+            "Current monitor",
+            "Detect profile",
+            "Check again after moving this window to another display or changing its profile.",
+        ) {
+            screen.detect = true;
         }
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Choose display profile…").clicked() {
-                change = picker().map(Change::Display);
-            }
-            if choice.display.is_some() && ui.button("Use sRGB").clicked() {
-                change = Some(Change::Srgb);
-            }
-        });
+        if action(
+            ui,
+            "Display profile",
+            "Choose display…",
+            "Load an ICC or ICM file for this monitor.",
+        ) {
+            change = picker().map(Change::Display);
+        }
+        if choice.display.is_some()
+            && action(
+                ui,
+                "Default display",
+                "Use sRGB",
+                "Reset display conversion to sRGB.",
+            )
+        {
+            change = Some(Change::Srgb);
+        }
     }
     ui.separator();
-    ui.strong("Soft proof");
-    let proof_help = "Simulate an RGB output profile on this display.";
-    ui.weak(proof_help);
+    let proof_help =
+        "Preview how colors will look with an RGB output profile without changing the photo.";
+    if action(ui, "Soft proof", "Choose profile…", proof_help) {
+        change = picker().map(Change::Proof);
+    }
     if let Some(proof) = &choice.proof {
-        ui.label(&proof.label);
+        value(ui, "Proof profile", &proof.label, proof_help);
         let mut enabled = choice.proof_enabled;
-        if v2::toggle(ui, &mut enabled, "Show soft proof")
-            .on_hover_text(proof_help)
-            .changed()
-        {
+        if v2::help(v2::toggle(ui, &mut enabled, "Show soft proof"), proof_help).changed() {
             change = Some(Change::ProofEnabled(enabled));
         }
-    } else {
-        ui.label("Off");
-    }
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .button("Choose proof profile…")
-            .on_hover_text(proof_help)
-            .clicked()
-        {
-            change = picker().map(Change::Proof);
+        let perceptual = intent_picker(ui, "Proof intent", choice.perceptual);
+        if perceptual != choice.perceptual {
+            change = Some(Change::Perceptual(perceptual));
         }
-        if choice.proof.is_some() && ui.button("Clear proof").clicked() {
+        if action(
+            ui,
+            "Output preview",
+            "Clear proof",
+            "Remove the proof profile from this preview.",
+        ) {
             change = Some(Change::ClearProof);
         }
-    });
-    let perceptual = intent_picker(ui, "Proof intent", choice.perceptual);
-    if perceptual != choice.perceptual {
-        change = Some(Change::Perceptual(perceptual));
     }
     if let Some(change) = change {
         screen.request(ui.ctx(), change);
     }
     if let Some(error) = &screen.error {
         ui.colored_label(ui.visuals().error_fg_color, error);
-        ui.label("The previous preview settings are still active.");
     }
 }
 
@@ -358,8 +372,10 @@ pub(crate) fn intent_picker(ui: &mut Ui, title: &str, mut perceptual: bool) -> b
             crate::v2::dropdown(title)
                 .selected_text(if perceptual { "Perceptual" } else { "Relative" })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut perceptual, false, "Relative");
-                    ui.selectable_value(&mut perceptual, true, "Perceptual");
+                    v2::help(ui.selectable_value(&mut perceptual, false, "Relative"),
+                        "Preserve colors the output profile can reproduce and map other colors to the closest available match.");
+                    v2::help(ui.selectable_value(&mut perceptual, true, "Perceptual"),
+                        "Fit the image into the output color range while preserving differences between colors.");
                 })
                 .response
                 .labelled_by(label.id)

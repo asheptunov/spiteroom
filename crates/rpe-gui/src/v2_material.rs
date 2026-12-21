@@ -157,15 +157,14 @@ fn finish(ctx: &Context) {
     let blur = frost::enabled(ctx);
     for &layer in &layers {
         let transient = matches!(layer.order, Order::Foreground | Order::Tooltip);
+        let area = ctx.memory(|m| m.area_rect(layer.id));
         let mut items = ctx
             .graphics(|g| {
                 g.get(layer).map(|l| {
                     l.all_entries()
                         .enumerate()
                         .filter_map(|(idx, e)| {
-                            let Shape::Rect(r) = &e.shape else {
-                                return None;
-                            };
+                            let (r, shadow) = surface::parts(&e.shape)?;
                             let rect = r.rect;
                             if r.brush.is_some()
                                 || r.blur_width > 0.
@@ -177,6 +176,7 @@ fn finish(ctx: &Context) {
                                 return None;
                             }
                             let panel = r.corner_radius.nw > 0
+                                && surface::outer(rect, area, shadow.is_some())
                                 && ((transient && rect.width() > 48.)
                                     || (layer.order == Order::Middle
                                         && rect.height() > 55.
@@ -184,7 +184,7 @@ fn finish(ctx: &Context) {
                             let button = rect.height() <= 55.
                                 && r.corner_radius.nw >= 3
                                 && pointer.is_some_and(|p| rect.expand(9.).contains(p));
-                            (panel || button).then_some((idx, r.clone(), panel))
+                            (panel || button).then_some((idx, r.clone(), panel, shadow.cloned()))
                         })
                         .collect::<Vec<_>>()
                 })
@@ -193,15 +193,15 @@ fn finish(ctx: &Context) {
         // Only the outer frame gets a backdrop. Preserve the colors of nested controls.
         let frame = items
             .iter()
-            .filter(|(_, _, p)| *p)
+            .filter(|(_, _, p, _)| *p)
             .max_by(|a, b| a.1.rect.area().total_cmp(&b.1.rect.area()))
             .map(|i| i.0);
-        for (idx, mut rect, _) in items.drain(..) {
+        for (idx, mut rect, _, shadow) in items.drain(..) {
             let panel = frame == Some(idx);
             if !panel && !pointer.is_some_and(|p| rect.rect.expand(9.).contains(p)) {
                 continue;
             }
-            let mut shapes = Vec::new();
+            let mut shapes: Vec<_> = shadow.into_iter().collect();
             let bounds = rect.rect;
             if panel && blur {
                 shapes.extend(frost::backdrop(ctx, bounds, rect.corner_radius.nw, 1.));
@@ -382,3 +382,6 @@ fn fade(s: &mut Shape, a: f32) {
         }
     });
 }
+
+#[path = "v2_surface.rs"]
+mod surface;

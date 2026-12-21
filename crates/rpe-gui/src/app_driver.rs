@@ -1,5 +1,4 @@
 //! Frame, input and debug overlay dispatch for RpeApp.
-use std::time::Instant;
 
 use super::*;
 
@@ -106,6 +105,9 @@ impl RpeApp {
         self.pump_update_check();
         self.pump_update_install(&ctx);
         self.pump_subject_select();
+        if gallery {
+            cull_toast::finish_frame(self, &ctx);
+        }
         if self.export_flow.exporter.is_busy()
             || self.import_flow.importer.is_busy()
             || self.update_flow.checker.is_busy()
@@ -130,6 +132,7 @@ impl RpeApp {
         }
 
         for action in ctx.input(|i| self.settings_flow.keymap.actions(InputContext::App, i)) {
+            cull_toast::shortcut(self, ctx, InputContext::App, action);
             if matches!(action, Action::InterfaceLarger | Action::InterfaceSmaller)
                 && v2::enabled(ctx)
             {
@@ -191,7 +194,7 @@ impl RpeApp {
         }
         // Develop/Crop actions only make sense with a photo in focus; batch
         // cull targets are resolved per-action from the selection.
-        let Some(_id) = self.session.active_id() else {
+        let Some(active) = self.session.active_id() else {
             return;
         };
 
@@ -208,9 +211,12 @@ impl RpeApp {
         let actions = ctx.input(|i| self.settings_flow.keymap.actions(context, i));
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         for action in actions {
-            if crate::v2_library::review_action(self, action) {
+            if matches!(action, Action::Rate(_) | Action::Flag(_) | Action::Label(_)) {
+                crate::v2_library::apply_mark(self, action);
+                cull_toast::rating(self, ctx, context, action, active);
                 continue;
             }
+            cull_toast::shortcut(self, ctx, context, action);
             match action {
                 Action::CopyEdits | Action::PasteEdits => {}
                 Action::Undo => self.undo(),
@@ -262,23 +268,7 @@ impl RpeApp {
                 Action::PanDrag => {}
                 Action::ClipToggle => self.toggle_clip_sticky(),
                 Action::ClipHold => {}
-                // The toast is raised here, in the keystroke dispatch, rather
-                // than inside the selection methods, so it stays keystroke-only
-                // (#411) — the develop sidebar's own rating and label controls
-                // already show their state in place. Those controls take a
-                // different path anyway (`set_rating`/`set_label` on the active
-                // photo); only these keystrokes batch across the selection.
-                Action::Rate(stars) => {
-                    let applied = self.rate_selection(stars);
-                    self.cull_toast
-                        .show(cull_toast::rating_message(applied), Instant::now());
-                }
-                Action::Label(label) => {
-                    let applied = self.label_selection(label);
-                    self.cull_toast
-                        .show(cull_toast::label_message(applied), Instant::now());
-                }
-                Action::Flag(flag) => self.flag_selection(flag),
+                Action::Rate(_) | Action::Label(_) | Action::Flag(_) => unreachable!(),
                 Action::ToggleFullscreen => {
                     self.preview_state.filmstrip_mut().toggle_fullscreen();
                 }

@@ -48,24 +48,31 @@ pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
         "Rebuild fine edges from the original RAW samples. The first preview can take longer."
     };
     let mut enabled = app.develop.working().edge_demosaic;
+    let label = "Recover fine detail";
+    let available = supported && !ai;
+    if !available && v2::enabled(ui.ctx()) {
+        // Keep the reason focusable even when the switch itself is disabled.
+        ui.horizontal(|ui| {
+            ui.label(label).on_hover_text(help);
+            v2::info(ui, help);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_enabled_ui(false, |ui| {
+                    v2::switch(ui, &mut enabled, label).on_disabled_hover_text(help)
+                });
+            });
+        });
+        return false;
+    }
     let response = ui
-        .add_enabled_ui(supported && !ai, |ui| {
-            v2::toggle(ui, &mut enabled, "Recover fine detail")
-        })
+        .add_enabled_ui(available, |ui| v2::toggle(ui, &mut enabled, label))
         .inner;
     if response.changed() {
         app.develop.working_mut().set_edge_demosaic(enabled);
     }
-    if !supported || ai {
-        // Disabled controls are skipped by keyboard navigation.
+    if !available {
         ui.small(help);
-    } else if response.has_focus() && !response.hovered() {
-        response.show_tooltip_text(help);
     }
-    response
-        .on_hover_text(help)
-        .on_disabled_hover_text(help)
-        .changed()
+    v2::help(response, help).changed()
 }
 
 fn process_toggle(
@@ -109,9 +116,11 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         match app.develop.working().process_version {
             ProcessVersion::V2 => {
-                ui.label("Process V2").on_hover_text(
-                    "Use V2 noise reduction, DNG brightness and local camera profiles.",
-                );
+                let help = "Use V2 noise reduction, DNG brightness and local camera profiles.";
+                ui.label("Processing").on_hover_text(help);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label("V2").on_hover_text(help);
+                });
                 return;
             }
             ProcessVersion::V1 => ui.label("Process V1").on_hover_text(HELP),
@@ -148,7 +157,9 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
 const CLOSE_OLDER: &str = "Close older versions of Spiteroom first.";
 
 fn explanation(ui: &mut Ui, prompt: &Prompt) {
-    ui.label("Only this version of the current photo will switch to V2. Your slider values will stay the same.");
+    ui.label(
+        "Switch only this version of the current photo to V2 without changing the slider values.",
+    );
     ui.label("V2 changes how manual noise reduction preserves detail. Some DNG photos may look brighter or darker.");
     ui.label("You can also import DCP camera profiles.");
     if prompt.first_save {

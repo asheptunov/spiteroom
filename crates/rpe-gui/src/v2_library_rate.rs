@@ -352,8 +352,13 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
             let advance_rect = advance.bounds;
             advance.finish(ui, "advance");
             if clicked {
-                if app.review.queue.is_empty() {
-                    app.review.queue = app.selection_order();
+                if !enabled {
+                    if app.review.queue.is_empty() || !app.review.queue.contains(&active) {
+                        app.review.queue = app.selection_order();
+                    }
+                    // Auto-advance rates one photo at a time, even when
+                    // opening the editor from a multiple selection.
+                    app.session.select_single(active);
                 }
                 app.review.advance = !enabled;
             }
@@ -373,8 +378,6 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
     }
 
     if let Some(action) = action {
-        if !review_action(app, action) {
-            apply(app, action);
-        }
+        apply_mark(app, action);
     }
 }

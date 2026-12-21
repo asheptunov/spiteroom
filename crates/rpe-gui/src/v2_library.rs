@@ -23,7 +23,7 @@ mod sweep;
 pub(crate) use sweep::deselect;
 #[path = "v2_library_tiles.rs"]
 mod tiles;
-pub(crate) use review::{review_action, step, Review};
+pub(crate) use review::{apply_mark, step, Review};
 pub(crate) use select::{comparing, selected, source};
 
 const LABELS: [(ColorLabel, &str); 6] = [

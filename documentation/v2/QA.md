@@ -184,3 +184,15 @@ Track each row through implementation, automated verification and hands-on check
 | AI | First-use denoise and selection, shared progress, model info, clear tooltips and product-neutral copy. | Checked shared first-use copy and retry states. Model downloads and GPU execution remain manual. |
 | Compare | Wipe without slider, blur in all modes, cold previews for Before and masks. | Tested both comparison lanes, stale texture rejection and embedded orientation before cropping. Check perceived blur on hardware. |
 | Copy edits | Group toggles, collapsible sections and select all or none. | Verified all groups cover the settings once and tested selective profile paste through Color. |
+
+## Agate QA pass
+
+| Area | Behavior to verify | Status |
+| --- | --- | --- |
+| Gallery and Import | Match lens clearance to Add width. Fill each folder row. Distinguish Frames from burst handling. | Tested clearance symmetry and field bounds. Shared heading typeface and divider apply to Frames. |
+| Shared controls | Keep selected dropdown fills stable between rows. Use one glass dialog surface. Place readable info markers beside AI labels. | Tested dropdown surface recognition in both themes and keyboard help. |
+| Color | Flat sections, display and proofing last, labeled rows, option help, process variants. | Tested aligned profile rows at two scales, keyboard profile changes, section independence and process options. |
+| Review rules | Update shared reviewer and check visible wording, state changes and alignment. | Updated the shared UI reviewer. Reworded AI, proof, reset, backup and import copy. |
+| Diagnostics | Expand individual previews, align switches and footer, verify local-only export. | Tested switch alignment, independent expansion, selected ZIP contents, save failure and cancellation. Crash submissions cannot carry ZIP files. |
+| Ratings | Advance on stars, flags and colors. Size feedback per action. Add optional action and shortcut display. | Tested keys 6–9, the review queue, toast sizing, shortcut display and exclusion of text input. Unlabeled gestures have no echo. |
+| Masks | Preview without expansion, respect coverage, selectable tint, inline delete, shared creation menu, operations and child names, eye and remove controls, refinement reset. | Tested eye previews, coverage, component label persistence, name precedence and settings migration. |

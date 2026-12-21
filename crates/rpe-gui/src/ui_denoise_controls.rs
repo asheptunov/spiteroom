@@ -23,21 +23,23 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
         let installed =
             !gallery || rpe_ai::denoise_store::present(&rpe_ai::denoise_store::models_dir());
 
-        let mut retry_denoise = false;
-        ui.horizontal(|ui| {
-            if gallery {
-                let bytes = rpe_ai::denoise::GRAPH.bytes + rpe_ai::denoise::WEIGHTS.bytes;
-                crate::ui_progress::info(ui,&format!("The first time you turn on AI noise reduction, Spiteroom downloads a model ({} MB). Your photos stay on this computer.", bytes.div_ceil(1_000_000)));
-            }
-            ui.vertical(|ui| {
-            let response = crate::v2::toggle(ui, &mut w.ai_denoise.enabled, "Denoise");
-            edited |= response.changed();
-            retry_denoise = response.changed() && w.ai_denoise.enabled;
-            if retry_denoise && w.ai_denoise.amount == 0. {
-                w.ai_denoise.amount = d.ai_denoise.amount;
-            }
-            });
-        });
+        let response = if gallery {
+            let bytes = rpe_ai::denoise::GRAPH.bytes + rpe_ai::denoise::WEIGHTS.bytes;
+            ui.horizontal(|ui|{
+                ui.label("Denoise");
+                crate::v2::info(ui,&format!("Spiteroom downloads a model ({} MB) on first use to reduce noise on this computer.", bytes.div_ceil(1_000_000)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui|{
+                    crate::v2::switch(ui,&mut w.ai_denoise.enabled,"Denoise")
+                }).inner
+            }).inner
+        } else {
+            crate::v2::toggle(ui, &mut w.ai_denoise.enabled, "Denoise")
+        };
+        edited |= response.changed();
+        let mut retry_denoise = response.changed() && w.ai_denoise.enabled;
+        if retry_denoise && w.ai_denoise.amount == 0. {
+            w.ai_denoise.amount = d.ai_denoise.amount;
+        }
         ui.add_enabled_ui(
             !gallery
                 || installed && w.ai_denoise.enabled && denoise_status == DenoiseStatus::Applied,

@@ -164,7 +164,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
             ui.label(format!(
                 "Download up to {size} MB to use AI noise reduction."
             ));
-            ui.small("Your photos stay on this computer. The model works offline after download.");
+            ui.small("After the download, you can reduce noise offline.");
         }
         DenoiseStatus::Downloading { downloaded, total } => {
             progress(ui, *downloaded, *total, "MB", 1_000_000.);
@@ -194,7 +194,7 @@ pub(crate) fn acceleration_download(ui: &mut egui::Ui, denoise_status: &DenoiseS
                 | DenoiseStatus::Unavailable(_)
         )
     {
-        ui.small("Faster NVIDIA denoise needs a one-time runtime download (120 MB). Existing denoise remains available.");
+        ui.small("Download the optional NVIDIA runtime (120 MB) to speed up noise reduction.");
         ui.hyperlink_to(
             "NVIDIA runtime terms",
             "https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html",

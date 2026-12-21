@@ -1232,6 +1232,26 @@ impl Keymap {
             .and_then(|(_, binding)| binding.map(|b| b.to_string()))
     }
 
+    // The shortcut actually pressed can be an alternate binding.
+    pub(crate) fn pressed_label(
+        &self,
+        context: InputContext,
+        action: Action,
+        input: &InputState,
+    ) -> Option<String> {
+        DEFAULT_KEY_BINDINGS
+            .iter()
+            .zip(&self.chords)
+            .find_map(|(def, chord)| {
+                let chord = (*chord)?;
+                (def.action == action
+                    && (def.context == InputContext::App || def.context == context)
+                    && input.modifiers.matches_exact(chord.modifiers)
+                    && input.key_pressed(chord.key))
+                .then(|| chord.to_string())
+            })
+    }
+
     pub fn actions(&self, context: InputContext, input: &InputState) -> Vec<Action> {
         self.actions_for(context, input.modifiers, |k| input.key_pressed(k))
     }

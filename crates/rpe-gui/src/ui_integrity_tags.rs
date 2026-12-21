@@ -26,7 +26,7 @@ impl RpeApp {
         };
 
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::new("Catalog Integrity")).show(ctx, |ui| {
+        let modal = crate::v2::utility_dialog(ctx, "Catalog Integrity").show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 60.).clamp(200., 520.));
             ui.horizontal(|ui| {
                 ui.heading("Catalog Integrity");

@@ -90,7 +90,14 @@ pub(crate) fn step(app: &mut RpeApp, delta: isize) -> bool {
     true
 }
 
-pub(crate) fn review_action(app: &mut RpeApp, action: Action) -> bool {
+/// Route both Rate buttons and keyboard decisions through the same queue.
+pub(crate) fn apply_mark(app: &mut RpeApp, action: Action) {
+    if !review_action(app, action) {
+        apply(app, action);
+    }
+}
+
+fn review_action(app: &mut RpeApp, action: Action) -> bool {
     if app.review.queue.is_empty() || app.session.selection_len() > 1 {
         return false;
     }
@@ -115,9 +122,21 @@ pub(crate) fn review_action(app: &mut RpeApp, action: Action) -> bool {
     });
     if changed {
         app.review.undo.push((id, previous));
-        if app.review.advance {
-            step(app, 1);
-        }
+    }
+    // Choosing an existing flag or clearing an empty field is a review
+    // decision too. A failed write must never move the user forward.
+    let confirmed = matches!((action,previous),
+        (Action::Flag(a),Action::Flag(b)) if a==b)
+        || matches!(
+            (action, previous),
+            (Action::Rate(0), Action::Rate(0))
+                | (
+                    Action::Label(ColorLabel::None),
+                    Action::Label(ColorLabel::None)
+                )
+        );
+    if app.review.advance && (changed || confirmed) {
+        step(app, 1);
     }
     true
 }
@@ -183,6 +202,52 @@ mod tests {
         app.review.finish();
         assert!(!step(&mut app, 1));
         assert!(!review_action(&mut app, Action::Rate(1)));
+    }
+
+    #[test]
+    fn review_keyboard_colors_advance_and_echo_the_actual_shortcut() {
+        let (mut app, ids) = app_with_photos(6);
+        start(&mut app, ids.clone());
+        app.review.advance = true;
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                if !crate::v2::enabled(ui.ctx()) {
+                    crate::v2::enable(ui.ctx(), true);
+                }
+                crate::v2::lenses::restore(
+                    ui.ctx(),
+                    crate::v2::lenses::Options {
+                        action_feedback: true,
+                        ..Default::default()
+                    },
+                );
+                app.handle_keys(ui.ctx());
+            },
+            app,
+        );
+        for (i, key) in [
+            egui::Key::Num6,
+            egui::Key::Num7,
+            egui::Key::Num8,
+            egui::Key::Num9,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            h.key_press(key);
+            h.run();
+            let app = h.state();
+            assert_eq!(app.session.active_id(), Some(ids[i + 1]));
+            assert_eq!(app.asset(ids[i]).unwrap().cull.label, LABELS[i].0);
+            assert_eq!(
+                app.cull_toast.shortcut,
+                app.settings_flow
+                    .keymap
+                    .binding_label(InputContext::Develop, Action::Label(LABELS[i].0))
+            );
+        }
+        apply_mark(h.state_mut(), Action::Flag(Flag::Unflagged));
+        assert_eq!(h.state().session.active_id(), Some(ids[5]));
     }
 
     #[test]

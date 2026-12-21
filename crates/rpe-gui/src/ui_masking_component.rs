@@ -72,14 +72,14 @@ impl RpeApp {
                         }
                     });
                 }
-                // New components default to Add. A non-base component owns the
-                // operation on all coverage accumulated before that component.
-                let operations: &[_] = if gallery {
-                    &[CombineOp::Add]
-                } else {
-                    &[CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect]
-                };
-                for &op in operations {
+                if gallery {
+                    let mask = &mut self.develop.working_mut().masks[idx];
+                    if crate::app_mask::invert_button(ui, mask.invert) {
+                        mask.invert = !mask.invert;
+                        changed = true;
+                    }
+                }
+                for op in [CombineOp::Add, CombineOp::Subtract, CombineOp::Intersect] {
                     if let Some(action) = self.component_operation_menu(
                         ui,
                         idx,
@@ -89,24 +89,6 @@ impl RpeApp {
                         gallery,
                     ) {
                         comp_action = Some(action);
-                    }
-                }
-                if gallery && ci > 0 {
-                    let op = &mut self.develop.working_mut().masks[idx].components[ci].op;
-                    ui.strong("Combine");
-                    if let Some(next) = crate::v2::segment_icons(
-                        ui,
-                        ui.id().with("component operation"),
-                        *op,
-                        &[
-                            (CombineOp::Add, "Add"),
-                            (CombineOp::Subtract, "Subtract"),
-                            (CombineOp::Intersect, "Intersect"),
-                        ],
-                        Some(crate::app_mask::draw_operation),
-                    ) {
-                        changed |= *op != next;
-                        *op = next;
                     }
                 }
                 if !gallery && ncomp > 1 && ui.button("Remove component").clicked() {
@@ -266,7 +248,7 @@ impl RpeApp {
             );
             changed |= slider(ui, "Whites", &mut a.whites, -100.0..=100.0, d.whites, fine);
             changed |= slider(ui, "Blacks", &mut a.blacks, -100.0..=100.0, d.blacks, fine);
-        } else if section == "Color" {
+        } else if section == "Color" || section == "Color adjustments" {
             // Lightroom's mask "Color" group. Temp/Tint are relative
             // −100..+100 shifts here, not the global panel's absolute Kelvin —
             // a mask has no illuminant of its own to be absolute about. The
@@ -298,15 +280,20 @@ impl RpeApp {
                 fine,
             );
 
+            if gallery {
+                return changed;
+            }
             ui.separator();
             ui.label("Color Grading");
+        }
+        if section == "Color grading" || section == "Color" {
             changed |= color_grading_controls(
                 ui,
                 &mut a.color_grade,
                 self.preview_state.grade_band_mut(),
                 fine,
             );
-        } else {
+        } else if section == "Detail" {
             ui.separator();
             ui.label("Effects");
             changed |= slider(ui, "Dehaze", &mut a.dehaze, -100.0..=100.0, d.dehaze, fine);

@@ -230,90 +230,40 @@ impl RpeApp {
         let mut save = false;
         let mut cancel = false;
         let bounds = ctx.content_rect();
-        let modal = egui::Modal::new(egui::Id::new("diagnostic preview"))
+        let modal = crate::v2::utility_dialog(ctx,"diagnostic preview")
             .show(ctx, |ui| {
-                ui.set_width((bounds.width() - 60.).clamp(280., 510.));
+                ui.set_width((bounds.width() - 64.).clamp(230.,460.));
                 ui.horizontal(|ui| {
-                    ui.heading("Diagnostic Bundle Preview");
+                    ui.heading("Diagnostic bundle");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         cancel = crate::v2::icon(ui, "Close diagnostic preview", "close").clicked();
                     });
                 });
-                ui.label(
-                    "Review the privacy-redacted information below. Nothing is uploaded; Save locally writes only the checked sections.",
-                );
-                ui.label(format!(
-                    "Bundle schema v{} · {} selected",
-                    dialog.preview.schema_version,
-                    dialog.included.len()
-                ));
-                ui.separator();
-
+                ui.add(egui::Label::new("Choose which diagnostic details to save in a ZIP file. Expand a section to review the redacted data.").wrap());
+                ui.add_space(6.);
                 egui::ScrollArea::vertical()
                     .id_salt("diagnostics_preview_sections")
-                    .max_height((bounds.height()-270.).clamp(80.,420.))
+                    .auto_shrink([false,true])
+                    .max_height((bounds.height()-236.).clamp(80.,460.))
                     .show(ui, |ui| {
                         for section in &dialog.preview.sections {
-                            let available = section.contents.is_some();
                             let mut included = dialog.included.contains(&section.name);
-                            ui.horizontal(|ui| {
-                                let width=(ui.available_width()-136.).max(160.);
-                                if ui.add_enabled_ui(available,|ui|{
-                                    if crate::v2::enabled(ui.ctx()){ui.set_width(width);}
-                                    crate::v2::toggle(ui,&mut included,section.archive_name)
-                                }).inner.changed()
-                                {
-                                    if included {
-                                        dialog.included.insert(section.name);
-                                    } else {
-                                        dialog.included.remove(&section.name);
-                                    }
-                                }
-                                match section.uncompressed_bytes {
-                                    Some(bytes) => {
-                                        ui.weak(format!("{} bytes", bytes));
-                                    }
-                                    None => {
-                                        ui.weak(
-                                            section
-                                                .omitted_reason
-                                                .as_deref()
-                                                .unwrap_or("not available"),
-                                        );
-                                    }
-                                }
-                            });
-                            if let Some(contents) = &section.contents {
-                                egui::CollapsingHeader::new(format!(
-                                    "Preview {}",
-                                    section.archive_name
-                                ))
-                                .id_salt(("diagnostics_section", section.name))
-                                .show(ui, |ui| {
-                                    let mut visible = contents.clone();
-                                    ui.add(
-                                        egui::TextEdit::multiline(&mut visible)
-                                            .font(egui::TextStyle::Monospace)
-                                            .desired_width(f32::INFINITY)
-                                            .desired_rows(7)
-                                            .interactive(false),
-                                    );
-                                });
-                            }
-                            ui.separator();
+                            diagnostic_section(ui,section,&mut included);
+                            if included {dialog.included.insert(section.name);} else {dialog.included.remove(&section.name);}
                         }
                     });
 
                 if let Some(error) = &dialog.error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
+                ui.add_space(8.);
                 ui.horizontal(|ui| {
-                    if ui.button("Save locally…").clicked() {
-                        save = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        cancel = true;
-                    }
+                    ui.weak(format!("{} selected", dialog.included.len()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui|{
+                        save=ui.add_enabled(!dialog.included.is_empty(),egui::Button::new("Save locally…"))
+                            .on_hover_text("Choose where to save the selected sections on this computer.").clicked();
+                        cancel|=ui.button("Cancel").clicked();
+                    });
                 });
             });
 
@@ -342,5 +292,57 @@ impl RpeApp {
             &self.settings_flow.keymap,
             &self.settings_flow.settings,
         ));
+    }
+}
+
+fn diagnostic_section(
+    ui: &mut egui::Ui,
+    section: &rpe_diagnostics::PreviewSection,
+    included: &mut bool,
+) {
+    let name = section.archive_name;
+    if let Some(contents) = &section.contents {
+        crate::v2::section_action(
+            ui,
+            name,
+            false,
+            |ui| {
+                let width = (ui.available_width() - 32.).max(44.);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 34.),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        crate::v2::switch(ui, included, &format!("Include {name}"))
+                            .on_hover_text(format!("Include {name} in the ZIP file"));
+                        if let Some(bytes) = section.uncompressed_bytes {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(format!("{bytes} bytes")).weak().small(),
+                                )
+                                .truncate(),
+                            );
+                        }
+                    },
+                );
+            },
+            |ui| {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(contents.as_str()).monospace().small())
+                        .wrap()
+                        .selectable(true),
+                );
+            },
+        );
+    } else {
+        let reason = section.omitted_reason.as_deref().unwrap_or("Unavailable");
+        ui.add_enabled_ui(false, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(name);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(reason).truncate())
+                        .on_disabled_hover_text(reason);
+                });
+            })
+        });
     }
 }

@@ -792,6 +792,9 @@ impl RangeMask {
 /// with the components before it, and an optional range gate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaskComponent {
+    /// Optional component label. Omit for unnamed legacy recipes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub geometry: MaskGeometry,
     #[serde(default)]
     pub op: CombineOp,
@@ -829,6 +832,7 @@ impl MaskComponent {
     /// (issue #267) instead of adding then flipping the Combine dropdown.
     pub fn with_op(geometry: MaskGeometry, op: CombineOp) -> Self {
         MaskComponent {
+            name: None,
             geometry,
             op,
             invert: false,

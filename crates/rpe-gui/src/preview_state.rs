@@ -48,6 +48,8 @@ pub type ClipSource<'a> = Option<(usize, usize, &'a [u8])>;
 /// [`crate::develop_state::DevelopVersionState`].
 #[derive(Default)]
 pub struct PreviewState {
+    /// Hold-to-hide is independent of which mask, if any, is being edited.
+    pub(crate) mask_peek: Option<(usize, Option<usize>)>,
     /// Session-only Develop screen preferences. Never part of a photo recipe.
     pub(crate) screen: crate::ui_screen::Screen,
     /// Live-rendered develop preview (renders on a background thread).

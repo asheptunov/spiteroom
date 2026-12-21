@@ -102,18 +102,33 @@ fn linear_controls_keep_gradient_midpoint() {
 pub(super) fn refine(ui: &mut egui::Ui, slot: &mut Option<RangeMask>, fine: bool) -> bool {
     if crate::v2::enabled(ui.ctx()) {
         let mut changed = false;
-        crate::v2::section(ui, "Refine", false, |ui| {
-            let mut draft = (*slot).unwrap_or_default();
-            if controls(ui, &mut draft, fine) {
-                *slot = Some(draft);
-                changed = true;
-            }
-            if slot.is_some() && ui.button("Clear refinement").clicked() {
-                *slot = None;
-                changed = true;
-            }
-        });
-        changed
+        let enabled = slot.is_some();
+        let mut reset = false;
+        crate::v2::section_action(
+            ui,
+            "Refine",
+            false,
+            |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(32.);
+                    reset = ui
+                        .add_enabled(enabled, egui::Button::new("Reset"))
+                        .on_hover_text("Remove the range refinement")
+                        .clicked();
+                });
+            },
+            |ui| {
+                let mut draft = (*slot).unwrap_or_default();
+                if controls(ui, &mut draft, fine) {
+                    *slot = Some(draft);
+                    changed = true;
+                }
+            },
+        );
+        if reset {
+            *slot = None;
+        }
+        changed || reset
     } else {
         let mut has_range = slot.is_some();
         let mut changed = toggle(ui, &mut has_range, "Range")

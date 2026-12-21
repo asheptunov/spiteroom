@@ -137,3 +137,34 @@ fn a_cleared_label_has_no_color_to_draw() {
     assert!(message.glyph.is_empty());
     assert_eq!(message.text, "No label");
 }
+
+#[test]
+fn swatch_toast_shrinks_again_after_five_stars() {
+    let (app, _) = crate::smoke_helpers::app_with_photos(1);
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        |ui, app: &mut RpeApp| app.cull_toast_ui(ui.ctx(), ui.max_rect()),
+        app,
+    );
+    let mut width = |message| {
+        harness.state_mut().cull_toast.show(message, Instant::now());
+        harness.run_steps(3);
+        harness
+            .ctx
+            .memory(|m| m.area_rect(egui::Id::new("cull_toast")).unwrap().width())
+    };
+    let red = width(label_message(ColorLabel::Red));
+    let stars = width(rating_message(5));
+    let again = width(label_message(ColorLabel::Red));
+    assert!(stars > red, "{stars} vs {red}");
+    assert!((again - red).abs() < 1., "{again} vs {red}");
+}
+
+#[test]
+fn pointer_feedback_ignores_typing_and_focus() {
+    use egui::{output::OutputEvent, WidgetInfo, WidgetType};
+    let button = WidgetInfo::labeled(WidgetType::Button, true, "Undo");
+    let input = WidgetInfo::labeled(WidgetType::TextEdit, true, "Private");
+    assert_eq!(activation(&OutputEvent::FocusGained(button.clone())), None);
+    assert_eq!(activation(&OutputEvent::Clicked(button)), Some("Undo"));
+    assert_eq!(activation(&OutputEvent::ValueChanged(input)), None);
+}

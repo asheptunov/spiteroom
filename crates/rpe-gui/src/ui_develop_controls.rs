@@ -61,6 +61,7 @@ impl RpeApp {
         ui.spacing_mut().slider_width = (ui.available_width() - SLIDER_LABEL_RESERVE).max(80.0);
 
         self.develop_profile_controls(ui);
+        crate::ui_screen::controls(&mut self.preview_state, ui, platform::pick_rgb_profile);
         self.develop_wb_controls(ui, id, fine);
 
         let mut edited = self.develop_tone_controls(ui, fine);

@@ -64,12 +64,10 @@ fn file_menu_opens_diagnostics_preview_and_cancel_closes_it() {
     harness.run();
     harness.get_by_label("Export Diagnostic Bundle…").click();
     harness.run();
-    assert!(harness
-        .query_by_label("Diagnostic Bundle Preview")
-        .is_some());
+    assert!(harness.query_by_label("Diagnostic bundle").is_some());
     assert!(harness
         .query_by_label(
-            "Review the privacy-redacted information below. Nothing is uploaded; Save locally writes only the checked sections."
+            "Choose which diagnostic details to save in a ZIP file. Expand a section to review the redacted data."
         )
         .is_some());
 
@@ -92,7 +90,7 @@ fn section_checkbox_controls_the_selected_bundle() {
         .unwrap()
         .included
         .contains(&SectionName::App));
-    harness.get_by_label("app.json").click();
+    harness.get_by_label("Include app.json").click();
     harness.run();
     assert!(!harness
         .state()
@@ -114,7 +112,7 @@ fn injected_local_export_writes_exact_selected_deterministic_bytes() {
     app.support_flow.diagnostics_save_path = Some(picked);
     let mut harness = diagnostics_harness(app);
 
-    harness.get_by_label("settings.json").click();
+    harness.get_by_label("Include settings.json").click();
     harness.run();
     let expected_selection = harness
         .state()
@@ -175,4 +173,36 @@ fn escape_dismisses_preview_without_saving() {
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(h.state().support_flow.diagnostics_dialog.is_none());
+}
+
+#[test]
+fn diagnostic_preview_and_inclusion_are_independent() {
+    let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
+    app.open_diagnostics_with_input(bundle_input());
+    let mut h = diagnostics_harness(app);
+    crate::v2::enable(&h.ctx, true);
+    h.run_steps(10);
+    let app_switch = h.get_by_label("Include app.json").rect();
+    let other = h.get_by_label("Include settings.json").rect();
+    assert!((app_switch.right() - other.right()).abs() <= 1.);
+    let included = h
+        .state()
+        .support_flow
+        .diagnostics_dialog
+        .as_ref()
+        .unwrap()
+        .included
+        .clone();
+    h.get_by_label("app.json").click();
+    h.run_steps(12);
+    assert_eq!(
+        h.state()
+            .support_flow
+            .diagnostics_dialog
+            .as_ref()
+            .unwrap()
+            .included,
+        included
+    );
+    assert!(h.query_by_label("Preview app.json").is_none());
 }
