@@ -1200,12 +1200,14 @@ impl DevelopSettings {
             && !(self.ai_denoise.enabled && self.ai_denoise.amount > 0.)
     }
 
-    /// An explicit reconstruction change selects the current Color guide.
+    /// An explicit reconstruction change selects its current Color guide and Fit preview.
     /// Reapplying the saved state must leave its rendering alone.
     pub fn set_edge_demosaic(&mut self, enabled: bool) {
         if self.process_version == ProcessVersion::V2 && self.edge_demosaic != enabled {
             self.edge_demosaic = enabled;
             self.signed_color_guide = true;
+            self.align_xtrans_color = true;
+            self.match_xtrans_preview = true;
         }
     }
 

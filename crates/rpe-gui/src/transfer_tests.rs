@@ -21,11 +21,17 @@ fn edge_demosaic_pastes_only_between_v2_versions() {
     recipe.apply(&mut dst);
     assert!(!dst.edge_demosaic);
     assert!(!dst.signed_color_guide);
+    assert!(!dst.align_xtrans_color);
+    assert!(!dst.match_xtrans_preview);
     dst.upgrade_process();
     dst.signed_color_guide = false;
+    dst.align_xtrans_color = false;
+    dst.match_xtrans_preview = false;
     recipe.apply(&mut dst);
     assert!(dst.uses_edge_demosaic());
     assert!(dst.signed_color_guide);
+    assert!(dst.align_xtrans_color);
+    assert!(dst.match_xtrans_preview);
     recipe.source = Arc::new(DevelopSettings::default());
     recipe.apply(&mut dst);
     assert!(dst.uses_edge_demosaic());
@@ -119,6 +125,7 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     dst.protect_color_fringes = false;
     dst.preserve_point_colors = false;
     dst.signed_color_guide = false;
+    dst.align_xtrans_color = false;
     dst.smooth_mottling = false;
     dst.smooth_bayer_shadows = false;
     dst.match_xtrans_preview = false;
@@ -126,6 +133,7 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert!(dst.protect_color_fringes);
     assert!(dst.preserve_point_colors);
     assert!(dst.signed_color_guide);
+    assert!(dst.align_xtrans_color);
     assert!(dst.smooth_mottling);
     assert!(dst.smooth_bayer_shadows);
     assert!(dst.match_xtrans_preview);
@@ -154,11 +162,15 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     let mut dst = DevelopSettings::default();
     paste.apply(&mut dst);
     assert!(!dst.signed_color_guide);
+    assert!(!dst.align_xtrans_color);
+    assert!(!dst.match_xtrans_preview);
     assert!(!dst.noise_before_local);
     dst.process_version = rpe_core::ProcessVersion::V2;
     paste.apply(&mut dst);
     assert!(dst.signed_color_guide);
+    assert!(dst.align_xtrans_color);
     assert!(dst.noise_before_local);
+    assert!(dst.match_xtrans_preview);
 }
 
 #[test]

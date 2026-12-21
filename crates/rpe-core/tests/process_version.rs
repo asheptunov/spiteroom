@@ -182,10 +182,15 @@ fn older_v2_color_filter_survives_until_a_manual_color_edit() {
     assert!(!legacy.preserve_point_colors);
     assert!(!legacy.signed_color_guide);
     assert!(!legacy.align_xtrans_color);
+    edit.match_xtrans_preview = false;
     edit.set_edge_demosaic(false);
     assert!(!edit.signed_color_guide);
+    assert!(!edit.align_xtrans_color);
+    assert!(!edit.match_xtrans_preview);
     edit.set_edge_demosaic(true);
     assert!(edit.signed_color_guide);
+    assert!(edit.align_xtrans_color);
+    assert!(edit.match_xtrans_preview);
 }
 
 #[test]

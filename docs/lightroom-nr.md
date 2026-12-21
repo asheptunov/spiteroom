@@ -42,7 +42,15 @@ away from the transform grid.
 Existing V2 edits retain their saved filters. Adjusting a Luminance control
 selects the current luminance filter. Color works independently. Editing
 Local Noise or pasting manual noise reduction selects both filters for the
-whole edit, including other masks. Undo restores the previous filters.
+whole edit, including other masks. Switching **Recover fine detail** on
+or off selects the current color guide and Fit preview. Undo restores
+the previous filters.
+
+For X-Trans, inspect a dark edge against a bright colored background at
+1:1. Compare Color at 0, 25 and 60. The current filter aligns the guide
+to the centers of the sensor blocks and limits how much color bright
+surroundings can add to the dark side. Check saturated detail next to
+the boundary for any loss of color.
 
 In a fresh V2 edit, Local Noise changes the camera samples before the
 other mask adjustments. Try desaturating an area and painting a second

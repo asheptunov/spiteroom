@@ -267,15 +267,9 @@ fn v2_manual_noise_controls_have_tooltips_and_undoable_reset() {
         assert!(h.query_by_role_and_label(role, label).is_none());
     }
     let edit = h.state_mut().develop.working_mut();
-    edit.upgrade_process();
+    // Model a V2 edit saved before the manual filter revisions.
+    edit.process_version = rpe_core::ProcessVersion::V2;
     edit.luma_nr = 60.;
-    edit.protect_color_fringes = false;
-    edit.preserve_point_colors = false;
-    edit.signed_color_guide = false;
-    edit.align_xtrans_color = false;
-    edit.smooth_mottling = false;
-    edit.smooth_bayer_shadows = false;
-    edit.match_xtrans_preview = false;
     edit.luma_detail = 83.;
     edit.color_detail = 17.;
     edit.color_smoothness = 66.;
