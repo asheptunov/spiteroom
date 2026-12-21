@@ -34,6 +34,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Zoomed previews update faster when masks with Local Noise fall entirely outside the preview area.
 - Develop: At 1:1, Color Smoothness adjusts faster on large photos, especially near the top of the frame.
 - Develop: Previews update faster while you adjust a photo with a display profile or soft proofing enabled.
+- Develop: Fit previews update faster while you adjust noise reduction with an Auto Mask or range mask overlay visible.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.

@@ -349,9 +349,9 @@ pub(super) fn render_pass_with_ai(
     let head = &mut caches.heads[head_index].2;
     renderer.set_ai_plate(head, plate);
     let decoded = &caches.decoded.as_ref().expect("decoded ensured").2;
-    let (image, screen) = if req.sharpen_mask {
+    let (image, screen, mask_overlay) = if req.sharpen_mask {
         match renderer.render_sharpen_mask(head, decoded, &settings, cancel) {
-            Some(image) => (image, None),
+            Some(image) => (image, None, None),
             None if req.cancel.load(Ordering::Relaxed) => return None,
             None => {
                 return Some(Err(
@@ -359,27 +359,37 @@ pub(super) fn render_pass_with_ai(
                 ))
             }
         }
-    } else {
-        match screen::photo(renderer, head, decoded, &settings, None, req) {
+    } else if let Some(index) = req.mask_overlay.filter(|&i| i < settings.masks.len()) {
+        let transform = req.screen.as_ref().map(screen::converter);
+        let preview = match rpe_core::render::render_mask_preview(
+            renderer,
+            head,
+            decoded,
+            &settings,
+            index,
+            transform
+                .as_ref()
+                .map(|f| f as &rpe_core::render::OutputTransform<'_>),
+            cancel,
+        ) {
             Ok(result) => result?,
+            Err(error) => return Some(Err(error.to_string())),
+        };
+        (
+            preview.image,
+            preview.screen.map(|s| s.rgba),
+            Some((index, preview.coverage)),
+        )
+    } else {
+        // A queued request may outlive the selected mask. Still show the photo.
+        match screen::photo(renderer, head, decoded, &settings, None, req) {
+            Ok(result) => {
+                let (image, screen) = result?;
+                (image, screen, None)
+            }
             Err(error) => return Some(Err(error.to_string())),
         }
     };
     let hist = image.histogram(HISTOGRAM_BINS);
-    let mask_overlay = if req.sharpen_mask {
-        None
-    } else if let Some(index) = req.mask_overlay {
-        match settings.masks.get(index) {
-            Some(mask) => Some((
-                index,
-                renderer.render_mask_coverage(head, decoded, &settings, mask, cancel)?,
-            )),
-            // The active mask may have been removed while a request was
-            // queued. The photo still lands; only the stale overlay is absent.
-            None => None,
-        }
-    } else {
-        None
-    };
     Some(Ok((image, hist, ds, mask_overlay, screen)))
 }

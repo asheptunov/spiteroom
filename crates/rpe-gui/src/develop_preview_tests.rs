@@ -651,6 +651,23 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         "effective scalar coverage includes the half-opacity painted mask"
     );
 
+    let mut managed = request(Some(0));
+    let profile =
+        rpe_icc::Profile::from_bytes(&moxcms::ColorProfile::new_srgb().encode().unwrap()).unwrap();
+    managed.screen =
+        Some(rpe_icc::Transform::display(&profile, rpe_icc::Intent::RelativeColorimetric).unwrap());
+    managed.settings.upgrade_process();
+    managed.settings.masks[0].adjustments.noise = 45.;
+    let (photo, _, _, overlay, display) = render_pass(&renderer, &mut caches, &managed, 16)
+        .unwrap()
+        .unwrap();
+    assert!(overlay.is_some() && display.is_some());
+    managed.mask_overlay = None;
+    let (plain, _, _, _, screen) = render_pass(&renderer, &mut caches, &managed, 16)
+        .unwrap()
+        .unwrap();
+    assert_eq!((photo, display), (plain, screen));
+
     let (_, _, _, overlay, _) = render_pass(&renderer, &mut caches, &request(Some(99)), 16)
         .unwrap()
         .unwrap();

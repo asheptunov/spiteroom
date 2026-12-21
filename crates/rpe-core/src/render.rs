@@ -69,7 +69,9 @@ mod linear;
 mod linear_white;
 mod luma_candidate;
 mod manual;
+mod mask_preview;
 use manual::ManualNr;
+pub use mask_preview::{render_mask_preview, MaskPreview};
 mod output;
 pub use output::OutputTransform;
 pub use viewport::render_preview_pair;
@@ -726,22 +728,8 @@ impl CpuRenderer {
         if is_cancelled(cancel) {
             return None;
         }
-        let opacity = mask.opacity.clamp(0.0, 1.0);
-        let mut coverage =
-            resolve_mask_coverage(mask, working, raw, settings, pre_local.as_deref());
-        for value in &mut coverage {
-            *value *= opacity;
-        }
-        let rendered = RenderedMaskCoverage {
-            width: working.width,
-            height: working.height,
-            coverage,
-        };
-        Some(apply_mask_geometry(
-            rendered,
-            raw.metadata.orientation,
-            settings,
-        ))
+        let coverage = resolve_mask_coverage(mask, working, raw, settings, pre_local.as_deref());
+        Some(mask_preview::finish(coverage, mask, working, raw, settings))
     }
 }
 
@@ -2695,70 +2683,39 @@ fn develop_display(
     settings: &DevelopSettings,
     pipeline: &DisplayPipeline<'_>,
     overlay: bool,
-    mut output: output::Target<'_>,
+    output: output::Target<'_>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
-    let out_w = working.width;
-    let out_h = working.height;
-    let calib = pipeline.calib;
-    let Some(denoise) = ManualNr::prepare(working, raw, settings, calib, None, cancel) else {
-        return Ok(None);
-    };
-
-    let Some(scene) =
-        scene_mapping::Mapping::prepare(working, raw, settings, pipeline.short_gains, None, cancel)
+    let Some(prepared) =
+        mask_preview::Prepared::new(working, raw, settings, pipeline, None, cancel)
     else {
         return Ok(None);
     };
-    let Some(haze) = haze::Pass::prepare(working, raw, settings, pipeline, cancel) else {
-        return Ok(None);
-    };
-    // If any mask uses a range refinement or an Auto Mask brush stroke,
-    // precompute the pre-local display-referred value per pixel so
-    // `LocalPass::build` can gate coverage on it. Mirrors the `disp` computed
-    // in the main loop below (up to, but not including, the local passes
-    // themselves).
-    let needs_pixels = settings.masks.iter().any(Mask::needs_pixels);
-    let pre_local_disp: Option<Vec<[f32; 3]>> = needs_pixels.then(|| {
-        pre_local_pixels(
-            working,
-            settings,
-            denoise.as_ref(),
-            pipeline,
-            scene.as_ref(),
-            haze.as_ref(),
-        )
-    });
+    render_prepared(&prepared, raw, settings, pipeline, overlay, output, cancel)
+}
 
-    // Local-adjustment masks, rasterized to coverage over this render's
-    // pixels. Rasterizing can be real work for full-res renders, so honor
-    // cancellation between masks.
-    let mut locals: Vec<LocalPass> = Vec::new();
-    let mut source = blend_cache::Source::new(working);
-    for m in &settings.masks {
-        if is_cancelled(cancel) {
-            return Ok(None);
-        }
-        if let Some(pass) = LocalPass::build(
-            m,
-            &mut source,
-            raw,
-            settings,
-            pipeline,
-            pre_local_disp.as_deref(),
-            cancel,
-        ) {
-            locals.push(pass);
-        }
-    }
-
-    drop(pre_local_disp);
+fn render_prepared(
+    prepared: &mask_preview::Prepared<'_>,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    pipeline: &DisplayPipeline<'_>,
+    overlay: bool,
+    mut output: output::Target<'_>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<RenderedImage>> {
+    let working = prepared.working;
+    let out_w = working.width;
+    let out_h = working.height;
+    let calib = pipeline.calib;
+    let locals = &prepared.locals;
+    let scene = &prepared.scene;
+    let haze = &prepared.haze;
     let Some(masks) = scene_mapping::MaskTone::prepare(
         working,
         raw,
         settings,
         pipeline.short_gains,
-        &locals,
+        locals,
         cancel,
     ) else {
         return Ok(None);
@@ -2769,12 +2726,12 @@ fn develop_display(
         || (settings.process_version == ProcessVersion::V2 && settings.noise_before_local);
     let noise_masks = noise_first && locals.iter().any(|p| p.noise.is_some());
     let pixel = |ox: usize, oy: usize| {
-        let cam = match &denoise {
+        let cam = match &prepared.denoise {
             Some(pass) => denoised_camera_pixel(working, pass, ox, oy),
             None => ai_camera_pixel(working, settings, ox, oy),
         };
         let cam = if noise_masks {
-            manual::blend_local(working, ox, oy, cam, &locals)
+            manual::blend_local(working, ox, oy, cam, locals)
         } else {
             cam
         };
@@ -2796,7 +2753,7 @@ fn develop_display(
         let develop = |cam| {
             let draw = |mapping: Option<&scene_mapping::Mapping>| {
                 if wide {
-                    pipeline.wide_pixel(working, (ox, oy), cam, mapping, sample, &locals)
+                    pipeline.wide_pixel(working, (ox, oy), cam, mapping, sample, locals)
                 } else {
                     pipeline.apply(ox, oy, cam, mapping, sample)
                 }
@@ -2812,7 +2769,7 @@ fn develop_display(
             return global;
         }
         let mut disp = global;
-        for pass in &locals {
+        for pass in locals {
             let c = pass.coverage[oy * out_w + ox] * pass.opacity;
             if c > 0.0 {
                 let legacy_noise = pass.noise.as_ref().filter(|_| !noise_first);
@@ -2840,7 +2797,7 @@ fn develop_display(
         && (overlay || settings.sharpen.amount > 0. || locals.iter().any(|p| p.sharpen.is_some()))
     {
         let global = float_sharpen::global(settings, calib, working);
-        return float_sharpen::render(working, &locals, global, overlay, pixel, output, cancel);
+        return float_sharpen::render(working, locals, global, overlay, pixel, output, cancel);
     }
 
     // Standard edge detection and clipping limits depend on the channel
@@ -2852,7 +2809,7 @@ fn develop_display(
     {
         let global = SharpenPass::for_render(settings, calib, working);
         if global.is_some() || locals.iter().any(|p| p.sharpen.is_some()) {
-            return output::sharpened(working, settings, &locals, global, pixel, output, cancel);
+            return output::sharpened(working, settings, locals, global, pixel, output, cancel);
         }
     }
 
@@ -2882,14 +2839,14 @@ fn develop_display(
         height: out_h,
         rgba,
     };
-    if sharpen_locals(&mut image, 0, &locals, settings, cancel).is_none() {
+    if sharpen_locals(&mut image, 0, locals, settings, cancel).is_none() {
         return Ok(None);
     }
 
     // Legacy recipes sharpen the converted bytes. Run the same passes on
     // their unconverted copy so the picker matches an unmanaged preview.
     if let Some(original) = output.original {
-        if sharpen_locals(original, 0, &locals, settings, cancel).is_none() {
+        if sharpen_locals(original, 0, locals, settings, cancel).is_none() {
             return Ok(None);
         }
         if let Some(pass) = SharpenPass::for_render(settings, calib, working) {
