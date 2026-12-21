@@ -21,12 +21,14 @@ use crate::calibration::Calibration;
 
 mod chroma;
 mod guided;
+mod radius;
 mod spread;
 mod stronger;
 mod xtrans;
 pub(crate) use chroma::Tuning as ChromaTuning;
 pub(crate) use guided::guided_filter;
 use guided::guided_pair;
+use radius::ColorFilter;
 
 /// Full-res pixels per quarter-res plane sample (per axis).
 const SCALE: usize = 4;
@@ -190,7 +192,15 @@ impl<'a> DenoiseApply<'a> {
         calib: &Calibration,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
-        Self::prepare_scoped(planes, color_nr, luma_nr, calib, true, false, cancel)
+        Self::prepare_scoped(
+            planes,
+            color_nr,
+            luma_nr,
+            calib,
+            true,
+            ColorFilter::default(),
+            cancel,
+        )
     }
 
     pub(crate) fn prepare_scoped(
@@ -199,7 +209,7 @@ impl<'a> DenoiseApply<'a> {
         luma_nr: f32,
         calib: &Calibration,
         retain: bool,
-        limit_color_spread: bool,
+        filter: ColorFilter,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         if is_cancelled(cancel) {
@@ -211,9 +221,10 @@ impl<'a> DenoiseApply<'a> {
 
         let stronger = if color_amount > 25.0 && base > 0.0 {
             let scale = color_amount / 25.0;
-            let radius = (calib.chroma_nr_radius * scale).round().max(1.0) as usize;
+            let radius = filter.reach(calib.chroma_nr_radius, scale);
+            let gain = filter.spread_gain(calib.chroma_nr_radius, radius);
             let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
-            Some(planes.stronger_target(radius, eps, retain, limit_color_spread, cancel)?)
+            Some(planes.stronger_target(radius, eps, retain, gain, cancel)?)
         } else {
             None
         };

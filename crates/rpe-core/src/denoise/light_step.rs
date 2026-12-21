@@ -1,0 +1,139 @@
+//! Keep native Color continuous when the predicted tint changes sides
+//! of a brightness boundary. Return the prediction and the share of the
+//! ordinary local correction that should still be applied.
+use super::{DenoisePlanes, EdgeGuard, SCALE};
+use crate::render::smoothstep;
+
+impl EdgeGuard {
+    /// At a brightness step, a quarter-resolution block can sample more
+    /// of the bright surface at red sites than at blue sites. Use nearby
+    /// block means from the pixel's side of the edge to check the guided
+    /// result. Fade each tap by its distance from the pixel, so a block
+    /// entering the neighborhood cannot produce a four-pixel staircase.
+    pub(super) fn across_light_step(
+        &self,
+        p: &DenoisePlanes,
+        (x, y): (usize, usize),
+        [l, cr, cb]: [f32; 3],
+        target: [f32; 2],
+        noise: f32,
+    ) -> Option<([f32; 2], f32)> {
+        let (ix, iy) = (x / SCALE, y / SCALE);
+        let k = iy * p.qw + ix;
+        let threshold = (0.16 * l.max(0.) + 0.01).powi(2) + 36. * noise;
+        let d2 = |u: f32, v: f32| (u - v).powi(2);
+        let drift = d2(p.raw_cr[k], target[0]) + d2(p.raw_cb[k], target[1]);
+        // Broad chroma drift is reliable on clean captures. For a noisy
+        // source, require stronger evidence before replacing its denoised
+        // color with a much smaller neighborhood.
+        let floor = (self.sensitivity / 16.).clamp(0.1, 3.) * noise;
+        let same_light = d2(p.y[k], l) < threshold;
+        let anchored = self.fade > 0. && self.fade < 1.;
+        if !anchored && drift < floor && same_light {
+            return None;
+        }
+        // A strong Color amount can spread a cast well beyond the
+        // immediate transition. Check coarse luminance around each scale.
+        let across = |radius: usize| {
+            let left = ix.saturating_sub(radius);
+            let right = (ix + radius).min(p.qw - 1);
+            let above = iy.saturating_sub(radius) * p.qw;
+            let below = (iy + radius).min(p.qh - 1) * p.qw;
+            [
+                iy * p.qw + left,
+                iy * p.qw + right,
+                above + ix,
+                below + ix,
+                above + left,
+                above + right,
+                below + left,
+                below + right,
+            ]
+            .into_iter()
+            .any(|i| d2(p.y[i], l) > threshold)
+        };
+        if !across(2) && !across(5) && !across(10) && !across(16) {
+            return None;
+        }
+        let u = (x as f32 - 1.5) / SCALE as f32;
+        let v = (y as f32 - 1.5) / SCALE as f32;
+        let mut support = 0.;
+        let mut sum = [0.; 2];
+        let mut different = 0.;
+        for j in iy.saturating_sub(2)..=(iy + 2).min(p.qh - 1) {
+            let wy = (1. - d2(j as f32, v) / 6.25).max(0.);
+            for i in ix.saturating_sub(2)..=(ix + 2).min(p.qw - 1) {
+                let k = j * p.qw + i;
+                let spatial = wy * (1. - d2(i as f32, u) / 6.25).max(0.);
+                let error = d2(p.y[k], l) / threshold;
+                different += spatial * (error - 1.).clamp(0., 1.);
+                let w = spatial * (1. - error * 3.).max(0.).powi(2);
+                support += w;
+                sum[0] += w * p.raw_cr[k];
+                sum[1] += w * p.raw_cb[k];
+            }
+        }
+        if support <= 1. {
+            return None;
+        }
+        // Share the same spatial support between the moving target and
+        // the fixed Color 25 decision, including on signed guides.
+        let measure = |target: [f32; 2]| {
+            let delta = [sum[0] / support - target[0], sum[1] / support - target[1]];
+            let motion = delta[0] * delta[0] + delta[1] * delta[1];
+            let dot = (cr - target[0]) * delta[0] + (cb - target[1]) * delta[1];
+            let strength = ((motion - floor) / (noise + floor)).clamp(0., 1.);
+            let weight = ((support - 1.) / 2.).min(1.)
+                * (1.5 * dot / (motion + floor)).clamp(0., 1.)
+                * different.max(strength).min(1.);
+            (delta, weight)
+        };
+        let (delta, weight) = measure(target);
+        if self.fade == 0. {
+            if weight <= 0. {
+                return None;
+            }
+            return Some((std::array::from_fn(|i| target[i] + weight * delta[i]), 0.));
+        }
+        // Returning immediately for any positive weight would abruptly
+        // disable the ordinary edge correction. Fade that correction out
+        // only as this one takes over. Drift can also cross its noise floor.
+        let gate = if same_light {
+            smoothstep(floor, 2. * floor, drift)
+        } else {
+            1.
+        };
+        let mut amount = weight * gate;
+        let mut remaining = 1. - amount;
+        if anchored {
+            // Preserve the exact legacy branch at 25 without switching
+            // branches as the *current* target moves. Fade the two weights
+            // independently because the old guard could suppress both.
+            let xy = (p.x0 + x, p.y0 + y);
+            let planes: [&[f32]; 2] = match self.anchor.as_deref() {
+                Some([r, b]) => [r, b],
+                None => [&p.default_cr, &p.default_cb],
+            };
+            let sample = planes.map(|t| p.sample_plane(t, xy.0, xy.1));
+            let anchor = self.align_target(p, xy, l, planes, sample);
+            let offset = d2(p.raw_cr[k], anchor[0]) + d2(p.raw_cb[k], anchor[1]);
+            let active = (!same_light || offset >= floor) && measure(anchor).1 > 0.;
+            let pass = if same_light {
+                smoothstep(0., floor, drift)
+            } else {
+                1.
+            };
+            let direct = if active { weight * pass } else { 0. };
+            let fallback = if active { 0. } else { 1. };
+            amount = direct + self.fade * (amount - direct);
+            remaining = fallback + self.fade * (remaining - fallback);
+        }
+        if amount == 0. && remaining == 1. {
+            return None;
+        }
+        Some((
+            std::array::from_fn(|i| target[i] + amount * delta[i]),
+            remaining,
+        ))
+    }
+}

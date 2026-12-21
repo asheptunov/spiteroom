@@ -5,23 +5,20 @@ use super::{is_cancelled, AtomicBool, DenoisePlanes};
 use crate::render::smoothstep;
 use rayon::prelude::*;
 
-/// Quarter-resolution radius of the existing Color 25 target.
-pub(super) const DEFAULT_RADIUS: usize = 3;
-
 impl DenoisePlanes {
     pub(super) fn limit_spread(
         &self,
         cr: &mut [f32],
         cb: &mut [f32],
         mean: &[f32],
-        radius: usize,
-        base: usize,
+        radius: f32,
+        gain: f32,
         cancel: Option<&AtomicBool>,
     ) -> Option<()> {
-        if base <= DEFAULT_RADIUS {
+        if gain <= 0. {
             return Some(());
         }
-        let gain = smoothstep(DEFAULT_RADIUS as f32, 6., base as f32);
+
         let (w, h) = (self.qw, self.qh);
         cr.par_chunks_mut(w)
             .zip(cb.par_chunks_mut(w))
@@ -30,19 +27,21 @@ impl DenoisePlanes {
                 if is_cancelled(cancel) {
                     return None;
                 }
-                let up = y.saturating_sub(radius) * w;
-                let down = (y + radius).min(h - 1) * w;
                 for x in 0..w {
-                    let left = x.saturating_sub(radius);
-                    let right = (x + radius).min(w - 1);
-                    // Two successive guided-filter boxes reach 2r. Four
-                    // overlapping windows approximate Y at that scale without
-                    // another full-plane blur or any scratch allocations.
-                    let area = 0.25
-                        * (mean[up + left]
+                    let area = super::radius::interpolate(radius, |radius| {
+                        let up = y.saturating_sub(radius) * w;
+                        let down = (y + radius).min(h - 1) * w;
+
+                        let left = x.saturating_sub(radius);
+                        let right = (x + radius).min(w - 1);
+                        // Two successive guided-filter boxes reach 2r. Four
+                        // overlapping windows approximate Y at that scale without
+                        // another full-plane blur or any scratch allocations.
+                        0.25 * (mean[up + left]
                             + mean[up + right]
                             + mean[down + left]
-                            + mean[down + right]);
+                            + mean[down + right])
+                    });
                     let i = y * w + x;
                     let l = self.y[i].max(0.);
                     let limit = 0.002 + 0.10 * l;

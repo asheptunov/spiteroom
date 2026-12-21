@@ -76,10 +76,21 @@ fn spread_revision_shares_only_equivalent_pairs_on_the_same_guide() {
     let p = guide();
     let c = Calibration::default();
     let render = |amount, global, limit| {
-        DenoiseApply::prepare_scoped(&p, amount, 0., &c, global, limit, None)
-            .unwrap()
-            .stronger
-            .unwrap()
+        DenoiseApply::prepare_scoped(
+            &p,
+            amount,
+            0.,
+            &c,
+            global,
+            super::super::ColorFilter {
+                smooth: false,
+                limit_spread: limit,
+            },
+            None,
+        )
+        .unwrap()
+        .stronger
+        .unwrap()
     };
     // Both revisions still operate at the default radius here.
     let narrow = render(26., true, false);
@@ -109,14 +120,14 @@ fn signed_dark_side_with_no_nearby_support_stays_bounded_and_cancellable() {
     let mut b = vec![-0.01; p.y.len()];
     let stop = AtomicBool::new(true);
     assert!(p
-        .limit_spread(&mut r, &mut b, &mean, 8, 8, Some(&stop))
+        .limit_spread(&mut r, &mut b, &mean, 8., 1., Some(&stop))
         .is_none());
     assert!(r.iter().all(|&v| v == 0.02));
     // These two targets are respectively less colorful than the default
     // and exactly neutral. The fallback must leave both alone.
     r[..2].copy_from_slice(&[0.0001, 0.]);
     b[..2].fill(0.);
-    p.limit_spread(&mut r, &mut b, &mean, 8, 8, None).unwrap();
+    p.limit_spread(&mut r, &mut b, &mean, 8., 1., None).unwrap();
     assert_eq!(r[..2], [0.0001, 0.]);
     assert_eq!(b[..2], [0., 0.]);
     for (&red, &blue) in r[2..].iter().zip(&b[2..]) {
@@ -156,7 +167,7 @@ fn default_bypass_and_deep_clone_require_only_the_base_guide() {
     // Check capacity rather than length, without touching a large image.
     let cache = Cache::default();
     let oversized = cache
-        .get_or_build(Key::new(1, 0.01, false), true, None, || {
+        .get_or_build(Key::new(1., 0.01, 0.), true, None, || {
             Some([Vec::with_capacity(max + 1), Vec::with_capacity(max)])
         })
         .unwrap();
@@ -168,7 +179,7 @@ fn mask_and_smoothness_do_not_displace_or_modify_the_global_target() {
     let p = guide();
     let c = Calibration::default();
     let masked = |value| {
-        DenoiseApply::prepare_scoped(&p, value, 0., &c, false, false, None)
+        DenoiseApply::prepare_scoped(&p, value, 0., &c, false, Default::default(), None)
             .unwrap()
             .stronger
             .unwrap()
@@ -196,14 +207,14 @@ fn cancelled_or_incomplete_replacements_never_displace_a_valid_pair() {
     let cache = Cache::default();
     let cancel = AtomicBool::new(false);
     let fetch =
-        |r, build| cache.get_or_build(Key::new(r, 0.002, false), true, Some(&cancel), build);
+        |r, build| cache.get_or_build(Key::new(r as f32, 0.002, 0.), true, Some(&cancel), build);
     let initial = cache
-        .get_or_build(Key::new(4, 0.002, false), true, None, || {
+        .get_or_build(Key::new(4., 0.002, 0.), true, None, || {
             Some([vec![1.], vec![2.]])
         })
         .unwrap();
     assert!(cache
-        .get_or_build(Key::new(5, 0.002, false), true, None, || None)
+        .get_or_build(Key::new(5., 0.002, 0.), true, None, || None)
         .is_none());
     assert!(fetch(6, || {
         cancel.store(true, Ordering::Relaxed);
@@ -212,14 +223,14 @@ fn cancelled_or_incomplete_replacements_never_displace_a_valid_pair() {
     .is_none());
     assert!(cache
         .get_or_build(
-            Key::new(4, 0.002, false),
+            Key::new(4., 0.002, 0.),
             true,
             Some(&cancel),
             || unreachable!()
         )
         .is_none());
     let recovered = cache
-        .get_or_build(Key::new(4, 0.002, false), true, None, || unreachable!())
+        .get_or_build(Key::new(4., 0.002, 0.), true, None, || unreachable!())
         .unwrap();
     assert!(Arc::ptr_eq(&initial, &recovered));
 }
@@ -231,7 +242,7 @@ fn parallel_readers_keep_their_exact_pairs_across_replacement() {
     for other in [3, 4] {
         let run = |radius| {
             cache
-                .get_or_build(Key::new(radius, 0.01, false), true, None, || {
+                .get_or_build(Key::new(radius as f32, 0.01, 0.), true, None, || {
                     // Both misses can make progress without holding the slot lock.
                     both.wait();
                     Some([vec![radius as f32], vec![1.]])
@@ -247,7 +258,7 @@ fn parallel_readers_keep_their_exact_pairs_across_replacement() {
         assert_eq!(b[0], [other as f32]);
         assert_eq!(Arc::ptr_eq(&a, &b), other == 3);
         let replace = cache
-            .get_or_build(Key::new(7, 0.001, false), true, None, || {
+            .get_or_build(Key::new(7., 0.001, 0.), true, None, || {
                 Some([vec![0.], vec![0.]])
             })
             .unwrap();

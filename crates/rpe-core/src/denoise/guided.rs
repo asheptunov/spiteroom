@@ -1,5 +1,5 @@
 //! Guided filtering for one plane or two chroma planes sharing luminance.
-use super::{box_blur, is_cancelled, AtomicBool, DenoisePlanes};
+use super::{is_cancelled, radius::fractional_box, AtomicBool, DenoisePlanes};
 
 /// He et al.'s guided filter fits a local linear model per source plane.
 /// Only the mean and second moment of the guide are source-independent.
@@ -10,7 +10,7 @@ struct Guide<'a> {
     second: Vec<f32>,
     w: usize,
     h: usize,
-    radius: usize,
+    radius: f32,
     eps: f32,
     cancel: Option<&'a AtomicBool>,
 }
@@ -31,12 +31,12 @@ impl<'a> Guide<'a> {
         pixels: &'a [f32],
         w: usize,
         h: usize,
-        radius: usize,
+        radius: f32,
         eps: f32,
         cancel: Option<&'a AtomicBool>,
     ) -> Option<Self> {
-        let mean = box_blur(pixels, w, h, radius, cancel)?;
-        let second = box_blur(&product(pixels, pixels, cancel)?, w, h, radius, cancel)?;
+        let mean = fractional_box(pixels, w, h, radius, cancel)?;
+        let second = fractional_box(&product(pixels, pixels, cancel)?, w, h, radius, cancel)?;
         Some(Self {
             pixels,
             mean,
@@ -50,7 +50,7 @@ impl<'a> Guide<'a> {
     }
 
     fn filter(&self, src: &[f32]) -> Option<Vec<f32>> {
-        let blur = |plane: &[f32]| box_blur(plane, self.w, self.h, self.radius, self.cancel);
+        let blur = |plane: &[f32]| fractional_box(plane, self.w, self.h, self.radius, self.cancel);
         // Reuse the source mean and cross moment as the intercept and
         // slope. Keep the original order of every floating-point operation.
         let mut b = blur(src)?;
@@ -88,22 +88,15 @@ impl DenoisePlanes {
     /// nor the second moment belongs in the retained Color target.
     pub(super) fn guided_color(
         &self,
-        radius: usize,
+        radius: f32,
         eps: f32,
-        spread_radius: usize,
+        spread_gain: f32,
         cancel: Option<&AtomicBool>,
     ) -> Option<[Vec<f32>; 2]> {
         let guide = Guide::new(&self.y, self.qw, self.qh, radius, eps, cancel)?;
         let mut pair = guide.pair(&self.raw_cr, &self.raw_cb)?;
         let [cr, cb] = &mut pair;
-        self.limit_spread(
-            cr,
-            cb,
-            &guide.mean,
-            radius,
-            radius.min(spread_radius),
-            cancel,
-        )?;
+        self.limit_spread(cr, cb, &guide.mean, radius, spread_gain, cancel)?;
         Some(pair)
     }
 }
@@ -117,7 +110,7 @@ pub(crate) fn guided_filter(
     eps: f32,
     cancel: Option<&AtomicBool>,
 ) -> Option<Vec<f32>> {
-    Guide::new(guide, w, h, radius, eps, cancel)?.filter(src)
+    Guide::new(guide, w, h, radius as f32, eps, cancel)?.filter(src)
 }
 
 pub(super) fn guided_pair(
@@ -129,7 +122,7 @@ pub(super) fn guided_pair(
     eps: f32,
     cancel: Option<&AtomicBool>,
 ) -> Option<[Vec<f32>; 2]> {
-    Guide::new(guide, w, h, radius, eps, cancel)?.pair(cr, cb)
+    Guide::new(guide, w, h, radius as f32, eps, cancel)?.pair(cr, cb)
 }
 
 #[cfg(test)]
@@ -140,7 +133,7 @@ mod tests {
     // The original one-channel formula, with independent means, moments
     // and coefficient buffers. Only the separable box blur is shared.
     fn reference(y: &[f32], p: &[f32], w: usize, h: usize, radius: usize, eps: f32) -> Vec<f32> {
-        let blur = |x: &[f32]| box_blur(x, w, h, radius, None).unwrap();
+        let blur = |x: &[f32]| super::super::box_blur(x, w, h, radius, None).unwrap();
         let mean_i = blur(y);
         let mean_p = blur(p);
         let ii: Vec<_> = y.iter().map(|v| v * v).collect();
@@ -191,7 +184,7 @@ mod tests {
         let cr = [-0.2, 0.3, 0.1, -0.1];
         let cb = [0.4, -0.2, 0.1, 0.];
         let stop = Some(&cancel);
-        let guide = Guide::new(&y, 2, 2, 1, 0.01, stop).unwrap();
+        let guide = Guide::new(&y, 2, 2, 1., 0.01, stop).unwrap();
         let first = guide.filter(&cr).unwrap();
         cancel.store(true, Ordering::Relaxed);
         assert!(guide.filter(&cb).is_none());

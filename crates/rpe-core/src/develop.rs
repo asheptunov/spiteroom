@@ -1067,6 +1067,10 @@ pub struct DevelopSettings {
     /// boundaries. Only a process upgrade selects this revision.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_color_spread: bool,
+    /// Use continuous native Color filtering above the default amount.
+    /// Saved V2 recipes retain their choice through all later NR edits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_color_steps: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1163,6 +1167,7 @@ impl Default for DevelopSettings {
             noise_before_local: false,
             align_xtrans_color: false,
             limit_color_spread: false,
+            smooth_color_steps: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1287,6 +1292,7 @@ impl DevelopSettings {
                 self.bounded_sharpen = true;
                 self.sharpen_before_output = true;
                 self.limit_color_spread = true;
+                self.smooth_color_steps = true;
                 use_current_noise_filters(self);
                 true
             }
@@ -1312,6 +1318,7 @@ impl DevelopSettings {
             signed_color_guide: self.signed_color_guide,
             align_xtrans_color: self.align_xtrans_color,
             limit_color_spread: self.limit_color_spread,
+            smooth_color_steps: self.smooth_color_steps,
             smooth_mottling: self.smooth_mottling,
             smooth_bayer_shadows: self.smooth_bayer_shadows,
             bounded_sharpen: self.bounded_sharpen,

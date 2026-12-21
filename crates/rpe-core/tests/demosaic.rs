@@ -6,6 +6,8 @@ mod background;
 mod color_edges;
 #[path = "demosaic/color_spread.rs"]
 mod color_spread;
+#[path = "demosaic/color_steps.rs"]
+mod color_steps;
 #[path = "demosaic/luminance.rs"]
 mod luminance;
 #[path = "demosaic/signed.rs"]
