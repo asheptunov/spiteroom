@@ -1,13 +1,13 @@
 //! Minimal standalone DCP and metadata-only DNG shared by catalog and GUI tests.
 pub fn fixture(dcp: bool, model: &str) -> Vec<u8> {
-    build(dcp, model, false)
+    build(dcp, model, false, None)
 }
 
 pub fn with_curve(model: &str) -> Vec<u8> {
-    build(true, model, true)
+    build(true, model, true, None)
 }
 
-fn build(dcp: bool, model: &str, curve: bool) -> Vec<u8> {
+pub fn build(dcp: bool, model: &str, curve: bool, dynamic_range: Option<u16>) -> Vec<u8> {
     let mut tags: Vec<(u16, u16, Vec<u8>)> = vec![(50708, 2, format!("{model}\0").into_bytes())];
     let rationals = |n: &[u32]| {
         n.iter()
@@ -21,6 +21,12 @@ fn build(dcp: bool, model: &str, curve: bool) -> Vec<u8> {
             (50778, 3, 21u16.to_le_bytes().to_vec()),
             (50936, 2, b"Test Profile\0".to_vec()),
         ]);
+        if let Some(range) = dynamic_range {
+            let mut bytes = 1u16.to_be_bytes().to_vec();
+            bytes.extend(range.to_be_bytes());
+            bytes.extend(1f32.to_be_bytes());
+            tags.push((52551, 7, bytes));
+        }
         if curve {
             tags.push((
                 50940,

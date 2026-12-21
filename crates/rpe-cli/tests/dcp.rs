@@ -74,6 +74,10 @@ fn local_camera_profile_requires_v2_and_never_falls_back_when_missing() {
     for (bytes, reason) in [
         (synthetic::fixture(true, "Other Camera"), "for this camera"),
         (
+            synthetic::build(true, "Test Camera", false, Some(1)),
+            "Choose an SDR profile",
+        ),
+        (
             synthetic::with_curve("Test Camera"),
             "already has a tone curve",
         ),

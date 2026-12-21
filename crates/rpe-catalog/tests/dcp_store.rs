@@ -100,6 +100,83 @@ fn registration_distinguishes_repair_from_a_different_profile_with_the_same_name
 }
 
 #[test]
+fn new_hdr_imports_are_blocked_but_existing_profiles_can_be_replayed_and_repaired() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("profiles");
+    let selected = dir.path().join("private.dcp");
+    let source = dir.path().join("raw.dng");
+    fs::write(&source, fixture(false, "Test Camera")).unwrap();
+    let store = ProfileStore::new(&root);
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    let fresh = settings.clone();
+    let tagged = |range| synthetic::build(true, "Test Camera", false, Some(range));
+    let hdr = tagged(1);
+    let id = rpe_core::dcp::ProfileId::from_sha256(Sha256::digest(&hdr).into());
+    let stored = root.join(format!("{id}.dcp"));
+    fs::write(&selected, &hdr).unwrap();
+    let error = store.bind(&mut settings, &input(), &selected).unwrap_err();
+    assert!(matches!(error, ProfileError::UnsupportedHdr));
+    assert!(!error.to_string().contains("private"));
+    assert_eq!(settings, fresh);
+    assert!(!root.exists());
+
+    fs::write(&selected, tagged(2)).unwrap();
+    assert!(matches!(
+        store.bind(&mut settings, &input(), &selected),
+        Err(ProfileError::Invalid(_))
+    ));
+    assert_eq!(settings, fresh);
+    assert!(!root.exists());
+
+    // An explicitly marked SDR profile with the same name is supported.
+    fs::write(&selected, tagged(0)).unwrap();
+    store.bind(&mut settings, &input(), &selected).unwrap();
+    fs::write(&selected, &hdr).unwrap();
+    assert!(matches!(
+        store.bind(&mut settings, &input(), &selected),
+        Err(ProfileError::UnsupportedHdr)
+    ));
+
+    // Simulate a previously registered profile. Both the picker and CLI can
+    // use it, and the exact same file can restore a missing active profile.
+    fs::write(&stored, &hdr).unwrap();
+    assert!(store
+        .compatible(&input())
+        .unwrap()
+        .iter()
+        .any(|(key, _)| *key == id));
+    assert_eq!(store.bind(&mut settings, &input(), &selected).unwrap(), id);
+    store
+        .select(&mut settings, &input(), None, Some(true))
+        .unwrap();
+    let saved = settings.clone();
+    fs::remove_file(&stored).unwrap();
+    assert!(matches!(
+        store.resolve(&settings, &raw(), &source),
+        Err(ProfileError::Missing(_))
+    ));
+    assert_eq!(store.bind(&mut settings, &input(), &selected).unwrap(), id);
+    assert_eq!(settings, saved);
+    assert!(store.resolve(&settings, &raw(), &source).unwrap().is_some());
+
+    fs::write(&stored, b"changed").unwrap();
+    assert!(matches!(
+        store.resolve(&settings, &raw(), &source),
+        Err(ProfileError::Changed(_))
+    ));
+    for mut edit in [settings, fresh] {
+        let before = edit.clone();
+        assert!(matches!(
+            store.bind(&mut edit, &input(), &selected),
+            Err(ProfileError::Changed(_))
+        ));
+        assert_eq!(edit, before);
+    }
+    assert_eq!(fs::read(stored).unwrap(), b"changed");
+}
+
+#[test]
 fn explicit_bind_is_idempotent_and_portable() {
     let dir = tempfile::tempdir().unwrap();
     let selected = dir.path().join("Private source.dcp");

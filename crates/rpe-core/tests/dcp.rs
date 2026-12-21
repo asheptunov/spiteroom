@@ -128,6 +128,55 @@ fn single_illuminant_file_is_read_without_installation() {
 }
 
 #[test]
+fn dynamic_range_recognizes_the_payload_byte_order_and_explicit_flag() {
+    for (f, payload) in [(LE, BE), (BE, BE), (LE, LE)] {
+        let tagged = |version, range, hint| {
+            let mut data = payload.short(version).to_vec();
+            data.extend(payload.short(range));
+            data.extend(payload.floats(&[hint]));
+            let mut tags = f.full();
+            tags.push((52551, 7, data));
+            f.encode(tags)
+        };
+        let untagged = f.encode(f.full());
+        assert!(!CameraProfile::requires_hdr(&untagged).unwrap());
+        let render = |bytes: &[u8]| {
+            let p = CameraProfile::parse(bytes).unwrap();
+            let t = p.prepare(4000.).unwrap();
+            t.apply_look(t.apply_hue_sat([0.8, 0.43, 0.12]))
+        };
+        let original = render(&untagged);
+        for hint in [-1., 0., 0.5, 1.] {
+            let bytes = tagged(1, 0, hint);
+            assert!(!CameraProfile::requires_hdr(&bytes).unwrap());
+            assert_eq!(render(&bytes), original);
+        }
+        for hint in [0., 1., 8.] {
+            let bytes = tagged(1, 1, hint);
+            assert!(CameraProfile::requires_hdr(&bytes).unwrap());
+            // The replay path must retain a previously saved transform.
+            assert_eq!(render(&bytes), original);
+        }
+        for bad in [
+            tagged(0, 1, 0.),
+            tagged(2, 0, 0.),
+            tagged(1, 2, 0.),
+            tagged(1, 0, 2.),
+            tagged(1, 1, f32::NAN),
+        ] {
+            assert!(CameraProfile::requires_hdr(&bad).is_err());
+        }
+        for (ty, size) in [(1, 8), (7, 4), (7, 9)] {
+            let mut tags = f.base();
+            let mut data = vec![0; size];
+            data[..2].copy_from_slice(&payload.short(1));
+            tags.push((52551, ty, data));
+            assert!(CameraProfile::requires_hdr(&f.encode(tags)).is_err());
+        }
+    }
+}
+
+#[test]
 fn both_endian_orders_retain_matrices_maps_curve_and_metadata() {
     for fixture in [LE, BE] {
         let p = CameraProfile::parse(&fixture.encode(fixture.full())).unwrap();

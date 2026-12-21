@@ -35,6 +35,9 @@ pub(super) struct Directory<'a> {
 
 impl<'a> Directory<'a> {
     pub(super) fn parse(bytes: &'a [u8]) -> Result<Self> {
+        if bytes.len() > super::MAX_BYTES {
+            return Err(invalid("profile exceeds 16 MiB"));
+        }
         let header = bytes.get(..8).ok_or_else(|| invalid("short header"))?;
         let order = match &header[..4] {
             b"IIRC" => Order::Little,
@@ -85,6 +88,31 @@ impl<'a> Directory<'a> {
             }
         }
         Ok(Self { entries })
+    }
+
+    pub(super) fn requires_hdr(&self) -> Result<bool> {
+        // DNG 1.7.1 pp. 94–95. Rawler does not yet name this optional tag.
+        const PROFILE_DYNAMIC_RANGE: u16 = 52551;
+        let Some(field) = self.entries.get(&PROFILE_DYNAMIC_RANGE) else {
+            return Ok(false);
+        };
+        if field.ty != 7 || field.data.len() != 8 {
+            return Err(invalid("invalid ProfileDynamicRange format"));
+        }
+        // This UNDEFINED payload is big-endian in practice (ExifTool).
+        // The spec leaves that implicit. Version 1 distinguishes it from
+        // writers using the byte order of the enclosing directory.
+        let order = [Order::Big, field.order]
+            .into_iter()
+            .find(|order| order.short(field.data) == 1)
+            .ok_or_else(|| invalid("unsupported ProfileDynamicRange version"))?;
+        let range = order.short(&field.data[2..]);
+        let hint = f32::from_bits(order.long(&field.data[4..]));
+        // A nonpositive hint means unknown. Only the range field selects HDR.
+        if range > 1 || !hint.is_finite() || (range == 0 && hint > 1.) {
+            return Err(invalid("invalid ProfileDynamicRange values"));
+        }
+        Ok(range == 1)
     }
 
     pub(super) fn get(&self, tag: Tag) -> Option<&Field<'a>> {

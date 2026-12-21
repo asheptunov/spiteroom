@@ -25,6 +25,8 @@ pub enum ProfileError {
     Changed(ProfileId),
     #[error("Choose a profile for this camera.")]
     WrongCamera,
+    #[error("HDR camera profiles aren’t supported. Choose an SDR profile.")]
+    UnsupportedHdr,
     #[error("Select a local camera profile before enabling Camera tone.")]
     NoSelection,
     #[error(
@@ -122,7 +124,7 @@ impl ProfileStore {
             return Err(ProfileError::EmbeddedTone);
         }
         if selected.is_some() {
-            self.register(id, &bytes)?;
+            self.register(id, &bytes, settings.profile)?;
         }
         settings.set_profile(Profile::Dcp(id));
         if let Some(enabled) = camera_tone {
@@ -131,7 +133,20 @@ impl ProfileStore {
         Ok(id)
     }
 
-    fn register(&self, id: ProfileId, bytes: &[u8]) -> Result<()> {
+    fn register(&self, id: ProfileId, bytes: &[u8], current: Profile) -> Result<()> {
+        // A verified local copy or the exact ID in the current edit predates
+        // the import check. Allow re-selection and repair without changing
+        // the render of any saved version. Never replace a damaged copy.
+        if current != Profile::Dcp(id) {
+            match self.load(id) {
+                Ok(_) => return Ok(()),
+                Err(ProfileError::Missing(_)) => {}
+                Err(error) => return Err(error),
+            }
+            if CameraProfile::requires_hdr(bytes)? {
+                return Err(ProfileError::UnsupportedHdr);
+            }
+        }
         fs::create_dir_all(&self.root)?;
         self.check_root()?;
         let path = self.path(id);
