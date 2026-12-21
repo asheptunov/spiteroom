@@ -89,11 +89,13 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     dst.preserve_point_colors = false;
     dst.signed_color_guide = false;
     dst.smooth_mottling = false;
+    dst.smooth_bayer_shadows = false;
     recipe.apply(&mut dst);
     assert!(dst.protect_color_fringes);
     assert!(dst.preserve_point_colors);
     assert!(dst.signed_color_guide);
     assert!(dst.smooth_mottling);
+    assert!(dst.smooth_bayer_shadows);
     assert_eq!((dst.color_detail, dst.color_smoothness), (67., 22.));
     assert_eq!((dst.luma_detail, dst.luma_contrast), (81., 25.));
 }
@@ -175,6 +177,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         preserve_point_colors: true,
         signed_color_guide: true,
         smooth_mottling: true,
+        smooth_bayer_shadows: true,
         adaptive_tone: true,
         ..Default::default()
     };

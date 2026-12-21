@@ -76,6 +76,7 @@ fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
     assert!(restored.preserve_point_colors);
     assert!(restored.signed_color_guide);
     assert!(restored.smooth_mottling);
+    assert!(restored.smooth_bayer_shadows);
     assert_eq!(restored.masks[0].adjustments.noise, 60.);
 }
 
@@ -222,6 +223,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             preserve_point_colors: true,
             signed_color_guide: true,
             smooth_mottling: true,
+            smooth_bayer_shadows: true,
             ..original.clone()
         }
     );

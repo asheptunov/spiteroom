@@ -29,6 +29,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         preserve_point_colors: w.preserve_point_colors,
         signed_color_guide: w.signed_color_guide,
         smooth_mottling: w.smooth_mottling,
+        smooth_bayer_shadows: w.smooth_bayer_shadows,
         ..Default::default()
     };
     let mut detail = w.ai_denoise != d.ai_denoise
@@ -288,6 +289,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         preserve_point_colors: next.preserve_point_colors,
         signed_color_guide: next.signed_color_guide,
         smooth_mottling: next.smooth_mottling,
+        smooth_bayer_shadows: next.smooth_bayer_shadows,
         ..Default::default()
     };
     match side {

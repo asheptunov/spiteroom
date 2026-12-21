@@ -18,11 +18,18 @@ before judging each pair of controls.
   still see colored speckles. Raise **Color Smoothness** to reduce broader
   patches of uneven color. Check whether subtle color transitions survive.
 
-On a V2 X-Trans photo, enable **Recover fine detail** and compare Luminance
-at 60, 80 and 100. Above 60, look for less mottling in deep shadows at
-1:1. Increase Detail or Contrast to retain more structure. At 100, either
-retention control turns off this extra smoothing. Fit previews use a
-separate reduced-resolution filter.
+On a V2 photo, compare Luminance at 60, 80 and 100. Above 60, look for
+less mottling in deep shadows at 1:1. On Bayer photos, compare both
+settings of **Recover fine detail**. On X-Trans photos, turn it on to
+use the extra shadow smoothing. Increase Detail or Contrast to retain
+more structure. At 100, either retention control turns off the extra
+smoothing. Fit previews use a separate reduced-resolution filter.
+
+For a repeatable check, run `cargo test -p rpe-core --lib manual::edge_tests`.
+The Bayer chart measures variation across three and six pixels in a dark
+flat area and the response to slanted gratings six and 24 pixels apart.
+The crop checks cover global and masked adjustments at frame edges and
+away from the transform grid.
 
 Existing V2 edits retain their saved filters. Adjusting a Luminance control
 selects the current luminance filter. Color works independently. Editing
