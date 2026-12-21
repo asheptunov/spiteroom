@@ -1063,6 +1063,10 @@ pub struct DevelopSettings {
     /// each pixel. Missing keeps earlier V2 global and mask edits intact.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub align_xtrans_color: bool,
+    /// Limit strong native Color and mask Noise spreading across brightness
+    /// boundaries. Only a process upgrade selects this revision.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub limit_color_spread: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1158,6 +1162,7 @@ impl Default for DevelopSettings {
             signed_color_guide: false,
             noise_before_local: false,
             align_xtrans_color: false,
+            limit_color_spread: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1281,6 +1286,7 @@ impl DevelopSettings {
                 self.normalize_short_neutral = true;
                 self.bounded_sharpen = true;
                 self.sharpen_before_output = true;
+                self.limit_color_spread = true;
                 use_current_noise_filters(self);
                 true
             }
@@ -1305,6 +1311,7 @@ impl DevelopSettings {
             noise_before_local: self.noise_before_local,
             signed_color_guide: self.signed_color_guide,
             align_xtrans_color: self.align_xtrans_color,
+            limit_color_spread: self.limit_color_spread,
             smooth_mottling: self.smooth_mottling,
             smooth_bayer_shadows: self.smooth_bayer_shadows,
             bounded_sharpen: self.bounded_sharpen,

@@ -1,5 +1,5 @@
 //! Guided filtering for one plane or two chroma planes sharing luminance.
-use super::{box_blur, is_cancelled, AtomicBool};
+use super::{box_blur, is_cancelled, AtomicBool, DenoisePlanes};
 
 /// He et al.'s guided filter fits a local linear model per source plane.
 /// Only the mean and second moment of the guide are source-independent.
@@ -76,6 +76,36 @@ impl<'a> Guide<'a> {
         }
         (!is_cancelled(self.cancel)).then_some(out)
     }
+
+    fn pair(&self, cr: &[f32], cb: &[f32]) -> Option<[Vec<f32>; 2]> {
+        // Deliberately sequential to keep only one set of fit buffers live.
+        Some([self.filter(cr)?, self.filter(cb)?])
+    }
+}
+
+impl DenoisePlanes {
+    /// Share the temporary guide mean with the spatial check. Neither it
+    /// nor the second moment belongs in the retained Color target.
+    pub(super) fn guided_color(
+        &self,
+        radius: usize,
+        eps: f32,
+        spread_radius: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<[Vec<f32>; 2]> {
+        let guide = Guide::new(&self.y, self.qw, self.qh, radius, eps, cancel)?;
+        let mut pair = guide.pair(&self.raw_cr, &self.raw_cb)?;
+        let [cr, cb] = &mut pair;
+        self.limit_spread(
+            cr,
+            cb,
+            &guide.mean,
+            radius,
+            radius.min(spread_radius),
+            cancel,
+        )?;
+        Some(pair)
+    }
 }
 
 pub(crate) fn guided_filter(
@@ -99,9 +129,7 @@ pub(super) fn guided_pair(
     eps: f32,
     cancel: Option<&AtomicBool>,
 ) -> Option<[Vec<f32>; 2]> {
-    let guide = Guide::new(guide, w, h, radius, eps, cancel)?;
-    // Deliberately sequential to keep only one set of fit buffers live.
-    Some([guide.filter(cr)?, guide.filter(cb)?])
+    Guide::new(guide, w, h, radius, eps, cancel)?.pair(cr, cb)
 }
 
 #[cfg(test)]

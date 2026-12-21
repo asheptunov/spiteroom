@@ -134,22 +134,24 @@ impl<'a> ManualNr<'a> {
         let luma = local.unwrap_or(settings.luma_nr);
         let wb = planes.neutral_gains();
         // Masks may borrow a matching target but never replace the global one.
-        let prepare = |luma| {
+        let prepare = |luma, limit_color_spread| {
             denoise::DenoiseApply::prepare_scoped(
                 planes,
                 color,
                 luma,
                 calib,
                 local.is_none(),
+                limit_color_spread,
                 cancel,
             )
         };
         let (pass, luma) = match settings.process_version {
-            ProcessVersion::V1 => (prepare(luma)?, None),
+            ProcessVersion::V1 => (prepare(luma, false)?, None),
             ProcessVersion::V2 => {
-                let mut pass = prepare(0.)?.tune_color(
+                let tuning = denoise::ChromaTuning::new(settings, local);
+                let mut pass = prepare(0., tuning.limit_color_spread)?.tune_color(
                     raw.metadata.iso,
-                    denoise::ChromaTuning::new(settings, local),
+                    tuning,
                     calib,
                     cancel,
                 )?;

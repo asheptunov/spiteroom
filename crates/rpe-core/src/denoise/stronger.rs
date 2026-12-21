@@ -1,14 +1,30 @@
 //! A native guide can move between viewports. Keep one exact guided
 //! pair with the guide, independent of the reconstruction and later edits.
-use super::{guided_pair, is_cancelled, AtomicBool, DenoiseApply, DenoisePlanes};
+use super::{is_cancelled, AtomicBool, DenoiseApply, DenoisePlanes};
 use std::sync::{Arc, Mutex};
 
 const LIMIT: usize = 32 * 1024 * 1024;
 pub(super) type Pair = Arc<[Vec<f32>; 2]>;
 
-struct Entry {
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
     radius: usize,
     epsilon_bits: u32,
+    limit_spread: bool,
+}
+
+impl Key {
+    fn new(radius: usize, epsilon: f32, limit_spread: bool) -> Self {
+        Self {
+            radius,
+            epsilon_bits: epsilon.to_bits(),
+            limit_spread: limit_spread && radius > super::spread::DEFAULT_RADIUS,
+        }
+    }
+}
+
+struct Entry {
+    key: Key,
     pair: Pair,
 }
 
@@ -42,16 +58,14 @@ fn fits(a: usize, b: usize) -> bool {
 impl Cache {
     fn get_or_build(
         &self,
-        radius: usize,
-        epsilon: f32,
+        key: Key,
         retain: bool,
         cancel: Option<&AtomicBool>,
         build: impl FnOnce() -> Option<[Vec<f32>; 2]>,
     ) -> Option<Pair> {
-        let epsilon_bits = epsilon.to_bits();
         let hit = |slot: &Option<Entry>| {
             slot.as_ref()
-                .filter(|e| e.radius == radius && e.epsilon_bits == epsilon_bits)
+                .filter(|e| e.key == key)
                 .map(|e| Arc::clone(&e.pair))
         };
         {
@@ -79,8 +93,7 @@ impl Cache {
                 return Some(existing);
             }
             *slot = Some(Entry {
-                radius,
-                epsilon_bits,
+                key,
                 pair: Arc::clone(&pair),
             });
         }
@@ -118,20 +131,18 @@ impl DenoisePlanes {
         radius: usize,
         epsilon: f32,
         retain: bool,
+        limit_spread: bool,
         cancel: Option<&AtomicBool>,
     ) -> Option<Pair> {
-        self.stronger
-            .get_or_build(radius, epsilon, retain, cancel, || {
-                guided_pair(
-                    &self.y,
-                    [&self.raw_cr, &self.raw_cb],
-                    self.qw,
-                    self.qh,
-                    radius,
-                    epsilon,
-                    cancel,
-                )
-            })
+        let key = Key::new(radius, epsilon, limit_spread);
+        self.stronger.get_or_build(key, retain, cancel, || {
+            self.guided_color(
+                radius,
+                epsilon,
+                if key.limit_spread { radius } else { 0 },
+                cancel,
+            )
+        })
     }
 }
 

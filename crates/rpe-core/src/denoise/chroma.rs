@@ -1,13 +1,12 @@
 //! Preserve color boundaries that the V1 luminance guide cannot see.
 
-use super::{
-    guided_pair, is_cancelled, AtomicBool, Calibration, DenoiseApply, DenoisePlanes, SCALE,
-};
+use super::{is_cancelled, AtomicBool, Calibration, DenoiseApply, DenoisePlanes, SCALE};
 use crate::{DevelopSettings, ProcessVersion};
 
 pub(crate) struct Tuning {
     pub variance: f32,
     pub smoothness: f32,
+    pub limit_color_spread: bool,
     protect_fringes: bool,
     protect_points: bool,
 }
@@ -26,6 +25,8 @@ impl Tuning {
         Self {
             variance: (-2. * normalize(settings.color_detail)).exp2(),
             smoothness: normalize(settings.color_smoothness),
+            limit_color_spread: settings.process_version == ProcessVersion::V2
+                && settings.limit_color_spread,
             protect_fringes: settings.process_version == ProcessVersion::V2
                 && settings.protect_color_fringes,
             protect_points: settings.process_version == ProcessVersion::V2
@@ -70,15 +71,14 @@ impl DenoiseApply<'_> {
             .round()
             .max(1.) as usize;
         let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
-        let [mut cr, mut cb] = guided_pair(
-            &p.y,
-            [&p.raw_cr, &p.raw_cb],
-            p.qw,
-            p.qh,
-            radius,
-            eps,
-            cancel,
-        )?;
+        // A wide secondary target alone must not switch on edge protection
+        // at Color 25. Its own reach may also be shorter than the primary's.
+        let base = if tuning.limit_color_spread && pass.color_amount > 25. {
+            (calib.chroma_nr_radius * scale).round() as usize
+        } else {
+            0
+        };
+        let [mut cr, mut cb] = p.guided_color(radius, eps, base, cancel)?;
         let [base_r, base_b] = pass.color_planes();
         for y in 0..p.qh {
             if is_cancelled(cancel) {

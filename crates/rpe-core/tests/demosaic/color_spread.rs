@@ -99,7 +99,7 @@ fn warm_and_cool_boundaries_limit_color_on_the_dark_side() {
                 [0.055 + tint, 0.055, 0.055 - tint],
                 sign,
                 // Color 25, 60 and 100, each ordered from nearest to farthest.
-                [[3., 0.5, 0.5], [6., 3., 0.5], [9.5, 6., 3.]],
+                [[3., 0.5, 0.5], [3., 1.75, 0.5], [3., 0.75, 2.]],
             );
         }
     }
@@ -112,8 +112,135 @@ fn neutral_brightness_step_limits_both_bayer_phase_casts() {
             pattern,
             [0.66; 3],
             0.,
-            [[12., 0.75, 0.5], [14.5, 6., 1.], [12.5, 7., 4.]],
+            [[12., 0.75, 0.5], [2., 0.75, 0.5], [0.75, 0.75, 0.5]],
         );
+    }
+}
+
+fn step(pattern: &str) -> DecodedRaw {
+    chart(pattern, |x, y| {
+        if distance(x, y) < 0. {
+            [0.022; 3]
+        } else {
+            [0.067, 0.055, 0.043]
+        }
+    })
+}
+
+fn prior(edit: &DevelopSettings) -> DevelopSettings {
+    let mut old = edit.clone();
+    old.limit_color_spread = false;
+    let saved = old.to_json().unwrap();
+    assert!(!saved.contains("limit_color_spread"));
+    DevelopSettings::from_json(&saved).unwrap()
+}
+
+#[test]
+fn crossing_the_default_color_amount_keeps_small_steps() {
+    for pattern in ["RGGB", XTRANS] {
+        let raw = step(pattern);
+        let frames = measure(&raw, true, [25., 26., 27.], |img| img.rgba.clone());
+        for pair in frames.windows(2) {
+            let peak = pair[0]
+                .iter()
+                .zip(&pair[1])
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(peak <= 2, "{pattern} largest channel step {peak}");
+        }
+    }
+}
+
+#[test]
+fn cached_strong_color_and_smoothness_replay_both_revisions() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let raw = step(pattern);
+        let mut edit = selected();
+        edit.color_nr = 100.;
+        let full = RenderParams::full();
+        let head = cpu
+            .working_image_for_settings(&raw, &full, &edit, None)
+            .unwrap();
+        let cached = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
+        for smoothness in [50., 0., 100.] {
+            edit.color_smoothness = smoothness;
+            let old = prior(&edit);
+            let before = cpu.render(&raw, &old, &full).unwrap().image;
+            let after = cpu.render(&raw, &edit, &full).unwrap().image;
+            assert!(before != after, "{pattern}, Smoothness {smoothness}");
+            for _ in 0..2 {
+                assert!(cached(&old) == before);
+                assert!(cached(&edit) == after);
+            }
+        }
+    }
+}
+
+#[test]
+fn unchanged_defaults_preview_ai_and_v1() {
+    let cpu = CpuRenderer::default();
+    let raw = step("RGGB");
+    let mut edit = selected();
+    let unchanged = |s: &DevelopSettings, params| {
+        let render = |edit: &DevelopSettings| cpu.render(&raw, edit, &params).unwrap().image;
+        assert!(render(s) == render(&prior(s)));
+    };
+    for amount in [0., 25., 26.] {
+        edit.color_nr = amount;
+        for smoothness in [50., 100.] {
+            edit.color_smoothness = smoothness;
+            unchanged(&edit, RenderParams::full());
+        }
+    }
+    edit.color_nr = 100.;
+    unchanged(
+        &edit,
+        RenderParams {
+            downsample: 3,
+            region: None,
+        },
+    );
+    edit.ai_denoise.enabled = true;
+    let plate = AiPlate::new(W, H, vec![[16000, 20000, 19000]; W * H]).unwrap();
+    let render = |s: &DevelopSettings| {
+        cpu.render_with_ai_plate(&raw, s, &RenderParams::full(), Some(plate.clone()))
+            .unwrap()
+            .image
+    };
+    assert!(render(&edit) == render(&prior(&edit)));
+    edit.ai_denoise.enabled = false;
+    edit.process_version = rpe_core::ProcessVersion::V1;
+    unchanged(&edit, RenderParams::full());
+}
+
+#[test]
+fn mask_noise_matches_global_in_native_windows() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let raw = step(pattern);
+        let mut global = selected();
+        global.luma_nr = 60.;
+        global.color_nr = 60.;
+        let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+            min: [0.; 2],
+            max: [1.; 2],
+            feather: 0.,
+        });
+        mask.adjustments.noise = 60.;
+        let mut local = selected();
+        local.color_nr = 0.;
+        local.masks.push(mask);
+        let render = |s: &DevelopSettings, params| cpu.render(&raw, s, &params).unwrap().image;
+        let full = render(&global, RenderParams::full());
+        assert!(full == render(&local, RenderParams::full()));
+        assert!(full != render(&prior(&local), RenderParams::full()));
+        let patch = render(&local, RenderParams::for_region(37, 41, 71, 47));
+        for (row, pixels) in patch.rgba.chunks_exact(71 * 4).enumerate() {
+            let i = ((41 + row) * W + 37) * 4;
+            assert_eq!(pixels, &full.rgba[i..i + 71 * 4]);
+        }
     }
 }
 

@@ -84,6 +84,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             smooth_camera_highlights: true,
             bounded_sharpen: true,
             sharpen_before_output: true,
+            limit_color_spread: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..legacy
@@ -110,6 +111,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             smooth_camera_highlights: true,
             bounded_sharpen: true,
             sharpen_before_output: true,
+            limit_color_spread: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..Default::default()
@@ -127,16 +129,21 @@ fn only_a_local_noise_edit_updates_old_v2_mask_compositing() {
     s.mark_luma_nr_edit();
     s.signed_luminance = false;
     assert!(!s.to_json().unwrap().contains("noise_before_local"));
+    assert!(!s.to_json().unwrap().contains("limit_color_spread"));
     let mut restored = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
     assert!(!restored.noise_before_local);
     assert!(!restored.signed_luminance);
     rpe_core::develop::use_current_noise_filters(&mut restored);
     assert!(restored.noise_before_local);
     assert!(restored.signed_luminance);
+    assert!(!restored.upgrade_process());
+    assert!(!restored.limit_color_spread);
     assert_eq!(
         DevelopSettings::from_json(&restored.to_json().unwrap()).unwrap(),
         restored
     );
+    restored.reset();
+    assert!(!restored.limit_color_spread);
 }
 
 #[test]

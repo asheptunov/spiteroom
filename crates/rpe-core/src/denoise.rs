@@ -21,6 +21,7 @@ use crate::calibration::Calibration;
 
 mod chroma;
 mod guided;
+mod spread;
 mod stronger;
 mod xtrans;
 pub(crate) use chroma::Tuning as ChromaTuning;
@@ -189,7 +190,7 @@ impl<'a> DenoiseApply<'a> {
         calib: &Calibration,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
-        Self::prepare_scoped(planes, color_nr, luma_nr, calib, true, cancel)
+        Self::prepare_scoped(planes, color_nr, luma_nr, calib, true, false, cancel)
     }
 
     pub(crate) fn prepare_scoped(
@@ -198,6 +199,7 @@ impl<'a> DenoiseApply<'a> {
         luma_nr: f32,
         calib: &Calibration,
         retain: bool,
+        limit_color_spread: bool,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         if is_cancelled(cancel) {
@@ -211,7 +213,7 @@ impl<'a> DenoiseApply<'a> {
             let scale = color_amount / 25.0;
             let radius = (calib.chroma_nr_radius * scale).round().max(1.0) as usize;
             let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
-            Some(planes.stronger_target(radius, eps, retain, cancel)?)
+            Some(planes.stronger_target(radius, eps, retain, limit_color_spread, cancel)?)
         } else {
             None
         };
