@@ -1022,6 +1022,10 @@ pub struct DevelopSettings {
     /// applying local tone and color. Older edits used display blending.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub noise_before_local: bool,
+    /// Reconstruct native X-Trans Color at the brightness and position of
+    /// each pixel. Missing keeps earlier V2 global and mask edits intact.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub align_xtrans_color: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1103,6 +1107,7 @@ impl Default for DevelopSettings {
             preserve_point_colors: false,
             signed_color_guide: false,
             noise_before_local: false,
+            align_xtrans_color: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1229,6 +1234,7 @@ impl DevelopSettings {
             preserve_point_colors: self.preserve_point_colors,
             noise_before_local: self.noise_before_local,
             signed_color_guide: self.signed_color_guide,
+            align_xtrans_color: self.align_xtrans_color,
             smooth_mottling: self.smooth_mottling,
             smooth_bayer_shadows: self.smooth_bayer_shadows,
             ..Self::default()
@@ -1241,6 +1247,7 @@ impl DevelopSettings {
         if self.process_version == ProcessVersion::V2 {
             self.protect_color_fringes = true;
             self.preserve_point_colors = true;
+            self.align_xtrans_color = true;
             self.signed_color_guide = true;
         }
     }

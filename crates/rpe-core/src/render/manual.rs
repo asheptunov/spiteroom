@@ -136,13 +136,22 @@ impl<'a> ManualNr<'a> {
                 None,
             ),
             ProcessVersion::V2 => {
-                let pass = denoise::DenoiseApply::prepare(planes, color, 0., calib, cancel)?
+                let mut pass = denoise::DenoiseApply::prepare(planes, color, 0., calib, cancel)?
                     .tune_color(
                         raw.metadata.iso,
                         denoise::ChromaTuning::new(settings, local),
                         calib,
                         cancel,
                     )?;
+                if settings.align_xtrans_color
+                    && raw.metadata.cfa_dims() == (6, 6)
+                    && demosaic::supported(&raw.metadata)
+                {
+                    pass.align_xtrans(matches!(
+                        head.demosaic,
+                        demosaic::Head::Cached { edge: false, .. }
+                    ));
+                }
                 let controls = Luminance::new(settings, local);
                 let delta = if controls.amount > 0. {
                     let origin = (head.origin.0 as usize, head.origin.1 as usize);

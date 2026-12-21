@@ -29,6 +29,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         preserve_point_colors: w.preserve_point_colors,
         noise_before_local: w.noise_before_local,
         signed_color_guide: w.signed_color_guide,
+        align_xtrans_color: w.align_xtrans_color,
         smooth_mottling: w.smooth_mottling,
         smooth_bayer_shadows: w.smooth_bayer_shadows,
         ..Default::default()
@@ -291,6 +292,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         preserve_point_colors: next.preserve_point_colors,
         noise_before_local: next.noise_before_local,
         signed_color_guide: next.signed_color_guide,
+        align_xtrans_color: next.align_xtrans_color,
         smooth_mottling: next.smooth_mottling,
         smooth_bayer_shadows: next.smooth_bayer_shadows,
         ..Default::default()
