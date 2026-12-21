@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "In V2, import a DCP profile and apply it to photos taken with the matching camera model."
+  "summary": "In V2, import DCP profiles and apply them to RAW photos, including DNGs, from the matching camera model."
 }

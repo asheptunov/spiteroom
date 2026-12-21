@@ -9,7 +9,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Added
 
 - Develop: Preserve more color in bright, saturated areas by turning on ProPhoto RGB with the Linear profile in V2.
-- Develop: In V2, import a DCP profile and apply it to photos taken with the matching camera model.
+- Develop: In V2, import DCP profiles and apply them to RAW photos, including DNGs, from the matching camera model.
 - Develop: Preview colors with your display’s profile and soft proofing, then convert JPEGs to the proof profile and embed it in Export.
 - Develop: In V2, Color noise reduction limits shadow casts and X-Trans edge fringes, while Color Detail and Color Smoothness help preserve texture and reduce blotches.
 - Develop: In V2, high Luminance smooths mottled shadows on Bayer photos and on X-Trans photos with Recover fine detail enabled.
@@ -18,12 +18,13 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, use Adaptive Dehaze to bring out distant detail while preserving contrast in clearer areas.
 - Develop: In V2, turn on Recover fine detail to reduce false color along fine edges in Bayer and X-Trans RAW photos.
 - Develop: Precision sharpening brings out fine detail with fewer halos in V2, and clipping warnings stay hidden while you preview the sharpening mask.
+- Develop: In Spiteroom 2.0, set white balance with the picker, which preserves Custom temperature and tint when you sample neutral gray.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 
 ### Changed
 
 - Develop: V2 Color noise reduction preserves the colors of small lights and reduces color spill where bright subjects meet darker backgrounds.
-- Develop: In V2, pan faster at 1:1, preview X-Trans Luminance more accurately with Recover fine detail and preserve overlapping mask colors when adjusting Local Noise.
+- Develop: In V2, pan faster with Color noise reduction, preview X-Trans Luminance more accurately with Recover fine detail and preserve overlapping mask colors with Local Noise.
 - Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
