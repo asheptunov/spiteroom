@@ -301,6 +301,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
             smooth_camera_highlights: true,
             bounded_sharpen: true,
             sharpen_before_output: true,
+            limit_color_spread: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..legacy
