@@ -80,6 +80,8 @@ impl Anchors {
     pub(super) fn curve(self, highlights: f32, shadows: f32) -> Curve {
         Curve {
             anchors: self,
+            joint: 0.,
+            restore: 0.,
             toe_end: (self.low - 0.8).min(self.high - 2.7),
             toe_lift: (shadows * 0.01).clamp(0., 1.),
             lift: (shadows * 0.01).clamp(-1., 1.) * (0.53 + 1.65 * self.contrast),
@@ -93,6 +95,8 @@ impl Anchors {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Curve {
     anchors: Anchors,
+    joint: f32,
+    restore: f32,
     toe_end: f32,
     toe_lift: f32,
     lift: f32,
@@ -100,6 +104,33 @@ pub(super) struct Curve {
 }
 
 impl Curve {
+    // When opposing controls compress both ends, avoid stacking their
+    // full slopes in the middle. Keep the deep toe and isolated edits.
+    pub(super) fn combined(mut self, raw: &DecodedRaw, settings: &DevelopSettings) -> Self {
+        if self.lift > 0. && self.recover < 0. {
+            let h = (-self.recover / (0.37 + 0.8 * self.anchors.contrast)).min(1.);
+            let s = (self.lift / (0.53 + 1.65 * self.anchors.contrast)).min(1.);
+            // The shoulder extends 1.2 stops beyond the high anchor.
+            // Preserve the full response if the high anchor reaches white.
+            // File compensation affects this estimate but is applied only
+            // later, in the profile stage. Linear bypasses it entirely.
+            let file_ev = match settings.profile {
+                crate::Profile::Linear => 0.,
+                _ => raw
+                    .dng_baseline_ev
+                    .filter(|ev| ev.exp2().is_normal())
+                    .unwrap_or_default(),
+            };
+            let room = smoothstep(0., 1.2, -(self.anchors.high + file_ev));
+            let full = self.lift;
+            self.lift *= 1. - 0.2 * h * room;
+            self.restore = full - self.lift;
+            self.recover *= 1. - 0.2 * s * room;
+            self.joint = h * s * room;
+        }
+        self
+    }
+
     fn for_head(head: &WorkingImage, raw: &DecodedRaw, settings: &DevelopSettings) -> Option<Self> {
         if settings.highlights == 0. && settings.shadows == 0. {
             return None;
@@ -125,7 +156,16 @@ impl Curve {
         // the base look's toe. Its slope never overlaps either ramp. No
         // additive lift, so a zero sample stays zero and hue is unchanged.
         let toe = 1. - smoothstep(self.toe_end - 5., self.toe_end, ev);
-        (bright * self.recover + dark * self.lift + toe * self.toe_lift).exp2()
+        let gain = bright * self.recover + dark * self.lift + toe * self.toe_lift;
+        if self.restore > 0. {
+            // Preserve the full lift in the bottom half of the toe.
+            // Its added slope is at most 0.436 * 1.5 / 2.5, clear of
+            // both main ramps. True black still receives zero signal.
+            let deep = 1. - smoothstep(self.toe_end - 2.5, self.toe_end, ev);
+            (gain + deep * self.restore).exp2()
+        } else {
+            gain.exp2()
+        }
     }
 }
 
@@ -302,3 +342,7 @@ mod tests {
         assert!(hi.gain(stops([0.; 3], [1.; 3])).is_finite());
     }
 }
+
+#[cfg(test)]
+#[path = "scene_tone_joint_tests.rs"]
+mod joint_tests;

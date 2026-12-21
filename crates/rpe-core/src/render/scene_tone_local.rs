@@ -130,6 +130,9 @@ impl Guide {
             .max(0.3);
         let weight = (curve.lift.max(0.) + 0.15 * (-curve.recover).max(0.))
             / (curve.lift.abs() + curve.recover.abs()).max(f32::EPSILON);
+        // Restore local texture progressively as both controls come in.
+        // The same bound on the guide still applies to the new slopes.
+        let weight = weight + (1. - weight) * curve.joint;
         // The range kernel below has derivative in [-1/4, 1]. Keep
         // peak * (1 + strength / 4) < 1 to prevent brightness reversals.
         // Leave margin at the bound and favor texture in lifted shadows.

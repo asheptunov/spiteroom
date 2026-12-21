@@ -187,10 +187,7 @@ impl Plan {
             return None;
         }
         let cover_edges = revision != Revision::Global;
-        let progressive = matches!(
-            revision,
-            Revision::LocalContrastV2 | Revision::LocalContrastV3
-        );
+        let progressive = revision.progressive_recovery();
         let frame = Frame::new(raw);
         let ds = head.downsample;
         let block = ds.max(frame.cfa_period());
@@ -214,7 +211,7 @@ impl Plan {
             frame,
             white,
             pad: if ds == 1 { block / 2 } else { 0 },
-            weighted_donors: revision == Revision::LocalContrastV3,
+            weighted_donors: revision.weighted_donors(),
             trigger: if progressive {
                 (progressive::START * white as f32) as u16
             } else {

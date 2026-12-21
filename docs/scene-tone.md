@@ -51,6 +51,31 @@ across strong edges to limit halos. The map is independent of zoom and
 slider values. Lowering Shadows or raising Highlights alone keeps the
 original response. A combined edit uses a single bounded gain.
 
+When **Highlights** is negative and **Shadows** is positive, freshly enabled
+Adaptive tone reduces the compression where the adjustments overlap. This
+helps preserve fine texture in the middle of the range. Bright areas can stay
+brighter and some lifted shadows can look darker than in earlier edits. The
+deepest shadows keep their full lift and true black stays black. Moving just
+one slider gives the same result as the previous revision.
+
+The renderer sums the global and masked values before evaluating this
+interaction. In `local_contrast_v4` each control reduces the opposing
+adjustment by up to a fifth. As the product of the two slider amounts rises,
+the local contrast guide regains weight within its existing slope bound.
+The shadow reduction tapers to zero over the upper half of the five-stop
+toe.
+
+To protect backlit subjects, this interaction fades as the top of the
+measured range approaches white. The renderer estimates headroom from
+the 90th percentile and the file's baseline exposure, except in Linear,
+which ignores that tag. The interaction has full strength with at least
+1.2 stops of headroom. At white and above, both sliders keep their
+previous reach. This estimate is independent of the Exposure slider.
+The profile stage still applies file compensation only once.
+
+X-Trans reconstruction and pre-denoise evidence stay the same as in
+`local_contrast_v3`.
+
 Run `cargo test -p rpe-core --lib scene_tone` for the pointwise comparison,
 texture, step-edge, monotonicity, and full-mask tests. Run
 `cargo test -p rpe-core --test viewport` to compare 1:1 windows against

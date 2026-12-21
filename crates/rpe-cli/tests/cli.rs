@@ -217,7 +217,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().uses_local_tone());
     assert_eq!(
         settings().adaptive_tone_version,
-        rpe_core::AdaptiveToneVersion::LocalContrastV3
+        rpe_core::AdaptiveToneVersion::LocalContrastV4
     );
     expected.edge_demosaic = true;
     expected.spatial_dehaze = true;
@@ -241,7 +241,11 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .stdout(predicate::str::contains("Color Smoothness 100"));
     // Reasserting an old edit while changing another slider must not upgrade it.
     use rpe_core::AdaptiveToneVersion as Rev;
-    for revision in [Rev::LocalContrast, Rev::LocalContrastV2] {
+    for revision in [
+        Rev::LocalContrast,
+        Rev::LocalContrastV2,
+        Rev::LocalContrastV3,
+    ] {
         expected.exposure = 0.;
         expected.adaptive_tone_version = revision;
         {

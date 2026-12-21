@@ -384,6 +384,17 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     let version = cat.primary_version(asset).unwrap().id;
     let initial = cat.develop_history(version).unwrap()[0].id;
     // Pasting an earlier version alters the revision alone.
+    assert_eq!(
+        local.adaptive_tone_version,
+        rpe_core::AdaptiveToneVersion::LocalContrastV4
+    );
+    let mut weighted = local.clone();
+    weighted.adaptive_tone_version = rpe_core::AdaptiveToneVersion::LocalContrastV3;
+    let v3 = cat
+        .commit_develop(version, &weighted, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    assert_eq!(v3.action_key, "adaptive_tone");
     let mut progressive = local.clone();
     progressive.adaptive_tone_version = rpe_core::AdaptiveToneVersion::LocalContrastV2;
     let saved = cat
@@ -415,6 +426,10 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     assert_eq!(
         cat.restore_history(version, saved.id).unwrap().develop,
         progressive
+    );
+    assert_eq!(
+        cat.restore_history(version, v3.id).unwrap().develop,
+        weighted
     );
     assert_eq!(
         cat.restore_history(version, initial).unwrap().develop,
