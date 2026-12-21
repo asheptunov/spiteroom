@@ -90,14 +90,21 @@ pub(super) fn sharpened(
         .sum::<usize>();
     let mut rgba = vec![0; 4 * width * height];
     const ROWS: usize = 256;
+    let mut source = Vec::new();
+    let mut previous_start = 0;
+    let mut previous_end = 0;
     for top in (0..height).step_by(ROWS) {
         if is_cancelled(cancel) {
             return Ok(None);
         }
         let bottom = height.min(top + ROWS);
         let start = top.saturating_sub(pad);
-        let rows = height.min(bottom + pad) - start;
-        let mut source = vec![[0.; 3]; width * rows];
+        let end = height.min(bottom + pad);
+        let rows = end - start;
+        // Adjacent strips need the same unsharpened pixels for both sides
+        // of the seam. Move that overlap instead of developing it twice.
+        source.copy_within((start - previous_start) * width.., 0);
+        source.resize(width * rows, [0.; 3]);
         let mut strip = RenderedImage {
             width,
             height: rows,
@@ -112,10 +119,14 @@ pub(super) fn sharpened(
                     return;
                 }
                 for (x, (rgb, px)) in samples.iter_mut().zip(row.chunks_exact_mut(4)).enumerate() {
-                    *rgb = pixel(x, start + y);
+                    if start + y >= previous_end {
+                        *rgb = pixel(x, start + y);
+                    }
                     quantize(px, rgb);
                 }
             });
+        previous_start = start;
+        previous_end = end;
         if is_cancelled(cancel)
             || sharpen_locals(&mut strip, start * width, locals, settings, cancel).is_none()
         {

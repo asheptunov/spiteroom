@@ -266,6 +266,38 @@ fn standard_sharpening_preserves_fraction_and_exact_identity_at_rounding_boundar
     }
 }
 
+#[test]
+fn managed_standard_strips_develop_each_pixel_once_even_at_seams() {
+    let raw = synth_raw(48, 785, 4095, [1.; 4], None, |_, _| 420);
+    let cpu = CpuRenderer::default();
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    settings.sharpen.radius = 3.;
+    settings.sharpen.masking = 32.;
+    let pass = SharpenPass::for_render(&settings, &cpu.calibration, &head);
+    let count = AtomicUsize::new(0);
+    let pixel = |x: usize, y: usize| {
+        count.fetch_add(1, Ordering::Relaxed);
+        [((x + 5 * y) % 151) as f32 / 255.; 3]
+    };
+    let image = super::sharpened(&head, &settings, &[], pass, pixel, &identity, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(count.load(Ordering::Relaxed), head.width * head.height);
+    let mut expected = image.clone();
+    for (i, rgba) in expected.rgba.chunks_exact_mut(4).enumerate() {
+        super::quantize(rgba, &pixel(i % head.width, i / head.width));
+    }
+    SharpenPass::for_render(&settings, &cpu.calibration, &head)
+        .unwrap()
+        .apply(&mut expected, &settings, None)
+        .unwrap();
+    assert!(image == expected);
+}
+
 fn upgraded_strips() -> (DecodedRaw, DevelopSettings) {
     let (raw, original) = sharpened_strips();
     let mut s = DevelopSettings::default();
