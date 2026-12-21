@@ -10,7 +10,9 @@ pub(super) fn enabled(edit: &DevelopSettings) -> bool {
             || (edit.uses_adaptive_tone()
                 && matches!(
                     edit.adaptive_tone_version,
-                    AdaptiveToneVersion::LocalContrastV5 | AdaptiveToneVersion::LocalContrastV6
+                    AdaptiveToneVersion::LocalContrastV5
+                        | AdaptiveToneVersion::LocalContrastV6
+                        | AdaptiveToneVersion::LocalContrastV7
                 )))
 }
 

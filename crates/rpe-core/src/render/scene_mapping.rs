@@ -72,7 +72,8 @@ impl Analysis {
             Revision::LocalContrastV3
             | Revision::LocalContrastV4
             | Revision::LocalContrastV5
-            | Revision::LocalContrastV6 => &self.weighted_plan,
+            | Revision::LocalContrastV6
+            | Revision::LocalContrastV7 => &self.weighted_plan,
         };
         if let Some(plan) = cache.get() {
             return Some(plan);
@@ -178,7 +179,14 @@ impl<'a> Mapping<'a> {
             }
         }
         let guide = if s.uses_local_tone() && (h < 0. || b > 0.) {
-            Some(Guide::prepare(head, raw, &analysis.field, curve, cancel)?)
+            Some(Guide::prepare(
+                head,
+                raw,
+                &analysis.field,
+                curve,
+                s.adaptive_tone_version == Revision::LocalContrastV7,
+                cancel,
+            )?)
         } else {
             None
         };

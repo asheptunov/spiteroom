@@ -41,6 +41,8 @@ pub enum AdaptiveToneVersion {
     LocalContrastV5,
     /// Sum covered Highlights and Shadows before calculating the scene gain.
     LocalContrastV6,
+    /// Separate local weights when both tone controls brighten or both darken.
+    LocalContrastV7,
 }
 
 impl AdaptiveToneVersion {
@@ -51,7 +53,10 @@ impl AdaptiveToneVersion {
     pub(crate) fn joint_recovery(self) -> bool {
         matches!(
             self,
-            Self::LocalContrastV4 | Self::LocalContrastV5 | Self::LocalContrastV6
+            Self::LocalContrastV4
+                | Self::LocalContrastV5
+                | Self::LocalContrastV6
+                | Self::LocalContrastV7
         )
     }
 
@@ -1246,7 +1251,7 @@ impl DevelopSettings {
             self.adaptive_tone_version = AdaptiveToneVersion::Global;
         } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
             self.adaptive_tone = true;
-            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV6;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV7;
         }
     }
 

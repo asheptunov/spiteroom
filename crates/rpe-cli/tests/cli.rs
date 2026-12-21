@@ -217,7 +217,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().uses_local_tone());
     assert_eq!(
         settings().adaptive_tone_version,
-        rpe_core::AdaptiveToneVersion::LocalContrastV6
+        rpe_core::AdaptiveToneVersion::LocalContrastV7
     );
     expected.edge_demosaic = true;
     expected.spatial_dehaze = true;
@@ -261,6 +261,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         Rev::LocalContrastV3,
         Rev::LocalContrastV4,
         Rev::LocalContrastV5,
+        Rev::LocalContrastV6,
     ] {
         expected.exposure = 0.;
         expected.adaptive_tone_version = revision;

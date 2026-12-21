@@ -204,9 +204,9 @@ V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction
 the renderer can reconstruct saturated sensor channels and apply a
 frame-relative linear gain. This applies to local adjustments and global
 edits, including pixel-derived mask coverage. Adaptive tone revisions V4
-through V6 ease compression when Highlights are lowered and Shadows raised
+through V7 ease compression when Highlights are lowered and Shadows raised
 together. The same sensor grid and weighted color donors serve V3 through
-V6. With V6 each mask’s opacity scales its Highlights and Shadows settings.
+V7. Starting in V6, each mask’s opacity scales its Highlights and Shadows settings.
 The renderer adds the controls within each region of overlap before
 evaluating the curve. Feathered edges blend the resulting colors in
 proportion to the area each region covers. Range gates still sample the
@@ -214,11 +214,17 @@ global render. V5 and earlier revisions blend each mask’s color difference sep
 Missing or disabled `adaptive_tone` retains the display-domain
 Highlights and Shadows curve.
 
+When both controls brighten or both darken, V7 evaluates the expanding
+ramp at the measured brightness. Only the compressing ramp uses the
+local guide, at the same strength as the isolated adjustment. This
+prevents the other control from moving that ramp when the two sliders
+have the same sign. Opposing adjustments keep their V6 response.
+
 V2 Camera smooths the transition through white when the process flag
 `smooth_camera_highlights` is set or Adaptive tone is active with
-`local_contrast_v5` or `local_contrast_v6`. A V1 upgrade sets the process flag. Reset keeps it
+revision V5 or later. A V1 upgrade sets the process flag. Reset keeps it
 and copying adjustments leaves the destination flag alone. Older V2
-recipes default to false. Enabling Adaptive tone selects V6 only on an
+recipes default to false. Enabling Adaptive tone selects V7 only on an
 off-to-on transition. The Camera mapping also runs when no scene gain
 is needed, including during a slider step through zero.
 
