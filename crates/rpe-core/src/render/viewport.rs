@@ -2,11 +2,14 @@
 //! A window is view state. It never changes the edit or the mask anchors.
 
 use super::*;
+
+mod cache;
 use crate::{
     develop::MaskGeometry,
     geometry::{self, CropSampler},
     metadata::Orientation,
 };
+pub use cache::NativeHeadCache;
 
 /// (x, y, width, height), in pixels with an inclusive origin.
 pub type Window = (usize, usize, usize, usize);

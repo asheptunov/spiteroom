@@ -347,11 +347,6 @@ fn transient_fit_proxy_cannot_authorize_reuse_and_native_head_tracks_reconstruct
         let target = target(&zoom, raw, 1, 2).unwrap();
         let result = native.render(&cpu, raw, &zoom, target).unwrap().unwrap();
         assert!(matches!(result, Frame::Patch(..)));
-        assert!(native
-            .head
-            .as_ref()
-            .unwrap()
-            .1
-            .matches_demosaic(raw, &zoom.settings));
+        assert!(native.head.matches(&cpu, raw, &target.1, &zoom.settings));
     }
 }

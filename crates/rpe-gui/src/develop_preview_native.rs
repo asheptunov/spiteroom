@@ -186,7 +186,7 @@ fn overscan(
 
 #[derive(Default)]
 pub(super) struct Cache {
-    head: Option<(RenderParams, WorkingImage)>,
+    head: viewport::NativeHeadCache,
     pub(super) base: Option<u64>,
 }
 
@@ -194,19 +194,14 @@ impl Cache {
     pub(super) fn render(
         &mut self,
         renderer: &CpuRenderer,
-        raw: &DecodedRaw,
+        raw: &Arc<DecodedRaw>,
         req: &Request,
         (window, params): (Window, RenderParams),
     ) -> Option<Result<Frame, String>> {
         let cancel = Some(req.cancel.as_ref());
-        if !self.head.as_ref().is_some_and(|(cached, head)| {
-            *cached == params && head.matches_demosaic(raw, &req.settings)
-        }) {
-            self.head = None;
-            let head = renderer.working_image_for_settings(raw, &params, &req.settings, cancel)?;
-            self.head = Some((params, head));
-        }
-        let head = &self.head.as_ref()?.1;
+        let head = self
+            .head
+            .prepare(renderer, raw, &params, &req.settings, cancel)?;
         let render = |output: Option<&rpe_core::render::OutputTransform<'_>>| {
             viewport::render_checked_with_output(
                 renderer,

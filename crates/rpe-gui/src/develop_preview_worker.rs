@@ -9,7 +9,7 @@ use crate::denoise_preview::{render_settings, DenoiseCache};
 #[derive(Default)]
 pub(super) struct Caches {
     pub(super) native: native::Cache,
-    pub(super) decoded: Option<(AssetId, PathBuf, DecodedRaw)>,
+    pub(super) decoded: Option<(AssetId, PathBuf, Arc<DecodedRaw>)>,
     pub(super) heads: Vec<(AssetId, usize, WorkingImage)>,
     pub(super) ai: DenoiseCache,
     pub(super) source_stamp: Option<(u64, Option<std::time::SystemTime>)>,
@@ -26,7 +26,7 @@ impl Caches {
         {
             self.ai.reset();
             let decoded = decode(path).map_err(|e| e.to_string())?;
-            self.decoded = Some((id, path.to_path_buf(), decoded));
+            self.decoded = Some((id, path.to_path_buf(), Arc::new(decoded)));
             self.heads.clear();
             self.native = Default::default();
             self.source_stamp = stamp;

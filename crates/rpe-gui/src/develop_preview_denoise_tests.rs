@@ -41,7 +41,7 @@ pub(super) fn caches(width: usize, supported: bool) -> Caches {
         decoded: Some((
             1,
             PathBuf::from("synthetic.arw"),
-            DecodedRaw {
+            Arc::new(DecodedRaw {
                 metadata,
                 width,
                 height: 32,
@@ -50,7 +50,7 @@ pub(super) fn caches(width: usize, supported: bool) -> Caches {
                     .collect(),
                 dng_baseline_ev: None,
                 as_shot_estimate: Default::default(),
-            },
+            }),
         )),
         ai: DenoiseCache::configured(None, supported),
         ..Default::default()

@@ -574,7 +574,7 @@ impl CpuRenderer {
         params: &RenderParams,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
-        build_working::<false>(raw, params, cancel, &self.calibration, false)
+        build_working::<false>(raw, params, cancel, &self.calibration, false, &mut None)
     }
 
     /// Attach or replace the cached AI plate without rebuilding the RAW head.
@@ -2100,6 +2100,9 @@ fn build_working<const EDGE_AWARE: bool>(
     cancel: Option<&AtomicBool>,
     calib: &Calibration,
     signed_guide: bool,
+    // A native cache can lend its complete guide. Transfer ownership only
+    // on success so cancellation during a camera fill leaves it available.
+    guide: &mut Option<denoise::DenoisePlanes>,
 ) -> Option<WorkingImage> {
     let full_roi = roi(raw);
     let (mut x0, mut y0, mut rw, mut rh) = full_roi;
@@ -2124,12 +2127,12 @@ fn build_working<const EDGE_AWARE: bool>(
     // Edit-invariant full-roi denoise planes. Region heads retain the same
     // anchored planes as whole-frame heads, so NR adds no spatial padding.
     // Coarser block-average heads skip this full-resolution Detail operation.
-    let denoise = if ds == 1 {
+    if ds == 1 && guide.is_none() {
         let block = 4usize.max(period);
         let c = raw.metadata.wb_coeffs;
         let g = if c[1] > 1e-6 { c[1] } else { 1.0 };
         let nr_wb = [(c[0] / g).clamp(0.1, 10.0), (c[2] / g).clamp(0.1, 10.0)];
-        Some(denoise::DenoisePlanes::build(
+        *guide = Some(denoise::DenoisePlanes::build(
             full_roi,
             nr_wb,
             calib,
@@ -2148,10 +2151,8 @@ fn build_working<const EDGE_AWARE: bool>(
                 )
             },
             cancel,
-        )?)
-    } else {
-        None
-    };
+        )?);
+    }
     if is_cancelled(cancel) {
         return None;
     }
@@ -2198,7 +2199,7 @@ fn build_working<const EDGE_AWARE: bool>(
         cam,
         highlight_cache: Default::default(),
         preview_filter: Default::default(),
-        denoise,
+        denoise: guide.take(),
         ai_plate: None,
     })
 }
