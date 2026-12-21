@@ -493,3 +493,89 @@ fn intermittent_exact_clips_do_not_flip_between_donors_and_a_cast() {
         }
     }
 }
+
+#[test]
+fn near_white_outliers_are_isolated_from_real_lines_across_cfa_phases() {
+    let cpu = CpuRenderer::default();
+    // X-Trans row four is GGRGGB. Include sites at both edges of a
+    // 6x6 cell, so an overlapping demosaic window can cross the boundary.
+    for (start, end) in [(14, 15), (17, 18), (13, 14), (12, 14)] {
+        let plate = raw([1.85, 1., 2.05], 15360, |x, y| {
+            if (start..end).contains(&(x % 48)) && y % 24 == 10 {
+                [0.; 3]
+            } else {
+                [0.999, 0.998, 0.996]
+            }
+        });
+        for ds in [1, 2, 3, 4, 5, 6, 9] {
+            let p = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let image = cpu
+                .render(&plate, &edit(Rev::LocalContrastV2), &p)
+                .unwrap()
+                .image;
+            let jump = middle_jump(&image, ds);
+            assert!(jump <= 3, "sites {start}..{end} at 1/{ds}: {jump}");
+        }
+    }
+    // A run on the same CFA phase has dark neighbors. A genuine thin
+    // feature through a bright patch must not be filled with white.
+    let line = raw([1.85, 1., 2.05], 15360, |x, _| {
+        if x % 48 == 14 {
+            [0.; 3]
+        } else {
+            [0.999, 0.998, 0.996]
+        }
+    });
+    for ds in [1, 3, 6] {
+        let p = RenderParams {
+            downsample: ds,
+            region: None,
+        };
+        let image = cpu
+            .render(&line, &edit(Rev::LocalContrastV2), &p)
+            .unwrap()
+            .image;
+        assert!(middle_jump(&image, ds) > 10);
+    }
+}
+
+#[test]
+fn stronger_intact_donors_never_darken_the_recovered_channel() {
+    let cpu = CpuRenderer::default();
+    // Include donors which approach the saturation shoulder themselves.
+    for (ceiling, reference, start, span) in [
+        (1., 0.4375, 0.5, 0.23),
+        (0.999, 0.4375, 0.5, 0.23),
+        (1., 0.62, 0.71, 0.26),
+    ] {
+        let plate = raw([1.85, 1., 2.05], 15360, |x, y| {
+            if (12..60).contains(&y) {
+                [0.875, ceiling, 0.875]
+            } else {
+                [reference, start + span * x as f32 / W as f32, reference]
+            }
+        });
+        for ds in [1, 2, 3, 4, 5, 6, 9] {
+            let p = RenderParams {
+                downsample: ds,
+                region: None,
+            };
+            let out = cpu
+                .render(&plate, &edit(Rev::LocalContrastV2), &p)
+                .unwrap()
+                .image;
+            let row = out.height / 2 * out.width;
+            let green: Vec<_> = (40 / ds..(W - 40) / ds)
+                .map(|x| out.rgba[(row + x) * 4 + 1])
+                .collect();
+            assert!(
+                green.windows(2).all(|v| v[0] <= v[1] && v[1] - v[0] <= 1),
+                "1/{ds} {ceiling} {reference}"
+            );
+            assert!(green[green.len() - 1] > green[0] + 10, "1/{ds} {ceiling}");
+        }
+    }
+}

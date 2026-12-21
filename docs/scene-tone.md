@@ -74,10 +74,17 @@ complete block inside the photo for the right and bottom edges.
 
 On X-Trans photos, a bright area can stop just below sensor white. Newly
 enabled Adaptive tone edits check for consistent nearby color ratios even
-there. A donor has less influence if every channel is near white or its
-predicted lift is small compared with the neutral estimate. Similar
-neighbors on the local contrast grid stabilize the estimate in noisy
-areas. This changes the confidence of recovery without blurring the image.
+there. A donor has less influence if its own readings approach sensor
+white or all reference channels are nearly clipped. A floor of one third
+of the neutral lift keeps weak color predictions from undoing recovery.
+Similar neighbors on the local contrast grid stabilize the estimate in
+noisy areas. This changes the confidence of recovery without blurring
+the image.
+
+One or two nearly black sites in an otherwise white block can shift the
+whole block average. The X-Trans estimate excludes them only when the
+surrounding samples are bright, including those at the same sensor
+pattern position one period away in each of four directions.
 
 Without reliable donors, the correction gradually raises near-saturated
 channels toward neutral based on As Shot white balance. The weakest

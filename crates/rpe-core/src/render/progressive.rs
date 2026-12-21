@@ -53,13 +53,65 @@ pub(super) fn support(source: &mut super::Block) -> Option<f32> {
     (strongest > START).then(|| smoothstep(START, 0.995, strongest))
 }
 
+impl super::Plan {
+    /// Coordinates are local to the working head used to build this plan.
+    #[inline]
+    pub fn apply(&self, x: usize, y: usize, camera: Rgb) -> Rgb {
+        self.apply_with_evidence(x, y, camera, None)
+    }
+
+    pub(in crate::render) fn apply_with_evidence(
+        &self,
+        x: usize,
+        y: usize,
+        camera: Rgb,
+        evidence: Option<(Rgb, Rgb)>,
+    ) -> Rgb {
+        let fallback = || evidence.map_or(camera, |(wb, shoulder)| recover(camera, wb, shoulder));
+        let row = &self.rows[(y + self.offset.1) / self.step];
+        if row.is_empty() {
+            return fallback();
+        }
+        let column = (x + self.offset.0) / self.step;
+        let index = row.partition_point(|r| r.end <= column);
+        let Some(run) = row.get(index).filter(|r| r.start <= column) else {
+            return fallback();
+        };
+        run.fix
+            .apply(camera, evidence.map(|(_, signal)| signal), fallback)
+    }
+    /// For offline comparisons on a private copy. Use Color and Luminance
+    /// zero so subsequent NR cannot alter the reconstructed channel ratios.
+    pub fn apply_to(&self, head: &mut super::WorkingImage) {
+        use rayon::prelude::*;
+        head.preview_filter = Default::default();
+        head.cam
+            .par_chunks_mut(head.width)
+            .enumerate()
+            .for_each(|(y, row)| {
+                for (x, camera) in row.iter_mut().enumerate() {
+                    *camera = self.apply(x, y, *camera);
+                }
+            });
+    }
+}
+
 impl Fix {
-    pub(super) fn apply(self, camera: Rgb, progressive: bool, fallback: impl Fn() -> Rgb) -> Rgb {
+    pub(super) fn apply(
+        self,
+        camera: Rgb,
+        progressive: Option<Rgb>,
+        fallback: impl Fn() -> Rgb,
+    ) -> Rgb {
         match self {
             Fix::Neutral(neutral) => neutral,
+            Fix::Plateau { target, weight } => {
+                let floor = fallback();
+                std::array::from_fn(|i| floor[i] + weight * (target[i] - floor[i]))
+            }
             Fix::Boundary { target, weight } => {
                 let floor = fallback();
-                if !progressive {
+                if progressive.is_none() {
                     return floor;
                 }
                 let low = camera[0].min(camera[1]).min(camera[2]);
@@ -78,26 +130,20 @@ impl Fix {
                         camera[c].max((camera[reference] * ratio[c]).min(4.))
                     }
                 });
-                if progressive {
-                    let low = camera[0].min(camera[1]).min(camera[2]);
-                    // A donor can predict only a tiny lift while the other
-                    // channels imply substantial clipping. Don't let a
-                    // single such match cancel the neutral estimate. Keep
-                    // well-supported donors and all earlier edits exact.
-                    let support = weight * (1. - smoothstep(0.90, 0.95, low));
+                if let Some(signal) = progressive {
+                    let low = signal[0].min(signal[1]).min(signal[2]);
+                    let confidence = weight * (1. - smoothstep(0.90, 0.95, low));
+                    // Increasing donor strength must not lower a channel.
+                    // Reserve a third of the neutral lift as a floor instead
+                    // of switching from neutral to a weaker prediction.
                     let baseline = fallback();
                     std::array::from_fn(|i| {
                         let lift = baseline[i] - camera[i];
-                        let strength = if lift > 0.0 {
-                            smoothstep(0.15, 1. / 3., (proposal[i] - camera[i]) / lift)
-                        } else {
-                            1.
-                        };
-                        let confidence = support * strength;
+                        let bound = (camera[i] + lift / 3.).max(proposal[i]);
                         if confidence == 1. {
-                            proposal[i]
+                            bound
                         } else {
-                            baseline[i] + confidence * (proposal[i] - baseline[i])
+                            baseline[i] + confidence * (bound - baseline[i])
                         }
                     })
                 } else {
@@ -109,6 +155,72 @@ impl Fix {
 }
 
 impl Sensor<'_> {
+    // One dark red or blue site shifts the mean of eight measurements.
+    // Confirm the same CFA phase one period away in all four directions.
+    // This also protects genuine edges or lines crossing a white region.
+    pub(super) fn plateau(&self, x: usize, y: usize, mean: Rgb) -> Option<Fix> {
+        const PERIOD: usize = 6;
+        let low = mean.into_iter().fold(1f32, f32::min);
+        if low < 0.74
+            || (self.pad == 0 && low >= 0.975)
+            || self.block > 2 * PERIOD
+            || mean.into_iter().filter(|v| *v > START).count() < 2
+        {
+            return None;
+        }
+        // A 1:1 head samples centered, overlapping cells. Check the union
+        // of those footprints, always inside active sensor bounds.
+        let (l, t, r, b) = self.bounds;
+        let xs = x.saturating_sub(self.pad).max(l)..(x + self.block + self.pad).min(r);
+        let ys = y.saturating_sub(self.pad).max(t)..(y + self.block + self.pad).min(b);
+        let mut minimum = 1f32;
+        let mut missing = 0;
+        let mut darkness = 0f32;
+        let mut total = [0.; 3];
+        let mut count = [0.; 3];
+        for j in ys {
+            for i in xs.clone() {
+                let v = self.frame.norm_at(i, j);
+                if v > START {
+                    let c = self.frame.plane_at(i, j);
+                    minimum = minimum.min(v);
+                    total[c] += v;
+                    count[c] += 1.;
+                    continue;
+                }
+                if v >= 0.2
+                    || missing >= 2
+                    || i < l + PERIOD
+                    || j < t + PERIOD
+                    || i + PERIOD >= r
+                    || j + PERIOD >= b
+                {
+                    return None;
+                }
+                missing += 1;
+                darkness = darkness.max(v);
+                for (a, b) in [
+                    (i - PERIOD, j),
+                    (i + PERIOD, j),
+                    (i, j - PERIOD),
+                    (i, j + PERIOD),
+                ] {
+                    minimum = minimum.min(self.frame.norm_at(a, b));
+                }
+            }
+        }
+        if missing == 0 || minimum <= START || count.contains(&0.) {
+            return None;
+        }
+        let level = (0..3)
+            .map(|c| total[c] / count[c] / self.neutral[c])
+            .fold(0f32, f32::max);
+        Some(Fix::Plateau {
+            target: self.neutral.map(|v| v * level),
+            weight: smoothstep(START, 0.99, minimum) * (1. - smoothstep(0.05, 0.2, darkness)),
+        })
+    }
+
     // A demosaic footprint can straddle the masked margins of the active
     // area. Only support an edge when the entire inner CFA cell is bright.
     pub(super) fn edge_estimate(&self, x: usize, y: usize) -> Option<Fix> {
