@@ -66,6 +66,7 @@ fn working_space_travels_with_profile_and_never_upgrades_v1() {
     assert_eq!(dst.profile, Profile::Camera);
     assert_eq!(dst.working_space, WorkingSpace::LinearSrgb);
     assert_eq!(dst.version, 1);
+    assert!(dst.smooth_camera_highlights);
 }
 
 #[test]
@@ -170,6 +171,7 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     assert!(dst.signed_color_guide);
     assert!(dst.align_xtrans_color);
     assert!(dst.noise_before_local);
+    assert!(!dst.smooth_camera_highlights);
     assert!(dst.match_xtrans_preview);
 }
 
@@ -255,6 +257,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         Rev::LocalContrast,
         Rev::LocalContrastV2,
         Rev::LocalContrastV3,
+        Rev::LocalContrastV4,
     ] {
         let mut previous = local.clone();
         previous.adaptive_tone_version = revision;
@@ -262,9 +265,18 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         assert_eq!(dst, previous);
     }
     paste(&legacy, &mut dst);
-    assert_eq!(dst, legacy);
+    assert!(dst.smooth_camera_highlights);
+    assert_eq!(
+        dst,
+        DevelopSettings {
+            smooth_camera_highlights: true,
+            ..legacy
+        }
+    );
+    dst.smooth_camera_highlights = false;
     paste(&local, &mut dst);
-    assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV4);
+    assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV5);
+    assert!(!dst.smooth_camera_highlights);
 }
 
 #[test]

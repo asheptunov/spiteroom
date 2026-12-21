@@ -141,11 +141,16 @@ fn whole_mask_matches_global_at_every_scale_and_export() {
                 "scale {downsample} highlights {highlights} shadows {shadows}"
             );
             if highlights >= 0. && shadows <= 0. {
+                // Compare just the tone response. V5 changes Camera clipping
+                // independently of the scene gain, even with no recovery.
+                let render =
+                    |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
+                global.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV4;
+                let previous = render(&global);
                 global.adaptive_tone_version = AdaptiveToneVersion::Global;
-                assert_eq!(
-                    cpu.render_working(&head, &raw, &global, None).unwrap().rgba,
-                    expected.rgba
-                );
+                assert!(render(&global) == previous);
+                global.smooth_camera_highlights = true;
+                assert!(render(&global) == expected);
             }
         }
     }

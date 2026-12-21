@@ -184,11 +184,27 @@ for the model input, preview and export.
 V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction
 the renderer can reconstruct saturated sensor channels and apply a
 frame-relative linear gain. This applies to local adjustments and global
-edits, including pixel-derived mask coverage. For new enables,
-`local_contrast_v4` eases compression when Highlights are lowered and
-Shadows raised together. The same sensor grid and weighted color donors
-serve V3 and V4. Saved tone revisions replay unchanged. Missing or disabled
-`adaptive_tone` retains the display-domain Highlights and Shadows curve.
+edits, including pixel-derived mask coverage. Adaptive tone revisions V4
+and V5 ease compression when Highlights are lowered and Shadows raised
+together. The same sensor grid and weighted color donors serve V3 through
+V5. Missing or disabled `adaptive_tone` retains the display-domain
+Highlights and Shadows curve.
+
+V2 Camera smooths the transition through white when the process flag
+`smooth_camera_highlights` is set or Adaptive tone is active with
+`local_contrast_v5`. A V1 upgrade sets the process flag. Reset keeps it
+and copying adjustments leaves the destination flag alone. Older V2
+recipes default to false. Enabling Adaptive tone selects V5 only on an
+off-to-on transition. The Camera mapping also runs when no scene gain
+is needed, including during a slider step through zero.
+
+After the Camera shoulder and scene protection, linear peaks at or below
+one keep the original sRGB encoding. For excess peak `d > 0`, clip each
+channel to the display range, encode, then mix in `(d / (d + 0.08))²`
+white before the look LUT. The stock shoulder approaches 1.076, so the
+mix starts at zero slope and stays below one quarter. The brightest
+channel remains white. Run `cargo test -p rpe-core --test camera_white`
+for the synthetic Bayer and X-Trans ramps, mask parity and saved revisions.
 
 ### Color and Luminance noise reduction
 

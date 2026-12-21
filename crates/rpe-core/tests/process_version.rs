@@ -80,6 +80,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             smooth_mottling: true,
             smooth_bayer_shadows: true,
             match_xtrans_preview: true,
+            smooth_camera_highlights: true,
             ..legacy
         }
     );
@@ -100,6 +101,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             smooth_mottling: true,
             smooth_bayer_shadows: true,
             match_xtrans_preview: true,
+            smooth_camera_highlights: true,
             ..Default::default()
         }
     );

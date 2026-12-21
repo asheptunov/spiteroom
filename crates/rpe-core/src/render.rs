@@ -2458,9 +2458,7 @@ impl<'a> DisplayPipeline<'a> {
             working_space,
             cam2rgb,
             shoulder: look.shoulder,
-            smooth_camera_highlights: settings.smooth_camera_highlights
-                && settings.process_version == ProcessVersion::V2
-                && settings.profile == Profile::Camera,
+            smooth_camera_highlights: camera_white::enabled(settings),
             tone_lut,
             color_adjust,
             grade: GradePass::from_grade(&settings.color_grade),

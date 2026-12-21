@@ -73,7 +73,7 @@ fn new_enable_changes_only_opposing_controls_including_split_mask_edits() {
     assert_eq!(current, saved);
     current.set_adaptive_tone(false);
     current.set_adaptive_tone(true);
-    assert_eq!(current.adaptive_tone_version, Revision::LocalContrastV4);
+    assert_eq!(current.adaptive_tone_version, Revision::LocalContrastV5);
 
     for downsample in [1, 3, 6] {
         let params = RenderParams {
@@ -86,6 +86,9 @@ fn new_enable_changes_only_opposing_controls_including_split_mask_edits() {
         let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
         let reference = cpu.render(&raw, &saved, &params).unwrap().image;
         let new = render(&current);
+        let mut joint = current.clone();
+        joint.adaptive_tone_version = Revision::LocalContrastV4;
+        assert_eq!(render(&joint), new);
         assert!(new != reference);
         let mut mask = Mask::from_geometry(MaskGeometry::Rect {
             min: [0.; 2],

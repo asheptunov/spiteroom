@@ -387,7 +387,7 @@ fn only_new_negative_highlights_use_the_new_bound() {
     loaded.set_adaptive_tone(false);
     assert_eq!(loaded.adaptive_tone_version, Rev::Global);
     loaded.set_adaptive_tone(true);
-    assert_eq!(loaded.adaptive_tone_version, Rev::LocalContrastV4);
+    assert_eq!(loaded.adaptive_tone_version, Rev::LocalContrastV5);
     assert!(stats(&render(&loaded)).chroma <= 2);
     assert!(stats(&before).chroma > 45);
     assert_eq!(render(&prior), before);

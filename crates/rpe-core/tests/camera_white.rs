@@ -1,7 +1,8 @@
 //! Synthetic Camera exposure ramps through the stock CPU renderer (#502).
 use rpe_core::{
-    color, test_support::XTRANS, CpuRenderer, DecodedRaw, DevelopSettings, ImageMetadata, Mask,
-    MaskGeometry, Orientation, Profile, RenderParams, RenderedImage, Renderer,
+    color, test_support::XTRANS, AdaptiveToneVersion as Rev, CpuRenderer, DecodedRaw,
+    DevelopSettings, ImageMetadata, Mask, MaskGeometry, Orientation, ProcessVersion, Profile,
+    RenderParams, RenderedImage, Renderer,
 };
 
 const WIDTH: usize = 720;
@@ -95,7 +96,7 @@ fn tiny_slider_steps_stay_continuous_at_camera_white() {
         let raw = chart(cfa);
         let mut s = DevelopSettings::default();
         s.upgrade_process();
-        s.smooth_camera_highlights = true;
+        assert!(s.smooth_camera_highlights);
         for downsample in [1, 3] {
             let p = RenderParams {
                 downsample,
@@ -136,11 +137,11 @@ fn only_explicit_v2_camera_edits_use_the_new_transition() {
         downsample: 3,
         ..Default::default()
     };
-    for upgrade in [false, true] {
-        let mut s = DevelopSettings::default();
-        if upgrade {
-            s.upgrade_process();
-        }
+    for process_version in [ProcessVersion::V1, ProcessVersion::V2] {
+        let mut s = DevelopSettings {
+            process_version,
+            ..Default::default()
+        };
         let head = cpu.working_image_for_settings(&raw, &p, &s, None).unwrap();
         for profile in Profile::ALL {
             s.set_profile(profile);
@@ -155,12 +156,12 @@ fn only_explicit_v2_camera_edits_use_the_new_transition() {
                 assert!(restored.smooth_camera_highlights);
                 let old_image = cpu.render_working(&head, &raw, &s, None).unwrap();
                 let new_image = cpu.render_working(&head, &raw, &restored, None).unwrap();
-                if upgrade && profile == Profile::Camera && ev > 0. {
+                if process_version == ProcessVersion::V2 && profile == Profile::Camera && ev > 0. {
                     assert!(jump(&old_image, &new_image) > 20);
                 } else {
                     assert!(
                         old_image.rgba == new_image.rgba,
-                        "V2={upgrade} {profile:?} EV={ev}"
+                        "{process_version:?} {profile:?} EV={ev}"
                     );
                 }
             }
@@ -172,9 +173,10 @@ fn only_explicit_v2_camera_edits_use_the_new_transition() {
 fn masked_recovery_uses_the_same_transition_as_global_rendering() {
     let cpu = CpuRenderer::default();
     let raw = chart(XTRANS);
-    let mut settings = DevelopSettings::default();
-    settings.upgrade_process();
-    settings.smooth_camera_highlights = true;
+    let mut settings = DevelopSettings {
+        process_version: ProcessVersion::V2,
+        ..Default::default()
+    };
     settings.set_adaptive_tone(true);
     settings.exposure = 2.;
     settings.highlights = -25.;
@@ -193,7 +195,101 @@ fn masked_recovery_uses_the_same_transition_as_global_rendering() {
         .unwrap();
     let masked = cpu.render_working(&head, &raw, &settings, None).unwrap();
     assert!(jump(&full, &masked) <= 1);
-    settings.smooth_camera_highlights = false;
+    assert!(!settings.smooth_camera_highlights);
+    settings.adaptive_tone_version = Rev::LocalContrastV4;
     let legacy = cpu.render_working(&head, &raw, &settings, None).unwrap();
     assert!(jump(&masked, &legacy) > 10);
+}
+
+#[test]
+fn older_camera_edits_opt_in_only_while_a_new_adaptive_tone_is_active() {
+    let raw = chart("RGGB");
+    let cpu = CpuRenderer::default();
+    let p = RenderParams {
+        downsample: 3,
+        ..Default::default()
+    };
+    let mut edit = DevelopSettings {
+        process_version: ProcessVersion::V2,
+        ..Default::default()
+    };
+    assert!(!edit.upgrade_process());
+    assert!(edit.set_slider("exposure", 2.));
+    edit.set_profile(Profile::Linear);
+    edit.set_profile(Profile::Camera);
+    assert!(!edit.smooth_camera_highlights);
+    let head = cpu
+        .working_image_for_settings(&raw, &p, &edit, None)
+        .unwrap();
+    let render =
+        |settings: &DevelopSettings| cpu.render_working(&head, &raw, settings, None).unwrap();
+    let original = render(&edit);
+    // No scene mapping is built when Highlights and Shadows are both zero.
+    for revision in [
+        Rev::Global,
+        Rev::LocalContrast,
+        Rev::LocalContrastV2,
+        Rev::LocalContrastV3,
+        Rev::LocalContrastV4,
+    ] {
+        let saved = DevelopSettings {
+            adaptive_tone: true,
+            adaptive_tone_version: revision,
+            ..edit.clone()
+        };
+        let mut restored = DevelopSettings::from_json(&saved.to_json().unwrap()).unwrap();
+        restored.set_adaptive_tone(true);
+        assert_eq!(restored, saved);
+        assert!(render(&restored) == original);
+    }
+    edit.set_adaptive_tone(true);
+    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV5);
+    let saved = edit.to_json().unwrap();
+    assert!(saved.contains("local_contrast_v5"));
+    assert!(!saved.contains("smooth_camera_highlights"));
+    let mut fresh = DevelopSettings::from_json(&saved).unwrap();
+    let current = render(&fresh);
+    assert!(jump(&current, &original) > 20);
+    fresh.set_adaptive_tone(false);
+    assert!(render(&fresh) == original);
+    fresh.smooth_camera_highlights = true;
+    assert!(render(&fresh) == current);
+    fresh.set_adaptive_tone(true);
+    fresh.set_adaptive_tone(false);
+    assert!(render(&fresh) == current);
+    edit.reset();
+    assert!(!edit.smooth_camera_highlights);
+    assert!(!edit.uses_adaptive_tone());
+}
+
+#[test]
+fn latest_adaptive_revision_preserves_joint_recovery_on_other_profiles() {
+    let raw = chart(XTRANS);
+    let cpu = CpuRenderer::default();
+    let p = RenderParams {
+        downsample: 3,
+        ..Default::default()
+    };
+    let mut edit = DevelopSettings {
+        process_version: ProcessVersion::V2,
+        exposure: 2.,
+        highlights: -25.,
+        shadows: 80.,
+        adaptive_tone: true,
+        adaptive_tone_version: Rev::LocalContrastV4,
+        ..Default::default()
+    };
+    let head = cpu
+        .working_image_for_settings(&raw, &p, &edit, None)
+        .unwrap();
+    for profile in [Profile::Linear, Profile::Monochrome] {
+        edit.set_profile(profile);
+        let mut fresh = edit.clone();
+        fresh.set_adaptive_tone(false);
+        fresh.set_adaptive_tone(true);
+        assert!(
+            cpu.render_working(&head, &raw, &edit, None).unwrap()
+                == cpu.render_working(&head, &raw, &fresh, None).unwrap()
+        );
+    }
 }

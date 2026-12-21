@@ -33,6 +33,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         smooth_mottling: w.smooth_mottling,
         smooth_bayer_shadows: w.smooth_bayer_shadows,
         match_xtrans_preview: w.match_xtrans_preview,
+        smooth_camera_highlights: w.smooth_camera_highlights,
         ..Default::default()
     };
     let mut detail = w.ai_denoise != d.ai_denoise
@@ -297,6 +298,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
         smooth_mottling: next.smooth_mottling,
         smooth_bayer_shadows: next.smooth_bayer_shadows,
         match_xtrans_preview: next.match_xtrans_preview,
+        smooth_camera_highlights: next.smooth_camera_highlights,
         ..Default::default()
     };
     match side {
@@ -453,16 +455,17 @@ mod tests {
 
     #[test]
     fn adaptive_tone_history_distinguishes_old_and_new_enables() {
-        use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV4 as Current};
+        use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV5 as Current};
         for revision in [
             Rev::Global,
             Rev::LocalContrast,
             Rev::LocalContrastV2,
             Rev::LocalContrastV3,
+            Rev::LocalContrastV4,
         ] {
             let (mut app, _) = app_in_develop();
             let edit = app.develop.working_mut();
-            edit.upgrade_process();
+            edit.process_version = rpe_core::ProcessVersion::V2;
             edit.adaptive_tone = true;
             edit.adaptive_tone_version = revision;
             edit.shadows = 80.;
@@ -484,6 +487,7 @@ mod tests {
             assert!(app.develop.working().to_json().is_ok());
             app.undo();
             assert_eq!(app.develop.working().adaptive_tone_version, Current);
+            assert!(!app.develop.working().smooth_camera_highlights);
             app.redo();
             assert!(!app.develop.working().adaptive_tone);
         }
@@ -506,6 +510,7 @@ mod tests {
             assert_eq!(app.develop.working().contrast, 0.);
             assert_eq!(app.develop.working().profile, rpe_core::Profile::Camera);
             assert!(!app.develop.working().dcp_camera_tone);
+            assert!(app.develop.working().smooth_camera_highlights);
             assert_eq!(
                 app.develop.working().process_version,
                 rpe_core::ProcessVersion::V2

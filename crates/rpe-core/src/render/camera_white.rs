@@ -1,4 +1,15 @@
-use crate::color;
+use crate::{color, AdaptiveToneVersion, DevelopSettings, ProcessVersion, Profile};
+
+/// Select the transition once for the entire display pass. An Adaptive tone
+/// edit can cross white even with Highlights and Shadows at zero, where no
+/// scene mapping is needed, or only in the area covered by a mask.
+pub(super) fn enabled(edit: &DevelopSettings) -> bool {
+    edit.process_version == ProcessVersion::V2
+        && edit.profile == Profile::Camera
+        && (edit.smooth_camera_highlights
+            || (edit.uses_adaptive_tone()
+                && edit.adaptive_tone_version == AdaptiveToneVersion::LocalContrastV5))
+}
 
 /// Output of the built-in Camera shoulder, after any scene protection.
 /// Pin the peak instead of suddenly reducing it when it passes white.
@@ -71,7 +82,6 @@ mod tests {
         let cpu = CpuRenderer::default();
         let mut settings = DevelopSettings::default();
         settings.upgrade_process();
-        settings.smooth_camera_highlights = true;
         for h in [-100., -25., 0., 25., 100.] {
             settings.highlights = h;
             let pipeline = DisplayPipeline::new(&raw, &settings, &cpu).unwrap();
