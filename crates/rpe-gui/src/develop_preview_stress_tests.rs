@@ -16,6 +16,7 @@ fn request(generation: u64, id: AssetId, path: &Path, settings: DevelopSettings)
         catalog: None,
         generation,
         id,
+        version: 1,
         frame: 0,
         path: path.to_path_buf(),
         settings,
@@ -23,9 +24,7 @@ fn request(generation: u64, id: AssetId, path: &Path, settings: DevelopSettings)
         sharpen_mask: false,
         mask_overlay: None,
         cancel: Arc::new(AtomicBool::new(false)),
-        retry_ai: false,
-        download_ai: None,
-        cancel_ai: false,
+        action: None,
     }
 }
 
@@ -96,17 +95,17 @@ fn coalescing_keeps_a_denoise_cancel_or_retry() {
     let path = Path::new("a.arw");
     let send = |generation| request(generation, 1, path, Default::default());
     let mut cancel = send(1);
-    cancel.cancel_ai = true;
+    cancel.action = Some(DenoiseAction::Cancel);
     tx.send(send(2)).unwrap();
     let merged = newest(cancel, &rx);
-    assert!(merged.generation == 2 && merged.cancel_ai);
+    assert!(merged.generation == 2 && merged.action == Some(DenoiseAction::Cancel));
 
     // A later Retry wins over the earlier Cancel.
     let mut retry = send(3);
-    retry.retry_ai = true;
+    retry.action = Some(DenoiseAction::Retry(None));
     tx.send(retry).unwrap();
     let merged = newest(merged, &rx);
-    assert!(merged.retry_ai && !merged.cancel_ai);
+    assert_eq!(merged.action, Some(DenoiseAction::Retry(None)));
 }
 
 #[test]
@@ -130,7 +129,7 @@ fn alternating_two_edited_raws_with_mask_strokes_keeps_one_raw_and_two_heads() {
                 end: [1.0, step as f32 / 60.0],
             },
         ));
-        caches.ensure_decoded(id, path).unwrap();
+        caches.ensure_decoded(id, path, 0).unwrap();
         let raw = caches.decoded.as_ref().unwrap().2.clone();
         let renderer = rpe_catalog::dcp::renderer_for(None, &raw, path, &settings).unwrap();
         let req = request(step, id, path, settings.clone());
@@ -146,5 +145,106 @@ fn alternating_two_edited_raws_with_mask_strokes_keeps_one_raw_and_two_heads() {
         if settings.masks.len() > 8 {
             settings.masks.remove(0);
         }
+    }
+}
+
+#[test]
+fn pending_and_queued_actions_only_follow_edits_of_the_same_source() {
+    use crate::denoise_job::Download;
+    let ctx = Context::default();
+    let (mut app, id) = crate::smoke_helpers::app_in_develop();
+    let asset = app.asset(id).unwrap();
+    let mut first = request(1, id, &asset.path, Default::default());
+    first.frame = asset.frame_index;
+    first.catalog = app.session.catalog.path().map(Path::to_owned);
+    first.version = app.develop.working_version.unwrap();
+    for action in [
+        DenoiseAction::Cancel,
+        DenoiseAction::Retry(None),
+        DenoiseAction::Retry(Some(Download::Model)),
+        DenoiseAction::Retry(Some(Download::Acceleration)),
+    ] {
+        for change in 0..6 {
+            let (preview, requests, _responses) = tests::headless();
+            *app.preview_state.preview_mut() = preview;
+            queue_denoise(&mut app, action);
+            let preview = app.preview_state.preview_mut();
+            // Keep the button click pending through a full queue.
+            for _ in 0..REQUEST_DEPTH {
+                assert!(preview
+                    .worker
+                    .as_ref()
+                    .unwrap()
+                    .tx
+                    .try_send(first.clone())
+                    .is_ok());
+            }
+            let update = |p: &mut LivePreview, r: &Request| {
+                p.update(
+                    &ctx,
+                    r.id,
+                    r.version,
+                    &r.path,
+                    &r.settings,
+                    PreviewOptions {
+                        frame: r.frame,
+                        catalog: r.catalog.as_deref(),
+                        ..Default::default()
+                    },
+                )
+            };
+            update(preview, &first);
+            assert!(preview.status.pending.is_some());
+            assert_eq!(requests.try_iter().count(), REQUEST_DEPTH);
+            let mut next = first.clone();
+            next.generation += 1;
+            next.settings.color_nr = 65.;
+            match change {
+                0 => {}
+                1 => next.id += 1, // another asset from the same roll
+                2 => next.frame += 1,
+                3 => next.version += 1,
+                4 => next.catalog = Some(PathBuf::from("other.db")),
+                _ => next.path = PathBuf::from("other.arw"),
+            }
+            let expected = (change == 0).then_some(action);
+            update(preview, &next);
+            assert_eq!(requests.try_recv().unwrap().action, expected);
+            assert!(preview.status.pending.is_none());
+
+            // Independently exercise the worker path with an already queued click.
+            let mut old = first.clone();
+            old.action = Some(action);
+            let (tx, rx) = mpsc::channel();
+            tx.send(next).unwrap();
+            assert_eq!(newest(old, &rx).action, expected);
+        }
+    }
+}
+
+#[test]
+fn switching_versions_catalogs_and_frames_invalidates_pending_ai_state() {
+    let mut cache = denoise_tests::caches(64, true);
+    let mut req = denoise_tests::request(Default::default());
+    cache.select(&req).unwrap();
+    cache.ai.cancel();
+    req.settings.color_nr = 65.;
+    cache.select(&req).unwrap();
+    assert_eq!(cache.ai.status, DenoiseStatus::Canceled);
+    req.version += 1;
+    cache.select(&req).unwrap();
+    assert_eq!(cache.ai.status, DenoiseStatus::Off);
+    cache.ai.cancel();
+    req.catalog = Some(PathBuf::from("other.db"));
+    cache.select(&req).unwrap();
+    assert_eq!(cache.ai.status, DenoiseStatus::Off);
+    cache.ai.cancel();
+    // This synthetic file only exists as the cached frame. Retrying a
+    // missing frame must not return the previously decoded frame.
+    req.frame = 1;
+    for _ in 0..2 {
+        assert!(cache.select(&req).is_err());
+        assert_eq!(cache.frame, 0);
+        assert_eq!(cache.ai.status, DenoiseStatus::Off);
     }
 }

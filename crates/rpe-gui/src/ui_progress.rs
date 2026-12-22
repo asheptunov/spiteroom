@@ -1,6 +1,7 @@
 //! One progress stack independent of the lens that started the work.
 use crate::{
     denoise_preview::{self, DenoiseStatus},
+    develop_preview::{queue_denoise, DenoiseAction},
     ui_develop_sliders::denoise,
     v2, RpeApp,
 };
@@ -88,7 +89,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                 })
                                 .clicked()
                             {
-                                app.preview_state.preview_mut().cancel_denoise();
+                                queue_denoise(app, DenoiseAction::Cancel);
                                 app.develop.working_mut().ai_denoise.enabled = false;
                                 app.stage_working(crate::DevelopAction::Auto);
                             }

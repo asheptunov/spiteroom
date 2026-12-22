@@ -168,6 +168,7 @@ impl DenoiseCache {
             job.cancel.store(true, Ordering::Relaxed);
             job.obsolete = true;
         }
+        self.download = None;
         self.status = DenoiseStatus::Canceled;
     }
     pub fn poll(&mut self) -> bool {
@@ -256,7 +257,7 @@ impl DenoiseCache {
         let input = head.camera_rgb().to_vec();
         let color = DenoiseColor::new(metadata);
         let dir = self.dir.clone();
-        let download = self.download;
+        let download = self.download.take();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let (tx, rx) = mpsc::channel();

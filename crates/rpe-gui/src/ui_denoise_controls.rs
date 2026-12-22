@@ -1,5 +1,6 @@
 use super::*;
 use crate::denoise_preview::{self, DenoiseStatus};
+use crate::develop_preview::{queue_denoise, DenoiseAction};
 
 pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseStatus, bool) {
     let key = attempt(app);
@@ -104,16 +105,17 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             ui.data_mut(|d| d.remove::<DenoiseStatus>(key));
         }
         if retry_denoise || download_denoise {
-            app.preview_state
-                .preview_mut()
-                .retry_denoise(if acceleration {
+            queue_denoise(
+                app,
+                DenoiseAction::Retry(if acceleration {
                     Some(crate::denoise_job::Download::Acceleration)
                 } else {
                     download_denoise.then_some(crate::denoise_job::Download::Model)
-                });
+                }),
+            );
         }
         if cancel_denoise {
-            app.preview_state.preview_mut().cancel_denoise();
+            queue_denoise(app, DenoiseAction::Cancel);
         }
 
         result = (denoise_status, edited);
@@ -169,6 +171,10 @@ fn amount_slider(
 fn attempt(app: &RpeApp) -> egui::Id {
     egui::Id::new((
         "denoise failure",
+        app.develop
+            .working_id
+            .and_then(|id| app.asset(id))
+            .map(|asset| (&asset.path, asset.frame_index)),
         app.session.catalog.path(),
         app.develop.working_id,
         app.develop.working_version,
@@ -183,6 +189,8 @@ pub(crate) fn status(app: &RpeApp) -> DenoiseStatus {
                     id,
                     app.develop.working_version.unwrap_or(-1),
                     &asset.path,
+                    asset.frame_index,
+                    app.session.catalog.path(),
                     app.develop.working(),
                 )
             })

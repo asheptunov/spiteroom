@@ -1,15 +1,147 @@
-//! What survives a lost or overtaken render request.
+//! Scope queued Develop work and preserve the last accepted render.
 
 use super::*;
+use std::sync::mpsc::TrySendError;
 
-/// Coalesce: skip ahead to the most recent queued request. A denoise Retry or
-/// Cancel is carried across, since only the request after the click holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DenoiseAction {
+    Retry(Option<crate::denoise_job::Download>),
+    Cancel,
+}
+
+pub(super) struct Pending {
+    catalog: Option<PathBuf>,
+    id: AssetId,
+    version: DevelopVersionId,
+    path: PathBuf,
+    frame: u32,
+    action: DenoiseAction,
+}
+
+impl Pending {
+    #[cfg(test)]
+    pub(super) fn for_request(req: &Request, action: DenoiseAction) -> Self {
+        Self {
+            catalog: req.catalog.clone(),
+            id: req.id,
+            version: req.version,
+            path: req.path.clone(),
+            frame: req.frame,
+            action,
+        }
+    }
+    fn matches(&self, key: &RequestKey) -> bool {
+        self.catalog == key.catalog
+            && self.id == key.id
+            && self.version == key.version
+            && self.path == key.path
+            && self.frame == key.frame
+    }
+}
+
+/// Capture the selection when the button is pressed. The last render can
+/// belong to another version, or even another frame of the same file.
+pub(crate) fn queue_denoise(app: &mut crate::RpeApp, action: DenoiseAction) {
+    let Some(id) = app.develop.working_id else {
+        return;
+    };
+    let Some(asset) = app.asset(id) else { return };
+    let pending = Pending {
+        catalog: app.session.catalog.path().map(Path::to_owned),
+        id,
+        version: app.develop.working_version.unwrap_or(-1),
+        path: asset.path.clone(),
+        frame: asset.frame_index,
+        action,
+    };
+    app.preview_state.preview_mut().status.pending = Some(pending);
+}
+
+pub(super) fn submit(preview: &mut LivePreview, ctx: &Context, desired: RequestKey) {
+    if preview
+        .status
+        .pending
+        .as_ref()
+        .is_some_and(|p| !p.matches(&desired))
+    {
+        preview.status.pending = None;
+    }
+    let action = preview.status.pending.as_ref().map(|p| p.action);
+    if action.is_none()
+        && (preview.requested.as_ref() == Some(&desired) || preview.shown_suffices(&desired))
+    {
+        return;
+    }
+    let Some(worker) = &preview.worker else {
+        ctx.request_repaint();
+        return;
+    };
+    let reuse_base = preview.native.reuse(preview.requested.as_ref(), &desired);
+    let generation = preview.generation.wrapping_add(1);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let req = Request {
+        window: desired.window,
+        reuse_base,
+        screen: preview.status.screen.clone(),
+        catalog: desired.catalog.clone(),
+        generation,
+        id: desired.id,
+        version: desired.version,
+        path: desired.path.clone(),
+        frame: desired.frame,
+        settings: desired.settings.clone(),
+        downsample: desired.downsample,
+        sharpen_mask: desired.sharpen_mask,
+        mask_overlay: desired.mask_overlay,
+        cancel: cancel.clone(),
+        action,
+    };
+
+    // Only an accepted replacement may cancel the previous render. A drag
+    // can return to its exact recipe or zoom before the queue has space.
+    match worker.tx.try_send(req) {
+        Err(TrySendError::Full(_)) => {
+            ctx.request_repaint();
+            return;
+        }
+        Err(TrySendError::Disconnected(_)) => {
+            worker_stopped(preview);
+            ctx.request_repaint();
+            return;
+        }
+        Ok(()) => {}
+    }
+    if let Some(old) = preview.cancel.replace(cancel) {
+        old.store(true, Ordering::Relaxed);
+    }
+    if reuse_base.is_none() {
+        preview.native.clear_refinement();
+        preview.shown_mask_overlay = None;
+    }
+    preview.generation = generation;
+    preview.in_flight = true;
+    preview.status.pending = None;
+    preview.status.error = None;
+    preview.status.denoise = if denoise_requested(&desired.settings) {
+        DenoiseStatus::Pending
+    } else {
+        DenoiseStatus::Off
+    };
+    preview.requested = Some(desired);
+}
+
+/// Keep a button click through later edits to the same selection. A newer
+/// button click takes precedence, and switching sources drops the command.
 pub(super) fn newest(mut req: Request, rx: &Receiver<Request>) -> Request {
     while let Ok(mut newer) = rx.try_recv() {
-        if !newer.retry_ai && !newer.cancel_ai {
-            newer.retry_ai = req.retry_ai;
-            newer.cancel_ai = req.cancel_ai;
-            newer.download_ai = req.download_ai;
+        if newer.action.is_none()
+            && newer.catalog == req.catalog
+            && newer.id == req.id
+            && newer.version == req.version
+            && newer.path == req.path
+            && newer.frame == req.frame
+        {
+            newer.action = req.action;
         }
         req = newer;
     }
@@ -24,4 +156,45 @@ pub(super) fn worker_stopped(preview: &mut LivePreview) {
     preview.cancel = None;
     preview.native = Default::default();
     preview.status.error = Some("Couldn\u{2019}t render this photo.".into());
+}
+
+impl worker::Caches {
+    // A completed plate belongs to the decoded sensor data. Pending jobs,
+    // errors and download permissions belong to one version in one catalog.
+    pub(super) fn select(&mut self, req: &Request) -> Result<(), String> {
+        self.ensure_decoded(req.id, &req.path, req.frame)?;
+        if self.version != Some(req.version) || self.catalog != req.catalog {
+            if self.ai.plate.is_none() {
+                self.ai.reset();
+            }
+            self.version = Some(req.version);
+            self.catalog.clone_from(&req.catalog);
+        }
+        Ok(())
+    }
+
+    /// Decode `id` if it isn't already cached; clears stale heads on a switch.
+    pub(super) fn ensure_decoded(
+        &mut self,
+        id: AssetId,
+        path: &Path,
+        frame: u32,
+    ) -> Result<(), String> {
+        let stamp = std::fs::metadata(path)
+            .ok()
+            .map(|m| (m.len(), m.modified().ok()));
+        if self.decoded.as_ref().map(|(i, p, _)| (*i, p.as_path())) != Some((id, path))
+            || frame != self.frame
+            || stamp != self.source_stamp
+        {
+            self.ai.reset();
+            let decoded = decode_frame(path, frame as usize).map_err(|e| e.to_string())?;
+            self.decoded = Some((id, path.to_path_buf(), Arc::new(decoded)));
+            self.heads.clear();
+            self.native = Default::default();
+            self.source_stamp = stamp;
+            self.frame = frame;
+        }
+        Ok(())
+    }
 }
