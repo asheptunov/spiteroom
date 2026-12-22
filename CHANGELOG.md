@@ -69,6 +69,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 - Library: Keyboard shortcuts no longer change the photo behind an open dialog, and Undo in Classic UI's Library now reverses tag changes.
 - Library: Thumbnails now show your edits, every frame in a burst file opens and exports correctly, and exports no longer overwrite files without asking.
+- Library: Delete from Disk now keeps a photo file if its contents have changed since you imported it, including when another photo has taken its filename.
 
 ## 0.5.0 - 2026-12-05
 

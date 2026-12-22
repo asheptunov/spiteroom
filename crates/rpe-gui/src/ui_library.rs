@@ -354,12 +354,10 @@ impl RpeApp {
                 cancelable: !copy.is_cancelling(),
             });
         }
-        let cancelled = tasks::tasks_ui(ui, &active);
-        if cancelled.is_some() && cancelled == import_task {
-            self.import_flow.importer.cancel();
-        }
-        if cancelled.is_some() && cancelled == copy_task {
-            self.overlays.copy.cancel();
+        match tasks::tasks_ui(ui, &active) {
+            task @ Some(_) if task == import_task => self.import_flow.importer.cancel(),
+            task @ Some(_) if task == copy_task => self.overlays.copy.cancel(),
+            _ => {}
         }
     }
 }
