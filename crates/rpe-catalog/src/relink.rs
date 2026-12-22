@@ -14,7 +14,7 @@ use rusqlite::{Transaction, TransactionBehavior};
 use walkdir::WalkDir;
 
 use crate::error::Result;
-use crate::import::{hash_file, is_staging};
+use crate::import::{hash_file, is_private};
 use crate::model::{Asset, AssetId};
 use crate::store::Catalog;
 use crate::volume;
@@ -270,7 +270,7 @@ fn candidate_paths(search: &RelinkSearch, fan_out: bool) -> Vec<PathBuf> {
 fn discover_supported(dir: &Path) -> Vec<PathBuf> {
     WalkDir::new(dir)
         .into_iter()
-        .filter_entry(|e| !is_staging(e.file_name()))
+        .filter_entry(|e| !is_private(e.file_name()))
         .flatten()
         .filter(|e| e.file_type().is_file() && rpe_core::is_supported(e.path()))
         .map(|e| e.path().to_path_buf())

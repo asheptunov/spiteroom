@@ -26,6 +26,21 @@ pub fn open_scheduled(
     Ok((catalog, report))
 }
 
+/// Open the same catalog again, for a worker thread. The schema is already
+/// current, so nothing is migrated or backed up. `None` for an in-memory
+/// catalog, which only its own connection can see.
+pub fn connect_again(catalog: &Catalog) -> Result<Option<Catalog>> {
+    let Some(path) = catalog.path() else {
+        return Ok(None);
+    };
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    Ok(Some(Catalog {
+        conn,
+        path: Some(path.to_path_buf()),
+    }))
+}
+
 pub fn create_catalog(path: &Path) -> Result<(Catalog, OpenReport)> {
     let file = std::fs::OpenOptions::new()
         .write(true)

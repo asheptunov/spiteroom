@@ -27,7 +27,7 @@ fn delete_from_disk_skips_files_on_an_unavailable_location() {
     // catalog rows for files it can't reach.
     let (mut app, ids) = app_with_photos(2);
     app.session.select(ids.clone());
-    app.delete_from_disk(&ids);
+    app.delete_from_disk(&egui::Context::default(), &ids);
 
     assert_eq!(app.assets.len(), 2, "unreachable files are never removed");
     assert!(app.status.contains("skipped"));
@@ -250,7 +250,7 @@ fn delete_from_disk_keeps_a_file_that_other_roll_frames_share() {
     // stay because the second frame still references it (so no trashing
     // happens and the OS Trash is never touched in this test).
     app.session.select(vec![ids[0]]);
-    app.delete_from_disk(&[ids[0]]);
+    app.delete_from_disk(&egui::Context::default(), &[ids[0]]);
 
     assert!(app.asset(ids[0]).is_none(), "frame removed from catalog");
     assert!(app.asset(ids[1]).is_some(), "other frame kept");

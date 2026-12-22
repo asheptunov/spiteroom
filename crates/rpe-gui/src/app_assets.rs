@@ -130,32 +130,22 @@ impl RpeApp {
     }
 
     /// Copy the given photos' original files into `dir` (#229's right-click
-    /// "Copy to folder…"). Never overwrites — [`unique_export_path`] suffixes
-    /// name collisions, including two same-named files from different folders —
-    /// and skips any source that isn't a reachable file (e.g. an unplugged
-    /// external drive, mirroring [`delete_from_disk`]'s drive-safe behavior)
-    /// rather than erroring. Reports the copied/skipped tally in the status
-    /// line.
+    /// "Copy to folder…"). [`rpe_catalog::copy_to_folder`] never overwrites and
+    /// suffixes a taken name. A source that isn't a reachable file (e.g. an
+    /// unplugged external drive) is skipped, and the status line reports the
+    /// copied/skipped tally.
     pub(crate) fn copy_assets_to_folder(&mut self, ids: &[AssetId], dir: &Path) {
-        let mut used = std::collections::HashSet::new();
         let mut copied = 0;
         let mut skipped = 0;
         for &id in ids {
-            let Some(src) = self.asset(id).map(|a| a.path.clone()) else {
+            let Some(asset) = self.asset(id) else {
                 continue;
             };
-            let name = src
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .filter(|_| src.is_file());
-            let Some(name) = name else {
+            let reachable = asset.path.is_file();
+            if reachable && rpe_catalog::copy_to_folder(&asset.path, dir).is_ok() {
+                copied += 1;
+            } else {
                 skipped += 1;
-                continue;
-            };
-            let dest = unique_export_path(dir, &name, &mut used);
-            match std::fs::copy(&src, &dest) {
-                Ok(_) => copied += 1,
-                Err(_) => skipped += 1,
             }
         }
         self.status = if skipped > 0 {
@@ -164,7 +154,6 @@ impl RpeApp {
             format!("Copied {copied} file(s) to {}", dir.display())
         };
     }
-
     /// Reveal one photo's original file in the system file browser (#229's
     /// right-click "Reveal" entry). Surfaces any failure in the status line.
     pub(crate) fn reveal_asset(&mut self, id: AssetId) {
@@ -194,24 +183,61 @@ impl RpeApp {
     /// Delete photos from the catalog *and* move their files to the OS Trash.
     /// [`rpe_catalog::delete_from_disk`] holds the rules: shared, unreachable
     /// and changed files are left alone, and a photo stays in the catalog
-    /// unless its file really reached the Trash.
-    pub(crate) fn delete_from_disk(&mut self, ids: &[AssetId]) {
+    /// unless its file really reached the Trash. Runs on a worker, and
+    /// [`Self::pump_deletion`] reports the outcome.
+    pub(crate) fn delete_from_disk(&mut self, ctx: &egui::Context, ids: &[AssetId]) {
+        // Each batch counts what it sends, so two at once could overfill the bin.
+        if self.overlays.moving_originals() {
+            self.status = format!(
+                "Files are still moving to the {}. Try again when that is done",
+                crate::originals_flow::TRASH
+            );
+            return;
+        }
         let trash = self.overlays.trash.clone();
-        let report = rpe_catalog::delete_from_disk(&self.session.catalog, ids, &*trash.0);
-        self.finish_delete(Some(report));
+        let deletion = &mut self.overlays.deletion;
+        match deletion.start(&self.session.catalog, ids.to_vec(), ctx, trash) {
+            Ok(()) => {
+                self.status = format!("Deleting {} photo(s) from disk…", ids.len());
+                self.pump_deletion();
+            }
+            Err(e) => self.status = format!("delete failed: {e}"),
+        }
+    }
+
+    /// Fold a finished Delete from Disk into the app. A no-op otherwise.
+    pub(crate) fn pump_deletion(&mut self) {
+        match self.overlays.deletion.poll() {
+            Some(Ok(report)) => self.finish_delete(Some(report)),
+            Some(Err(reason)) => {
+                self.finish_delete(None);
+                self.status = reason;
+            }
+            None => {}
+        }
     }
 
     /// Resync in-memory state after a delete and report the outcome.
     fn finish_delete(&mut self, report: Option<rpe_catalog::DeletionReport>) {
-        self.overlays.delete_prompt = None;
+        // Work went on during a deletion from disk, so leave a selection that
+        // it did not touch alone.
+        let gone = |id: &AssetId| report.as_ref().is_none_or(|r| r.removed.contains(id));
+        let affected =
+            self.session.selection().iter().any(gone) || self.session.active_id().iter().any(gone);
         self.reload_assets();
         self.review.photos_removed(&self.assets);
-        self.fixup_selection_after_delete();
+        if affected {
+            self.fixup_selection_after_delete();
+        }
+        // Another prompt may have opened meanwhile.
+        if let Some(mut prompt) = self.overlays.delete_prompt.take() {
+            prompt.ids.retain(|id| self.asset(*id).is_some());
+            self.overlays.delete_prompt = Some(prompt).filter(|p| !p.ids.is_empty());
+        }
         if let Some(report) = report {
             self.status = crate::originals_flow::deletion_status(&report);
         }
     }
-
     /// After assets were removed, drop deleted ids from the selection and
     /// re-point the active photo at a surviving visible asset (or clear it).
     pub(crate) fn fixup_selection_after_delete(&mut self) {
@@ -263,7 +289,7 @@ impl RpeApp {
                         if ui.button("Remove from Catalog").clicked() {
                             choice = Some(DeleteChoice::CatalogOnly);
                         }
-                        if ui.button("Delete from Disk").clicked() {
+                        if crate::ui_originals::destructive(ui, "Delete from Disk") {
                             choice = Some(DeleteChoice::Disk);
                         }
                         if ui.button("Cancel").clicked() {
@@ -286,7 +312,7 @@ impl RpeApp {
                 .unwrap_or_default();
             match choice {
                 DeleteChoice::CatalogOnly => self.remove_from_catalog(&ids),
-                DeleteChoice::Disk => self.delete_from_disk(&ids),
+                DeleteChoice::Disk => self.delete_from_disk(ctx, &ids),
                 DeleteChoice::Cancel => {}
             }
         }

@@ -16,20 +16,24 @@ use rpe_core::DevelopSettings;
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
-use crate::error::Result;
+use crate::error::{CatalogError, Result};
+use crate::file_ops::FileIdentity;
 use crate::model::{AssetId, ImportId};
-use crate::originals::{BurstOriginal, Stamp};
+use crate::originals::BurstOriginal;
 use crate::store::{Catalog, NewAsset};
 
 mod backend;
+mod copy;
 mod extract;
 mod insert;
 mod landing;
 pub use backend::{ImportBackend, SystemBackend};
+use copy::{stage_copy, Known};
 use extract::{extract_roll, file_name, Extraction};
 pub use insert::insert_probed;
-pub(crate) use landing::is_staging;
-use landing::{copy_into, CreatedFile, Landed};
+pub(crate) use landing::is_private;
+use landing::CreatedFile;
+pub use landing::LeftBehind;
 
 /// How to import multi-frame **roll files** (burst containers like a Canon
 /// R6 II RAW-burst CR3, where one file holds a whole burst as track samples).
@@ -114,6 +118,9 @@ pub struct ImportReport {
     /// DNGs. They are still on disk; [`crate::review_burst`] decides whether
     /// removing one may be offered.
     pub extracted_bursts: Vec<BurstOriginal>,
+    /// Files this import wrote, does not need and could not remove, with the
+    /// reason. See [`LeftBehind`].
+    pub left_behind: Vec<(PathBuf, String)>,
     /// Files an early stop left unread. Nothing was written for them.
     pub not_started: usize,
     /// The import event this run created. `Some` for every blocking-path run
@@ -190,7 +197,7 @@ fn discover(dir: &Path, recursive: bool) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = WalkDir::new(dir)
         .max_depth(max_depth)
         .into_iter()
-        .filter_entry(|e| !is_staging(e.file_name()))
+        .filter_entry(|e| !is_private(e.file_name()))
         .flatten()
         .filter(|e| e.file_type().is_file() && rpe_core::is_supported(e.path()))
         .map(|e| e.path().to_path_buf())
@@ -245,6 +252,7 @@ fn import_paths(
     source: Option<&Path>,
 ) -> Result<ImportReport> {
     let plan = ProbePlan::new(catalog, options)?;
+    let left_behind = plan.left_behind();
     let (to_probe, already_catalogued) = split_new_paths(catalog, paths)?;
     let import_id = catalog.begin_import(source)?;
     let mut report = ImportReport {
@@ -260,11 +268,20 @@ fn import_paths(
         .par_iter()
         .filter_map(|p| probe_file(p, &plan, &never))
         .collect();
-    for file in probed {
-        insert_probed(catalog, file, Some(import_id), &mut report)?;
+    let mut inserts = probed.into_iter();
+    let result =
+        inserts.try_for_each(|file| insert_probed(catalog, file, Some(import_id), &mut report));
+    // Whatever these still hold is not in the catalog and is removed here.
+    drop((inserts, plan));
+    report.left_behind = left_behind.take();
+    match result {
+        Ok(()) => Ok(report),
+        Err(e) if report.left_behind.is_empty() => Err(e),
+        Err(e) => Err(CatalogError::ImportLeftFiles {
+            cause: Box::new(e),
+            files: report.left_behind,
+        }),
     }
-
-    Ok(report)
 }
 
 /// Split `paths` into those not yet catalogued (by exact path, any frame) and
@@ -295,9 +312,12 @@ pub struct ProbedFile {
     not_extracted: Vec<(PathBuf, String)>,
     /// Frames the file holds, whether or not each could be read.
     frames: usize,
-    /// The source as it was before anything was read from it.
-    stamp: Option<Stamp>,
-    /// The file landed in the Copy destination (Copy mode, non-duplicate).
+    /// The source as it was before anything was read from it. `None` for a
+    /// symbolic link, which is imported but has no identity of its own.
+    stamp: Option<FileIdentity>,
+    /// The same with the hash of what was read.
+    identity: Option<FileIdentity>,
+    /// This run wrote the file's copy or DNGs into the Copy destination.
     copied: bool,
     /// This roll's frames were extracted to their own standalone DNGs.
     extracted: bool,
@@ -318,14 +338,7 @@ pub struct ProbePlan {
     /// Provenance of every burst frame already extracted into the library.
     extracted: HashSet<String>,
     backend: Arc<dyn ImportBackend>,
-}
-
-/// Where the library holds some bytes, and the pending file behind that if this
-/// run wrote it.
-#[derive(Clone)]
-struct Known {
-    path: PathBuf,
-    created: Option<Arc<CreatedFile>>,
+    left_behind: LeftBehind,
 }
 
 impl ProbePlan {
@@ -353,6 +366,7 @@ impl ProbePlan {
             known: Mutex::new(known),
             extracted,
             backend: Arc::new(SystemBackend),
+            left_behind: LeftBehind::default(),
         })
     }
 
@@ -363,7 +377,13 @@ impl ProbePlan {
             known: Mutex::new(HashMap::new()),
             extracted: HashSet::new(),
             backend: Arc::new(SystemBackend),
+            left_behind: LeftBehind::default(),
         }
+    }
+
+    /// A handle on the files this run could not take back.
+    pub fn left_behind(&self) -> LeftBehind {
+        self.left_behind.clone()
     }
 
     /// Run this plan's file work through `backend` (fault injection).
@@ -415,7 +435,8 @@ fn probe_file(path: &Path, plan: &ProbePlan, cancel: &AtomicBool) -> Option<Prob
         failed: Vec::new(),
         not_extracted: Vec::new(),
         frames: 0,
-        stamp: Stamp::of(path),
+        stamp: FileIdentity::read(path).ok(),
+        identity: None,
         copied: false,
         extracted: false,
         original: None,
@@ -437,65 +458,6 @@ fn probe_file(path: &Path, plan: &ProbePlan, cancel: &AtomicBool) -> Option<Prob
         stage_copy(&mut file, dest, *dated, plan);
     }
     Some(file)
-}
-
-/// Land a probed file at its Copy destination and re-point every candidate
-/// frame at the copy. Bytes the library already holds (or that landed earlier
-/// this run) are pointed at their existing home instead of copied again. Any
-/// failure turns the whole file into a failed entry. The source is never
-/// modified either way.
-fn stage_copy(file: &mut ProbedFile, dest: &Path, dated: bool, plan: &ProbePlan) {
-    // Nothing probed (whole-file failure) → nothing to copy.
-    let Some(first) = file.candidates.first() else {
-        return;
-    };
-    let hash = first.new.content_hash.clone();
-    // The lock is held across the copy on purpose: it makes identical files
-    // within one run land exactly one copy (lookup and insert are atomic),
-    // and serializing the writes costs nothing — copies to one disk don't
-    // parallelize, and the CPU-heavy hash/probe work stays parallel.
-    let mut known = plan.known.lock().unwrap();
-    if let Some(home) = known.get(&hash).cloned() {
-        drop(known);
-        repoint(file, &home);
-        return;
-    }
-    let dir = if dated {
-        dest.join(dated_subdir(first.new.captured_at.as_deref(), &file.path))
-    } else {
-        dest.to_path_buf()
-    };
-    let size = first.new.file_size;
-    let home = match copy_into(&file.path, &dir, size, &hash, &*plan.backend) {
-        Ok(Landed::Existing(path)) => Known {
-            path,
-            created: None,
-        },
-        Ok(Landed::Created(created)) => Known {
-            path: created.path().to_path_buf(),
-            created: Some(Arc::new(created)),
-        },
-        Err(reason) => {
-            file.candidates.clear();
-            file.failed
-                .push((file.path.clone(), format!("copy: {reason}")));
-            return;
-        }
-    };
-    file.copied = home.created.is_some();
-    known.insert(hash, home.clone());
-    drop(known);
-    repoint(file, &home);
-}
-
-/// Re-point every candidate frame of `file` at `home` (the copy, or the
-/// library's existing home for these bytes).
-fn repoint(file: &mut ProbedFile, home: &Known) {
-    for cand in &mut file.candidates {
-        cand.new.path = home.path.clone();
-        cand.new.filename = file_name(&home.path);
-        cand.created = home.created.clone();
-    }
 }
 
 /// `YYYY/YYYY-MM-DD` for a copy's dated subfolder, from the frame's capture
@@ -524,8 +486,16 @@ fn probe_candidates(
     file.frames = backend.frame_count(&path)?;
     let is_roll = file.frames > 1;
     // File-level facts, computed once and shared by all frames.
+    if file.stamp.is_some() {
+        let identity = FileIdentity::read_with_hash(&path).map_err(|e| e.to_string())?;
+        file.identity = Some(identity);
+    }
+    let known = file.identity.as_ref();
     let file_size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-    let content_hash = hash_file(&path).map_err(|e| e.to_string())?;
+    let content_hash = match known.and_then(FileIdentity::sha256) {
+        Some(hash) => hash.to_string(),
+        None => hash_file(&path).map_err(|e| e.to_string())?,
+    };
     for frame in frames_to_import(file.frames, policy) {
         let metadata = match backend.probe_frame(&path, frame) {
             Ok(m) => m,
@@ -557,7 +527,7 @@ fn probe_candidates(
             created: None,
         });
     }
-    if Stamp::of(&path) != file.stamp {
+    if FileIdentity::read(&path).ok() != file.stamp {
         file.candidates.clear();
         file.failed.clear();
         return Err("the file changed while it was being read. Import it again".into());

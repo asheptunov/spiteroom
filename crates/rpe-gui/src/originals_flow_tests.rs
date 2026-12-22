@@ -2,7 +2,8 @@ use super::*;
 use crate::smoke_helpers::{app_with_photos, fake_asset_n};
 use crate::RpeApp;
 use egui_kittest::{kittest::Queryable, Harness};
-use rpe_catalog::{AssetId, NewAsset, RelinkReport};
+use rpe_catalog::file_ops::FileIdentity;
+use rpe_catalog::{ImportReport, NewAsset, RelinkReport};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 
@@ -10,12 +11,13 @@ use std::sync::Mutex;
 fn fake_trash() -> (TrashSink, Arc<Mutex<Vec<PathBuf>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
-    let sink = TrashSink(Arc::new(move |path| {
+    let send = Arc::new(move |path: &Path| {
         std::fs::rename(path, path.with_extension("trashed")).map_err(|e| e.to_string())?;
         log.lock().unwrap().push(path.to_path_buf());
         Ok(())
-    }));
-    (sink, seen)
+    });
+    let bins = Arc::new(TrashDecides);
+    (TrashSink { send, bins }, seen)
 }
 
 fn asset(n: usize, path: PathBuf, bytes: &[u8]) -> NewAsset {
@@ -37,14 +39,14 @@ fn offered(dir: &Path) -> (RpeApp, PathBuf, Arc<Mutex<Vec<PathBuf>>>) {
     std::fs::write(&path, b"burst").unwrap();
     let burst = BurstOriginal {
         path: path.clone(),
-        content_hash: format!("{:x}", Sha256::digest(b"burst")),
         frames: 2,
-        file_size: 5,
+        identity: FileIdentity::read_with_hash(&path).unwrap(),
     };
+    let hash = burst.identity.sha256().unwrap();
     for frame in 0..2 {
         let dng = dir.join(format!("burst_{frame}.dng"));
         let mut asset = asset(frame, dng, &[frame as u8; 4]);
-        asset.roll_origin = Some(format!("{}:{frame}", burst.content_hash));
+        asset.roll_origin = Some(format!("{hash}:{frame}"));
         catalog.insert_asset(&asset).unwrap();
     }
     let mut app = RpeApp::new(catalog);
@@ -139,7 +141,8 @@ fn a_refused_delete_keeps_the_photo_and_says_why() {
         .insert_asset(&asset(0, path.clone(), b"photo"))
         .unwrap();
     let mut app = RpeApp::new(catalog);
-    app.delete_from_disk(&[id]);
+    let ctx = egui::Context::default();
+    app.delete_from_disk(&ctx, &[id]);
     assert!(path.exists() && app.asset(id).is_some());
     assert!(app
         .status
@@ -147,9 +150,62 @@ fn a_refused_delete_keeps_the_photo_and_says_why() {
 
     let (sink, seen) = fake_trash();
     app.overlays.trash = sink;
-    app.delete_from_disk(&[id]);
+    app.delete_from_disk(&ctx, &[id]);
     assert!(app.asset(id).is_none());
     assert_eq!(*seen.lock().unwrap(), [path]);
+}
+
+/// The Trash holds the worker up here until the test lets it go.
+#[test]
+fn deleting_from_disk_leaves_the_window_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(dir.path().join("library.rpedb")).unwrap();
+    let path = dir.path().join("a.arw");
+    let id = catalog
+        .insert_asset(&asset(0, path.clone(), b"photo"))
+        .unwrap();
+    let mut app = RpeApp::new(catalog);
+    let (sink, seen) = fake_trash();
+    let (go, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    app.overlays.trash = TrashSink {
+        send: Arc::new(move |path| {
+            wait.lock().unwrap().recv().map_err(|e| e.to_string())?;
+            (sink.send)(path)
+        }),
+        bins: sink.bins,
+    };
+    let ctx = egui::Context::default();
+    app.delete_from_disk(&ctx, &[id]);
+    app.pump_deletion();
+    assert!(app.overlays.deletion.is_busy() && app.asset(id).is_some());
+    assert!(app.status.contains("Deleting 1 photo"));
+    assert!(crate::catalog_flow::prepare_switch(&mut app).is_err());
+    app.delete_from_disk(&ctx, &[id]);
+    assert!(app.status.contains("still moving"));
+
+    app.open_delete_prompt_for(vec![id]);
+    go.send(()).unwrap();
+    while app.overlays.deletion.is_busy() {
+        app.pump_deletion();
+        std::thread::yield_now();
+    }
+    assert!(app.asset(id).is_none());
+    assert!(app.overlays.delete_prompt.is_none(), "its photo is gone");
+    assert_eq!(*seen.lock().unwrap(), [path]);
+    assert!(app.status.contains("moved 1 file"));
+}
+
+#[test]
+fn an_import_names_a_file_it_could_not_remove() {
+    let left = |n| ImportReport {
+        left_behind: vec![(PathBuf::from("a.dng"), "locked".into()); n],
+        ..Default::default()
+    };
+    let status = |n| crate::import_status(&left(n), false);
+    assert!(!status(0).contains("remove"));
+    assert!(status(1).ends_with("could not remove the unused file a.dng: locked"));
+    assert!(status(3).ends_with("locked (and 2 more)"));
 }
 
 /// Two frames of one missing burst, found in two places.

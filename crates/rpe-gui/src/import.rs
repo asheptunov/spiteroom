@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::thread;
 
 use egui::Context;
-use rpe_catalog::{AssetId, Catalog, ImportId, ImportReport, ProbePlan, ProbedFile};
+use rpe_catalog::{AssetId, Catalog, ImportId, ImportReport, LeftBehind, ProbePlan, ProbedFile};
 
 /// The result of a finished import, surfaced once via [`Importer::pump`].
 pub enum ImportOutcome {
@@ -63,6 +63,11 @@ struct Job {
     /// The import event this run recorded, if any (see
     /// [`rpe_catalog::Catalog::begin_import`]).
     import_id: Option<ImportId>,
+    /// Files the run wrote and could not take back.
+    left_behind: LeftBehind,
+    /// A catalog write failed. The worker is winding down, and its results are
+    /// dropped so that their files are removed before the outcome is reported.
+    failed: Option<String>,
 }
 
 impl Importer {
@@ -119,6 +124,8 @@ impl Importer {
                 ..ImportReport::default()
             },
             import_id,
+            left_behind: plan.left_behind(),
+            failed: None,
         });
         let ctx = ctx.clone();
         thread::spawn(move || {
@@ -126,7 +133,9 @@ impl Importer {
                 let _ = tx.send(file);
                 ctx.request_repaint(); // wake the UI to fold this file in
             });
-            // tx drops here; pump() sees Disconnected and finishes the import.
+            // tx drops last; pump() sees Disconnected and finishes the import. By
+            // then the plan has let go of files that nothing uses.
+            drop(plan);
             drop(tx);
             ctx.request_repaint();
         });
@@ -142,6 +151,7 @@ impl Importer {
         };
         loop {
             match job.rx.try_recv() {
+                Ok(_) if job.failed.is_some() => {}
                 Ok(file) => {
                     job.done += 1;
                     let before = job.report.imported.len();
@@ -149,13 +159,8 @@ impl Importer {
                         rpe_catalog::insert_probed(catalog, file, job.import_id, &mut job.report)
                     {
                         job.cancel.store(true, Ordering::Relaxed);
-                        let mut job = self.in_flight.take().expect("job is in flight");
-                        job.report.not_started = job.total - job.done;
-                        pump.finished = Some(ImportOutcome::Failed {
-                            error: e.to_string(),
-                            report: job.report,
-                        });
-                        return pump;
+                        job.failed = Some(e.to_string());
+                        continue;
                     }
                     let new = &job.report.imported[before..];
                     pump.catalog_changed |= !new.is_empty();
@@ -165,9 +170,14 @@ impl Importer {
                 Err(TryRecvError::Disconnected) => {
                     let mut job = self.in_flight.take().expect("job is in flight");
                     job.report.not_started = job.total - job.done;
-                    pump.finished = Some(ImportOutcome::Done {
-                        report: job.report,
-                        cancelled: job.cancel.load(Ordering::Relaxed),
+                    job.report.left_behind = job.left_behind.take();
+                    let report = job.report;
+                    pump.finished = Some(match job.failed {
+                        Some(error) => ImportOutcome::Failed { error, report },
+                        None => ImportOutcome::Done {
+                            report,
+                            cancelled: job.cancel.load(Ordering::Relaxed),
+                        },
                     });
                     return pump;
                 }
@@ -204,6 +214,8 @@ pub fn hand_driven_with_import(
                 ..ImportReport::default()
             },
             import_id,
+            left_behind: LeftBehind::default(),
+            failed: None,
         }),
     };
     (importer, tx, cancel)

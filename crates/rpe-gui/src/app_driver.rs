@@ -103,6 +103,7 @@ impl RpeApp {
             self.status = format!("Library state could not be saved: {e}");
         }
         self.pump_import();
+        self.pump_deletion();
         if let Some(outcome) = self.export_flow.exporter.poll() {
             self.status = outcome.summary();
         }

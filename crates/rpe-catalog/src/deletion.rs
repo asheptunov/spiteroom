@@ -9,9 +9,11 @@ use std::path::PathBuf;
 
 use rusqlite::{Transaction, TransactionBehavior};
 
+use crate::file_ops::FileIdentity;
 use crate::model::{Asset, AssetId};
-use crate::originals::{assets_using, original_state, send_to_trash, OriginalState, Trash};
+use crate::originals::{assets_using, is_unchanged, original_state, OriginalState};
 use crate::store::Catalog;
+use crate::trash::Trash;
 use crate::Result;
 
 /// What [`delete_from_disk`] did, file by file.
@@ -32,8 +34,9 @@ pub struct DeletionReport {
 }
 
 /// Remove `ids` from the catalog and move each file to the Trash once nothing
-/// in the catalog uses it.
-pub fn delete_from_disk(catalog: &Catalog, ids: &[AssetId], trash: Trash) -> DeletionReport {
+/// in the catalog uses it. Reads every file, so call it off the UI thread, with
+/// a [second connection](crate::management::connect_again).
+pub fn delete_from_disk(catalog: &Catalog, ids: &[AssetId], trash: &mut Trash) -> DeletionReport {
     let mut report = DeletionReport::default();
     let mut files: BTreeMap<PathBuf, Vec<Asset>> = BTreeMap::new();
     for &id in ids {
@@ -77,26 +80,40 @@ fn delete_file(
     catalog: &Catalog,
     path: &std::path::Path,
     assets: &[Asset],
-    trash: Trash,
+    trash: &mut Trash,
 ) -> std::result::Result<Outcome, String> {
-    let (tx, users) = forget(catalog, path, assets).map_err(|e| e.to_string())?;
+    let text = |e: crate::CatalogError| e.to_string();
+    // Reading the file comes first, so that the catalog is locked only briefly.
+    let shared = assets_using(catalog, path).map_err(text)? > assets.len();
+    let recorded = if shared {
+        None
+    } else {
+        let unreadable = |e| format!("the file could not be read ({e})");
+        Some(FileIdentity::read_with_hash(path).map_err(unreadable)?)
+    };
+    if recorded.is_some() {
+        match original_state(&assets[0]) {
+            OriginalState::Same => {}
+            OriginalState::Different => return Ok(Outcome::Changed),
+            OriginalState::Unavailable => return Err("the file could not be read".into()),
+        }
+    }
+
+    // Dropping `tx` on any early return restores the entries.
+    let (tx, users) = forget(catalog, path, assets).map_err(text)?;
     if users > 0 {
         tx.commit().map_err(|e| e.to_string())?;
         return Ok(Outcome::Shared);
     }
-    // Dropping `tx` on any early return restores the entries.
-    match original_state(&assets[0]) {
-        OriginalState::Same => {}
-        OriginalState::Different => return Ok(Outcome::Changed),
-        OriginalState::Unavailable => return Err("the file could not be read".into()),
+    if !recorded.is_some_and(|file| is_unchanged(path, &file)) {
+        return Err("the file or its photos changed just now. Try again".into());
     }
-    send_to_trash(path, trash)?;
+    trash.take(path)?;
     tx.commit().map_err(|e| {
         format!("the file is in the Trash but the catalog could not be updated ({e}). Restore the file to keep the photo")
     })?;
     Ok(Outcome::Trashed)
 }
-
 /// Drop the rows inside an open transaction and count what else uses the file.
 fn forget<'a>(
     catalog: &'a Catalog,

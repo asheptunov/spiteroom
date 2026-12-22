@@ -8,6 +8,8 @@ use std::path::Path;
 
 use rpe_core::ImageMetadata;
 
+use crate::file_ops::{PublishedFile, Removal};
+
 type StepResult<T> = std::result::Result<T, String>;
 
 /// Everything an import does to a file that can fail part-way.
@@ -28,6 +30,12 @@ pub trait ImportBackend: Send + Sync {
 
     fn copy(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
         std::fs::copy(src, dst).map(drop)
+    }
+
+    /// Remove a file this import wrote and no longer needs. Some drives cannot
+    /// do that safely, and then the file stays.
+    fn discard(&self, file: PublishedFile) -> std::io::Result<Removal> {
+        file.discard()
     }
 }
 

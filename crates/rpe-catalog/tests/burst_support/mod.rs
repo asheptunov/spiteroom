@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use rpe_catalog::file_ops::{PublishedFile, Removal};
+use rpe_catalog::recycle_bin::TrashDecides;
 use rpe_catalog::{
     insert_probed, probe_files, Catalog, FileHandling, ImportBackend, ImportOptions, ImportReport,
-    ProbePlan, ProbedFile, RollPolicy,
+    ProbePlan, ProbedFile, RollPolicy, Trash,
 };
 use rpe_core::{ImageMetadata, Orientation};
 
@@ -54,6 +56,8 @@ pub struct FakeBackend {
     pub extract: Option<Hook>,
     /// Runs instead of the default copy when set.
     pub copy: Option<CopyHook>,
+    /// Act like a drive on which a published file cannot be taken back.
+    pub undeletable: bool,
 }
 
 pub const FRAMES: usize = 3;
@@ -95,6 +99,14 @@ impl ImportBackend for FakeBackend {
             None => fs::copy(src, dst).map(drop),
         }
     }
+
+    fn discard(&self, file: PublishedFile) -> std::io::Result<Removal> {
+        if self.undeletable {
+            file.keep();
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        file.discard()
+    }
 }
 
 pub fn add() -> ImportOptions {
@@ -135,11 +147,14 @@ pub fn probe(paths: &[PathBuf], plan: &ProbePlan, cancel: &AtomicBool) -> Vec<Pr
 }
 
 /// Probe and insert `paths`, the way the GUI's worker and UI thread do.
-pub fn import(cat: &Catalog, paths: &[PathBuf], plan: &ProbePlan) -> ImportReport {
+pub fn import(cat: &Catalog, paths: &[PathBuf], plan: ProbePlan) -> ImportReport {
     let mut report = ImportReport::default();
-    for file in probe(paths, plan, &AtomicBool::new(false)) {
+    let left_behind = plan.left_behind();
+    for file in probe(paths, &plan, &AtomicBool::new(false)) {
         insert_probed(cat, file, None, &mut report).unwrap();
     }
+    drop(plan);
+    report.left_behind = left_behind.take();
     report
 }
 
@@ -167,6 +182,11 @@ pub struct FakeTrash {
 }
 
 impl FakeTrash {
+    /// A batch that does not look at this computer's Recycle Bin settings.
+    pub fn batch(&self) -> Trash<'_> {
+        Trash::with_bins(|path| self.send(path), TrashDecides)
+    }
+
     pub fn send(&self, path: &Path) -> Result<(), String> {
         if self.fail.load(Ordering::Relaxed) {
             return Err("injected Trash failure".into());

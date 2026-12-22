@@ -1,72 +1,142 @@
-//! Putting new files into a folder that already holds someone's photos.
+//! Files an import writes into a folder that already holds someone's photos.
 //!
-//! Bytes are written into a private staging folder beside the destination,
-//! verified there, and only then given their final name, which must be free.
-//! A partial or wrong file is therefore never visible under a photo's name, and
-//! cleaning up can only ever touch what this import wrote.
+//! [`crate::file_ops`] writes and names them safely. This module decides how
+//! long they live: until the catalog refers to a file it belongs to the import,
+//! which takes it back on any failure, cancellation or duplicate, and reports
+//! the ones it cannot take back.
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use super::backend::ImportBackend;
-use super::hash_file;
+use super::ProbePlan;
+use crate::file_ops::{
+    is_partial_name, FileIdentity, IdentityMatch, OnCollision, PendingFile, Publication,
+    PublishedFile, Recheck, Removal,
+};
 
 type Outcome<T> = std::result::Result<T, String>;
 
-const STAGING_PREFIX: &str = ".spiteroom-import-";
-
-/// Whether a folder is an import's staging area. Scans skip these: one left by
-/// a crash can hold a half-written file.
-pub(crate) fn is_staging(name: &OsStr) -> bool {
-    name.to_string_lossy().starts_with(STAGING_PREFIX)
+/// Whether a file or folder is an import's unfinished work. Scans skip these:
+/// one left by a crash can hold half a photo. Folders with this prefix were used
+/// before files got private names of their own.
+pub(crate) fn is_private(name: &OsStr) -> bool {
+    is_partial_name(name) || name.to_string_lossy().starts_with(".spiteroom-import-")
 }
 
-/// A folder only this import writes to, removed with its contents on drop.
-pub(super) struct Staging {
-    dir: PathBuf,
-}
+/// Files an import wrote, does not need and could not remove, with the reason.
+/// Read it after the import's [`ProbePlan`] and every result are gone, since
+/// those hold on to files that may still be used.
+#[derive(Clone, Default)]
+pub struct LeftBehind(Arc<Mutex<Vec<(PathBuf, String)>>>);
 
-impl Staging {
-    pub(super) fn new(dest: &Path) -> Outcome<Staging> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let fail = |e: io::Error| format!("creating {}: {e}", dest.display());
-        fs::create_dir_all(dest).map_err(fail)?;
-        loop {
-            let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let dir = dest.join(format!("{STAGING_PREFIX}{}-{n}", std::process::id()));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Ok(Staging { dir }),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(fail(e)),
-            }
-        }
+impl LeftBehind {
+    pub fn take(&self) -> Vec<(PathBuf, String)> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    pub(super) fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
+    fn push(&self, path: &Path, reason: String) {
+        let mut files = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        files.push((path.to_path_buf(), reason));
     }
 }
 
-impl Drop for Staging {
+/// A file this import published, shared by every candidate that points at it.
+/// Dropping the last reference removes it unless the catalog took it over.
+pub(super) struct CreatedFile {
+    path: PathBuf,
+    identity: FileIdentity,
+    /// `None` once kept.
+    file: Mutex<Option<PublishedFile>>,
+    backend: Arc<dyn ImportBackend>,
+    left_behind: LeftBehind,
+}
+
+impl CreatedFile {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn identity(&self) -> &FileIdentity {
+        &self.identity
+    }
+
+    /// The catalog now refers to this file. Returns whether this was news.
+    pub(super) fn keep(&self) -> bool {
+        let file = self.file.lock().unwrap_or_else(|e| e.into_inner()).take();
+        file.map(PublishedFile::keep).is_some()
+    }
+}
+
+impl Drop for CreatedFile {
     fn drop(&mut self) {
-        // Not remove_dir_all: this folder holds files only, and nothing here
-        // should ever be able to walk into a directory it did not create.
-        for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
-            let _ = remove_own(&entry.path());
-        }
-        let _ = fs::remove_dir(&self.dir);
+        let file = self.file.get_mut().unwrap_or_else(|e| e.into_inner());
+        let Some(file) = file.take() else {
+            return;
+        };
+        let reason = match self.backend.discard(file) {
+            Ok(Removal::Removed | Removal::Kept(Recheck::Missing)) => return,
+            // Another file has the name now, so there is nothing of ours to report.
+            Ok(Removal::Kept(Recheck::Present(IdentityMatch::Different))) => return,
+            Ok(Removal::Kept(Recheck::Unreachable)) => "its folder is unavailable".into(),
+            Ok(Removal::Kept(_)) => "it changed after the import wrote it".into(),
+            Err(e) => e.to_string(),
+        };
+        self.left_behind.push(&self.path, reason);
     }
 }
 
-/// Remove a file this import wrote. Copies inherit a camera's write protection,
-/// which Windows would otherwise let block the removal.
-fn remove_own(path: &Path) -> io::Result<()> {
-    make_writable(path)?;
-    fs::remove_file(path)
+/// Where a file ended up.
+pub(super) enum Landed {
+    Created(Arc<CreatedFile>),
+    /// The same bytes were already there. Not this import's to remove.
+    Existing(PathBuf),
+}
+
+/// Start a private file in `dir`, creating the folder if needed.
+pub(super) fn start(dir: &Path) -> Outcome<PendingFile> {
+    fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    PendingFile::create(dir).map_err(|e| e.to_string())
+}
+
+/// Give a finished file its final name. Nothing refers to it yet: the catalog
+/// entry comes later, and only then is the file kept.
+pub(super) fn publish(
+    pending: PendingFile,
+    name: &OsStr,
+    on_collision: OnCollision,
+    plan: &ProbePlan,
+) -> Outcome<Landed> {
+    let published = pending.publish(name, on_collision);
+    Ok(match published.map_err(|e| e.to_string())? {
+        Publication::Existing(path) => Landed::Existing(path),
+        Publication::Created(file) => Landed::Created(Arc::new(CreatedFile {
+            path: file.path().to_path_buf(),
+            identity: file.identity().clone(),
+            file: Mutex::new(Some(file)),
+            backend: plan.backend.clone(),
+            left_behind: plan.left_behind.clone(),
+        })),
+    })
+}
+
+/// Copy `src`, whose content is known to be `hash`, into `dir`.
+pub(super) fn copy_into(src: &Path, dir: &Path, hash: &str, plan: &ProbePlan) -> Outcome<Landed> {
+    let mut pending = start(dir)?;
+    let copied = plan.backend.copy(src, pending.path());
+    // Copies inherit a camera's write protection, which would block both the
+    // cleanup of a failed copy and publishing a good one.
+    let writable = make_writable(pending.path());
+    copied
+        .and(writable)
+        .map_err(|e| format!("copying to {}: {e}", dir.display()))?;
+    pending.expect_sha256(hash);
+    let name = src.file_name().unwrap_or_default();
+    // An interrupted run may already have copied these bytes.
+    publish(pending, name, OnCollision::ReuseIdentical, plan)
 }
 
 /// Lift the owner's write protection from a file this import wrote.
@@ -85,141 +155,6 @@ fn make_writable(path: &Path) -> io::Result<()> {
     #[cfg(not(unix))]
     permissions.set_readonly(false);
     fs::set_permissions(path, permissions)
-}
-
-/// A file this import published. Dropping it removes the file again unless the
-/// catalog took it over, so a failure or cancellation at any later point leaves
-/// nothing behind.
-pub(super) struct CreatedFile {
-    path: PathBuf,
-    hash: String,
-    kept: AtomicBool,
-}
-
-impl CreatedFile {
-    pub(super) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// The catalog now refers to this file.
-    pub(super) fn keep(&self) {
-        self.kept.store(true, Ordering::Relaxed);
-    }
-}
-
-impl Drop for CreatedFile {
-    fn drop(&mut self) {
-        // The hash check spares a file that someone has since put in its place.
-        if !*self.kept.get_mut() && hash_file(&self.path).ok().as_ref() == Some(&self.hash) {
-            let _ = remove_own(&self.path);
-        }
-    }
-}
-
-/// Where a file ended up.
-pub(super) enum Landed {
-    Created(CreatedFile),
-    /// The same bytes were already there.
-    Existing(PathBuf),
-}
-
-/// `stem.ext`, then `stem-1.ext`, `stem-2.ext`, …
-fn names<'a>(stem: &'a str, ext: Option<&'a str>) -> impl Iterator<Item = String> + 'a {
-    let ext = ext.map(|e| format!(".{e}")).unwrap_or_default();
-    (0..1000).map(move |n| match n {
-        0 => format!("{stem}{ext}"),
-        n => format!("{stem}-{n}{ext}"),
-    })
-}
-
-fn split_name(filename: &str) -> (&str, Option<&str>) {
-    match filename.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() => (stem, Some(ext)),
-        _ => (filename, None),
-    }
-}
-
-fn holds(path: &Path, size: u64, hash: &str) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == size)
-        && hash_file(path).is_ok_and(|h| h == hash)
-}
-
-/// Copy `src`, whose content is known to be `hash`, into `dir`.
-pub(super) fn copy_into(
-    src: &Path,
-    dir: &Path,
-    size: u64,
-    hash: &str,
-    backend: &dyn ImportBackend,
-) -> Outcome<Landed> {
-    let filename = src.file_name().unwrap_or_default().to_string_lossy();
-    let (stem, ext) = split_name(&filename);
-    // An interrupted run may already have copied these bytes.
-    for name in names(stem, ext) {
-        let path = dir.join(name);
-        if fs::symlink_metadata(&path).is_err() {
-            break;
-        }
-        if holds(&path, size, hash) {
-            return Ok(Landed::Existing(path));
-        }
-    }
-    let staging = Staging::new(dir)?;
-    let staged = staging.path(&filename);
-    backend
-        .copy(src, &staged)
-        .map_err(|e| format!("copying to {}: {e}", dir.display()))?;
-    if seal(&staged)? != hash {
-        return Err("the copy does not match the source, which may have changed".into());
-    }
-    publish(&staged, dir, &filename, hash).map(Landed::Created)
-}
-
-/// Flush a staged file to disk and return the hash of what is there.
-pub(super) fn seal(staged: &Path) -> Outcome<String> {
-    let fail = |e: io::Error| format!("writing {}: {e}", staged.display());
-    make_writable(staged).map_err(fail)?;
-    let file = fs::OpenOptions::new().write(true).open(staged);
-    file.and_then(|f| f.sync_all()).map_err(fail)?;
-    hash_file(staged).map_err(fail)
-}
-
-/// Move a finished file to the first free variation of `filename` in `dir`.
-pub(super) fn publish(
-    staged: &Path,
-    dir: &Path,
-    filename: &str,
-    hash: &str,
-) -> Outcome<CreatedFile> {
-    let (stem, ext) = split_name(filename);
-    for name in names(stem, ext) {
-        let path = dir.join(name);
-        match rename_noreplace(staged, &path) {
-            Ok(()) => {
-                return Ok(CreatedFile {
-                    path,
-                    hash: hash.to_string(),
-                    kept: AtomicBool::new(false),
-                })
-            }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(format!("writing {}: {e}", path.display())),
-        }
-    }
-    Err(format!("no free name for {filename} in {}", dir.display()))
-}
-
-/// Placeholder until #523 lands `file_ops::rename_noreplace`. The lock makes it
-/// safe between this process's workers, but another program can still take the
-/// name between the check and the rename.
-fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
-    static PUBLISHING: Mutex<()> = Mutex::new(());
-    let _guard = PUBLISHING.lock().unwrap_or_else(|e| e.into_inner());
-    match fs::symlink_metadata(to) {
-        Err(e) if e.kind() == ErrorKind::NotFound => fs::rename(from, to),
-        Err(e) => Err(e),
-        Ok(_) => Err(ErrorKind::AlreadyExists.into()),
-    }
 }
 
 #[cfg(test)]

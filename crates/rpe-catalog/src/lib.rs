@@ -8,6 +8,7 @@
 pub mod backup;
 pub mod collections;
 pub mod compatibility;
+mod copy_out;
 pub mod dcp;
 pub mod deletion;
 pub mod error;
@@ -19,22 +20,24 @@ mod migration;
 pub mod model;
 pub mod originals;
 pub mod query;
-mod recycle_bin;
+pub mod recycle_bin;
 pub mod relink;
 pub mod rename;
 pub mod rescan;
 mod schema;
 pub mod session;
 pub mod store;
+pub mod trash;
 pub mod volume;
 
 pub use backup::{list_backups, prune_backups, restore_backup, BackupInfo, BackupReason};
+pub use copy_out::copy_to_folder;
 pub use deletion::{delete_from_disk, DeletionReport};
 pub use error::{CatalogError, Result};
 pub use import::{
     import_dir, import_dir_with, import_files, insert_probed, probe_files, scan_dir,
-    split_new_paths, FileHandling, ImportBackend, ImportOptions, ImportReport, ProbePlan,
-    ProbedFile, RollPolicy, ScanCandidate, SystemBackend,
+    split_new_paths, FileHandling, ImportBackend, ImportOptions, ImportReport, LeftBehind,
+    ProbePlan, ProbedFile, RollPolicy, ScanCandidate, SystemBackend,
 };
 pub use integrity::{Finding, IntegrityReport, Severity};
 pub use model::{
@@ -56,3 +59,4 @@ pub use store::{
     peek, Catalog, CatalogPeek, ImportInfo, NewAsset, OpenReport, Removed, MAX_READABLE_SCHEMA,
     SCHEMA_VERSION,
 };
+pub use trash::Trash;

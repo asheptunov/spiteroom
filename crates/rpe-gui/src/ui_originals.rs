@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::originals_flow::TRASH;
-use crate::ui_import_overlay::dialog::surface;
+use crate::ui_import_overlay::dialog::{choice, surface};
 
 fn scroll(ctx: &egui::Context, ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
     egui::ScrollArea::vertical()
@@ -20,6 +20,7 @@ pub(crate) fn bursts(app: &mut RpeApp, ctx: &egui::Context) {
     }
     // An import can finish while another dialog is open; ask once it closes.
     let waiting = app.overlays.delete_prompt.is_some()
+        || app.overlays.deletion.is_busy()
         || app.overlays.settings.is_some()
         || app.import_flow.overlay.is_some();
     if waiting || !app.overlays.bursts.is_open() {
@@ -38,13 +39,13 @@ pub(crate) fn bursts(app: &mut RpeApp, ctx: &egui::Context) {
         let mut bytes = 0;
         scroll(ctx, ui, |ui| {
             for burst in app.overlays.bursts.offered() {
-                bytes += burst.file_size;
-                let size = fmt_bytes(burst.file_size);
+                bytes += burst.identity.size();
+                let size = fmt_bytes(burst.identity.size());
                 ui.label(format!("{} ({size})", burst.path.display()));
             }
         });
         ui.add_space(5.);
-        ui.label(format!("Moving the originals to the {TRASH} will free {} once they are cleared from there, which can happen automatically. Until then, you can restore them.", fmt_bytes(bytes)));
+        ui.label(format!("Moving the originals to the {TRASH} will free {} after the {TRASH} is emptied, which can happen automatically. You can restore the originals until then.", fmt_bytes(bytes)));
         ui.add_space(14.);
         ui.horizontal_wrapped(|ui| {
             keep = ui.button("Keep originals").clicked();
@@ -61,15 +62,23 @@ pub(crate) fn bursts(app: &mut RpeApp, ctx: &egui::Context) {
     }
 }
 
-fn destructive(ui: &mut egui::Ui, label: &str) -> bool {
+/// A button that deletes something, outlined in red.
+pub(crate) fn destructive(ui: &mut egui::Ui, label: &str) -> bool {
     let red = if v2::light(ui.ctx()) {
         egui::Color32::from_rgb(151, 20, 30)
     } else {
         egui::Color32::from_rgb(255, 119, 118)
     };
     let text = egui::RichText::new(label).color(red).strong();
-    ui.add(egui::Button::new(text).stroke(egui::Stroke::new(1., red)))
-        .clicked()
+    let button = ui.add(egui::Button::new(text).stroke(egui::Stroke::new(1., red)));
+    if button.has_focus() {
+        // The fixed outline hides the usual focus cue.
+        let around = button.rect.expand(3.);
+        let ring = egui::Stroke::new(2., ui.visuals().text_color());
+        ui.painter()
+            .rect_stroke(around, 6., ring, egui::StrokeKind::Outside);
+    }
+    button.clicked()
 }
 
 /// Ask which of several identical files a missing photo should use.
@@ -87,9 +96,9 @@ pub(crate) fn relink_choice(app: &mut RpeApp, ctx: &egui::Context) {
     let old = asset.path.clone();
     let mut chosen = None;
     let mut skip = false;
-    let closed = surface(ctx, "Choose the original", |ui| {
+    let closed = choice(ctx, "Choose the original", |ui| {
         ui.label(format!(
-            "{} is in more than one place. The files are identical. Select the one to use for this photo.",
+            "{} is in more than one place. The files are identical. Select the file to use for this photo.",
             asset.filename
         ));
         ui.weak(format!("Last location: {}", old.display()));

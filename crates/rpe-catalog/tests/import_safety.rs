@@ -20,7 +20,7 @@ fn a_failed_middle_frame_never_marks_the_burst_as_replaceable() {
         fail_probe: Some(1),
         ..Default::default()
     };
-    let report = import(&cat, &[burst], &plan(&cat, add(), backend));
+    let report = import(&cat, &[burst], plan(&cat, add(), backend));
     assert_eq!(report.failed.len(), 1);
     assert_eq!(report.not_extracted.len(), 1);
     assert!(
@@ -48,7 +48,7 @@ fn parallel_extractions_with_one_name_keep_every_frame() {
         })),
         ..Default::default()
     };
-    let report = import(&cat, &paths, &plan(&cat, copy_to(&dest), backend));
+    let report = import(&cat, &paths, plan(&cat, copy_to(&dest), backend));
     assert_eq!(report.imported_count(), 2 * FRAMES);
 
     let files = snapshot(&dest);
@@ -87,7 +87,7 @@ fn concurrent_imports_with_one_name_keep_both_photos() {
                 let report = import(
                     &cat,
                     std::slice::from_ref(path),
-                    &plan(&cat, copy_to(dest), backend),
+                    plan(&cat, copy_to(dest), backend),
                 );
                 assert_eq!(report.imported_count(), 1, "{:?}", report.failed);
             });
@@ -141,7 +141,7 @@ impl Scene {
         }
         let trash = FakeTrash::default();
         let consent = rpe_catalog::Consent::given_by_user();
-        rpe_catalog::remove_bursts(cat, &report.extracted_bursts, consent, &|p| trash.send(p));
+        rpe_catalog::remove_bursts(cat, &report.extracted_bursts, consent, &mut trash.batch());
         assert_eq!(trash.moved(), Vec::<PathBuf>::new(), "{what}");
     }
 }
@@ -197,7 +197,7 @@ fn every_failed_step_keeps_originals_and_bystanders() {
         let scene = Scene::new();
         for options in scene.modes() {
             let cat = Catalog::open_in_memory().unwrap();
-            let report = import(&cat, &scene.paths, &plan(&cat, options, fault()));
+            let report = import(&cat, &scene.paths, plan(&cat, options, fault()));
             assert_eq!(report.not_extracted.len(), 1, "{what}");
             assert_eq!(report.rolls_extracted, 0, "{what}");
             scene.assert_intact(&cat, &report, what);
@@ -221,7 +221,7 @@ fn a_failed_copy_is_reported_and_nothing_is_catalogued() {
         copy: Some(Box::new(|_, dst| fs::write(dst, b"short"))),
         ..Default::default()
     };
-    let report = import(&cat, &scene.paths, &plan(&cat, copy, backend));
+    let report = import(&cat, &scene.paths, plan(&cat, copy, backend));
     assert_eq!((report.imported_count(), report.copied), (0, 0));
     assert_eq!(report.failed.len(), 2, "{:?}", report.failed);
     assert_eq!(cat.count().unwrap(), 0);
@@ -234,7 +234,7 @@ fn an_unwritable_destination_fails_every_file_and_changes_nothing() {
     // A file where the folder should be: cannot be created on any platform.
     let blocked = scene.dir.path().join("library/photo.arw/inside");
     let backend = FakeBackend::default();
-    let report = import(&cat, &scene.paths, &plan(&cat, copy_to(&blocked), backend));
+    let report = import(&cat, &scene.paths, plan(&cat, copy_to(&blocked), backend));
     assert_eq!(report.failed.len(), 2);
     assert_eq!(cat.count().unwrap(), 0);
     scene.assert_intact(&cat, &report, "unwritable destination");
@@ -329,7 +329,7 @@ fn a_source_that_changes_or_vanishes_mid_import_is_not_trusted() {
             })),
             ..Default::default()
         };
-        let report = import(&cat, &scene.paths, &plan(&cat, copy, backend));
+        let report = import(&cat, &scene.paths, plan(&cat, copy, backend));
         assert_eq!(report.failed.len(), 2, "{:?}", report.failed);
         assert_eq!(cat.count().unwrap(), 0);
         let library: Vec<_> = snapshot(&scene.dir.path().join("library"))
@@ -337,6 +337,63 @@ fn a_source_that_changes_or_vanishes_mid_import_is_not_trusted() {
             .collect();
         assert_eq!(library.len(), 3, "only what was there: {library:?}");
     }
+}
+
+/// Some drives cannot take a published file back safely.
+#[test]
+fn unused_files_that_cannot_be_removed_are_reported() {
+    let scene = Scene::new();
+    let stuck = || FakeBackend {
+        undeletable: true,
+        ..Default::default()
+    };
+    let cat = Catalog::open_in_memory().unwrap();
+    let dest = |name: &str| copy_to(&scene.dir.path().join(name));
+    let photo = &scene.paths[1..];
+
+    // Nothing is reported while everything written is in use.
+    let first_plan = plan(&cat, dest("one"), stuck());
+    let late_plan = plan(&cat, dest("two"), stuck());
+    let first = import(&cat, photo, first_plan);
+    assert_eq!((first.copied, first.left_behind.len()), (1, 0));
+    // This plan was made before the photo was catalogued, so it copies again.
+    let late = import(&cat, photo, late_plan);
+    assert_eq!(late.skipped_duplicates, 1);
+    let unused = scene.dir.path().join("two").join("photo.arw");
+    assert_eq!(late.left_behind[0].0, unused);
+    assert!(unused.exists());
+
+    // A burst that is abandoned after its frames were published.
+    let burst_plan = plan(&cat, dest("three"), stuck());
+    let left_behind = burst_plan.left_behind();
+    let never = AtomicBool::new(false);
+    drop(probe(&scene.paths[..1], &burst_plan, &never));
+    drop(burst_plan);
+    let left = left_behind.take();
+    assert_eq!(left.len(), FRAMES);
+    assert!(left.iter().all(|(path, _)| path.exists()));
+}
+
+/// Two imports copy one photo to one place. The second finds the first one's
+/// file and catalogues it, so the first may no longer take it back.
+#[test]
+fn a_file_that_another_import_catalogued_is_not_taken_back() {
+    let scene = Scene::new();
+    let photo = &scene.paths[1..];
+    let cat = Catalog::open_in_memory().unwrap();
+    let dest = copy_to(&scene.dir.path().join("new"));
+    let slow = plan(&cat, dest.clone(), FakeBackend::default());
+    let written = probe(photo, &slow, &AtomicBool::new(false)).remove(0);
+
+    let fast = import(&cat, photo, plan(&cat, dest, FakeBackend::default()));
+    assert_eq!((fast.imported_count(), fast.copied), (1, 0));
+
+    let mut report = ImportReport::default();
+    insert_probed(&cat, written, None, &mut report).unwrap();
+    drop(slow);
+    assert_eq!(report.skipped_duplicates, 1);
+    let home = cat.get(fast.imported[0]).unwrap().unwrap().path;
+    assert_eq!(fs::read(home).unwrap(), b"original photo");
 }
 
 /// Two identical photos share one copy, which must survive as long as either is
@@ -368,14 +425,14 @@ fn importing_a_kept_burst_again_writes_nothing() {
     let scene = Scene::new();
     let burst = &scene.paths[..1];
     let cat = Catalog::open_in_memory().unwrap();
-    let first = import(&cat, burst, &plan(&cat, add(), FakeBackend::default()));
+    let first = import(&cat, burst, plan(&cat, add(), FakeBackend::default()));
     assert_eq!(first.imported_count(), FRAMES);
     let after = snapshot(scene.dir.path());
     let backend = FakeBackend {
         extract: Some(Box::new(|_, _, _| panic!("already extracted"))),
         ..Default::default()
     };
-    let again = import(&cat, burst, &plan(&cat, add(), backend));
+    let again = import(&cat, burst, plan(&cat, add(), backend));
     assert_eq!(again.skipped_duplicates, FRAMES);
     assert_eq!((again.imported_count(), again.rolls_extracted), (0, 0));
     assert_eq!(again.extracted_bursts, first.extracted_bursts);
@@ -392,19 +449,21 @@ fn a_duplicate_whose_library_file_is_gone_is_reported_as_failed() {
     let first = import(
         &cat,
         photo,
-        &plan(&cat, copy.clone(), FakeBackend::default()),
+        plan(&cat, copy.clone(), FakeBackend::default()),
     );
     let home = cat.get(first.imported[0]).unwrap().unwrap().path;
     fs::remove_file(home).unwrap();
-    let again = import(&cat, photo, &plan(&cat, copy, FakeBackend::default()));
+    let again = import(&cat, photo, plan(&cat, copy, FakeBackend::default()));
     assert_eq!((again.skipped_duplicates, again.failed.len()), (0, 1));
     assert!(again.failed[0].1.contains("unavailable"));
 }
 
 #[test]
-fn a_leftover_staging_folder_is_never_scanned() {
+fn unfinished_work_left_by_a_crash_is_never_scanned() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path().join(".spiteroom-import-1-0/half.dng"), b"half");
+    for private in [".spiteroom-import-1-0", ".spiteroom-1-2.partial"] {
+        write(dir.path().join(private).join("half.dng"), b"half");
+    }
     let cat = Catalog::open_in_memory().unwrap();
     assert!(rpe_catalog::scan_dir(&cat, dir.path(), true)
         .unwrap()
@@ -422,7 +481,7 @@ fn only_unpacked_bursts_are_extracted() {
     let report = import(
         &cat,
         &scene.paths,
-        &plan(&cat, options, FakeBackend::default()),
+        plan(&cat, options, FakeBackend::default()),
     );
     assert_eq!(report.imported_count(), 2);
     assert!(report.extracted_bursts.is_empty() && report.not_extracted.is_empty());

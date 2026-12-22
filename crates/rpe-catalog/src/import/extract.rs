@@ -4,11 +4,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
-use super::landing::{publish, seal, Staging};
+use super::landing::{publish, start, Landed};
 use super::{dated_subdir, FileHandling, ProbePlan, ProbedFile, RollPolicy};
-use crate::originals::{roll_origin, BurstOriginal, Stamp};
+use crate::file_ops::{FileIdentity, OnCollision};
+use crate::originals::{roll_origin, BurstOriginal};
 
 pub(super) enum Extraction {
     /// Not asked for, or not a burst.
@@ -39,12 +39,6 @@ pub(super) fn extract_roll(
         .iter()
         .map(|c| roll_origin(&hash, c.new.frame_index))
         .collect();
-    let original = BurstOriginal {
-        path: file.path.clone(),
-        content_hash: hash,
-        frames: file.frames,
-        file_size: file.candidates[0].new.file_size,
-    };
 
     if origins.iter().all(|o| plan.extracted.contains(o)) {
         // An earlier import did this; the origins alone identify the frames.
@@ -60,13 +54,20 @@ pub(super) fn extract_roll(
     }
     match &options.handling {
         FileHandling::Copy { .. } => file.copied = file.extracted,
-        FileHandling::Add => file.original = Some(original),
+        // Without an identity (a symbolic link) removal is never offered.
+        FileHandling::Add => {
+            file.original = file.identity.clone().map(|identity| BurstOriginal {
+                path: file.path.clone(),
+                frames: file.frames,
+                identity,
+            })
+        }
     }
     Extraction::Done
 }
 
 /// Extract, verify, then publish every frame. `Ok(false)` if cancelled. Dropping
-/// the staging folder and any published files undoes a partial attempt.
+/// the private files and any published ones undoes a partial attempt.
 fn extract_frames(
     file: &mut ProbedFile,
     plan: &ProbePlan,
@@ -78,39 +79,43 @@ fn extract_frames(
         .path
         .file_stem()
         .map_or_else(|| "frame".into(), |s| s.to_string_lossy().into_owned());
-    let staging = Staging::new(&dir)?;
-    let mut staged = Vec::new();
+    let mut pending = Vec::new();
     for cand in &file.candidates {
         if cancel.load(Ordering::Relaxed) {
             return Ok(false);
         }
         let frame = cand.new.frame_index as usize;
-        let name = format!("{stem}_{frame:03}.dng");
-        let path = staging.path(&name);
+        let dng = start(&dir)?;
         plan.backend
-            .extract_frame(&file.path, frame, &path)
+            .extract_frame(&file.path, frame, dng.path())
             .map_err(|e| format!("frame {}: {e}", frame + 1))?;
-        let hash = seal(&path)?;
-        let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-        staged.push((name, path, hash, size));
+        // The private file exists from the start, so check that it was filled.
+        if FileIdentity::read(dng.path()).map_or(0, |file| file.size()) == 0 {
+            return Err(format!("frame {}: no DNG was written", frame + 1));
+        }
+        pending.push((format!("{stem}_{frame:03}.dng"), dng));
     }
-    if Stamp::of(&file.path) != file.stamp {
+    if FileIdentity::read(&file.path).ok() != file.stamp {
         return Err("the burst changed while it was being read".into());
     }
     if cancel.load(Ordering::Relaxed) {
         return Ok(false);
     }
     let mut created = Vec::new();
-    for (name, path, hash, _) in &staged {
-        created.push(Arc::new(publish(path, &dir, name, hash)?));
+    for (name, dng) in pending {
+        match publish(dng, name.as_ref(), OnCollision::Suffix, plan)? {
+            Landed::Created(dng) => created.push(dng),
+            // Suffixing never reuses a file. One that did would not be this
+            // burst's own, so it could not stand in for the original.
+            Landed::Existing(path) => return Err(format!("{} already exists", path.display())),
+        }
     }
 
-    let frames = created.into_iter().zip(staged).zip(origins);
-    for (cand, ((dng, (_, _, hash, size)), origin)) in file.candidates.iter_mut().zip(frames) {
+    for ((cand, dng), origin) in file.candidates.iter_mut().zip(created).zip(origins) {
         cand.new.path = dng.path().to_path_buf();
         cand.new.filename = file_name(dng.path());
-        cand.new.content_hash = hash;
-        cand.new.file_size = size;
+        cand.new.content_hash = dng.identity().sha256().unwrap_or_default().to_string();
+        cand.new.file_size = dng.identity().size();
         cand.new.frame_index = 0;
         cand.new.roll_origin = Some(origin);
         cand.created = Some(dng);

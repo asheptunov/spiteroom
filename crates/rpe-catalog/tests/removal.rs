@@ -3,13 +3,14 @@
 mod burst_support;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use burst_support::*;
+use rpe_catalog::recycle_bin::{Bin, BinSettings, BinState, RecycleBins, TrashDecides};
 use rpe_catalog::{
     delete_from_disk, remove_bursts, review_burst, AssetId, BurstOriginal, Catalog, Consent,
-    NewAsset,
+    NewAsset, Trash,
 };
 use rpe_core::DevelopSettings;
 use sha2::{Digest, Sha256};
@@ -25,7 +26,7 @@ fn extracted() -> Extracted {
     let dir = tempfile::tempdir().unwrap();
     let path = write(dir.path().join("burst.cr3"), b"original burst");
     let cat = Catalog::open_in_memory().unwrap();
-    let report = import(&cat, &[path], &plan(&cat, add(), FakeBackend::default()));
+    let report = import(&cat, &[path], plan(&cat, add(), FakeBackend::default()));
     let burst = report.extracted_bursts[0].clone();
     Extracted {
         _dir: dir,
@@ -42,7 +43,7 @@ impl Extracted {
             &self.cat,
             std::slice::from_ref(&self.burst),
             Consent::given_by_user(),
-            &|p| self.trash.send(p),
+            &mut self.trash.batch(),
         );
         assert_eq!(report.removed, self.trash.moved());
         assert_eq!(self.burst.path.exists(), report.removed.is_empty());
@@ -106,7 +107,7 @@ fn the_original_is_checked_again_when_the_answer_comes() {
     let e = extracted();
     let offer = review_burst(&e.cat, &e.burst).unwrap();
     fs::write(&e.burst.path, b"another burst!").unwrap();
-    let kept = offer.remove(Consent::given_by_user(), &|p| e.trash.send(p));
+    let kept = offer.remove(Consent::given_by_user(), &mut e.trash.batch());
     assert!(kept.unwrap_err().contains("changed"));
     assert!(e.trash.moved().is_empty());
 }
@@ -116,9 +117,26 @@ fn a_trash_that_only_claims_success_is_reported() {
     let e = extracted();
     let offer = review_burst(&e.cat, &e.burst).unwrap();
     offer
-        .remove(Consent::given_by_user(), &|_| Ok(()))
+        .remove(
+            Consent::given_by_user(),
+            &mut Trash::with_bins(|_| Ok(()), TrashDecides),
+        )
         .unwrap_err();
     assert!(e.burst.path.exists());
+}
+
+/// Same name, same bytes, but someone else's file. Linux is left out because
+/// file ids are not trusted there, so contents alone decide.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn an_identical_file_in_the_originals_place_is_not_touched() {
+    let e = extracted();
+    let copy = e.burst.path.with_extension("copy");
+    fs::copy(&e.burst.path, &copy).unwrap();
+    fs::remove_file(&e.burst.path).unwrap();
+    fs::rename(&copy, &e.burst.path).unwrap();
+    assert!(e.remove().unwrap().contains("changed"));
+    assert!(e.trash.moved().is_empty());
 }
 
 fn asset_at(path: PathBuf, frame_index: u32) -> NewAsset {
@@ -164,7 +182,7 @@ fn library(frames: u32) -> Library {
 
 impl Library {
     fn delete(&self, ids: &[AssetId]) -> rpe_catalog::DeletionReport {
-        delete_from_disk(&self.cat, ids, &|p| self.trash.send(p))
+        delete_from_disk(&self.cat, ids, &mut self.trash.batch())
     }
 }
 
@@ -243,4 +261,67 @@ fn an_unreachable_file_keeps_its_entry_and_catalog_removal_keeps_the_file() {
     fs::rename(&away, &l.photo).unwrap();
     l.cat.remove_asset(l.ids[0]).unwrap();
     assert!(l.photo.exists() && l.trash.moved().is_empty());
+}
+
+/// A bin with room for 1 MB, whatever the drive.
+struct SmallBin;
+
+impl RecycleBins for SmallBin {
+    fn bin_for(&self, _: &Path) -> std::io::Result<BinState> {
+        Ok(BinState::Limited(BinSettings {
+            bins: vec![Bin {
+                max_capacity_mb: Some(1),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))
+    }
+
+    fn used_bytes(&self, _: &Path) -> std::io::Result<u64> {
+        Ok(0)
+    }
+}
+
+/// Each photo would fit, but all three would push the first one out.
+#[test]
+fn a_deletion_stops_filling_the_bin_before_it_overflows() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+    let ids: Vec<_> = (0..3u8)
+        .map(|n| {
+            let path = write(dir.path().join(format!("{n}.arw")), &vec![n; 400 * 1024]);
+            cat.insert_asset(&asset_at(path, 0)).unwrap()
+        })
+        .collect();
+    let trash = FakeTrash::default();
+    let report = delete_from_disk(
+        &cat,
+        &ids,
+        &mut Trash::with_bins(|p| trash.send(p), SmallBin),
+    );
+    assert_eq!(report.removed, ids[..2]);
+    assert_eq!(report.trashed.len(), 2);
+    assert!(report.failed[0].1.contains("too full"));
+    assert!(dir.path().join("2.arw").exists());
+    assert!(cat.get(ids[2]).unwrap().is_some());
+}
+
+/// The app deletes on a connection of its own while the window uses another.
+#[test]
+fn a_second_connection_deletes_from_the_same_catalog() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open(dir.path().join("library.rpedb")).unwrap();
+    let photo = write(dir.path().join("a.arw"), b"a photo");
+    let id = cat.insert_asset(&asset_at(photo, 0)).unwrap();
+    let own = rpe_catalog::management::connect_again(&cat)
+        .unwrap()
+        .unwrap();
+    let trash = FakeTrash::default();
+    let report = delete_from_disk(&own, &[id], &mut trash.batch());
+    assert_eq!(report.removed, [id]);
+    assert!(cat.get(id).unwrap().is_none());
+    let memory = Catalog::open_in_memory().unwrap();
+    assert!(rpe_catalog::management::connect_again(&memory)
+        .unwrap()
+        .is_none());
 }

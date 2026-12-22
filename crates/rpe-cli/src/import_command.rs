@@ -5,6 +5,7 @@ use std::path::Path;
 use anyhow::{anyhow, Result};
 use rpe_catalog::{
     BurstOriginal, Catalog, Consent, ImportOptions, RelinkOptions, RelinkSearch, RelinkTarget,
+    Trash,
 };
 
 pub fn import(
@@ -54,6 +55,12 @@ pub fn import(
     for (path, reason) in &report.failed {
         println!("  FAILED {}: {reason}", path.display());
     }
+    for (path, reason) in &report.left_behind {
+        println!(
+            "  WARN could not remove the unused file {}: {reason}",
+            path.display()
+        );
+    }
     Ok(())
 }
 
@@ -71,7 +78,8 @@ fn finish_bursts(catalog: &Catalog, bursts: &[BurstOriginal], trash_originals: b
         return;
     }
     let consent = Consent::given_by_user();
-    let report = rpe_catalog::remove_bursts(catalog, bursts, consent, &move_to_trash);
+    let report =
+        rpe_catalog::remove_bursts(catalog, bursts, consent, &mut Trash::new(move_to_trash));
     for path in &report.removed {
         println!("  trashed original {}", path.display());
     }

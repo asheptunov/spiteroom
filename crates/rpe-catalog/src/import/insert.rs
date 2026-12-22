@@ -1,9 +1,9 @@
 //! The serial stage of an import: probed files become catalog entries.
 
-use std::sync::Arc;
-
 use rusqlite::{params, Transaction, TransactionBehavior};
 
+#[cfg(doc)]
+use super::ProbePlan;
 use super::{ImportReport, ProbedFile};
 use crate::error::Result;
 use crate::model::ImportId;
@@ -18,7 +18,8 @@ use crate::store::{insert_asset_in, Catalog};
 ///
 /// Files this import wrote belong to the catalog only once the entries are
 /// committed. On an error, and for frames that turn out to be duplicates, they
-/// are removed again when `file` goes out of scope.
+/// are removed again once nothing refers to them; [`ProbePlan::left_behind`]
+/// has those that could not be.
 pub fn insert_probed(
     catalog: &Catalog,
     mut file: ProbedFile,
@@ -38,7 +39,8 @@ pub fn insert_probed(
         }
     };
     let added = !landed.imported.is_empty();
-    report.copied += usize::from(file.copied && added);
+    // Identical photos share a copy, which counts for the first one catalogued.
+    report.copied += usize::from(file.copied && landed.files_kept > 0);
     report.rolls_extracted += usize::from(file.extracted && added);
     if file.frames > 1 {
         report.roll_frames_imported += landed.imported.len();
@@ -53,6 +55,8 @@ pub fn insert_probed(
 
 #[derive(Default)]
 struct Frames {
+    /// Files this import wrote that the catalog now owns.
+    files_kept: usize,
     imported: Vec<crate::AssetId>,
     restored: usize,
     duplicates: usize,
@@ -76,6 +80,14 @@ fn insert_frames(
             Some(origin) => catalog.find_by_roll_origin(origin)?,
             None => catalog.find_by_hash_and_frame(&new.content_hash, new.frame_index)?,
         };
+        let written = cand.created.as_ref();
+        // Another import may have found the file this one wrote and catalogued
+        // it already. Then it must survive whatever happens here.
+        if let (Some(file), Some(existing)) = (written, &existing) {
+            if file.path() == existing.path {
+                file.keep();
+            }
+        }
         match existing {
             // Re-importing a hidden asset restores it in place (#231); its row
             // and develop state were never touched while hidden.
@@ -100,11 +112,11 @@ fn insert_frames(
                 let mut new = new.clone();
                 new.import_id = import_id;
                 frames.imported.push(insert_asset_in(&tx, catalog, &new)?);
-                used.extend(cand.created.as_ref().map(Arc::clone));
+                used.extend(written);
             }
         }
     }
     tx.commit()?;
-    used.iter().for_each(|created| created.keep());
+    frames.files_kept = used.into_iter().filter(|created| created.keep()).count();
     Ok(frames)
 }

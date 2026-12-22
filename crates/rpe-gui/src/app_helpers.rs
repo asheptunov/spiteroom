@@ -44,8 +44,19 @@ pub(crate) fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool)
     } else {
         String::new()
     };
+    let left = match report.left_behind.as_slice() {
+        [] => String::new(),
+        [(path, reason), more @ ..] => {
+            let more = match more.len() {
+                0 => String::new(),
+                n => format!(" (and {n} more)"),
+            };
+            let path = path.display();
+            format!(", could not remove the unused file {path}: {reason}{more}")
+        }
+    };
     format!(
-        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}{whole}{restored}{not_started}",
+        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}{whole}{restored}{not_started}{left}",
         report.imported_count(),
         report.skipped_duplicates,
         report.failed.len()

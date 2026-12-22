@@ -9,37 +9,24 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use rusqlite::params;
 
+use crate::file_ops::{CheckDepth, FileIdentity, Recheck};
 use crate::import::hash_file;
 use crate::model::Asset;
 use crate::store::Catalog;
-use crate::{recycle_bin, Result};
+use crate::trash::Trash;
+use crate::Result;
 
-/// Moves one file to the Trash or Recycle Bin, or says why it could not.
-pub type Trash<'a> = &'a dyn Fn(&Path) -> std::result::Result<(), String>;
-
-/// Size and modification time: a cheap way to notice that a file was touched
-/// between two steps that already know its contents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Stamp {
-    len: u64,
-    modified: Option<SystemTime>,
+/// Whether `path` still holds exactly the recorded file, contents included. The
+/// last check before an original goes to the Trash: anything but a clear yes,
+/// including a file that cannot be read, means it must not be touched.
+pub(crate) fn is_unchanged(path: &Path, recorded: &FileIdentity) -> bool {
+    recorded
+        .recheck(path, CheckDepth::Content)
+        .is_ok_and(Recheck::is_same)
 }
-
-impl Stamp {
-    /// `None` unless `path` is a regular file that can be read.
-    pub(crate) fn of(path: &Path) -> Option<Stamp> {
-        let meta = std::fs::symlink_metadata(path).ok()?;
-        meta.is_file().then(|| Stamp {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-        })
-    }
-}
-
 /// Whether the file at an asset's path is still the photo that was imported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OriginalState {
@@ -98,30 +85,15 @@ pub(crate) fn assets_using(catalog: &Catalog, path: &Path) -> Result<usize> {
     Ok(users)
 }
 
-/// Move one file to the Trash. Fails, leaving the file alone, when the file
-/// could not be restored from there or is still in place afterwards.
-pub(crate) fn send_to_trash(path: &Path, trash: Trash) -> std::result::Result<(), String> {
-    send_if(&recycle_bin::check, path, trash)
-}
-
-fn send_if(recoverable: Trash, path: &Path, trash: Trash) -> std::result::Result<(), String> {
-    recoverable(path)?;
-    trash(path)?;
-    match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        _ => Err("the file could not be moved to the Trash".into()),
-    }
-}
-
 /// An original burst whose frames were all extracted during an import. A
 /// candidate for removal, not a decision: see [`review_burst`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BurstOriginal {
     pub path: PathBuf,
-    pub content_hash: String,
     /// Frames the file held when it was read.
     pub frames: usize,
-    pub file_size: u64,
+    /// The file as it was read, with its content hash.
+    pub identity: FileIdentity,
 }
 
 /// Proof that a person agreed to remove the bursts they were shown. Create it
@@ -154,20 +126,24 @@ pub fn review_burst(
     if assets_using(catalog, &burst.path).map_err(db)? > 0 {
         return Err("photos in the catalog still use this file".into());
     }
-    if Stamp::of(&burst.path).map(|s| s.len) != Some(burst.file_size) {
+    let size = |path: &Path| FileIdentity::read(path).ok().map(|file| file.size());
+    if size(&burst.path) != Some(burst.identity.size()) {
         return Err("the original changed or is unavailable".into());
     }
+    let hash = burst
+        .identity
+        .sha256()
+        .ok_or("its contents were not recorded")?;
     let mut frames = Vec::new();
     let mut files = HashSet::new();
     for frame in 0..burst.frames {
-        let origin = roll_origin(&burst.content_hash, frame as u32);
+        let origin = roll_origin(hash, frame as u32);
         let asset = catalog
             .find_by_roll_origin(&origin)
             .map_err(db)?
             .ok_or_else(|| format!("frame {} is not in the catalog", frame + 1))?;
-        let len = Stamp::of(&asset.path).map(|s| s.len);
         let separate = asset.path != burst.path && files.insert(asset.path.clone());
-        if len != Some(asset.file_size) || !separate {
+        if size(&asset.path) != Some(asset.file_size) || !separate {
             return Err(format!("the DNG for frame {} is unavailable", frame + 1));
         }
         frames.push((asset.path, asset.content_hash));
@@ -189,21 +165,17 @@ impl BurstRemoval {
     /// Re-read every DNG and the original, then move the original to the Trash.
     /// Needs no catalog, so it can run off the UI thread. Any error means the
     /// original was kept.
-    pub fn remove(&self, _consent: Consent, trash: Trash) -> std::result::Result<(), String> {
+    pub fn remove(&self, _consent: Consent, trash: &mut Trash) -> std::result::Result<(), String> {
         for (path, hash) in &self.frames {
             if hash_file(path).ok().as_ref() != Some(hash) {
                 return Err(format!("{} changed or is unavailable", path.display()));
             }
         }
         let path = &self.original.path;
-        let before = Stamp::of(path);
-        let unchanged = before.is_some()
-            && hash_file(path).ok().as_ref() == Some(&self.original.content_hash)
-            && Stamp::of(path) == before;
-        if !unchanged {
+        if !is_unchanged(path, &self.original.identity) {
             return Err("the original changed or is unavailable".into());
         }
-        send_to_trash(path, trash)
+        trash.take(path)
     }
 }
 
@@ -220,7 +192,7 @@ pub fn remove_bursts(
     catalog: &Catalog,
     bursts: &[BurstOriginal],
     consent: Consent,
-    trash: Trash,
+    trash: &mut Trash,
 ) -> BurstRemovalReport {
     let mut report = BurstRemovalReport::default();
     for burst in bursts {
@@ -236,23 +208,4 @@ pub fn remove_bursts(
 /// The provenance key an extracted frame carries in the catalog.
 pub(crate) fn roll_origin(container_hash: &str, frame: u32) -> String {
     format!("{container_hash}:{frame}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_that_could_not_be_restored_never_reaches_the_trash() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.arw");
-        std::fs::write(&path, b"photo").unwrap();
-        let refused = send_if(&|_| Err("bin is off".into()), &path, &|_| {
-            panic!("the Trash was called")
-        });
-        assert_eq!(refused, Err("bin is off".to_string()));
-        assert!(path.exists());
-        let erase = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
-        assert_eq!(send_if(&|_| Ok(()), &path, &erase), Ok(()));
-    }
 }

@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 
+use rpe_catalog::recycle_bin::{RecycleBins, SystemBins, TrashDecides};
 use rpe_catalog::{
-    BurstOriginal, BurstRemoval, BurstRemovalReport, Catalog, Consent, DeletionReport,
+    AssetId, BurstOriginal, BurstRemoval, BurstRemovalReport, Catalog, Consent, DeletionReport,
+    Trash,
 };
 
 pub const TRASH: &str = if cfg!(windows) {
@@ -18,22 +20,94 @@ pub const TRASH: &str = if cfg!(windows) {
 
 type SendFn = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
 
-/// Where deleted files go. Tests replace it, so they never touch the real one.
+/// Where deleted files go, and the Recycle Bin settings to respect. Tests
+/// replace both, so they neither touch nor depend on the real ones.
 #[derive(Clone)]
-pub struct TrashSink(pub Arc<SendFn>);
+pub struct TrashSink {
+    pub send: Arc<SendFn>,
+    pub bins: Arc<dyn RecycleBins + Send + Sync>,
+}
 
-impl Default for TrashSink {
-    fn default() -> Self {
-        Self(Arc::new(|path| {
-            // A test that forgets to supply its own must not delete for real.
-            if cfg!(test) {
-                return Err("no Trash in tests".into());
-            }
-            crate::move_to_trash(path).map_err(|e| e.to_string())
-        }))
+impl TrashSink {
+    /// The Trash for one batch of files.
+    fn batch(self) -> Trash<'static> {
+        Trash::with_bins(move |path| (self.send)(path), self.bins)
     }
 }
 
+impl Default for TrashSink {
+    fn default() -> Self {
+        // A test that forgets to supply its own must not delete for real.
+        if cfg!(test) {
+            return Self {
+                send: Arc::new(|_| Err("no Trash in tests".into())),
+                bins: Arc::new(TrashDecides),
+            };
+        }
+        Self {
+            send: Arc::new(|path| crate::move_to_trash(path).map_err(|e| e.to_string())),
+            bins: Arc::new(SystemBins),
+        }
+    }
+}
+
+/// Delete from Disk. Every file is read again first and Windows can be slow to
+/// answer about its Recycle Bin, so a worker does it on a connection of its own.
+#[derive(Default)]
+pub struct DiskDeletion {
+    running: Option<Receiver<DeletionReport>>,
+}
+
+impl DiskDeletion {
+    /// On an error nothing was deleted.
+    pub fn start(
+        &mut self,
+        catalog: &Catalog,
+        ids: Vec<AssetId>,
+        ctx: &egui::Context,
+        trash: TrashSink,
+    ) -> Result<(), String> {
+        let worker = rpe_catalog::management::connect_again(catalog).map_err(|e| e.to_string())?;
+        let (tx, rx) = mpsc::channel();
+        self.running = Some(rx);
+        let Some(own) = worker else {
+            // An in-memory catalog cannot be opened twice.
+            let _ = tx.send(rpe_catalog::delete_from_disk(
+                catalog,
+                &ids,
+                &mut trash.batch(),
+            ));
+            return Ok(());
+        };
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let report = rpe_catalog::delete_from_disk(&own, &ids, &mut trash.batch());
+            let _ = tx.send(report);
+            ctx.request_repaint();
+        });
+        Ok(())
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// The outcome, once. `Err` if the worker died part-way.
+    pub fn poll(&mut self) -> Option<Result<DeletionReport, String>> {
+        let outcome = finished(&mut self.running)?;
+        Some(outcome.ok_or_else(|| "Could not finish deleting photos from disk".into()))
+    }
+}
+
+/// `None` while the worker runs, `Some(None)` if it died without a result.
+fn finished<T>(running: &mut Option<Receiver<T>>) -> Option<Option<T>> {
+    let outcome = running.as_ref()?.try_recv();
+    if matches!(outcome, Err(TryRecvError::Empty)) {
+        return None;
+    }
+    *running = None;
+    Some(outcome.ok())
+}
 /// The offer to remove original bursts after their frames were extracted.
 /// Nothing is removed unless [`Self::accept`] is called.
 #[derive(Default)]
@@ -85,9 +159,10 @@ impl BurstCleanup {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let mut report = BurstRemovalReport::default();
+            let mut trash = trash.batch();
             for (path, ready) in bursts {
                 let consent = Consent::given_by_user();
-                match ready.and_then(|burst| burst.remove(consent, &*trash.0)) {
+                match ready.and_then(|burst| burst.remove(consent, &mut trash)) {
                     Ok(()) => report.removed.push(path),
                     Err(reason) => report.kept.push((path, reason)),
                 }
@@ -99,14 +174,9 @@ impl BurstCleanup {
 
     /// The status line for a removal that just ended.
     pub fn poll(&mut self) -> Option<String> {
-        let outcome = self.running.as_ref()?.try_recv();
-        if matches!(outcome, Err(TryRecvError::Empty)) {
-            return None;
-        }
-        self.running = None;
-        Some(match outcome {
-            Ok(report) => burst_status(&report),
-            Err(_) => format!("Could not finish moving original bursts to the {TRASH}"),
+        Some(match finished(&mut self.running)? {
+            Some(report) => burst_status(&report),
+            None => format!("Could not finish moving original bursts to the {TRASH}"),
         })
     }
 }

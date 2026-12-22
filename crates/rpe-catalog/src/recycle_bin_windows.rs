@@ -6,7 +6,7 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
-use super::{Bin, Settings};
+use super::{Bin, BinSettings};
 
 const CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
 const LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
@@ -84,7 +84,7 @@ extern "system" {
 }
 
 /// `None` when the drive is not a fixed disk and so has no Recycle Bin.
-pub(super) fn settings(path: &Path) -> io::Result<Option<Settings>> {
+pub(super) fn settings(path: &Path) -> io::Result<Option<BinSettings>> {
     const DRIVE_FIXED: u32 = 3;
     let path = real_path(path)?;
     let file = wide(path.as_os_str());
@@ -106,14 +106,6 @@ pub(super) fn settings(path: &Path) -> io::Result<Option<Settings>> {
         .ok_or(io::ErrorKind::InvalidData)?;
     let mut drive_bytes = 0;
     ok(unsafe { GetDiskFreeSpaceExW(root.as_ptr(), null_mut(), &mut drive_bytes, null_mut()) })?;
-    let mut usage = BinUsage {
-        struct_size: std::mem::size_of::<BinUsage>() as u32,
-        bytes: 0,
-        items: 0,
-    };
-    if unsafe { SHQueryRecycleBinW(root.as_ptr(), &mut usage) } < 0 {
-        return Err(io::ErrorKind::Other.into());
-    }
 
     let mut bins = vec![bin(&format!(r"{BIT_BUCKET}\Volume\{guid}"))?];
     let folders = format!(r"{BIT_BUCKET}\KnownFolder");
@@ -127,13 +119,27 @@ pub(super) fn settings(path: &Path) -> io::Result<Option<Settings>> {
     // honoured too, since refusing wrongly costs less than erasing wrongly.
     let user = dword(CURRENT_USER, POLICIES, "NoRecycleFiles")?;
     let machine = dword(LOCAL_MACHINE, POLICIES, "NoRecycleFiles")?;
-    Ok(Some(Settings {
+    Ok(Some(BinSettings {
+        volume: text(&root).into(),
         no_recycle_policy: user.max(machine),
         size_policy_percent: dword(CURRENT_USER, POLICIES, "RecycleBinSize")?,
         bins,
         drive_bytes,
-        used_bytes: usage.bytes.max(0) as u64,
     }))
+}
+
+/// Bytes in this person's bin on the drive with this root.
+pub(super) fn used_bytes(volume: &Path) -> io::Result<u64> {
+    let root = wide(volume.as_os_str());
+    let mut usage = BinUsage {
+        struct_size: std::mem::size_of::<BinUsage>() as u32,
+        bytes: 0,
+        items: 0,
+    };
+    if unsafe { SHQueryRecycleBinW(root.as_ptr(), &mut usage) } < 0 {
+        return Err(io::ErrorKind::Other.into());
+    }
+    Ok(usage.bytes.max(0) as u64)
 }
 
 /// The path with junctions and substituted drives in its folders resolved, as
@@ -277,6 +283,7 @@ mod tests {
         // The temp folder may be on a drive without a bin; reading must work.
         if let Some(found) = found {
             assert!(!found.bins.is_empty() && found.drive_bytes > 0);
+            used_bytes(&found.volume).unwrap();
         }
     }
 
@@ -298,6 +305,6 @@ mod tests {
 
     #[test]
     fn an_unreachable_share_is_refused() {
-        assert!(super::super::check(Path::new(r"\\nas.invalid\photos\a.arw")).is_err());
+        assert!(settings(Path::new(r"\\nas.invalid\photos\a.arw")).is_err());
     }
 }
