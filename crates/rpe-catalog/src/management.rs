@@ -1,5 +1,5 @@
 //! Catalog lifecycle operations for callers that must not create missing files.
-use crate::{Catalog, CatalogError, OpenReport, Result, MAX_READABLE_SCHEMA};
+use crate::{Catalog, CatalogError, OpenReport, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
@@ -11,9 +11,9 @@ pub fn open_scheduled(
     path: &Path,
     interval: Option<chrono::Duration>,
 ) -> Result<(Catalog, OpenReport)> {
+    validate(path)?;
     // Opening without CREATE closes the missing-file race before schema setup.
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    validate(path)?;
     let catalog = Catalog {
         conn,
         path: Some(path.to_path_buf()),
@@ -37,11 +37,8 @@ pub fn create_catalog(path: &Path) -> Result<(Catalog, OpenReport)> {
 
 /// Read-only validation: never creates, migrates or backs up the source.
 pub fn validate(path: &Path) -> Result<()> {
+    crate::compatibility::refuse_newer(path)?;
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version > MAX_READABLE_SCHEMA {
-        return Err(CatalogError::SchemaTooNew(version, MAX_READABLE_SCHEMA));
-    }
     let report = crate::integrity::check_quick(&conn)?;
     if !report.is_clean() {
         return Err(CatalogError::IntegrityFailed(report));
