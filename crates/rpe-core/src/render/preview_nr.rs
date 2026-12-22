@@ -351,6 +351,7 @@ pub fn prepare<'a>(
         denoise: None,
         ai_plate: None,
         highlight_cache: working.highlight_cache.clone(),
+        haze_cache: Default::default(),
         ..*working
     }))
 }

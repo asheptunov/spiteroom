@@ -287,9 +287,100 @@ fn scene_sampling_is_independent_of_worker_count_and_honors_cancellation() {
         };
         let pipeline = DisplayPipeline::new(&raw, &s, &cpu).unwrap();
         assert!(Pass::prepare(&head, &raw, &s, &pipeline, Some(&stop)).is_none());
-        let render = || cpu.render_working(&head, &raw, &s, None).unwrap();
+        // Force each pool to perform its own measurement.
+        let render = || cpu.render_working(&head.clone(), &raw, &s, None).unwrap();
         assert_eq!(serial.install(render), parallel.install(render));
     }
+}
+
+#[test]
+fn drag_reuses_the_field_until_the_scene_inputs_change() {
+    let cpu = CpuRenderer::default();
+    let raw = synth_raw(177, 99, 4096, [1.; 4], None, |x, y| {
+        ((7 * x + 43 * y) % 3017) as u16
+    });
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let mut s = DevelopSettings {
+        dehaze: -70.,
+        scene_haze: true,
+        scene_dehaze: true,
+        ..edits()
+    };
+    let prepare = |s: &DevelopSettings| {
+        let pipeline = DisplayPipeline::new(&raw, s, &cpu).unwrap();
+        Pass::prepare(&head, &raw, s, &pipeline, None).unwrap()
+    };
+    let first = prepare(&s).unwrap();
+    s.dehaze = 0.;
+    assert!(prepare(&s).is_none());
+    let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+        start: [0.; 2],
+        end: [1.; 2],
+    });
+    mask.adjustments.dehaze = 80.;
+    s.masks.push(mask);
+    let positive = prepare(&s).unwrap();
+    assert!(Arc::ptr_eq(&first.field, &positive.field));
+    assert!(positive.mist.unwrap().removal.is_some());
+    s.dehaze = -35.;
+    s.scene_dehaze = false;
+    let saved = prepare(&s).unwrap();
+    assert!(Arc::ptr_eq(&first.field, &saved.field));
+    assert!(saved.mist.unwrap().removal.is_none());
+
+    let mut previous = saved.field;
+    let mut changed = |edit: &DevelopSettings| {
+        let current = prepare(edit).unwrap().field;
+        assert!(!Arc::ptr_eq(&previous, &current));
+        previous = current;
+    };
+    s.exposure = 0.5;
+    changed(&s);
+    s.contrast = 35.;
+    changed(&s);
+    s.white_balance = WhiteBalance::Custom {
+        temperature: 3500.,
+        tint: 20.,
+    };
+    changed(&s);
+    s.vibrance = -30.;
+    changed(&s);
+    s.color_grade.global.luma = -20.;
+    changed(&s);
+    s.set_profile(Profile::Linear);
+    changed(&s);
+    assert!(s.set_working_space(color::WorkingSpace::LinearProPhoto));
+    changed(&s);
+}
+
+#[test]
+fn cancellation_during_analysis_does_not_evict_the_last_complete_result() {
+    let cpu = CpuRenderer::default();
+    let raw = synth_raw(48, 48, 4096, [1.; 4], None, |_, _| 1000);
+    let s = edits();
+    let p = DisplayPipeline::new(&raw, &s, &cpu).unwrap();
+    let cache = Cache::default();
+    let stop = AtomicBool::new(false);
+    let (original, _) = cache
+        .resolve(&p, s.profile, false, None, || Some((scene(), None)))
+        .unwrap();
+    let mut next = DisplayPipeline::new(&raw, &s, &cpu).unwrap();
+    next.exposure_gain *= 2.;
+    let cancelled = cache.resolve(&next, s.profile, false, Some(&stop), || {
+        let field = scene();
+        stop.store(true, Ordering::Relaxed);
+        Some((field, None))
+    });
+    assert!(cancelled.is_none());
+    assert!(cache
+        .resolve(&p, s.profile, false, Some(&stop), || unreachable!())
+        .is_none());
+    let (after, _) = cache
+        .resolve(&p, s.profile, false, None, || unreachable!())
+        .unwrap();
+    assert!(Arc::ptr_eq(&original, &after));
 }
 
 #[test]

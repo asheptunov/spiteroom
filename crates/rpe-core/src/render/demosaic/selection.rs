@@ -118,6 +118,7 @@ impl WorkingImage {
                 full_dims: (width, height),
                 origin: (0., 0.),
                 highlight_cache: Default::default(),
+                haze_cache: Default::default(),
                 preview_filter: Default::default(),
                 denoise: None,
                 ai_plate: None,

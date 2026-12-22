@@ -1,8 +1,11 @@
 //! Whole-frame V2 Dehaze, sampled at the same sensor positions at every zoom.
 use super::*;
+use std::sync::Arc;
+mod cache;
 mod field;
 mod mist;
 mod removal;
+pub(super) use cache::Cache;
 use field::Field;
 use mist::Mist;
 
@@ -59,7 +62,6 @@ fn measure(
     raw: &DecodedRaw,
     pipeline: &DisplayPipeline,
     scene: bool,
-    clearing: bool,
     head: &WorkingImage,
     cancel: Option<&AtomicBool>,
 ) -> Option<(Field, Option<Mist>)> {
@@ -79,6 +81,11 @@ fn measure(
     };
     let mut samples = vec![[0.; 3]; nx * ny];
     let mut brightness = vec![0.; if scene { nx * ny } else { 0 }];
+    // Wide Linear needs the camera samples before matrix conversion.
+    // Other profiles can compute brightness from the field input while
+    // its independent atmospheric fit runs.
+    let wide = scene && pipeline.working_space == color::WorkingSpace::LinearProPhoto;
+    let luma = |[r, g, b]: [f32; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
     let row = |y: usize, pixels: &mut [[f32; 3]], light: &mut [f32]| {
         if is_cancelled(cancel) {
             return None;
@@ -90,14 +97,7 @@ fn measure(
             let linear = pipeline.linear_rgb(camera);
             *sample = linear;
             if !light.is_empty() {
-                // Match the global display pipeline before spatial adjustments.
-                // The wide path applies exposure after entering the working space.
-                let [r, g, b] = if pipeline.working_space == color::WorkingSpace::LinearProPhoto {
-                    pipeline.wide_pixel(head, (0, 0), camera, None, None, &[])
-                } else {
-                    pipeline.adjust(pipeline.finish_linear(linear, None))
-                };
-                light[x] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                light[x] = luma(pipeline.wide_pixel(head, (0, 0), camera, None, None, &[]));
             }
         }
         Some(())
@@ -105,7 +105,7 @@ fn measure(
     // Assign each sensor row a fixed slot. Scene statistics must not depend
     // on how the preview or export pool schedules its workers.
     let rows = samples.par_chunks_mut(nx).enumerate();
-    if scene {
+    if wide {
         rows.zip(brightness.par_chunks_mut(nx))
             .try_for_each(|((y, pixels), light)| row(y, pixels, light))?;
     } else {
@@ -118,15 +118,36 @@ fn measure(
     };
     let fit = || Field::fit(nx, ny, space.to_xyz_matrix()[1], &samples, cancel);
     if scene {
-        let (field, mist) = rayon::join(fit, || Mist::fit(brightness, clearing));
-        Some((field?, Some(mist)))
+        let estimate = || {
+            if !wide {
+                brightness
+                    .par_chunks_mut(nx)
+                    .zip(samples.par_chunks(nx))
+                    .try_for_each(|(light, row)| {
+                        if is_cancelled(cancel) {
+                            return None;
+                        }
+                        for (dst, &linear) in light.iter_mut().zip(row) {
+                            *dst = luma(pipeline.adjust(pipeline.finish_linear(linear, None)));
+                        }
+                        Some(())
+                    })?;
+            }
+            if is_cancelled(cancel) {
+                return None;
+            }
+            // Save both responses from this sort for drags through zero.
+            Some(Mist::fit(brightness, true))
+        };
+        let (field, mist) = rayon::join(fit, estimate);
+        Some((field?, Some(mist?)))
     } else {
         Some((fit()?, None))
     }
 }
 
 pub(super) struct Pass {
-    field: Field,
+    field: Arc<Field>,
     mist: Option<Mist>,
     origin: (f32, f32),
     scale: [f32; 2],
@@ -164,7 +185,19 @@ impl Pass {
                     .masks
                     .iter()
                     .any(|m| m.opacity > 0. && m.adjustments.dehaze > 0.));
-        let (field, mist) = measure(raw, pipeline, adding || clearing, clearing, head, cancel)?;
+        let scene = adding || clearing;
+        let (field, mut mist) =
+            head.haze_cache
+                .resolve(pipeline, settings.profile, scene, cancel, || {
+                    measure(raw, pipeline, scene, head, cancel)
+                })?;
+        // A saved negative-only scene response must keep its original
+        // positive curve even when global and local amounts disagree.
+        if !clearing {
+            if let Some(mist) = &mut mist {
+                mist.removal = None;
+            }
+        }
         Some(Some(Self {
             field,
             mist,

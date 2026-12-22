@@ -515,9 +515,11 @@ fn adaptive_dehaze_uses_the_bound_profile_in_preview_and_export() {
     let cpu = renderer(&raw);
     let params = RenderParams::full();
     let head = cpu.working_image(&raw, &params, None).unwrap();
-    for amount in [-55., 55.] {
+    for (amount, scene) in [(-55., false), (55., false), (-55., true), (55., true)] {
         let s = DevelopSettings {
             spatial_dehaze: true,
+            scene_haze: scene,
+            scene_dehaze: scene,
             dehaze: amount,
             ..edit()
         };
