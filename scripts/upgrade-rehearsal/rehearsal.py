@@ -262,7 +262,14 @@ def baseline(args):
 
 
 def files(folder):
-    return {str(p.relative_to(folder)): sha256(p) for p in sorted(folder.rglob("*")) if p.is_file()}
+    """Hashes of the catalog data. An empty write-ahead log and SQLite's -shm
+    index hold none, and come and go when anything reads the catalog."""
+    return {
+        str(p.relative_to(folder)): sha256(p)
+        for p in sorted(folder.rglob("*"))
+        if p.is_file() and not p.name.endswith("-shm")
+        and not (p.name.endswith("-wal") and p.stat().st_size == 0)
+    }
 
 
 def old_refuses(out, old, catalog, label):
@@ -271,7 +278,7 @@ def old_refuses(out, old, catalog, label):
         done = rpe(out, old, catalog, *command, expect_failure=True)
         check(done.returncode != 0 and "newer than" in done.stderr,
               f"{label}: 0.5.0 refuses `{' '.join(command)}`: {done.stderr.strip()[:300]}")
-    check(files(catalog.parent) == before, f"{label}: the refusals left every file byte-identical")
+    check(files(catalog.parent) == before, f"{label}: the refusals left the catalog and backups byte-identical")
 
 
 def premigration_backups(catalog):
