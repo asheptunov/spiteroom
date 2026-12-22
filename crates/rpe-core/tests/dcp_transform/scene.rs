@@ -212,3 +212,6 @@ fn profile_mapping_follows_local_adjustments_in_preview_and_zoom() {
         }
     }
 }
+
+#[path = "camera_boundary.rs"]
+mod camera_boundary;

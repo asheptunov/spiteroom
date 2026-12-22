@@ -13,6 +13,12 @@ fn dcp_camera_tone_gets_its_own_label_unless_the_profile_changes() {
         DevelopAction::Auto.describe(&old, &edit),
         ("profile", "Applied local camera profile".into())
     );
+    let mut saved = before.clone();
+    saved.dcp_camera_boundary = false;
+    assert_eq!(
+        DevelopAction::Auto.describe(&saved, &edit),
+        ("profile", "Applied local camera profile".into())
+    );
     edit.dcp_camera_tone = true;
     assert_eq!(
         DevelopAction::Auto.describe(&before, &edit),
