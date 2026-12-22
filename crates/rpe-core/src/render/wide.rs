@@ -247,17 +247,11 @@ fn render_trial(
         return Ok(None);
     };
     let head = matched.as_ref();
-    let mut request = std::borrow::Cow::Borrowed(settings);
-    if settings.ai_denoise.enabled {
-        if settings.ai_denoise.amount <= 0. {
-            request.to_mut().ai_denoise.enabled = false;
-        } else if head.ai_plate.is_none() {
-            return Err(CoreError::Decode(
-                "AI denoise requires a full-resolution plate".into(),
-            ));
-        }
+    if settings.ai_denoise.requested() && head.ai_plate.is_none() {
+        return Err(CoreError::Decode(
+            "AI denoise requires a full-resolution plate".into(),
+        ));
     }
-    let settings = request.as_ref();
     let Some(pipeline) = Pipeline::prepare(cpu, head, raw, settings, cancel)? else {
         return Ok(None);
     };

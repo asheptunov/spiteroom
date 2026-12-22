@@ -155,7 +155,7 @@ impl WorkingImage {
                 // Active AI only consumes camera RGB. At zero strength
                 // the manual fallback still needs the requested guide.
                 edge == selected(raw, settings)
-                    && ((settings.ai_denoise.enabled && settings.ai_denoise.amount > 0.)
+                    && (settings.ai_denoise.requested()
                         || sampling == guide_sampling(raw, &params, settings))
             }
         }

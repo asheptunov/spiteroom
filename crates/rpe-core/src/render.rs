@@ -2434,7 +2434,7 @@ fn ai_camera_pixel(
     let Some(plate) = &working.ai_plate else {
         return source;
     };
-    if !settings.ai_denoise.enabled {
+    if !settings.ai_denoise.requested() {
         return source;
     }
     let target = plate.sample(x, y);

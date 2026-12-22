@@ -466,6 +466,12 @@ fn proxy_generation_is_not_carried_through_unfinished_edits() {
     settings.ai_denoise.enabled = true;
     preview.update(&ctx, 1, 1, path, &settings, options(1100));
     assert_eq!(rx.try_recv().unwrap().window, None);
+    settings.ai_denoise.amount = 0.;
+    preview.update(&ctx, 1, 1, path, &settings, options(1100));
+    assert!(rx.try_recv().unwrap().window.is_some());
+    settings.ai_denoise.amount = 60.;
+    preview.update(&ctx, 1, 1, path, &settings, options(1100));
+    assert_eq!(rx.try_recv().unwrap().window, None);
     settings.ai_denoise.enabled = false;
     preview.update(&ctx, 1, 2, path, &settings, options(1100));
     assert_eq!(rx.try_recv().unwrap().window, None);

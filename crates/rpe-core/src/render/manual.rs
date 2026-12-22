@@ -74,7 +74,7 @@ pub(super) fn local_noise(settings: &DevelopSettings, mask: &Mask) -> (f32, f32,
 }
 
 pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -> usize {
-    if settings.process_version == ProcessVersion::V1 || settings.ai_denoise.enabled {
+    if settings.process_version == ProcessVersion::V1 || settings.ai_denoise.requested() {
         return 0;
     }
     let local = settings
@@ -127,7 +127,7 @@ impl<'a> ManualNr<'a> {
         if is_cancelled(cancel) {
             return None;
         }
-        if settings.ai_denoise.enabled {
+        if settings.ai_denoise.requested() {
             return Some(None);
         }
         let Some(planes) = head.denoise.as_ref() else {

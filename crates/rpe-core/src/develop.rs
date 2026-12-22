@@ -265,6 +265,14 @@ pub struct AiDenoise {
     pub amount: f32,
 }
 
+impl AiDenoise {
+    /// At zero strength, keep the switch on but render with manual noise
+    /// reduction. Only a positive blend needs an AI plate.
+    pub fn requested(self) -> bool {
+        self.enabled && self.amount > 0.
+    }
+}
+
 fn default_ai_denoise_amount() -> f32 {
     50.0
 }
@@ -1440,7 +1448,7 @@ impl DevelopSettings {
     pub fn uses_edge_demosaic(&self) -> bool {
         self.process_version == ProcessVersion::V2
             && self.edge_demosaic
-            && !(self.ai_denoise.enabled && self.ai_denoise.amount > 0.)
+            && !self.ai_denoise.requested()
     }
 
     /// An explicit reconstruction change selects its current Color guide and Fit preview.
