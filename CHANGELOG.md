@@ -24,6 +24,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: With the V2 Camera profile, turn on Smooth Vibrance for gentler color boosts across the photo or inside a mask.
 - Develop: Turn on Preserve hue to keep an imported camera profile’s hues when applying Camera tone.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
+- Library: Use Rename photo in a photo’s right-click menu to rename the file with its matching XMP sidecar, and undo it from the Library.
 
 ### Changed
 
@@ -50,7 +51,6 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
 - Library: If a catalog can’t open, recovery options now stay above the error details, and you can see how many photos a backup holds before restoring it.
-- Library: Renaming a photo also renames its XMP sidecar, and an interrupted rename is finished or undone the next time the catalog opens.
 
 ### Fixed
 
@@ -72,7 +72,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Keyboard shortcuts no longer change the photo behind an open dialog, and Undo in Classic UI's Library now reverses tag changes.
 - Library: Thumbnails now show your edits, every frame in a burst file opens and exports correctly, and exports no longer overwrite files without asking.
 - Library: Delete from Disk now keeps a photo file if its contents have changed since you imported it, including when another photo has taken its filename.
-- Performance: Spiteroom now rests when idle instead of redrawing continuously, and thumbnails and comparison views keep working after failed image decodes.
+- Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
 
 ## 0.5.0 - 2026-12-05
 

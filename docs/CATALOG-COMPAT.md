@@ -215,8 +215,9 @@ at another file that took its name. `rename::dismiss` drops a record on request.
 
 The record is a file and not a table for these reasons:
 
-- `SCHEMA_VERSION` is unchanged, so earlier builds can still open the catalog.
-  They ignore the folder. The next build that knows about it finishes the work.
+- `SCHEMA_VERSION` is unchanged, so earlier builds that read format 8 can still
+  open the catalog. They ignore the folder. The next build that knows about it
+  finishes the work.
 - Restoring a backup cannot bring back a finished rename or lose an unfinished
   one, since the record describes files on disk and not catalog contents.
 

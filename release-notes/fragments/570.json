@@ -4,6 +4,8 @@
   "section": "Fixed",
   "area": "Performance",
   "surface": "app",
-  "platforms": ["all"],
-  "summary": "Spiteroom now rests when idle instead of redrawing continuously, and thumbnails and comparison views keep working after failed image decodes."
+  "platforms": [
+    "all"
+  ],
+  "summary": "Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing."
 }
