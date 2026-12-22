@@ -77,10 +77,13 @@ fn sparse_contacts_do_not_switch_the_whole_block_to_the_donor_color() {
             // Saved V2 recipes keep the original two-donor transition.
             let old = render(&plate, ds, None, Rev::LocalContrastV2);
             assert!(green(&old, ds, 186).abs_diff(green(&old, ds, 312)) >= 20);
-            let value = |n: usize| green(&out, ds, 126 * n + 60);
-            assert!(value(1).abs_diff(value(2)) <= 4);
-            assert!(value(0) > value(8) + 16);
-            assert!((1..=8).all(|n| value(n - 1).abs_diff(value(n)) <= 10));
+            // V8 adjusts the gain at conflicting edges but uses the same donors.
+            for image in [out, render(&plate, ds, None, Rev::LocalContrastV8)] {
+                let value = |n: usize| green(&image, ds, 126 * n + 60);
+                assert!(value(1).abs_diff(value(2)) <= 4);
+                assert!(value(0) > value(8) + 16);
+                assert!((1..=8).all(|n| value(n - 1).abs_diff(value(n)) <= 10));
+            }
         }
     }
 }

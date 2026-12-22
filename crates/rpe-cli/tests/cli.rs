@@ -235,7 +235,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().uses_local_tone());
     assert_eq!(
         settings().adaptive_tone_version,
-        rpe_core::AdaptiveToneVersion::LocalContrastV7
+        rpe_core::AdaptiveToneVersion::LocalContrastV8
     );
     expected.edge_demosaic = true;
     rpe_core::develop::set_spatial_dehaze(&mut expected, true);
@@ -277,6 +277,10 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .stdout(predicate::str::contains("Reduce highlight casts on"));
     let mut full = expected.clone();
     assert!(full.set_fixed_recovery(true));
+    assert_eq!(
+        full.adaptive_tone_version,
+        rpe_core::AdaptiveToneVersion::FixedRecoveryV8
+    );
     assert_eq!(settings(), full);
     set()
         .args(["--reduce-highlight-casts", "false"])
@@ -311,6 +315,8 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         Rev::LocalContrastV4,
         Rev::LocalContrastV5,
         Rev::LocalContrastV6,
+        Rev::LocalContrastV7,
+        Rev::FixedRecovery,
     ] {
         expected.exposure = 0.;
         expected.adaptive_tone_version = revision;
@@ -320,11 +326,28 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
             cat.commit_develop(version, &expected, rpe_catalog::DevelopAction::Auto)
                 .unwrap();
         }
-        set()
-            .args(["--reduce-highlight-casts", "true"])
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains("older adjustment"));
+        if matches!(revision, Rev::LocalContrastV7 | Rev::FixedRecovery) {
+            for enabled in [true, false, revision == Rev::FixedRecovery] {
+                set()
+                    .args(["--reduce-highlight-casts", &enabled.to_string()])
+                    .assert()
+                    .success();
+                assert_eq!(
+                    settings().adaptive_tone_version,
+                    if enabled {
+                        Rev::FixedRecovery
+                    } else {
+                        Rev::LocalContrastV7
+                    }
+                );
+            }
+        } else {
+            set()
+                .args(["--reduce-highlight-casts", "true"])
+                .assert()
+                .failure()
+                .stderr(predicate::str::contains("older adjustment"));
+        }
         assert_eq!(settings(), expected);
         set()
             .args([

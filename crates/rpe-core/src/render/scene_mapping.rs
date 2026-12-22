@@ -74,6 +74,8 @@ impl Analysis {
             | Revision::LocalContrastV5
             | Revision::LocalContrastV6
             | Revision::LocalContrastV7
+            | Revision::LocalContrastV8
+            | Revision::FixedRecoveryV8
             | Revision::FixedRecovery => &self.weighted_plan,
         };
         if let Some(plan) = cache.get() {
@@ -193,10 +195,7 @@ impl<'a> Mapping<'a> {
                 raw,
                 &analysis.field,
                 curve,
-                matches!(
-                    s.adaptive_tone_version,
-                    Revision::LocalContrastV7 | Revision::FixedRecovery
-                ),
+                s,
                 cancel,
             )?)
         } else {
