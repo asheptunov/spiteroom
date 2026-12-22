@@ -87,6 +87,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             sharpen_before_output: true,
             limit_color_spread: true,
             smooth_color_steps: true,
+            smooth_edge_support: true,
             limit_edge_tint: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
@@ -117,6 +118,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             sharpen_before_output: true,
             limit_color_spread: true,
             smooth_color_steps: true,
+            smooth_edge_support: true,
             limit_edge_tint: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
@@ -154,6 +156,29 @@ fn only_a_local_noise_edit_updates_old_v2_mask_compositing() {
     restored.reset();
     assert!(!restored.limit_color_spread);
     assert!(!restored.smooth_color_steps);
+}
+
+#[test]
+fn only_a_fresh_v2_upgrade_enables_smooth_color_edge_support() {
+    let mut s = DevelopSettings::default();
+    assert!(!s.to_json().unwrap().contains("smooth_edge_support"));
+    assert!(s.upgrade_process());
+    assert!(s.smooth_edge_support);
+    s.reset();
+    assert!(s.smooth_edge_support);
+
+    // Existing V2 with all preceding Color revisions active, including
+    // the correction for strong Color. No slider or mask changes its default.
+    s.smooth_edge_support = false;
+    let saved = s.to_json().unwrap();
+    assert!(!saved.contains("smooth_edge_support"));
+    let mut old = DevelopSettings::from_json(&saved).unwrap();
+    assert!(!old.upgrade_process());
+    old.mark_color_nr_edit();
+    rpe_core::develop::use_current_noise_filters(&mut old);
+    assert!(!old.smooth_edge_support && old.limit_edge_tint);
+    old.reset();
+    assert_eq!(old, s);
 }
 
 #[test]

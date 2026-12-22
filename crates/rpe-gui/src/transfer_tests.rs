@@ -406,6 +406,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
             sharpen_before_output: true,
             limit_color_spread: true,
             smooth_color_steps: true,
+            smooth_edge_support: true,
             limit_edge_tint: true,
             normalize_short_neutral: true,
             profile_xy_white: true,

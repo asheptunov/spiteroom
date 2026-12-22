@@ -15,6 +15,7 @@ pub(crate) struct Tuning {
     pub smoothness: f32,
     pub filter: ColorFilter,
     limit_edge_tint: bool,
+    smooth_edge_support: bool,
     protect_fringes: bool,
     protect_points: bool,
 }
@@ -34,6 +35,7 @@ impl Tuning {
             variance: (-2. * normalize(settings.color_detail)).exp2(),
             smoothness: normalize(settings.color_smoothness),
             limit_edge_tint: settings.limit_edge_tint,
+            smooth_edge_support: settings.smooth_edge_support,
             filter: ColorFilter {
                 limit_spread: settings.process_version == ProcessVersion::V2
                     && settings.limit_color_spread,
@@ -121,6 +123,7 @@ pub(super) struct EdgeGuard {
     sensitivity: f32,
     fade: f32,
     tint_strength: f32,
+    smooth_edge_support: bool,
     // Only non-neutral Smoothness needs another pair for the Color 25 anchor.
     anchor: Option<Pair>,
     protect_fringes: bool,
@@ -144,6 +147,7 @@ impl DenoiseApply<'_> {
             guard.protect_fringes = tuning.protect_fringes;
             guard.protect_points = tuning.protect_points;
             if tuning.filter.smooth {
+                guard.smooth_edge_support = tuning.smooth_edge_support;
                 // Transition over approximately one default radius step.
                 guard.fade = ((pass.color_amount - 25.) / 8.).clamp(0., 1.);
                 if tuning.limit_edge_tint {
@@ -151,7 +155,11 @@ impl DenoiseApply<'_> {
                     guard.tint_strength =
                         guard.fade * (1. - crate::render::smoothstep(2., 8., guard.sensitivity));
                 }
-                if guard.fade > 0. && guard.fade < 1. && tuning.smoothness != 0. {
+                if !guard.smooth_edge_support
+                    && guard.fade > 0.
+                    && guard.fade < 1.
+                    && tuning.smoothness != 0.
+                {
                     let p = pass.planes;
                     guard.anchor = Some(tuning.blend_scales(
                         p,
@@ -187,6 +195,7 @@ impl DenoiseApply<'_> {
             sensitivity,
             fade: 0.,
             tint_strength: 0.,
+            smooth_edge_support: false,
             anchor: None,
             protect_fringes: false,
             protect_points: false,

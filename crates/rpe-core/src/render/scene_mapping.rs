@@ -276,6 +276,10 @@ mod masks;
 pub(super) use masks::{combine_masks, MaskTone};
 
 #[cfg(test)]
+#[path = "color_support_tests.rs"]
+mod color_support;
+
+#[cfg(test)]
 mod tests {
     use super::roll_off;
 

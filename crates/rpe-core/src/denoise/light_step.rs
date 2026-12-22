@@ -27,14 +27,24 @@ impl EdgeGuard {
         // source, require stronger evidence before replacing its denoised
         // color with a much smaller neighborhood.
         let floor = (self.sensitivity / 16.).clamp(0.1, 3.) * noise;
-        let same_light = d2(p.y[k], l) < threshold;
-        let anchored = self.fade > 0. && self.fade < 1.;
-        if self.fade == 0. && drift < floor && same_light {
+        let light = d2(p.y[k], l);
+        let same_light = light < threshold;
+        let smooth = self.smooth_edge_support;
+        let anchored = !smooth && self.fade > 0. && self.fade < 1.;
+        // Either a drifting color prediction or a block on the other side
+        // of the step can justify a correction. A tiny sensor change must
+        // not switch the entire correction on. Tint has its own evidence.
+        if smooth {
+            if self.tint_strength == 0. && drift <= 0.15 * floor && light <= 0.35 * threshold {
+                return None;
+            }
+        } else if self.fade == 0. && drift < floor && same_light {
             return None;
         }
         // A strong Color amount can spread a cast well beyond the
         // immediate transition. Check coarse luminance around each scale.
-        let across = |radius: usize| {
+        let mut peak = 0.0_f32;
+        let mut across = |radius: usize| {
             let left = ix.saturating_sub(radius);
             let right = (ix + radius).min(p.qw - 1);
             let above = iy.saturating_sub(radius) * p.qw;
@@ -50,9 +60,15 @@ impl EdgeGuard {
                 below + right,
             ]
             .into_iter()
-            .any(|i| d2(p.y[i], l) > threshold)
+            .any(|i| {
+                let distance = d2(p.y[i], l);
+                peak = peak.max(distance);
+                distance > threshold
+            })
         };
-        if !across(2) && !across(5) && !across(10) && !across(16) {
+        // Stop as soon as the strongest possible evidence is reached.
+        let full = across(2) || across(5) || across(10) || across(16);
+        if !full && (!smooth || peak <= 0.5 * threshold) {
             return None;
         }
         let u = (x as f32 - 1.5) / SCALE as f32;
@@ -93,7 +109,7 @@ impl EdgeGuard {
             (delta, weight)
         };
         let (delta, weight) = measure(target);
-        if self.fade == 0. {
+        if !smooth && self.fade == 0. {
             if weight <= 0. {
                 return None;
             }
@@ -104,7 +120,13 @@ impl EdgeGuard {
         // only as this one takes over. Reach full strength at the old
         // threshold. A block can straddle a saturated stripe and match
         // the diluted target even when its same-side neighbors agree.
-        let gate = if same_light {
+        let gate = if smooth {
+            smoothstep(0.15 * floor, floor, drift).max(smoothstep(
+                0.35 * threshold,
+                threshold,
+                light,
+            ))
+        } else if same_light {
             smoothstep(0., floor, drift)
         } else {
             1.
@@ -129,6 +151,11 @@ impl EdgeGuard {
                 let cap = bound / (motion + bound * bound).sqrt();
                 amount += self.tint_strength * cap * (confidence - amount);
             }
+        }
+        if smooth && !full {
+            // Reach full strength at the existing threshold so a reliable
+            // tint estimate is not weakened at noisy brightness edges.
+            amount *= smoothstep(0.5 * threshold, threshold, peak);
         }
         let mut remaining = 1. - amount;
         if anchored {

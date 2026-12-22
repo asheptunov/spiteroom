@@ -390,6 +390,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             sharpen_before_output: true,
             limit_color_spread: true,
             smooth_color_steps: true,
+            smooth_edge_support: true,
             limit_edge_tint: true,
             normalize_short_neutral: true,
             profile_xy_white: true,

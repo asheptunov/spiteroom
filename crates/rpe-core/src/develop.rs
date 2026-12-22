@@ -1128,6 +1128,10 @@ pub struct DevelopSettings {
     /// Saved V2 recipes retain their choice through all later NR edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_color_steps: bool,
+    /// Fade between the two native edge estimates at every Color amount.
+    /// Only a process upgrade may change the response at the default Color 25.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_edge_support: bool,
     /// Check broad color casts against nearby samples on the same side of
     /// a brightness edge. Older continuous Color edits opt in on adjustment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1234,6 +1238,7 @@ impl Default for DevelopSettings {
             align_xtrans_color: false,
             limit_color_spread: false,
             smooth_color_steps: false,
+            smooth_edge_support: false,
             limit_edge_tint: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
@@ -1309,6 +1314,7 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         align_xtrans_color: edit.align_xtrans_color,
         limit_color_spread: edit.limit_color_spread,
         smooth_color_steps: edit.smooth_color_steps,
+        smooth_edge_support: edit.smooth_edge_support,
         limit_edge_tint: edit.limit_edge_tint,
         smooth_mottling: edit.smooth_mottling,
         smooth_bayer_shadows: edit.smooth_bayer_shadows,
@@ -1433,6 +1439,7 @@ impl DevelopSettings {
                 self.sharpen_before_output = true;
                 self.limit_color_spread = true;
                 self.smooth_color_steps = true;
+                self.smooth_edge_support = true;
                 use_current_noise_filters(self);
                 true
             }

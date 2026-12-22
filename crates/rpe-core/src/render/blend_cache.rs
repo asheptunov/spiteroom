@@ -21,7 +21,7 @@ struct Key {
     iso: Option<u32>,
     wb: [u32; 4],
     calibration: [u32; 3],
-    flags: [bool; 10],
+    flags: [bool; 11],
 }
 impl Key {
     fn new(raw: &DecodedRaw, s: &DevelopSettings, calib: &Calibration) -> Self {
@@ -46,6 +46,7 @@ impl Key {
                 s.preserve_point_colors,
                 s.limit_color_spread,
                 s.smooth_color_steps,
+                s.smooth_edge_support,
                 s.limit_edge_tint,
             ],
         }
@@ -207,7 +208,10 @@ mod tests {
         let signed = get(&edit, &calibration);
         assert!(!Arc::ptr_eq(&changed, &signed));
         edit.smooth_color_steps = !edit.smooth_color_steps;
-        assert!(!Arc::ptr_eq(&signed, &get(&edit, &calibration)));
+        let smooth = get(&edit, &calibration);
+        assert!(!Arc::ptr_eq(&signed, &smooth));
+        edit.smooth_edge_support = !edit.smooth_edge_support;
+        assert!(!Arc::ptr_eq(&smooth, &get(&edit, &calibration)));
         edit.ai_denoise.enabled = true;
         assert!(cache
             .prepare(&head, &raw, &edit, &calibration, None)
