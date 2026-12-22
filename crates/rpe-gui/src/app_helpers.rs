@@ -12,7 +12,7 @@ pub(crate) fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool)
     let stopped = if cancelled { "import stopped — " } else { "" };
     let rolls = if report.rolls_detected > 0 {
         format!(
-            ", {} roll(s) → {} frame(s)",
+            ", {} roll(s) to {} frame(s)",
             report.rolls_detected, report.roll_frames_imported
         )
     } else {

@@ -150,7 +150,9 @@ fn real_model_worker_keeps_full_image_and_applies_latest_edits_when_configured()
     req.settings.exposure = 1.0;
     req.settings.ai_denoise.amount = 25.0;
     tx.send(req.clone()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(180);
+    // Only a hang should reach this. A worker that dies ends the wait at once,
+    // and one real inference can take minutes while other builds run.
+    let deadline = Instant::now() + Duration::from_secs(1800);
     let applied = loop {
         assert!(Instant::now() < deadline, "real worker did not finish AI");
         // There is no progress message within an individual inference.

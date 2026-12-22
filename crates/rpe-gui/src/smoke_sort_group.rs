@@ -643,9 +643,9 @@ fn toggle_collapse_via_header() {
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, app: &mut RpeApp| {
             let caret = if app.browse.is_collapsed("3 star") {
-                "▶"
+                "⏵"
             } else {
-                "▼"
+                "⏷"
             };
             if ui
                 .add(egui::Label::new(format!("{caret} 3 star (2)")).sense(egui::Sense::click()))
@@ -659,11 +659,11 @@ fn toggle_collapse_via_header() {
     harness.set_size(egui::vec2(720.0, 60.0));
     harness.run();
 
-    harness.get(By::new().label("▼ 3 star (2)")).click();
+    harness.get(By::new().label("⏷ 3 star (2)")).click();
     harness.run();
     assert!(harness.state().browse.is_collapsed("3 star"));
 
-    harness.get(By::new().label("▶ 3 star (2)")).click();
+    harness.get(By::new().label("⏵ 3 star (2)")).click();
     harness.run();
     assert!(!harness.state().browse.is_collapsed("3 star"));
 }

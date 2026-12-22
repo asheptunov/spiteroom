@@ -187,14 +187,14 @@ impl RpeApp {
                 // Reorder controls: ▲ moves a mask earlier (painted under), ▼
                 // later (painted on top). Disabled at the ends.
                 if ui
-                    .add_enabled(i > 0, egui::Button::new("▲").small())
+                    .add_enabled(i > 0, egui::Button::new("⏶").small())
                     .on_hover_text("Move up (apply earlier / under)")
                     .clicked()
                 {
                     *mask_action = Some(MaskAction::Move(i, i - 1));
                 }
                 if ui
-                    .add_enabled(i + 1 < count, egui::Button::new("▼").small())
+                    .add_enabled(i + 1 < count, egui::Button::new("⏷").small())
                     .on_hover_text("Move down (apply later / on top)")
                     .clicked()
                 {

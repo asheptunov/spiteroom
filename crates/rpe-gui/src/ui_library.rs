@@ -106,7 +106,7 @@ impl RpeApp {
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.assets.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label("Catalog is empty - choose File → Import… to add photos.");
+                    ui.label("Catalog is empty - choose File > Import… to add photos.");
                 });
                 return;
             }
@@ -147,7 +147,7 @@ impl RpeApp {
                 for (key, ids) in &sections {
                     let collapsed = self.browse.is_collapsed(key);
                     if self.browse.grouping().0.is_some() {
-                        let caret = if collapsed { "▶" } else { "▼" };
+                        let caret = if collapsed { "⏵" } else { "⏷" };
                         if ui
                             .add(
                                 egui::Label::new(
