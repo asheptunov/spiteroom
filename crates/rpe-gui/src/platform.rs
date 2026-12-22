@@ -237,9 +237,32 @@ pub fn pick_diagnostics_bundle(default_name: &str) -> Option<PathBuf> {
 
 /// Opens `url` in the platform's default browser (issue #180's "open release
 /// page" button). Uses the `open` crate, which shells out to each platform's
-/// native opener (`cmd /C start`, `open`, `xdg-open`) — no extra runtime deps.
+/// native opener (PowerShell `Start-Process`, `open`, `xdg-open`).
+///
+/// `url` comes from the update feed. Those openers also launch programs and
+/// local files, so only `http` and `https` links reach them (#451).
 pub fn open_url(url: &str) -> Result<(), String> {
-    open::that(url).map_err(|e| format!("failed to open {url}: {e}"))
+    open_url_with(url, |url| open::that(url))
+}
+
+fn open_url_with(
+    url: &str,
+    opener: impl FnOnce(&str) -> std::io::Result<()>,
+) -> Result<(), String> {
+    if !is_web_link(url) {
+        return Err("The release page address isn’t a web link.".to_owned());
+    }
+    opener(url).map_err(|e| format!("failed to open {url}: {e}"))
+}
+
+/// An `http(s)://host…` link with nothing an opener could split or read as a path.
+fn is_web_link(url: &str) -> bool {
+    let unsafe_char = |c: char| c.is_whitespace() || c.is_control() || c == '\\';
+    url.split_once("://").is_some_and(|(scheme, rest)| {
+        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            && !matches!(rest.chars().next(), None | Some('/' | '?' | '#'))
+            && !url.contains(unsafe_char)
+    })
 }
 
 /// Reveal `path` in the system file browser, selecting the file itself where
@@ -355,5 +378,61 @@ mod reveal_tests {
             assert_eq!(explorer_selection(input.as_ref()).unwrap(), expected);
         }
         assert!(explorer_selection(r#"H:\Photos\a"b.arw"#.as_ref()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod open_url_tests {
+    use super::open_url_with;
+
+    fn launched(url: &str) -> (bool, Result<(), String>) {
+        let mut launched = false;
+        let result = open_url_with(url, |_| {
+            launched = true;
+            Ok(())
+        });
+        (launched, result)
+    }
+
+    #[test]
+    fn open_url_launches_web_links() {
+        for url in [
+            "https://github.com/asheptunov/spiteroom/releases/tag/v1.2.3",
+            "HTTPS://github.com",
+            "http://127.0.0.1:9/releases?a=1&b=%20#top",
+        ] {
+            assert_eq!(launched(url), (true, Ok(())), "{url}");
+        }
+    }
+
+    #[test]
+    fn open_url_refuses_everything_else_before_launch() {
+        for url in [
+            "",
+            "file:///C:/Windows/System32/calc.exe",
+            r"C:\Windows\System32\calc.exe",
+            r"\\server\share\setup.exe",
+            "/Applications/Calculator.app",
+            "javascript:alert(1)",
+            "ms-settings:privacy",
+            "ftp://example.invalid/a",
+            "github.com/asheptunov",
+            "https:",
+            "https://",
+            "https:///etc/passwd",
+            "https://?a",
+            " https://github.com",
+            "https://github.com --proxy-server=example.invalid",
+            "https://github.com\n",
+            "https://github.com\0",
+            r"https://github.com\..\calc.exe",
+        ] {
+            let (launched, result) = launched(url);
+            assert!(!launched, "launched {url:?}");
+            assert_eq!(
+                result.unwrap_err(),
+                "The release page address isn’t a web link."
+            );
+        }
     }
 }
