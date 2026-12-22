@@ -1550,20 +1550,17 @@ impl GradePass {
 
 /// One local-adjustment mask resolved against a specific render: rasterized
 /// coverage plus the mask's adjustments compiled into apply-ready form.
-/// In the default space the tonal chain — exposure applied in linear light, then the shared
-/// [`ToneCurve`] — folds into a single display-domain LUT sampled exactly
-/// like the global one. (A linear gain commutes with the color matrix, so
-/// applying exposure here matches the global slider except where the
-/// highlight shoulder/clip engaged first.) Saturation/vibrance reuse
-/// [`ColorAdjust`] with the profile terms neutral: masks *scope* the global
-/// slider math, they never fork it.
+/// Earlier sRGB revisions put Exposure in the local display LUT. New
+/// Adaptive tone sums EV before the profile can clip bright channels.
+/// Saturation/vibrance reuse [`ColorAdjust`] with neutral profile terms.
 struct LocalPass<'a> {
     spatial_dehaze: f32,
     /// V2 wide Linear defers exposure until global and local light gains
     /// can be applied together, ahead of tone curves and the SDR boundary.
     linear_exposure: f32,
     scene: Option<scene_mapping::Mapping<'a>>,
-    tone_amounts: [f32; 2],
+    /// Highlights, Shadows and scene Exposure (EV) inside the mask.
+    tone_amounts: [f32; 3],
     /// `[0,1]` coverage per working pixel (see [`crate::mask`]).
     coverage: Vec<f32>,
     opacity: f32,
@@ -1637,13 +1634,8 @@ impl<'a> LocalPass<'a> {
         // not a local variant: it is a value-domain veil term plus a chroma
         // gain, so it folds into this LUT and into `ColorAdjust`'s already
         // parameterized `chroma_gain` exactly. Ordering matters for that
-        // equivalence — globally, exposure is a linear gain applied *before*
-        // the LUT and the LUT runs `look.tone → dehaze → slider tone`. Here
-        // default-space exposure is folded into the LUT's front. Wide
-        // Linear instead combines gains before the common tone pass. With
-        // the Linear profile there is no base look,
-        // so `exposure → dehaze → tone` reproduces the global order, and a
-        // full-coverage mask matches the global slider bit for bit.
+        // equivalence. Keep the earlier display-LUT order for saved
+        // edits. Wide Linear has its own gain and feather handling.
         let (dehaze, spatial_dehaze) = if settings.uses_spatial_dehaze() {
             (0., a.dehaze)
         } else {
@@ -1651,10 +1643,12 @@ impl<'a> LocalPass<'a> {
         };
         let dehaze_amount =
             (dehaze * Calibration::signed(calib.dehaze_strength, dehaze)).clamp(-0.9, 0.9);
-        let (exposure, linear_exposure) = if settings.uses_wide_linear() {
-            (0., 2.0f32.powf(a.exposure))
+        let (exposure, linear_exposure, scene_ev) = if settings.uses_wide_linear() {
+            (0., 2.0f32.powf(a.exposure), 0.)
+        } else if combine && settings.adaptive_tone_version.scene_exposure() {
+            (0., 1., a.exposure)
         } else {
-            (a.exposure, 1.)
+            (a.exposure, 1., 0.)
         };
         let lut = (exposure != 0.0 || tone.is_some() || dehaze_amount != 0.0).then(|| {
             let gain = 2.0f32.powf(exposure);
@@ -1722,7 +1716,7 @@ impl<'a> LocalPass<'a> {
             spatial_dehaze,
             linear_exposure,
             scene,
-            tone_amounts: [a.highlights, a.shadows],
+            tone_amounts: [a.highlights, a.shadows, scene_ev],
             coverage: early.unwrap_or_else(resolve),
             opacity,
             wb: (a.temp != 0.0 || a.tint != 0.0).then(|| local_wb_gains(a.temp, a.tint)),
@@ -2159,11 +2153,18 @@ impl DecodedRaw {
     /// any monochrome compensation, once. Linear bypasses the entire look.
     /// File compensation never changes the user's slider or sensor samples.
     pub fn v2_exposure_gain(&self, settings: &DevelopSettings, profile_ev: f32) -> f32 {
-        let base = match settings.profile {
-            // The DCP transform applies its own file and profile compensation.
-            Profile::Linear | Profile::Dcp(_) => return 2.0f32.powf(settings.exposure),
-            Profile::Camera | Profile::Monochrome => profile_ev + settings.exposure,
+        let look_ev = match settings.profile {
+            Profile::Linear | Profile::Dcp(_) => 0.,
+            Profile::Camera | Profile::Monochrome => profile_ev,
         };
+        self.display_gain(settings.profile, look_ev + settings.exposure)
+    }
+
+    fn display_gain(&self, profile: Profile, base: f32) -> f32 {
+        // Linear bypasses compensation and DCP applies its own file gain.
+        if matches!(profile, Profile::Linear | Profile::Dcp(_)) {
+            return 2.0f32.powf(base);
+        }
         if let Some(ev) = self.dng_baseline_ev {
             let gain = 2.0f32.powf(base + ev);
             // An extreme signed rational can overflow or underflow the
@@ -2451,6 +2452,7 @@ struct DisplayPipeline<'a> {
     short_gains: Option<[f32; 3]>,
     wb: [f32; 3],
     exposure_gain: f32,
+    look_ev: f32,
     working_space: color::WorkingSpace,
     cam2rgb: [[f32; 3]; 3],
     shoulder: [f32; 2],
@@ -2541,13 +2543,14 @@ impl<'a> DisplayPipeline<'a> {
         let dehaze_amount =
             (dehaze * Calibration::signed(calib.dehaze_strength, dehaze)).clamp(-0.9, 0.9);
         let base_chroma = look.chroma * (1.0 + calib.dehaze_chroma * dehaze);
+        let look_ev = if camera_tone {
+            calib.base_exposure_ev
+        } else {
+            look.exposure_ev
+        };
         let exposure_gain = match settings.process_version {
-            ProcessVersion::V1 => 2.0f32.powf(look.exposure_ev + settings.exposure),
-            // The DCP transform already owns file and profile compensation.
-            ProcessVersion::V2 if camera_tone => {
-                2.0f32.powf(calib.base_exposure_ev + settings.exposure)
-            }
-            ProcessVersion::V2 => raw.v2_exposure_gain(settings, look.exposure_ev),
+            ProcessVersion::V1 => 2.0f32.powf(look_ev + settings.exposure),
+            ProcessVersion::V2 => raw.display_gain(settings.profile, look_ev + settings.exposure),
         };
         // Camera and Monochrome stay in their calibrated sRGB primaries.
         let working_space = if settings.uses_wide_linear() {
@@ -2603,6 +2606,7 @@ impl<'a> DisplayPipeline<'a> {
             short_gains: normalized.map(|white| white.gains),
             wb,
             exposure_gain,
+            look_ev,
             working_space,
             cam2rgb,
             shoulder: look.shoulder,
@@ -2620,15 +2624,20 @@ impl<'a> DisplayPipeline<'a> {
 
     #[inline]
     fn linear_rgb(&self, camera: [f32; 3]) -> [f32; 3] {
+        self.linear_at_gain(camera, self.exposure_gain)
+    }
+
+    #[inline]
+    fn linear_at_gain(&self, camera: [f32; 3], gain: f32) -> [f32; 3] {
         if let Some(dcp) = &self.dcp {
-            return dcp.linear_with_gain(camera, self.exposure_gain);
+            return dcp.linear_with_gain(camera, gain);
         }
         // Wide Linear measures atmospheric light before exposure so a masked
         // EV change and a global EV change can use the same source field.
         let gain = if self.working_space == color::WorkingSpace::LinearProPhoto {
             1.
         } else {
-            self.exposure_gain
+            gain
         };
         let linear = [
             camera[0] * self.wb[0] * gain,
@@ -2669,8 +2678,21 @@ impl<'a> DisplayPipeline<'a> {
         scene: Option<&scene_mapping::Mapping>,
         haze: Option<haze::Sample<'_>>,
     ) -> [f32; 3] {
+        self.apply_at_gain(x, y, camera, scene, haze, self.exposure_gain)
+    }
+
+    #[inline]
+    fn apply_at_gain(
+        &self,
+        x: usize,
+        y: usize,
+        camera: [f32; 3],
+        scene: Option<&scene_mapping::Mapping>,
+        haze: Option<haze::Sample<'_>>,
+        gain: f32,
+    ) -> [f32; 3] {
         let camera = scene.map_or(camera, |s| s.apply(x, y, camera));
-        let rgb = self.linear_rgb(camera);
+        let rgb = self.linear_at_gain(camera, gain);
         let linear = haze.map_or(rgb, |h| h.linear(rgb));
         let display = self.adjust(self.finish_linear(linear, scene));
         haze.map_or(display, |h| h.display(display))
@@ -2800,17 +2822,25 @@ fn render_prepared(
             return pipeline.apply(ox, oy, cam, scene.as_ref(), sample);
         }
         let develop = |cam| {
-            let draw = |mapping: Option<&scene_mapping::Mapping>| {
+            let draw = |mapping: Option<&scene_mapping::Mapping>, local_ev: f32| {
                 if wide {
                     pipeline.wide_pixel(working, (ox, oy), cam, mapping, sample, locals)
                 } else {
-                    pipeline.apply(ox, oy, cam, mapping, sample)
+                    let gain = if local_ev == 0. {
+                        pipeline.exposure_gain
+                    } else {
+                        // Sum stops first, so equal and opposite edits leave
+                        // even the calibrated gain and DNG baseline intact.
+                        let ev = (settings.exposure + local_ev).clamp(-32., 32.);
+                        raw.display_gain(settings.profile, pipeline.look_ev + ev)
+                    };
+                    pipeline.apply_at_gain(ox, oy, cam, mapping, sample, gain)
                 }
             };
             if let Some(masks) = &masks {
                 masks.render(oy * out_w + ox, raw, settings, draw)
             } else {
-                draw(scene.as_ref())
+                draw(scene.as_ref(), 0.)
             }
         };
         let global = develop(cam);

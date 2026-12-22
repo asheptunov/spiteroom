@@ -96,6 +96,8 @@ impl Analysis {
             | Revision::LocalContrastV8
             | Revision::LocalContrastV9
             | Revision::FixedRecoveryV9
+            | Revision::LocalContrastV10
+            | Revision::FixedRecoveryV10
             | Revision::FixedRecoveryV8
             | Revision::FixedRecovery => &self.weighted_plan,
         };
@@ -189,7 +191,10 @@ impl<'a> Mapping<'a> {
         // The grid estimates color in 6 × 6 cells on either sensor pattern.
         // Older revisions and other CFA periods retain their original plans.
         let grid = if use_donors
-            && s.adaptive_tone_version == Revision::LocalContrastV9
+            && matches!(
+                s.adaptive_tone_version,
+                Revision::LocalContrastV9 | Revision::LocalContrastV10
+            )
             && matches!(raw.metadata.cfa_dims(), (2, 2) | (6, 6))
         {
             Some(analysis.grid(head, raw, cancel)?)

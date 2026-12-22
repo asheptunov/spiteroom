@@ -33,6 +33,7 @@ impl Inputs {
             dcp,
             wb,
             exposure_gain,
+            look_ev: _, // Already included in the global gain above.
             working_space,
             cam2rgb,
             shoulder,
