@@ -122,6 +122,16 @@ pub(crate) fn perform_backup(
     catalog_path: &Path,
     reason: BackupReason,
 ) -> Result<BackupInfo> {
+    perform_backup_with(conn, catalog_path, reason, |_| Ok(()))
+}
+
+/// [`perform_backup`] with a look at the destination before the copy.
+pub(crate) fn perform_backup_with(
+    conn: &Connection,
+    catalog_path: &Path,
+    reason: BackupReason,
+    prepare: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<BackupInfo> {
     let dir = backups_dir(catalog_path);
     std::fs::create_dir_all(&dir)?;
 
@@ -133,13 +143,21 @@ pub(crate) fn perform_backup(
         reason.as_str()
     );
     let dest = dir.join(filename);
-
-    {
-        let mut dst_conn = Connection::open(&dest)?;
+    // Copy under a name `list_backups` ignores, so a copy that fails (a full
+    // disk, say) is never offered as a backup.
+    let partial = dest.with_extension("partial");
+    let copied = (|| -> Result<()> {
+        let mut dst_conn = Connection::open(&partial)?;
+        prepare(&dst_conn)?;
         let backup = Backup::new(conn, &mut dst_conn)?;
         backup.run_to_completion(100, Duration::from_millis(50), None)?;
+        Ok(())
+    })()
+    .and_then(|()| Ok(std::fs::rename(&partial, &dest)?));
+    if let Err(error) = copied {
+        let _ = std::fs::remove_file(&partial);
+        return Err(error);
     }
-
     Ok(BackupInfo {
         path: dest,
         reason,

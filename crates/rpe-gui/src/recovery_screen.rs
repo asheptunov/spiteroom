@@ -19,7 +19,7 @@ pub(crate) struct RecoveryScreen {
     pub(crate) backups: Vec<BackupInfo>,
     restore_error: Option<String>,
     confirm: Option<BackupInfo>,
-    upgrade: Option<Box<crate::catalog_upgrade::Notice>>,
+    pub(crate) upgrade: Option<Box<crate::catalog_upgrade::Notice>>,
 }
 
 pub(crate) enum RecoveryOutcome {

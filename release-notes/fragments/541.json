@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "541",
+  "section": "Fixed",
+  "area": "Compatibility",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Reopen a Spiteroom 0.1.0 catalog to resume an upgrade interrupted in this version, and no longer see incomplete backups after the disk fills up."
+}
