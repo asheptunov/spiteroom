@@ -132,6 +132,8 @@ pub struct OpenReport {
     pub premigration_backup: Option<BackupInfo>,
     /// A scheduled backup taken because the last one was stale, if any.
     pub scheduled_backup: Option<BackupInfo>,
+    /// Interrupted photo renames that were finished, undone or left pending.
+    pub renames: crate::rename::Recovery,
 }
 
 /// Insert one asset with its Primary version as part of a larger transaction on
@@ -314,6 +316,7 @@ impl Catalog {
         }
 
         crate::compatibility::attach(&self.conn, version)?;
+        report.renames = crate::rename::recover(self);
         report.scheduled_backup = interval.and_then(|age| self.maybe_scheduled_backup(age));
         Ok(report)
     }

@@ -198,6 +198,32 @@ The first V2 edit moves a catalog to format 9 and takes another
 
 `scripts/upgrade-rehearsal/` rehearses this against a 0.5.0 catalog.
 
+## Unfinished renames
+
+Renaming a photo moves files and then updates the catalog, and no transaction
+covers both. Before the first move, `rpe_catalog::rename` writes a record to
+`<catalog filename>.renames/<time>.json` beside the catalog. It holds the old and
+new paths, the catalog rows and the identity of each file. The record is deleted
+after the catalog commit.
+
+Opening the catalog settles every remaining record. It moves the files that
+still have to move and commits their paths, or moves everything back if another
+file has taken a new name. If a drive is offline or a file cannot be moved either
+way, the record stays, `OpenReport::renames` lists the files and the reason, and
+the next open tries again. Rows always point at the file that was renamed, never
+at another file that took its name. `rename::dismiss` drops a record on request.
+
+The record is a file and not a table for these reasons:
+
+- `SCHEMA_VERSION` is unchanged, so earlier builds can still open the catalog.
+  They ignore the folder. The next build that knows about it finishes the work.
+- Restoring a backup cannot bring back a finished rename or lose an unfinished
+  one, since the record describes files on disk and not catalog contents.
+
+Move or copy a catalog to another folder only after opening and closing it once,
+because records are found by the catalog's filename. Records carry their own
+`version`. A build that does not know the version reports the record and keeps it.
+
 ## Keybindings (a related, separately-handled case)
 
 User keybindings (`crates/rpe-gui/src/keymap.rs`) aren't a SQLite catalog, but
