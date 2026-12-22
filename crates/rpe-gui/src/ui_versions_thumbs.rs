@@ -9,7 +9,7 @@ use rpe_core::{DecodedRaw, RenderParams, RenderedImage, Renderer};
 use std::{
     collections::VecDeque,
     sync::{
-        mpsc::{sync_channel, SyncSender, TrySendError},
+        mpsc::{sync_channel, RecvTimeoutError, SyncSender, TrySendError},
         Arc, Mutex, Weak,
     },
     time::Duration,
@@ -38,6 +38,17 @@ const VERSIONS: usize = 144;
 pub(crate) enum Size {
     Tile = 320,
     Compare = 1600,
+}
+
+/// Edited previews queued or rendering, for the stress harness.
+#[cfg(feature = "stress-harness")]
+pub(crate) fn pending(ctx: &Context) -> usize {
+    [VERSIONS, Size::Tile as usize, Size::Compare as usize]
+        .into_iter()
+        .filter_map(|limit| ctx.data(|d| d.get_temp::<Shared>(bank_id(limit))))
+        .filter_map(|bank| bank.lock().ok().map(|b| b.pending.len()))
+        .sum()
+}
 }
 
 pub(super) fn invalidate(ctx: &Context) {
@@ -119,21 +130,46 @@ impl Job {
     }
 }
 
-fn worker() -> SyncSender<Job> {
+fn worker(bank: &Weak<Mutex<Bank>>) -> SyncSender<Job> {
     let (tx, rx) = sync_channel::<Job>(1);
-    std::thread::spawn(move || {
-        let mut source = Source::default();
-        while let Ok(job) = rx.recv_timeout(Duration::from_secs(2)) {
-            let result =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.render(&mut source)))
-                    .ok()
-                    .flatten();
-            if !job.finish(result) {
-                return;
-            }
-        }
-    });
+    let bank = bank.clone();
+    std::thread::spawn(move || serve(&bank, || rx.recv_timeout(Duration::from_secs(2))));
     tx
+}
+
+/// Whether an idle worker may exit. `request` sends under the same lock, so a
+/// job accepted just as the wait timed out is seen here and still served.
+fn retire(bank: &Weak<Mutex<Bank>>) -> bool {
+    let Some(shared) = bank.upgrade() else {
+        return true;
+    };
+    let Ok(mut b) = shared.lock() else {
+        return true;
+    };
+    if !b.pending.is_empty() {
+        return false;
+    }
+    b.jobs = None;
+    true
+}
+
+fn serve(bank: &Weak<Mutex<Bank>>, mut next: impl FnMut() -> Result<Job, RecvTimeoutError>) {
+    let mut source = Source::default();
+    loop {
+        let job = match next() {
+            Ok(job) => job,
+            Err(RecvTimeoutError::Timeout) if !retire(bank) => continue,
+            Err(_) => return,
+        };
+        // A panic must still finish the job, or its slot is never released.
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.render(&mut source)))
+                .ok()
+                .flatten();
+        if !job.finish(result) {
+            return;
+        }
+    }
 }
 
 /// Hand render jobs to the test instead of a worker, so it chooses when and in
@@ -144,6 +180,7 @@ pub(crate) fn intercept(ctx: &Context, limit: usize) -> std::sync::mpsc::Receive
     let bank = ctx.data_mut(|d| d.get_temp_mut_or_default::<Shared>(bank_id(limit)).clone());
     bank.lock().unwrap().jobs = Some(tx);
     rx
+}
 }
 
 fn bank_id(limit: usize) -> Id {
@@ -233,12 +270,13 @@ fn request(
         frame,
         limit,
     };
-    let tx = b.jobs.get_or_insert_with(worker);
+    let weak = Arc::downgrade(&bank);
+    let tx = b.jobs.get_or_insert_with(|| worker(&weak));
     match tx.try_send(job) {
         Ok(()) => {}
         Err(TrySendError::Full(_)) => return None,
         Err(TrySendError::Disconnected(job)) => {
-            *tx = worker();
+            *tx = worker(&weak);
             tx.try_send(job).ok()?;
         }
     }
@@ -366,6 +404,56 @@ pub(crate) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
 mod tests {
     use super::*;
     use egui_kittest::{kittest::Queryable, Harness};
+
+    fn job(bank: &Shared, n: u64) -> Job {
+        Job {
+            bank: Arc::downgrade(bank),
+            catalog: None,
+            ctx: Context::default(),
+            key: Id::new(n),
+            path: "missing.arw".into(),
+            recipe: DevelopSettings::default(),
+            frame: 0,
+            limit: 320,
+        }
+    }
+
+    #[test]
+    fn an_idle_timeout_cannot_strand_a_job_sent_at_the_same_moment() {
+        let bank = Shared::default();
+        let mut step = 0;
+        serve(&Arc::downgrade(&bank), || {
+            step += 1;
+            match step {
+                1 => {
+                    bank.lock().unwrap().pending.push(Id::new(1_u64));
+                    Err(RecvTimeoutError::Timeout)
+                }
+                2 => Ok(job(&bank, 1)),
+                _ => Err(RecvTimeoutError::Timeout),
+            }
+        });
+        let bank = bank.lock().unwrap();
+        assert!(bank.pending.is_empty(), "the slot was released");
+        assert_eq!(bank.images.len(), 1);
+    }
+
+    #[test]
+    fn failing_previews_release_their_slot_and_stay_bounded() {
+        let bank = Shared::default();
+        let mut next = 0;
+        serve(&Arc::downgrade(&bank), || {
+            next += 1;
+            if next > 300 {
+                return Err(RecvTimeoutError::Disconnected);
+            }
+            bank.lock().unwrap().pending.push(Id::new(next));
+            Ok(job(&bank, next))
+        });
+        let bank = bank.lock().unwrap();
+        assert!(bank.pending.is_empty());
+        assert_eq!(bank.images.len(), 192);
+    }
 
     #[test]
     fn dcp_recovery_discards_failed_thumbnails_and_detaches_pending_jobs() {

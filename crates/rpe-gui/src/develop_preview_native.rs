@@ -297,6 +297,16 @@ pub(super) fn target(
     Some((window, viewport::params(raw, &req.settings, window)?))
 }
 
+/// A panic took the worker. Release the render so the app can idle; the next
+/// edit or photo starts a new worker.
+fn worker_stopped(preview: &mut LivePreview) {
+    preview.worker = None;
+    preview.in_flight = false;
+    preview.cancel = None;
+    preview.native = View::default();
+    preview.status.error = Some("Couldn\u{2019}t render this photo.".into());
+}
+
 impl LivePreview {
     /// Drain finished renders, uploading the newest non-stale one as a texture.
     /// Both the proxy and full passes of the current generation land here; each
@@ -305,7 +315,12 @@ impl LivePreview {
         let Some(w) = &self.worker else {
             return;
         };
-        while let Ok(resp) = w.rx.try_recv() {
+        loop {
+            let resp = match w.rx.try_recv() {
+                Ok(resp) => resp,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return worker_stopped(self),
+            };
             if resp.generation != self.generation {
                 continue; // superseded by a newer edit
             }

@@ -213,16 +213,38 @@ struct Preview {
     texture: Ready,
 }
 
+type Job = Box<dyn FnOnce() + Send>;
+type Decode = fn(&std::path::Path, u32) -> Option<rpe_core::PreviewImage>;
+
 fn preview(ui: &Ui, slot: usize, path: PathBuf, frame: u32) -> Ready {
+    preview_with(ui.ctx(), slot, (path, frame), textures::decode_thumb, |job| {
+        std::thread::Builder::new()
+            .name("gallery-preview".into())
+            .spawn(job)
+            .is_ok()
+    })
+}
+
+/// At most one decode per side runs at a time. A side whose photo changed again
+/// meanwhile shows nothing until that decode ends, then asks for the newest.
+fn preview_with(
+    ctx: &egui::Context,
+    slot: usize,
+    (path, frame): (PathBuf, u32),
+    decode: Decode,
+    spawn: impl FnOnce(Job) -> bool,
+) -> Ready {
     let key = Id::new(("comparison", slot));
-    if let Some(p) = ui
-        .data(|d| d.get_temp::<Preview>(key))
-        .filter(|p| p.path == path && p.frame == frame)
-    {
-        return p.texture;
+    if let Some(p) = ctx.data(|d| d.get_temp::<Preview>(key)) {
+        if p.path == path && p.frame == frame {
+            return p.texture;
+        }
+        if p.texture.get().is_none() {
+            return Ready::default();
+        }
     }
     let texture = Ready::default();
-    ui.data_mut(|d| {
+    ctx.data_mut(|d| {
         d.insert_temp(
             key,
             Preview {
@@ -233,26 +255,28 @@ fn preview(ui: &Ui, slot: usize, path: PathBuf, frame: u32) -> Ready {
         )
     });
     let dst = texture.clone();
-    let ctx = ui.ctx().clone();
-    let spawn = std::thread::Builder::new()
-        .name("gallery-preview".into())
-        .spawn(move || {
-            let pixels = textures::decode_thumb(&path, frame);
-            if std::sync::Arc::strong_count(&dst) > 1 {
-                let result = pixels.map(|p| {
-                    let p = textures::downscale(&p, 1600);
-                    textures::rgba_to_texture(
-                        &ctx,
-                        "comparison",
-                        [p.width as usize, p.height as usize],
-                        &p.rgba,
-                    )
-                });
-                let _ = dst.set(result);
-                ctx.request_repaint();
-            }
-        });
-    if spawn.is_err() {
+    let ctx = ctx.clone();
+    let job = Box::new(move || {
+        // A panic must still finish this side, or it never decodes again.
+        let pixels = std::panic::catch_unwind(|| {
+            decode(&path, frame).map(|p| textures::downscale(&p, 1600))
+        })
+        .ok()
+        .flatten();
+        if std::sync::Arc::strong_count(&dst) > 1 {
+            let result = pixels.map(|p| {
+                textures::rgba_to_texture(
+                    &ctx,
+                    "comparison",
+                    [p.width as usize, p.height as usize],
+                    &p.rgba,
+                )
+            });
+            let _ = dst.set(result);
+            ctx.request_repaint();
+        }
+    });
+    if !spawn(job) {
         let _ = texture.set(None);
     }
     texture
@@ -354,5 +378,32 @@ pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
             app.review.pair = None;
             app.session.enter_module(Module::Develop);
         }
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn comparison_keeps_one_decode_per_side_and_survives_a_panic() {
+        let ctx = egui::Context::default();
+        let decode: Decode = |_, _| panic!("injected decoder panic");
+        let mut jobs: Vec<Job> = Vec::new();
+        let ask = |name: &str, jobs: &mut Vec<Job>| {
+            preview_with(&ctx, 0, (name.into(), 0), decode, |job| {
+                jobs.push(job);
+                true
+            })
+        };
+        let first = ask("a.arw", &mut jobs);
+        for n in 0..100 {
+            ask(&format!("{n}.arw"), &mut jobs);
+        }
+        assert_eq!(jobs.len(), 1, "one decode while the first is running");
+        jobs.remove(0)();
+        assert!(first.get().is_some(), "a panic still finishes the side");
+        ask("99.arw", &mut jobs);
+        assert_eq!(jobs.len(), 1, "then the photo now selected");
     }
 }
