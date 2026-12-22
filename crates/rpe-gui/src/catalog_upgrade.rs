@@ -13,6 +13,8 @@ pub(crate) struct Notice {
     checker: UpdateChecker,
     result: Option<UpdateCheckOutcome>,
     error: Option<String>,
+    /// Test endpoint; None asks the public release feed.
+    pub(crate) feed_base_url: Option<String>,
 }
 
 pub(crate) fn build_label() -> String {
@@ -33,6 +35,7 @@ impl Notice {
             checker: UpdateChecker::default(),
             result: None,
             error: None,
+            feed_base_url: None,
         }))
     }
 
@@ -68,8 +71,10 @@ impl Notice {
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui, startup: bool) -> bool {
-        self.content(ui, startup, || {
-            rpe_update::GitHubReleaseFeed::from_env("asheptunov", "spiteroom")
+        let base = self.feed_base_url.clone();
+        self.content(ui, startup, || match base {
+            Some(url) => rpe_update::GitHubReleaseFeed::new(url, "asheptunov", "spiteroom"),
+            None => rpe_update::GitHubReleaseFeed::from_env("asheptunov", "spiteroom"),
         })
     }
 

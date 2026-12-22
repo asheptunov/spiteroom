@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "541",
+  "section": "Fixed",
+  "area": "Compatibility",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Reopen an older catalog after its upgrade is interrupted, and stop seeing half-written files listed as backups when the disk fills up."
+}
