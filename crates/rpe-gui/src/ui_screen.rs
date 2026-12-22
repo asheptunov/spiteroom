@@ -2,7 +2,11 @@
 //! worker. A failed or cancelled replacement keeps the current pairing.
 use crate::{develop_preview::set_screen, preview_state::PreviewState, v2};
 use egui::{Context, Ui};
-use rpe_icc::{Intent, Profile, Transform, MAX_PROFILE_BYTES};
+use rpe_icc::{Profile, Transform, MAX_PROFILE_BYTES};
+
+#[path = "ui_screen_intent.rs"]
+pub(crate) mod mapping;
+use mapping::{confirm, intent_picker, Alternative, Prepared};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
@@ -21,13 +25,18 @@ struct Choice {
     perceptual: bool,
 }
 
-type Loaded = Result<(Choice, Option<Transform>), String>;
+enum Conversion {
+    Replace(Choice, Option<Transform>),
+    IdleIntent(bool),
+}
+type Loaded = Result<Prepared<Conversion>, String>;
 
 #[derive(Default)]
 pub(crate) struct Screen {
     current: Choice,
     pending: Option<mpsc::Receiver<Loaded>>,
     error: Option<String>,
+    offer: Option<Alternative<Conversion>>,
     manual: bool,
     #[cfg(any(windows, target_os = "macos", test))]
     detect: bool,
@@ -58,6 +67,7 @@ pub(crate) fn profile_error(error: rpe_icc::Error) -> String {
         Error::WrongDisplayClass => {
             "Choose a display profile. Use output profiles for soft proofing."
         }
+        Error::MissingTable("A2B1") => "Choose an RGB profile that supports soft proofing.",
         Error::MissingTable(_) => {
             "This profile can’t use that color mapping. Try another intent or profile."
         }
@@ -90,44 +100,6 @@ fn named(label: String, bytes: Vec<u8>) -> Result<Arc<Named>, String> {
         profile,
         bytes,
     }))
-}
-
-impl Choice {
-    fn prepare(mut self, change: Change) -> Loaded {
-        match change {
-            Change::Display(path) => self.display = Some(load(path)?),
-            #[cfg(any(windows, target_os = "macos", test))]
-            Change::Monitor(read) => {
-                let (label, bytes) = read().ok_or(NO_DISPLAY_PROFILE)?;
-                self.display = Some(named(label, bytes)?);
-            }
-            Change::Proof(path) => {
-                self.proof = Some(load(path)?);
-                self.proof_enabled = true;
-            }
-            Change::Srgb => self.display = None,
-            Change::ProofEnabled(on) => self.proof_enabled = on,
-            Change::Perceptual(on) => self.perceptual = on,
-            Change::ClearProof => {
-                self.proof = None;
-                self.proof_enabled = false;
-            }
-        }
-        let display = self.display.as_ref().map(|p| &p.profile);
-        let intent = if self.perceptual {
-            Intent::Perceptual
-        } else {
-            Intent::RelativeColorimetric
-        };
-        // Proofing already includes its display leg. Never stack two transforms.
-        let transform = if let Some(proof) = self.proof.as_ref().filter(|_| self.proof_enabled) {
-            Some(Transform::proof(&proof.profile, display, intent))
-        } else {
-            display.map(|p| Transform::display(p, Intent::RelativeColorimetric))
-        };
-        let transform = transform.transpose().map_err(profile_error)?;
-        Ok((self, transform))
-    }
 }
 
 impl Screen {
@@ -178,6 +150,7 @@ impl Screen {
         if let Some(read) = capture() {
             self.request(ctx, Change::Monitor(read));
         } else {
+            self.offer = None;
             self.error = Some(NO_DISPLAY_PROFILE.into());
             ctx.request_repaint();
         }
@@ -186,8 +159,9 @@ impl Screen {
     fn request(&mut self, ctx: &Context, change: Change) {
         // Preselecting an intent for a future proof must not discard a
         // finished 1:1 preview or rebuild a display-only transform.
+        self.offer = None;
         if let Change::Perceptual(value) = change {
-            if !self.current.proof_enabled {
+            if self.current.proof.is_none() {
                 self.current.perceptual = value;
                 self.error = None;
                 return;
@@ -221,17 +195,28 @@ pub(crate) fn poll(preview: &mut PreviewState, ctx: &Context) {
     };
     preview.screen.pending = None;
     match result {
-        Ok((choice, transform)) => {
-            if preview.screen.current.display.is_some() && choice.display.is_none() {
-                preview.screen.manual = false;
-            }
-            preview.screen.current = choice;
-            set_screen(preview.preview_mut(), transform.clone());
-            set_screen(preview.before_preview_mut(), transform);
-        }
+        Ok(Prepared::Ready(result)) => activate(preview, result),
+        Ok(Prepared::Ask(offer)) => preview.screen.offer = Some(offer),
         Err(error) => preview.screen.error = Some(error),
     }
     ctx.request_repaint();
+}
+
+fn activate(preview: &mut PreviewState, conversion: Conversion) {
+    let (choice, transform) = match conversion {
+        Conversion::Replace(choice, transform) => (choice, transform),
+        Conversion::IdleIntent(intent) => {
+            preview.screen.current.perceptual = intent;
+            return;
+        }
+    };
+    let old = &preview.screen.current;
+    if old.display.is_some() && choice.display.is_none() {
+        preview.screen.manual = false;
+    }
+    preview.screen.current = choice;
+    set_screen(preview.preview_mut(), transform.clone());
+    set_screen(preview.before_preview_mut(), transform);
 }
 
 pub(crate) fn controls(
@@ -240,7 +225,12 @@ pub(crate) fn controls(
     picker: impl Fn() -> Option<PathBuf>,
 ) {
     let title = "Display and soft proof";
-    let body = |ui: &mut Ui| panel(&mut preview.screen, ui, &picker);
+    let body = |ui: &mut Ui| {
+        panel(&mut preview.screen, ui, &picker);
+        if let Some(next) = confirm(ui, &mut preview.screen.offer) {
+            activate(preview, next);
+        }
+    };
     if v2::enabled(ui.ctx()) {
         v2::section(ui, title, false, body);
     } else {
@@ -364,26 +354,9 @@ fn panel(screen: &mut Screen, ui: &mut Ui, picker: &impl Fn() -> Option<PathBuf>
     }
 }
 
-pub(crate) fn intent_picker(ui: &mut Ui, title: &str, mut perceptual: bool) -> bool {
-    ui.horizontal(|ui| {
-        let help = "Choose how the profile maps colors into its available range.";
-        let label = ui.label(title).on_hover_text(help);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            crate::v2::dropdown(title)
-                .selected_text(if perceptual { "Perceptual" } else { "Relative" })
-                .show_ui(ui, |ui| {
-                    v2::help(ui.selectable_value(&mut perceptual, false, "Relative"),
-                        "Preserve colors the output profile can reproduce and map other colors to the closest available match.");
-                    v2::help(ui.selectable_value(&mut perceptual, true, "Perceptual"),
-                        "Fit the image into the output color range while preserving differences between colors.");
-                })
-                .response
-                .labelled_by(label.id)
-                .on_hover_text(help);
-        });
-    });
-    perceptual
-}
+#[cfg(test)]
+#[path = "ui_screen_lut.rs"]
+pub(crate) mod lut;
 
 #[cfg(test)]
 #[path = "ui_screen_tests.rs"]
