@@ -20,15 +20,14 @@ pub(super) fn request(s: DevelopSettings) -> Request {
         generation: 1,
         id: 1,
         path: PathBuf::from("synthetic.arw"),
+        version: 1,
         frame: 0,
         settings: s,
         downsample: Some(1),
         sharpen_mask: false,
         mask_overlay: None,
         cancel: Arc::new(AtomicBool::new(false)),
-        retry_ai: false,
-        download_ai: None,
-        cancel_ai: false,
+        action: None,
     }
 }
 
@@ -53,6 +52,7 @@ pub(super) fn caches(width: usize, supported: bool) -> Caches {
                 as_shot_estimate: Default::default(),
             }),
         )),
+        version: Some(1),
         ai: DenoiseCache::configured(None, supported),
         ..Default::default()
     }
@@ -135,16 +135,16 @@ fn real_model_worker_keeps_full_image_and_applies_latest_edits_when_configured()
     let ctx = Context::default();
     let worker = thread::spawn(move || super::worker::worker_loop_cached(rx, results, ctx, cached));
     let mut req = request(settings(50.0));
-    req.retry_ai = download;
-    req.download_ai = download.then_some(crate::denoise_job::Download::Model);
+    req.action = download.then_some(DenoiseAction::Retry(Some(
+        crate::denoise_job::Download::Model,
+    )));
     tx.send(req.clone()).unwrap();
     let first = responses.recv_timeout(Duration::from_secs(15)).unwrap();
     assert!(first.finished && !first.status_only);
     assert_eq!(first.result.unwrap().whole().0.width, 32);
     assert_ne!(first.denoise, DenoiseStatus::Applied);
     req.cancel.store(true, Ordering::Relaxed);
-    req.retry_ai = false;
-    req.download_ai = None;
+    req.action = None;
     req.cancel = Arc::new(AtomicBool::new(false));
     req.generation = 2;
     req.settings.exposure = 1.0;
@@ -254,7 +254,7 @@ fn relinked_source_with_same_asset_id_is_decoded_again() {
     let mut caches = caches(64, true);
     let file = tempfile::NamedTempFile::new().unwrap();
     assert!(
-        caches.ensure_decoded(1, file.path()).is_err(),
+        caches.ensure_decoded(1, file.path(), 0).is_err(),
         "a changed path is not the old decoded RAW"
     );
 }
@@ -382,7 +382,7 @@ fn proxy_does_not_finish_request_and_failure_remains_visible_after_full_image() 
         preview.poll(&ctx);
         assert_eq!(preview.is_rendering(), !finished);
         assert_eq!(
-            preview.denoise_status_for(1, 1, &req.path, &req.settings),
+            preview.denoise_status_for(1, 1, &req.path, 0, None, &req.settings),
             failure()
         );
         assert!(preview.texture_for(1, 1, &req.path).is_some());
@@ -406,7 +406,10 @@ fn proxy_does_not_finish_request_and_failure_remains_visible_after_full_image() 
         requests.try_recv().is_err(),
         "no automatic retry each frame"
     );
-    preview.retry_denoise(None);
+    preview.status.pending = Some(recovery::Pending::for_request(
+        &sent,
+        DenoiseAction::Retry(None),
+    ));
     preview.update(
         &ctx,
         1,
@@ -419,7 +422,7 @@ fn proxy_does_not_finish_request_and_failure_remains_visible_after_full_image() 
         },
     );
     let retry = requests.recv().unwrap();
-    assert!(retry.retry_ai);
+    assert_eq!(retry.action, Some(DenoiseAction::Retry(None)));
     assert!(retry.generation > sent.generation);
     assert_eq!(retry.settings, req.settings);
 }
@@ -462,7 +465,7 @@ fn old_photo_failure_and_results_do_not_leak_into_new_photo_or_catalog() {
     assert!(preview.error().is_none());
     assert!(preview.is_rendering());
     assert_eq!(
-        preview.denoise_status_for(2, 2, Path::new("new.arw"), &req.settings),
+        preview.denoise_status_for(2, 2, Path::new("new.arw"), 0, None, &req.settings),
         DenoiseStatus::Pending
     );
     let cancel = preview.cancel.as_ref().unwrap().clone();
@@ -491,6 +494,7 @@ fn detail_panel_shows_reason_with_an_image_and_retry_preserves_edits() {
     let (mut preview, _requests, responses) = super::tests::headless();
     preview.generation = 1;
     preview.requested = Some(RequestKey {
+        frame: 0,
         window: None,
         catalog: None,
         id,
@@ -547,5 +551,11 @@ fn detail_panel_shows_reason_with_an_image_and_retry_preserves_edits() {
     harness.get_by_label("Retry denoise").click();
     harness.run();
     assert_eq!(harness.state().develop.working().to_json().unwrap(), saved);
-    assert!(harness.state().preview_state.preview().status.retry_ai);
+    assert!(harness
+        .state()
+        .preview_state
+        .preview()
+        .status
+        .pending
+        .is_some());
 }

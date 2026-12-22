@@ -34,8 +34,12 @@ fn missing_model_requires_explicit_download_and_cancel_stays_canceled() {
     assert_eq!(cache.status, DenoiseStatus::NeedsDownload);
     cache.retry(Some(crate::denoise_job::Download::Model));
     assert!(cache.needs_head());
+    cache.cancel();
     cache.state_for(false);
     assert_eq!(cache.status, DenoiseStatus::Off);
+    cache.state_for(true);
+    assert_eq!(cache.status, DenoiseStatus::NeedsDownload);
+    assert!(!cache.needs_head());
 }
 #[test]
 fn edits_reuse_inference_but_disable_rejects_its_late_result() {
