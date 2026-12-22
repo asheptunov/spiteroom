@@ -71,13 +71,15 @@ or the render error.
 
 An export never writes over a catalogued original. A file is replaced only if it
 was there when you confirmed it in the save dialog. A name that appears during
-the export is kept, and the export takes the next free one. A replacement is
-written beside the target and renamed over it, so a failure keeps the previous
-file. A new file that could not be written completely is removed; a process
-killed mid-write can still leave one behind (see #523). Closing the app or the
-catalog abandons the run before its next write. There is no button to cancel a
-running export.
+the export is kept, and the export takes the next free one.
 
+Export bytes are written to a private `.spiteroom-*.partial` file and given
+their name only once complete, so a full disk or a crash leaves no partial file
+under the export's name, and a confirmed replacement keeps the previous file
+until the new one is complete. A crash can leave the private file behind. On a
+filesystem without exclusive renames a new export is copied into place, which a
+crash can interrupt. Closing the app or the catalog abandons the run before its
+next write. There is no button to cancel a running export.
 ## Tolerances
 
 A render at another size is compared with the full-size render box-reduced to

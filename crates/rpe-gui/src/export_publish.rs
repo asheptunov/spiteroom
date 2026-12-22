@@ -1,18 +1,22 @@
 //! Put finished export bytes on disk without risking a file the user did not
 //! agree to replace (#528).
 //!
-//! * A new name is created exclusively, so a file that appeared while the photo
-//!   was rendering is kept and the export takes the next free name.
-//! * A replacement the user confirmed is written beside the target and renamed
-//!   over it, so a failure leaves the previous file whole.
+//! The bytes are written under a private name (`rpe_catalog::file_ops`), so a
+//! failure or a crash never leaves a partial file under the export's name.
 //!
-//! An interrupted *new* export can still leave a partial file. Closing that gap
-//! needs an atomic no-overwrite publish (`rpe_catalog::file_ops`, #523).
+//! * A new export takes the requested name only if it is free, otherwise the
+//!   next free one, so a file that appeared while the photo rendered is kept.
+//! * A replacement the user confirmed is renamed over the previous file.
+//!
+//! On a filesystem without exclusive renames a new export is copied into place
+//! instead, which still overwrites nothing but is not atomic (see
+//! [`PendingFile::publish`]).
 
-use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
+
+use rpe_catalog::file_ops::{OnCollision, PendingFile, Publication, PublishError};
 
 /// What to write. A seam so tests can fail part-way, as a full disk does.
 pub(crate) type Fill<'a> = dyn Fn(&mut File) -> io::Result<()> + 'a;
@@ -20,53 +24,37 @@ pub(crate) type Fill<'a> = dyn Fn(&mut File) -> io::Result<()> + 'a;
 /// Write to `dest`, returning the name actually used. With `replace`, `dest`
 /// may be overwritten; otherwise an existing file is never touched.
 pub(crate) fn publish(dest: &Path, replace: bool, fill: &Fill<'_>) -> io::Result<PathBuf> {
-    if replace {
-        replace_file(dest, fill)?;
-        return Ok(dest.to_owned());
-    }
-    let dir = dest.parent().unwrap_or(Path::new(""));
     let name = dest
         .file_name()
-        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?
-        .to_string_lossy();
-    let mut used = HashSet::new();
-    let mut candidate = dest.to_owned();
-    loop {
-        match create(&candidate, fill) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                used.insert(candidate);
-                candidate = crate::unique_export_path(dir, &name, &mut used);
-            }
-            result => return result.map(|()| candidate),
-        }
-    }
-}
-
-/// Create `path`, which must not exist, and remove it again if filling fails.
-fn create(path: &Path, fill: &Fill<'_>) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    let result = fill(&mut file)
-        .and_then(|()| file.flush())
-        .and_then(|()| file.sync_all());
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let dir = match dest.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let pending = PendingFile::create(dir).map_err(into_io)?;
+    let mut file = OpenOptions::new().write(true).open(pending.path())?;
+    fill(&mut file)?;
+    file.sync_all()?;
     drop(file);
-    if result.is_err() {
-        let _ = std::fs::remove_file(path);
+    if replace {
+        std::fs::rename(pending.path(), dest)?;
+        return Ok(dest.to_owned());
     }
-    result
+    match pending
+        .publish(name, OnCollision::Suffix)
+        .map_err(into_io)?
+    {
+        Publication::Created(published) => Ok(published.keep().0),
+        Publication::Existing(path) => Ok(path),
+    }
 }
 
-fn replace_file(dest: &Path, fill: &Fill<'_>) -> io::Result<()> {
-    let mut temp = dest.as_os_str().to_owned();
-    temp.push(format!(".{}.exporting", std::process::id()));
-    let temp = PathBuf::from(temp);
-    // A leftover from an interrupted run of this process id is ours to reuse.
-    let _ = std::fs::remove_file(&temp);
-    create(&temp, fill)?;
-    std::fs::rename(&temp, dest).inspect_err(|_| {
-        let _ = std::fs::remove_file(&temp);
-    })
+fn into_io(error: PublishError) -> io::Error {
+    match error {
+        PublishError::Io { source, .. } => source,
+        other => io::Error::other(other),
+    }
 }
-
 /// Whether writing `dest` would land on the original at `original`.
 pub(crate) fn is_original(dest: &Path, original: &Path) -> bool {
     if dest == original {

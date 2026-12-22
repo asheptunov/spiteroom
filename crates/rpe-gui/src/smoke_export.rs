@@ -710,7 +710,15 @@ fn a_partial_write_leaves_no_new_file_and_keeps_the_previous_one() {
     let old = dir.path().join("old.jpg");
     std::fs::write(&old, b"previous export").unwrap();
     for (dest, replace) in [(&new, false), (&old, true), (&old, false)] {
-        let error = export_publish::publish(dest, replace, &disk_full).unwrap_err();
+        // While the bytes are going out, the export's name holds nothing new, so
+        // a crash at this point cannot leave a partial file under it.
+        let half_written = |file: &mut std::fs::File| {
+            let result = disk_full(file);
+            assert!(!new.exists());
+            assert_eq!(std::fs::read(&old).unwrap(), b"previous export");
+            result
+        };
+        let error = export_publish::publish(dest, replace, &half_written).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
     }
     assert_eq!(std::fs::read(&old).unwrap(), b"previous export");
