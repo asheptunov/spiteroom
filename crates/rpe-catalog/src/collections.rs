@@ -74,6 +74,19 @@ pub fn add(catalog: &Catalog, id: i64, ids: &[AssetId]) -> Result<()> {
     tx.commit()?;
     Ok(())
 }
+/// Take photos out of a collection. The photos stay in the catalog.
+pub fn remove(catalog: &Catalog, id: i64, ids: &[AssetId]) -> Result<()> {
+    let tx = catalog.conn.unchecked_transaction()?;
+    {
+        let mut stmt =
+            tx.prepare("DELETE FROM collection_assets WHERE collection_id=?1 AND asset_id=?2")?;
+        for asset in ids {
+            stmt.execute(params![id, asset])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
 pub fn rename(catalog: &Catalog, id: i64, name: &str) -> Result<()> {
     if catalog.conn.execute(
         "UPDATE collections SET name=?1 WHERE id=?2",
@@ -158,6 +171,10 @@ mod tests {
         assert!(create(&cat, "empty", &[]).is_err());
         assert!(create(&cat, "Invalid", &[98]).is_err());
         assert!(add(&cat, group, &[2, 98]).is_err());
+        add(&cat, group, &[1, 2])?;
+        remove(&cat, group, &[2, 98])?;
+        assert_eq!(list(&cat)?.groups[&group].1, BTreeSet::from([1]));
+        remove(&cat, group, &[1])?;
         add(&cat, 1, &[1, 2, 2])?;
         cat.relink_path(1, std::path::Path::new("new.jpg"))?;
         let saved = list(&cat)?;
