@@ -4,7 +4,8 @@
 //! a short pyramid of edge-aware low-pass filters, all on the preview grid.
 
 use super::{
-    denoise, is_cancelled, manual::Luminance, smoothstep, DecodedRaw, DevelopSettings, WorkingImage,
+    demosaic::Head, denoise, is_cancelled, manual::Luminance, smoothstep, DecodedRaw,
+    DevelopSettings, WorkingImage,
 };
 use rayon::prelude::*;
 use std::borrow::Cow;
@@ -264,18 +265,14 @@ impl Filter {
         let gains = [(wb[0] / g).clamp(0.1, 10.0), (wb[2] / g).clamp(0.1, 10.0)];
 
         let controls = Luminance::new(settings, None);
-        // An edge-aware X-Trans head already averages reconstructed
-        // pixels. A full blend here smooths broad structure that survives
-        // the native 8x8 transform. Scale only the final Y blend, keeping
-        // the pyramid, Color guide and padding independent of the slider.
-        // Native shadow smoothing starts above the same 60% knee.
+        let xtrans = raw.metadata.cfa_dims() == (6, 6);
+        // Edge-aware X-Trans already averages reconstructed pixels. Scale
+        // only the Y blend to preserve broad structure and match native
+        // shadow smoothing above 60 without changing the Color guide.
         if settings.match_xtrans_preview
             && settings.process_version == crate::ProcessVersion::V2
-            && raw.metadata.cfa_dims() == (6, 6)
-            && matches!(
-                working.demosaic,
-                super::demosaic::Head::Cached { edge: true, .. }
-            )
+            && xtrans
+            && matches!(working.demosaic, Head::Cached { edge: true, .. })
         {
             plan.luminance *= 0.25 * (1. + smoothstep(0.6, 1., controls.amount));
         }
@@ -289,9 +286,13 @@ impl Filter {
             (1. - plan.luminance) * controls.detail
         };
         let fine_weight = (2. / working.downsample as f32).powi(2);
+        // Native Detail leaves each 8x8 mean intact. Taper above half a block
+        // and allow for the wider X-Trans sampling footprint.
+        let reach = (4. / working.downsample as f32).min(1.).powi(2);
+        let reach = reach * if xtrans { 1. / 3. } else { 1. };
         Some(Some(Self {
             width: working.width,
-            smoothing: plan.extra_smoothing(controls.detail) * fine_weight,
+            smoothing: plan.extra_smoothing(controls.detail) * fine_weight * reach,
             noise_scale: (2. / working.downsample as f32).sqrt(),
             last_color: if plan.color > 0. && data.terminal.is_some() {
                 plan.last_color_level().1
