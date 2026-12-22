@@ -180,7 +180,8 @@ impl RpeApp {
         let busy = self.import_flow.importer.is_busy()
             || self.export_flow.exporter.is_busy()
             || self.overlays.copy.is_busy()
-            || self.subject.is_busy();
+            || self.subject.is_busy()
+            || self.overlays.rename.is_busy();
         self.catalog_flow.waited_for_jobs |= busy;
         if !modal && !restore && !busy && !self.catalog_flow.waited_for_jobs {
             self.catalog_flow.approved = true;
@@ -192,7 +193,7 @@ impl RpeApp {
                 ui.label(format!("Restore backup from {} to {}? Changes since this backup will be replaced. The current database will be preserved.", info.created_at_display(), self.session.catalog.path().unwrap_or(Path::new("")).display()));
             }
             if busy {
-                ui.label("Wait for import, export, copying, and subject selection to finish, then retry.");
+                ui.label("Wait for import, export, copying, renaming, and subject selection to finish, then retry.");
                 if self.import_flow.importer.is_busy() && ui.button("Cancel import").clicked() { self.import_flow.importer.cancel(); }
                 if self.overlays.copy.is_busy() && !self.overlays.copy.is_cancelling() && ui.button("Cancel copy").clicked() { self.overlays.copy.cancel(); }
             } else if modal {

@@ -350,9 +350,21 @@ impl RpeApp {
                 cancelable: !copy.is_cancelling(),
             });
         }
+        let mut rename_task = None;
+        let now = ui.input(|i| i.time);
+        if let Some(progress) = self.overlays.rename.progress(now) {
+            rename_task = Some(active.len());
+            active.push(TaskStatus {
+                label: "Renaming photos".into(),
+                progress: Some(progress),
+                cancelable: progress.1 > 1,
+            });
+        }
         let cancelled = tasks::tasks_ui(ui, &active);
         if cancelled.is_some() && cancelled == import_task {
             self.import_flow.importer.cancel();
+        } else if cancelled.is_some() && cancelled == rename_task {
+            self.overlays.rename.cancel();
         }
         if cancelled.is_some() && cancelled == copy_task {
             self.overlays.copy.cancel();

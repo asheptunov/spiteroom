@@ -86,6 +86,8 @@ pub struct Overlays {
     /// Whether the About window is open. Carries no state of its own -- it
     /// renders the bundled artwork plus the build's version.
     pub about: bool,
+    /// Renaming photos on disk: its dialogs and the running job.
+    pub rename: crate::rename_flow::RenameFlow,
 }
 
 impl Overlays {

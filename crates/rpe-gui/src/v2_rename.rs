@@ -69,15 +69,11 @@ pub(super) fn editor(app: &mut RpeApp, ui: &mut Ui) -> bool {
         return true;
     }
     if save {
-        match rpe_catalog::rename::photo(&app.session.catalog, &draft.src, &draft.text) {
-            Ok(_) => {
-                app.reload_assets();
-                return true;
-            }
-            Err(e) => {
-                app.reload_assets();
-                app.status = e.clone();
-                draft.error = e;
+        match crate::rename_flow::submit(app, &draft.src, &draft.text, Default::default()) {
+            Ok(()) => return true,
+            Err(problem) => {
+                app.status = problem.to_string();
+                draft.error = problem.to_string();
                 draft.focus = true;
             }
         }

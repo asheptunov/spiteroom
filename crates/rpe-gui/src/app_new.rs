@@ -85,6 +85,7 @@ impl RpeApp {
                 .unwrap_or_default();
             app.status = format!("catalog upgraded from v{v}{backup}");
         }
+        rename_flow::recovered(&mut app, report.renames);
         app
     }
 }

@@ -202,13 +202,13 @@ impl RpeApp {
     pub(crate) fn thumb_context_menu(&mut self, ui: &mut egui::Ui, id: AssetId) {
         v2::menu(ui);
         let targets = self.context_menu_targets(id);
+        if targets.len() == 1 && ui.button("Rename photo…").clicked() {
+            ui.close();
+            crate::rename_flow::begin(self, ui.ctx(), id);
+        }
         if v2::enabled(ui.ctx()) {
             if self.session.module() == Module::Library && self.session.is_selected(id) {
                 crate::v2_library::compare_button(self, ui);
-            }
-            if targets.len() == 1 && ui.button("Rename photo…").clicked() {
-                crate::v2::rename::start(self, ui.ctx(), id);
-                ui.close();
             }
             crate::transfer::menu(self, ui, id);
             crate::v2_library::albums::menu(self, ui, &targets);

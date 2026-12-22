@@ -17,6 +17,7 @@ impl RpeApp {
         let modal = self.catalog_flow.upgrade.is_some()
             || self.develop.process_prompt.is_some()
             || crate::transfer::open(&ctx)
+            || self.overlays.rename.is_open()
             || screen
             || self.overlays.asking_about_originals()
             || gallery && self.overlays.delete_prompt.is_some();
@@ -99,6 +100,7 @@ impl RpeApp {
         crate::ui_originals::bursts(self, &ctx);
         crate::ui_originals::relink_choice(self, &ctx);
         crate::transfer::dialog(&ctx);
+        crate::ui_rename::show(self, &ctx);
         crate::ui_process::dialog(self, &ctx);
         self.hide_folder_overlay_ui(&ctx);
         self.debug_overlay_ui(&ctx);
@@ -110,6 +112,7 @@ impl RpeApp {
         self.pump_import();
         self.pump_deletion();
         crate::copy_flow::pump(self);
+        crate::rename_flow::pump(self);
         if let Some(outcome) = self.export_flow.exporter.poll() {
             self.status = outcome.summary();
         }
@@ -126,6 +129,7 @@ impl RpeApp {
             || self.update_flow.checker.is_busy()
             || self.update_flow.installer.is_busy()
             || self.subject.is_busy()
+            || self.overlays.rename.is_busy()
         {
             ctx.request_repaint();
         }

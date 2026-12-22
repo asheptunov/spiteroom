@@ -1,8 +1,8 @@
 //! One library history entry per action on several photos: culling, tags,
-//! collection membership and pasted edits. Photo development and the frozen
+//! collection membership, pasted edits and renames. Photo development and the frozen
 //! review queue keep their own undo semantics.
 use super::*;
-use rpe_catalog::CullState;
+use rpe_catalog::{rename::Renamed, CullState};
 
 #[path = "v2_library_history_apply.rs"]
 mod apply;
@@ -14,6 +14,7 @@ enum Step {
     Cull(Culls),
     Collection { id: i64, added: Vec<AssetId> },
     Edits(Vec<Edit>),
+    Rename(Vec<Renamed>),
 }
 
 #[derive(Default)]
@@ -39,6 +40,7 @@ impl History {
                     edits.retain(|edit| present(edit.asset));
                     !edits.is_empty()
                 }
+                Step::Rename(_) => true,
             });
         }
     }
@@ -52,11 +54,15 @@ impl History {
     }
     fn push(&mut self, step: Step) {
         self.redo.clear();
-        if self.undo.len() >= 64 {
-            self.undo.remove(0);
-        }
-        self.undo.push(step);
+        add(&mut self.undo, step);
     }
+}
+
+fn add(stack: &mut Vec<Step>, step: Step) {
+    if stack.len() >= 64 {
+        stack.remove(0);
+    }
+    stack.push(step);
 }
 
 pub(crate) fn gallery_actions(app: &RpeApp) -> [bool; 4] {
@@ -120,7 +126,29 @@ pub(crate) fn record_edits(app: &mut RpeApp, edits: Vec<Edit>) {
     }
 }
 
+pub(crate) fn clear_redo(app: &mut RpeApp) {
+    app.review.changes.redo.clear();
+}
+
+/// Add a finished rename to one side of the history.
+pub(crate) fn record_rename(app: &mut RpeApp, renamed: Vec<Renamed>, undo: bool) {
+    let history = &mut app.review.changes;
+    let stack = if undo {
+        &mut history.undo
+    } else {
+        &mut history.redo
+    };
+    if !renamed.is_empty() {
+        add(stack, Step::Rename(renamed));
+    }
+}
+
 fn travel(app: &mut RpeApp, undo: bool) {
+    // A running rename may still add to the history.
+    if app.overlays.rename.is_busy() {
+        app.status = "Wait for the current rename to finish.".into();
+        return;
+    }
     let history = &mut app.review.changes;
     let Some(step) = (if undo {
         history.undo.pop()
@@ -139,6 +167,11 @@ fn travel(app: &mut RpeApp, undo: bool) {
         Step::Edits(edits) => Some(apply::edits(app, edits, undo, &mut kept))
             .filter(|e| !e.is_empty())
             .map(Step::Edits),
+        // Finishes in the background and records itself.
+        Step::Rename(renamed) => {
+            crate::rename_flow::travel(app, renamed, undo);
+            return;
+        }
     };
     if let Some(step) = applied {
         let h = &mut app.review.changes;

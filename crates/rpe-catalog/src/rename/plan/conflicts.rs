@@ -47,8 +47,8 @@ impl Batch {
                 continue;
             }
             let problem = self
-                .sidecar_conflict(i, &leaving, &arriving)
-                .or_else(|| self.name_conflict(i, &targets, &moving, rows));
+                .name_conflict(i, &targets, &moving, rows)
+                .or_else(|| self.sidecar_conflict(i, &leaving, &arriving));
             if let Some(problem) = problem {
                 rejected.push((self.items[i].unit, problem));
             }
@@ -166,6 +166,7 @@ impl Batch {
             match node.holder {
                 Holder::Nobody => {}
                 Holder::File(other) if self.is_active(other) => {}
+                _ if node.planned.rows.is_empty() => return Some(Problem::SidecarTaken(to)),
                 _ => return Some(Problem::NameTaken(to)),
             }
         }

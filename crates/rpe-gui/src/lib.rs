@@ -29,6 +29,7 @@ mod catalog_flow;
 mod catalog_lifecycle;
 mod catalog_upgrade;
 mod recovery_screen;
+mod rename_flow;
 use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
 #[cfg(test)]
 mod catalog_tests;
@@ -106,6 +107,7 @@ mod ui_preview;
 mod ui_preview_choice;
 mod ui_process;
 mod ui_progress;
+mod ui_rename;
 mod ui_screen;
 mod ui_settings_overlay;
 mod ui_thumbs;
@@ -287,6 +289,7 @@ impl eframe::App for RpeAppState {
                     *self =
                         RpeAppState::Open(Box::new(RpeApp::new(catalog).enable_panic_recovery()));
                     if let RpeAppState::Open(app) = self {
+                        rename_flow::check(app);
                         catalog_lifecycle::remember(app);
                     }
                 }
