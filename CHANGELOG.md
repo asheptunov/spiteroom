@@ -43,6 +43,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Turn on Adaptive Dehaze in V2 to add haze that varies with the brightness of the photo while preserving detail in bright areas.
 - Develop: On low-ISO photos in V2, strong Color noise reduction leaves less stray color along feathers against darker backgrounds.
 - Develop: Turn on Adaptive Dehaze in V2 to remove haze with less darkening in clear areas of the photo.
+- Develop: With a built-in profile, repeated Adaptive Dehaze adjustments update the preview faster, especially at 1:1.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
@@ -57,6 +58,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On photos newly upgraded to V2, high Color noise reduction settings leave less of a color cast across neutral shadows near bright colors.
 - Develop: On photos newly upgraded to V2, increasing Color noise reduction above 25 produces smoother changes near edges at 1:1.
 - Develop: On photos newly upgraded to V2, the Linear profile keeps bright colors from changing abruptly as you adjust Highlights in sRGB.
+- Develop: When you turn on Adaptive tone in V2 and lower Highlights, bright edges are less likely to change color abruptly.
 - Develop: On photos newly upgraded to V2, small brightness differences near an edge cause fewer sudden color shifts at the default Color noise reduction setting.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.

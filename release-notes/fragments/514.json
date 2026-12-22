@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "514",
+  "section": "Fixed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "When you turn on Adaptive tone in V2 and lower Highlights, bright edges are less likely to change color abruptly."
+}

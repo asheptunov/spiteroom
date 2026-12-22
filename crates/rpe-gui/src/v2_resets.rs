@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn adaptive_tone_history_distinguishes_old_and_new_enables() {
-        use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV8 as Current};
+        use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV9 as Current};
         for revision in [
             Rev::Global,
             Rev::LocalContrast,

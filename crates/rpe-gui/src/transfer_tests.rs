@@ -424,7 +424,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     dst.normalize_short_neutral = false;
     dst.profile_xy_white = false;
     paste(&local, &mut dst);
-    assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV8);
+    assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV9);
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.smooth_linear_highlights);
     assert!(!dst.bounded_sharpen);

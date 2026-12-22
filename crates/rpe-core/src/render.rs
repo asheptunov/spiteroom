@@ -70,6 +70,7 @@ mod linear_white;
 mod luma_candidate;
 mod manual;
 mod mask_preview;
+mod recovery_grid;
 use manual::ManualNr;
 pub use mask_preview::{render_mask_preview, MaskPreview};
 mod output;
@@ -436,6 +437,8 @@ pub struct WorkingImage {
     /// Whole-ROI, pre-edit scene measurements shared across slider drags.
     /// Computed on the sensor grid, independent of this head's region or scale.
     highlight_cache: scene_mapping::Cache,
+    // One whole-sensor Dehaze measurement for the last display transform.
+    haze_cache: haze::Cache,
     /// At most one reusable pyramid for V2 preview NR. The source camera
     /// buffer and all edit-dependent blends stay separate.
     preview_filter: preview_nr::Cache,
@@ -1224,6 +1227,7 @@ impl ToneCurve {
 /// Chroma adjustments: the user's saturation/vibrance sliders (normalized to
 /// [-1,1]) composed with the base profile's chroma gain and chroma-by-luma
 /// curve. Inactive when the sliders are zero and the profile terms neutral.
+#[derive(Clone, PartialEq)]
 struct ColorAdjust {
     /// Saturation slider's chroma factor (`1 + sign·scale·|v|^gamma`, fitted
     /// per-sign response) — constant per render, so computed once here.
@@ -1442,7 +1446,7 @@ fn display_luma(rgb: [f32; 3]) -> f32 {
     0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct PreparedGradeWheel {
     tint: [f32; 3],
     luma: f32,
@@ -1465,6 +1469,7 @@ impl PreparedGradeWheel {
 
 /// Display-referred Color Grading compiled into per-wheel tint vectors,
 /// luminance shifts, and tonal crossover edges.
+#[derive(Clone, PartialEq)]
 struct GradePass {
     shadows: PreparedGradeWheel,
     midtones: PreparedGradeWheel,
@@ -2298,6 +2303,7 @@ fn build_working<const EDGE_AWARE: bool>(
         ),
         cam,
         highlight_cache: Default::default(),
+        haze_cache: Default::default(),
         preview_filter: Default::default(),
         denoise: guide.take(),
         ai_plate: None,

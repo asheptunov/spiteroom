@@ -312,6 +312,76 @@ fn screen_conversion_precedes_geometry_and_reports_transform_errors() {
 }
 
 #[test]
+fn dehaze_drags_and_saved_edits_match_fresh_fit_and_export() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", rpe_core::test_support::XTRANS] {
+        let mut raw = mosaic();
+        raw.metadata.cfa_pattern = pattern.into();
+        raw.metadata.black_levels = vec![0.; pattern.len()];
+        let mut edit = settings();
+        rpe_core::develop::set_spatial_dehaze(&mut edit, true);
+        let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+            start: [0.25, 0.5],
+            end: [0.75, 0.5],
+        });
+        mask.opacity = 0.75;
+        edit.masks.push(mask);
+        let window = (55, 19, 74, 64);
+        let params = viewport::params(&raw, &edit, window).unwrap();
+        let native = cpu.working_image(&raw, &params, None).unwrap();
+        let fit = RenderParams::for_max_dim(&raw, 60);
+        let preview = cpu.working_image(&raw, &fit, None).unwrap();
+        for (global, local, scene_haze, scene_dehaze) in [
+            (-100., 0., true, true),
+            (0., 0., true, true),
+            (0., 100., true, true),
+            (50., -100., true, true),
+            (50., -100., true, false),
+            (50., -100., false, false),
+            (100., 0., true, true),
+        ] {
+            edit.dehaze = global;
+            edit.masks[0].adjustments.dehaze = local;
+            edit.scene_haze = scene_haze;
+            edit.scene_dehaze = scene_dehaze;
+            let saved = DevelopSettings::from_json(&edit.to_json().unwrap()).unwrap();
+            let patch = viewport::render_checked(&cpu, &native, &raw, &saved, window, None)
+                .unwrap()
+                .unwrap();
+            let full = cpu
+                .render(&raw, &edit, &RenderParams::full())
+                .unwrap()
+                .image;
+            compare_rows(&full, &patch, window);
+            let cached = cpu.render_working(&preview, &raw, &saved, None).unwrap();
+            assert!(
+                cached == cpu.render(&raw, &edit, &fit).unwrap().image,
+                "{pattern} global {global} local {local}"
+            );
+        }
+        // The interactive preview and a comparison can share one camera
+        // head while they develop the scene with different input transforms.
+        let mut warm = edit.clone();
+        warm.white_balance = rpe_core::WhiteBalance::Custom {
+            temperature: 7200.,
+            tint: 12.,
+        };
+        warm.contrast = 30.;
+        let mut wide = edit.clone();
+        wide.set_profile(rpe_core::Profile::Linear);
+        assert!(wide.set_working_space(color::WorkingSpace::LinearProPhoto));
+        wide.exposure = -1.;
+        wide.color_grade.shadows.luma = 20.;
+        let check = |s: &DevelopSettings| {
+            let cached = cpu.render_working(&preview, &raw, s, None).unwrap();
+            assert!(cached == cpu.render(&raw, s, &fit).unwrap().image);
+        };
+        rayon::join(|| check(&warm), || check(&wide));
+        check(&edit);
+    }
+}
+
+#[test]
 fn signed_reconstruction_with_haze_and_local_edits_matches_native_export() {
     let cpu = CpuRenderer::default();
     for pattern in ["RGGB", rpe_core::test_support::XTRANS] {

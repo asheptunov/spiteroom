@@ -96,6 +96,7 @@ pub fn render_luma_working(
         denoise: None,
         ai_plate: None,
         highlight_cache: working.highlight_cache.clone(),
+        haze_cache: Default::default(),
         ..*working
     };
     filter(&mut filtered, planes, settings, &renderer.calibration, raw);

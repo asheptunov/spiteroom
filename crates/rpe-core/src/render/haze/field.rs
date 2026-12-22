@@ -53,6 +53,34 @@ fn dark([r, g, b]: [f32; 3], inv: [f32; 3]) -> f32 {
     (r * inv[0]).min(g * inv[1]).min(b * inv[2]).clamp(0., 1.)
 }
 
+#[inline]
+fn ordered(a: f32, b: f32) -> [f32; 2] {
+    if a.total_cmp(&b).is_gt() {
+        [b, a]
+    } else {
+        [a, b]
+    }
+}
+
+#[inline]
+fn sorted3([a, b, c]: [f32; 3]) -> [f32; 3] {
+    let [a, b] = ordered(a, b);
+    let [b, c] = ordered(b, c);
+    let [a, b] = ordered(a, b);
+    [a, b, c]
+}
+
+#[inline]
+fn median9(rows: [[f32; 3]; 3]) -> f32 {
+    // Sorting rows then columns leaves an ordered grid. The median of
+    // its anti-diagonal is the fifth sample regardless of input order.
+    let [a, b, c] = rows.map(sorted3);
+    let high_low = sorted3([a[0], b[0], c[0]])[2];
+    let middle = sorted3([a[1], b[1], c[1]])[1];
+    let low_high = sorted3([a[2], b[2], c[2]])[0];
+    sorted3([high_low, middle, low_high])[1]
+}
+
 // Screen isolated thin foreground lines before estimating spread. Otherwise
 // one dark twig raises variance across an entire window, leaving a bright rim
 // in moderately hazy skies. Neither the guidance luminance nor output pixels
@@ -72,9 +100,8 @@ fn median3(
         let rows = axis(y, height);
         for x in 0..width {
             let cols = axis(x, width);
-            let mut window: [f32; 9] =
-                std::array::from_fn(|i| src[rows[i / 3] * width + cols[i % 3]]);
-            out.push(*window.select_nth_unstable_by(4, f32::total_cmp).1);
+            let grid = rows.map(|row| cols.map(|col| src[row * width + col]));
+            out.push(median9(grid));
         }
     }
     Some(out)
@@ -195,5 +222,21 @@ impl Field {
             strength * (0.065 + 0.6 * prior)
         };
         std::array::from_fn(|i| rgb[i] + (rgb[i] - self.air[i]) * gain)
+    }
+}
+
+#[cfg(test)]
+mod median_tests {
+    use super::median9;
+    #[test]
+    fn median_matches_the_fifth_sample_for_all_bipartitions() {
+        // Any order error would survive splitting a window at some threshold.
+        for bits in 0..512 {
+            let mut values: [f32; 9] =
+                std::array::from_fn(|i| if bits & (1 << i) == 0 { -0. } else { 0. });
+            let rows = std::array::from_fn(|i| std::array::from_fn(|j| values[i * 3 + j]));
+            let expected = *values.select_nth_unstable_by(4, f32::total_cmp).1;
+            assert_eq!(median9(rows).to_bits(), expected.to_bits());
+        }
     }
 }
