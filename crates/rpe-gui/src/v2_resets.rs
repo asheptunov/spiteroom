@@ -50,6 +50,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.profile != d.profile
         || w.working_space != d.working_space
         || w.dcp_camera_tone != d.dcp_camera_tone
+        || w.dcp_preserve_hue != d.dcp_preserve_hue
         || w.white_balance != d.white_balance;
     if let Some(e) = app.mask_edit() {
         adjust = false;

@@ -1004,6 +1004,11 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dcp_camera_tone: bool,
 
+    /// Map the two extreme channels through Camera tone and interpolate
+    /// the middle one. Dormant when the local profile supplies its own curve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dcp_preserve_hue: bool,
+
     /// Preserve extended highlights through the look table on new profile
     /// selections. An older edit keeps its original mapping even on repair.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1179,6 +1184,7 @@ impl Default for DevelopSettings {
             working_space: WorkingSpace::LinearSrgb,
             profile_xy_white: false,
             dcp_camera_tone: false,
+            dcp_preserve_hue: false,
             dcp_highlights: false,
             smooth_camera_highlights: false,
             smooth_linear_highlights: false,
@@ -1299,6 +1305,7 @@ impl DevelopSettings {
         if self.profile != profile {
             self.profile = profile;
             self.dcp_camera_tone = false;
+            self.dcp_preserve_hue = false;
             self.dcp_highlights =
                 self.process_version == ProcessVersion::V2 && matches!(profile, Profile::Dcp(_));
             self.set_working_space(WorkingSpace::LinearSrgb);

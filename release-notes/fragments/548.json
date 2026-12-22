@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "548",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Turn on Preserve hue to keep an imported camera profile’s hues when applying Camera tone."
+}

@@ -176,6 +176,13 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
     } else if previous.dcp_camera_tone != current.dcp_camera_tone {
         let state = if current.dcp_camera_tone { "on" } else { "off" };
         changes.push(("dcp_camera_tone", format!("Camera tone {state}")));
+    } else if previous.dcp_preserve_hue != current.dcp_preserve_hue {
+        let state = if current.dcp_preserve_hue {
+            "on"
+        } else {
+            "off"
+        };
+        changes.push(("dcp_preserve_hue", format!("Preserve hue {state}")));
     }
     if previous.white_balance != current.white_balance {
         use rpe_core::WhiteBalance;

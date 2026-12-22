@@ -73,6 +73,7 @@ mod mask_preview;
 use manual::ManualNr;
 pub use mask_preview::{render_mask_preview, MaskPreview};
 mod output;
+mod profile_tone;
 pub use output::OutputTransform;
 pub use viewport::render_preview_pair;
 pub mod preview_nr;
@@ -2431,6 +2432,7 @@ struct DisplayPipeline<'a> {
     shoulder: [f32; 2],
     smooth_camera_highlights: bool,
     smooth_linear_highlights: bool,
+    profile_tone: Option<profile_tone::HueCurve>,
     tone_lut: Option<[f32; TONE_LUT_SIZE]>,
     color_adjust: Option<ColorAdjust>,
     grade: Option<GradePass>,
@@ -2495,8 +2497,14 @@ impl<'a> DisplayPipeline<'a> {
         // The profile's own curve always wins, even for a hand-edited recipe.
         let camera_tone =
             settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
+        let mut profile_tone = None;
         if camera_tone {
-            look.tone = Some(MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve));
+            let curve = MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve);
+            if settings.process_version == ProcessVersion::V2 && settings.dcp_preserve_hue {
+                profile_tone = Some(profile_tone::HueCurve::new(&curve));
+            } else {
+                look.tone = Some(curve);
+            }
         }
         wb[0] *= look.wb_trim[0];
         wb[2] *= look.wb_trim[1];
@@ -2568,6 +2576,7 @@ impl<'a> DisplayPipeline<'a> {
                 && settings.smooth_linear_highlights
                 && settings.profile == Profile::Linear
                 && working_space == color::WorkingSpace::LinearSrgb,
+            profile_tone,
             tone_lut,
             color_adjust,
             grade: GradePass::from_grade(&settings.color_grade),
@@ -2633,6 +2642,11 @@ impl<'a> DisplayPipeline<'a> {
     }
     #[inline]
     fn adjust(&self, mut display: [f32; 3]) -> [f32; 3] {
+        // Only the base profile curve preserves hue. The user's Dehaze,
+        // Contrast and other tone controls still apply independently afterward.
+        if let Some(curve) = &self.profile_tone {
+            display = curve.apply(display);
+        }
         if let Some(lut) = &self.tone_lut {
             for channel in &mut display {
                 *channel = lut[(*channel * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];

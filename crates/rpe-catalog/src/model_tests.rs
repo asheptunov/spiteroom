@@ -22,8 +22,19 @@ fn dcp_camera_tone_gets_its_own_label_unless_the_profile_changes() {
         DevelopAction::Auto.describe(&edit, &before),
         ("dcp_camera_tone", "Camera tone off".into())
     );
-    let mut cleared = edit.clone();
+    let mut hue = edit.clone();
+    hue.dcp_preserve_hue = true;
+    assert_eq!(
+        DevelopAction::Auto.describe(&edit, &hue),
+        ("dcp_preserve_hue", "Preserve hue on".into())
+    );
+    assert_eq!(
+        DevelopAction::Auto.describe(&hue, &edit),
+        ("dcp_preserve_hue", "Preserve hue off".into())
+    );
+    let mut cleared = hue.clone();
     cleared.set_profile(Profile::Camera);
+    assert_eq!(DevelopAction::Auto.describe(&hue, &cleared).0, "profile");
     assert_eq!(DevelopAction::Auto.describe(&edit, &cleared).0, "profile");
 }
 

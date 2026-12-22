@@ -41,6 +41,12 @@ Camera default while keeping the local profile's color transform. Changing
 or clearing the profile resets Camera tone. Reimporting the same profile
 preserves it. Copy **Profile** to include this choice when pasting edits.
 
+With **Camera tone** on, enable **Preserve hue** to keep the profile's
+hues through the contrast curve. You can compare the two results without
+reimporting the profile. Turning off Camera tone hides this choice until
+you turn Camera tone back on. Changing profiles clears both choices.
+Later slider and mask adjustments can still change the colors.
+
 New V2 profile selections store `dcp_highlights`. For profiles without a tone
 curve, Spiteroom scales bright colors down to the top of the look table for
 lookup and restores their brightness afterward. Existing edits keep their
@@ -93,6 +99,13 @@ curve. Use `--camera-tone false` to disable it even if the photo or profile
 is offline. To clear the local profile and keep the other edits, run
 `cargo run -p rpe-cli -- --catalog photos.rpedb develop set 42 --profile camera`.
 The default render process for new edits is unchanged.
+
+Use `--preserve-profile-hue true` with `develop set` to enable both Camera
+tone and Preserve hue. Use `--preserve-profile-hue false` to return to the
+per-channel curve. Existing recipes omit `dcp_preserve_hue` and use the
+per-channel response. Both modes use the same base curve for the highest
+and lowest display channels. Preserve hue places the middle channel at
+its original fraction of that range before applying slider curves.
 
 GUI and CLI use `rpe_catalog::dcp::ProfileStore::for_catalog(catalog_path)`.
 Pass the actual database path the application opened. The store is a sibling

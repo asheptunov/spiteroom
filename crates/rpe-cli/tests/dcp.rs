@@ -130,6 +130,31 @@ fn local_camera_profile_requires_v2_and_never_falls_back_when_missing() {
     render().assert().success();
     let toned = fs::read(&output).unwrap();
     assert_ne!(toned, developed);
+    set()
+        .args(["--camera-tone", "false", "--preserve-profile-hue", "true"])
+        .assert()
+        .failure();
+    assert!(settings().dcp_camera_tone);
+    assert!(!settings().dcp_preserve_hue);
+    set().args(["--camera-tone", "false"]).assert().success();
+    set()
+        .args(["--preserve-profile-hue", "true"])
+        .assert()
+        .success();
+    assert!(settings().dcp_camera_tone);
+    assert!(settings().dcp_preserve_hue);
+    cli(&catalog)
+        .args(["develop", "show", &id])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("preserve hue  : on"));
+    render().assert().success();
+    set()
+        .args(["--preserve-profile-hue", "false"])
+        .assert()
+        .success();
+    render().assert().success();
+    assert_eq!(fs::read(&output).unwrap(), toned);
     fs::remove_file(&output).unwrap();
     fs::remove_file(
         dir.path()
