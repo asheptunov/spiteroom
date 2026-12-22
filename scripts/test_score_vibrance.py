@@ -69,6 +69,27 @@ class Vibrance(unittest.TestCase):
                 self.assertIsNone(row["engine_dL"])
                 self.assertIsNone(row["hue_mae_deg"])
 
+    def test_vibrance_endpoints_require_explicit_amount(self):
+        cases = ("vibrance-100", "vibrance+100")
+        warm = self.gray + np.array([30, 15, 0], dtype=np.uint8)
+        for folder in (self.root / "Exports", self.engine):
+            self.save(folder, warm, cases)
+        argv = ["score_vibrance.py", str(self.root), "--engine", str(self.engine),
+                "--amount", "100"]
+        with patch("sys.argv", argv), patch("score_vibrance.report") as report:
+            main()
+        left, right = (r for r in report.call_args.args[0] if r["group"] == "all")
+        self.assertEqual((left["case"], right["case"]), cases)
+        self.assertLess(left["lr_dC"], 0)
+        self.assertGreater(right["lr_dC"], 0)
+        self.assertEqual((left["chroma_rms"], right["chroma_rms"]), (0., 0.))
+        with self.assertRaisesRegex(ValueError, "vibrance-50: missing SR001"):
+            list(measure(self.root, self.engine, "train"))
+        with self.assertRaisesRegex(ValueError, "use --amount 50 for saturation"):
+            list(measure(self.root, self.engine, "train", slider="saturation", amount=100))
+        with self.assertRaisesRegex(ValueError, "use --amount 50 or 100"):
+            list(measure(self.root, self.engine, "train", amount=25))
+
     def test_saturation_cli_uses_only_requested_pair(self):
         cases = ("saturation-50", "saturation+50")
         warm = self.gray + np.array([30, 15, 0], dtype=np.uint8)

@@ -100,9 +100,9 @@ Adobe Color is absent from the applied look. Its underlying camera profile can a
 be Adobe Standard. If a camera lacks this option, omit its ID for this comparison
 and note the omission locally.
 
-For `dehaze-50`, `dehaze+50`, `vibrance-50`, `vibrance+50`, `saturation-50`
-and `saturation+50`, start each pass from the Adobe Color default and change
-just the named slider. These profile and slider batches are optional.
+For `dehaze-50`, `dehaze+50`, `vibrance-50`, `vibrance+50`, `vibrance-100`,
+`vibrance+100`, `saturation-50` and `saturation+50`, start each pass from the Adobe
+Color default and change just the named slider. These batches are optional.
 Neither the standard check nor `--extended` requires them.
 
 Repeat `--id` for every expected photo, including any whose export might be missing.
@@ -133,9 +133,11 @@ halo growth and texture retention.
 ## Compare signed Vibrance and Saturation responses
 
 Reuse the same `default` batch and select one slider at a time. The scorer
-expects `vibrance-50` and `vibrance+50` unless you pass `--slider saturation`,
-which selects `saturation-50` and `saturation+50`. Each pair can be scored
-independently. Keep the other slider at zero for both signs. Check `--settings`
+expects `vibrance-50` and `vibrance+50` by default. For the endpoints, check
+`--case default --case vibrance-100 --case vibrance+100` and pass `--amount 100`
+to `score_vibrance.py`. For `saturation-50` and `saturation+50`, pass
+`--slider saturation`. Each pair can be scored independently.
+Keep the other slider at zero for both signs. Check `--settings`
 before scoring. Repeat `--id` to select the same photos from one split.
 The diagnostic defaults to training IDs. Use `--split holdout` only after
 freezing the candidate.

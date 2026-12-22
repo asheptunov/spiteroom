@@ -12,6 +12,7 @@ CASES = ("default", "highlights-100", "shadows+100", "recovery",
 EXTRA = ("highlights-50", "shadows+50", "nr-color-0")
 SLIDERS = {f"{name.lower()}{value:+d}": (name, value)
            for name in ("Dehaze", "Vibrance", "Saturation") for value in (-50, 50)}
+SLIDERS.update({f"vibrance{value:+d}": ("Vibrance", value) for value in (-100, 100)})
 PROFILE = "adobe-standard"
 TONE = {
     "default": (0, 0), "highlights-100": (-100, 0), "shadows+100": (0, 100),

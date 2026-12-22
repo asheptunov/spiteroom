@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from lightroom_corpus import CASES, EXTRA, SLIDERS, check, verify_settings
+from lightroom_corpus import CASES, EXTRA, SLIDERS, check, main, verify_settings
 from score_lightroom_tone import EDITS, score
 
 
@@ -95,6 +95,15 @@ class CorpusTest(unittest.TestCase):
                 opposite = "-" if sign == "+" else "+"
                 with self.assertRaisesRegex(ValueError, slider):
                     verify_settings(edited, "SR001", slider.lower() + opposite + "50")
+        for amount in (-100, 100):
+            case = f"vibrance{amount:+d}"
+            edited = baseline.replace(b'Vibrance="0"', f'Vibrance="{amount:+d}"'.encode())
+            verify_settings(edited, "SR001", case)
+            for wrong in (-amount, amount // 2):
+                other = baseline.replace(b'Vibrance="0"', f'Vibrance="{wrong:+d}"'.encode())
+                with self.assertRaisesRegex(ValueError, "Vibrance"):
+                    verify_settings(other, "SR001", case)
+            self.assertNotIn(f"saturation{amount:+d}", SLIDERS)
         mixed = baseline.replace(b'Saturation="0"', b'Saturation="+50"').replace(
             b'Vibrance="0"', b'Vibrance="-50"')
         with self.assertRaisesRegex(ValueError, "Vibrance"):
@@ -112,6 +121,17 @@ class CorpusTest(unittest.TestCase):
         verify_settings(nr.replace(b'"25"', b'"0"'), "SR001", "nr-color-0")
         with self.assertRaisesRegex(ValueError, "LuminanceNoiseReductionDetail"):
             verify_settings(nr.replace(b'Smoothing="0"', b'Smoothing="25"'), "SR001", "nr-25")
+
+    def test_vibrance_endpoints_are_optional(self):
+        argv = ["lightroom_corpus.py", str(self.root), "--id", "SR001"]
+        for case in ("vibrance-100", "vibrance+100"):
+            folder = self.root / "Exports" / case
+            folder.mkdir()
+            Image.new("RGB", (24, 16)).save(folder / "SR001.jpg")
+            argv.extend(["--case", case])
+        with patch("sys.argv", argv):
+            self.assertEqual(main(), 0)
+        self.assertFalse(set(CASES + EXTRA) & {"vibrance-100", "vibrance+100"})
 
     def test_small_profile_batch_paired_with_complete_defaults(self):
         folder = self.root / "Exports/adobe-standard"
