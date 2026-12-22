@@ -37,6 +37,30 @@ impl Caches {
     fn decoded(&self) -> &DecodedRaw {
         &self.decoded.as_ref().expect("decoded ensured").2
     }
+
+    // A half-size head may exceed the Fit retention budget. Reduce it before
+    // eviction so the first native edit doesn't reconstruct every sensor pixel.
+    pub(super) fn retain_native(&mut self, req: &Request, proxy: usize, scale: usize) {
+        if scale != proxy || req.mask_overlay.is_some() || !req.settings.uses_edge_demosaic() {
+            self.native.background = None;
+        } else if self.native.background.is_none() {
+            let source = self.heads.iter().find(|(id, ds, head)| {
+                *id == req.id
+                    && *ds > 1
+                    && *ds < proxy
+                    && head.matches_demosaic(self.decoded(), &req.settings)
+            });
+            if let Some((_, _, head)) = source {
+                let reduced = head.zoom_background(proxy, Some(&req.cancel));
+                if reduced.is_none() && req.cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                self.native.background = reduced;
+            }
+        }
+        self.heads
+            .retain(|(_, ds, _)| self.native.background.is_none() && *ds == scale);
+    }
 }
 
 /// Background render loop: decode (cached) → proxy pass → full pass, coalescing
@@ -170,7 +194,7 @@ pub(super) fn worker_loop_cached(
         // proves recipe identity, the worker confirms the source didn't change.
         if target.is_some() {
             let scale = native::base_scale(&caches, &req, proxy_ds);
-            caches.heads.retain(|(_, ds, _)| *ds == scale);
+            caches.retain_native(&req, proxy_ds, scale);
         } else {
             caches.native = Default::default();
         }

@@ -180,6 +180,9 @@ fn overscan(
 pub(super) struct Cache {
     head: viewport::NativeHeadCache,
     pub(super) base: Option<u64>,
+    // Regrouped pixels can round differently from a direct sensor reduction.
+    // Keep them isolated from the whole-image cache until leaving native zoom.
+    pub(super) background: Option<(usize, WorkingImage)>,
 }
 
 impl Cache {
@@ -229,8 +232,7 @@ pub(super) fn base_scale(caches: &worker::Caches, req: &Request, proxy: usize) -
         .unwrap_or(proxy)
 }
 
-/// Only the zoom background may use a regrouped fit image. Discard it
-/// immediately so a later fit request always uses the exact sensor reduction.
+/// Only the zoom background may use a regrouped fit image.
 pub(super) fn base_pass(
     renderer: &CpuRenderer,
     caches: &mut worker::Caches,
@@ -242,6 +244,18 @@ pub(super) fn base_pass(
         // directly so edge reconstruction need not run again for the base.
         let scale = base_scale(caches, req, proxy);
         return worker::render_pass(renderer, caches, req, scale);
+    }
+    if let Some((scale, head)) = &caches.native.background {
+        let raw = &caches.decoded.as_ref().expect("decoded ensured").2;
+        return screen::photo(renderer, head, raw, &req.settings, None, req)
+            .map(|frame| {
+                frame.map(|(image, screen, mask)| {
+                    let hist = image.histogram(HISTOGRAM_BINS);
+                    (image, hist, *scale, mask, screen)
+                })
+            })
+            .map_err(|e| e.to_string())
+            .transpose();
     }
     let derived = match caches.heads.as_slice() {
         [(id, _, head)]
