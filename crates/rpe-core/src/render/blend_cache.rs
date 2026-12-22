@@ -21,7 +21,7 @@ struct Key {
     iso: Option<u32>,
     wb: [u32; 4],
     calibration: [u32; 3],
-    flags: [bool; 9],
+    flags: [bool; 10],
 }
 impl Key {
     fn new(raw: &DecodedRaw, s: &DevelopSettings, calib: &Calibration) -> Self {
@@ -46,6 +46,7 @@ impl Key {
                 s.preserve_point_colors,
                 s.limit_color_spread,
                 s.smooth_color_steps,
+                s.limit_edge_tint,
             ],
         }
     }

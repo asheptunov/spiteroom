@@ -1112,6 +1112,10 @@ pub struct DevelopSettings {
     /// Saved V2 recipes retain their choice through all later NR edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_color_steps: bool,
+    /// Check broad color casts against nearby samples on the same side of
+    /// a brightness edge. Older continuous Color edits opt in on adjustment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub limit_edge_tint: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1214,6 +1218,7 @@ impl Default for DevelopSettings {
             align_xtrans_color: false,
             limit_color_spread: false,
             smooth_color_steps: false,
+            limit_edge_tint: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1284,6 +1289,7 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         align_xtrans_color: edit.align_xtrans_color,
         limit_color_spread: edit.limit_color_spread,
         smooth_color_steps: edit.smooth_color_steps,
+        limit_edge_tint: edit.limit_edge_tint,
         smooth_mottling: edit.smooth_mottling,
         smooth_bayer_shadows: edit.smooth_bayer_shadows,
         bounded_sharpen: edit.bounded_sharpen,
@@ -1426,6 +1432,9 @@ impl DevelopSettings {
     /// once for both global and local passes. Other edits keep their pixels.
     pub fn mark_color_nr_edit(&mut self) {
         if self.process_version == ProcessVersion::V2 {
+            if self.smooth_color_steps {
+                self.limit_edge_tint = true;
+            }
             self.protect_color_fringes = true;
             self.preserve_point_colors = true;
             self.align_xtrans_color = true;

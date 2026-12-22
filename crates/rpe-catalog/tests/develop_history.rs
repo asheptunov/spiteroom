@@ -127,9 +127,39 @@ fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
     assert!(!restored.sharpen_before_output);
     assert!(!restored.limit_color_spread);
     assert!(!restored.smooth_color_steps);
+    assert!(!restored.limit_edge_tint);
     assert!(!restored.normalize_short_neutral);
     assert!(!restored.profile_xy_white);
     assert_eq!(restored.masks[0].adjustments.noise, 60.);
+}
+
+#[test]
+fn color_history_restores_the_previous_continuous_filter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("tint.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let mut old = DevelopSettings::default();
+    old.upgrade_process();
+    old.color_nr = 60.;
+    old.limit_edge_tint = false;
+    let asset = cat.insert_asset(&new_asset("tint", old.clone())).unwrap();
+    let version = cat.primary_version(asset).unwrap().id;
+    let start = cat.develop_history(version).unwrap()[0].id;
+    let mut current = old.clone();
+    assert!(current.set_slider("color_nr", 65.));
+    assert!(current.limit_edge_tint);
+    let saved = cat
+        .commit_develop(version, &current, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    drop(cat);
+    let cat = Catalog::open(&db).unwrap();
+    assert_eq!(cat.primary_version(asset).unwrap().develop, current);
+    assert_eq!(cat.restore_history(version, start).unwrap().develop, old);
+    assert_eq!(
+        cat.restore_history(version, saved.id).unwrap().develop,
+        current
+    );
 }
 
 #[test]
@@ -360,6 +390,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             sharpen_before_output: true,
             limit_color_spread: true,
             smooth_color_steps: true,
+            limit_edge_tint: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..original.clone()
