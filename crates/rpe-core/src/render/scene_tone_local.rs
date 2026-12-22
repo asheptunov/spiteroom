@@ -1,7 +1,16 @@
 //! Whole-frame log luminance guide for local recovery.
 use super::super::smoothstep;
-use super::{is_cancelled, stops, AtomicBool, Curve, DecodedRaw, Frame, WorkingImage};
+use super::{
+    is_cancelled, stops, AtomicBool, Curve, DecodedRaw, DevelopSettings, Frame, WorkingImage,
+};
 use std::sync::{Arc, OnceLock};
+
+#[path = "scene_tone_ordered.rs"]
+mod ordered;
+use ordered::Ordered;
+
+const LOCAL_STRENGTH: f32 = 0.85;
+const BRIGHT_WEIGHT: f32 = 0.15;
 
 #[derive(Debug)]
 pub(in crate::render) struct Field {
@@ -100,11 +109,16 @@ pub(in crate::render) struct Guide<'a> {
     scale: [f32; 2],
     strengths: [f32; 2],
     separate: bool,
+    ordered: Option<Ordered>,
 }
 
 #[cfg(test)]
 #[path = "scene_tone_controls_tests.rs"]
 mod controls;
+
+#[cfg(test)]
+#[path = "scene_tone_ordered_tests.rs"]
+mod ordered_tests;
 
 impl<'a> Guide<'a> {
     pub(in crate::render) fn prepare(
@@ -112,7 +126,7 @@ impl<'a> Guide<'a> {
         raw: &DecodedRaw,
         cache: &'a OnceLock<Arc<Field>>,
         curve: Curve,
-        separate: bool,
+        settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         let field = if let Some(existing) = cache.get() {
@@ -124,16 +138,27 @@ impl<'a> Guide<'a> {
         let (_, _, w, h) = crate::render::roi(raw);
         let dx = field.width as f32 * head.downsample as f32 / w as f32;
         let dy = field.height as f32 * head.downsample as f32 / h as f32;
+        let revision = settings.adaptive_tone_version;
+        let separate = revision.supports_fixed_recovery();
+        let ordered = revision
+            .ordered_recovery()
+            .then(|| Ordered::new(curve, raw, settings));
         Some(Self {
             field,
             origin: head.origin,
             scale: [dx, dy],
             strengths: Self::strengths(curve, separate),
             separate,
+            ordered,
         })
     }
 
     pub(in crate::render) fn for_curve(self, curve: Curve) -> Self {
+        // Coverage changes only the two amounts. The ordered surface already
+        // contains the strengths at its corners for this frame.
+        if self.ordered.is_some() && curve.highlight_cut > 0. && curve.toe_lift > 0. {
+            return self;
+        }
         Self {
             strengths: Self::strengths(curve, self.separate),
             ..self
@@ -146,10 +171,10 @@ impl<'a> Guide<'a> {
         // when the other slider changes, even outside that slider's range.
         if separate {
             if curve.lift > 0. && curve.recover > 0. {
-                return [0.85, 0.];
+                return [LOCAL_STRENGTH, 0.];
             }
             if curve.lift < 0. && curve.recover < 0. {
-                return [0., 0.85 * 0.15];
+                return [0., LOCAL_STRENGTH * BRIGHT_WEIGHT];
             }
         }
         [Self::strength(curve); 2]
@@ -167,7 +192,7 @@ impl<'a> Guide<'a> {
             .max(a)
             .max(b)
             .max(0.3);
-        let weight = (curve.lift.max(0.) + 0.15 * (-curve.recover).max(0.))
+        let weight = (curve.lift.max(0.) + BRIGHT_WEIGHT * (-curve.recover).max(0.))
             / (curve.lift.abs() + curve.recover.abs()).max(f32::EPSILON);
         // Restore local texture progressively as both controls come in.
         // The same bound on the guide still applies to the new slopes.
@@ -175,7 +200,7 @@ impl<'a> Guide<'a> {
         // The range kernel below has derivative in [-1/4, 1]. Keep
         // peak * (1 + strength / 4) < 1 to prevent brightness reversals.
         // Leave margin at the bound and favor texture in lifted shadows.
-        (3.9 * (1. - peak) / peak).clamp(0., 0.85) * weight
+        (3.9 * (1. - peak) / peak).clamp(0., LOCAL_STRENGTH) * weight
     }
 
     #[inline]
@@ -244,7 +269,10 @@ impl<'a> Guide<'a> {
         let b = row((j + 1).min(f.height - 1));
         let delta = a + (b - a) * fy;
         let [dark, bright] = self.strengths;
-        let gain = curve.gain_at(ev + dark * delta, ev + bright * delta);
+        let gain = match self.ordered {
+            Some(ordered) => ordered.log_gain(curve, ev, delta, self.strengths).exp2(),
+            None => curve.gain_at(ev + dark * delta, ev + bright * delta),
+        };
         camera.map(|v| v * gain)
     }
 }

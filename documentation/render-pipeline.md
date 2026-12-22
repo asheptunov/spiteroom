@@ -204,9 +204,9 @@ V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction
 the renderer can reconstruct saturated sensor channels and apply a
 frame-relative linear gain. This applies to local adjustments and global
 edits, including pixel-derived mask coverage. Adaptive tone revisions V4
-through V7 ease compression when Highlights are lowered and Shadows raised
+through V8 ease compression when Highlights are lowered and Shadows raised
 together. The same sensor grid and weighted color donors serve V3 through
-V7. Starting in V6, each mask’s opacity scales its Highlights and Shadows settings.
+V8. Starting in V6, each mask’s opacity scales its Highlights and Shadows settings.
 The renderer adds the controls within each region of overlap before
 evaluating the curve. Feathered edges blend the resulting colors in
 proportion to the area each region covers. Range gates still sample the
@@ -218,15 +218,23 @@ When both controls brighten or both darken, V7 evaluates the expanding
 ramp at the measured brightness. Only the compressing ramp uses the
 local guide, at the same strength as the isolated adjustment. This
 prevents the other control from moving that ramp when the two sliders
-have the same sign. Opposing adjustments keep their V6 response.
+have the same sign. V7 retains the V6 response for opposing adjustments.
 
-The optional `fixed_recovery` Adaptive tone revision shares the V7 guide
-and applies continuous neutral recovery on Bayer and X-Trans at every
-Highlights setting, including zero. It measures near-white channels on
+V8 interpolates gains in stops between the single controls and their
+full combination. It uses available headroom to bring that combination
+between the two single gains. At an edge where the full lift would
+otherwise be lost, the nearer single gain moves just enough to meet it.
+This orders the gain at a fixed sensor sample and guide. Reconstruction
+and later display operations can still change individual color channels.
+
+Reduce highlight casts uses `fixed_recovery` for V7 and `fixed_recovery_v8`
+for V8. Toggling it preserves the tone revision. It applies continuous neutral
+recovery on Bayer and X-Trans at every Highlights setting, including zero.
+It measures near-white channels on
 the original head, then uses as-shot gains to lift clipped channels on
 the denoised pixel. The weakest surviving balanced channel limits the
 lift. A nearby patch can have the same ratio in the surviving channels
-and a different hue, so this revision skips the donor plan. Colored
+and a different hue, so this option skips the donor plan. Colored
 lights can lose saturation. Masked adjustments use the same correction.
 Other revisions retain their original mix and avoid preparing the plan
 while Highlights is nonnegative.
@@ -235,7 +243,7 @@ V2 Camera smooths the transition through white when the process flag
 `smooth_camera_highlights` is set or Adaptive tone is active with
 revision V5 or later. A V1 upgrade sets the process flag. Reset keeps it
 and copying adjustments leaves the destination flag alone. Older V2
-recipes default to false. Enabling Adaptive tone selects V7 only on an
+recipes default to false. Enabling Adaptive tone selects V8 only on an
 off-to-on transition. The Camera mapping also runs when no scene gain
 is needed, including during a slider step through zero.
 

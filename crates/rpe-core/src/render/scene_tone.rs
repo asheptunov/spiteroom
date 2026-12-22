@@ -10,6 +10,9 @@ use super::{
 #[path = "scene_tone_local.rs"]
 pub(super) mod local;
 
+// Maximum fractional reduction of the two ramps when they overlap.
+const JOINT_EASING: f32 = 0.2;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Anchors {
     wb: [f32; 3],
@@ -77,15 +80,26 @@ impl Anchors {
         }
     }
 
+    fn shadow_stops(self) -> f32 {
+        0.53 + 1.65 * self.contrast
+    }
+
+    fn highlight_stops(self) -> f32 {
+        0.37 + 0.8 * self.contrast
+    }
+
     pub(super) fn curve(self, highlights: f32, shadows: f32) -> Curve {
+        let highlights = (highlights * 0.01).clamp(-1., 1.);
+        let shadows = (shadows * 0.01).clamp(-1., 1.);
         Curve {
             anchors: self,
             joint: 0.,
             restore: 0.,
             toe_end: (self.low - 0.8).min(self.high - 2.7),
-            toe_lift: (shadows * 0.01).clamp(0., 1.),
-            lift: (shadows * 0.01).clamp(-1., 1.) * (0.53 + 1.65 * self.contrast),
-            recover: (highlights * 0.01).clamp(-1., 1.) * (0.37 + 0.8 * self.contrast),
+            toe_lift: shadows.clamp(0., 1.),
+            highlight_cut: (-highlights).max(0.),
+            lift: shadows * self.shadow_stops(),
+            recover: highlights * self.highlight_stops(),
         }
     }
 }
@@ -99,6 +113,8 @@ pub(super) struct Curve {
     restore: f32,
     toe_end: f32,
     toe_lift: f32,
+    // Like toe_lift, keep the normalized control before joint easing.
+    highlight_cut: f32,
     lift: f32,
     recover: f32,
 }
@@ -112,8 +128,8 @@ impl Curve {
     // full slopes in the middle. Keep the deep toe and isolated edits.
     pub(super) fn combined(mut self, raw: &DecodedRaw, settings: &DevelopSettings) -> Self {
         if self.lift > 0. && self.recover < 0. {
-            let h = (-self.recover / (0.37 + 0.8 * self.anchors.contrast)).min(1.);
-            let s = (self.lift / (0.53 + 1.65 * self.anchors.contrast)).min(1.);
+            let h = (-self.recover / self.anchors.highlight_stops()).min(1.);
+            let s = (self.lift / self.anchors.shadow_stops()).min(1.);
             // The shoulder extends 1.2 stops beyond the high anchor.
             // Preserve the full response if the high anchor reaches white.
             // File compensation affects this estimate but is applied only
@@ -127,9 +143,9 @@ impl Curve {
             };
             let room = smoothstep(0., 1.2, -(self.anchors.high + file_ev));
             let full = self.lift;
-            self.lift *= 1. - 0.2 * h * room;
+            self.lift *= 1. - JOINT_EASING * h * room;
             self.restore = full - self.lift;
-            self.recover *= 1. - 0.2 * s * room;
+            self.recover *= 1. - JOINT_EASING * s * room;
             self.joint = h * s * room;
         }
         self
@@ -169,21 +185,36 @@ impl Curve {
     }
 
     fn gain_at(&self, ev: f32, bright_ev: f32) -> f32 {
-        let bright = smoothstep(self.anchors.high - 2.7, self.anchors.high + 1.2, bright_ev);
-        let dark = 1. - smoothstep(self.anchors.low - 0.8, self.anchors.low + 3.8, ev);
+        self.log_gain(ev, bright_ev).exp2()
+    }
+
+    fn bright(&self, ev: f32) -> f32 {
+        smoothstep(self.anchors.high - 2.7, self.anchors.high + 1.2, ev)
+    }
+
+    fn dark(&self, ev: f32) -> f32 {
+        1. - smoothstep(self.anchors.low - 0.8, self.anchors.low + 3.8, ev)
+    }
+
+    fn toe(&self, ev: f32) -> f32 {
         // A bounded extra stop below both ramps lets dark detail survive
         // the base look's toe. Its slope never overlaps either ramp. No
         // additive lift, so a zero sample stays zero and hue is unchanged.
-        let toe = 1. - smoothstep(self.toe_end - 5., self.toe_end, ev);
-        let gain = bright * self.recover + dark * self.lift + toe * self.toe_lift;
+        1. - smoothstep(self.toe_end - 5., self.toe_end, ev)
+    }
+
+    fn log_gain(&self, ev: f32, bright_ev: f32) -> f32 {
+        let gain = self.bright(bright_ev) * self.recover
+            + self.dark(ev) * self.lift
+            + self.toe(ev) * self.toe_lift;
         if self.restore > 0. {
             // Preserve the full lift in the bottom half of the toe.
             // Its added slope is at most 0.436 * 1.5 / 2.5, clear of
             // both main ramps. True black still receives zero signal.
             let deep = 1. - smoothstep(self.toe_end - 2.5, self.toe_end, ev);
-            (gain + deep * self.restore).exp2()
+            gain + deep * self.restore
         } else {
-            gain.exp2()
+            gain
         }
     }
 }

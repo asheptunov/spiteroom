@@ -1,6 +1,6 @@
 //! Adaptive tone and its optional highlight cast correction.
 use crate::egui;
-use rpe_core::{AdaptiveToneVersion as Rev, DevelopSettings};
+use rpe_core::DevelopSettings;
 
 const REPAIR: &str = "Reduce highlight casts";
 const HELP: &str = "Use the original white balance to reduce tints in clipped whites, even when Highlights is zero. Bright colors can lose saturation.";
@@ -12,10 +12,7 @@ pub(super) fn controls(ui: &mut egui::Ui, edit: &mut DevelopSettings) -> bool {
     if changed {
         edit.set_adaptive_tone(enabled);
     }
-    let modern = matches!(
-        edit.adaptive_tone_version,
-        Rev::LocalContrastV7 | Rev::FixedRecovery
-    );
+    let modern = edit.adaptive_tone_version.supports_fixed_recovery();
     let help = if enabled && !modern {
         "Turn Adaptive tone off and back on to use the latest adjustments and see Reduce highlight casts."
     } else {
@@ -39,6 +36,27 @@ mod tests {
     use super::*;
     use crate::smoke_helpers::app_in_develop;
     use egui_kittest::{kittest::Queryable, Harness};
+    use rpe_core::AdaptiveToneVersion as Rev;
+
+    #[test]
+    fn cast_switch_preserves_existing_v7_edits() {
+        let mut edit = DevelopSettings::default();
+        edit.upgrade_process();
+        edit.set_adaptive_tone(true);
+        edit.adaptive_tone_version = Rev::LocalContrastV7;
+        let mut h = Harness::new_ui_state(
+            |ui, edit: &mut DevelopSettings| {
+                controls(ui, edit);
+            },
+            edit,
+        );
+        h.run();
+        for expected in [Rev::FixedRecovery, Rev::LocalContrastV7] {
+            h.get_by_label(REPAIR).click();
+            h.run();
+            assert_eq!(h.state().adaptive_tone_version, expected);
+        }
+    }
 
     #[test]
     fn cast_correction_has_its_own_focus_help_and_history_step() {
@@ -83,7 +101,7 @@ mod tests {
                 h.run();
                 assert_eq!(
                     h.state().develop.working().adaptive_tone_version,
-                    Rev::LocalContrastV7
+                    Rev::LocalContrastV8
                 );
                 h.state_mut().redo();
                 h.run();
@@ -94,7 +112,7 @@ mod tests {
                 h.run();
                 assert_eq!(
                     h.state().develop.working().adaptive_tone_version,
-                    Rev::LocalContrastV7
+                    Rev::LocalContrastV8
                 );
             }
         }

@@ -243,14 +243,18 @@ fn older_camera_edits_opt_in_only_while_a_new_adaptive_tone_is_active() {
         assert!(render(&restored) == original);
     }
     edit.set_adaptive_tone(true);
-    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV7);
+    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV8);
     let saved = edit.to_json().unwrap();
-    assert!(saved.contains("local_contrast_v7"));
+    assert!(saved.contains("local_contrast_v8"));
     assert!(!saved.contains("smooth_camera_highlights"));
     let mut fresh = DevelopSettings::from_json(&saved).unwrap();
     let current = render(&fresh);
     let mut previous = fresh.clone();
-    for revision in [Rev::LocalContrastV5, Rev::LocalContrastV6] {
+    for revision in [
+        Rev::LocalContrastV5,
+        Rev::LocalContrastV6,
+        Rev::LocalContrastV7,
+    ] {
         previous.adaptive_tone_version = revision;
         previous.set_adaptive_tone(true);
         assert_eq!(previous.adaptive_tone_version, revision);
@@ -270,7 +274,7 @@ fn older_camera_edits_opt_in_only_while_a_new_adaptive_tone_is_active() {
 }
 
 #[test]
-fn latest_adaptive_revision_preserves_joint_recovery_on_other_profiles() {
+fn camera_shoulder_does_not_change_joint_recovery_on_other_profiles() {
     let raw = chart(XTRANS);
     let cpu = CpuRenderer::default();
     let p = RenderParams {
@@ -291,12 +295,20 @@ fn latest_adaptive_revision_preserves_joint_recovery_on_other_profiles() {
         .unwrap();
     for profile in [Profile::Linear, Profile::Monochrome] {
         edit.set_profile(profile);
+        // V4 through V7 share this joint response. V8 changes the gain
+        // itself, independently of the Camera shoulder introduced in V5.
+        let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
+        let v7 = DevelopSettings {
+            adaptive_tone_version: Rev::LocalContrastV7,
+            ..edit.clone()
+        };
+        assert_eq!(render(&edit), render(&v7));
         let mut fresh = edit.clone();
         fresh.set_adaptive_tone(false);
         fresh.set_adaptive_tone(true);
-        assert!(
-            cpu.render_working(&head, &raw, &edit, None).unwrap()
-                == cpu.render_working(&head, &raw, &fresh, None).unwrap()
-        );
+        assert_eq!(fresh.adaptive_tone_version, Rev::LocalContrastV8);
+        let expected = render(&fresh);
+        fresh.smooth_camera_highlights = true;
+        assert_eq!(render(&fresh), expected);
     }
 }
