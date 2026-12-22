@@ -401,8 +401,7 @@ fn color_zero_bypasses_and_25_matches_the_legacy_formula_exactly() {
     let off = DenoiseApply::prepare(&planes, 0.0, 0.0, &calib, None).unwrap();
     assert_eq!(off.apply(43, 57, source), source);
 
-    let cr = planes.sample_plane(&planes.default_cr, 43, 57);
-    let cb = planes.sample_plane(&planes.default_cb, 43, 57);
+    let [cr, cb] = planes.sample_planes([&planes.default_cr, &planes.default_cb], 43, 57);
     let (rn, bn) = (source[0] * planes.wb[0], source[2] * planes.wb[1]);
     let y = (rn + 2.0 * source[1] + bn) / 4.0;
     let target = [

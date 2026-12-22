@@ -139,11 +139,6 @@ impl DenoisePlanes {
     }
 
     #[inline]
-    fn sample_plane(&self, plane: &[f32], x: usize, y: usize) -> f32 {
-        self.sample_planes([plane], x, y)[0]
-    }
-
-    #[inline]
     fn sample_planes<const N: usize>(&self, planes: [&[f32]; N], x: usize, y: usize) -> [f32; N] {
         // Plane sample (i, j) is the mean of full-res pixels
         // [4i, 4i+3] × [4j, 4j+3], centered at (4i + 1.5, 4j + 1.5).
@@ -306,7 +301,7 @@ impl<'a> DenoiseApply<'a> {
         }
 
         if let Some(target) = &self.luma_target {
-            let target_y = p.sample_plane(target, x, y);
+            let [target_y] = p.sample_planes([target], x, y);
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);
             let y_pix = (rn + 2.0 * cam[1] + bn) / 4.0;
             let delta = (target_y - y_pix) * (self.luma_amount / 100.0);

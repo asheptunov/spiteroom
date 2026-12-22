@@ -145,7 +145,7 @@ impl EdgeGuard {
                 Some([r, b]) => [r, b],
                 None => [&p.default_cr, &p.default_cb],
             };
-            let sample = planes.map(|t| p.sample_plane(t, xy.0, xy.1));
+            let sample = p.sample_planes(planes, xy.0, xy.1);
             let anchor = self.align_target(p, xy, l, planes, sample);
             let offset = d2(p.raw_cr[k], anchor[0]) + d2(p.raw_cb[k], anchor[1]);
             let active = (!same_light || offset >= floor) && measure(anchor).1 > 0.;
