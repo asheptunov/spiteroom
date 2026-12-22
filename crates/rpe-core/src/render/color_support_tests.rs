@@ -36,7 +36,7 @@ fn chart(pattern: &str, white: u32, green: u32) -> DecodedRaw {
     raw
 }
 
-fn green_response(raw: &DecodedRaw, smooth: bool) -> [u8; AMOUNTS.len()] {
+fn green_response(raw: &DecodedRaw, smooth: bool, balanced: bool) -> [u8; AMOUNTS.len()] {
     let (x, y) = if raw.metadata.cfa_pattern == XTRANS {
         (88, 92)
     } else {
@@ -49,6 +49,7 @@ fn green_response(raw: &DecodedRaw, smooth: bool) -> [u8; AMOUNTS.len()] {
     edit.highlights = -75.;
     edit.sharpen.amount = 0.;
     edit.smooth_edge_support = smooth;
+    edit.balance_xtrans_guide = balanced;
     let head = cpu
         .working_image_for_settings(raw, &RenderParams::full(), &edit, None)
         .unwrap();
@@ -79,23 +80,28 @@ fn adjacent_sensor_values_do_not_switch_either_edge_estimate() {
         (XTRANS, 65535, 14791),
         ("RGGB", 1023, 311),
     ] {
-        let read = |green, smooth| green_response(&chart(pattern, white, green), smooth);
-        let [before, after] = [edge - 1, edge].map(|n| read(n, false));
+        // Reproduce the original jump with both of its saved settings.
+        let read = |green, smooth, balanced| {
+            green_response(&chart(pattern, white, green), smooth, balanced)
+        };
+        let [before, after] = [edge - 1, edge].map(|n| read(n, false, false));
         assert!(before[3].abs_diff(after[3]) > 25);
-        let mut last = read(edge - 2, true);
-        for n in edge - 1..=edge + 1 {
-            let current = read(n, true);
-            if n == edge {
-                assert_eq!(after[0], current[0]);
-            }
-            for (i, amount) in AMOUNTS.iter().enumerate() {
-                assert!(
+        for balanced in [false, true] {
+            let mut last = read(edge - 2, true, balanced);
+            for n in edge - 1..=edge + 1 {
+                let current = read(n, true, balanced);
+                if n == edge {
+                    assert_eq!(after[0], current[0]);
+                }
+                for (i, amount) in AMOUNTS.iter().enumerate() {
+                    assert!(
                     last[i].abs_diff(current[i]) <= 4,
-                    "{pattern} white={white} at {n}, Color={amount}: {last:?} -> {current:?}"
+                    "{pattern} balanced={balanced} white={white} at {n}, Color={amount}: {last:?} -> {current:?}"
                 );
+                }
+                assert!(current[2].abs_diff(current[4]) <= 1);
+                last = current;
             }
-            assert!(current[2].abs_diff(current[4]) <= 1);
-            last = current;
         }
     }
 }
