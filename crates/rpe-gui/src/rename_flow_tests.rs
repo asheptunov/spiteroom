@@ -272,3 +272,71 @@ fn recovery_is_summarized_after_other_startup_messages() {
          a.xmp was replaced or removed before the rename finished."
     );
 }
+
+#[test]
+fn preview_uses_the_dialog_without_room_and_for_a_rejected_name() {
+    let (photos, app) = Photos::new();
+    let mut harness = harness(app, true);
+    let ctx = harness.ctx.clone();
+    begin(harness.state_mut(), &ctx, photos.id);
+    steps(&mut harness);
+    assert!(!harness.state().overlays.rename.is_open());
+    type_name(&mut harness, "a/b");
+    click(&mut harness, "Save filename");
+    harness.get_by_label(&Problem::InvalidName.to_string());
+    click(&mut harness, "Cancel");
+
+    harness.set_size(egui::vec2(460., 280.));
+    begin(harness.state_mut(), &ctx, photos.id);
+    steps(&mut harness);
+    assert!(harness.query_by_label("Save filename").is_none());
+    type_name(&mut harness, "Beach");
+    click(&mut harness, "Rename");
+    photos.assert_named(harness.state(), "Beach");
+}
+
+/// Sizes are what a 1000 x 700 or 520 x 420 window leaves on a 150% display, at
+/// 100% and 200% interface size.
+#[test]
+fn dialog_buttons_stay_in_a_small_window_with_long_names() {
+    let long = ["a very long photo name"; 6].join(" ");
+    for gallery in [false, true] {
+        for size in [[652., 429.], [332., 243.], [326., 215.]] {
+            let context = format!("{gallery} {size:?}");
+            let (photos, mut app) = Photos::new();
+            let pending = |n: usize| Pending {
+                id: format!("{n}.json"),
+                files: vec![(
+                    photos.path(&format!("{long}{n}.arw")),
+                    photos.path(&format!("new {long}{n}.arw")),
+                )],
+                problem: Problem::Unreachable(format!("{long}{n}.arw")),
+            };
+            app.overlays.rename.pending = (0..20).map(pending).collect();
+            let mut harness = harness(app, gallery);
+            harness.set_size(size.into());
+            steps(&mut harness);
+            let window = harness.ctx.content_rect();
+            let check = |harness: &Harness<'static, RpeApp>, labels: &[&str]| {
+                for label in labels {
+                    let rect = harness.get_by_label(label).rect();
+                    assert!(window.contains_rect(rect), "{context}: {label} {rect:?}");
+                }
+            };
+            check(&harness, &["Try again", "Stop trying", "Close"]);
+
+            let flow = &mut harness.state_mut().overlays.rename;
+            flow.pending.clear();
+            let taken = Problem::NameTaken(format!("{long}.arw"));
+            flow.explain(
+                &photos.path(&format!("{long}.arw")),
+                long.clone(),
+                Some(taken),
+            );
+            steps(&mut harness);
+            check(&harness, &["Rename", "Cancel", "Close"]);
+            let reason = "a very long photo…ong photo name.arw already exists in this folder.";
+            harness.get_by_label(reason);
+        }
+    }
+}

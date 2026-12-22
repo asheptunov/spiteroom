@@ -86,7 +86,11 @@ fn places(file: &File) -> Result<Vec<PathBuf>, Problem> {
         match inspect(&file.identity, path) {
             Spot::Object => objects.push(path.clone()),
             Spot::Contents => contents.push(path.clone()),
-            Spot::Unknown(problem) => unknown = Some(problem),
+            // Name the photo as the user knows it, never the temporary name.
+            Spot::Unknown(problem) if unknown.is_none() || *path == file.from => {
+                unknown = Some(problem);
+            }
+            Spot::Unknown(_) => {}
             Spot::Other | Spot::Absent => {}
         }
     }

@@ -27,7 +27,9 @@ impl RpeApp {
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.tasks_strip(ui);
-                    ui.label(&self.status);
+                    // A long message must not run over the module switcher.
+                    ui.add(egui::Label::new(&self.status).truncate())
+                        .on_hover_text(&self.status);
                 });
             });
         });
@@ -354,9 +356,10 @@ impl RpeApp {
         let now = ui.input(|i| i.time);
         if let Some(progress) = self.overlays.rename.progress(now) {
             rename_task = Some(active.len());
+            let (label, count) = crate::rename_flow::task(progress);
             active.push(TaskStatus {
-                label: "Renaming photos".into(),
-                progress: Some(progress),
+                label: label.into(),
+                progress: count,
                 cancelable: progress.1 > 1,
             });
         }

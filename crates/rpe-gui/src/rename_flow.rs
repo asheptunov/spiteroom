@@ -57,6 +57,14 @@ impl RenameFlow {
         self.dialog.is_some() || !self.pending.is_empty()
     }
 
+    /// Continue in the dialog with what the user typed.
+    pub(crate) fn explain(&mut self, path: &Path, text: String, problem: Option<Problem>) {
+        let mut dialog = Dialog::new(path);
+        dialog.text = text;
+        dialog.problem = problem;
+        self.dialog = Some(dialog);
+    }
+
     pub(crate) fn cancel(&self) {
         if let Some(running) = &self.running {
             running.cancel.store(true, Ordering::Relaxed);
@@ -69,6 +77,14 @@ impl RenameFlow {
         let since = *running.since.get_or_insert(now);
         let progress = running.progress?;
         (now - since > 0.4).then_some((progress.done, progress.total))
+    }
+}
+
+/// What to call a running job, and its count if there is more than one photo.
+pub(crate) fn task(progress: (usize, usize)) -> (&'static str, Option<(usize, usize)>) {
+    match progress {
+        (_, 1) => ("Renaming photo", None),
+        many => ("Renaming photos", Some(many)),
     }
 }
 
@@ -93,6 +109,7 @@ fn start(app: &mut RpeApp, kind: Kind, work: Work) -> bool {
         }
         None => work(&app.session.catalog, &stop, &events),
     }
+    app.status.clear();
     app.overlays.rename.running = Some(Running {
         events: receiver,
         cancel,
@@ -227,10 +244,11 @@ fn finish(app: &mut RpeApp, kind: Kind, outcome: Outcome) {
     match kind {
         Kind::Rename { text } => {
             if let Some(failure) = failed.into_iter().next() {
-                let mut dialog = Dialog::new(&failure.path);
-                dialog.text = text;
-                dialog.problem = Some(failure.problem);
-                app.overlays.rename.dialog = Some(dialog);
+                // The dialog has the reason, so the status does not repeat it.
+                app.status.clear();
+                app.overlays
+                    .rename
+                    .explain(&failure.path, text, Some(failure.problem));
             }
             if !renamed.is_empty() {
                 v2_library::clear_redo(app);

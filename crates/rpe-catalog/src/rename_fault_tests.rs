@@ -586,7 +586,7 @@ fn recovery_waits_for_an_offline_folder() {
     for _ in 0..2 {
         let recovery = world.reopen();
         assert!(
-            matches!(recovery.pending[0].problem, Problem::Unreachable(_)),
+            matches!(&recovery.pending[0].problem, Problem::Unreachable(name) if name == "a.arw"),
             "{recovery:?}"
         );
         assert_eq!(world.records(), 1);

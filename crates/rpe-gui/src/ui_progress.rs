@@ -163,7 +163,8 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                     }
                     if let Some((done, total)) = rename {
                         ui.push_id("rename", |ui| {
-                            task(ui, "Renaming photos", Some((done, total)), "photos");
+                            let (label, count) = crate::rename_flow::task((done, total));
+                            task(ui, label, count, "photos");
                             if total > 1 && ui.button("Cancel rename").clicked() {
                                 app.overlays.rename.cancel();
                             }
