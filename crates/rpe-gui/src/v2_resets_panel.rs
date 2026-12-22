@@ -3,6 +3,36 @@ use crate::smoke_helpers::app_in_develop;
 use egui_kittest::{kittest::Queryable, Harness};
 
 #[test]
+fn smooth_vibrance_resets_independently_for_masks_and_photo() {
+    let (mut app, _) = app_in_develop();
+    let edit = app.develop.working_mut();
+    edit.upgrade_process();
+    edit.smooth_vibrance = true;
+    app.commit_edit();
+    let ctx = Context::default();
+    availability(&app, &ctx);
+    assert!(ctx
+        .data(|d| d.get_temp::<bool>(key().with(Side::Right)))
+        .unwrap());
+    app.enter_mask_mode();
+    app.add_brush_mask();
+    app.develop.working_mut().masks[0]
+        .adjustments
+        .smooth_vibrance = true;
+    app.commit_edit();
+    reset(&mut app, Some(Side::Detail), Some(0));
+    assert!(app.develop.working().masks[0].adjustments.smooth_vibrance);
+    reset(&mut app, Some(Side::Right), Some(0));
+    assert!(!app.develop.working().masks[0].adjustments.smooth_vibrance);
+    assert!(app.develop.working().smooth_vibrance);
+    app.exit_mask_mode();
+    reset(&mut app, Some(Side::Right), None);
+    assert!(!app.develop.working().smooth_vibrance);
+    app.undo();
+    assert!(app.develop.working().smooth_vibrance);
+}
+
+#[test]
 fn panel_reset_requires_confirmation_and_keeps_other_sections() {
     let (mut app, _) = app_in_develop();
     let w = app.develop.working_mut();

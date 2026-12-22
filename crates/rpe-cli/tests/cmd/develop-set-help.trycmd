@@ -26,6 +26,8 @@ Options:
           Reduce casts in clipped whites at any Highlights setting in Adaptive tone [possible values: true, false]
       --recover-fine-detail <RECOVER_FINE_DETAIL>
           Recover fine detail during V2 RAW reconstruction [possible values: true, false]
+      --smooth-vibrance <SMOOTH_VIBRANCE>
+          Increase Vibrance more gently above zero with the V2 Camera profile [possible values: true, false]
       --adaptive-dehaze <ADAPTIVE_DEHAZE>
           Vary Dehaze across the photo in V2 [possible values: true, false]
       --precision-sharpening <PRECISION_SHARPENING>

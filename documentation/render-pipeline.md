@@ -598,6 +598,13 @@ then scale chroma around luma — responses `1 + sign·scale·|v|^gamma` with
 fitted per-sign scales, vibrance weighted by `(1 − current_sat)^w` to spare
 already-saturated pixels — and short-circuit at defaults.
 
+With the Camera profile in V2, **Smooth Vibrance** applies two thirds of
+the positive slider strength. Above 84% saturation a polynomial matches
+the weight and slope at the transition and reaches zero with finite slope
+at full saturation. This limits color jumps when a channel reaches black.
+The photo and each mask store their own choice. Older edits default to off.
+Use `develop set ID --smooth-vibrance true` for the photo in the CLI.
+
 **Color Grading** runs next, still in display-referred space. Smoothstep
 weights divide each pixel's luma among shadows, midtones, and highlights;
 Balance shifts the two crossovers and Blending controls their width. Each

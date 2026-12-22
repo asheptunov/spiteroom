@@ -442,6 +442,9 @@ pub struct LocalAdjustments {
     /// Color, each -100..=100.
     #[serde(default)]
     pub vibrance: f32,
+    /// Gentler positive Vibrance on V2 Camera. Omitted on older edits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_vibrance: bool,
     #[serde(default)]
     pub saturation: f32,
     /// Local white balance, each -300..=300 — *relative* shifts (Lightroom's
@@ -491,9 +494,10 @@ pub struct LocalAdjustments {
 impl LocalAdjustments {
     /// True when every slider is at rest (the mask changes nothing).
     pub fn is_identity(&self) -> bool {
-        // Selecting the blend mode by itself has no effect at zero Noise.
+        // Response choices have no effect at zero slider strength.
         Self {
             blend_noise: false,
+            smooth_vibrance: false,
             ..*self
         } == Self::default()
     }
@@ -1033,6 +1037,9 @@ pub struct DevelopSettings {
 
     /// Color, each -100..=100.
     pub vibrance: f32,
+    /// Gentler positive Vibrance on V2 Camera. Omitted on older edits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_vibrance: bool,
     pub saturation: f32,
 
     /// Dehaze, -100..=100 (+ cuts haze, − adds it). `#[serde(default)]` so
@@ -1184,6 +1191,7 @@ impl Default for DevelopSettings {
             whites: 0.0,
             blacks: 0.0,
             vibrance: 0.0,
+            smooth_vibrance: false,
             saturation: 0.0,
             dehaze: 0.0,
             color_grade: ColorGrade::default(),
@@ -1214,6 +1222,12 @@ impl Default for DevelopSettings {
             masks: Vec::new(),
         }
     }
+}
+
+/// Only the Camera profile uses the calibrated positive Vibrance response.
+/// A different profile can suspend a saved choice without discarding it.
+pub fn supports_smooth_vibrance(edit: &DevelopSettings) -> bool {
+    edit.process_version == ProcessVersion::V2 && edit.profile == Profile::Camera
 }
 
 /// Reapplying an already enabled option must preserve its saved response.

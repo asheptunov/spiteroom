@@ -182,6 +182,22 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("--upgrade-v2"));
+    set()
+        .args(["--smooth-vibrance", "true"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--upgrade-v2"));
+    set()
+        .args([
+            "--upgrade-v2",
+            "--profile",
+            "linear",
+            "--smooth-vibrance",
+            "true",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--profile camera"));
     for value in ["-1", "101", "NaN", "inf"] {
         set()
             .args(["--upgrade-v2", "--color-detail", value])
@@ -195,6 +211,8 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
             "--adaptive-tone",
             "true",
             "--recover-fine-detail",
+            "true",
+            "--smooth-vibrance",
             "true",
             "--adaptive-dehaze",
             "true",
@@ -222,6 +240,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     expected.edge_demosaic = true;
     rpe_core::develop::set_spatial_dehaze(&mut expected, true);
     assert!(settings().scene_haze);
+    expected.smooth_vibrance = true;
     expected.float_sharpen = true;
     expected.luma_detail = 0.;
     expected.luma_contrast = 12.5;
@@ -247,6 +266,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .args(["develop", "show", &id.to_string()])
         .assert()
         .success()
+        .stdout(predicate::str::contains("Smooth Vibrance on"))
         .stdout(predicate::str::contains("Recover fine detail on"))
         .stdout(predicate::str::contains("Luminance Contrast 12.5"))
         .stdout(predicate::str::contains("Color Smoothness 100"));

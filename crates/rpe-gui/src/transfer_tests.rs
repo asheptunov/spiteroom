@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn smooth_vibrance_follows_its_own_adjustment_on_paste() {
+    let mut source = DevelopSettings::default();
+    source.upgrade_process();
+    source.smooth_vibrance = true;
+    source.vibrance = 30.;
+    let mut mask = rpe_core::Mask::from_geometry(rpe_core::MaskGeometry::Linear {
+        start: [0., 0.],
+        end: [1., 1.],
+    });
+    mask.adjustments.vibrance = 70.;
+    mask.adjustments.smooth_vibrance = true;
+    source.masks.push(mask);
+    let paste = |name: &str, dest: &mut DevelopSettings| {
+        Recipe {
+            source: Arc::new(source.clone()),
+            selected: 1 << LABELS.iter().position(|&s| s == name).unwrap(),
+        }
+        .apply(dest);
+    };
+    let mut dest = DevelopSettings::default();
+    paste("Vibrance", &mut dest);
+    paste("Masks and local edits", &mut dest);
+    assert!(!dest.smooth_vibrance && !dest.masks[0].adjustments.smooth_vibrance);
+    assert_eq!(
+        (dest.vibrance, dest.masks[0].adjustments.vibrance),
+        (30., 70.)
+    );
+    dest.upgrade_process();
+    paste("Masks and local edits", &mut dest);
+    assert!(!dest.smooth_vibrance && dest.masks[0].adjustments.smooth_vibrance);
+    paste("Vibrance", &mut dest);
+    assert_eq!(dest, source);
+}
+
+#[test]
 fn profile_paste_copies_the_selected_highlight_mapping() {
     let mut source = DevelopSettings::default();
     source.upgrade_process();

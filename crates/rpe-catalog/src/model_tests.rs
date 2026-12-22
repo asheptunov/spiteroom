@@ -99,7 +99,7 @@ fn float_sharpen_history_describes_both_states() {
 #[test]
 fn auto_labels_every_single_field_and_uses_generic_for_compound_changes() {
     type Mutator = fn(&mut DevelopSettings);
-    let numeric: [(&str, Mutator); 34] = [
+    let numeric: [(&str, Mutator); 35] = [
         ("exposure", |s| s.exposure = 1.25),
         ("contrast", |s| s.contrast = 1.0),
         ("highlights", |s| s.highlights = 1.0),
@@ -107,6 +107,7 @@ fn auto_labels_every_single_field_and_uses_generic_for_compound_changes() {
         ("whites", |s| s.whites = 1.0),
         ("blacks", |s| s.blacks = 1.0),
         ("vibrance", |s| s.vibrance = 1.0),
+        ("smooth_vibrance", |s| s.smooth_vibrance = true),
         ("saturation", |s| s.saturation = 1.0),
         ("dehaze", |s| s.dehaze = 1.0),
         ("spatial_dehaze", |s| s.spatial_dehaze = true),

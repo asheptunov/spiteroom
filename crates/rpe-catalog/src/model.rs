@@ -217,6 +217,10 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
     float_change!("whites", "Whites", whites);
     float_change!("blacks", "Blacks", blacks);
     float_change!("vibrance", "Vibrance", vibrance);
+    if previous.smooth_vibrance != current.smooth_vibrance {
+        let state = if current.smooth_vibrance { "on" } else { "off" };
+        changes.push(("smooth_vibrance", format!("Smooth Vibrance {state}")));
+    }
     float_change!("saturation", "Saturation", saturation);
     if previous.spatial_dehaze != current.spatial_dehaze {
         let state = if current.spatial_dehaze { "on" } else { "off" };

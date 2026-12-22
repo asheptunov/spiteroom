@@ -1232,6 +1232,8 @@ struct ColorAdjust {
     vibrance_coeff: f32,
     /// Exponent on the per-pixel `(1 − current saturation)` vibrance weight.
     vibrance_weight: f32,
+    /// Weight at the join to the power curve, precomputed per adjustment.
+    vibrance_knee: Option<f32>,
     /// Base-profile chroma gain (from [`Calibration::base_chroma`]).
     chroma_gain: f32,
     /// Base-profile chroma-by-luma gains ([`Calibration::chroma_by_luma`]).
@@ -1239,6 +1241,8 @@ struct ColorAdjust {
 }
 
 impl ColorAdjust {
+    const KNEE: f32 = 0.16;
+
     fn from_settings(
         s: &DevelopSettings,
         chroma_gain: f32,
@@ -1251,6 +1255,7 @@ impl ColorAdjust {
             chroma_gain,
             chroma_by_luma,
             s.process_version,
+            s.smooth_vibrance && crate::develop::supports_smooth_vibrance(s),
             calib,
         )
     }
@@ -1266,12 +1271,20 @@ impl ColorAdjust {
         chroma_gain: f32,
         chroma_by_luma: [f32; 4],
         version: ProcessVersion,
+        smooth: bool,
         calib: &Calibration,
     ) -> Option<ColorAdjust> {
         (saturation != 0.0 || vibrance != 0.0 || chroma_gain != 1.0 || chroma_by_luma != [1.0; 4])
             .then(|| {
                 let sat = saturation / 100.0;
-                let vib = vibrance / 100.0;
+                let gentle = smooth && vibrance > 0.;
+                let strength = if gentle {
+                    vibrance * (2. / 3.)
+                } else {
+                    vibrance
+                };
+                let vib = strength / 100.0;
+                let exponent = calib.vibrance_sat_weight.max(0.0);
                 let saturation_factor = 1.0
                     + sat.signum()
                         * Calibration::signed(calib.saturation_scale, sat)
@@ -1289,11 +1302,27 @@ impl ColorAdjust {
                     vibrance_coeff: vib.signum()
                         * Calibration::signed(calib.vibrance_scale, vib)
                         * vib.abs(),
-                    vibrance_weight: calib.vibrance_sat_weight.max(0.0),
+                    vibrance_weight: exponent,
+                    vibrance_knee: gentle.then(|| Self::KNEE.powf(exponent)),
                     chroma_gain,
                     chroma_by_luma,
                 }
             })
+    }
+
+    // The original power curve has infinite slope as one channel reaches
+    // black for exponents below one. Match its value and first derivative
+    // at the join while bringing the weight smoothly to zero at full saturation.
+    #[inline]
+    fn vibrance_response(&self, rest: f32) -> f32 {
+        if let Some(join) = self.vibrance_knee {
+            if rest < Self::KNEE {
+                let t = rest / Self::KNEE;
+                let t2 = t * t;
+                return join * t * (1. + (1. - self.vibrance_weight) * 0.25 * (1. - t2 * t2));
+            }
+        }
+        rest.powf(self.vibrance_weight)
     }
 
     /// Scale chroma around luma. Vibrance is weighted by `(1 − current_sat)^w`
@@ -1312,7 +1341,7 @@ impl ColorAdjust {
             let mx = rgb[0].max(rgb[1]).max(rgb[2]);
             let mn = rgb[0].min(rgb[1]).min(rgb[2]);
             let cur_sat = if mx > 1e-4 { (mx - mn) / mx } else { 0.0 };
-            1.0 + self.vibrance_coeff * (1.0 - cur_sat).powf(self.vibrance_weight)
+            1.0 + self.vibrance_coeff * self.vibrance_response(1.0 - cur_sat)
         } else {
             1.0
         };
@@ -1626,6 +1655,7 @@ impl<'a> LocalPass<'a> {
             1.0 + calib.dehaze_chroma * dehaze,
             [1.0; 4],
             settings.process_version,
+            a.smooth_vibrance && crate::develop::supports_smooth_vibrance(settings),
             calib,
         );
         let sharpen = if settings.uses_float_sharpen() {
@@ -3124,3 +3154,7 @@ mod tests;
 #[cfg(test)]
 #[path = "render/local_noise_tests.rs"]
 mod local_noise_tests;
+
+#[cfg(test)]
+#[path = "render/vibrance_tests.rs"]
+mod vibrance_tests;

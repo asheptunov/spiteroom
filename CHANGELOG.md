@@ -21,6 +21,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In Spiteroom 2.0, set white balance with the picker, which preserves Custom temperature and tint when you sample neutral gray.
 - Develop: In Adaptive tone, turn on Reduce highlight casts to soften pink or green tints in clipped whites at any Highlights setting.
 - Develop: In V2, turn on Blend Local Noise to increase noise reduction gradually without fading the mask’s other adjustments.
+- Develop: With the V2 Camera profile, turn on Smooth Vibrance for gentler color boosts across the photo or inside a mask.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 
 ### Changed

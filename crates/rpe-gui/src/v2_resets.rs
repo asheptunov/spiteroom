@@ -42,6 +42,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.whites != d.whites
         || w.blacks != d.blacks
         || w.vibrance != d.vibrance
+        || w.smooth_vibrance != d.smooth_vibrance
         || w.saturation != d.saturation
         || w.dehaze != d.dehaze
         || w.spatial_dehaze != d.spatial_dehaze
