@@ -62,6 +62,12 @@ By default the reference is the Lightroom default. For a matched Adobe
 Standard comparison, add `--reference adobe-standard` after checking the
 [profile batch](lightroom-corpus.md#match-a-profile-or-slider-to-a-smaller-reference-batch).
 
+For a strict comparison, put Camera first and add `--check-de76`. This enables
+shared geometry and fails if any photo is rejected or any candidate increases
+that photo's mean ΔE76 over Camera on the common area. Ties pass. For a
+profile without an embedded curve, record whether **Camera tone** was enabled.
+Inspect skin tones and pale highlights separately even when the check passes.
+
 ## Check comparability first
 
 By default each export registers independently to the selected Lightroom reference with the

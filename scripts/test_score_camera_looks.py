@@ -211,6 +211,41 @@ class CameraLooks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self.rows()
 
+    def test_check_de76_detects_a_regression_hidden_by_the_average(self):
+        with (self.root / "manifest.csv").open("a", encoding="utf-8") as manifest:
+            manifest.write("SR003,A,100,train,chart,no\n")
+        self.save(self.engines[1], self.ref + 1)
+        self.save(self.reference, self.ref, "SR003")
+        self.save(self.engines[0], self.ref + 10, "SR003")
+        self.save(self.engines[1], self.ref, "SR003")
+        self.assertEqual(self.cli("--shared-geometry").returncode, 0)
+        out = self.root / "comparison.csv"
+        result = self.cli("--check-de76", "--csv", out)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Geometry control baseline", result.stdout)
+        self.assertIn("SR001 new de76", result.stderr)
+        self.assertNotIn("SR003", result.stderr)
+        with out.open(encoding="utf-8", newline="") as stream:
+            rows = [r for r in csv.DictReader(stream) if r["group"] == "all"]
+        self.assertEqual(len(rows), 4)
+        self.assertLess(sum(float(r["de76"]) for r in rows if r["engine"] == "new"),
+                        sum(float(r["de76"]) for r in rows if r["engine"] == "baseline"))
+        self.save(self.engines[1], self.ref)
+        result = self.cli("--check-de76")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_check_de76_checks_every_candidate_and_rejects_missing_inputs(self):
+        self.save(self.engines[1], self.ref)
+        third = self.root / "third"
+        (third / "default").mkdir(parents=True)
+        result = self.cli("--check-de76", "--engine", third)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("third missing", result.stderr)
+        self.save(third, self.ref + 2)
+        result = self.cli("--check-de76", "--engine", third)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("SR001 third de76", result.stderr)
+
     def test_cli_splits_and_missing_files_never_bias_summary(self):
         gray = np.repeat(self.ref[:, :, 1:2], 3, axis=2)
         for folder in (self.reference, *self.engines):
