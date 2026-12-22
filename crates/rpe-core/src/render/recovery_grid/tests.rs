@@ -78,6 +78,124 @@ fn sparse_interpolation_keeps_the_four_corners_including_the_last_column() {
 }
 
 #[test]
+fn bounds_include_interpolation_neighbors_but_ignore_halo_only_corners() {
+    let tile = Region {
+        x: 7,
+        y: 13,
+        end_x: 7 + NODES,
+        end_y: 13 + NODES,
+    };
+    assert!(Bounds::default().footprint(tile).is_none());
+    for x in [tile.x, tile.end_x - 1] {
+        for y in [tile.y, tile.end_y - 1] {
+            let mut inside = Bounds::default();
+            inside.include(x, y);
+            let area = inside.footprint(tile).unwrap();
+            assert_eq!((area.width(), area.height()), (2, 2));
+            assert_eq!(area.x, tile.x.max(x - 1));
+            assert_eq!(area.y, tile.y.max(y - 1));
+            let mut outside = Bounds::default();
+            outside.include(
+                if x == tile.x { x - 1 } else { x + 1 },
+                if y == tile.y { y - 1 } else { y + 1 },
+            );
+            assert!(outside.footprint(tile).is_none());
+        }
+    }
+}
+
+fn assert_same_corners(actual: Option<&Tile>, expected: Option<&Tile>, context: &str) {
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            for uv in [(0., 0.), (0., 1.), (1., 0.), (1., 1.)] {
+                let bits = |tile: Option<&Tile>| {
+                    tile?
+                        .interpolate(x, y, uv)
+                        .map(|e| [e.color.map(f32::to_bits), e.lift.map(f32::to_bits)])
+                };
+                assert_eq!(bits(actual), bits(expected), "{context}, {x},{y}, {uv:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn clustered_fit_matches_full_analysis_at_every_interpolation_corner() {
+    // Four tiles meet at the first highlight. The second falls in a
+    // partial tile. Both have intact donors outside the clipped bounds.
+    for pattern in ["RGGB", XTRANS] {
+        let mut raw = mosaic(pattern, 851, 479, |x, y| {
+            let distance = |cx, cy| x.abs_diff(cx).max(y.abs_diff(cy));
+            let d = distance(SIDE * CELL + 6, SIDE * CELL + 8).min(distance(813, 437));
+            let value = 1.6 - 0.85 * ((d as f32 - 10.) / 18.).clamp(0., 1.);
+            let blue = 0.6 + 0.01 * ((x / CELL + y / CELL) % 3) as f32;
+            [value, 0.91 * value, blue * value]
+        });
+        raw.metadata.crop_area = Some([3, 5, 840, 468]);
+        let image = head(
+            &raw,
+            RenderParams {
+                downsample: 4,
+                region: None,
+            },
+        );
+        let frame = Frame::new(&raw);
+        let quantum = frame.inv_range.iter().copied().fold(0., f32::max);
+        let sensor = GridSensor::new(
+            &frame,
+            Region {
+                x: 3,
+                y: 5,
+                end_x: 843,
+                end_y: 473,
+            },
+            WB,
+            quantum,
+        );
+        let (width, height) = sensor.dimensions();
+        let mut reference = Vec::new();
+        let mut scratch = Scratch::default();
+        for y in (0..height - 1).step_by(SIDE) {
+            for x in (0..width - 1).step_by(SIDE) {
+                let tile = Region {
+                    x,
+                    y,
+                    end_x: (x + NODES).min(width),
+                    end_y: (y + NODES).min(height),
+                };
+                let full = analysis::window(&sensor, tile);
+                if x == 0 && y == 0 {
+                    let hot = sensor
+                        .candidates(full, None)
+                        .unwrap()
+                        .footprint(tile)
+                        .unwrap();
+                    let narrow = analysis::window(&sensor, hot);
+                    assert!(narrow.width() < full.width() && narrow.height() < full.height());
+                }
+                // Bypass the raw candidate scan and normalize the entire
+                // original tile and halo, including entirely cold regions.
+                reference.push(scratch.analyze(&sensor, tile, full, None).unwrap());
+            }
+        }
+        assert_eq!(reference.len(), 6);
+        assert_eq!(reference.iter().filter(|t| t.is_some()).count(), 5);
+        for threads in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let grid = pool.install(|| Grid::build(&image, &raw, WB, None).unwrap());
+            assert_eq!(grid.tiles.len(), reference.len());
+            for (i, (actual, expected)) in grid.tiles.iter().zip(&reference).enumerate() {
+                let context = format!("{pattern}, {threads} threads, tile {i}");
+                assert_same_corners(actual.as_deref(), expected.as_deref(), &context);
+            }
+        }
+    }
+}
+
+#[test]
 fn cancellation_does_not_return_a_partial_grid() {
     let raw = mosaic("RGGB", 48, 48, |_, _| [1.; 3]);
     let image = head(&raw, RenderParams::full());

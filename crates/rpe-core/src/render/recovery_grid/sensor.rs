@@ -2,7 +2,7 @@
 //! Every offset, including black levels, follows the sensor CFA phase.
 
 use super::analysis::MAX_CELLS;
-use super::{is_cancelled, AtomicBool, Frame, Region, Rgb, CELL, CLIP_START, SHOULDER};
+use super::{is_cancelled, AtomicBool, Bounds, Frame, Region, Rgb, CELL, CLIP_START, SHOULDER};
 
 const SITES: usize = CELL * CELL;
 const DISTANCES: [usize; 5] = [6, 12, 18, 24, 36];
@@ -172,15 +172,17 @@ impl<'a> GridSensor<'a> {
         }
     }
 
-    /// Without both a possibly clipped cell and a possible source of
-    /// unclipped color, every donor weight is zero.
-    fn has_candidates(&self, area: Region, cancel: Option<&AtomicBool>) -> Option<bool> {
-        let (mut hot, mut donor) = (false, false);
-        for y in (area.y..area.end_y).step_by(CELL) {
+    /// Find an upper bound on the cells with usable evidence before
+    /// normalizing the mosaic. No source of unclipped color means no lift.
+    pub(super) fn candidates(&self, cells: Region, cancel: Option<&AtomicBool>) -> Option<Bounds> {
+        let area = self.raw_region(cells);
+        let mut hot = Bounds::default();
+        let mut donor = false;
+        for (row, y) in (area.y..area.end_y).step_by(CELL).enumerate() {
             if is_cancelled(cancel) {
                 return None;
             }
-            for x in (area.x..area.end_x).step_by(CELL) {
+            for (col, x) in (area.x..area.end_x).step_by(CELL).enumerate() {
                 let mut max = 0u16;
                 for line in y..y + CELL {
                     let i = line * self.frame.width + x;
@@ -188,14 +190,13 @@ impl<'a> GridSensor<'a> {
                         max = max.max(v);
                     }
                 }
-                hot |= max >= self.trigger;
                 donor |= u32::from(max) < self.bright;
-                if hot && donor {
-                    return Some(true);
+                if max >= self.trigger {
+                    hot.include(cells.x + col, cells.y + row);
                 }
             }
         }
-        Some(false)
+        Some(if donor { hot } else { Bounds::default() })
     }
 }
 
@@ -219,11 +220,8 @@ impl Patch {
         sensor: &GridSensor,
         cells: Region,
         cancel: Option<&AtomicBool>,
-    ) -> Option<bool> {
+    ) -> Option<()> {
         let area = sensor.raw_region(cells);
-        if !sensor.has_candidates(area, cancel)? {
-            return Some(false);
-        }
         self.values.resize(PITCH * PITCH, 0.);
         let frame = sensor.frame;
         let roi = sensor.roi;
@@ -275,7 +273,7 @@ impl Patch {
                 self.maxima[r * CELL + (c + shift) % CELL] = value;
             }
         }
-        Some(true)
+        Some(())
     }
 }
 

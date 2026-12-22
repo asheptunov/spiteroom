@@ -46,6 +46,43 @@ impl Region {
     }
 }
 
+#[derive(Default)]
+struct Bounds(Option<Region>);
+
+impl Bounds {
+    fn include(&mut self, x: usize, y: usize) {
+        let bounds = self.0.get_or_insert(Region {
+            x,
+            y,
+            end_x: x + 1,
+            end_y: y + 1,
+        });
+        bounds.x = bounds.x.min(x);
+        bounds.y = bounds.y.min(y);
+        bounds.end_x = bounds.end_x.max(x + 1);
+        bounds.end_y = bounds.end_y.max(y + 1);
+    }
+
+    /// Support requires witnesses on all four sides. Outside their bounds
+    /// lift is zero, but one extra node can still supply interpolated color.
+    fn footprint(self, tile: Region) -> Option<Region> {
+        let bounds = self.0?;
+        if bounds.end_x <= tile.x
+            || bounds.end_y <= tile.y
+            || bounds.x >= tile.end_x
+            || bounds.y >= tile.end_y
+        {
+            return None;
+        }
+        Some(Region {
+            x: tile.x.max(bounds.x.saturating_sub(1)),
+            y: tile.y.max(bounds.y.saturating_sub(1)),
+            end_x: tile.end_x.min(bounds.end_x + 1),
+            end_y: tile.end_y.min(bounds.end_y + 1),
+        })
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Grid {
     dimensions: (usize, usize),
@@ -110,28 +147,30 @@ impl Grid {
         grid.columns = columns;
         grid.tiles.resize_with(columns * rows, || None);
 
-        // Bound the temporary normalized mosaic and moment buffers to two
-        // workers, independently of the render thread pool size.
-        let chunk = grid.tiles.len().div_ceil(2);
-        grid.tiles
-            .par_chunks_mut(chunk)
-            .enumerate()
-            .try_for_each(|(lane, entries)| {
-                let mut scratch = Scratch::default();
-                for (local, entry) in entries.iter_mut().enumerate() {
-                    let index = lane * chunk + local;
-                    let x = x + index % columns * SIDE;
-                    let y = y + index / columns * SIDE;
-                    let region = Region {
-                        x,
-                        y,
-                        end_x: (x + NODES).min(last_x + 2),
-                        end_y: (y + NODES).min(last_y + 2),
-                    };
-                    *entry = scratch.build(&sensor, region, cancel)?;
-                }
-                Some(())
-            })?;
+        // Spread clustered highlights across workers. Each owns one mosaic
+        // and moment buffer (<3 MiB), even when every tile needs analysis.
+        let count = grid.tiles.len().min(rayon::current_num_threads()).min(4);
+        let mut workers: Vec<_> = (0..count)
+            .map(|_| Vec::with_capacity(grid.tiles.len().div_ceil(count)))
+            .collect();
+        for (index, entry) in grid.tiles.iter_mut().enumerate() {
+            workers[index % count].push((index, entry));
+        }
+        workers.into_par_iter().try_for_each(|entries| {
+            let mut scratch = Scratch::default();
+            for (index, entry) in entries {
+                let x = x + index % columns * SIDE;
+                let y = y + index / columns * SIDE;
+                let region = Region {
+                    x,
+                    y,
+                    end_x: (x + NODES).min(last_x + 2),
+                    end_y: (y + NODES).min(last_y + 2),
+                };
+                *entry = scratch.build(&sensor, region, cancel)?;
+            }
+            Some(())
+        })?;
         if grid.tiles.iter().all(Option::is_none) {
             grid.tiles = Vec::new();
         }
