@@ -66,6 +66,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On X-Trans photos newly upgraded to V2, Color noise reduction leaves less green tint in lifted shadows beside bright edges.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
+- Library: Library Undo now reverses ratings in Classic UI, keyboard users can reach New UI Preview sliders, and open dialogs no longer let shortcuts change the photo behind.
 
 ## 0.5.0 - 2026-12-05
 
