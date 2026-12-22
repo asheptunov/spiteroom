@@ -4,11 +4,21 @@
 
 use super::sensor::{GridSensor, Patch};
 use super::tile::Tile;
-use super::{is_cancelled, smoothstep, AtomicBool, Estimate, Region, Rgb, NODES};
+use super::{is_cancelled, smoothstep, AtomicBool, Bounds, Estimate, Region, Rgb, NODES};
 
 const RADIUS: usize = 13;
 const DIAMETER: usize = 2 * RADIUS + 1;
 pub(super) const MAX_CELLS: usize = NODES + 2 * RADIUS;
+
+pub(super) fn window(sensor: &GridSensor, nodes: Region) -> Region {
+    let (width, height) = sensor.dimensions();
+    Region {
+        x: nodes.x.saturating_sub(RADIUS),
+        y: nodes.y.saturating_sub(RADIUS),
+        end_x: (nodes.end_x + RADIUS).min(width),
+        end_y: (nodes.end_y + RADIUS).min(height),
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Moment {
@@ -205,31 +215,30 @@ impl Scratch {
         tile: Region,
         cancel: Option<&AtomicBool>,
     ) -> Option<Option<Box<Tile>>> {
-        if is_cancelled(cancel) {
-            return None;
-        }
-        let (width, height) = sensor.dimensions();
-        let window = Region {
-            x: tile.x.saturating_sub(RADIUS),
-            y: tile.y.saturating_sub(RADIUS),
-            end_x: (tile.end_x + RADIUS).min(width),
-            end_y: (tile.end_y + RADIUS).min(height),
-        };
-        if !self.patch.prepare(sensor, window, cancel)? {
+        let candidates = sensor.candidates(window(sensor, tile), cancel)?;
+        let Some(nodes) = candidates.footprint(tile) else {
             return Some(None);
-        }
+        };
+        // Retain the entire filter radius around every interpolation node.
+        // The original tile still sets the origin of the packed estimates.
+        self.analyze(sensor, tile, window(sensor, nodes), cancel)
+    }
+
+    pub(super) fn analyze(
+        &mut self,
+        sensor: &GridSensor,
+        tile: Region,
+        window: Region,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Option<Box<Tile>>> {
+        self.patch.prepare(sensor, window, cancel)?;
         if self.cells.is_empty() {
             self.cells.reserve_exact(MAX_CELLS * MAX_CELLS);
             self.row.resize(NODES, Statistics::default());
         }
         self.cells
             .resize(window.width() * window.height(), Statistics::default());
-        let mut bounds = Region {
-            x: tile.end_x,
-            y: tile.end_y,
-            end_x: 0,
-            end_y: 0,
-        };
+        let mut bounds = Bounds::default();
         for (y, row) in self.cells.chunks_exact_mut(window.width()).enumerate() {
             if is_cancelled(cancel) {
                 return None;
@@ -239,27 +248,12 @@ impl Scratch {
                 let x = window.x + x;
                 *stats = self.patch.measure(sensor, window, x, y);
                 if stats.usable() {
-                    bounds.x = bounds.x.min(x);
-                    bounds.y = bounds.y.min(y);
-                    bounds.end_x = bounds.end_x.max(x + 1);
-                    bounds.end_y = bounds.end_y.max(y + 1);
+                    bounds.include(x, y);
                 }
             }
         }
-        if bounds.end_x <= tile.x
-            || bounds.end_y <= tile.y
-            || bounds.x >= tile.end_x
-            || bounds.y >= tile.end_y
-        {
+        let Some(active) = bounds.footprint(tile) else {
             return Some(None);
-        }
-        // A point outside these bounds lacks a witness on at least one
-        // side. Include one extra node for the interpolation footprint.
-        let active = Region {
-            x: tile.x.max(bounds.x.saturating_sub(1)),
-            y: tile.y.max(bounds.y.saturating_sub(1)),
-            end_x: tile.end_x.min(bounds.end_x + 1),
-            end_y: tile.end_y.min(bounds.end_y + 1),
         };
         let kernel = std::array::from_fn(Kernel::new);
         self.horizontal(window, active, &kernel, cancel)?;
