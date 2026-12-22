@@ -2,10 +2,10 @@
   "schema_version": 1,
   "id": "562",
   "section": "Changed",
-  "area": "Compatibility",
+  "area": "Library",
   "surface": "app",
   "platforms": [
     "all"
   ],
-  "summary": "See a short explanation when a catalog cannot open, and check each backup’s photo count before restoring it."
+  "summary": "If a catalog can’t open, recovery options now stay above the error details, and you can see how many photos a backup holds before restoring it."
 }

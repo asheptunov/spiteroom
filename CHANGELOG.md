@@ -27,7 +27,6 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Changed
 
-- Compatibility: See a short explanation when a catalog cannot open, and check each backup’s photo count before restoring it.
 - Develop: V2 Color noise reduction preserves the colors of small lights and reduces color spill where bright subjects meet darker backgrounds.
 - Develop: Color noise reduction uses less memory, and V2 speeds panning with Color, improves X-Trans Luminance previews with Recover fine detail and preserves overlapping Local Noise mask colors.
 - Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction.
@@ -50,6 +49,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
+- Library: If a catalog can’t open, recovery options now stay above the error details, and you can see how many photos a backup holds before restoring it.
 
 ### Fixed
 
