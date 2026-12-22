@@ -52,7 +52,9 @@ impl HueCurve {
         // position. A nonlinear curve on each channel shifts that position.
         let middle = |v| from + (v - low) / (high - low) * (to - from);
         let Some(s) = &self.sliders else {
-            return rgb.map(middle);
+            // Reconstructing the maximum as from + (to - from) can
+            // change the last bit and cross a 16-bit rounding boundary.
+            return rgb.map(|v| if v == high { to } else { middle(v) });
         };
         rgb.map(|v| {
             if v == low {
@@ -98,7 +100,13 @@ mod tests {
     fn camera_tone_preserves_hue_in_all_six_sectors_and_keeps_the_endpoints() {
         let spline = MonotoneSpline::new(&BASE_CURVE_XS, &Calibration::default().base_curve);
         let curve = HueCurve::new(&spline);
-        for [lo, hi] in [[0., 1.], [0.1, 0.3], [0.46, 0.94], [0.8, 0.99]] {
+        for [lo, hi] in [
+            [0., 1.],
+            [0.1, 0.3],
+            [0.46, 0.94],
+            [0.8, 0.99],
+            [476. / 1023., 1014. / 1023.],
+        ] {
             let mapped = |v: f32| {
                 let n = (TONE_LUT_SIZE - 1) as f32;
                 spline.eval((v * n).round() / n)
@@ -123,7 +131,11 @@ mod tests {
                 ] {
                     let rgb = curve.apply(order.map(|i| values[i]));
                     for (v, i) in rgb.into_iter().zip(order) {
-                        assert!((v - expected[i]).abs() < 2e-6);
+                        if i == 1 {
+                            assert!((v - expected[i]).abs() < 2e-6);
+                        } else {
+                            assert_eq!(v, expected[i]);
+                        }
                     }
                 }
             }
