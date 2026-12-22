@@ -1,8 +1,9 @@
 //! Persistent on-disk thumbnail cache (#345, decisions 7 and 8).
 //!
-//! Thumbnails are content-addressed by the *source* file's absolute path and
-//! mtime, so an edited-in-place original self-invalidates and no explicit
-//! eviction-on-change is needed. Entries are JPEG q85 at [`THUMB_MAX_WIDTH`]:
+//! Thumbnails are content-addressed by the *source* file's absolute path, size,
+//! mtime and roll frame, so an edited-in-place original self-invalidates and no
+//! explicit eviction-on-change is needed. These are camera images only; edited
+//! thumbnails are rendered in memory and never persisted. Entries are JPEG q85 at [`THUMB_MAX_WIDTH`]:
 //! a 50k-photo cache is ~0.5 GB as JPEG versus ~8.7 GB as raw RGBA.
 //!
 //! A file with no recoverable preview caches a zero-byte `.none` marker, so the
@@ -32,6 +33,10 @@ const THUMB_JPEG_QUALITY: u8 = 85;
 /// roughly 100k photos, so the trim path is genuinely reachable rather than
 /// dead code at the target scale.
 pub(crate) const DEFAULT_CACHE_CAP_BYTES: u64 = 1_024 * 1_024 * 1_024;
+
+/// One file frame's content identity, taken before it is read.
+#[derive(PartialEq)]
+pub(crate) struct Stamp(String);
 
 /// Where cached thumbnails live, and the key derivation for them. Holding the
 /// root in a value (rather than reading `app_paths` at each call) is what lets
@@ -87,44 +92,40 @@ impl ThumbCache {
         &self.root
     }
 
-    /// Cache filename stem for `path` at `mtime`: a hash of the absolute path
-    /// plus the mtime plus the format version. Hashing the path (rather than
-    /// sanitizing it) keeps the name a fixed length regardless of how long or
-    /// how exotic the source path is.
-    fn stem(path: &Path, mtime_ns: u128) -> String {
+    /// The cache identity of one frame of `path` as it is now: a hash of the
+    /// absolute path, the file's size and mtime, the frame and the format
+    /// version. A copy can keep the old mtime, hence the size. `None` when the
+    /// file is gone or unreadable, which makes the cache a no-op for it rather
+    /// than risking a stale hit.
+    pub(crate) fn stamp(&self, path: &Path, frame: u32) -> Option<Stamp> {
+        let metadata = std::fs::metadata(path).ok()?;
+        let since = metadata
+            .modified()
+            .ok()?
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()?;
         let mut hasher = Sha256::new();
         hasher.update(path.as_os_str().as_encoded_bytes());
         let digest = hasher.finalize();
-        format!("{digest:x}-{mtime_ns}-v{THUMB_CACHE_VERSION}")
+        Some(Stamp(format!(
+            "{digest:x}-{}-{}-{frame}-v{THUMB_CACHE_VERSION}",
+            since.as_nanos(),
+            metadata.len()
+        )))
     }
 
-    /// Modification time of `path` in nanoseconds since the epoch. `None` when
-    /// the file is gone or its mtime is unreadable, which makes the whole
-    /// cache a no-op for that file rather than risking a stale hit under a key
-    /// that can't express the file's version.
-    fn mtime_ns(path: &Path) -> Option<u128> {
-        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
-        let since = modified.duration_since(SystemTime::UNIX_EPOCH).ok()?;
-        Some(since.as_nanos())
+    fn entry(&self, stamp: &Stamp, extension: &str) -> PathBuf {
+        self.root.join(format!("{}.{extension}", stamp.0))
     }
 
-    /// Both candidate paths for `path`'s current version: the JPEG and the
-    /// negative marker.
-    fn entry_paths(&self, path: &Path) -> Option<(PathBuf, PathBuf)> {
-        let stem = Self::stem(path, Self::mtime_ns(path)?);
-        Some((
-            self.root.join(format!("{stem}.jpg")),
-            self.root.join(format!("{stem}.none")),
-        ))
-    }
-
-    /// Read `path`'s cached thumbnail, if the cache holds one for its current
-    /// mtime. Decode failures are treated as a miss: a truncated or corrupt
-    /// entry should be re-generated, not surfaced as an error.
-    pub(crate) fn get(&self, path: &Path) -> Cached {
-        let Some((jpg, none)) = self.entry_paths(path) else {
+    /// The cached thumbnail for `stamp`. Decode failures are treated as a miss:
+    /// a truncated or corrupt entry should be re-generated, not surfaced as an
+    /// error.
+    pub(crate) fn get(&self, stamp: Option<&Stamp>) -> Cached {
+        let Some(stamp) = stamp else {
             return self.miss();
         };
+        let (jpg, none) = (self.entry(stamp, "jpg"), self.entry(stamp, "none"));
         if none.exists() {
             // Touch so the LRU trim sees this entry as live even though
             // reading it decodes nothing.
@@ -143,25 +144,19 @@ impl ThumbCache {
         }
     }
 
-    /// Store `img` as `path`'s thumbnail. Called on a worker thread after a
+    /// Store `img` as `stamp`'s thumbnail. Called on a worker thread after a
     /// successful decode; failures are logged and otherwise ignored, since a
     /// cache write that doesn't land only costs a future re-decode.
-    pub(crate) fn put(&self, path: &Path, img: &PreviewImage) {
-        let Some((jpg, _)) = self.entry_paths(path) else {
-            return;
-        };
+    pub(crate) fn put(&self, stamp: &Stamp, img: &PreviewImage) {
         let Some(bytes) = encode_jpeg(img) else {
             return;
         };
-        self.write_entry(&jpg, &bytes);
+        self.write_entry(&self.entry(stamp, "jpg"), &bytes);
     }
 
-    /// Remember that `path` has no recoverable preview, as a zero-byte marker.
-    pub(crate) fn put_none(&self, path: &Path) {
-        let Some((_, none)) = self.entry_paths(path) else {
-            return;
-        };
-        self.write_entry(&none, &[]);
+    /// Remember that there is no recoverable preview, as a zero-byte marker.
+    pub(crate) fn put_none(&self, stamp: &Stamp) {
+        self.write_entry(&self.entry(stamp, "none"), &[]);
     }
 
     /// Write `bytes` to `target` via a temporary file in the same directory,

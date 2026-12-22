@@ -19,7 +19,12 @@ impl RpeApp {
             || crate::transfer::open(&ctx)
             || screen
             || gallery && self.overlays.delete_prompt.is_some();
+        let blocked = crate::input_owner::blocks_shortcuts(self, &ctx);
+        if blocked {
+            self.preview_state.before_after_mut().holding_before = false;
+        }
         if !modal
+            && !blocked
             && !(gallery
                 && ctx.input(|i| i.key_pressed(egui::Key::Escape))
                 && (egui::Popup::is_any_open(&ctx)
@@ -109,6 +114,7 @@ impl RpeApp {
         if gallery {
             cull_toast::finish_frame(self, &ctx);
         }
+        crate::input_owner::finish_frame(self, &ctx);
         if self.export_flow.exporter.is_busy()
             || self.import_flow.importer.is_busy()
             || self.update_flow.checker.is_busy()
@@ -132,7 +138,7 @@ impl RpeApp {
             return;
         }
 
-        for action in ctx.input(|i| self.settings_flow.keymap.actions(InputContext::App, i)) {
+        for action in keymap::grid::unowned(&self.settings_flow.keymap, InputContext::App, ctx) {
             cull_toast::shortcut(self, ctx, InputContext::App, action);
             if matches!(action, Action::InterfaceLarger | Action::InterfaceSmaller)
                 && v2::enabled(ctx)
@@ -140,7 +146,6 @@ impl RpeApp {
                 v2::step_size(ctx, action == Action::InterfaceLarger);
             }
             if self.session.module() == Module::Library
-                && v2::enabled(ctx)
                 && matches!(action, Action::Undo | Action::Redo)
             {
                 v2_library::gallery_action(
@@ -209,7 +214,7 @@ impl RpeApp {
                 .keymap
                 .action_active(context, i, Action::HoldBefore)
         });
-        let actions = ctx.input(|i| self.settings_flow.keymap.actions(context, i));
+        let actions = keymap::grid::unowned(&self.settings_flow.keymap, context, ctx);
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         for action in actions {
             if matches!(action, Action::Rate(_) | Action::Flag(_) | Action::Label(_)) {

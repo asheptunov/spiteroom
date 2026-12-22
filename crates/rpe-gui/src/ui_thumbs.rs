@@ -5,6 +5,7 @@
 //! architecture budgets.
 
 use super::*;
+use crate::edited_thumb::Tile;
 
 impl RpeApp {
     pub(crate) fn folders_section(&mut self, ui: &mut egui::Ui) {
@@ -286,40 +287,41 @@ impl RpeApp {
                 // makes the pool spend its threads on what the user is looking
                 // at instead of on cells scrolled past.
                 let cell_visible = ui.is_rect_visible(ui.max_rect());
-                // Borrow `assets` and `thumbs` as separate fields rather than
-                // taking a `&Path` argument the caller had to clone out of the
-                // snapshot per cell per frame (#392). Disjoint field borrows
-                // are fine inside one function body; it was only crossing a
-                // `&mut self` call boundary that forced the old clone.
-                let RpeApp { assets, thumbs, .. } = self;
-                let (tex, pending) = match assets.get(id).map(|a| a.path.as_path()) {
-                    None => (None, true),
-                    Some(path) => {
-                        let key = ThumbKey::Asset(id, path.to_path_buf());
-                        // An off-screen cell reads the cache but never enqueues,
-                        // so the pool spends its threads on the viewport. It
-                        // still *shows* an already-decoded texture — dropping
-                        // one back to a placeholder would be a visible
-                        // regression on scroll-back.
-                        thumbs.lookup(key, cell_visible)
+                // An off-screen cell reads the caches but never enqueues, so
+                // workers stay on the viewport. It still *shows* a ready
+                // texture, so scrolling back does not flash placeholders.
+                let tile = crate::edited_thumb::tile(ui, self, id, cell_visible);
+                let state = crate::thumb_names::state(&tile);
+                let response = match tile {
+                    Tile::Image(tex) => {
+                        let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
+                        let mut img = egui::Image::new(SizedTexture::new(tex.id(), size))
+                            .maintain_aspect_ratio(true);
+                        if let Some(tint) = tint {
+                            img = img.tint(tint);
+                        }
+                        ui.add(egui::Button::image(img).selected(is_selected))
                     }
-                };
-                let response = if let Some(tex) = tex {
-                    let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
-                    let mut img = egui::Image::new(SizedTexture::new(tex.id(), size))
-                        .maintain_aspect_ratio(true);
-                    if let Some(tint) = tint {
-                        img = img.tint(tint);
+                    missing => {
+                        let text = match missing {
+                            Tile::Unavailable { edited: true } => crate::edited_thumb::UNAVAILABLE,
+                            Tile::Unavailable { edited: false } => "(no preview)",
+                            _ => "…",
+                        };
+                        ui.add_sized(
+                            egui::vec2(cell_w, 150.0),
+                            egui::Button::new(text).selected(is_selected),
+                        )
                     }
-                    ui.add(egui::Button::image(img).selected(is_selected))
-                } else {
-                    ui.add_sized(
-                        egui::vec2(cell_w, 150.0),
-                        egui::Button::new(if pending { "…" } else { "(no preview)" })
-                            .selected(is_selected),
-                    )
                 };
                 paint_thumb_border(ui, response.rect, border);
+                let response = match &asset_info {
+                    Some((flag, label, rating, _, name, _)) => {
+                        let words = crate::thumb_names::describe(name, *label, *rating, *flag);
+                        crate::thumb_names::announce(response, words, state, is_selected, *label)
+                    }
+                    None => response,
+                };
                 clicked = if response.double_clicked() {
                     Some(ThumbClick::Double)
                 } else if response.clicked() {

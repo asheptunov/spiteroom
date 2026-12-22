@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "547",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Thumbnails now show your edits, every frame in a burst file opens and exports correctly, and exports no longer overwrite files without asking."
+}

@@ -285,8 +285,21 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
                         }
                     });
                 if let Some(id) = changed {
+                    let added: Vec<_> = albums
+                        .groups
+                        .get(&id)
+                        .map(|(_, members)| {
+                            ids.iter()
+                                .copied()
+                                .filter(|i| !members.contains(i))
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     let result = db::add(&app.session.catalog, id, ids);
                     close = save(app, result);
+                    if close && app.session.module() == Module::Library {
+                        record_collection(app, id, added);
+                    }
                 }
             }
             Dialog::Name(target, name, ids) => {

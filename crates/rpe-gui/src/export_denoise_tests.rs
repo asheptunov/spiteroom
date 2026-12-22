@@ -1,6 +1,8 @@
 use super::*;
 use std::{fs, path::Path, sync::atomic::Ordering, time::Duration};
 
+use rpe_core::decode;
+
 const JPEG: ExportFormat = ExportFormat::Jpeg { quality: 94 };
 
 fn job(dir: &Path, name: &str, amount: f32) -> ExportJob {
@@ -17,6 +19,7 @@ fn job(dir: &Path, name: &str, amount: f32) -> ExportJob {
         dest: dir.join(format!("{name}.jpg")),
         catalog: None,
         settings,
+        ..Default::default()
     }
 }
 
@@ -164,4 +167,25 @@ fn verified_model_export_matches_render_with_the_generated_plate() {
     let output = fs::read(&ai.dest).unwrap();
     assert_eq!(output, expected(&ai, Some(rx.recv().unwrap())));
     assert_ne!(output, expected(&ai, None));
+}
+
+#[test]
+fn closing_during_a_run_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = job(dir.path(), "abandoned", 100.);
+    let dest = job.dest.clone();
+    let (entered_tx, entered) = mpsc::channel();
+    let (release, held) = mpsc::channel::<()>();
+    let mut worker = Exporter::default();
+    worker.start_with_plate(&Context::default(), vec![job], JPEG, None, move |_, _| {
+        entered_tx.send(()).unwrap();
+        held.recv().unwrap();
+        Ok(AiPlate::new(32, 16, vec![[2000; 3]; 32 * 16]).unwrap())
+    });
+    entered.recv().unwrap();
+    drop(worker);
+    release.send(()).unwrap();
+    // Disconnects when the worker thread has finished.
+    assert!(entered.recv().is_err());
+    assert!(!dest.exists());
 }

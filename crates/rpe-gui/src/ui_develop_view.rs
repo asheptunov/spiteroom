@@ -101,9 +101,9 @@ impl RpeApp {
     ) {
         crate::ui_screen::poll(&mut self.preview_state, ctx);
         let managed = self.preview_state.screen.active();
-        let Some((path, original_missing)) = self
+        let Some((path, frame, original_missing)) = self
             .asset(active_id)
-            .map(|a| (a.path.clone(), effective_missing(a)))
+            .map(|a| (a.path.clone(), a.frame_index, effective_missing(a)))
         else {
             return;
         };
@@ -173,6 +173,7 @@ impl RpeApp {
             PreviewOptions {
                 visible,
                 catalog: self.session.catalog.path(),
+                frame,
                 downsample,
                 sharpen_mask: mask_view,
                 mask_overlay,
@@ -194,6 +195,7 @@ impl RpeApp {
                 &before_settings,
                 PreviewOptions {
                     catalog: self.session.catalog.path(),
+                    frame,
                     downsample,
                     ..Default::default()
                 },
@@ -223,8 +225,10 @@ impl RpeApp {
             ui.centered_and_justified(|ui| ui.colored_label(egui::Color32::LIGHT_RED, e));
             return;
         }
-        // Show the embedded preview while the first render is in flight.
-        let fallback = if managed {
+        // Show the embedded preview while the first render is in flight, but
+        // only where it cannot pass for something else: it carries no edits
+        // and belongs to a roll file's first frame.
+        let fallback = if managed || frame != 0 || !self.develop.working().is_identity() {
             None
         } else {
             self.images.preview(ctx, active_id, &path)

@@ -240,7 +240,7 @@ impl RpeApp {
                             self.subject_error = None;
                             self.subject.start(
                                 ui.ctx(),
-                                path.clone(),
+                                (path.clone(), self.asset(*id).map_or(0, |a| a.frame_index)),
                                 self.session.catalog.path(),
                                 self.develop.working().clone(),
                                 subject_select::SubjectTarget {

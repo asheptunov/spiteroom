@@ -43,10 +43,20 @@ mod denoise_preview;
 mod develop_preview;
 mod develop_state;
 mod diagnostics;
+#[cfg(test)]
+#[path = "edit_fidelity_fixture.rs"]
+mod edit_fidelity_fixture;
+#[cfg(test)]
+#[path = "edit_fidelity_tests.rs"]
+mod edit_fidelity_tests;
+mod edited_thumb;
 mod export;
+mod export_jobs;
+mod export_publish;
 mod filmstrip_view;
 mod import;
 mod import_flow;
+mod input_owner;
 mod keymap;
 mod library_browse;
 mod library_filter;
@@ -66,6 +76,7 @@ mod tag_input;
 mod tasks;
 mod textures;
 mod thumb_cache;
+mod thumb_names;
 mod thumb_pool;
 mod thumbs;
 mod transfer;
@@ -292,6 +303,24 @@ fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "a11y_focus_tests.rs"]
+mod a11y_focus_tests;
+#[cfg(test)]
+#[path = "a11y_harness.rs"]
+mod a11y_harness;
+#[cfg(test)]
+#[path = "a11y_keyboard_tests.rs"]
+mod a11y_keyboard_tests;
+#[cfg(test)]
+#[path = "a11y_names_tests.rs"]
+mod a11y_names_tests;
+#[cfg(test)]
+#[path = "a11y_undo_tests.rs"]
+mod a11y_undo_tests;
+#[cfg(test)]
+#[path = "edit_fidelity_thumb_tests.rs"]
+mod edit_fidelity_thumb_tests;
 #[cfg(test)]
 #[path = "smoke_branding.rs"]
 mod smoke_branding;

@@ -1,7 +1,7 @@
 use super::*;
 use std::time::Duration;
 
-use rpe_core::test_support::fixtures_or_skip;
+use rpe_core::{decode, test_support::fixtures_or_skip};
 
 const ID: AssetId = 1;
 
@@ -54,6 +54,7 @@ fn dcp_worker_with_neutral((raw, profile): (Vec<u8>, Vec<u8>), expected_gains: O
             generation,
             id: ID,
             path: path.clone(),
+            frame: 0,
             settings: settings.clone(),
             downsample: Some(ds),
             sharpen_mask,
@@ -116,7 +117,6 @@ fn dcp_worker_with_neutral((raw, profile): (Vec<u8>, Vec<u8>), expected_gains: O
     drop(tx);
     handle.join().unwrap();
 }
-
 #[test]
 fn dcp_retry_reissues_an_unchanged_edit_and_invalidates_stale_texture() {
     let (mut preview, requests, replies) = headless();
@@ -226,6 +226,7 @@ fn edge_demosaic_replaces_cached_heads_and_keeps_ai_input_standard() {
         generation: 1,
         id: ID,
         path,
+        frame: 0,
         settings: DevelopSettings::default(),
         downsample: None,
         sharpen_mask: false,
@@ -522,6 +523,7 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
                 generation: gen,
                 id: ID,
                 path: path.clone(),
+                frame: 0,
                 settings: edit(gen as f32 * 0.05),
                 downsample: None,
                 sharpen_mask: false,
@@ -624,6 +626,7 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         generation: 1,
         id: ID,
         path: path.clone(),
+        frame: 0,
         settings: settings.clone(),
         downsample: Some(16),
         sharpen_mask: false,

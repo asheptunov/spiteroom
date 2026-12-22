@@ -156,6 +156,7 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
         let targets = app.context_menu_targets(id);
         let mut changed = 0;
         let mut skipped = 0;
+        let mut pasted = Vec::new();
         let mut reason = String::new();
         for target in targets {
             let Some(old) = source(app, target) else {
@@ -175,6 +176,7 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
                     continue;
                 }
             }
+            let before = Box::new(old.clone());
             if app.develop.working_id == Some(target) {
                 app.develop.replace_working(next, &mut app.canvas);
                 app.stage_working(DevelopAction::Auto);
@@ -183,7 +185,16 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
                     .asset(target)
                     .is_none_or(|a| &a.develop != app.develop.working())
                 {
+                    crate::v2_library::record_edits(app, pasted);
                     return;
+                }
+                if let Some(version) = app.develop.working_version {
+                    pasted.push(crate::v2_library::Edit {
+                        asset: target,
+                        version,
+                        before,
+                        after: Box::new(app.develop.working().clone()),
+                    });
                 }
             } else {
                 let result = app
@@ -193,12 +204,23 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
                     .and_then(|v| {
                         app.session
                             .catalog
-                            .commit_develop(v.id, &next, DevelopAction::Auto)
+                            .commit_develop(v.id, &next, DevelopAction::Auto)?;
+                        Ok(v.id)
                     });
-                if let Err(err) = result {
-                    app.status =
-                        format!("Applied edits to {changed} photos before saving failed. {err}");
-                    return;
+                match result {
+                    Ok(version) => pasted.push(crate::v2_library::Edit {
+                        asset: target,
+                        version,
+                        before,
+                        after: Box::new(next.clone()),
+                    }),
+                    Err(err) => {
+                        app.status = format!(
+                            "Applied edits to {changed} photos before saving failed. {err}"
+                        );
+                        crate::v2_library::record_edits(app, pasted);
+                        return;
+                    }
                 }
                 if let Some(a) = app.asset_mut(target) {
                     a.develop = next;
@@ -206,6 +228,7 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
             }
             changed += 1;
         }
+        crate::v2_library::record_edits(app, pasted);
         app.status = if skipped == 0 {
             format!("Updated {changed} photos.")
         } else {

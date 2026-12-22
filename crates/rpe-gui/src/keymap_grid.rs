@@ -3,6 +3,26 @@
 //! Select all follows the configured app binding.
 use super::{Action, InputContext, Keymap};
 use egui::{Context, Key};
+/// The configured actions, minus keys that a focused button or slider owns.
+pub(crate) fn unowned(map: &Keymap, context: InputContext, ctx: &Context) -> Vec<Action> {
+    let focused = ctx.memory(|m| m.focused().is_some());
+    ctx.input(|i| {
+        map.actions_for(context, i.modifiers, |key| {
+            let owned = focused
+                && !i.modifiers.command
+                && matches!(
+                    key,
+                    Key::ArrowLeft
+                        | Key::ArrowRight
+                        | Key::ArrowUp
+                        | Key::ArrowDown
+                        | Key::Space
+                        | Key::Enter
+                );
+            !owned && i.key_pressed(key)
+        })
+    })
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum GridAction {
     Move { dx: isize, dy: isize, extend: bool },

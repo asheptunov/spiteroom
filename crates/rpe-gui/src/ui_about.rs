@@ -37,7 +37,7 @@ impl RpeApp {
                 });
             });
 
-        if !keep_open {
+        if !keep_open || crate::input_owner::escape_dialog(ctx) {
             self.overlays.about = false;
         }
     }

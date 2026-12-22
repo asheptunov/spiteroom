@@ -1137,8 +1137,8 @@ fn cmd_render(
         .get(id)?
         .ok_or_else(|| anyhow!("asset {id} not found"))?;
     println!("Decoding {} ...", a.path.display());
-    let decoded =
-        rpe_core::decode(&a.path).with_context(|| format!("decoding {}", a.path.display()))?;
+    let decoded = rpe_core::decode_frame(&a.path, a.frame_index as usize)
+        .with_context(|| format!("decoding {}", a.path.display()))?;
     if !decoded.metadata.is_renderable() {
         if decoded.metadata.cpp != 1 {
             eprintln!(

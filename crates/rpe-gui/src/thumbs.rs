@@ -32,7 +32,7 @@
 //! budget that the Library grid had.
 
 use egui::{Context, TextureHandle};
-use rpe_catalog::AssetId;
+use rpe_catalog::{Asset, AssetId};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -64,16 +64,32 @@ pub(crate) enum ThumbKey {
     /// A catalogued asset. The path is part of the key so a relinked or
     /// replaced file never shows the previous file's thumbnail.
     Asset(AssetId, PathBuf),
+    /// A later frame of a roll file. The first frame is [`Self::Asset`].
+    Frame(AssetId, PathBuf, u32),
     /// A file not (yet) in the catalog — the import dialog's grid.
     Path(PathBuf),
 }
 
 impl ThumbKey {
-    /// The file to decode. Both variants carry one; only the cache identity
-    /// differs.
+    pub(crate) fn asset(asset: &Asset) -> Self {
+        match asset.frame_index {
+            0 => Self::Asset(asset.id, asset.path.clone()),
+            frame => Self::Frame(asset.id, asset.path.clone(), frame),
+        }
+    }
+
+    /// The file to decode. Every variant carries one.
     pub(crate) fn path(&self) -> &Path {
         match self {
-            Self::Asset(_, path) | Self::Path(path) => path,
+            Self::Asset(_, path) | Self::Frame(_, path, _) | Self::Path(path) => path,
+        }
+    }
+
+    /// The frame of [`Self::path`] to decode.
+    pub(crate) fn frame(&self) -> u32 {
+        match self {
+            Self::Frame(_, _, frame) => *frame,
+            Self::Asset(..) | Self::Path(_) => 0,
         }
     }
 }
@@ -92,6 +108,9 @@ pub struct ThumbStore {
     pool: Option<Pool>,
     /// Keys handed to a worker and not yet answered.
     in_flight: HashSet<ThumbKey>,
+    /// In-flight keys asked for before a [`Self::clear`]. The reload may have
+    /// replaced the file, so their answers are dropped and asked for again.
+    outdated: HashSet<ThumbKey>,
     /// Keys wanted but not yet dispatched, newest last, with the frame each was
     /// last requested on. Drained newest-first.
     pending: Vec<(ThumbKey, u64)>,
@@ -130,6 +149,12 @@ impl ThumbStore {
             self.request(key);
         }
         (None, true)
+    }
+
+    /// Stand in for a decode that already finished.
+    #[cfg(test)]
+    pub(crate) fn insert_for_test(&mut self, key: ThumbKey, texture: Option<TextureHandle>) {
+        self.textures.insert(key, texture);
     }
 
     /// Note that `key` is wanted, so a stale-drop doesn't discard it and the
@@ -179,6 +204,9 @@ impl ThumbStore {
                 break;
             };
             self.in_flight.remove(&key);
+            if self.outdated.remove(&key) {
+                continue;
+            }
             let handle = image.as_ref().map(|img| {
                 rgba_to_texture(
                     ctx,
@@ -281,9 +309,9 @@ impl ThumbStore {
         self.recent.clear();
         self.samples.clear();
         self.pending.clear();
-        // `in_flight` is intentionally kept: those decodes are already running
-        // and their results are still valid for the same key. Clearing it would
-        // let the next frame dispatch duplicates of work already in progress.
+        // `in_flight` is intentionally kept, so the next frame does not
+        // dispatch duplicates of work already in progress.
+        self.outdated.extend(self.in_flight.iter().cloned());
     }
 
     /// Total decodes dispatched to a worker over this store's lifetime. Tests
@@ -307,6 +335,12 @@ impl ThumbStore {
     #[cfg(test)]
     pub(crate) fn requested_keys(&self) -> usize {
         self.pending.len() + self.in_flight.len() + self.textures.len()
+    }
+
+    /// Decode through `pool` instead of spawning workers.
+    #[cfg(test)]
+    pub(crate) fn set_pool_for_test(&mut self, pool: Pool) {
+        self.pool = Some(pool);
     }
 
     fn ensure_pool(&mut self, ctx: &Context) {

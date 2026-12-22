@@ -6,7 +6,8 @@ use crate::v2_glass::{close, Side};
 pub(crate) mod albums;
 #[path = "v2_library_history.rs"]
 mod history;
-pub(crate) use history::{capture, gallery_action, gallery_actions, record};
+use history::record_collection;
+pub(crate) use history::{capture, gallery_action, gallery_actions, record, record_edits, Edit};
 #[path = "v2_library_filter.rs"]
 pub(crate) mod filter;
 #[path = "v2_library_review.rs"]
@@ -28,6 +29,8 @@ pub(crate) use sweep::deselect;
 mod tiles;
 pub(crate) use review::{apply_mark, step, Review};
 pub(crate) use select::{comparing, selected, source};
+#[cfg(test)]
+pub(crate) use tiles::filmstrip as filmstrip_for_test;
 
 const LABELS: [(ColorLabel, &str); 6] = [
     (ColorLabel::Red, "Red"),
