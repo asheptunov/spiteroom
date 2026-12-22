@@ -1,5 +1,8 @@
 //! Creating new files without overwriting anything or exposing partial ones.
-use super::{remove_if_same, rename_noreplace, sys, FileIdentity, Removal, RenameError};
+use super::{
+    claim::{claim, copy_contents, flush, CopyStep},
+    remove_if_same, rename_noreplace, FileIdentity, Removal, RenameError,
+};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::{OsStr, OsString},
@@ -13,6 +16,12 @@ use std::{
 const PRIVATE_PREFIX: &str = ".spiteroom-";
 const PRIVATE_SUFFIX: &str = ".partial";
 const MAX_SUFFIX: u32 = 10_000;
+
+/// The steps that tests replace to act like another filesystem or to fail.
+struct Steps<'a> {
+    rename: &'a dyn Fn(&Path, &Path) -> Result<(), RenameError>,
+    copy: CopyStep<'a>,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum PublishError {
@@ -136,10 +145,30 @@ impl PendingFile {
 
     /// Flush the file to disk, read it back, and give it the first free name
     /// based on `name`. On any error the private file is deleted.
+    ///
+    /// Some filesystems cannot rename without a risk of overwriting. There, this
+    /// creates the final file exclusively, copies the private file into it and
+    /// verifies the copy. That never overwrites either, but it is not atomic: the
+    /// final name is visible while the copy runs, and a crash can leave a partial
+    /// file under it. Add the file to the catalog only after this returns, so
+    /// that the catalog never refers to a partial file.
     pub fn publish(
         self,
         name: &OsStr,
         on_collision: OnCollision,
+    ) -> Result<Publication, PublishError> {
+        let steps = Steps {
+            rename: &rename_noreplace,
+            copy: &copy_contents,
+        };
+        self.publish_with(name, on_collision, &steps)
+    }
+
+    fn publish_with(
+        self,
+        name: &OsStr,
+        on_collision: OnCollision,
+        steps: &Steps,
     ) -> Result<Publication, PublishError> {
         let mut components = Path::new(name).components();
         if !matches!(components.next(), Some(Component::Normal(n)) if n == name) {
@@ -159,20 +188,27 @@ impl PendingFile {
         }
         for n in 0..MAX_SUFFIX {
             let path = self.path.with_file_name(suffixed(name, n));
-            match rename_noreplace(&self.path, &path) {
-                Ok(()) => {
+            let published = match (steps.rename)(&self.path, &path) {
+                Ok(()) => Ok(identity.clone()),
+                Err(RenameError::Unsupported { .. }) => {
+                    claim(&self.path, &path, &identity, steps.copy)
+                }
+                Err(error) => Err(error.into()),
+            };
+            match published {
+                Ok(identity) => {
                     return Ok(Publication::Created(PublishedFile {
                         path,
                         identity,
                         kept: false,
                     }))
                 }
-                Err(RenameError::DestinationExists { .. }) => {
+                Err(PublishError::Rename(RenameError::DestinationExists { .. })) => {
                     if on_collision == OnCollision::ReuseIdentical && same_bytes(&path, &identity) {
                         return Ok(Publication::Existing(path));
                     }
                 }
-                Err(error) => return Err(error.into()),
+                Err(error) => return Err(error),
             }
         }
         Err(PublishError::NoFreeName {
@@ -197,8 +233,8 @@ impl PendingFile {
 
 impl Drop for PendingFile {
     fn drop(&mut self) {
-        // No other application uses this random name. After publishing, nothing
-        // is left here.
+        // No other application uses this random name. After a publishing rename,
+        // nothing is left here.
         let _ = std::fs::remove_file(&self.path);
     }
 }
@@ -207,6 +243,9 @@ impl Drop for PendingFile {
 ///
 /// Keep it once the catalog refers to it. The deletion rechecks the contents, so
 /// a file that replaced or edited this one in the meantime stays.
+///
+/// Deleting needs [`rename_noreplace`]. Where the filesystem does not support it,
+/// the file stays after a drop. [`PublishedFile::discard`] reports that.
 ///
 /// [`kept`]: PublishedFile::keep
 #[derive(Debug)]
@@ -280,18 +319,13 @@ fn suffixed(name: &OsStr, n: u32) -> OsString {
     out
 }
 
-/// Flush to disk where the filesystem can. Some network shares cannot, and the
-/// contents are read back either way.
-fn flush(file: &File) -> io::Result<()> {
-    match file.sync_all() {
-        Err(error) if sys::is_unsupported(&error) => Ok(()),
-        result => result,
-    }
-}
-
 /// Whether `path` is a regular file with these contents. An unreadable file
 /// counts as different, which only costs another suffix.
 fn same_bytes(path: &Path, identity: &FileIdentity) -> bool {
     FileIdentity::read(path).is_ok_and(|found| found.size() == identity.size())
         && FileIdentity::read_with_hash(path).is_ok_and(|found| found.sha256() == identity.sha256())
 }
+
+#[cfg(test)]
+#[path = "publish_tests.rs"]
+mod tests;

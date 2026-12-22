@@ -37,6 +37,7 @@ unsafe extern "system" {
         info: *mut c_void,
         size: u32,
     ) -> i32;
+    fn GetFileInformationByHandle(file: RawHandle, info: *mut u32) -> i32;
     fn GetVolumeInformationByHandleW(
         file: RawHandle,
         name: *mut u16,
@@ -102,26 +103,50 @@ pub(super) fn snapshot(path: &Path) -> io::Result<Snapshot> {
     let file = open_attributes(path)?;
     let metadata = file.metadata()?;
     let (volume, id_stable) = volume_of(&file);
+    let file_id = file_id(&file).ok();
+    Ok(Snapshot {
+        volume,
+        file_id,
+        id_stable: file_id.is_some() && id_stable,
+        size: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
+/// Volume and file number of an open file.
+pub(super) fn open_file_id(file: &File) -> io::Result<(u64, u128)> {
+    Ok((volume_of(file).0, file_id(file)?))
+}
+
+fn file_id(file: &File) -> io::Result<u128> {
     let mut info = FileIdInfo {
         volume: 0,
         id: [0; 16],
     };
     // SAFETY: the handle is open and the buffer is a FILE_ID_INFO of this size.
-    let has_id = unsafe {
+    let ok = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
             FILE_ID_INFO_CLASS,
             std::ptr::from_mut(&mut info).cast(),
             size_of::<FileIdInfo>() as u32,
         )
-    } != 0;
-    Ok(Snapshot {
-        volume,
-        file_id: has_id.then(|| u128::from_le_bytes(info.id)),
-        id_stable: has_id && id_stable,
-        size: metadata.len(),
-        modified: metadata.modified().ok(),
-    })
+    };
+    if ok != 0 {
+        return Ok(u128::from_le_bytes(info.id));
+    }
+    // FAT and some network drives offer only the older 64-bit index, in the last
+    // two of the 13 fields of BY_HANDLE_FILE_INFORMATION.
+    let mut info = [0u32; 13];
+    // SAFETY: the handle is open and the buffer has the size of the structure,
+    // which contains only 32-bit fields.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    match (u128::from(info[11]) << 32) | u128::from(info[12]) {
+        0 => Err(io::ErrorKind::Unsupported.into()),
+        index => Ok(index),
+    }
 }
 
 pub(super) fn volume(path: &Path) -> io::Result<u64> {

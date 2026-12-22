@@ -22,7 +22,8 @@ pub enum RenameError {
     #[error("{} is in use by another application", path.display())]
     InUse { path: PathBuf, source: io::Error },
     /// The filesystem cannot rename without a risk of overwriting. There is no
-    /// fallback on purpose: checking first and then renaming is a race.
+    /// fallback on purpose: checking first and then renaming is a race. Publishing
+    /// a new file has a safe alternative, so [`super::PendingFile`] handles this.
     #[error("this drive does not support renaming without a risk of overwriting: {source}")]
     Unsupported { path: PathBuf, source: io::Error },
     #[error("could not rename {}: {source}", path.display())]

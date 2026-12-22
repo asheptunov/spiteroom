@@ -62,6 +62,12 @@ pub(super) fn snapshot(path: &Path) -> io::Result<Snapshot> {
     })
 }
 
+/// Volume and file number of an open file.
+pub(super) fn open_file_id(file: &File) -> io::Result<(u64, u128)> {
+    let metadata = file.metadata()?;
+    Ok((metadata.dev(), u128::from(metadata.ino())))
+}
+
 pub(super) fn volume(path: &Path) -> io::Result<u64> {
     std::fs::metadata(path).map(|metadata| metadata.dev())
 }
