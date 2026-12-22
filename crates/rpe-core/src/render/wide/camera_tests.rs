@@ -146,3 +146,44 @@ fn both_face_limit_is_symmetric_and_safe_for_large_excursions() {
     assert_eq!(joint_extent(1., 2.), joint_extent(2., 1.));
     assert!(joint_extent(1e60, 2e60).is_finite());
 }
+
+#[test]
+fn both_trials_follow_the_saved_camera_vibrance_response() {
+    for amount in [-50., 0., 50., 100.] {
+        for smooth in [false, true] {
+            let s = DevelopSettings {
+                process_version: ProcessVersion::V2,
+                vibrance: amount,
+                smooth_vibrance: smooth,
+                // Keep the adjustment active at zero Vibrance too.
+                saturation: 10.,
+                ..Default::default()
+            };
+            let c = ColorAdjust::from_settings(&s, 1., [1.; 4], &Calibration::default()).unwrap();
+            let join = if amount == 100. { 0.32 } else { 0.16 };
+            for fraction in [-0.05, 0., 0.001, 0.04, join - 1e-5, join, join + 1e-5, 1.] {
+                let rgb = [0.5_f32, 0.5, 0.5 * fraction];
+                let rest = 1. - ((rgb[0] - rgb[2]) / rgb[0]).clamp(0., 1.);
+                let gain =
+                    |weight: f32| ((1. + c.vibrance_coeff * weight) * c.saturation_factor).max(0.);
+                let selected = c.vibrance_response(rest);
+                let expected = if smooth && amount > 0. {
+                    selected
+                } else {
+                    // The original signed trial limited the slope at full saturation.
+                    rest * rest.max(0.008).powf(c.vibrance_weight - 1.)
+                };
+                assert_eq!(
+                    chroma(&c, rgb).1,
+                    gain(expected),
+                    "{amount} {smooth} {fraction}"
+                );
+                assert_eq!(
+                    chroma_gain(&c, rgb, 0.25),
+                    gain(selected),
+                    "{amount} {smooth} {fraction}"
+                );
+            }
+        }
+    }
+}
