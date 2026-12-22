@@ -72,6 +72,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Keyboard shortcuts no longer change the photo behind an open dialog, and Undo in Classic UI's Library now reverses tag changes.
 - Library: Thumbnails now show your edits, every frame in a burst file opens and exports correctly, and exports no longer overwrite files without asking.
 - Library: Delete from Disk now keeps a photo file if its contents have changed since you imported it, including when another photo has taken its filename.
+- Library: In Classic UI, folder arrows, mask order buttons and the badge on edited photos no longer appear as empty boxes.
 - Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
 
 ## 0.5.0 - 2026-12-05

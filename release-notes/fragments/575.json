@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "575",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In Classic UI, folder arrows, mask order buttons and the badge on edited photos no longer appear as empty boxes."
+}
