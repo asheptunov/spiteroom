@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "577",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Large catalogs now open much sooner on the first launch each day, when Spiteroom backs them up."
+}
