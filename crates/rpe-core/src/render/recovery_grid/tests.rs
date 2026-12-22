@@ -1,0 +1,193 @@
+use super::*;
+use crate::{color, test_support::XTRANS, CpuRenderer, RenderParams};
+
+const WB: Rgb = [1.85, 1., 2.05];
+
+fn mosaic(
+    pattern: &str,
+    width: usize,
+    height: usize,
+    pixel: impl Fn(usize, usize) -> Rgb,
+) -> DecodedRaw {
+    let side = if pattern == XTRANS { 6 } else { 2 };
+    let black: Vec<_> = (0..side * side)
+        .map(|i| 64. + (i % 7) as f32 * 1.375)
+        .collect();
+    let metadata = serde_json::from_value(serde_json::json!({
+        "make":"synthetic","model":"highlight grid","orientation":"Normal",
+        "width":width,"height":height,"bits_per_sample":14,"white_level":16383,
+        "black_levels":black,"cfa_pattern":pattern,"wb_coeffs":[WB[0],WB[1],WB[2],1.],
+        "color_matrix":color::invert3(&color::SRGB_TO_XYZ_D65).unwrap(),
+    }))
+    .unwrap();
+    let samples = (0..width * height)
+        .map(|i| {
+            let (x, y) = (i % width, i / width);
+            let phase = y % side * side + x % side;
+            let channel = match pattern.as_bytes()[phase] {
+                b'R' => 0,
+                b'G' => 1,
+                _ => 2,
+            };
+            let level = pixel(x, y)[channel].clamp(0., 1.);
+            (black[phase] + (16383. - black[phase]) * level).round() as u16
+        })
+        .collect();
+    DecodedRaw {
+        width,
+        height,
+        samples,
+        metadata,
+        dng_baseline_ev: None,
+        as_shot_estimate: Default::default(),
+    }
+}
+
+fn head(raw: &DecodedRaw, params: RenderParams) -> WorkingImage {
+    CpuRenderer::default()
+        .working_image(raw, &params, None)
+        .unwrap()
+}
+
+#[test]
+fn sparse_interpolation_keeps_the_four_corners_including_the_last_column() {
+    let mut nodes = vec![Estimate::default(); NODES * NODES];
+    assert!(Tile::pack(&nodes).is_none());
+    let last = nodes.len() - 1;
+    nodes[last] = Estimate {
+        color: [1., 0., 0.],
+        lift: [0., 0.5, 0.],
+    };
+    nodes[last - 1].color = [0., 1., 0.];
+    nodes[last - NODES].color = [0., 0., 1.];
+    nodes[last - NODES - 1].color = [1., 1., 1.];
+    // A disjoint run on the same line changes the rank of the last cell.
+    nodes[last - SIDE].lift = [1., 0., 0.];
+    let tile = Tile::pack(&nodes).unwrap();
+    assert!(tile.interpolate(1, SIDE - 1, (0., 0.)).is_none());
+    let edge = tile.interpolate(SIDE - 1, SIDE - 1, (1., 1.)).unwrap();
+    assert_eq!(edge.color, nodes[last].color);
+    assert_eq!(edge.lift, nodes[last].lift);
+    let mid = tile.interpolate(SIDE - 1, SIDE - 1, (0.5, 0.5)).unwrap();
+    assert_eq!(mid.color, [0.5; 3]);
+    assert_eq!(mid.lift, [0., 0.125, 0.]);
+    assert_eq!(
+        tile.interpolate(0, SIDE - 1, (0., 1.)).unwrap().lift,
+        [1., 0., 0.]
+    );
+}
+
+#[test]
+fn cancellation_does_not_return_a_partial_grid() {
+    let raw = mosaic("RGGB", 48, 48, |_, _| [1.; 3]);
+    let image = head(&raw, RenderParams::full());
+    let cancel = AtomicBool::new(true);
+    assert!(Grid::build(&image, &raw, WB, Some(&cancel)).is_none());
+    let frame = Frame::new(&raw);
+    let region = Region {
+        x: 0,
+        y: 0,
+        end_x: 48,
+        end_y: 48,
+    };
+    let sensor = GridSensor::new(&frame, region, WB, 1. / 16383.);
+    let mut scratch = Scratch::default();
+    let tile = Region {
+        x: 0,
+        y: 0,
+        end_x: 8,
+        end_y: 8,
+    };
+    assert!(scratch.build(&sensor, tile, Some(&cancel)).is_none());
+    cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert!(scratch
+        .build(&sensor, tile, Some(&cancel))
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn small_and_uniform_inputs_need_no_tiles_but_keep_neutral_white() {
+    for (pattern, w, h, level) in [
+        ("RGGB", 5, 9, 1.),
+        (XTRANS, 11, 17, 1.),
+        (XTRANS, 19, 23, 0.96),
+        ("BGGR", 73, 39, 1.),
+    ] {
+        let raw = mosaic(pattern, w, h, |_, _| [level; 3]);
+        let image = head(
+            &raw,
+            RenderParams {
+                downsample: 2,
+                region: None,
+            },
+        );
+        let grid = Grid::build(&image, &raw, WB, None).unwrap();
+        assert!(grid.tiles.is_empty());
+        assert_eq!(grid.recover(0, 0, [0.96; 3], None), [0.96; 3]);
+        let white = grid.recover(0, 0, [1.; 3], None);
+        for (v, gain) in white.into_iter().zip(WB) {
+            assert!((v * gain - 2.05).abs() < 1e-5);
+        }
+    }
+}
+
+#[test]
+fn clipped_ramp_spans_tile_boundaries_and_matches_a_small_window() {
+    let seam = SIDE * CELL + 3;
+    for (pattern, horizontal) in [("RGGB", true), (XTRANS, false)] {
+        let (w, h, cx, cy) = if horizontal {
+            (815, 155, seam, 72)
+        } else {
+            (155, 815, 72, seam)
+        };
+        let mut raw = mosaic(pattern, w, h, |x, y| {
+            let d = x.abs_diff(cx + 3).max(y.abs_diff(cy + 5)) as f32;
+            let value = 1.6 - 0.85 * ((d - 10.) / 18.).clamp(0., 1.);
+            [value, 0.91 * value, 0.6 * value]
+        });
+        raw.metadata.crop_area = Some([3, 5, (w - 9) as u32, (h - 11) as u32]);
+        let full = head(&raw, RenderParams::full());
+        let grid = Grid::build(&full, &raw, [1.; 3], None).unwrap();
+        assert!(grid.tiles.iter().filter(|t| t.is_some()).count() >= 2);
+        let center = grid.recover(cx, cy, [1., 1., 0.96], None);
+        assert!((center[0] - 1.6).abs() < 0.04, "{pattern}: {center:?}");
+        assert!((center[1] - 1.456).abs() < 0.04);
+        assert!((center[2] - 0.96).abs() <= f32::EPSILON);
+
+        let (left, top) = (cx - 19, cy - 18);
+        let crop = head(&raw, RenderParams::for_region(left, top, 39, 37));
+        let local = Grid::build(&crop, &raw, [1.; 3], None).unwrap();
+        for y in 0..crop.height {
+            for x in 0..crop.width {
+                let pixel = full.cam[(y + top) * full.width + x + left];
+                assert_eq!(
+                    local.recover(x, y, pixel, None),
+                    grid.recover(x + left, y + top, pixel, None),
+                    "{pattern} at {x},{y}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn color_estimate_keeps_measured_values_as_the_last_channel_saturates() {
+    let estimate = Estimate {
+        color: [0.75, 0.6825, 0.45],
+        lift: [1., 0., 0.],
+    };
+    let mut previous = 0.;
+    for code in 900..=1000 {
+        let blue = code as f32 / 1000.;
+        let camera = [1., 1., blue];
+        let result = estimate.recover(camera, [1., 2., blue]);
+        assert!((result[0] - blue / 0.6).abs() < 1e-5);
+        assert!((result[1] - 0.91 * result[0]).abs() < 1e-5);
+        assert!((result[2] - blue).abs() <= f32::EPSILON);
+        assert!(result[0] >= previous);
+        previous = result[0];
+    }
+    let signed = [1., -0.03, 0.1];
+    assert_eq!(estimate.recover(signed, signed), signed);
+}

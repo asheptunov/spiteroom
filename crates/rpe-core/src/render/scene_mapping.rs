@@ -1,5 +1,6 @@
 //! Linear scene gain applied after manual or AI noise reduction and before
 //! user white balance. Every pass uses the coordinates of its own head.
+use super::recovery_grid::Grid;
 use super::scene_tone::local::{Field, Guide};
 use super::{
     highlight_recovery::Plan, is_cancelled, scene_tone::Curve, smoothstep, AtomicBool, DecodedRaw,
@@ -25,6 +26,7 @@ pub(super) struct Analysis {
     progressive_plan: OnceLock<Arc<Plan>>,
     weighted_plan: OnceLock<Arc<Plan>>,
     global_plan: OnceLock<Arc<Plan>>,
+    grid: OnceLock<Arc<Grid>>,
     anchors: OnceLock<super::scene_tone::Anchors>,
     field: OnceLock<Arc<Field>>,
 }
@@ -57,6 +59,23 @@ impl Analysis {
         Some(*self.anchors.get_or_init(|| value))
     }
 
+    fn grid(
+        &self,
+        head: &WorkingImage,
+        raw: &DecodedRaw,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<&Grid> {
+        if let Some(grid) = self.grid.get() {
+            return Some(grid);
+        }
+        let wb = super::highlight_recovery::as_shot_wb(raw, self.gains);
+        let grid = Grid::build(head, raw, wb, cancel)?;
+        if is_cancelled(cancel) {
+            return None;
+        }
+        Some(self.grid.get_or_init(|| Arc::new(grid)))
+    }
+
     fn resolve(
         &self,
         head: &WorkingImage,
@@ -75,6 +94,8 @@ impl Analysis {
             | Revision::LocalContrastV6
             | Revision::LocalContrastV7
             | Revision::LocalContrastV8
+            | Revision::LocalContrastV9
+            | Revision::FixedRecoveryV9
             | Revision::FixedRecoveryV8
             | Revision::FixedRecovery => &self.weighted_plan,
         };
@@ -99,6 +120,7 @@ pub(super) struct Mapping<'a> {
     curve: Curve,
     guide: Option<Guide<'a>>,
     reconstruction: Option<&'a Arc<Plan>>,
+    grid: Option<(&'a Grid, &'a WorkingImage)>,
     wb: Option<[f32; 3]>,
     // The display roll-off always follows Highlights. Only the sensor
     // repair can be held constant through zero and across local masks.
@@ -164,6 +186,16 @@ impl<'a> Mapping<'a> {
         // X-Trans channels can plateau a few codes short of nominal white.
         // A shared plan may contain no exact clips at all on such a head.
         let (_, _, width, height) = super::roi(raw);
+        // The grid estimates color in 6 × 6 cells on either sensor pattern.
+        // Older revisions and other CFA periods retain their original plans.
+        let grid = if use_donors
+            && s.adaptive_tone_version == Revision::LocalContrastV9
+            && matches!(raw.metadata.cfa_dims(), (2, 2) | (6, 6))
+        {
+            Some(analysis.grid(head, raw, cancel)?)
+        } else {
+            None
+        };
         let wb = (fixed
             || (use_donors
                 && s.adaptive_tone_version.progressive_recovery()
@@ -172,7 +204,7 @@ impl<'a> Mapping<'a> {
                 && height >= 6))
             .then(|| super::highlight_recovery::as_shot_wb(raw, analysis.gains));
         let mut reconstruction = None;
-        if use_donors {
+        if use_donors && grid.is_none() {
             // Bayer and sub-cell crops can share the original edge plan.
             let revision = if wb.is_some() {
                 s.adaptive_tone_version
@@ -207,6 +239,7 @@ impl<'a> Mapping<'a> {
             guide,
             curve,
             reconstruction,
+            grid: grid.map(|g| (g, head)),
             fixed,
             mix,
         })
@@ -236,6 +269,28 @@ impl<'a> Mapping<'a> {
             // Borrowing a neighbor's ratio across that edge can invert the hue.
             let wb = self.wb.expect("cast correction requires as-shot gains");
             super::highlight_recovery::recover_neutral(camera, wb, self.shoulder(x, y, camera))
+        } else if let Some((grid, head)) = self.grid {
+            // Denoising can move the last measured channel across the
+            // shoulder. Infer only the lift from the unfiltered input.
+            let sample = head.cam[y * head.width + x];
+            // Neither color reconstruction nor the neutral fallback can
+            // start below this level, even at the lowest sensor precision.
+            if sample[0].max(sample[1]).max(sample[2]) > 0.84 {
+                let plateau = self.wb.map(|wb| {
+                    // X-Trans can plateau below the nominal sensor white.
+                    // Preserve its continuous, pre-NR neutral reference when
+                    // there is no stronger evidence of a colored light.
+                    super::highlight_recovery::recover_neutral(
+                        sample,
+                        wb,
+                        self.shoulder(x, y, sample),
+                    )
+                });
+                let recovered = grid.recover(x, y, sample, plateau);
+                std::array::from_fn(|i| camera[i] + self.mix * (recovered[i] - sample[i]))
+            } else {
+                camera
+            }
         } else if let Some(plan) = &self.reconstruction {
             let evidence = self.wb.map(|wb| (wb, self.shoulder(x, y, camera)));
             let recovered = plan.apply_with_evidence(x, y, camera, evidence);
@@ -322,6 +377,10 @@ mod tests {
         assert!(cache.field.get().is_none());
         edit.highlights = -20.;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
+        assert!(cache.grid.get().is_some());
+        assert!(cache.plan.get().is_none());
+        edit.adaptive_tone_version = super::Revision::LocalContrastV8;
+        cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(cache.plan.get().is_some());
         assert!(cache.field.get().is_some());
     }
@@ -346,6 +405,7 @@ mod tests {
         edit.upgrade_process();
         edit.set_adaptive_tone(true);
         edit.highlights = -100.;
+        edit.adaptive_tone_version = Revision::LocalContrastV8;
         edit.color_nr = 25.;
         cache.anchors(&raw, None).unwrap();
         let stopped = AtomicBool::new(true);
@@ -390,7 +450,7 @@ mod tests {
             tests::{synth_raw, XTRANS},
             CpuRenderer, DevelopSettings, RenderParams,
         };
-        use super::{Arc, AtomicBool, Mapping};
+        use super::{AtomicBool, Mapping};
         let mut raw = synth_raw(96, 72, 4096, [2., 1., 2., 1.], None, |_, _| 128);
         raw.metadata.cfa_pattern = XTRANS.into();
         raw.metadata.black_levels = vec![0.; 36];
@@ -422,14 +482,11 @@ mod tests {
         assert!(cache.weighted_plan.get().is_none());
         assert!(edit.set_fixed_recovery(false));
         let previous = prepare(&edit).unwrap();
-        let plan = previous.reconstruction.unwrap();
+        let grid = previous.grid.unwrap().0;
         assert!(edit.set_fixed_recovery(true));
-        assert!(prepare(&edit).unwrap().reconstruction.is_none());
+        assert!(prepare(&edit).unwrap().grid.is_none());
         assert!(edit.set_fixed_recovery(false));
-        assert!(Arc::ptr_eq(
-            prepare(&edit).unwrap().reconstruction.unwrap(),
-            plan
-        ));
+        assert!(std::ptr::eq(prepare(&edit).unwrap().grid.unwrap().0, grid));
         assert_eq!(previous.apply(4, 6, signed), full.apply(4, 6, signed));
         edit.highlights = 0.;
         assert!(prepare(&edit).is_none());

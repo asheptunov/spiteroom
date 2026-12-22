@@ -9,7 +9,7 @@ fn adaptive() -> DevelopSettings {
     let mut edit = DevelopSettings::default();
     assert!(edit.upgrade_process());
     edit.set_adaptive_tone(true);
-    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV8);
+    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV9);
     edit
 }
 
@@ -43,7 +43,7 @@ fn repair_is_explicit_and_only_available_for_current_adaptive_tone() {
     assert_eq!(edit.to_json().unwrap(), original);
     assert!(edit.set_fixed_recovery(true));
     let saved = edit.to_json().unwrap();
-    assert!(saved.contains("\"adaptive_tone_version\":\"fixed_recovery_v8\""));
+    assert!(saved.contains("\"adaptive_tone_version\":\"fixed_recovery_v9\""));
     let mut replay = DevelopSettings::from_json(&saved).unwrap();
     assert_eq!(edit, replay);
     assert!(replay.set_fixed_recovery(true));
@@ -82,6 +82,11 @@ fn changing_cast_correction_preserves_the_saved_tone_family() {
             Rev::FixedRecoveryV8,
             "fixed_recovery_v8",
         ),
+        (
+            Rev::LocalContrastV9,
+            Rev::FixedRecoveryV9,
+            "fixed_recovery_v9",
+        ),
     ] {
         let mut edit = adaptive();
         edit.adaptive_tone_version = normal;
@@ -99,7 +104,7 @@ fn changing_cast_correction_preserves_the_saved_tone_family() {
         assert_eq!(replay.to_json().unwrap(), original);
         replay.set_adaptive_tone(false);
         replay.set_adaptive_tone(true);
-        assert_eq!(replay.adaptive_tone_version, Rev::LocalContrastV8);
+        assert_eq!(replay.adaptive_tone_version, Rev::LocalContrastV9);
     }
 }
 
@@ -315,7 +320,11 @@ fn genuine_colors_without_recovery_evidence_keep_the_same_tone() {
             .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
             .unwrap();
         let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
-        for version in [Rev::LocalContrastV7, Rev::LocalContrastV8] {
+        for version in [
+            Rev::LocalContrastV7,
+            Rev::LocalContrastV8,
+            Rev::LocalContrastV9,
+        ] {
             edit.adaptive_tone_version = version;
             for h in [-75., 0., 75.] {
                 edit.highlights = h;

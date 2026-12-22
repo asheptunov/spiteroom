@@ -35,7 +35,7 @@ fn covered_controls_share_the_global_curve_and_clip_only_after_summing() {
         let mut edit = DevelopSettings::default();
         edit.upgrade_process();
         edit.set_adaptive_tone(true);
-        assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV8);
+        assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV9);
         let mut old = edit.clone();
         old.adaptive_tone_version = Rev::LocalContrastV5;
         old.masks = vec![mask(100., 0., 1.), mask(-100., 0., 1.)];
