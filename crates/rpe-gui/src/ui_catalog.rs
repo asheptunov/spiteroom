@@ -69,7 +69,7 @@ impl RpeApp {
             .show(ctx, |ui| {
                 self.catalog_preferences(ui);
             });
-        self.catalog_flow.settings_open = open;
+        self.catalog_flow.settings_open = open && !crate::input_owner::escape_dialog(ctx);
     }
 
     pub(crate) fn catalog_preferences(&mut self, ui: &mut egui::Ui) {

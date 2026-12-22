@@ -224,6 +224,7 @@ impl RpeApp {
                 self.open_export_dialog();
                 ui.close();
             }
+            history_menu(self, ui);
             if !v2::enabled(ui.ctx()) {
                 let can_delete = self.session.module() == Module::Library
                     && (!self.session.selection().is_empty() || active.is_some());
@@ -242,42 +243,6 @@ impl RpeApp {
                     ui.close();
                 }
             } else {
-                let edit = self.session.module() == Module::Develop;
-                let gallery = v2_library::gallery_actions(self);
-                if ui
-                    .add_enabled(
-                        if edit {
-                            !self.develop.history.undo.is_empty()
-                        } else {
-                            gallery[0]
-                        },
-                        egui::Button::new("Undo"),
-                    )
-                    .clicked()
-                {
-                    if edit {
-                        self.undo();
-                    } else {
-                        v2_library::gallery_action(self, v2_glass::Side::Undo);
-                    }
-                }
-                if ui
-                    .add_enabled(
-                        if edit {
-                            !self.develop.history.redo.is_empty()
-                        } else {
-                            gallery[1]
-                        },
-                        egui::Button::new("Redo"),
-                    )
-                    .clicked()
-                {
-                    if edit {
-                        self.redo();
-                    } else {
-                        v2_library::gallery_action(self, v2_glass::Side::Redo);
-                    }
-                }
                 ui.separator();
                 if ui.button("Settings").clicked() {
                     self.open_settings_overlay();
@@ -378,6 +343,46 @@ impl RpeApp {
         }
         if tasks::tasks_ui(ui, &active) == import_task && import_task.is_some() {
             self.import_flow.importer.cancel();
+        }
+    }
+}
+
+/// Undo and Redo for the current workspace: develop edits, or library changes.
+fn history_menu(app: &mut RpeApp, ui: &mut egui::Ui) {
+    let edit = app.session.module() == Module::Develop;
+    let gallery = v2_library::gallery_actions(app);
+    if ui
+        .add_enabled(
+            if edit {
+                !app.develop.history.undo.is_empty()
+            } else {
+                gallery[0]
+            },
+            egui::Button::new("Undo"),
+        )
+        .clicked()
+    {
+        if edit {
+            app.undo();
+        } else {
+            v2_library::gallery_action(app, v2_glass::Side::Undo);
+        }
+    }
+    if ui
+        .add_enabled(
+            if edit {
+                !app.develop.history.redo.is_empty()
+            } else {
+                gallery[1]
+            },
+            egui::Button::new("Redo"),
+        )
+        .clicked()
+    {
+        if edit {
+            app.redo();
+        } else {
+            v2_library::gallery_action(app, v2_glass::Side::Redo);
         }
     }
 }

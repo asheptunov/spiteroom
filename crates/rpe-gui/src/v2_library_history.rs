@@ -1,29 +1,61 @@
-//! One library history entry per selection edit. Photo development and the
-//! frozen review queue keep their own undo semantics.
+//! One library history entry per action on several photos: culling, tags,
+//! collection membership and pasted edits. Photo development and the frozen
+//! review queue keep their own undo semantics.
 use super::*;
 use rpe_catalog::CullState;
 
-type Batch = Vec<(AssetId, CullState, CullState)>;
+#[path = "v2_library_history_apply.rs"]
+mod apply;
+pub(crate) use apply::Edit;
+
+type Culls = Vec<(AssetId, CullState, CullState)>;
+
+enum Step {
+    Cull(Culls),
+    Collection { id: i64, added: Vec<AssetId> },
+    Edits(Vec<Edit>),
+}
 
 #[derive(Default)]
 pub(super) struct History {
-    undo: Vec<Batch>,
-    redo: Vec<Batch>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
 }
 
 impl History {
     pub(super) fn prune(&mut self, assets: &crate::snapshot::AssetSnapshot) {
+        let present = |id: AssetId| assets.get(id).is_some();
         for stack in [&mut self.undo, &mut self.redo] {
-            stack.retain_mut(|batch| {
-                batch.retain(|(id, _, _)| assets.get(*id).is_some());
-                !batch.is_empty()
+            stack.retain_mut(|step| match step {
+                Step::Cull(batch) => {
+                    batch.retain(|(id, _, _)| present(*id));
+                    !batch.is_empty()
+                }
+                Step::Collection { added, .. } => {
+                    added.retain(|&id| present(id));
+                    !added.is_empty()
+                }
+                Step::Edits(edits) => {
+                    edits.retain(|edit| present(edit.asset));
+                    !edits.is_empty()
+                }
             });
         }
     }
     pub(super) fn remove_tags(&mut self) {
         for stack in [&mut self.undo, &mut self.redo] {
-            stack.retain(|batch| batch.iter().all(|(_, a, b)| a.tags == b.tags));
+            stack.retain(|step| match step {
+                Step::Cull(batch) => batch.iter().all(|(_, a, b)| a.tags == b.tags),
+                _ => true,
+            });
         }
+    }
+    fn push(&mut self, step: Step) {
+        self.redo.clear();
+        if self.undo.len() >= 64 {
+            self.undo.remove(0);
+        }
+        self.undo.push(step);
     }
 }
 
@@ -59,83 +91,65 @@ pub(crate) fn capture(app: &RpeApp) -> Vec<(AssetId, CullState)> {
 }
 
 pub(crate) fn record(app: &mut RpeApp, before: Vec<(AssetId, CullState)>) {
-    let changes: Batch = before
+    let changes: Culls = before
         .into_iter()
         .filter_map(|(id, old)| {
             let new = &app.asset(id)?.cull;
             (*new != old).then(|| (id, old, new.clone()))
         })
         .collect();
-    if changes.is_empty() {
-        return;
+    if !changes.is_empty() {
+        app.review.changes.push(Step::Cull(changes));
     }
-    let h = &mut app.review.changes;
-    h.redo.clear();
-    if h.undo.len() >= 64 {
-        h.undo.remove(0);
+}
+
+/// `added` holds only the photos that were not members already.
+pub(super) fn record_collection(app: &mut RpeApp, id: i64, added: Vec<AssetId>) {
+    if !added.is_empty() {
+        app.review.changes.push(Step::Collection { id, added });
     }
-    h.undo.push(changes);
+}
+
+/// A paste in the editor onto one photo belongs to that photo's own undo.
+pub(crate) fn record_edits(app: &mut RpeApp, edits: Vec<Edit>) {
+    if edits.len() > 1 || (app.session.module() == Module::Library && !edits.is_empty()) {
+        app.review.changes.push(Step::Edits(edits));
+    }
 }
 
 fn travel(app: &mut RpeApp, undo: bool) {
     let history = &mut app.review.changes;
-    let Some(batch) = (if undo {
+    let Some(step) = (if undo {
         history.undo.pop()
     } else {
         history.redo.pop()
     }) else {
         return;
     };
-    let mut applied = Vec::new();
-    for (id, old, new) in batch {
-        let (from, to) = if undo { (&new, &old) } else { (&old, &new) };
-        let Some(a) = app.asset(id) else { continue };
-        // Rate reset edits three fields in one step. Don't replay any of
-        // the batch on this photo if a later edit changed one of them.
-        if (from.rating != to.rating && a.cull.rating != from.rating)
-            || (from.flag != to.flag && a.cull.flag != from.flag)
-            || (from.label != to.label && a.cull.label != from.label)
-            || (from.tags != to.tags && a.cull.tags != from.tags)
-        {
-            continue;
+    let mut kept = Vec::new();
+    let applied = match step {
+        Step::Cull(batch) => Some(apply::cull(app, batch, undo, &mut kept))
+            .filter(|b| !b.is_empty())
+            .map(Step::Cull),
+        Step::Collection { id, added } => {
+            apply::collection(app, id, &added, undo, &mut kept)
+                .then_some(Step::Collection { id, added })
         }
-        if from.rating != to.rating {
-            app.set_rating(id, to.rating);
-        }
-        if from.flag != to.flag {
-            app.set_flag(id, to.flag);
-        }
-        if from.label != to.label {
-            app.set_label(id, to.label);
-        }
-        if from.tags != to.tags {
-            for tag in from.tags.iter().filter(|t| !to.tags.contains(t)) {
-                let _ = app.session.catalog.remove_tag(id, tag);
-            }
-            for tag in to.tags.iter().filter(|t| !from.tags.contains(t)) {
-                let _ = app.session.catalog.add_tag(id, tag);
-            }
-            app.resync_tags(id);
-        }
-        if app.asset(id).is_some_and(|a| {
-            (from.rating == to.rating || a.cull.rating == to.rating)
-                && (from.flag == to.flag || a.cull.flag == to.flag)
-                && (from.label == to.label || a.cull.label == to.label)
-                && (from.tags == to.tags || a.cull.tags == to.tags)
-        }) {
-            applied.push((id, old, new));
-        } else {
-            app.status = "Could not update photo metadata.".into();
-        }
-    }
-    if !applied.is_empty() {
+        Step::Edits(edits) => Some(apply::edits(app, edits, undo, &mut kept))
+            .filter(|e| !e.is_empty())
+            .map(Step::Edits),
+    };
+    if let Some(step) = applied {
         let h = &mut app.review.changes;
         if undo {
-            h.redo.push(applied)
+            h.redo.push(step)
         } else {
-            h.undo.push(applied)
+            h.undo.push(step)
         }
         keep_visible(app);
+    }
+    if !kept.is_empty() {
+        app.status = apply::report(app, &kept, undo);
     }
 }
 
@@ -172,3 +186,7 @@ mod tests {
         assert_eq!(app.asset(ids[1]).unwrap().cull.flag, Flag::Unflagged);
     }
 }
+
+#[cfg(test)]
+#[path = "v2_library_history_tests.rs"]
+mod batch_tests;

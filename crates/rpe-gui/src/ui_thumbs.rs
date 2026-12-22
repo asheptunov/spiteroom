@@ -304,6 +304,11 @@ impl RpeApp {
                         thumbs.lookup(key, cell_visible)
                     }
                 };
+                let state = match (&tex, pending) {
+                    (Some(_), _) => "",
+                    (None, true) => ", loading",
+                    (None, false) => ", no preview",
+                };
                 let response = if let Some(tex) = tex {
                     let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
                     let mut img = egui::Image::new(SizedTexture::new(tex.id(), size))
@@ -320,6 +325,26 @@ impl RpeApp {
                     )
                 };
                 paint_thumb_border(ui, response.rect, border);
+                let response = match &asset_info {
+                    Some((flag, label, rating, _, name, _)) => {
+                        let words = crate::thumb_names::describe(name, *label, *rating, *flag);
+                        let spoken = format!("{words}{state}");
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Button,
+                                true,
+                                is_selected,
+                                &spoken,
+                            )
+                        });
+                        if *label == ColorLabel::None {
+                            response
+                        } else {
+                            response.on_hover_text(words)
+                        }
+                    }
+                    None => response,
+                };
                 clicked = if response.double_clicked() {
                     Some(ThumbClick::Double)
                 } else if response.clicked() {

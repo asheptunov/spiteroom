@@ -211,6 +211,7 @@ fn tile(
     };
     let name = a.display_name();
     let label = a.cull.label;
+    let (rating, flag) = (a.cull.rating, a.cull.flag);
     let tint = thumb_tint(a.cull.flag);
     let edited = if a.is_edited() { "  ·  Edited" } else { "" };
     let version = version_count_indicator(a.versions.version_count).unwrap_or_default();
@@ -311,14 +312,20 @@ fn tile(
         );
     }
     if collection.is_none() && label != ColorLabel::None {
-        paint.circle_filled(rect.right_bottom() - vec2(16., 18.), 4., label_color(label));
+        let at = rect.right_bottom() - vec2(16., 18.);
+        crate::thumb_names::label_dot(ui, &paint, at, label);
     }
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::Button,
             ui.is_enabled(),
             selected,
-            format!("{title} {caption}"),
+            if collection.is_some() {
+                format!("{title} {caption}")
+            } else {
+                let name = format!("{title} {caption}");
+                crate::thumb_names::describe(&name, label, rating, flag)
+            },
         )
     });
     if collection.is_none() {

@@ -280,6 +280,12 @@ impl RpeApp {
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .open(&mut keep_open)
                 .show(ctx, body);
+            if crate::input_owner::escape_dialog(ctx) {
+                match &mut overlay.confirm {
+                    Some(_) => overlay.confirm = None,
+                    None => cancel = true,
+                }
+            }
         }
         if classic {
             crate::ui_preview_choice::switch(self, ctx);

@@ -76,7 +76,7 @@ fn grid_single_click_selects_and_double_click_opens_develop() {
     // cells render as "(no preview)" buttons) selects it — and stays in
     // the Library, the point of #191.
     harness
-        .get_all_by_label("(no preview)")
+        .get_all_by_label_contains(", no preview")
         .nth(1)
         .unwrap()
         .click();
@@ -90,7 +90,7 @@ fn grid_single_click_selects_and_double_click_opens_develop() {
     // never span. (A different cell than above, so the single click
     // can't pair with these.)
     let pos = harness
-        .get_all_by_label("(no preview)")
+        .get_all_by_label_contains(", no preview")
         .nth(2)
         .unwrap()
         .rect()
@@ -136,7 +136,7 @@ fn library_grid_shows_version_count_indicator() {
         "a single-version photo shows no version-count indicator at all"
     );
     // Still exactly 2 grid cells (one per photo), not 3 for the extra version.
-    assert_eq!(harness.get_all_by_label("(no preview)").count(), 2);
+    assert_eq!(harness.get_all_by_label_contains(", no preview").count(), 2);
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn library_offers_relink_for_an_absent_unflagged_original() {
     assert!(!app.asset(id).unwrap().missing);
 
     let mut harness = library_harness(app);
-    let tile_center = harness.get_by_label("(no preview)").rect().center();
+    let tile_center = harness.get_by_label_contains(", no preview").rect().center();
     secondary_click(&mut harness, tile_center);
 
     assert!(harness.query_by_label("Find missing photo...").is_some());
@@ -167,7 +167,7 @@ fn library_does_not_treat_a_present_preview_failure_as_missing() {
     assert!(!effective_missing(app.asset(id).unwrap()));
 
     let mut harness = library_harness(app);
-    let tile_center = harness.get_by_label("(no preview)").rect().center();
+    let tile_center = harness.get_by_label_contains(", no preview").rect().center();
     secondary_click(&mut harness, tile_center);
 
     assert!(harness.query_by_label("Find missing photo...").is_none());
