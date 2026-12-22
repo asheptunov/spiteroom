@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from lightroom_corpus import CASES, EXTRA, SLIDERS, check, main, verify_settings
+from lightroom_corpus import CASES, EXTRA, SLIDERS, check, jpeg_size, main, verify_settings
 from score_lightroom_tone import EDITS, score
 
 
@@ -59,7 +59,8 @@ class CorpusTest(unittest.TestCase):
         self.assertEqual(EDITS["shadows+50"], ("shadows=50",))
         self.assertIn("missing Lightroom XMP", check(self.root, ["nr-0"], settings=True)[0])
 
-    def test_lightroom_settings(self):
+    @staticmethod
+    def settings_packets():
         packet = b'''<x xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/">
           <d c:RawFileName="SR001.RAF" c:WhiteBalance="As Shot" c:HasCrop="False"
              c:Highlights2012="0" c:Shadows2012="+50" c:Exposure2012="0.00"
@@ -68,10 +69,14 @@ class CorpusTest(unittest.TestCase):
              c:ColorNoiseReductionDetail="50" c:ColorNoiseReductionSmoothness="50">
             <c:Look><d c:Name="Adobe Color"/></c:Look>
           </d></x>'''
-        verify_settings(packet, "SR001", "shadows+50")
         baseline = packet.replace(b'"+50"', b'"0"').replace(
             b'<d c:RawFileName', b'<d c:Dehaze="0" c:Vibrance="0" c:Saturation="0" '
             b'c:Texture="0" c:Clarity2012="0" c:CameraProfile="Adobe Standard v2" c:RawFileName')
+        return packet, baseline
+
+    def test_lightroom_settings(self):
+        packet, baseline = self.settings_packets()
+        verify_settings(packet, "SR001", "shadows+50")
         verify_settings(baseline, "SR001", "default")
         with self.assertRaisesRegex(ValueError, "Adobe Standard"):
             verify_settings(baseline, "SR001", "adobe-standard")
@@ -121,6 +126,42 @@ class CorpusTest(unittest.TestCase):
         verify_settings(nr.replace(b'"25"', b'"0"'), "SR001", "nr-color-0")
         with self.assertRaisesRegex(ValueError, "LuminanceNoiseReductionDetail"):
             verify_settings(nr.replace(b'Smoothing="0"', b'Smoothing="25"'), "SR001", "nr-25")
+
+    def test_profile_identity_across_reference_batches(self):
+        _, baseline = self.settings_packets()
+        baseline = baseline.replace(b'<d c:Dehaze', b'<d c:CameraProfileDigest="ABC123" c:Dehaze')
+        plain = baseline.replace(b'<c:Look><d c:Name="Adobe Color"/></c:Look>', b'')
+        exports = self.root / "Exports"
+        (exports / "adobe-standard").mkdir()
+        (exports / "vibrance+50").mkdir()
+
+        def save(case, packet):
+            Image.new("RGB", (24, 16)).save(exports / case / "SR001.JPG", xmp=packet)
+
+        def errors(*cases):
+            return check(self.root, cases, settings=True, ids=["SR001"])
+
+        save("default", baseline)
+        save("adobe-standard", plain.replace(b"ABC123", b"abc123"))
+        self.assertEqual(jpeg_size(exports / "default/SR001.JPG", "default"), (24, 16))
+        self.assertEqual(errors("default", "adobe-standard"), [])
+        save("adobe-standard", plain.replace(b"Standard v2", b"Standard"))
+        self.assertEqual(errors("adobe-standard", "default"),
+                         ["adobe-standard/SR001: CameraProfile differs from default"])
+        self.assertEqual(check(self.root, ["default", "adobe-standard"], ids=["SR001"]), [])
+        save("adobe-standard", plain.replace(b"ABC123", b"ABC124"))
+        self.assertEqual(errors("default", "adobe-standard"),
+                         ["adobe-standard/SR001: CameraProfileDigest differs from default"])
+        save("adobe-standard", plain.replace(b' c:CameraProfileDigest="ABC123"', b''))
+        self.assertEqual(errors("default", "adobe-standard"), [])
+        slider = baseline.replace(b'Vibrance="0"', b'Vibrance="+50"')
+        save("vibrance+50", slider.replace(b"Standard v2", b"Standard"))
+        self.assertEqual(errors("default", "vibrance+50"),
+                         ["vibrance+50/SR001: CameraProfile differs from default"])
+        save("default", baseline.replace(b' c:CameraProfile="Adobe Standard v2"', b''))
+        self.assertEqual(errors("default", "vibrance+50"), [])
+        (exports / "default/SR001.JPG").unlink()
+        self.assertEqual(errors("vibrance+50"), [])
 
     def test_vibrance_endpoints_are_optional(self):
         argv = ["lightroom_corpus.py", str(self.root), "--id", "SR001"]

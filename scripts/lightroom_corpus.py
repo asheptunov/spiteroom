@@ -65,7 +65,7 @@ def index(folder, extensions, expected, errors, *, skip_ids=()):
 
 
 def verify_settings(packet, key, case):
-    """Check Lightroom Classic's attribute-form Camera Raw XMP on the JPEG."""
+    """Check Lightroom Classic's Camera Raw XMP and return its underlying profile."""
     crs = "{http://ns.adobe.com/camera-raw-settings/1.0/}"
     if not packet:
         raise ValueError("missing Lightroom XMP")
@@ -108,9 +108,13 @@ def verify_settings(packet, key, case):
     for name, value in (("WhiteBalance", "As Shot"), ("HasCrop", "False")):
         if develop.get(crs + name) != value:
             raise ValueError(f"expected {name} = {value}")
+    return {
+        "CameraProfile": develop.get(crs + "CameraProfile", "").strip(),
+        "CameraProfileDigest": develop.get(crs + "CameraProfileDigest", "").strip().lower(),
+    }
 
 
-def jpeg_size(path, settings_case=None):
+def jpeg_info(path, settings_case=None):
     from PIL import Image
 
     with Image.open(path) as image:
@@ -118,10 +122,16 @@ def jpeg_size(path, settings_case=None):
             raise ValueError("expected RGB JPEG")
         if image.getexif().get(274, 1) != 1:
             raise ValueError("bake rotation into exported pixels")
+        profile = None
         if settings_case:
-            verify_settings(image.info.get("xmp"), path.stem.upper(), settings_case)
+            profile = verify_settings(image.info.get("xmp"), path.stem.upper(), settings_case)
         image.load()  # Detect truncated scans even when the header is intact.
-        return image.size
+        return image.size, profile
+
+
+def jpeg_size(path, settings_case=None):
+    """Keep the dimensions-only interface used by offline comparison scripts."""
+    return jpeg_info(path, settings_case)[0]
 
 
 def check(root, cases, *, settings=False, ids=None):
@@ -135,6 +145,7 @@ def check(root, cases, *, settings=False, ids=None):
     for (camera, split), count in sorted(groups.items()):
         print(f"{camera} {split}: {count}")
     sizes = {}
+    profiles = {}
     for case in cases:
         expected = {k for k, row in rows.items()
                     if not case.startswith("nr-") or row["nr"] == "yes"}
@@ -154,12 +165,23 @@ def check(root, cases, *, settings=False, ids=None):
         print(f"{case}: {len(files)}/{len(expected & selected)} paired")
         for key, path in files.items():
             try:
-                size = jpeg_size(path, case if settings else None)
+                size, profile = jpeg_info(path, case if settings else None)
             except (OSError, ValueError, SyntaxError) as exc:
                 errors.append(f"{case}/{key}: {exc}")
                 continue
             if size != sizes.setdefault(key, size):
                 errors.append(f"{case}/{key}: dimensions {size} differ from {sizes[key]}")
+            if profile is not None:
+                profiles[key, case] = profile
+    # Compare only requested pairs, in either order. Removing the Adobe Color
+    # look should leave the underlying camera calibration unchanged.
+    for (key, case), profile in profiles.items():
+        default = profiles.get((key, "default"))
+        if case == "default" or default is None:
+            continue
+        for field, value in profile.items():
+            if value and default[field] and value != default[field]:
+                errors.append(f"{case}/{key}: {field} differs from default")
     return errors
 
 
