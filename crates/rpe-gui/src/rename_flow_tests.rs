@@ -536,3 +536,132 @@ fn burst_cleanup_is_not_offered_during_a_rename() {
     harness.get_by_label("Keep originals");
     assert!(burst.exists());
 }
+
+/// Exports decode each photo at the path they were given when they started.
+#[test]
+fn a_photo_is_not_renamed_while_it_is_exported() {
+    let (photos, mut app) = renamed_once();
+    let (exporter, done) = crate::export::hand_driven();
+    app.export_flow.exporter = exporter;
+    let reason = "Photos are still exporting. Try again when that is done.";
+    let mut harness = assert_rename_refused(&photos, app, reason);
+    let app = harness.state_mut();
+    drop(done);
+    assert!(app.export_flow.exporter.poll().is_some());
+    v2_library::gallery_action(app, Side::Undo);
+    settle(app);
+    photos.assert_named(app, "a");
+}
+
+/// An import may add frames at a path where the library held the photo when the
+/// import started.
+#[test]
+fn a_photo_is_not_renamed_during_an_import() {
+    let (photos, mut app) = renamed_once();
+    let (importer, done, _) = crate::import::hand_driven(1);
+    app.import_flow.importer = importer;
+    let reason =
+        "Photos are still importing. Wait for the import to finish or cancel it, then try again.";
+    let mut harness = assert_rename_refused(&photos, app, reason);
+    let app = harness.state_mut();
+    drop(done);
+    app.pump_import();
+    v2_library::gallery_action(app, Side::Undo);
+    settle(app);
+    photos.assert_named(app, "a");
+}
+
+#[test]
+fn a_photo_is_not_renamed_during_ai_select() {
+    use crate::subject_select::{hand_driven, AiTarget, SubjectTarget, SubjectTargetKind};
+    let (photos, mut app) = renamed_once();
+    let (selector, done) = hand_driven(SubjectTarget {
+        asset: photos.id,
+        kind: SubjectTargetKind::NewMask,
+        op: rpe_core::CombineOp::Add,
+        ai: AiTarget::Subject,
+        anchor: Default::default(),
+    });
+    app.subject = selector;
+    let reason = "AI Select is still working on a photo. Try again when that is done.";
+    let mut harness = assert_rename_refused(&photos, app, reason);
+    let app = harness.state_mut();
+    drop(done);
+    app.pump_subject_select();
+    v2_library::gallery_action(app, Side::Undo);
+    settle(app);
+    photos.assert_named(app, "a");
+}
+
+#[test]
+fn exports_imports_and_ai_select_do_not_start_during_a_rename() {
+    use crate::subject_select::{AiTarget, SubjectTargetKind};
+    let (photos, mut app) = Photos::new();
+    let source = crate::smoke_helpers::import_source();
+    let import = crate::smoke_helpers::scanned_overlay(&mut app, source.path());
+    let photo = (photos.id, photos.path("a.arw"));
+    let ctx = egui::Context::default();
+    let go = slow_rename(&mut app);
+
+    app.status.clear();
+    let jpeg = rpe_core::ExportFormat::Jpeg { quality: 90 };
+    assert!(!app.start_export(&ctx, &[photos.id], jpeg, None));
+    assert_eq!(app.status, BUSY);
+    assert!(!app.export_flow.exporter.is_busy());
+
+    app.status.clear();
+    app.import_checked(&ctx, &import);
+    assert_eq!(app.status, BUSY);
+    assert!(!app.import_flow.importer.is_busy());
+
+    let (kind, op) = (SubjectTargetKind::NewMask, rpe_core::CombineOp::Add);
+    app.start_subject(&ctx, photo, kind, op, AiTarget::Subject);
+    assert_eq!(app.subject_error.as_deref(), Some(BUSY));
+    assert!(!app.subject.is_busy());
+
+    drop(go);
+    settle(&mut app);
+    app.import_checked(&ctx, &import);
+    assert!(app.import_flow.importer.is_busy());
+    crate::smoke_helpers::pump_import_until_done(&mut app);
+}
+
+/// The dialogs stay open with their choices and say what they wait for.
+#[test]
+fn export_and_import_dialogs_wait_for_a_rename() {
+    use egui::accesskit::Role::Button;
+    use egui_kittest::kittest::NodeT;
+    let (photos, mut app) = Photos::new();
+    let source = crate::smoke_helpers::import_source();
+    let import = crate::smoke_helpers::scanned_overlay(&mut app, source.path());
+    app.open_export_dialog_for(vec![photos.id]);
+    let go = slow_rename(&mut app);
+    let mut harness = Harness::new_ui_state(
+        |ui, app: &mut RpeApp| {
+            let ctx = ui.ctx().clone();
+            app.export_overlay(&ctx);
+            app.import_overlay_ui(&ctx);
+        },
+        app,
+    );
+    harness.set_size(egui::vec2(1000., 700.));
+    steps(&mut harness);
+    let disabled = |harness: &Harness<'static, RpeApp>, label: &str| {
+        harness
+            .get_by_role_and_label(Button, label)
+            .accesskit_node()
+            .is_disabled()
+    };
+    harness.get_by_label(BUSY);
+    assert!(disabled(&harness, "Export…"));
+    harness.state_mut().export_flow.dialog = None;
+    harness.state_mut().import_flow.overlay = Some(import);
+    steps(&mut harness);
+    harness.get_by_label(BUSY);
+    assert!(disabled(&harness, "Import"));
+    drop(go);
+    settle(harness.state_mut());
+    steps(&mut harness);
+    assert!(harness.query_by_label(BUSY).is_none());
+    assert!(!disabled(&harness, "Import"));
+}

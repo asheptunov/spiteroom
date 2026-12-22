@@ -30,20 +30,9 @@ pub(super) fn list(
                 Some(Choice::Ai(ai)) => {
                     if let Some((asset, path)) = subject {
                         app.enter_mask_mode();
-                        app.subject_error = None;
-                        app.subject.start(
-                            ui.ctx(),
-                            (path.clone(), app.asset(*asset).map_or(0, |a| a.frame_index)),
-                            app.session.catalog.path(),
-                            app.develop.working().clone(),
-                            subject_select::SubjectTarget {
-                                asset: *asset,
-                                kind: subject_select::SubjectTargetKind::NewMask,
-                                op: CombineOp::Add,
-                                ai,
-                                anchor: app.develop.working().crop.unwrap_or_default(),
-                            },
-                        );
+                        let kind = subject_select::SubjectTargetKind::NewMask;
+                        let photo = (*asset, path.clone());
+                        app.start_subject(ui.ctx(), photo, kind, CombineOp::Add, ai);
                     }
                 }
                 None => {}

@@ -163,29 +163,33 @@ impl RpeApp {
             Choice::Geometry(g) => Some(ComponentAction::Add(g, op)),
             Choice::Ai(ai) => {
                 let (asset, path) = subject_input?;
-                self.start_subject_component(ui.ctx(), asset, path, mask_idx, op, ai);
+                let kind = subject_select::SubjectTargetKind::AddToMask(mask_idx);
+                self.start_subject(ui.ctx(), (asset, path), kind, op, ai);
                 None
             }
         }
     }
 
-    /// Launch an AI selection as a combine component on mask `mask_idx` with the
-    /// given op — the async equivalent of an `Add`/`Subtract`/`Intersect` tool
-    /// button. The op rides `SubjectTarget` so it survives the off-thread job and
+    /// Launch an AI selection as a new mask (which ignores `op`) or as a combine
+    /// component with the given op — the async equivalent of an
+    /// `Add`/`Subtract`/`Intersect` tool button. The op rides `SubjectTarget` so it survives the off-thread job and
     /// is applied when the baked raster lands (see `pump_subject_select`). The
     /// current crop is captured now as the raster's anchor (#270) — the same
     /// clone-point as the settings the worker renders with (`self.develop.working()`),
     /// since the raster's grid spans the frame it was segmented from, which
     /// may no longer be the current crop by the time inference finishes.
-    fn start_subject_component(
+    pub(crate) fn start_subject(
         &mut self,
         ctx: &egui::Context,
-        asset: rpe_catalog::AssetId,
-        path: std::path::PathBuf,
-        mask_idx: usize,
+        (asset, path): (rpe_catalog::AssetId, std::path::PathBuf),
+        kind: subject_select::SubjectTargetKind,
         op: CombineOp,
         ai: subject_select::AiTarget,
     ) {
+        if self.overlays.rename.is_busy() {
+            self.subject_error = Some(rename_flow::BUSY.into());
+            return;
+        }
         self.subject_error = None;
         let anchor = self.develop.working().crop.unwrap_or_default();
         let frame = self.asset(asset).map_or(0, |a| a.frame_index);
@@ -196,7 +200,7 @@ impl RpeApp {
             self.develop.working().clone(),
             subject_select::SubjectTarget {
                 asset,
-                kind: subject_select::SubjectTargetKind::AddToMask(mask_idx),
+                kind,
                 op,
                 ai,
                 anchor,

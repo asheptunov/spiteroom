@@ -90,21 +90,28 @@ pub(crate) fn task(progress: (usize, usize)) -> (&'static str, Option<(usize, us
 
 pub(crate) const BUSY: &str = "Wait for the current rename to finish.";
 
-/// Why no rename can start now. Copying and deleting use the photo paths they
-/// started with, so a rename must not change those meanwhile.
+/// Why no rename can start now. These jobs keep the photo paths they started
+/// with, so a rename must not change those meanwhile. They refuse to start
+/// during a rename for the same reason.
 pub(crate) fn blocked(app: &RpeApp) -> Option<String> {
-    if app.overlays.rename.is_busy() {
-        Some(BUSY.into())
-    } else if app.overlays.copy.is_busy() {
-        Some("Photos are still copying to a folder. Wait for the copy to finish or cancel it, then try again.".into())
-    } else if app.overlays.moving_originals() {
+    let files = &app.overlays;
+    Some(if files.rename.is_busy() {
+        BUSY.into()
+    } else if files.copy.is_busy() {
+        "Photos are still copying to a folder. Wait for the copy to finish or cancel it, then try again.".into()
+    } else if files.moving_originals() {
         let trash = crate::originals_flow::TRASH;
-        Some(format!(
-            "Files are still moving to the {trash}. Try again when that is done."
-        ))
+        format!("Files are still moving to the {trash}. Try again when that is done.")
+    } else if app.export_flow.exporter.is_busy() {
+        "Photos are still exporting. Try again when that is done.".into()
+    } else if app.import_flow.importer.is_busy() {
+        "Photos are still importing. Wait for the import to finish or cancel it, then try again."
+            .into()
+    } else if app.subject.is_busy() {
+        "AI Select is still working on a photo. Try again when that is done.".into()
     } else {
-        None
-    }
+        return None;
+    })
 }
 
 /// Run on a second connection to the catalog so that the interface keeps
