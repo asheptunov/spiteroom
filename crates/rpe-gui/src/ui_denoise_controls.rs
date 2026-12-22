@@ -2,13 +2,8 @@ use super::*;
 use crate::denoise_preview::{self, DenoiseStatus};
 
 pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseStatus, bool) {
-    let mut denoise_status = status(app);
     let key = attempt(app);
-    if crate::v2::enabled(ui.ctx()) && denoise_status == DenoiseStatus::Off {
-        denoise_status = ui
-            .data(|d| d.get_temp::<DenoiseStatus>(key))
-            .unwrap_or_default();
-    }
+    let denoise_status = control_status(app, ui.ctx(), key);
     let mut result = (denoise_status.clone(), false);
     let mut controls = |ui: &mut egui::Ui| {
         let d = DevelopSettings::default();
@@ -131,6 +126,21 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
     result
 }
 
+fn control_status(app: &RpeApp, ctx: &egui::Context, key: egui::Id) -> DenoiseStatus {
+    let current = status(app);
+    // A failed attempt switches Denoise off. Undo can restore an enabled
+    // zero-strength edit on this version, which also reports Off.
+    if crate::v2::enabled(ctx)
+        && current == DenoiseStatus::Off
+        && !app.develop.working().ai_denoise.enabled
+    {
+        ctx.data(|d| d.get_temp::<DenoiseStatus>(key))
+            .unwrap_or_default()
+    } else {
+        current
+    }
+}
+
 fn amount_slider(
     ui: &mut egui::Ui,
     ai: &mut rpe_core::develop::AiDenoise,
@@ -241,7 +251,11 @@ fn zero_ai_amount_can_be_raised_and_undone_without_toggling_denoise() {
     use egui::accesskit::Role;
     use egui_kittest::{kittest::Queryable, Harness};
 
-    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+    let error = denoise_preview::DenoiseFailure::new("processing", "", true);
+    for (theme, failed) in [
+        (egui::Theme::Light, DenoiseStatus::Canceled),
+        (egui::Theme::Dark, DenoiseStatus::Unavailable(error)),
+    ] {
         let (mut app, id) = app_in_develop();
         let w = app.develop.working_mut();
         w.ai_denoise.enabled = true;
@@ -250,12 +264,8 @@ fn zero_ai_amount_can_be_raised_and_undone_without_toggling_denoise() {
         let saved = app.develop.working().clone();
         let mut h = Harness::new_ui_state(
             |ui, app: &mut RpeApp| {
+                let status = control_status(app, ui.ctx(), attempt(app));
                 let ai = &mut app.develop.working_mut().ai_denoise;
-                let status = if ai.requested() {
-                    DenoiseStatus::Applied
-                } else {
-                    DenoiseStatus::Off
-                };
                 if amount_slider(ui, ai, true, &status, false) {
                     app.stage_working(DevelopAction::Auto);
                 }
@@ -270,7 +280,13 @@ fn zero_ai_amount_can_be_raised_and_undone_without_toggling_denoise() {
         let rail = h.get_by_role_and_label(Role::Slider, "AI Amount").rect();
         primary_clicks(&mut h, rail.center(), 1);
         assert!(h.state().develop.working().ai_denoise.requested());
+        let key = attempt(h.state());
+        // Simulate settle() before undo restores the saved zero-strength edit.
+        h.ctx.data_mut(|d| d.insert_temp(key, failed.clone()));
+        h.state_mut().develop.working_mut().ai_denoise.enabled = false;
+        assert_eq!(control_status(h.state(), &h.ctx, key), failed);
         h.state_mut().undo();
+        assert_eq!(control_status(h.state(), &h.ctx, key), DenoiseStatus::Off);
         assert_eq!(h.state().develop.working(), &saved);
         assert_eq!(
             h.state()
