@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "581",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "When you turn on Adaptive tone in V2, lowering Exposure in a mask can recover bright detail lost to a global Exposure increase."
+}

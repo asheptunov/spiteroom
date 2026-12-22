@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "580",
+  "section": "Fixed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Previews refresh when you return to a previous slider value or zoom position, and AI Denoise stays with the intended photo when you switch photos."
+}
