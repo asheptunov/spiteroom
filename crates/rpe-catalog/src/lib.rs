@@ -10,6 +10,7 @@ pub mod collections;
 pub mod compatibility;
 pub mod dcp;
 pub mod error;
+pub mod file_ops;
 pub mod import;
 pub mod integrity;
 pub mod management;
