@@ -7,36 +7,17 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 /// Press Tab until a button or slider with this label has focus.
 fn tab_to(h: &mut App, label: &str) {
-    let mut seen = Vec::new();
     for _ in 0..300 {
         press(h, Key::Tab);
-        let found = h.query_all_by_label_contains(label).any(|n| {
-            let node = n.accesskit_node();
-            node.is_focused()
-        });
+        let found = h
+            .query_all_by_label_contains(label)
+            .any(|n| n.accesskit_node().is_focused());
         if found {
             return;
         }
-        let focused = h.query_all_by(|n| n.is_focused()).next().map(|n| {
-            let node = n.accesskit_node();
-            format!(
-                "{:?} {:?} {:?}",
-                node.role(),
-                node.label(),
-                node.labelled_by().next().and_then(|l| l.label())
-            )
-        });
-        if !seen.contains(&focused) {
-            seen.push(focused);
-        }
     }
-    let app = h.state();
-    panic!(
-        "{:?}: Tab never reached {label:?}; focused {seen:#?}",
-        app.session.module()
-    );
+    panic!("Tab never reached {label:?}");
 }
-
 #[test]
 fn open_select_edit_undo_export_and_return_without_a_pointer() {
     for preview in UIS {
@@ -70,6 +51,8 @@ fn open_select_edit_undo_export_and_return_without_a_pointer() {
         assert_eq!(h.state().develop.working().exposure, 0., "{why}");
         redo(&mut h);
         press(&mut h, Key::Escape);
+        let panel = h.query_by_role_and_label(Role::Slider, "Exposure");
+        assert_eq!(panel.is_some(), !preview, "{why}: Escape leaves the panel");
 
         tab_to(&mut h, "File");
         press(&mut h, Key::Enter);

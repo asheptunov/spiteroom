@@ -199,6 +199,9 @@ pub(crate) fn show(
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
         if r.clicked() {
             clicked = Some(side);
+            // Opened from the keyboard or a screen reader: there is no pointer
+            // to hold the panel open while Tab reaches its controls (#527).
+            s.direct |= !ctx.input(|i| i.pointer.any_click());
         }
         if r.hovered() && !touch && !down {
             if side.tooltip_only(opts.hover_open, cropping, masking) {
