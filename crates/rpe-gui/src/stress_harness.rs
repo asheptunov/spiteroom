@@ -81,7 +81,7 @@ pub(crate) fn input(app: &mut RpeApp, ctx: &egui::Context, raw: &mut egui::RawIn
     };
     if h.entered != Some((cycle, phase)) {
         h.leave(app);
-        h.enter(app, ctx, phase);
+        h.enter(app, ctx, cycle, phase);
         h.entered = Some((cycle, phase));
     }
     h.drive(app, ctx, phase, raw);
@@ -111,12 +111,15 @@ impl Harness {
         app.commit_edit();
     }
 
-    fn enter(&mut self, app: &mut RpeApp, ctx: &egui::Context, phase: Phase) {
+    fn enter(&mut self, app: &mut RpeApp, ctx: &egui::Context, cycle: usize, phase: Phase) {
         self.actions = 0;
         self.last_action = Instant::now();
+        // Jumps scroll the Library grid; the default Develop layout shows no
+        // thumbnails to time. Idle alternates so both modules must go quiet.
         let module = match phase {
-            Phase::Browse | Phase::Import | Phase::Idle => Module::Library,
-            Phase::Jumps | Phase::Alternate | Phase::Strokes => Module::Develop,
+            Phase::Idle if cycle % 2 == 1 => Module::Develop,
+            Phase::Browse | Phase::Jumps | Phase::Import | Phase::Idle => Module::Library,
+            Phase::Alternate | Phase::Strokes => Module::Develop,
         };
         app.session.enter_module(module);
         let ids = app.visible_asset_ids();
@@ -187,8 +190,8 @@ impl Harness {
             }
             Phase::Jumps => {
                 if self.due(Duration::from_millis(1_500)) {
-                    self.jump(app);
-                    ctx.request_repaint();
+                    jump(ctx, raw, self.actions);
+                    self.metrics.jumped(ctx);
                 }
             }
             Phase::Alternate => {
@@ -202,24 +205,6 @@ impl Harness {
             }
             Phase::Strokes => self.stroke(ctx, raw),
             Phase::Idle => {}
-        }
-    }
-
-    /// Select a photo far from the current one. The multiplier walks the whole
-    /// catalog, and `| 1` keeps clear of the edited every-third photo often
-    /// enough for the thumbnail timing to be about the thumbnail store.
-    fn jump(&mut self, app: &mut RpeApp) {
-        let ids = app.visible_asset_ids();
-        if ids.is_empty() {
-            return;
-        }
-        let mut index = ((self.actions * 3_331) % ids.len()) | 1;
-        if index.is_multiple_of(3) {
-            index += 1;
-        }
-        if let Some(&id) = ids.get(index.min(ids.len() - 1)) {
-            app.session.select_single(id);
-            self.metrics.jumped(app, id);
         }
     }
 
@@ -242,6 +227,24 @@ impl Harness {
             self.metrics.input_sent();
         }
     }
+}
+
+/// Wheel far across the grid: many screens forward, and every fifth time most of
+/// the way back.
+fn jump(ctx: &egui::Context, raw: &mut egui::RawInput, action: usize) {
+    let distance = if action.is_multiple_of(5) {
+        150_000.0
+    } else {
+        -40_000.0
+    };
+    raw.events
+        .push(egui::Event::PointerMoved(ctx.content_rect().center()));
+    raw.events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        phase: egui::TouchPhase::Move,
+        delta: egui::vec2(0.0, distance),
+        modifiers: Default::default(),
+    });
 }
 
 fn press(raw: &mut egui::RawInput, key: egui::Key) {

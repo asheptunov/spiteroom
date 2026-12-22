@@ -234,6 +234,10 @@ impl ThumbStore {
                 crate::v2_glass::tiny(img.width as usize, img.height as usize, &img.rgba),
             );
         }
+        #[cfg(feature = "stress-harness")]
+        if handle.is_some() {
+            ctx.data_mut(|d| *d.get_temp_mut_or_default::<u64>(decoded_id()) += 1);
+        }
         self.recent.insert(key.clone(), self.frame);
         self.textures.insert(key, handle);
         self.evict();
@@ -265,12 +269,6 @@ impl ThumbStore {
             self.in_flight.len(),
             self.textures.len(),
         )
-    }
-
-    /// Whether `key` has a texture, for the stress harness.
-    #[cfg(feature = "stress-harness")]
-    pub(crate) fn holds(&self, key: &ThumbKey) -> bool {
-        self.textures.get(key).is_some_and(Option::is_some)
     }
 
     /// How many more decodes fit beside the textures on screen.
@@ -407,6 +405,17 @@ impl ThumbStore {
         let cache = self.cache.get_or_insert_with(fallback).clone();
         self.pool = Some(Pool::spawn(ctx, cache));
     }
+}
+
+/// Thumbnails decoded so far in this run, for the stress harness.
+#[cfg(feature = "stress-harness")]
+pub(crate) fn decoded(ctx: &Context) -> u64 {
+    ctx.data(|d| d.get_temp(decoded_id()).unwrap_or_default())
+}
+
+#[cfg(feature = "stress-harness")]
+fn decoded_id() -> egui::Id {
+    egui::Id::new("stress thumbnails decoded")
 }
 
 #[cfg(test)]

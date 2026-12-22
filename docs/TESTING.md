@@ -174,7 +174,7 @@ python scripts/stress/run.py --catalog <dir> --binary target/release/rpe-gui --m
 | `15min` | 15 minutes | 5 |
 | `soak` | 8 hours | 16, each 20 active and 10 idle minutes |
 
-Each cycle holds Right in Library, jumps to distant photos, alternates two
+Each cycle holds Right in Library, wheels far across the grid, alternates two
 edited RAWs, paints mask strokes, browses during an import and then idles.
 `--ui classic|v2` picks the interface. `--gpu low|high` picks the integrated or
 discrete adapter for `v2`; classic uses OpenGL, so choose its adapter in the
@@ -184,7 +184,8 @@ Results are `samples.csv`, `app.log` and `verdict.txt`. The run fails on a
 crash, a hang, queues or CPU that stay busy while idle, a phase that was never
 sampled, or memory that grows across cycles. Growth needs at least four cycles
 to judge, so `smoke` does not check it. `input_p95_ms` is the time from synthetic
-input to the next frame starting. On macOS the GPU columns describe the whole
+input to the next frame starting, and `first_thumb_ms` from a wheel jump to the
+next newly decoded thumbnail. On macOS the GPU columns describe the whole
 device. Compare a run with a recorded one from the same machine by hand.
 
 ## Planned

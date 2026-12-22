@@ -59,12 +59,7 @@ impl RpeApp {
         }
         self.maybe_start_auto_check(&ctx);
 
-        if let Some(path) = self.session.catalog.path() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
-                "{} — Spiteroom",
-                path.file_stem().unwrap_or_default().to_string_lossy()
-            )));
-        }
+        crate::window_title::sync(&ctx, self.session.catalog.path());
         if !gallery {
             self.top_bar(ui);
             crate::ui_preview_choice::toast(self, &ctx);

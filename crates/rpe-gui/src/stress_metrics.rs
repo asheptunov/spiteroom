@@ -21,8 +21,9 @@ pub(super) struct Metrics {
     input: Option<Instant>,
     /// Input-to-paint times since the last row.
     painted: Vec<f32>,
-    /// A jump whose thumbnail has not appeared yet.
-    waiting: Option<(Instant, ThumbKey)>,
+    /// A jump with no new thumbnail yet: when it was sent, and how many
+    /// thumbnails had been decoded by then.
+    waiting: Option<(Instant, u64)>,
     first_thumb_ms: Option<f32>,
 }
 
@@ -58,11 +59,9 @@ impl Metrics {
         self.input = Some(Instant::now());
     }
 
-    pub(super) fn jumped(&mut self, app: &RpeApp, id: AssetId) {
+    pub(super) fn jumped(&mut self, ctx: &egui::Context) {
         self.input_sent();
-        self.waiting = app
-            .asset(id)
-            .map(|a| (Instant::now(), ThumbKey::Asset(id, a.path.clone())));
+        self.waiting = Some((Instant::now(), crate::thumbs::decoded(ctx)));
     }
 
     pub(super) fn sample(
@@ -73,9 +72,9 @@ impl Metrics {
         cycle: usize,
         phase: &str,
     ) {
-        if let Some((since, key)) = &self.waiting {
-            if app.thumbs.holds(key) {
-                self.first_thumb_ms = Some(millis(*since));
+        if let Some((since, before)) = self.waiting {
+            if crate::thumbs::decoded(ctx) > before {
+                self.first_thumb_ms = Some(millis(since));
                 self.waiting = None;
             }
         }
@@ -91,8 +90,14 @@ impl Metrics {
         };
         let (pending, in_flight, thumbs) = app.thumbs.depths();
         let preview = &app.preview_state;
-        let developing =
-            preview.preview().is_rendering() || preview.before_preview().is_rendering();
+        // Only the Develop view collects render results, so elsewhere the flag
+        // is left over from the last visit rather than work in progress.
+        let developing = app.session.module() == Module::Develop
+            && (preview.preview().is_rendering() || preview.before_preview().is_rendering());
+        if phase == "idle" {
+            // Into app.log, to name what keeps an idle app painting.
+            eprintln!("idle repaint causes: {:?}", ctx.repaint_causes());
+        }
         let import_left = app
             .import_flow
             .importer

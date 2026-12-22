@@ -126,6 +126,7 @@ mod view_types;
 mod widgets_misc;
 mod widgets_sliders;
 mod widgets_thumbs;
+mod window_title;
 mod zoom;
 
 use std::{
