@@ -43,31 +43,9 @@ impl EdgeGuard {
         }
         // A strong Color amount can spread a cast well beyond the
         // immediate transition. Check coarse luminance around each scale.
-        let mut peak = 0.0_f32;
-        let mut across = |radius: usize| {
-            let left = ix.saturating_sub(radius);
-            let right = (ix + radius).min(p.qw - 1);
-            let above = iy.saturating_sub(radius) * p.qw;
-            let below = (iy + radius).min(p.qh - 1) * p.qw;
-            [
-                iy * p.qw + left,
-                iy * p.qw + right,
-                above + ix,
-                below + ix,
-                above + left,
-                above + right,
-                below + left,
-                below + right,
-            ]
-            .into_iter()
-            .any(|i| {
-                let distance = d2(p.y[i], l);
-                peak = peak.max(distance);
-                distance > threshold
-            })
-        };
-        // Stop as soon as the strongest possible evidence is reached.
-        let full = across(2) || across(5) || across(10) || across(16);
+        let peak =
+            super::light_ranges::peak_distance(self.ranges.as_deref(), p, ix, iy, l, threshold);
+        let full = peak > threshold;
         if !full && (!smooth || peak <= 0.5 * threshold) {
             return None;
         }

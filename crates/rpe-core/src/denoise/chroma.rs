@@ -1,5 +1,7 @@
 //! Preserve color boundaries that the V1 luminance guide cannot see.
 
+#[path = "light_ranges.rs"]
+mod light_ranges;
 #[path = "light_step.rs"]
 mod light_step;
 
@@ -119,6 +121,7 @@ impl Tuning {
 }
 
 pub(super) struct EdgeGuard {
+    ranges: Option<Box<light_ranges::LightRanges>>,
     pub(super) xtrans_grid: Option<super::xtrans::Grid>,
     sensitivity: f32,
     fade: f32,
@@ -191,6 +194,7 @@ impl DenoiseApply<'_> {
     pub(crate) fn protect_color_edges(mut self, iso: Option<u32>) -> Self {
         let sensitivity = (iso.unwrap_or(400) as f32 / 100.).clamp(1., 64.);
         self.edge_guard = Some(EdgeGuard {
+            ranges: None,
             xtrans_grid: None,
             sensitivity,
             fade: 0.,
@@ -220,6 +224,11 @@ impl EdgeGuard {
     ) -> f32 {
         let power = cr * cr + cb * cb;
         if l <= 0.025 || power <= 9. * var || ix < 3 || iy < 3 || ix + 3 >= p.qw || iy + 3 >= p.qh {
+            return 0.;
+        }
+        // A single bright neighbor rules out a point. Most samples fail
+        // this cheaper bound before reading the rest of the ring.
+        if l - p.y[iy * p.qw + ix - 3] <= 0.25 * l + 0.02 {
             return 0.;
         }
         let mut surround = 0.0_f32;
