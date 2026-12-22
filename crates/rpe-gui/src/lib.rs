@@ -73,6 +73,8 @@ mod platform;
 mod preview_state;
 mod settings;
 mod snapshot;
+#[cfg(feature = "stress-harness")]
+mod stress_harness;
 mod subject_select;
 mod tag_input;
 mod tasks;
@@ -274,12 +276,21 @@ enum RpeAppState {
 }
 
 impl eframe::App for RpeAppState {
+    #[cfg(feature = "stress-harness")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let RpeAppState::Open(app) = self {
+            stress_harness::input(app, ctx, raw);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         match self {
             RpeAppState::Open(app) => {
                 app.ui(ui, frame);
                 #[cfg(any(windows, target_os = "macos"))]
                 app.preview_state.screen.check_window(ui.ctx(), frame);
+                #[cfg(feature = "stress-harness")]
+                stress_harness::sample(app, ui.ctx(), frame);
             }
             RpeAppState::Recovery(screen) => match screen.ui(ui) {
                 RecoveryOutcome::None => {}

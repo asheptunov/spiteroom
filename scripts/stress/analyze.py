@@ -1,0 +1,136 @@
+"""Judge one stress run (#529): `python scripts/stress/analyze.py <results>`.
+
+Fails on a crash, a hang, idle work that never drains, or memory that keeps
+growing across identical cycles. It compares a run with itself only; comparing
+with a recorded known-good run is a human step.
+"""
+
+import csv
+import json
+from pathlib import Path
+import statistics
+import sys
+
+# The end of an idle phase must have had this long to drain.
+SETTLED_SECONDS = 5
+QUEUES = ["thumbs_pending", "thumbs_in_flight", "edited_pending", "developing", "import_left"]
+# Percent of one core an idle app may still use, sampling included.
+IDLE_CPU_PERCENT = 50
+MEMORY = ["private_mib", "working_set_mib", "gpu_dedicated_mib", "gpu_shared_mib", "texture_mib"]
+# Growth below both of these is noise: MiB, and a fraction of the start.
+GROWTH_MIB = 150
+GROWTH_FRACTION = 0.10
+# The first cycle warms caches up; a trend needs three cycles after it.
+WARMUP_CYCLES = 1
+TREND_CYCLES = 3
+
+
+def number(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def idle_tails(rows):
+    """The settled samples at the end of each cycle's idle phase."""
+    cycles = {}
+    for row in rows:
+        if row["phase"] == "idle":
+            cycles.setdefault(int(row["cycle"]), []).append(row)
+    tails = {}
+    for cycle, idle in sorted(cycles.items()):
+        start = float(idle[0]["elapsed_s"])
+        tails[cycle] = [r for r in idle if float(r["elapsed_s"]) - start >= SETTLED_SECONDS]
+    return tails
+
+
+def median(rows, column):
+    values = [v for v in (number(r.get(column)) for r in rows) if v is not None]
+    return statistics.median(values) if values else None
+
+
+def drained(tails):
+    failures = []
+    for cycle, tail in tails.items():
+        if not tail:
+            failures.append(f"cycle {cycle}: idle phase too short to judge")
+            continue
+        final = tail[-3:]
+        for column in QUEUES:
+            if any(number(r[column]) for r in final):
+                failures.append(f"cycle {cycle}: {column} never drained")
+        cpu = median(tail[len(tail) // 2 :], "cpu_percent")
+        if cpu is not None and cpu > IDLE_CPU_PERCENT:
+            failures.append(f"cycle {cycle}: idle CPU stayed at {cpu:.0f}%")
+    return failures
+
+
+def growth(tails):
+    """Memory at the end of comparable cycles must level off."""
+    failures = []
+    for column in MEMORY:
+        ends = [median(tail, column) for c, tail in tails.items() if c >= WARMUP_CYCLES]
+        ends = [v for v in ends if v is not None]
+        if len(ends) < TREND_CYCLES:
+            continue
+        third = max(1, len(ends) // 3)
+        early, late = statistics.median(ends[:third]), statistics.median(ends[-third:])
+        if late - early > max(GROWTH_MIB, early * GROWTH_FRACTION):
+            failures.append(f"{column} grew from {early:.0f} to {late:.0f} MiB across cycles")
+    return failures
+
+
+def judge(outcome, rows):
+    failures = []
+    if outcome.get("hung"):
+        failures.append("the app stopped painting (hang)")
+    elif not outcome.get("finished") or outcome.get("exit_code") != 0:
+        failures.append(f"the app did not finish (exit code {outcome.get('exit_code')})")
+    if not rows:
+        return failures + ["no samples were recorded"]
+    tails = idle_tails(rows)
+    if not tails:
+        failures.append("no idle phase was sampled")
+    for phase in ("browse", "jumps", "alternate", "strokes", "import"):
+        if not any(r["phase"] == phase for r in rows):
+            failures.append(f"the {phase} phase was never sampled")
+    if not any(number(r["first_thumb_ms"]) is not None for r in rows):
+        failures.append("no thumbnail appeared after any jump")
+    return failures + drained(tails) + growth(tails)
+
+
+def summary(rows):
+    lines = []
+    columns = MEMORY + ["gpu_percent", "cpu_percent", "textures", "thumbs_pending",
+                        "thumbs_in_flight", "input_p95_ms", "first_thumb_ms"]
+    for column in columns:
+        values = [v for v in (number(r.get(column)) for r in rows) if v is not None]
+        if values:
+            lines.append(f"  {column}: median {statistics.median(values):.1f}, max {max(values):.1f}")
+        else:
+            lines.append(f"  {column}: not measured")
+    adapters = sorted({r.get("adapter", "") for r in rows} - {""})
+    lines.append(f"  adapter: {', '.join(adapters) or 'unknown'}")
+    return lines
+
+
+def report(folder):
+    folder = Path(folder)
+    outcome = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    with open(folder / "samples.csv", newline="") as samples:
+        rows = list(csv.DictReader(samples))
+    failures = judge(outcome, rows)
+    verdict = [f"{len(rows)} samples, mode {outcome['mode']}, ui {outcome['ui']}"]
+    verdict += summary(rows)
+    verdict += [f"FAIL: {f}" for f in failures] or ["PASS"]
+    text = "\n".join(verdict)
+    (folder / "verdict.txt").write_text(text + "\n", encoding="utf-8")
+    print(text)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    sys.exit(report(sys.argv[1]))
