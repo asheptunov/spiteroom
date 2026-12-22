@@ -2,13 +2,8 @@ use super::*;
 use crate::denoise_preview::{self, DenoiseStatus};
 
 pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseStatus, bool) {
-    let mut denoise_status = status(app);
     let key = attempt(app);
-    if crate::v2::enabled(ui.ctx()) && denoise_status == DenoiseStatus::Off {
-        denoise_status = ui
-            .data(|d| d.get_temp::<DenoiseStatus>(key))
-            .unwrap_or_default();
-    }
+    let denoise_status = control_status(app, ui.ctx(), key);
     let mut result = (denoise_status.clone(), false);
     let mut controls = |ui: &mut egui::Ui| {
         let d = DevelopSettings::default();
@@ -40,20 +35,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
         if retry_denoise && w.ai_denoise.amount == 0. {
             w.ai_denoise.amount = d.ai_denoise.amount;
         }
-        ui.add_enabled_ui(
-            !gallery
-                || installed && w.ai_denoise.enabled && denoise_status == DenoiseStatus::Applied,
-            |ui| {
-                edited |= slider(
-                    ui,
-                    "AI Amount",
-                    &mut w.ai_denoise.amount,
-                    0.0..=100.0,
-                    d.ai_denoise.amount,
-                    fine,
-                );
-            },
-        );
+        edited |= amount_slider(ui, &mut w.ai_denoise, installed, &denoise_status, fine);
         let denoise_status = if !edited && matches!(denoise_status, DenoiseStatus::Unavailable(_)) {
             denoise_status.clone()
         } else if !denoise_preview::requested(w) {
@@ -144,6 +126,46 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
     result
 }
 
+fn control_status(app: &RpeApp, ctx: &egui::Context, key: egui::Id) -> DenoiseStatus {
+    let current = status(app);
+    // A failed attempt switches Denoise off. Undo can restore an enabled
+    // zero-strength edit on this version, which also reports Off.
+    if crate::v2::enabled(ctx)
+        && current == DenoiseStatus::Off
+        && !app.develop.working().ai_denoise.enabled
+    {
+        ctx.data(|d| d.get_temp::<DenoiseStatus>(key))
+            .unwrap_or_default()
+    } else {
+        current
+    }
+}
+
+fn amount_slider(
+    ui: &mut egui::Ui,
+    ai: &mut rpe_core::develop::AiDenoise,
+    installed: bool,
+    status: &DenoiseStatus,
+    fine: bool,
+) -> bool {
+    // Zero uses manual filtering, so there is no Applied status to wait for.
+    let ready =
+        *status == DenoiseStatus::Applied || (*status == DenoiseStatus::Off && ai.amount == 0.);
+    ui.add_enabled_ui(
+        !crate::v2::enabled(ui.ctx()) || (installed && ai.enabled && ready),
+        |ui| {
+            noise_tuning_slider(
+                ui,
+                "AI Amount",
+                &mut ai.amount,
+                rpe_core::develop::AiDenoise::default().amount,
+                fine,
+            )
+        },
+    )
+    .inner
+}
+
 fn attempt(app: &RpeApp) -> egui::Id {
     egui::Id::new((
         "denoise failure",
@@ -221,4 +243,65 @@ fn only_an_explicit_enable_requests_a_missing_model() {
     assert!(!first_download(false, false));
     assert!(!first_download(true, true));
     assert!(!first_download(false, true));
+}
+
+#[test]
+fn zero_ai_amount_can_be_raised_and_undone_without_toggling_denoise() {
+    use crate::smoke_helpers::{app_in_develop, primary_clicks};
+    use egui::accesskit::Role;
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let error = denoise_preview::DenoiseFailure::new("processing", "", true);
+    for (theme, failed) in [
+        (egui::Theme::Light, DenoiseStatus::Canceled),
+        (egui::Theme::Dark, DenoiseStatus::Unavailable(error)),
+    ] {
+        let (mut app, id) = app_in_develop();
+        let w = app.develop.working_mut();
+        w.ai_denoise.enabled = true;
+        w.ai_denoise.amount = 0.;
+        app.commit_edit();
+        let saved = app.develop.working().clone();
+        let mut h = Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let status = control_status(app, ui.ctx(), attempt(app));
+                let ai = &mut app.develop.working_mut().ai_denoise;
+                if amount_slider(ui, ai, true, &status, false) {
+                    app.stage_working(DevelopAction::Auto);
+                }
+                app.record_history(ui.ctx());
+            },
+            app,
+        );
+        crate::v2::enable(&h.ctx, true);
+        h.ctx.set_theme(theme);
+        h.set_size(egui::vec2(285., 180.));
+        h.run();
+        let rail = h.get_by_role_and_label(Role::Slider, "AI Amount").rect();
+        primary_clicks(&mut h, rail.center(), 1);
+        assert!(h.state().develop.working().ai_denoise.requested());
+        let key = attempt(h.state());
+        // Simulate settle() before undo restores the saved zero-strength edit.
+        h.ctx.data_mut(|d| d.insert_temp(key, failed.clone()));
+        h.state_mut().develop.working_mut().ai_denoise.enabled = false;
+        assert_eq!(control_status(h.state(), &h.ctx, key), failed);
+        h.state_mut().undo();
+        assert_eq!(control_status(h.state(), &h.ctx, key), DenoiseStatus::Off);
+        assert_eq!(h.state().develop.working(), &saved);
+        assert_eq!(
+            h.state()
+                .session
+                .catalog
+                .active_develop_version(id)
+                .unwrap()
+                .develop,
+            saved
+        );
+        h.run();
+        h.get_by_role_and_label(Role::Slider, "AI Amount").focus();
+        h.run();
+        h.key_press(egui::Key::ArrowRight);
+        h.run();
+        assert!(h.state().develop.working().ai_denoise.requested());
+    }
 }

@@ -99,6 +99,12 @@ fn camera_tone_round_trips_with_the_profile_and_defaults_off() {
     assert!(!old.contains("dcp_camera_tone"));
     assert!(!old.contains("dcp_preserve_hue"));
     assert!(!DevelopSettings::from_json(&old).unwrap().dcp_preserve_hue);
+    assert!(!old.contains("dcp_camera_boundary"));
+    assert!(
+        !DevelopSettings::from_json(&old)
+            .unwrap()
+            .dcp_camera_boundary
+    );
     assert!(!old.contains("dcp_highlights"));
     assert!(!DevelopSettings::from_json(&old).unwrap().dcp_highlights);
     assert!(!DevelopSettings::from_json(&old).unwrap().dcp_camera_tone);
@@ -117,6 +123,7 @@ fn camera_tone_round_trips_with_the_profile_and_defaults_off() {
     assert!(!settings.dcp_camera_tone);
     settings.set_profile(Profile::Dcp(id()));
     assert!(settings.dcp_highlights);
+    assert!(settings.dcp_camera_boundary);
     assert_eq!(
         DevelopSettings::from_json(&settings.to_json().unwrap()).unwrap(),
         settings
@@ -124,6 +131,7 @@ fn camera_tone_round_trips_with_the_profile_and_defaults_off() {
     settings.dcp_camera_tone = true;
     settings.dcp_preserve_hue = true;
     settings.reset();
+    assert!(!settings.dcp_camera_boundary);
     assert!(!settings.dcp_preserve_hue);
     assert!(!settings.dcp_highlights);
     assert!(!settings.dcp_camera_tone);

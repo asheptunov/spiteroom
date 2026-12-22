@@ -51,7 +51,7 @@ impl DenoiseFailure {
 }
 
 pub(crate) fn requested(settings: &DevelopSettings) -> bool {
-    settings.ai_denoise.enabled && settings.ai_denoise.amount > 0.0
+    settings.ai_denoise.requested()
 }
 
 /// Rendering without an applied plate must match the ordinary manual pipeline.

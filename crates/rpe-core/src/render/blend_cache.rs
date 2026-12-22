@@ -68,7 +68,7 @@ impl Cache {
         // Full-size output shares the current render’s filter only.
         if head.cam.len() > 8 * 1024 * 1024 / size_of::<[f32; 3]>()
             || (head.downsample == 1 && (head.width, head.height) == head.full_dims)
-            || settings.ai_denoise.enabled
+            || settings.ai_denoise.requested()
         {
             return run();
         }

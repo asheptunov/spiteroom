@@ -160,7 +160,10 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
         let state = if current.float_sharpen { "on" } else { "off" };
         changes.push(("float_sharpen", format!("Precision sharpening {state}")));
     }
-    if previous.profile != current.profile || previous.dcp_highlights != current.dcp_highlights {
+    if previous.profile != current.profile
+        || previous.dcp_highlights != current.dcp_highlights
+        || previous.dcp_camera_boundary != current.dcp_camera_boundary
+    {
         let label = match current.profile {
             rpe_core::Profile::Dcp(_) => "Applied local camera profile".to_string(),
             profile => format!("Profile changed to {}", profile.name()),

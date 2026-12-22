@@ -265,6 +265,14 @@ pub struct AiDenoise {
     pub amount: f32,
 }
 
+impl AiDenoise {
+    /// At zero strength, keep the switch on but render with manual noise
+    /// reduction. Only a positive blend needs an AI plate.
+    pub fn requested(self) -> bool {
+        self.enabled && self.amount > 0.
+    }
+}
+
 fn default_ai_denoise_amount() -> f32 {
     50.0
 }
@@ -1046,6 +1054,11 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dcp_highlights: bool,
 
+    /// Align the lower boundary of missing and active camera correction
+    /// tables. Existing selections keep their earlier signed response.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dcp_camera_boundary: bool,
+
     /// Process-wide Camera highlight handling selected on a V2 upgrade.
     /// Existing V2 edits can use the same transition via Adaptive tone V5
     /// without changing this choice on reset, paste or profile changes.
@@ -1235,6 +1248,7 @@ impl Default for DevelopSettings {
             dcp_camera_tone: false,
             dcp_preserve_hue: false,
             dcp_highlights: false,
+            dcp_camera_boundary: false,
             smooth_camera_highlights: false,
             smooth_linear_highlights: false,
             normalize_short_neutral: false,
@@ -1372,6 +1386,7 @@ impl DevelopSettings {
             self.dcp_preserve_hue = false;
             self.dcp_highlights =
                 self.process_version == ProcessVersion::V2 && matches!(profile, Profile::Dcp(_));
+            self.dcp_camera_boundary = self.dcp_highlights;
             self.set_working_space(WorkingSpace::LinearSrgb);
         }
     }
@@ -1440,7 +1455,7 @@ impl DevelopSettings {
     pub fn uses_edge_demosaic(&self) -> bool {
         self.process_version == ProcessVersion::V2
             && self.edge_demosaic
-            && !(self.ai_denoise.enabled && self.ai_denoise.amount > 0.)
+            && !self.ai_denoise.requested()
     }
 
     /// An explicit reconstruction change selects its current Color guide and Fit preview.

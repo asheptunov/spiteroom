@@ -2434,7 +2434,7 @@ fn ai_camera_pixel(
     let Some(plate) = &working.ai_plate else {
         return source;
     };
-    if !settings.ai_denoise.enabled {
+    if !settings.ai_denoise.requested() {
         return source;
     }
     let target = plate.sample(x, y);
@@ -2512,6 +2512,7 @@ impl<'a> DisplayPipeline<'a> {
             let mut transform = profile.prepare(id, raw, custom)?;
             transform.configure_look(
                 settings.dcp_highlights,
+                settings.dcp_camera_boundary,
                 settings.dcp_camera_tone.then_some(calib.exposure_shoulder),
             );
             Some(transform)

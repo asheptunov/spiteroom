@@ -1,5 +1,6 @@
 //! DNG chapter 6, normalized linear ProPhoto inputs. Prepare once per WB.
 //! Keep the camera map, creative look and tone separate for pipeline ordering.
+use crate::render::smoothstep;
 use std::borrow::Cow;
 
 use super::{invalid, tone::Tone, CameraProfile, Encoding, HsvTable, Matrix, Result};
@@ -15,6 +16,7 @@ pub struct PreparedProfile<'a> {
     /// Balanced reference camera RGB → XYZ D50.
     pub forward_matrix: Option<Matrix>,
     camera: Option<Cow<'a, HsvTable>>,
+    shadow_weight: f32,
     look: Option<&'a HsvTable>,
     extended_look: Option<&'a HsvTable>,
     tone: Option<Tone<'a>>,
@@ -97,6 +99,7 @@ impl CameraProfile {
             secondary_weight: weight,
             color_matrix,
             forward_matrix,
+            shadow_weight: camera.as_deref().map_or(1., HsvTable::shadow_weight),
             camera,
             look,
             // An identity look must also be transparent for signed RGB.
@@ -142,6 +145,27 @@ impl PreparedProfile<'_> {
         self.camera.as_ref().map_or(rgb, |map| map.apply(rgb))
     }
 
+    /// Match the HSV floor even for an absent camera map. A negative
+    /// channel after the matrix need not be a negative sensor sample.
+    /// Preserve the latter's cancellation near black to avoid amplifying
+    /// color noise. Keep genuine camera corrections at their own floor.
+    #[inline]
+    pub(super) fn bounded_camera(&self, rgb: [f32; 3], sensor: [f32; 3]) -> [f32; 3] {
+        let corrected = self.apply_hue_sat(rgb);
+        if self.shadow_weight == 0. || rgb.into_iter().all(|x| x >= 0.) {
+            return corrected;
+        }
+        let [r, g, b] = sensor;
+        let peak = r.max(g).max(b).max(0.);
+        // Retain a signed residual once the undershoot reaches 5% of
+        // the peak. Fade it out over 2 to 7% of sensor white, before EV,
+        // so strong saturated colors never collapse to black.
+        let noise = smoothstep(0., 0.05 * peak.max(1e-6), -r.min(g).min(b))
+            * (1. - smoothstep(0.02, 0.07, peak));
+        let retain = self.shadow_weight * noise;
+        std::array::from_fn(|i| corrected[i].max(0.) + retain * rgb[i].min(0.))
+    }
+
     /// Apply the independent look table after exposure and before tone mapping.
     pub fn apply_look(&self, rgb: [f32; 3]) -> [f32; 3] {
         self.look.map_or(rgb, |map| map.apply(rgb))
@@ -168,6 +192,23 @@ impl PreparedProfile<'_> {
 }
 
 impl HsvTable {
+    // Calculate once after interpolating the illuminants. A tiny change
+    // to one entry must not flip the black response of the entire table.
+    // Express hue in sectors so it has the same unit interval as S and V.
+    fn shadow_weight(&self) -> f32 {
+        let mut change = 0_f32;
+        for &[h, s, v] in &self.cells {
+            change = change
+                .max(h.abs() / 60.)
+                .max((s - 1.).abs())
+                .max((v - 1.).abs());
+            if change >= 0.01 {
+                return 0.;
+            }
+        }
+        1. - smoothstep(0., 0.01, change)
+    }
+
     fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
         if !rgb.iter().all(|v| v.is_finite()) {
             return [0.; 3];

@@ -26,7 +26,7 @@ impl Plan {
     fn new(s: &DevelopSettings, ds: usize) -> Option<Self> {
         let luma = denoise::effective_luma_amount(s.luma_nr) * 0.01;
         let color = denoise::effective_color_amount(s.color_nr);
-        if ds <= 1 || s.ai_denoise.enabled || (luma == 0.0 && color == 0.0) {
+        if ds <= 1 || s.ai_denoise.requested() || (luma == 0.0 && color == 0.0) {
             return None;
         }
         // The 1:1 luma filter works within eight-pixel blocks. In the

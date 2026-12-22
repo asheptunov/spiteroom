@@ -324,6 +324,8 @@ pub(crate) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
         }
         cursor.1
     });
+    let catalog = app.session.catalog.path();
+    let frame = asset.frame_index as usize;
     let key = Id::new((
         epoch,
         match recipe.profile {
@@ -331,26 +333,18 @@ pub(crate) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
                 id,
                 recipe.dcp_camera_tone,
                 recipe.dcp_highlights,
+                recipe.dcp_camera_boundary,
                 recipe.dcp_preserve_hue,
             )),
             _ => None,
         },
-        app.session.catalog.path(),
+        catalog,
         &asset.path,
         snapshot,
         salt,
         revision,
     ));
-    let thumb = request(
-        ui,
-        key,
-        app.session.catalog.path(),
-        &asset.path,
-        recipe,
-        asset.frame_index as usize,
-        VERSIONS,
-        true,
-    );
+    let thumb = request(ui, key, catalog, &asset.path, recipe, frame, VERSIONS, true);
     let unavailable = matches!(thumb, Some(Thumbnail::Unavailable));
     // Keep the full hit area but fit both outlines to the visible image.
     let rect = if let Some(Thumbnail::Ready(tex)) = thumb {
