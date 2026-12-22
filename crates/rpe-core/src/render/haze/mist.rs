@@ -1,14 +1,15 @@
-//! Scene brightness for adding haze. Both endpoints come from the same
+//! Scene brightness for Adaptive Dehaze. Both endpoints come from the same
 //! whole-frame samples at every zoom level, even for a local adjustment.
 
 #[derive(Clone, Copy)]
 pub(super) struct Mist {
     light: f32,
     sky: f32,
+    pub(super) removal: Option<super::removal::Removal>,
 }
 
 impl Mist {
-    pub(super) fn fit(mut values: Vec<f32>) -> Self {
+    pub(super) fn fit(mut values: Vec<f32>, clearing: bool) -> Self {
         values.sort_unstable_by(f32::total_cmp);
         let mean = |a, b| {
             let index = |percent: usize| (values.len() - 1) * percent / 100;
@@ -19,7 +20,13 @@ impl Mist {
         // anchor. A bright background should not wash out a dark foreground.
         let sky = mean(98, 100).clamp(0.25, 1.);
         let light = mean(70, 80).min(1.75 * mean(45, 55)).clamp(0.16, sky);
-        Self { light, sky }
+        let removal =
+            clearing.then(|| super::removal::Removal::fit(mean(2, 6), mean(45, 55), mean(98, 100)));
+        Self {
+            light,
+            sky,
+            removal,
+        }
     }
 
     /// Return target display luma and the common gain for chroma.

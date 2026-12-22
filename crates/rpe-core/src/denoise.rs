@@ -139,17 +139,16 @@ impl DenoisePlanes {
     }
 
     #[inline]
-    fn sample_plane(&self, plane: &[f32], x: usize, y: usize) -> f32 {
+    fn sample_planes<const N: usize>(&self, planes: [&[f32]; N], x: usize, y: usize) -> [f32; N] {
         // Plane sample (i, j) is the mean of full-res pixels
         // [4i, 4i+3] × [4j, 4j+3], centered at (4i + 1.5, 4j + 1.5).
-        let u = (((x - self.x0) as f32 - 1.5) / SCALE as f32).clamp(0.0, (self.qw - 1) as f32);
-        let v = (((y - self.y0) as f32 - 1.5) / SCALE as f32).clamp(0.0, (self.qh - 1) as f32);
-        let (i0, j0) = (u as usize, v as usize);
-        let (i1, j1) = ((i0 + 1).min(self.qw - 1), (j0 + 1).min(self.qh - 1));
-        let (fu, fv) = (u - i0 as f32, v - j0 as f32);
-        let top = plane[j0 * self.qw + i0] * (1.0 - fu) + plane[j0 * self.qw + i1] * fu;
-        let bot = plane[j1 * self.qw + i0] * (1.0 - fu) + plane[j1 * self.qw + i1] * fu;
-        top * (1.0 - fv) + bot * fv
+        let (i0, i1, fu) = xtrans::guide_axis(x - self.x0, self.qw);
+        let (j0, j1, fv) = xtrans::guide_axis(y - self.y0, self.qh);
+        planes.map(|plane| {
+            let top = plane[j0 * self.qw + i0] * (1.0 - fu) + plane[j0 * self.qw + i1] * fu;
+            let bot = plane[j1 * self.qw + i0] * (1.0 - fu) + plane[j1 * self.qw + i1] * fu;
+            top * (1.0 - fv) + bot * fv
+        })
     }
 }
 
@@ -274,8 +273,8 @@ impl<'a> DenoiseApply<'a> {
         let mut cam = cam;
         if self.color_amount > 0.0 && self.color_strength > 0.0 {
             let [cr_plane, cb_plane] = self.color_planes();
-            let cr = p.sample_plane(cr_plane, x, y);
-            let cb = p.sample_plane(cb_plane, x, y);
+            let [cr, cb] = p.sample_planes([cr_plane, cb_plane], x, y);
+
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);
             let y_pix = (rn + 2.0 * cam[1] + bn) / 4.0;
             let [cr, cb] = match &self.edge_guard {
@@ -302,7 +301,7 @@ impl<'a> DenoiseApply<'a> {
         }
 
         if let Some(target) = &self.luma_target {
-            let target_y = p.sample_plane(target, x, y);
+            let [target_y] = p.sample_planes([target], x, y);
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);
             let y_pix = (rn + 2.0 * cam[1] + bn) / 4.0;
             let delta = (target_y - y_pix) * (self.luma_amount / 100.0);

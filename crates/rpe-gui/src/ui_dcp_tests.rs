@@ -170,7 +170,12 @@ fn wide_editing_follows_linear_and_survives_undo() {
 
 #[test]
 fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
-    for (preview, theme) in [(false, egui::Theme::Light), (true, egui::Theme::Dark)] {
+    for (preview, theme) in [
+        (false, egui::Theme::Light),
+        (true, egui::Theme::Dark),
+        (false, egui::Theme::Dark),
+        (true, egui::Theme::Light),
+    ] {
         let (_temp, mut app, ids, file) = setup();
         apply(&mut app, Profile::Camera, Some(&file)).unwrap();
         let mut h = harness(app, None);
@@ -201,23 +206,56 @@ fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
         let history = &h.state().develop.develop_history;
         assert_eq!(history.len(), before + 1);
         assert_eq!(history[0].label, "Camera tone on");
+        let hue = h.get_by_label("Preserve hue");
+        assert!(hue.rect().right() <= 265.);
+        hue.focus();
+        h.run();
+        assert!(h.query_by_label(HUE_HELP).is_some());
+        h.key_press(egui::Key::Space);
+        h.run();
+        assert!(h.state().develop.working().dcp_preserve_hue);
+        assert!(
+            h.state()
+                .session
+                .catalog
+                .get(ids[0])
+                .unwrap()
+                .unwrap()
+                .develop
+                .dcp_preserve_hue
+        );
+        assert_eq!(
+            h.state().develop.develop_history[0].label,
+            "Preserve hue on"
+        );
+        h.state_mut().undo();
+        h.run();
+        assert!(!h.state().develop.working().dcp_preserve_hue);
         h.state_mut().undo();
         h.run();
         assert!(!h.state().develop.working().dcp_camera_tone);
+        assert!(h.query_by_label("Preserve hue").is_none());
         h.state_mut().redo();
         h.run();
         assert!(h.state().develop.working().dcp_camera_tone);
+        h.get_by_label("Preserve hue").click();
+        h.run();
+        assert!(h.state().develop.working().dcp_preserve_hue);
         h.get_by_label("Clear profile").click();
         h.run();
         assert!(h.query_by_label("Camera tone").is_none());
         assert!(!h.state().develop.working().dcp_camera_tone);
         assert!(!h.state().develop.working().dcp_highlights);
+        assert!(!h.state().develop.working().dcp_preserve_hue);
+        assert!(h.query_by_label("Preserve hue").is_none());
         assert_eq!(h.state().develop.develop_history[0].action_key, "profile");
         h.state_mut().undo();
         h.run();
         assert!(h.state().develop.working().dcp_camera_tone);
+        assert!(h.state().develop.working().dcp_preserve_hue);
         h.get_by_label("Camera tone").click();
         h.run();
+        assert!(h.query_by_label("Preserve hue").is_none());
         assert_eq!(
             h.state().develop.develop_history[0].label,
             "Camera tone off"
@@ -233,6 +271,7 @@ fn camera_tone_stays_hidden_for_a_profile_with_its_own_curve() {
     let h = harness(app, None);
     assert!(h.query_by_label("Clear profile").is_some());
     assert!(h.query_by_label("Camera tone").is_none());
+    assert!(h.query_by_label("Preserve hue").is_none());
 }
 
 #[test]
@@ -350,6 +389,7 @@ fn mixed_paste_skips_wrong_camera_and_v1_but_can_copy_sliders_alone() {
     app.commit_edit();
     apply(&mut app, Profile::Camera, Some(&file)).unwrap();
     app.develop.working_mut().dcp_camera_tone = true;
+    app.develop.working_mut().dcp_preserve_hue = true;
     app.commit_edit();
     let next = app.develop.working().clone();
     let mut h = harness(app, None);
@@ -390,6 +430,7 @@ fn mixed_paste_skips_wrong_camera_and_v1_but_can_copy_sliders_alone() {
             let saved = app.session.catalog.get(*id).unwrap().unwrap().develop;
             assert_eq!(saved.profile, Profile::Camera);
             assert!(!saved.dcp_camera_tone);
+            assert!(!saved.dcp_preserve_hue);
             assert_eq!(saved.exposure, if without_profile { 1. } else { 0. });
             assert_eq!(
                 saved.process_version,

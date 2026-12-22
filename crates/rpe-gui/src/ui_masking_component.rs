@@ -211,6 +211,7 @@ impl RpeApp {
         let mut changed = false;
         let gallery = crate::v2::enabled(ui.ctx());
         let d = LocalAdjustments::default();
+        let camera = rpe_core::develop::supports_smooth_vibrance(self.develop.working());
         let current = self.develop.working().process_version == rpe_core::ProcessVersion::V2;
         let a = &mut self.develop.working_mut().masks[idx].adjustments;
         if section == "Light" {
@@ -267,6 +268,9 @@ impl RpeApp {
             changed |= slider(ui, "Temp", &mut a.temp, -300.0..=300.0, d.temp, fine);
             changed |= slider(ui, "Tint", &mut a.tint, -300.0..=300.0, d.tint, fine);
             changed |= slider(ui, "Hue", &mut a.hue, -100.0..=100.0, d.hue, fine);
+            if camera {
+                changed |= crate::ui_process::smooth_vibrance(ui, &mut a.smooth_vibrance);
+            }
             changed |= slider(
                 ui,
                 "Vibrance",

@@ -94,7 +94,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let head = cpu
         .working_image(&raw, &RenderParams::for_max_dim(&raw, size), None)
         .ok_or("head failed")?;
-    let settings = DevelopSettings {
+    let mut settings = DevelopSettings {
         process_version: ProcessVersion::V2,
         dehaze: amount,
         ..Default::default()
@@ -104,17 +104,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         .render_working(&head, &raw, &settings, None)
         .ok_or("baseline failed")?;
     let baseline_time = start.elapsed();
+    rpe_core::develop::set_spatial_dehaze(&mut settings, true);
     let start = Instant::now();
     let trial = cpu
-        .render_working(
-            &head,
-            &raw,
-            &DevelopSettings {
-                spatial_dehaze: true,
-                ..settings
-            },
-            None,
-        )
+        .render_working(&head, &raw, &settings, None)
         .ok_or("Spatial Dehaze failed")?;
     let render = start.elapsed();
     println!("amount={amount} baseline={baseline_time:?} spatial={render:?}");

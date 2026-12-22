@@ -171,6 +171,10 @@ impl<'a> ManualNr<'a> {
                     calib,
                     cancel,
                 )?;
+                let origin = (head.origin.0 as usize, head.origin.1 as usize);
+                if local.is_none() {
+                    pass.prepare_light_ranges(origin, head.width, head.height, cancel)?;
+                }
                 if settings.align_xtrans_color
                     && raw.metadata.cfa_dims() == (6, 6)
                     && demosaic::supported(&raw.metadata)
@@ -185,7 +189,6 @@ impl<'a> ManualNr<'a> {
                 }
                 let controls = Luminance::new(settings, local);
                 let delta = if controls.amount > 0. {
-                    let origin = (head.origin.0 as usize, head.origin.1 as usize);
                     // Measure Y before Color. Clipping a negative sample now
                     // would add the removed noise back when its DCT delta
                     // is negative. Floor both corrections together in pixel().

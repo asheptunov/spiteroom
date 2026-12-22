@@ -17,6 +17,9 @@ pub(super) struct Options {
     /// Recover fine detail during V2 RAW reconstruction.
     #[arg(long)]
     recover_fine_detail: Option<bool>,
+    /// Increase Vibrance more gently above zero with the V2 Camera profile.
+    #[arg(long, conflicts_with = "dcp")]
+    smooth_vibrance: Option<bool>,
     /// Vary Dehaze across the photo in V2.
     #[arg(long)]
     adaptive_dehaze: Option<bool>,
@@ -79,6 +82,12 @@ impl Options {
         if let Some(enabled) = self.recover_fine_detail {
             d.set_edge_demosaic(enabled);
         }
+        if let Some(enabled) = self.smooth_vibrance {
+            if enabled && !rpe_core::develop::supports_smooth_vibrance(d) {
+                bail!("Use --profile camera with --smooth-vibrance true.");
+            }
+            d.smooth_vibrance = enabled;
+        }
         if let Some(enabled) = self.adaptive_dehaze {
             rpe_core::develop::set_spatial_dehaze(d, enabled);
         }
@@ -115,6 +124,10 @@ pub(super) fn show(d: &DevelopSettings) {
             rpe_core::develop::uses_fixed_recovery(d),
         ),
         ("Recover fine detail", d.edge_demosaic),
+        (
+            "Smooth Vibrance",
+            d.smooth_vibrance && rpe_core::develop::supports_smooth_vibrance(d),
+        ),
         ("Adaptive Dehaze", d.spatial_dehaze),
         ("Precision sharpening", d.float_sharpen),
     ] {

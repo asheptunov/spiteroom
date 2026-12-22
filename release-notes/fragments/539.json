@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "539",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "With the V2 Camera profile, turn on Smooth Vibrance for gentler color boosts across the photo or inside a mask."
+}

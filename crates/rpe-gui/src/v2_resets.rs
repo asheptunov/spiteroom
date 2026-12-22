@@ -42,6 +42,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.whites != d.whites
         || w.blacks != d.blacks
         || w.vibrance != d.vibrance
+        || w.smooth_vibrance != d.smooth_vibrance
         || w.saturation != d.saturation
         || w.dehaze != d.dehaze
         || w.spatial_dehaze != d.spatial_dehaze
@@ -49,6 +50,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
         || w.profile != d.profile
         || w.working_space != d.working_space
         || w.dcp_camera_tone != d.dcp_camera_tone
+        || w.dcp_preserve_hue != d.dcp_preserve_hue
         || w.white_balance != d.white_balance;
     if let Some(e) = app.mask_edit() {
         adjust = false;
@@ -436,7 +438,7 @@ mod tests {
 
     #[test]
     fn adaptive_tone_history_distinguishes_old_and_new_enables() {
-        use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV7 as Current};
+        use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV8 as Current};
         for revision in [
             Rev::Global,
             Rev::LocalContrast,
@@ -445,6 +447,8 @@ mod tests {
             Rev::LocalContrastV4,
             Rev::LocalContrastV5,
             Rev::LocalContrastV6,
+            Rev::LocalContrastV7,
+            Rev::FixedRecovery,
         ] {
             let (mut app, _) = app_in_develop();
             let edit = app.develop.working_mut();

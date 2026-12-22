@@ -204,9 +204,9 @@ V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction
 the renderer can reconstruct saturated sensor channels and apply a
 frame-relative linear gain. This applies to local adjustments and global
 edits, including pixel-derived mask coverage. Adaptive tone revisions V4
-through V7 ease compression when Highlights are lowered and Shadows raised
+through V8 ease compression when Highlights are lowered and Shadows raised
 together. The same sensor grid and weighted color donors serve V3 through
-V7. Starting in V6, each mask’s opacity scales its Highlights and Shadows settings.
+V8. Starting in V6, each mask’s opacity scales its Highlights and Shadows settings.
 The renderer adds the controls within each region of overlap before
 evaluating the curve. Feathered edges blend the resulting colors in
 proportion to the area each region covers. Range gates still sample the
@@ -218,15 +218,23 @@ When both controls brighten or both darken, V7 evaluates the expanding
 ramp at the measured brightness. Only the compressing ramp uses the
 local guide, at the same strength as the isolated adjustment. This
 prevents the other control from moving that ramp when the two sliders
-have the same sign. Opposing adjustments keep their V6 response.
+have the same sign. V7 retains the V6 response for opposing adjustments.
 
-The optional `fixed_recovery` Adaptive tone revision shares the V7 guide
-and applies continuous neutral recovery on Bayer and X-Trans at every
-Highlights setting, including zero. It measures near-white channels on
+V8 interpolates gains in stops between the single controls and their
+full combination. It uses available headroom to bring that combination
+between the two single gains. At an edge where the full lift would
+otherwise be lost, the nearer single gain moves just enough to meet it.
+This orders the gain at a fixed sensor sample and guide. Reconstruction
+and later display operations can still change individual color channels.
+
+Reduce highlight casts uses `fixed_recovery` for V7 and `fixed_recovery_v8`
+for V8. Toggling it preserves the tone revision. It applies continuous neutral
+recovery on Bayer and X-Trans at every Highlights setting, including zero.
+It measures near-white channels on
 the original head, then uses as-shot gains to lift clipped channels on
 the denoised pixel. The weakest surviving balanced channel limits the
 lift. A nearby patch can have the same ratio in the surviving channels
-and a different hue, so this revision skips the donor plan. Colored
+and a different hue, so this option skips the donor plan. Colored
 lights can lose saturation. Masked adjustments use the same correction.
 Other revisions retain their original mix and avoid preparing the plan
 while Highlights is nonnegative.
@@ -235,7 +243,7 @@ V2 Camera smooths the transition through white when the process flag
 `smooth_camera_highlights` is set or Adaptive tone is active with
 revision V5 or later. A V1 upgrade sets the process flag. Reset keeps it
 and copying adjustments leaves the destination flag alone. Older V2
-recipes default to false. Enabling Adaptive tone selects V7 only on an
+recipes default to false. Enabling Adaptive tone selects V8 only on an
 off-to-on transition. The Camera mapping also runs when no scene gain
 is needed, including during a slider step through zero.
 
@@ -283,11 +291,20 @@ A separate `smooth_color_steps` flag is set on new upgrades. Missing or
 false preserves whole-radius steps, even on edits with spread protection.
 Above Color 25 the native filter weights the outer samples of each box
 by the fractional part of its radius and interpolates the corresponding
-neighborhood checks. The brightness-edge correction starts at the Color
-25 decision and fades into continuous weighting by 33. With non-default
-Smoothness, the interval between 25 and 33 needs an extra temporary Cr/Cb
-pair for that decision (about 12 MB at 24 MP). The retained guide size
-does not change. Local Noise follows the same revision. Fit uses the
+neighborhood checks.
+
+Fresh V2 upgrades also set `smooth_edge_support`. At native resolution
+the filter blends the ordinary local estimate with a correction from
+nearby pixels on the same side of a brightness edge. The blend depends
+on the available samples, brightness difference and color drift, even
+at Color 25. The separate `limit_edge_tint` check for broad casts still
+fades in between Color 25 and 33.
+
+Earlier continuous edits keep the Color 25 decision and fade into the
+continuous correction by 33. With non-default Smoothness only these
+edits need an extra temporary Cr/Cb pair between 25 and 33 (about 12 MB
+at 24 MP). The retained guide size does not change. Local Noise follows
+the same revision. Fit uses the
 unrounded radius to set the last pyramid level's strength. No new
 processing applies to AI Denoise or V1.
 
@@ -597,6 +614,14 @@ Vibrance/saturation (`ColorAdjust`)
 then scale chroma around luma — responses `1 + sign·scale·|v|^gamma` with
 fitted per-sign scales, vibrance weighted by `(1 − current_sat)^w` to spare
 already-saturated pixels — and short-circuit at defaults.
+
+With the Camera profile in V2, **Smooth Vibrance** applies two thirds of
+the positive slider strength through +50 and gradually restores full
+strength at +100. Near full saturation, a polynomial matches the weight
+and slope at the transition and reaches zero with finite slope. The
+transition widens as the gain rises to limit jumps near black.
+The photo and each mask store their own choice. Older edits default to off.
+Use `develop set ID --smooth-vibrance true` for the photo in the CLI.
 
 **Color Grading** runs next, still in display-referred space. Smoothstep
 weights divide each pixel's luma among shadows, midtones, and highlights;

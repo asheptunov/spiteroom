@@ -74,6 +74,8 @@ impl Analysis {
             | Revision::LocalContrastV5
             | Revision::LocalContrastV6
             | Revision::LocalContrastV7
+            | Revision::LocalContrastV8
+            | Revision::FixedRecoveryV8
             | Revision::FixedRecovery => &self.weighted_plan,
         };
         if let Some(plan) = cache.get() {
@@ -193,10 +195,7 @@ impl<'a> Mapping<'a> {
                 raw,
                 &analysis.field,
                 curve,
-                matches!(
-                    s.adaptive_tone_version,
-                    Revision::LocalContrastV7 | Revision::FixedRecovery
-                ),
+                s,
                 cancel,
             )?)
         } else {
@@ -275,6 +274,10 @@ fn roll_off(rgb: [f32; 3], recovery: f32) -> [f32; 3] {
 #[path = "scene_masks.rs"]
 mod masks;
 pub(super) use masks::{combine_masks, MaskTone};
+
+#[cfg(test)]
+#[path = "color_support_tests.rs"]
+mod color_support;
 
 #[cfg(test)]
 mod tests {

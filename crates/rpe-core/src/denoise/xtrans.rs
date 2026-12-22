@@ -95,10 +95,45 @@ impl EdgeGuard {
     }
 }
 
+// A four-pixel grid centered at +1.5 has eight exact phases per axis.
+// Above the f32 half-pixel precision limit preserve the old rounding.
+#[inline]
+pub(super) fn guide_axis(offset: usize, count: usize) -> (usize, usize, f32) {
+    if (offset | count) >= 1 << 23 {
+        let u = ((offset as f32 - 1.5) / SCALE as f32).clamp(0., (count - 1) as f32);
+        let lo = u as usize;
+        return (lo, (lo + 1).min(count - 1), u - lo as f32);
+    }
+    let ticks = (2 * offset)
+        .saturating_sub(3)
+        .min((count - 1) * (2 * SCALE));
+    let lo = ticks / (2 * SCALE);
+    let t = (ticks % (2 * SCALE)) as u8 as f32 / (2 * SCALE) as f32;
+    (lo, (lo + 1).min(count - 1), t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::calibration::Calibration;
+
+    #[test]
+    fn quarter_grid_matches_float_sampling_through_the_precision_limit() {
+        for count in [1, 2, 37, 1500, (1 << 21) + 4, 1 << 23] {
+            let boundary = 1 << 23;
+            for offset in (0..(count * SCALE + 5).min(6010))
+                .chain(boundary - 9..=boundary + 9)
+                .chain([count * SCALE - 1, count * SCALE])
+            {
+                let u = ((offset as f32 - 1.5) / SCALE as f32).clamp(0., (count - 1) as f32);
+                let i = u as usize;
+                assert_eq!(
+                    guide_axis(offset, count),
+                    (i, (i + 1).min(count - 1), u - i as f32)
+                );
+            }
+        }
+    }
 
     #[test]
     fn last_taps_follow_the_centers_of_complete_blocks() {

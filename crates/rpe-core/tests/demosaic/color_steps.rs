@@ -81,14 +81,21 @@ fn arbitrary_calibration_and_revision_switches_on_one_cached_guide() {
         let cached = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
         for smooth in [0., 50., 100.] {
             edit.color_smoothness = smooth;
+            // Only the original fractional-radius revision used the
+            // integer version's exact edge response at and below 25.
+            edit.smooth_edge_support = false;
             for amount in [12., 25.] {
                 edit.color_nr = amount;
                 assert!(cached(&edit) == cached(&integer_revision(&edit)));
             }
-            let anchor = cached(&edit);
-            edit.color_nr = 25.001;
-            let d = peak(&anchor, &cached(&edit));
-            assert!(d <= 2, "{radius} smooth={smooth} peak={d}");
+            for revised in [false, true] {
+                edit.smooth_edge_support = revised;
+                edit.color_nr = 25.;
+                let anchor = cached(&edit);
+                edit.color_nr = 25.001;
+                let d = peak(&anchor, &cached(&edit));
+                assert!(d <= 2, "{radius} smooth={smooth} peak={d}");
+            }
         }
         edit.color_nr = 28.;
         let old = integer_revision(&edit);

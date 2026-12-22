@@ -21,6 +21,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In Spiteroom 2.0, set white balance with the picker, which preserves Custom temperature and tint when you sample neutral gray.
 - Develop: In Adaptive tone, turn on Reduce highlight casts to soften pink or green tints in clipped whites at any Highlights setting.
 - Develop: In V2, turn on Blend Local Noise to increase noise reduction gradually without fading the mask’s other adjustments.
+- Develop: With the V2 Camera profile, turn on Smooth Vibrance for gentler color boosts across the photo or inside a mask.
+- Develop: Turn on Preserve hue to keep an imported camera profile’s hues when applying Camera tone.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 
 ### Changed
@@ -30,6 +32,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
 - Develop: When you enable Adaptive tone, raising Shadows with Highlights above zero keeps bright details from getting darker.
+- Develop: When you enable Adaptive tone in V2, adjusting Highlights and Shadows together gives steadier brightness along backlit edges.
 - Develop: With imported dual-illuminant profiles in V2, previews and exports keep working as you fine-tune Custom white balance between nearby temperatures.
 - Develop: Zoomed previews update faster when masks with Local Noise fall entirely outside the preview area.
 - Develop: At 1:1, Color Smoothness adjusts faster on large photos, especially near the top of the frame.
@@ -38,6 +41,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: At 1:1, previews update faster while you adjust gradients, range masks and brush strokes with Auto Mask off.
 - Develop: In V2, bright colors retain more detail when you switch to a local camera profile without its own tone curve.
 - Develop: Turn on Adaptive Dehaze in V2 to add haze that varies with the brightness of the photo while preserving detail in bright areas.
+- Develop: On low-ISO photos in V2, strong Color noise reduction leaves less stray color along feathers against darker backgrounds.
+- Develop: Turn on Adaptive Dehaze in V2 to remove haze with less darkening in clear areas of the photo.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
@@ -52,6 +57,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On photos newly upgraded to V2, high Color noise reduction settings leave less of a color cast across neutral shadows near bright colors.
 - Develop: On photos newly upgraded to V2, increasing Color noise reduction above 25 produces smoother changes near edges at 1:1.
 - Develop: On photos newly upgraded to V2, the Linear profile keeps bright colors from changing abruptly as you adjust Highlights in sRGB.
+- Develop: On photos newly upgraded to V2, small brightness differences near an edge cause fewer sudden color shifts at the default Color noise reduction setting.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 

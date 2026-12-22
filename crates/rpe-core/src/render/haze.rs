@@ -2,6 +2,7 @@
 use super::*;
 mod field;
 mod mist;
+mod removal;
 use field::Field;
 use mist::Mist;
 
@@ -30,6 +31,17 @@ fn display_response(rgb: [f32; 3], strength: f32, mist: Option<Mist>) -> [f32; 3
     if let Some(mist) = mist.filter(|_| strength < 0.) {
         (target, gain) = mist.adjust(-strength, y, r.max(g).max(b), target, gain);
     }
+    let mut bounded = bounded_gain(rgb, y, target, gain);
+    if strength > 0. {
+        if let Some(removal) = mist.and_then(|m| m.removal) {
+            (target, bounded) = removal.adjust(rgb, y, strength, target, bounded);
+        }
+    }
+    rgb.map(|v| (target + (v - y) * bounded).clamp(0., 1.))
+}
+
+#[inline]
+fn bounded_gain(rgb: [f32; 3], y: f32, target: f32, gain: f32) -> f32 {
     // One common gain avoids shifting hue at the output boundary.
     let mut bounded = gain;
     for channel in rgb {
@@ -40,13 +52,14 @@ fn display_response(rgb: [f32; 3], strength: f32, mist: Option<Mist>) -> [f32; 3
             bounded = -target / d;
         }
     }
-    rgb.map(|v| (target + (v - y) * bounded).clamp(0., 1.))
+    bounded
 }
 
 fn measure(
     raw: &DecodedRaw,
     pipeline: &DisplayPipeline,
-    adding: bool,
+    scene: bool,
+    clearing: bool,
     head: &WorkingImage,
     cancel: Option<&AtomicBool>,
 ) -> Option<(Field, Option<Mist>)> {
@@ -65,7 +78,7 @@ fn measure(
         i * size / n + ((i + 1) * size / n - i * size / n).saturating_sub(block) / 2
     };
     let mut samples = vec![[0.; 3]; nx * ny];
-    let mut brightness = vec![0.; if adding { nx * ny } else { 0 }];
+    let mut brightness = vec![0.; if scene { nx * ny } else { 0 }];
     let row = |y: usize, pixels: &mut [[f32; 3]], light: &mut [f32]| {
         if is_cancelled(cancel) {
             return None;
@@ -92,7 +105,7 @@ fn measure(
     // Assign each sensor row a fixed slot. Scene statistics must not depend
     // on how the preview or export pool schedules its workers.
     let rows = samples.par_chunks_mut(nx).enumerate();
-    if adding {
+    if scene {
         rows.zip(brightness.par_chunks_mut(nx))
             .try_for_each(|((y, pixels), light)| row(y, pixels, light))?;
     } else {
@@ -104,8 +117,8 @@ fn measure(
         pipeline.working_space
     };
     let fit = || Field::fit(nx, ny, space.to_xyz_matrix()[1], &samples, cancel);
-    if adding {
-        let (field, mist) = rayon::join(fit, || Mist::fit(brightness));
+    if scene {
+        let (field, mist) = rayon::join(fit, || Mist::fit(brightness, clearing));
         Some((field?, Some(mist)))
     } else {
         Some((fit()?, None))
@@ -144,7 +157,14 @@ impl Pass {
                     .masks
                     .iter()
                     .any(|m| m.opacity > 0. && m.adjustments.dehaze < 0.));
-        let (field, mist) = measure(raw, pipeline, adding, head, cancel)?;
+        let clearing = settings.scene_dehaze
+            && settings.scene_haze
+            && (settings.dehaze > 0.
+                || settings
+                    .masks
+                    .iter()
+                    .any(|m| m.opacity > 0. && m.adjustments.dehaze > 0.));
+        let (field, mist) = measure(raw, pipeline, adding || clearing, clearing, head, cancel)?;
         Some(Some(Self {
             field,
             mist,

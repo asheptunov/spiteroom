@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 const HELP: &str = "Choose the starting colors and tones for this photo.";
 const IMPORT: &str = "Import DCP…";
+const HUE_HELP: &str = "Keep the profile’s hues when applying Camera tone.";
 const NO_STORE: &str = "Open a saved catalog to use local camera profiles.";
 const NO_INPUT: &str = "Check that the original RAW photo is available.";
 const SPACE_HELP: &str = "Keep a wider range of colors while editing. Turn off to edit in sRGB. Colors are mapped to sRGB before display and export.";
@@ -294,6 +295,17 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
                 let help =
                     "Use the brightness and contrast of Camera default with this profile’s colors.";
                 crate::v2::help(response, help);
+                if app.develop.working().dcp_camera_tone {
+                    let response = crate::v2::toggle(
+                        ui,
+                        &mut app.develop.working_mut().dcp_preserve_hue,
+                        "Preserve hue",
+                    );
+                    if response.changed() {
+                        app.stage_working(DevelopAction::Auto);
+                    }
+                    crate::v2::help(response, HUE_HELP);
+                }
             }
         }
     }

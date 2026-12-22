@@ -73,6 +73,7 @@ mod mask_preview;
 use manual::ManualNr;
 pub use mask_preview::{render_mask_preview, MaskPreview};
 mod output;
+mod profile_tone;
 pub use output::OutputTransform;
 pub use viewport::render_preview_pair;
 pub mod preview_nr;
@@ -1232,6 +1233,8 @@ struct ColorAdjust {
     vibrance_coeff: f32,
     /// Exponent on the per-pixel `(1 − current saturation)` vibrance weight.
     vibrance_weight: f32,
+    /// Distance from full saturation and weight at the power curve join.
+    vibrance_knee: Option<(f32, f32)>,
     /// Base-profile chroma gain (from [`Calibration::base_chroma`]).
     chroma_gain: f32,
     /// Base-profile chroma-by-luma gains ([`Calibration::chroma_by_luma`]).
@@ -1251,6 +1254,7 @@ impl ColorAdjust {
             chroma_gain,
             chroma_by_luma,
             s.process_version,
+            s.smooth_vibrance && crate::develop::supports_smooth_vibrance(s),
             calib,
         )
     }
@@ -1266,12 +1270,26 @@ impl ColorAdjust {
         chroma_gain: f32,
         chroma_by_luma: [f32; 4],
         version: ProcessVersion,
+        smooth: bool,
         calib: &Calibration,
     ) -> Option<ColorAdjust> {
         (saturation != 0.0 || vibrance != 0.0 || chroma_gain != 1.0 || chroma_by_luma != [1.0; 4])
             .then(|| {
                 let sat = saturation / 100.0;
-                let vib = vibrance / 100.0;
+                let gentle = smooth && vibrance > 0.;
+                // Start gently, then restore the full slider range above
+                // +50 without a change of slope at the midpoint. Widen the
+                // transition in step with gain to limit the slope near black.
+                let upper = ((vibrance - 50.) / 50.).clamp(0., 1.);
+                let bend = upper * upper;
+                let scale = 1. + 0.5 * bend;
+                let strength = if gentle {
+                    vibrance * ((2. / 3.) * scale)
+                } else {
+                    vibrance
+                };
+                let vib = strength / 100.0;
+                let exponent = calib.vibrance_sat_weight.max(0.0);
                 let saturation_factor = 1.0
                     + sat.signum()
                         * Calibration::signed(calib.saturation_scale, sat)
@@ -1289,11 +1307,30 @@ impl ColorAdjust {
                     vibrance_coeff: vib.signum()
                         * Calibration::signed(calib.vibrance_scale, vib)
                         * vib.abs(),
-                    vibrance_weight: calib.vibrance_sat_weight.max(0.0),
+                    vibrance_weight: exponent,
+                    vibrance_knee: gentle.then(|| {
+                        let knee: f32 = 0.16 * (1. + bend);
+                        (knee, knee.powf(exponent))
+                    }),
                     chroma_gain,
                     chroma_by_luma,
                 }
             })
+    }
+
+    // The original power curve has infinite slope as one channel reaches
+    // black for exponents below one. Match its value and first derivative
+    // at the join while bringing the weight smoothly to zero at full saturation.
+    #[inline]
+    fn vibrance_response(&self, rest: f32) -> f32 {
+        if let Some((knee, join)) = self.vibrance_knee {
+            if rest < knee {
+                let t = rest / knee;
+                let t2 = t * t;
+                return join * t * (1. + (1. - self.vibrance_weight) * 0.25 * (1. - t2 * t2));
+            }
+        }
+        rest.powf(self.vibrance_weight)
     }
 
     /// Scale chroma around luma. Vibrance is weighted by `(1 − current_sat)^w`
@@ -1312,7 +1349,7 @@ impl ColorAdjust {
             let mx = rgb[0].max(rgb[1]).max(rgb[2]);
             let mn = rgb[0].min(rgb[1]).min(rgb[2]);
             let cur_sat = if mx > 1e-4 { (mx - mn) / mx } else { 0.0 };
-            1.0 + self.vibrance_coeff * (1.0 - cur_sat).powf(self.vibrance_weight)
+            1.0 + self.vibrance_coeff * self.vibrance_response(1.0 - cur_sat)
         } else {
             1.0
         };
@@ -1626,6 +1663,7 @@ impl<'a> LocalPass<'a> {
             1.0 + calib.dehaze_chroma * dehaze,
             [1.0; 4],
             settings.process_version,
+            a.smooth_vibrance && crate::develop::supports_smooth_vibrance(settings),
             calib,
         );
         let sharpen = if settings.uses_float_sharpen() {
@@ -2394,6 +2432,7 @@ struct DisplayPipeline<'a> {
     shoulder: [f32; 2],
     smooth_camera_highlights: bool,
     smooth_linear_highlights: bool,
+    profile_tone: Option<profile_tone::HueCurve>,
     tone_lut: Option<[f32; TONE_LUT_SIZE]>,
     color_adjust: Option<ColorAdjust>,
     grade: Option<GradePass>,
@@ -2458,8 +2497,14 @@ impl<'a> DisplayPipeline<'a> {
         // The profile's own curve always wins, even for a hand-edited recipe.
         let camera_tone =
             settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
+        let mut profile_tone = None;
         if camera_tone {
-            look.tone = Some(MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve));
+            let curve = MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve);
+            if settings.process_version == ProcessVersion::V2 && settings.dcp_preserve_hue {
+                profile_tone = Some(profile_tone::HueCurve::new(&curve));
+            } else {
+                look.tone = Some(curve);
+            }
         }
         wb[0] *= look.wb_trim[0];
         wb[2] *= look.wb_trim[1];
@@ -2494,27 +2539,37 @@ impl<'a> DisplayPipeline<'a> {
             cam2rgb = color::mat3_mul(&[weights, weights, weights], &cam2rgb);
         }
         let slider_tone = ToneCurve::from_settings(settings, calib);
-        let tone_lut =
-            (look.tone.is_some() || slider_tone.is_some() || dehaze_amount != 0.0).then(|| {
+        let has_sliders = slider_tone.is_some() || dehaze_amount != 0.;
+        let adjust = |mut value: f32| {
+            if dehaze_amount != 0.0 {
+                value = if dehaze_amount > 0.0 {
+                    ((value - dehaze_amount) / (1.0 - dehaze_amount)).clamp(0.0, 1.0)
+                } else {
+                    value * (1.0 + dehaze_amount) - dehaze_amount
+                };
+                value = contrast_blend(value, calib.dehaze_contrast * dehaze);
+            }
+            if let Some(tone) = &slider_tone {
+                value = tone.apply(value);
+            }
+            value
+        };
+        let tone_lut = if let Some(curve) = &mut profile_tone {
+            if has_sliders {
+                curve.compose(adjust);
+            }
+            None
+        } else {
+            (look.tone.is_some() || has_sliders).then(|| {
                 std::array::from_fn(|i| {
                     let mut value = i as f32 / (TONE_LUT_SIZE - 1) as f32;
                     if let Some(spline) = &look.tone {
                         value = spline.eval(value).clamp(0.0, 1.0);
                     }
-                    if dehaze_amount != 0.0 {
-                        value = if dehaze_amount > 0.0 {
-                            ((value - dehaze_amount) / (1.0 - dehaze_amount)).clamp(0.0, 1.0)
-                        } else {
-                            value * (1.0 + dehaze_amount) - dehaze_amount
-                        };
-                        value = contrast_blend(value, calib.dehaze_contrast * dehaze);
-                    }
-                    if let Some(tone) = &slider_tone {
-                        value = tone.apply(value);
-                    }
-                    value
+                    adjust(value)
                 })
-            });
+            })
+        };
         let color_adjust =
             ColorAdjust::from_settings(settings, base_chroma, look.chroma_by_luma, calib);
         Ok(DisplayPipeline {
@@ -2531,6 +2586,7 @@ impl<'a> DisplayPipeline<'a> {
                 && settings.smooth_linear_highlights
                 && settings.profile == Profile::Linear
                 && working_space == color::WorkingSpace::LinearSrgb,
+            profile_tone,
             tone_lut,
             color_adjust,
             grade: GradePass::from_grade(&settings.color_grade),
@@ -2596,7 +2652,11 @@ impl<'a> DisplayPipeline<'a> {
     }
     #[inline]
     fn adjust(&self, mut display: [f32; 3]) -> [f32; 3] {
-        if let Some(lut) = &self.tone_lut {
+        // Only the base profile curve preserves hue. The user's Dehaze,
+        // Contrast and other tone controls still apply independently afterward.
+        if let Some(curve) = &self.profile_tone {
+            display = curve.apply(display);
+        } else if let Some(lut) = &self.tone_lut {
             for channel in &mut display {
                 *channel = lut[(*channel * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
             }
@@ -3124,3 +3184,7 @@ mod tests;
 #[cfg(test)]
 #[path = "render/local_noise_tests.rs"]
 mod local_noise_tests;
+
+#[cfg(test)]
+#[path = "render/vibrance_tests.rs"]
+mod vibrance_tests;

@@ -16,19 +16,21 @@ from 0 to +100. The foreground should get brighter without darkening
 fine detail in bright areas. Try the same adjustment with Shadows in
 a mask. Check at 1:1 with sharpening off to isolate the tone response.
 
-Newly enabled edits also keep the two adjustments separate when both
-sliders are negative. Single-slider adjustments and combinations
-with opposite signs keep their previous response.
+Next, set **Highlights** to −100 and raise **Shadows**. Try lowering
+Highlights with Shadows at +100. On newly enabled edits, a slider can
+have little effect at a bright or dark edge, but the local gain should
+no longer move in the opposite direction. Near white, moving one slider
+alone can also change edge brightness slightly or soften some detail.
 Highlight reconstruction, clipping, sharpening and masking can still
 affect individual channels.
 
 ### Reduce highlight casts
 
 If white clouds or reflections turn pink or green, enable **Adaptive tone**
-on a V2 photo and turn on **Reduce highlight casts**. For older Adaptive
-tone edits, turn Adaptive tone off and back on to see the option. This
-updates the tone response, so compare the result with the previous edit
-in History.
+on a V2 photo and turn on **Reduce highlight casts**. If the option is
+missing, turn Adaptive tone off and back on. This updates the tone
+response and clears the cast setting, so compare the result with the
+previous edit in History.
 
 By default, lowering Highlights gradually restores clipped colors using
 nearby samples. Reduce highlight casts uses the camera's original white
@@ -142,8 +144,7 @@ When **Highlights** is negative and **Shadows** is positive, freshly enabled
 Adaptive tone reduces the compression where the adjustments overlap. This
 helps preserve fine texture in the middle of the range. Bright areas can stay
 brighter and some lifted shadows can look darker than in earlier edits. The
-deepest shadows keep their full lift and true black stays black. Moving just
-one slider keeps the same scene gain.
+deepest shadows keep their full lift and true black stays black.
 
 Where masks overlap, the renderer now adds up Highlights and Shadows
 before it applies the tone curve. For example, two masks with Highlights
@@ -166,8 +167,9 @@ To protect backlit subjects, this interaction fades as the top of the
 measured range approaches white. The renderer estimates headroom from
 the 90th percentile and the file's baseline exposure, except in Linear,
 which ignores that tag. The interaction has full strength with at least
-1.2 stops of headroom. At white and above, both sliders keep their
-previous reach. This estimate is independent of the Exposure slider.
+1.2 stops of headroom. At white and above, the full combination of
+Highlights −100 and Shadows +100 keeps its previous reach. This estimate
+is independent of the Exposure slider.
 The profile stage still applies file compensation only once.
 
 X-Trans reconstruction and pre-denoise evidence stay the same as in

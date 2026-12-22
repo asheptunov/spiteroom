@@ -107,8 +107,12 @@ fn positive_and_signed_camera_fields_cross_radius_and_guard_boundaries_smoothly(
         let p = DenoisePlanes::build((0, 0, w, h), [1., 1.], &c, field, None).unwrap();
         let mut edit = DevelopSettings::default();
         edit.upgrade_process();
-        for s in [0., 50., 100.] {
+        for (s, revised) in [0., 50., 100.]
+            .into_iter()
+            .flat_map(|s| [(s, false), (s, true)])
+        {
             edit.color_smoothness = s;
+            edit.smooth_edge_support = revised;
             let draw = |color: f32, smooth: bool| {
                 let mut t = ChromaTuning::new(&edit, None);
                 t.filter.smooth = smooth;
@@ -127,7 +131,11 @@ fn positive_and_signed_camera_fields_cross_radius_and_guard_boundaries_smoothly(
                 }
                 out
             };
-            assert_eq!(draw(25., false), draw(25., true));
+            // The first fractional-radius revision retained the integer
+            // result at 25. The new one changes the edge blend there.
+            if !revised {
+                assert_eq!(draw(25., false), draw(25., true));
+            }
             let peak = |color: f32, smooth: bool| {
                 let a = draw((color - 0.001).max(25.), smooth);
                 let b = draw(color + 0.001, smooth);

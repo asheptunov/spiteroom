@@ -87,6 +87,7 @@ fn replay_preserves_prior_noise_response_on_the_same_head() {
         Rev::LocalContrastV4,
         Rev::LocalContrastV5,
         Rev::LocalContrastV6,
+        Rev::LocalContrastV7,
     ] {
         let saved = cloud_edit(rev, 25.);
         let prior = cpu.render(&plate, &saved, &params).unwrap().image;
@@ -99,7 +100,7 @@ fn replay_preserves_prior_noise_response_on_the_same_head() {
         let mut fresh = loaded.clone();
         fresh.set_adaptive_tone(false);
         fresh.set_adaptive_tone(true);
-        assert_eq!(fresh.adaptive_tone_version, Rev::LocalContrastV7);
+        assert_eq!(fresh.adaptive_tone_version, Rev::LocalContrastV8);
         let stopped = AtomicBool::new(true);
         assert!(cpu
             .render_working(&head, &plate, &fresh, Some(&stopped))
@@ -114,6 +115,7 @@ fn replay_preserves_prior_noise_response_on_the_same_head() {
                     | Rev::LocalContrastV4
                     | Rev::LocalContrastV5
                     | Rev::LocalContrastV6
+                    | Rev::LocalContrastV7
             )
         );
         assert_eq!(render(&loaded), prior);

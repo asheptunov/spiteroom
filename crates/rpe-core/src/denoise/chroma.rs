@@ -1,5 +1,7 @@
 //! Preserve color boundaries that the V1 luminance guide cannot see.
 
+#[path = "light_ranges.rs"]
+mod light_ranges;
 #[path = "light_step.rs"]
 mod light_step;
 
@@ -14,6 +16,8 @@ pub(crate) struct Tuning {
     pub variance: f32,
     pub smoothness: f32,
     pub filter: ColorFilter,
+    limit_edge_tint: bool,
+    smooth_edge_support: bool,
     protect_fringes: bool,
     protect_points: bool,
 }
@@ -32,6 +36,8 @@ impl Tuning {
         Self {
             variance: (-2. * normalize(settings.color_detail)).exp2(),
             smoothness: normalize(settings.color_smoothness),
+            limit_edge_tint: settings.limit_edge_tint,
+            smooth_edge_support: settings.smooth_edge_support,
             filter: ColorFilter {
                 limit_spread: settings.process_version == ProcessVersion::V2
                     && settings.limit_color_spread,
@@ -115,9 +121,12 @@ impl Tuning {
 }
 
 pub(super) struct EdgeGuard {
+    ranges: Option<Box<light_ranges::LightRanges>>,
     pub(super) xtrans_grid: Option<super::xtrans::Grid>,
     sensitivity: f32,
     fade: f32,
+    tint_strength: f32,
+    smooth_edge_support: bool,
     // Only non-neutral Smoothness needs another pair for the Color 25 anchor.
     anchor: Option<Pair>,
     protect_fringes: bool,
@@ -141,9 +150,19 @@ impl DenoiseApply<'_> {
             guard.protect_fringes = tuning.protect_fringes;
             guard.protect_points = tuning.protect_points;
             if tuning.filter.smooth {
+                guard.smooth_edge_support = tuning.smooth_edge_support;
                 // Transition over approximately one default radius step.
                 guard.fade = ((pass.color_amount - 25.) / 8.).clamp(0., 1.);
-                if guard.fade > 0. && guard.fade < 1. && tuning.smoothness != 0. {
+                if tuning.limit_edge_tint {
+                    // Only trust a local color estimate on sufficiently clean samples.
+                    guard.tint_strength =
+                        guard.fade * (1. - crate::render::smoothstep(2., 8., guard.sensitivity));
+                }
+                if !guard.smooth_edge_support
+                    && guard.fade > 0.
+                    && guard.fade < 1.
+                    && tuning.smoothness != 0.
+                {
                     let p = pass.planes;
                     guard.anchor = Some(tuning.blend_scales(
                         p,
@@ -175,9 +194,12 @@ impl DenoiseApply<'_> {
     pub(crate) fn protect_color_edges(mut self, iso: Option<u32>) -> Self {
         let sensitivity = (iso.unwrap_or(400) as f32 / 100.).clamp(1., 64.);
         self.edge_guard = Some(EdgeGuard {
+            ranges: None,
             xtrans_grid: None,
             sensitivity,
             fade: 0.,
+            tint_strength: 0.,
+            smooth_edge_support: false,
             anchor: None,
             protect_fringes: false,
             protect_points: false,
@@ -202,6 +224,11 @@ impl EdgeGuard {
     ) -> f32 {
         let power = cr * cr + cb * cb;
         if l <= 0.025 || power <= 9. * var || ix < 3 || iy < 3 || ix + 3 >= p.qw || iy + 3 >= p.qh {
+            return 0.;
+        }
+        // A single bright neighbor rules out a point. Most samples fail
+        // this cheaper bound before reading the rest of the ring.
+        if l - p.y[iy * p.qw + ix - 3] <= 0.25 * l + 0.02 {
             return 0.;
         }
         let mut surround = 0.0_f32;

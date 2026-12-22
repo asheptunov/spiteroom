@@ -180,8 +180,9 @@ fn profile_mapping_follows_local_adjustments_in_preview_and_zoom() {
     let mut mask = Mask::from_geometry(MaskGeometry::raster_from_coverage(2, 2, &[0., 1., 0., 1.]));
     mask.adjustments.exposure = -0.5;
     edit.masks.push(mask);
-    for tone in [true, false] {
+    for (tone, preserve) in [(true, false), (false, false), (true, true), (false, true)] {
         edit.dcp_camera_tone = tone;
+        edit.dcp_preserve_hue = preserve;
         let saved = DevelopSettings::from_json(&edit.to_json().unwrap()).unwrap();
         for downsample in [1, 2] {
             let params = RenderParams {
@@ -192,6 +193,12 @@ fn profile_mapping_follows_local_adjustments_in_preview_and_zoom() {
                 .working_image_for_settings(&raw, &params, &edit, None)
                 .unwrap();
             let full = cpu.render(&raw, &edit, &params).unwrap().image;
+            if preserve {
+                let mut old = edit.clone();
+                old.dcp_preserve_hue = false;
+                let previous = cpu.render(&raw, &old, &params).unwrap().image;
+                assert_eq!(full != previous, tone);
+            }
             assert_eq!(cpu.render_working(&head, &raw, &saved, None).unwrap(), full);
             let region = RenderParams {
                 downsample,

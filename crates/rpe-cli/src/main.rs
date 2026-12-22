@@ -259,6 +259,9 @@ enum DevelopAction {
         /// Use Camera default brightness and contrast with a V2 local profile that has no tone curve.
         #[arg(long)]
         camera_tone: Option<bool>,
+        /// Preserve the profile’s hues when applying Camera tone. Enabling this also turns on Camera tone.
+        #[arg(long)]
+        preserve_profile_hue: Option<bool>,
         /// Use V2 for this edit. The first use updates the catalog after a backup.
         #[arg(long)]
         upgrade_v2: bool,
@@ -948,6 +951,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             profile,
             dcp,
             camera_tone,
+            preserve_profile_hue,
             upgrade_v2,
             v2,
             exposure,
@@ -996,6 +1000,13 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
                 d.set_profile(p);
             }
             v2.apply(&mut d)?;
+            let camera_tone = match (preserve_profile_hue, camera_tone) {
+                (Some(true), Some(false)) => {
+                    anyhow::bail!("Turn on Camera tone to preserve profile hues.")
+                }
+                (Some(true), _) => Some(true),
+                _ => camera_tone,
+            };
             if dcp.is_some() || camera_tone == Some(true) {
                 if d.process_version != rpe_core::ProcessVersion::V2 {
                     anyhow::bail!(
@@ -1019,6 +1030,9 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             } else if camera_tone == Some(false) {
                 // Turning it off must work with an offline RAW or missing profile.
                 d.dcp_camera_tone = false;
+            }
+            if let Some(enabled) = preserve_profile_hue {
+                d.dcp_preserve_hue = enabled;
             }
             if let Some(v) = exposure {
                 d.exposure = v;
@@ -1292,6 +1306,9 @@ fn print_develop(d: &DevelopSettings) {
         println!("  profile       : {}", d.profile);
         if d.dcp_camera_tone && matches!(d.profile, Profile::Dcp(_)) {
             println!("  camera tone   : on");
+            if d.dcp_preserve_hue {
+                println!("  preserve hue  : on");
+            }
         }
     }
     match d.white_balance {

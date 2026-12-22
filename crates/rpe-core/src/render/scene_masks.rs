@@ -2,14 +2,10 @@
 //! Measure mask ranges on the global render, then blend the jointly
 //! covered regions at feathered edges. Older edits add differences in display color.
 use super::super::LocalPass;
-use super::{smoothstep, AtomicBool, DecodedRaw, DevelopSettings, Mapping, Revision, WorkingImage};
+use super::{smoothstep, AtomicBool, DecodedRaw, DevelopSettings, Mapping, WorkingImage};
 
 pub(in crate::render) fn combine_masks(settings: &DevelopSettings) -> bool {
-    settings.uses_adaptive_tone()
-        && matches!(
-            settings.adaptive_tone_version,
-            Revision::LocalContrastV6 | Revision::LocalContrastV7 | Revision::FixedRecovery
-        )
+    settings.uses_adaptive_tone() && settings.adaptive_tone_version.combines_masks()
 }
 
 pub(in crate::render) struct MaskTone<'a, 'b> {

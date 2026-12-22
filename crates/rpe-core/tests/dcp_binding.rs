@@ -97,18 +97,23 @@ fn camera_tone_round_trips_with_the_profile_and_defaults_off() {
     let mut settings = edit();
     let old = settings.to_json().unwrap();
     assert!(!old.contains("dcp_camera_tone"));
+    assert!(!old.contains("dcp_preserve_hue"));
+    assert!(!DevelopSettings::from_json(&old).unwrap().dcp_preserve_hue);
     assert!(!old.contains("dcp_highlights"));
     assert!(!DevelopSettings::from_json(&old).unwrap().dcp_highlights);
     assert!(!DevelopSettings::from_json(&old).unwrap().dcp_camera_tone);
     settings.dcp_camera_tone = true;
+    settings.dcp_preserve_hue = true;
     assert_eq!(
         DevelopSettings::from_json(&settings.to_json().unwrap()).unwrap(),
         settings
     );
     settings.set_profile(Profile::Dcp(id()));
+    assert!(settings.dcp_preserve_hue);
     assert!(settings.dcp_camera_tone);
     assert!(!settings.dcp_highlights);
     settings.set_profile(Profile::Camera);
+    assert!(!settings.dcp_preserve_hue);
     assert!(!settings.dcp_camera_tone);
     settings.set_profile(Profile::Dcp(id()));
     assert!(settings.dcp_highlights);
@@ -117,7 +122,9 @@ fn camera_tone_round_trips_with_the_profile_and_defaults_off() {
         settings
     );
     settings.dcp_camera_tone = true;
+    settings.dcp_preserve_hue = true;
     settings.reset();
+    assert!(!settings.dcp_preserve_hue);
     assert!(!settings.dcp_highlights);
     assert!(!settings.dcp_camera_tone);
     assert_eq!(settings.process_version, ProcessVersion::V2);
@@ -180,6 +187,7 @@ fn an_embedded_curve_or_builtin_profile_always_ignores_camera_tone() {
         s.exposure = 3.;
         let before = cpu.render(&raw, &s, &params).unwrap().image;
         s.dcp_camera_tone = true;
+        s.dcp_preserve_hue = true;
         s.dcp_highlights = true;
         assert_eq!(cpu.render(&raw, &s, &params).unwrap().image, before);
     }
@@ -193,6 +201,7 @@ fn an_embedded_curve_or_builtin_profile_always_ignores_camera_tone() {
             };
             let before = cpu.render(&raw, &s, &params).unwrap().image;
             s.dcp_camera_tone = true;
+            s.dcp_preserve_hue = true;
             assert_eq!(cpu.render(&raw, &s, &params).unwrap().image, before);
         }
     }

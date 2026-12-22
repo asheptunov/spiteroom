@@ -188,9 +188,21 @@ near high-contrast edges. Try the same steps with **Color Smoothness**
 at 0 and 100, and with a mask covering the edge. Sharp color transitions
 can still change visibly in a single step.
 
-Previously saved V2 edits keep their Color response, including after a
-reset or pasting settings. The new adjustment leaves Color at 25 and
-below unchanged.
+Earlier V2 edits with stepped Color settings keep those steps, even
+after resetting the photo. Edits with continuous Color settings keep
+their saved appearance until you adjust Color noise reduction or Local
+Noise. New V2 upgrades use the latest filter immediately.
+
+To check edge color on a low-ISO photo, compare Color at 25 and 60 with
+Luminance at 35 and AI Denoise off. At 60, inspect fine feathers or hair
+against a darker background. At strong settings the filter checks the
+color of nearby pixels on the same side of the edge to reduce stray tint.
+
+For a newly upgraded photo, also check Color at 20, 25 and 26 with
+Luminance at 0. Compare neighboring pixels along a bright edge at 1:1.
+Small differences in brightness should produce fewer abrupt color
+changes. Existing V2 photos keep their earlier edge response at Color
+25, even when you adjust Color or paste noise reduction settings.
 
 [LightCraft's Color filter notes](https://github.com/storytold/lightcraft/blob/main/docs/nr-color-joint.md)
 describe estimating noise at several spacings and checking brightness and

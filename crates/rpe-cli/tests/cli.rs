@@ -182,6 +182,22 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("--upgrade-v2"));
+    set()
+        .args(["--smooth-vibrance", "true"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--upgrade-v2"));
+    set()
+        .args([
+            "--upgrade-v2",
+            "--profile",
+            "linear",
+            "--smooth-vibrance",
+            "true",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--profile camera"));
     for value in ["-1", "101", "NaN", "inf"] {
         set()
             .args(["--upgrade-v2", "--color-detail", value])
@@ -195,6 +211,8 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
             "--adaptive-tone",
             "true",
             "--recover-fine-detail",
+            "true",
+            "--smooth-vibrance",
             "true",
             "--adaptive-dehaze",
             "true",
@@ -217,11 +235,13 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().uses_local_tone());
     assert_eq!(
         settings().adaptive_tone_version,
-        rpe_core::AdaptiveToneVersion::LocalContrastV7
+        rpe_core::AdaptiveToneVersion::LocalContrastV8
     );
     expected.edge_demosaic = true;
     rpe_core::develop::set_spatial_dehaze(&mut expected, true);
     assert!(settings().scene_haze);
+    assert!(settings().scene_dehaze);
+    expected.smooth_vibrance = true;
     expected.float_sharpen = true;
     expected.luma_detail = 0.;
     expected.luma_contrast = 12.5;
@@ -240,6 +260,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().sharpen_before_output);
     assert!(settings().limit_color_spread);
     assert!(settings().smooth_color_steps);
+    assert!(settings().limit_edge_tint);
     assert!(settings().normalize_short_neutral);
     assert!(settings().profile_xy_white);
     assert_eq!(settings(), expected);
@@ -247,6 +268,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .args(["develop", "show", &id.to_string()])
         .assert()
         .success()
+        .stdout(predicate::str::contains("Smooth Vibrance on"))
         .stdout(predicate::str::contains("Recover fine detail on"))
         .stdout(predicate::str::contains("Luminance Contrast 12.5"))
         .stdout(predicate::str::contains("Color Smoothness 100"));
@@ -257,6 +279,10 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .stdout(predicate::str::contains("Reduce highlight casts on"));
     let mut full = expected.clone();
     assert!(full.set_fixed_recovery(true));
+    assert_eq!(
+        full.adaptive_tone_version,
+        rpe_core::AdaptiveToneVersion::FixedRecoveryV8
+    );
     assert_eq!(settings(), full);
     set()
         .args(["--reduce-highlight-casts", "false"])
@@ -282,6 +308,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     expected.sharpen_before_output = false;
     expected.limit_color_spread = false;
     expected.smooth_color_steps = false;
+    expected.limit_edge_tint = false;
     expected.normalize_short_neutral = false;
     expected.profile_xy_white = false;
     for revision in [
@@ -291,6 +318,8 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         Rev::LocalContrastV4,
         Rev::LocalContrastV5,
         Rev::LocalContrastV6,
+        Rev::LocalContrastV7,
+        Rev::FixedRecovery,
     ] {
         expected.exposure = 0.;
         expected.adaptive_tone_version = revision;
@@ -300,11 +329,28 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
             cat.commit_develop(version, &expected, rpe_catalog::DevelopAction::Auto)
                 .unwrap();
         }
-        set()
-            .args(["--reduce-highlight-casts", "true"])
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains("older adjustment"));
+        if matches!(revision, Rev::LocalContrastV7 | Rev::FixedRecovery) {
+            for enabled in [true, false, revision == Rev::FixedRecovery] {
+                set()
+                    .args(["--reduce-highlight-casts", &enabled.to_string()])
+                    .assert()
+                    .success();
+                assert_eq!(
+                    settings().adaptive_tone_version,
+                    if enabled {
+                        Rev::FixedRecovery
+                    } else {
+                        Rev::LocalContrastV7
+                    }
+                );
+            }
+        } else {
+            set()
+                .args(["--reduce-highlight-casts", "true"])
+                .assert()
+                .failure()
+                .stderr(predicate::str::contains("older adjustment"));
+        }
         assert_eq!(settings(), expected);
         set()
             .args([
@@ -336,6 +382,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(!settings().sharpen_before_output);
     assert!(!settings().limit_color_spread);
     assert!(!settings().smooth_color_steps);
+    assert!(!settings().limit_edge_tint);
     assert!(!settings().normalize_short_neutral);
     assert!(!settings().profile_xy_white);
 }

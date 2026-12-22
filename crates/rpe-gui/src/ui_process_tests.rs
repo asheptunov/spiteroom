@@ -49,6 +49,84 @@ fn cancel_when_opener_lens_has_closed() {
 }
 
 #[test]
+fn smooth_vibrance_is_an_independent_camera_choice_for_photo_and_mask() {
+    for (gallery, theme) in [
+        (false, egui::Theme::Light),
+        (true, egui::Theme::Dark),
+        (true, egui::Theme::Light),
+        (false, egui::Theme::Dark),
+    ] {
+        for local in [false, true] {
+            let (mut app, _) = app_in_develop();
+            if local {
+                app.enter_mask_mode();
+                app.add_brush_mask();
+            }
+            let mut h = Harness::new_ui_state(
+                move |ui, app: &mut RpeApp| {
+                    if local {
+                        if app.masking_local_adjustments(ui, 0, false, "Color adjustments") {
+                            app.stage_working(rpe_catalog::DevelopAction::Mask);
+                        }
+                    } else if app.color_controls(ui, false) {
+                        app.stage_working(rpe_catalog::DevelopAction::Auto);
+                    }
+                    app.record_history(ui.ctx());
+                },
+                app,
+            );
+            crate::v2::enable(&h.ctx, gallery);
+            h.ctx.set_theme(theme);
+            h.set_size(egui::vec2(265., 640.));
+            h.run();
+            let label = "Smooth Vibrance";
+            assert!(h.query_by_label(label).is_none());
+            let app = h.state_mut();
+            let edit = app.develop.working_mut();
+            edit.upgrade_process();
+            edit.set_profile(rpe_core::Profile::Linear);
+            app.commit_edit();
+            h.run();
+            assert!(h.query_by_label(label).is_none());
+            let app = h.state_mut();
+            let edit = app.develop.working_mut();
+            edit.set_profile(rpe_core::Profile::Camera);
+            if local {
+                edit.masks[0].adjustments.vibrance = 50.;
+            } else {
+                edit.vibrance = 50.;
+            }
+            app.commit_edit();
+            h.run();
+            let before = h.state().develop.working().clone();
+            let control = h.get_by_label(label);
+            assert!(control.rect().right() <= 265.);
+            control.focus();
+            h.run();
+            assert!(h.query_by_label(VIBRANCE_HELP).is_some());
+            h.key_press(egui::Key::Space);
+            h.run();
+            let mut expected = before.clone();
+            if local {
+                expected.masks[0].adjustments.smooth_vibrance = true;
+            } else {
+                expected.smooth_vibrance = true;
+            }
+            assert_eq!(h.state().develop.working(), &expected);
+            h.state_mut().undo();
+            h.run();
+            assert_eq!(h.state().develop.working(), &before);
+            h.state_mut().redo();
+            h.run();
+            assert_eq!(h.state().develop.working(), &expected);
+            h.get_by_label(label).click();
+            h.run();
+            assert_eq!(h.state().develop.working(), &before);
+        }
+    }
+}
+
+#[test]
 fn adaptive_dehaze_is_keyboard_accessible_and_undoable_in_v2() {
     let (app, _) = app_in_develop();
     let mut h = Harness::new_ui_state(
@@ -72,9 +150,11 @@ fn adaptive_dehaze_is_keyboard_accessible_and_undoable_in_v2() {
     h.run();
     assert!(h.state().develop.working().uses_spatial_dehaze());
     assert!(h.state().develop.working().scene_haze);
+    assert!(h.state().develop.working().scene_dehaze);
     h.state_mut().undo();
     assert!(!h.state().develop.working().uses_spatial_dehaze());
     assert!(!h.state().develop.working().scene_haze);
+    assert!(!h.state().develop.working().scene_dehaze);
     assert_eq!(
         h.state().develop.working().process_version,
         ProcessVersion::V2

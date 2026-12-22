@@ -201,6 +201,27 @@ def report(rows, group_by=()):
     return int(bool(rejected))
 
 
+def check_de76(rows, engines):
+    """Require each candidate to match or improve on the first engine per photo."""
+    scores = defaultdict(dict)
+    for row in rows:
+        photo = scores[row["id"]]
+        if row.get("group") == "all" and row["status"] == "ok":
+            photo[row["engine"]] = row["de76"]
+    failed = False
+    baseline = engines[0].name
+    for key, photo in sorted(scores.items()):
+        for candidate in engines[1:]:
+            name = candidate.name
+            if baseline not in photo or name not in photo:
+                failed = True  # The normal report explains rejected inputs.
+            elif not photo[name] <= photo[baseline]:
+                print(f"{key} {name} de76 {photo[name]:.6f} exceeds "
+                      f"{baseline} {photo[baseline]:.6f}", file=sys.stderr)
+                failed = True
+    return int(failed or not scores)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -217,14 +238,18 @@ def main():
                         help="try a validated lens map from RAW/*.DNG if normal registration fails")
     parser.add_argument("--shared-geometry", action="store_true",
                         help="verify identical engine framing and sample with the first engine's mapping")
+    parser.add_argument("--check-de76", action="store_true",
+                        help="use shared geometry and fail if any photo has higher mean "
+                             "Delta E 76 than the first engine")
     args = parser.parse_args()
     try:
+        shared = args.shared_geometry or args.check_de76
         group_by = tuple(dict.fromkeys(args.group_by or ()))
         rows = list(measure(args.root, args.engine, args.id, args.reference,
                             split=args.split, group_by=group_by, dng_geometry=args.dng_geometry,
-                            shared_geometry=args.shared_geometry))
+                            shared_geometry=shared))
         print("Lightroom reference", args.reference)
-        if args.shared_geometry:
+        if shared:
             print("Geometry control", args.engine[0].name)
         if args.csv:
             with args.csv.open("x", encoding="utf-8", newline="") as stream:
@@ -232,7 +257,10 @@ def main():
                 writer = csv.DictWriter(stream, fieldnames=fields)
                 writer.writeheader()
                 writer.writerows(rows)
-        return report(rows, group_by)
+        status = report(rows, group_by)
+        if args.check_de76:
+            return check_de76(rows, args.engine) or status
+        return status
     except (OSError, ValueError, csv.Error, SyntaxError) as exc:
         parser.error(str(exc))
 

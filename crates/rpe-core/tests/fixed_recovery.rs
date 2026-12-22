@@ -9,7 +9,7 @@ fn adaptive() -> DevelopSettings {
     let mut edit = DevelopSettings::default();
     assert!(edit.upgrade_process());
     edit.set_adaptive_tone(true);
-    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV7);
+    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV8);
     edit
 }
 
@@ -43,7 +43,7 @@ fn repair_is_explicit_and_only_available_for_current_adaptive_tone() {
     assert_eq!(edit.to_json().unwrap(), original);
     assert!(edit.set_fixed_recovery(true));
     let saved = edit.to_json().unwrap();
-    assert!(saved.contains("\"adaptive_tone_version\":\"fixed_recovery\""));
+    assert!(saved.contains("\"adaptive_tone_version\":\"fixed_recovery_v8\""));
     let mut replay = DevelopSettings::from_json(&saved).unwrap();
     assert_eq!(edit, replay);
     assert!(replay.set_fixed_recovery(true));
@@ -71,6 +71,36 @@ fn repair_is_explicit_and_only_available_for_current_adaptive_tone() {
     assert_eq!(edit.adaptive_tone_version, Rev::Global);
     edit.set_adaptive_tone(true);
     assert_eq!(edit.to_json().unwrap(), original);
+}
+
+#[test]
+fn changing_cast_correction_preserves_the_saved_tone_family() {
+    for (normal, fixed, tag) in [
+        (Rev::LocalContrastV7, Rev::FixedRecovery, "fixed_recovery"),
+        (
+            Rev::LocalContrastV8,
+            Rev::FixedRecoveryV8,
+            "fixed_recovery_v8",
+        ),
+    ] {
+        let mut edit = adaptive();
+        edit.adaptive_tone_version = normal;
+        let original = edit.to_json().unwrap();
+        edit.set_adaptive_tone(true);
+        assert!(edit.set_fixed_recovery(true));
+        assert_eq!(edit.adaptive_tone_version, fixed);
+        let saved = edit.to_json().unwrap();
+        assert!(saved.contains(&format!("\"adaptive_tone_version\":\"{tag}\"")));
+        let mut replay = DevelopSettings::from_json(&saved).unwrap();
+        replay.set_adaptive_tone(true);
+        assert!(uses_fixed_recovery(&replay));
+        assert_eq!(replay, edit);
+        assert!(replay.set_fixed_recovery(false));
+        assert_eq!(replay.to_json().unwrap(), original);
+        replay.set_adaptive_tone(false);
+        replay.set_adaptive_tone(true);
+        assert_eq!(replay.adaptive_tone_version, Rev::LocalContrastV8);
+    }
 }
 
 fn chart(cfa: &str, w: usize, h: usize, signal: impl Fn(usize) -> [f32; 3]) -> DecodedRaw {
@@ -119,6 +149,69 @@ fn sample(frame: &RenderedImage, x: usize, y: usize) -> [u8; 3] {
 
 fn luma([r, g, b]: [u8; 3]) -> f32 {
     0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)
+}
+
+#[test]
+fn proportional_mask_edits_match_the_global_controls_in_both_cast_modes() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let mut raw = chart(pattern, 240, 72, |x| {
+            let v = if x < 48 {
+                0.006
+            } else if x >= 192 {
+                0.6
+            } else if x % 12 < 6 {
+                0.18
+            } else {
+                0.12
+            };
+            [v; 3]
+        });
+        raw.dng_baseline_ev = Some(2.);
+        let mut edit = adaptive();
+        edit.exposure = -2.;
+        for downsample in [1, 3] {
+            let params = RenderParams {
+                downsample,
+                region: None,
+            };
+            let head = cpu
+                .working_image_for_settings(&raw, &params, &edit, None)
+                .unwrap();
+            for fixed in [false, true] {
+                assert!(edit.set_fixed_recovery(fixed));
+                for (h, s) in [
+                    (-100., 42.),
+                    (0., 100.),
+                    (-100., 0.),
+                    (50., 100.),
+                    (-100., -60.),
+                ] {
+                    let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+                        min: [0.; 2],
+                        max: [1.; 2],
+                        feather: 0.,
+                    });
+                    mask.components[0].anchor = Some(Default::default());
+                    mask.adjustments.highlights = h;
+                    mask.adjustments.shadows = s;
+                    mask.opacity = 0.5;
+                    let local = DevelopSettings {
+                        masks: vec![mask],
+                        ..edit.clone()
+                    };
+                    let global = DevelopSettings {
+                        highlights: h * 0.5,
+                        shadows: s * 0.5,
+                        ..edit.clone()
+                    };
+                    let expected = cpu.render(&raw, &global, &params).unwrap().image;
+                    let actual = cpu.render_working(&head, &raw, &local, None).unwrap();
+                    assert!(actual == expected, "{pattern} {downsample} {fixed} {h} {s}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -212,7 +305,7 @@ fn ai_plate_uses_raw_clipping_evidence_for_preview_and_export() {
 }
 
 #[test]
-fn genuine_colors_without_recovery_evidence_keep_v7_rendering() {
+fn genuine_colors_without_recovery_evidence_keep_the_same_tone() {
     let cpu = CpuRenderer::default();
     let mut edit = adaptive();
     edit.smooth_camera_highlights = false;
@@ -222,12 +315,15 @@ fn genuine_colors_without_recovery_evidence_keep_v7_rendering() {
             .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
             .unwrap();
         let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
-        for h in [-75., 0., 75.] {
-            edit.highlights = h;
-            let expected = render(&edit);
-            assert!(edit.set_fixed_recovery(true));
-            assert!(render(&edit) == expected);
-            assert!(edit.set_fixed_recovery(false));
+        for version in [Rev::LocalContrastV7, Rev::LocalContrastV8] {
+            edit.adaptive_tone_version = version;
+            for h in [-75., 0., 75.] {
+                edit.highlights = h;
+                let expected = render(&edit);
+                assert!(edit.set_fixed_recovery(true));
+                assert!(render(&edit) == expected);
+                assert!(edit.set_fixed_recovery(false));
+            }
         }
     }
 }

@@ -92,6 +92,13 @@ fn process_toggle(
     response.on_hover_text(help).changed()
 }
 
+const VIBRANCE_HELP: &str =
+    "Increase Vibrance more gently to protect strong colors. Applies above zero.";
+
+pub(crate) fn smooth_vibrance(ui: &mut Ui, enabled: &mut bool) -> bool {
+    v2::help(v2::toggle(ui, enabled, "Smooth Vibrance"), VIBRANCE_HELP).changed()
+}
+
 pub(crate) fn precision_sharpening(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
     process_toggle(
         ui,

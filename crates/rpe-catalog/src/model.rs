@@ -176,6 +176,13 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
     } else if previous.dcp_camera_tone != current.dcp_camera_tone {
         let state = if current.dcp_camera_tone { "on" } else { "off" };
         changes.push(("dcp_camera_tone", format!("Camera tone {state}")));
+    } else if previous.dcp_preserve_hue != current.dcp_preserve_hue {
+        let state = if current.dcp_preserve_hue {
+            "on"
+        } else {
+            "off"
+        };
+        changes.push(("dcp_preserve_hue", format!("Preserve hue {state}")));
     }
     if previous.white_balance != current.white_balance {
         use rpe_core::WhiteBalance;
@@ -217,6 +224,10 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
     float_change!("whites", "Whites", whites);
     float_change!("blacks", "Blacks", blacks);
     float_change!("vibrance", "Vibrance", vibrance);
+    if previous.smooth_vibrance != current.smooth_vibrance {
+        let state = if current.smooth_vibrance { "on" } else { "off" };
+        changes.push(("smooth_vibrance", format!("Smooth Vibrance {state}")));
+    }
     float_change!("saturation", "Saturation", saturation);
     if previous.spatial_dehaze != current.spatial_dehaze {
         let state = if current.spatial_dehaze { "on" } else { "off" };

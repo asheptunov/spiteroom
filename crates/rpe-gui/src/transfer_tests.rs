@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn smooth_vibrance_follows_its_own_adjustment_on_paste() {
+    let mut source = DevelopSettings::default();
+    source.upgrade_process();
+    source.smooth_vibrance = true;
+    source.vibrance = 30.;
+    let mut mask = rpe_core::Mask::from_geometry(rpe_core::MaskGeometry::Linear {
+        start: [0., 0.],
+        end: [1., 1.],
+    });
+    mask.adjustments.vibrance = 70.;
+    mask.adjustments.smooth_vibrance = true;
+    source.masks.push(mask);
+    let paste = |name: &str, dest: &mut DevelopSettings| {
+        Recipe {
+            source: Arc::new(source.clone()),
+            selected: 1 << LABELS.iter().position(|&s| s == name).unwrap(),
+        }
+        .apply(dest);
+    };
+    let mut dest = DevelopSettings::default();
+    paste("Vibrance", &mut dest);
+    paste("Masks and local edits", &mut dest);
+    assert!(!dest.smooth_vibrance && !dest.masks[0].adjustments.smooth_vibrance);
+    assert_eq!(
+        (dest.vibrance, dest.masks[0].adjustments.vibrance),
+        (30., 70.)
+    );
+    dest.upgrade_process();
+    paste("Masks and local edits", &mut dest);
+    assert!(!dest.smooth_vibrance && dest.masks[0].adjustments.smooth_vibrance);
+    paste("Vibrance", &mut dest);
+    assert_eq!(dest, source);
+}
+
+#[test]
 fn profile_paste_copies_the_selected_highlight_mapping() {
     let mut source = DevelopSettings::default();
     source.upgrade_process();
@@ -35,8 +70,12 @@ fn copying_dehaze_preserves_its_response_only_between_v2_edits() {
     };
     let mut dst = DevelopSettings::default();
     paste(&current, &mut dst);
-    assert!(!dst.spatial_dehaze && !dst.scene_haze);
+    assert!(!dst.spatial_dehaze && !dst.scene_haze && !dst.scene_dehaze);
     dst.upgrade_process();
+    paste(&current, &mut dst);
+    assert_eq!(dst, current);
+    assert!(dst.scene_dehaze);
+    current.scene_dehaze = false;
     paste(&current, &mut dst);
     assert_eq!(dst, current);
     current.scene_haze = false;
@@ -179,8 +218,10 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     dst.protect_color_fringes = false;
     assert!(dst.limit_color_spread);
     assert!(dst.smooth_color_steps);
+    assert!(dst.limit_edge_tint);
     dst.limit_color_spread = false;
     dst.smooth_color_steps = false;
+    dst.limit_edge_tint = false;
     dst.preserve_point_colors = false;
     dst.signed_color_guide = false;
     dst.align_xtrans_color = false;
@@ -192,6 +233,7 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert!(dst.protect_color_fringes);
     assert!(!dst.limit_color_spread);
     assert!(!dst.smooth_color_steps);
+    assert!(!dst.limit_edge_tint);
     assert!(dst.preserve_point_colors);
     assert!(dst.signed_color_guide);
     assert!(dst.align_xtrans_color);
@@ -205,9 +247,11 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     dst.smooth_color_steps = true;
     Arc::make_mut(&mut recipe.source).limit_color_spread = false;
     Arc::make_mut(&mut recipe.source).smooth_color_steps = false;
+    Arc::make_mut(&mut recipe.source).limit_edge_tint = false;
     recipe.apply(&mut dst);
     assert!(dst.limit_color_spread);
     assert!(dst.smooth_color_steps);
+    assert!(dst.limit_edge_tint);
 }
 
 #[test]
@@ -342,6 +386,8 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         Rev::LocalContrastV4,
         Rev::LocalContrastV5,
         Rev::LocalContrastV6,
+        Rev::LocalContrastV7,
+        Rev::FixedRecovery,
     ] {
         let mut previous = local.clone();
         previous.adaptive_tone_version = revision;
@@ -364,6 +410,8 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
             sharpen_before_output: true,
             limit_color_spread: true,
             smooth_color_steps: true,
+            smooth_edge_support: true,
+            limit_edge_tint: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..legacy
@@ -376,7 +424,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     dst.normalize_short_neutral = false;
     dst.profile_xy_white = false;
     paste(&local, &mut dst);
-    assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV7);
+    assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV8);
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.smooth_linear_highlights);
     assert!(!dst.bounded_sharpen);

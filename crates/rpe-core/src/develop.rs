@@ -45,6 +45,10 @@ pub enum AdaptiveToneVersion {
     LocalContrastV7,
     /// Keep V7 tone mapping, with neutral cast correction at every Highlights position.
     FixedRecovery,
+    /// Order opposing Highlights and Shadows, including slider amounts from masks.
+    LocalContrastV8,
+    /// Use the same ordered gains with neutral cast correction.
+    FixedRecoveryV8,
 }
 
 impl AdaptiveToneVersion {
@@ -53,14 +57,26 @@ impl AdaptiveToneVersion {
     }
 
     pub(crate) fn joint_recovery(self) -> bool {
+        matches!(self, Self::LocalContrastV4 | Self::LocalContrastV5) || self.combines_masks()
+    }
+
+    pub(crate) fn combines_masks(self) -> bool {
+        self == Self::LocalContrastV6 || self.supports_fixed_recovery()
+    }
+
+    /// Both families support the cast switch. Toggling it must keep the tone revision.
+    pub fn supports_fixed_recovery(self) -> bool {
         matches!(
             self,
-            Self::LocalContrastV4
-                | Self::LocalContrastV5
-                | Self::LocalContrastV6
-                | Self::LocalContrastV7
+            Self::LocalContrastV7
                 | Self::FixedRecovery
+                | Self::LocalContrastV8
+                | Self::FixedRecoveryV8
         )
+    }
+
+    pub(crate) fn ordered_recovery(self) -> bool {
+        matches!(self, Self::LocalContrastV8 | Self::FixedRecoveryV8)
     }
 
     pub(crate) fn progressive_recovery(self) -> bool {
@@ -442,6 +458,9 @@ pub struct LocalAdjustments {
     /// Color, each -100..=100.
     #[serde(default)]
     pub vibrance: f32,
+    /// Gentler positive Vibrance on V2 Camera. Omitted on older edits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_vibrance: bool,
     #[serde(default)]
     pub saturation: f32,
     /// Local white balance, each -300..=300 — *relative* shifts (Lightroom's
@@ -491,9 +510,10 @@ pub struct LocalAdjustments {
 impl LocalAdjustments {
     /// True when every slider is at rest (the mask changes nothing).
     pub fn is_identity(&self) -> bool {
-        // Selecting the blend mode by itself has no effect at zero Noise.
+        // Response choices have no effect at zero slider strength.
         Self {
             blend_noise: false,
+            smooth_vibrance: false,
             ..*self
         } == Self::default()
     }
@@ -981,6 +1001,10 @@ pub struct DevelopSettings {
     /// recipes use a fixed display response until the option is re-enabled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scene_haze: bool,
+    /// Use the scene's shadow floor for positive Adaptive Dehaze.
+    /// A missing flag selects the previous positive display curve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scene_dehaze: bool,
 
     /// Base look (`#[serde(default)]` so catalogs predating the field load as
     /// [`Profile::Camera`] without a schema bump).
@@ -999,6 +1023,11 @@ pub struct DevelopSettings {
     /// that does not supply a tone curve. Older edits remain unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dcp_camera_tone: bool,
+
+    /// Map the two extreme channels through Camera tone and interpolate
+    /// the middle one. Dormant when the local profile supplies its own curve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dcp_preserve_hue: bool,
 
     /// Preserve extended highlights through the look table on new profile
     /// selections. An older edit keeps its original mapping even on repair.
@@ -1033,6 +1062,9 @@ pub struct DevelopSettings {
 
     /// Color, each -100..=100.
     pub vibrance: f32,
+    /// Gentler positive Vibrance on V2 Camera. Omitted on older edits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_vibrance: bool,
     pub saturation: f32,
 
     /// Dehaze, -100..=100 (+ cuts haze, − adds it). `#[serde(default)]` so
@@ -1100,6 +1132,14 @@ pub struct DevelopSettings {
     /// Saved V2 recipes retain their choice through all later NR edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_color_steps: bool,
+    /// Fade between the two native edge estimates at every Color amount.
+    /// Only a process upgrade may change the response at the default Color 25.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_edge_support: bool,
+    /// Check broad color casts against nearby samples on the same side of
+    /// a brightness edge. Older continuous Color edits opt in on adjustment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub limit_edge_tint: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1168,10 +1208,12 @@ impl Default for DevelopSettings {
             edge_demosaic: false,
             spatial_dehaze: false,
             scene_haze: false,
+            scene_dehaze: false,
             profile: Profile::default(),
             working_space: WorkingSpace::LinearSrgb,
             profile_xy_white: false,
             dcp_camera_tone: false,
+            dcp_preserve_hue: false,
             dcp_highlights: false,
             smooth_camera_highlights: false,
             smooth_linear_highlights: false,
@@ -1184,6 +1226,7 @@ impl Default for DevelopSettings {
             whites: 0.0,
             blacks: 0.0,
             vibrance: 0.0,
+            smooth_vibrance: false,
             saturation: 0.0,
             dehaze: 0.0,
             color_grade: ColorGrade::default(),
@@ -1200,6 +1243,8 @@ impl Default for DevelopSettings {
             align_xtrans_color: false,
             limit_color_spread: false,
             smooth_color_steps: false,
+            smooth_edge_support: false,
+            limit_edge_tint: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1216,11 +1261,18 @@ impl Default for DevelopSettings {
     }
 }
 
+/// Only the Camera profile uses the calibrated positive Vibrance response.
+/// A different profile can suspend a saved choice without discarding it.
+pub fn supports_smooth_vibrance(edit: &DevelopSettings) -> bool {
+    edit.process_version == ProcessVersion::V2 && edit.profile == Profile::Camera
+}
+
 /// Reapplying an already enabled option must preserve its saved response.
 pub fn set_spatial_dehaze(edit: &mut DevelopSettings, enabled: bool) {
     if edit.process_version == ProcessVersion::V2 && edit.spatial_dehaze != enabled {
         edit.spatial_dehaze = enabled;
         edit.scene_haze = enabled;
+        edit.scene_dehaze = enabled;
     }
 }
 
@@ -1245,7 +1297,11 @@ pub fn uses_builtin_short_neutral(edit: &DevelopSettings) -> bool {
 
 /// Neutral cast correction requires an explicit choice within V2 Adaptive tone.
 pub fn uses_fixed_recovery(edit: &DevelopSettings) -> bool {
-    edit.uses_adaptive_tone() && edit.adaptive_tone_version == AdaptiveToneVersion::FixedRecovery
+    edit.uses_adaptive_tone()
+        && matches!(
+            edit.adaptive_tone_version,
+            AdaptiveToneVersion::FixedRecovery | AdaptiveToneVersion::FixedRecoveryV8
+        )
 }
 
 /// Defaults for this photo, including its saved processing revisions.
@@ -1264,6 +1320,8 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         align_xtrans_color: edit.align_xtrans_color,
         limit_color_spread: edit.limit_color_spread,
         smooth_color_steps: edit.smooth_color_steps,
+        smooth_edge_support: edit.smooth_edge_support,
+        limit_edge_tint: edit.limit_edge_tint,
         smooth_mottling: edit.smooth_mottling,
         smooth_bayer_shadows: edit.smooth_bayer_shadows,
         bounded_sharpen: edit.bounded_sharpen,
@@ -1285,6 +1343,7 @@ impl DevelopSettings {
         if self.profile != profile {
             self.profile = profile;
             self.dcp_camera_tone = false;
+            self.dcp_preserve_hue = false;
             self.dcp_highlights =
                 self.process_version == ProcessVersion::V2 && matches!(profile, Profile::Dcp(_));
             self.set_working_space(WorkingSpace::LinearSrgb);
@@ -1324,7 +1383,7 @@ impl DevelopSettings {
             self.adaptive_tone_version = AdaptiveToneVersion::Global;
         } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
             self.adaptive_tone = true;
-            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV7;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV8;
         }
     }
 
@@ -1335,16 +1394,18 @@ impl DevelopSettings {
     /// Return true for supported requests, including reapplying the same state.
     /// Never upgrade an earlier saved tone revision as a side effect.
     pub fn set_fixed_recovery(&mut self, enabled: bool) -> bool {
-        use AdaptiveToneVersion::{FixedRecovery, LocalContrastV7};
-        if !self.uses_adaptive_tone()
-            || !matches!(self.adaptive_tone_version, LocalContrastV7 | FixedRecovery)
-        {
+        use AdaptiveToneVersion::{
+            FixedRecovery, FixedRecoveryV8, LocalContrastV7, LocalContrastV8,
+        };
+        if !self.uses_adaptive_tone() || !self.adaptive_tone_version.supports_fixed_recovery() {
             return false;
         }
-        self.adaptive_tone_version = if enabled {
-            FixedRecovery
-        } else {
-            LocalContrastV7
+        self.adaptive_tone_version = match (self.adaptive_tone_version.ordered_recovery(), enabled)
+        {
+            (false, false) => LocalContrastV7,
+            (false, true) => FixedRecovery,
+            (true, false) => LocalContrastV8,
+            (true, true) => FixedRecoveryV8,
         };
         true
     }
@@ -1384,6 +1445,7 @@ impl DevelopSettings {
                 self.sharpen_before_output = true;
                 self.limit_color_spread = true;
                 self.smooth_color_steps = true;
+                self.smooth_edge_support = true;
                 use_current_noise_filters(self);
                 true
             }
@@ -1405,6 +1467,9 @@ impl DevelopSettings {
     /// once for both global and local passes. Other edits keep their pixels.
     pub fn mark_color_nr_edit(&mut self) {
         if self.process_version == ProcessVersion::V2 {
+            if self.smooth_color_steps {
+                self.limit_edge_tint = true;
+            }
             self.protect_color_fringes = true;
             self.preserve_point_colors = true;
             self.align_xtrans_color = true;
