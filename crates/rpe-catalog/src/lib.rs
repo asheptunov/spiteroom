@@ -27,7 +27,7 @@ pub use backup::{list_backups, prune_backups, restore_backup, BackupInfo, Backup
 pub use error::{CatalogError, Result};
 pub use import::{
     import_dir, import_dir_with, import_files, insert_probed, probe_files, scan_dir,
-    split_new_paths, FileHandling, ImportOptions, ImportReport, ProbePlan, ProbedFile, RollPolicy,
+    split_new_paths, FileHandling, ImportBackend, ImportOptions, ImportReport, ProbePlan, ProbedFile, RollPolicy,
     ScanCandidate,
 };
 pub use integrity::{Finding, IntegrityReport, Severity};

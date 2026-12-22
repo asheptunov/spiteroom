@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
 use rpe_core::DevelopSettings;
@@ -18,6 +18,9 @@ use walkdir::WalkDir;
 use crate::error::Result;
 use crate::model::{AssetId, ImportId};
 use crate::store::{Catalog, NewAsset};
+
+mod backend;
+pub use backend::{ImportBackend, SystemBackend};
 
 /// How to import multi-frame **roll files** (burst containers like a Canon
 /// R6 II RAW-burst CR3, where one file holds a whole burst as track samples).
@@ -291,6 +294,7 @@ pub struct ProbedFile {
 pub struct ProbePlan {
     options: ImportOptions,
     known: Mutex<HashMap<String, PathBuf>>,
+    backend: Arc<dyn ImportBackend>,
 }
 
 impl ProbePlan {
@@ -304,6 +308,7 @@ impl ProbePlan {
         Ok(ProbePlan {
             options,
             known: Mutex::new(known),
+            backend: Arc::new(SystemBackend),
         })
     }
 
@@ -312,7 +317,14 @@ impl ProbePlan {
         ProbePlan {
             options: rolls.into(),
             known: Mutex::new(HashMap::new()),
+            backend: Arc::new(SystemBackend),
         }
+    }
+
+    /// Run this plan's file work through `backend` (fault injection).
+    pub fn with_backend(mut self, backend: Arc<dyn ImportBackend>) -> ProbePlan {
+        self.backend = backend;
+        self
     }
 }
 
@@ -341,7 +353,7 @@ pub fn probe_files(
 /// it at the destination; a whole-file failure (unreadable, undecodable
 /// container, failed copy) becomes its one failed entry.
 fn probe_file(path: &Path, plan: &ProbePlan) -> ProbedFile {
-    let mut file = match probe_candidates(path, plan.options.rolls) {
+    let mut file = match probe_candidates(path, plan.options.rolls, &*plan.backend) {
         Ok((candidates, failed, is_roll)) => ProbedFile {
             path: path.to_path_buf(),
             candidates,
@@ -364,9 +376,9 @@ fn probe_file(path: &Path, plan: &ProbePlan) -> ProbedFile {
     // Roll extraction (opt-in) supersedes the shared-container copy: on success
     // each frame is its own DNG, so there's nothing left to stage_copy. On any
     // failure it rolls back and we fall through to today's shared-container path.
-    if !extract_roll(&mut file, &plan.options) {
+    if !extract_roll(&mut file, &plan.options, &*plan.backend) {
         if let FileHandling::Copy { dest, dated } = &plan.options.handling {
-            stage_copy(&mut file, dest, *dated, &plan.known);
+            stage_copy(&mut file, dest, *dated, &plan.known, &*plan.backend);
         }
     }
     file
@@ -381,7 +393,11 @@ fn probe_file(path: &Path, plan: &ProbePlan) -> ProbedFile {
 /// Returns `true` only when every frame extracted and verified. The source
 /// container is only read; when it's an in-place (Add-mode) original it's
 /// recorded in `file.replaced_container` for the caller to remove.
-fn extract_roll(file: &mut ProbedFile, options: &ImportOptions) -> bool {
+fn extract_roll(
+    file: &mut ProbedFile,
+    options: &ImportOptions,
+    backend: &dyn ImportBackend,
+) -> bool {
     // Preconditions: opt-in, a genuine multi-frame roll, and Unpack (First/Skip
     // import a subset of frames, so removing the container would drop the rest).
     if !options.extract_frames
@@ -411,7 +427,7 @@ fn extract_roll(file: &mut ProbedFile, options: &ImportOptions) -> bool {
             rollback_extraction(&extracted);
             return false;
         };
-        if rpe_core::extract_frame_to_dng(&container, frame, &dng).is_err() {
+        if backend.extract_frame(&container, frame, &dng).is_err() {
             rollback_extraction(&extracted);
             return false;
         }
@@ -501,6 +517,7 @@ fn stage_copy(
     dest: &Path,
     dated: bool,
     known: &Mutex<HashMap<String, PathBuf>>,
+    backend: &dyn ImportBackend,
 ) {
     // Nothing probed (whole-file failure) → nothing to copy.
     let Some(first) = file.candidates.first() else {
@@ -536,7 +553,8 @@ fn stage_copy(
             // interrupted run): reuse them, done.
             UniqueDest::Existing(p) => Ok(p),
             UniqueDest::Fresh(p) => {
-                std::fs::copy(&file.path, &p)
+                backend
+                    .copy(&file.path, &p)
                     .map_err(|e| format!("copying to {}: {e}", p.display()))?;
                 if hash_file(&p).map_err(|e| e.to_string())? != hash {
                     let _ = std::fs::remove_file(&p);
@@ -691,8 +709,9 @@ pub fn insert_probed(
 fn probe_candidates(
     path: &Path,
     policy: RollPolicy,
+    backend: &dyn ImportBackend,
 ) -> std::result::Result<(Vec<Candidate>, Vec<(PathBuf, String)>, bool), String> {
-    let frame_count = rpe_core::frame_count(path).map_err(|e| e.to_string())?;
+    let frame_count = backend.frame_count(path)?;
     let is_roll = frame_count > 1;
     // File-level facts, computed once and shared by all frames.
     let file_size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
@@ -705,14 +724,14 @@ fn probe_candidates(
     let mut candidates = Vec::new();
     let mut failed = Vec::new();
     for frame in frames_to_import(frame_count, policy) {
-        let metadata = match rpe_core::probe_frame(path, frame) {
+        let metadata = match backend.probe_frame(path, frame) {
             Ok(m) => m,
             Err(e) => {
                 // Frame context only means something for rolls.
                 let reason = if is_roll {
                     format!("frame {frame}: {e}")
                 } else {
-                    e.to_string()
+                    e
                 };
                 failed.push((path.to_path_buf(), reason));
                 continue;
