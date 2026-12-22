@@ -229,6 +229,7 @@ pub(super) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
                 id,
                 recipe.dcp_camera_tone,
                 recipe.dcp_highlights,
+                recipe.dcp_camera_boundary,
                 recipe.dcp_preserve_hue,
             )),
             _ => None,

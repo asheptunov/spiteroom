@@ -2512,6 +2512,7 @@ impl<'a> DisplayPipeline<'a> {
             let mut transform = profile.prepare(id, raw, custom)?;
             transform.configure_look(
                 settings.dcp_highlights,
+                settings.dcp_camera_boundary,
                 settings.dcp_camera_tone.then_some(calib.exposure_shoulder),
             );
             Some(transform)
