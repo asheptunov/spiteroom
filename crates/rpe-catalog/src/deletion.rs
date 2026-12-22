@@ -35,7 +35,7 @@ pub struct DeletionReport {
 
 /// Remove `ids` from the catalog and move each file to the Trash once nothing
 /// in the catalog uses it. Reads every file, so call it off the UI thread, with
-/// a [second connection](crate::management::connect_again).
+/// a [second connection](crate::management::connect).
 pub fn delete_from_disk(catalog: &Catalog, ids: &[AssetId], trash: &mut Trash) -> DeletionReport {
     let mut report = DeletionReport::default();
     let mut files: BTreeMap<PathBuf, Vec<Asset>> = BTreeMap::new();

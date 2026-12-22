@@ -9,8 +9,8 @@ use std::sync::atomic::Ordering;
 use burst_support::*;
 use rpe_catalog::recycle_bin::{Bin, BinSettings, BinState, RecycleBins, TrashDecides};
 use rpe_catalog::{
-    delete_from_disk, remove_bursts, review_burst, AssetId, BurstOriginal, Catalog, Consent,
-    NewAsset, Trash,
+    copy_files, delete_from_disk, remove_bursts, review_burst, AssetId, BurstOriginal, Catalog,
+    Consent, NewAsset, Source, Trash,
 };
 use rpe_core::DevelopSettings;
 use sha2::{Digest, Sha256};
@@ -307,21 +307,50 @@ fn a_deletion_stops_filling_the_bin_before_it_overflows() {
 }
 
 /// The app deletes on a connection of its own while the window uses another.
+/// It must leave a format 9 catalog as the window's connection would.
 #[test]
-fn a_second_connection_deletes_from_the_same_catalog() {
+fn a_worker_connection_deletes_and_copies_in_a_format_9_catalog() {
     let dir = tempfile::tempdir().unwrap();
-    let cat = Catalog::open(dir.path().join("library.rpedb")).unwrap();
-    let photo = write(dir.path().join("a.arw"), b"a photo");
-    let id = cat.insert_asset(&asset_at(photo, 0)).unwrap();
-    let own = rpe_catalog::management::connect_again(&cat)
-        .unwrap()
+    let db = dir.path().join("library.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let ids: Vec<_> = (0..2)
+        .map(|n| {
+            let path = write(dir.path().join(format!("{n}.arw")), &[n; 9]);
+            let mut asset = asset_at(path, 0);
+            asset.develop.process_version = rpe_core::ProcessVersion::V2;
+            let id = cat.insert_asset(&asset).unwrap();
+            cat.add_tag(id, "trip").unwrap();
+            id
+        })
+        .collect();
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    let count = |sql: &str| raw.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("PRAGMA user_version"), 9);
+    // As if another build had been the last to change this catalog.
+    raw.execute_batch("UPDATE catalog_compatibility SET writer_version='0.0.1'")
         .unwrap();
+
+    let own = rpe_catalog::management::connect(&db).unwrap();
+    let out = dir.path().join("out");
+    fs::create_dir(&out).unwrap();
+    let assets = own.all_assets().unwrap();
+    let files: Vec<_> = assets.into_iter().map(|a| a.path).collect();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let copies = copy_files(&files, &out, &Source::open, &cancel, &|_| {});
+    assert_eq!(copies.copied.len(), 2);
+    let writer = "SELECT writer_version='0.0.1' FROM catalog_compatibility";
+    assert_eq!(count(writer), 1, "copying changes no catalog data");
+
     let trash = FakeTrash::default();
-    let report = delete_from_disk(&own, &[id], &mut trash.batch());
-    assert_eq!(report.removed, [id]);
-    assert!(cat.get(id).unwrap().is_none());
-    let memory = Catalog::open_in_memory().unwrap();
-    assert!(rpe_catalog::management::connect_again(&memory)
-        .unwrap()
-        .is_none());
+    let report = delete_from_disk(&own, &ids[..1], &mut trash.batch());
+    assert_eq!(report.removed, ids[..1]);
+    assert!(cat.get(ids[0]).unwrap().is_none());
+    assert!(cat.get(ids[1]).unwrap().is_some());
+    for table in ["asset_tags", "develop_versions", "asset_active_versions"] {
+        let rows = |id| count(&format!("SELECT count(*) FROM {table} WHERE asset_id={id}"));
+        assert_eq!((rows(ids[0]), rows(ids[1])), (0, 1), "{table}");
+    }
+    assert_eq!(count("PRAGMA user_version"), 9);
+    assert_eq!(count("SELECT count(*) FROM pragma_foreign_key_check"), 0);
+    assert_eq!(count(writer), 0, "this build is now the last writer");
 }

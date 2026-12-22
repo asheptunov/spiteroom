@@ -67,7 +67,8 @@ impl DiskDeletion {
         ctx: &egui::Context,
         trash: TrashSink,
     ) -> Result<(), String> {
-        let worker = rpe_catalog::management::connect_again(catalog).map_err(|e| e.to_string())?;
+        let worker = catalog.path().map(rpe_catalog::management::connect);
+        let worker = worker.transpose().map_err(|e| e.to_string())?;
         let (tx, rx) = mpsc::channel();
         self.running = Some(rx);
         let Some(own) = worker else {
