@@ -23,6 +23,8 @@ GROWTH_FRACTION = 0.10
 # The first cycle warms caches up; a trend needs three cycles after it.
 WARMUP_CYCLES = 1
 TREND_CYCLES = 3
+# A visible window paints far faster than this while being driven.
+MIN_ACTIVE_FPS = 15
 
 
 def number(value):
@@ -81,6 +83,22 @@ def growth(tails):
     return failures
 
 
+def throttled(rows):
+    """Windows and macOS slow a hidden window to a few frames a second, which
+    would let a run pass without doing its scripted work."""
+    rates = []
+    for before, after in zip(rows, rows[1:]):
+        seconds = (number(after["elapsed_s"]) or 0) - (number(before["elapsed_s"]) or 0)
+        if before["phase"] == after["phase"] != "idle" and seconds >= 0.5:
+            rates.append((int(after["frames"]) - int(before["frames"])) / seconds)
+    if rates and statistics.median(rates) < MIN_ACTIVE_FPS:
+        return [
+            f"the app painted {statistics.median(rates):.0f} frames a second while active; "
+            "unlock the screen and keep the window visible"
+        ]
+    return []
+
+
 def judge(outcome, rows):
     failures = []
     if outcome.get("hung"):
@@ -97,7 +115,7 @@ def judge(outcome, rows):
             failures.append(f"the {phase} phase was never sampled")
     if not any(number(r["first_thumb_ms"]) is not None for r in rows):
         failures.append("no thumbnail appeared after any jump")
-    return failures + drained(tails) + growth(tails)
+    return failures + throttled(rows) + drained(tails) + growth(tails)
 
 
 def summary(rows):

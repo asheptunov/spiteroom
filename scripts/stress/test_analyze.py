@@ -7,16 +7,18 @@ import analyze
 DONE = {"exit_code": 0, "finished": True, "hung": False}
 
 
-def run(cycles=4, memory=lambda cycle: 500, stuck=0):
+def run(cycles=4, memory=lambda cycle: 500, stuck=0, fps=60):
     rows = []
     for cycle in range(cycles):
-        phases = ["browse", "jumps", "alternate", "strokes", "import"] + ["idle"] * 12
+        active = ["browse", "jumps", "alternate", "strokes", "import"]
+        phases = [p for p in active for _ in range(2)] + ["idle"] * 12
         for second, phase in enumerate(phases):
             row = {column: "0" for column in analyze.QUEUES}
             row.update(
                 cycle=str(cycle),
                 phase=phase,
                 elapsed_s=str(cycle * 100 + second),
+                frames=str((cycle * 100 + second) * fps),
                 first_thumb_ms="12",
                 private_mib=str(memory(cycle)),
                 cpu_percent="3",
@@ -36,6 +38,9 @@ class Judge(unittest.TestCase):
         self.assertIn("did not finish", analyze.judge(crashed, run())[0])
         hung = {"exit_code": 1, "finished": False, "hung": True}
         self.assertIn("hang", analyze.judge(hung, run())[0])
+
+    def test_a_throttled_window_fails(self):
+        self.assertIn("4 frames a second", analyze.judge(DONE, run(fps=4))[0])
 
     def test_work_that_never_drains_fails(self):
         failures = analyze.judge(DONE, run(stuck=2))
