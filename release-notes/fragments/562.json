@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "562",
+  "section": "Changed",
+  "area": "Compatibility",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "See a short explanation when a catalog cannot open, and check each backup’s photo count before restoring it."
+}

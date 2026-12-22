@@ -27,6 +27,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Changed
 
+- Compatibility: See a short explanation when a catalog cannot open, and check each backup’s photo count before restoring it.
 - Develop: V2 Color noise reduction preserves the colors of small lights and reduces color spill where bright subjects meet darker backgrounds.
 - Develop: Color noise reduction uses less memory, and V2 speeds panning with Color, improves X-Trans Luminance previews with Recover fine detail and preserves overlapping Local Noise mask colors.
 - Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction.

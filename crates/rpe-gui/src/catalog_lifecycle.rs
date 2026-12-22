@@ -134,10 +134,10 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
             };
             // Drop the entire app, including its SQLite connection and worker receivers,
             // before replacing any files (required by Windows file locking).
-            *state = RpeAppState::Recovery(RecoveryScreen::new(
+            *state = RpeAppState::Recovery(Box::new(RecoveryScreen::new(
                 path.clone(),
                 "Restoring catalog".into(),
-            ));
+            )));
             match restore_and_reopen(&path, &backup.path) {
                 Ok(catalog) => {
                     let mut next = RpeApp::new_with_settings_path(catalog, settings_path)
@@ -162,13 +162,13 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
                         *state = RpeAppState::Open(Box::new(next));
                     }
                     Err(rollback) => {
-                        *state = RpeAppState::Recovery(RecoveryScreen::new(
+                        *state = RpeAppState::Recovery(Box::new(RecoveryScreen::new(
                             path,
                             format!(
                                 "{e}; recovery failed: {rollback}. Preserved database: {}",
                                 safety.path.display()
                             ),
-                        ))
+                        )))
                     }
                 },
             }
