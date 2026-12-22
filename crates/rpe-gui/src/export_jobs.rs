@@ -33,7 +33,13 @@ impl RpeApp {
         format: ExportFormat,
         pick: impl FnOnce(Destination<'_>) -> Option<PathBuf>,
     ) -> Vec<ExportJob> {
-        let originals: Arc<[PathBuf]> = self.assets.iter().map(|a| a.path.clone()).collect();
+        // Hidden photos are still catalogued, so their files are protected too.
+        let originals = Arc::new(export_publish::Originals::new(
+            self.assets
+                .iter()
+                .chain(&self.hidden_assets)
+                .map(|a| a.path.as_path()),
+        ));
         let job = |id: AssetId, dest: PathBuf, replace: bool| {
             let asset = self.asset(id)?;
             Some(ExportJob {

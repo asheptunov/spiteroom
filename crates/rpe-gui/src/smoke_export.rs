@@ -728,3 +728,49 @@ fn a_partial_write_leaves_no_new_file_and_keeps_the_previous_one() {
         .collect();
     assert_eq!(left, ["old.jpg"]);
 }
+
+#[test]
+fn a_hidden_photo_is_still_protected_from_a_confirmed_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ids) = export_batch(dir.path());
+    let original = dir.path().join("two.dng");
+    let before = std::fs::read(&original).unwrap();
+    // What removing a folder from the catalog does.
+    app.session.catalog.hide_assets(&ids[2..]).unwrap();
+    app.reload_assets();
+    assert!(app.asset(ids[2]).is_none());
+
+    let jobs = app.export_jobs(&ids[..1], JPEG, |_| Some(original.clone()));
+    assert!(jobs[0].replace);
+    let outcome = run(&mut app, jobs);
+
+    assert!(outcome.exported.is_empty());
+    assert!(outcome.failed[0].1.contains("original photo"));
+    assert_eq!(std::fs::read(&original).unwrap(), before);
+}
+
+#[test]
+fn checking_a_destination_looks_up_only_originals_that_could_be_it() {
+    let mut paths: Vec<PathBuf> = (0..5000)
+        .map(|n| PathBuf::from(format!("/photos/{n}.dng")))
+        .collect();
+    paths.extend(["/a/Same.dng", "/b/same.DNG"].map(PathBuf::from));
+    let originals = export_publish::Originals::new(paths.iter().map(PathBuf::as_path));
+    let lookups = std::cell::Cell::new(0);
+    let resolve = |path: &Path| {
+        lookups.set(lookups.get() + 1);
+        Some(path.to_owned())
+    };
+    let check = |dest: &str, replace| {
+        lookups.set(0);
+        let found = originals.contains(Path::new(dest), replace, &resolve);
+        (found, lookups.get())
+    };
+
+    // A new export cannot overwrite, so nothing is read from disk.
+    assert_eq!(check("/out/1.jpg", false), (false, 0));
+    assert_eq!(check("/PHOTOS/1.dng", false), (true, 0));
+    // A replacement resolves the destination once, then only its namesakes.
+    assert_eq!(check("/out/1.jpg", true), (false, 1));
+    assert_eq!(check("/out/same.dng", true), (false, 3));
+}

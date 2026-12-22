@@ -69,8 +69,10 @@ or the render error.
 
 ## Exports
 
-An export never writes over a catalogued original. A file is replaced only if it
-was there when you confirmed it in the save dialog. A name that appears during
+An export never writes over a catalogued original, including a photo removed
+from the library view. The one gap: a catalogued path that is itself a symbolic
+link, under another file name, to the file you choose to replace. A file is
+replaced only if it was there when you confirmed it in the save dialog. A name that appears during
 the export is kept, and the export takes the next free one.
 
 Export bytes are written to a private `.spiteroom-*.partial` file and given
@@ -80,10 +82,13 @@ until the new one is complete. A crash can leave the private file behind. On a
 filesystem without exclusive renames a new export is copied into place, which a
 crash can interrupt. Closing the app or the catalog abandons the run before its
 next write. There is no button to cancel a running export.
+
 ## Tolerances
 
 A render at another size is compared with the full-size render box-reduced to
 the same dimensions. Dimensions and orientation must match exactly. Landmark
 patches are sampled away from their edges; each channel's mean must be within
-16 of 255 for thumbnails and 1600 px images and within 8 of 255 for full-size
-JPEG exports.
+16 of 255 for thumbnails, 1600 px images and Develop at Fit, and within 8 of 255
+for full-size JPEG exports. Develop's 1:1 window must be within 1 of 255 of the
+same region of the full render, pixel by pixel, also with manual noise reduction
+and through a managed display profile.

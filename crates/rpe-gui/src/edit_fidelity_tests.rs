@@ -270,6 +270,42 @@ fn an_unrenderable_edit_is_unavailable_until_the_photo_is_reloaded() {
     assert_tile(ask(&mut f), &image);
 }
 
+/// The ICC profile embedded in an exported file.
+fn embedded_profile(path: &std::path::Path) -> Option<Vec<u8>> {
+    use image::ImageDecoder;
+    let reader = image::ImageReader::open(path).unwrap();
+    reader.into_decoder().unwrap().icc_profile().unwrap()
+}
+
+#[test]
+fn an_exported_file_carries_the_chosen_profile_and_pixels_converted_to_it() {
+    let mut f = fixture();
+    let icc = f.dir.path().join("p3.icc");
+    let bytes = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    std::fs::write(&icc, &bytes).unwrap();
+    let profile = crate::ui_screen::load(icc).unwrap();
+    let output = crate::ui_export_profile::Output::prepare(profile, true).unwrap();
+    let format = ExportFormat::Jpeg { quality: 95 };
+    let export = |f: &mut Fixture, name: &str, output| {
+        let dest = f.dir.path().join(name);
+        let jobs = f.app.export_jobs(&[f.id], format, |_| Some(dest.clone()));
+        let gate = crate::develop_preview::denoise_gate(f.app.preview_state.preview());
+        let exporter = &mut f.app.export_flow.exporter;
+        exporter.start(&f.ctx, jobs, format, output, gate);
+        let outcome = exporter.wait_for_test();
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        dest
+    };
+
+    // Standard sRGB export is untagged; a chosen profile is embedded exactly.
+    let plain = export(&mut f, "plain.jpg", None);
+    assert_eq!(embedded_profile(&plain), None);
+    let tagged = export(&mut f, "p3.jpg", Some(output));
+    assert_eq!(embedded_profile(&tagged), Some(bytes));
+    let pixels = |path| image::open(path).unwrap().to_rgba8().into_raw();
+    assert_ne!(pixels(&tagged), pixels(&plain), "converted to the profile");
+}
+
 #[test]
 fn an_export_is_the_edit_on_screen_at_full_size() {
     let mut f = fixture();

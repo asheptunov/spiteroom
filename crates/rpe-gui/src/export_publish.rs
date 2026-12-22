@@ -12,6 +12,8 @@
 //! instead, which still overwrites nothing but is not atomic (see
 //! [`PendingFile::publish`]).
 
+use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -55,13 +57,66 @@ fn into_io(error: PublishError) -> io::Error {
         other => io::Error::other(other),
     }
 }
-/// Whether writing `dest` would land on the original at `original`.
-pub(crate) fn is_original(dest: &Path, original: &Path) -> bool {
-    if dest == original {
-        return true;
+
+/// The catalogued originals no export may write over, indexed by file name so
+/// that checking a destination touches only the few that could be it.
+///
+/// Not covered: a catalogued path that is a symbolic link, under another name,
+/// to the chosen destination.
+#[derive(Default)]
+pub(crate) struct Originals(HashMap<String, Vec<PathBuf>>);
+
+impl Originals {
+    pub(crate) fn new<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Self {
+        let mut index = Self::default();
+        for path in paths {
+            if let Some(name) = path.file_name() {
+                index
+                    .0
+                    .entry(folded(name))
+                    .or_default()
+                    .push(path.to_owned());
+            }
+        }
+        index
     }
-    matches!(
-        (dest.canonicalize(), original.canonicalize()),
-        (Ok(a), Ok(b)) if a == b
-    )
+
+    /// Whether writing `dest` would land on an original. `resolve` is the only
+    /// filesystem lookup, and a new export makes none: publishing it cannot
+    /// overwrite anything.
+    pub(crate) fn contains(
+        &self,
+        dest: &Path,
+        replace: bool,
+        resolve: &dyn Fn(&Path) -> Option<PathBuf>,
+    ) -> bool {
+        let spelled = folded(dest.as_os_str());
+        if self.named(dest).any(|o| folded(o.as_os_str()) == spelled) {
+            return true;
+        }
+        if !replace {
+            return false;
+        }
+        let Some(real) = resolve(dest) else {
+            return false;
+        };
+        // The destination may be a link to an original with another name.
+        let renamed = real.file_name().map(folded) != dest.file_name().map(folded);
+        let linked = renamed.then(|| self.named(&real)).into_iter().flatten();
+        self.named(dest)
+            .chain(linked)
+            .any(|o| resolve(o).is_some_and(|o| o == real))
+    }
+
+    fn named(&self, path: &Path) -> impl Iterator<Item = &PathBuf> {
+        path.file_name()
+            .and_then(|name| self.0.get(&folded(name)))
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// Windows and macOS file names ignore case.
+fn folded(name: &OsStr) -> String {
+    name.to_string_lossy().to_lowercase()
 }

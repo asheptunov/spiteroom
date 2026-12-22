@@ -16,10 +16,18 @@ pub(crate) const FULL: f32 = 8.;
 /// Gray, with a red, a green and a blue block of different sizes placed so that
 /// no rotation or mirroring of the frame looks like another.
 pub(crate) fn photo(dir: &Path) -> PathBuf {
-    let mut samples = Vec::with_capacity((WIDTH * HEIGHT) as usize);
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            let inside = |x0, x1, y0, y1| (x0..x1).contains(&x) && (y0..y1).contains(&y);
+    enlarged_photo(dir, 1)
+}
+
+/// The same picture at `scale` times the size, for Develop's 1:1 window, which
+/// only photos larger than the interaction proxy have.
+pub(crate) fn enlarged_photo(dir: &Path, scale: u32) -> PathBuf {
+    let (width, height) = (WIDTH * scale, HEIGHT * scale);
+    let mut samples = Vec::with_capacity((width * height) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let inside =
+                |x0, x1, y0, y1| (x0..x1).contains(&(x / scale)) && (y0..y1).contains(&(y / scale));
             let rgb: [u16; 3] = if inside(96, 320, 64, 224) {
                 [20000, 4000, 4000]
             } else if inside(480, 704, 64, 352) {
@@ -33,7 +41,7 @@ pub(crate) fn photo(dir: &Path) -> PathBuf {
         }
     }
     let path = dir.join("landmarks.dng");
-    let bytes = rpe_core::test_support::mosaic_dng(WIDTH, HEIGHT, &samples);
+    let bytes = rpe_core::test_support::mosaic_dng(width, height, &samples);
     std::fs::write(&path, bytes).unwrap();
     path
 }

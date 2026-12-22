@@ -79,7 +79,7 @@ pub struct ExportJob {
     /// and the export takes the next free name.
     pub replace: bool,
     /// Catalogued originals that no export may write over.
-    pub originals: Arc<[PathBuf]>,
+    pub(crate) originals: Arc<export_publish::Originals>,
     /// Set when the run is abandoned; nothing more is written.
     pub cancel: Arc<AtomicBool>,
 }
@@ -293,12 +293,8 @@ fn run_export(
         true => Err("Export cancelled.".to_owned()),
         false => Ok(()),
     };
-    if job
-        .originals
-        .iter()
-        .chain([&job.src])
-        .any(|original| export_publish::is_original(&job.dest, original))
-    {
+    let resolve = |path: &std::path::Path| path.canonicalize().ok();
+    if job.originals.contains(&job.dest, job.replace, &resolve) {
         return Err("Choose a destination that is not an original photo.".into());
     }
     abandoned()?;
