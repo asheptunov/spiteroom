@@ -14,6 +14,23 @@ use serde::{Deserialize, Serialize};
 
 mod picker;
 
+/// Roll each linear channel independently. Raising one channel must not
+/// reduce the others, even when the brightest channel changes.
+#[inline]
+pub(crate) fn roll_highlights(rgb: [f32; 3], [knee, softness]: [f32; 2]) -> [f32; 3] {
+    if softness > 0.0 {
+        rgb.map(|value| {
+            if value > knee {
+                knee + (value - knee) / (1.0 + softness * (value - knee))
+            } else {
+                value
+            }
+        })
+    } else {
+        rgb
+    }
+}
+
 /// Fixed x-positions (display domain, sRGB-encoded) of the base tone curve's
 /// knots. Only the y-values are fit — fixed x keeps the parameter space small
 /// and the curve identifiable. Denser toward the shadows, where camera looks

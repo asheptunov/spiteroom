@@ -41,13 +41,22 @@ Camera default while keeping the local profile's color transform. Changing
 or clearing the profile resets Camera tone. Reimporting the same profile
 preserves it. Copy **Profile** to include this choice when pasting edits.
 
+New V2 profile selections store `dcp_highlights`. For profiles without a tone
+curve, Spiteroom scales bright colors down to the top of the look table for
+lookup and restores their brightness afterward. Existing edits keep their
+original rendering when reopened or relinked. To use the new rendering on an
+older edit, choose **Clear profile**, select the profile again and restore
+**Camera tone** if you used it before.
+
 The saved V2 setting `dcp_camera_tone` defaults to false and is omitted when
 off. When enabled, `Calibration.base_exposure_ev` adds to Exposure before
 the profile's look table. The transform applies file and profile compensation
-once. The display stage applies `Calibration.base_curve` before slider curves.
-Camera default's color matrix, white balance trim, chroma adjustments and
-highlight shoulder stay out of this path. An embedded profile curve always
-disables both additions, even if an edit explicitly sets the flag.
+once. New selections also use the Camera highlight roll-off on each linear
+ProPhoto channel before the lookup and ease bright colors into the sRGB
+range. The display stage applies
+`Calibration.base_curve` before slider curves. The profile retains its own
+color transform. An embedded profile curve always takes precedence, including
+for hand-edited settings.
 
 When pasting edits that include a local profile, incompatible cameras and V1
 versions are skipped. Exclude the profile to copy the other adjustments.
@@ -247,8 +256,8 @@ It makes no claim of matching Lightroom's rendering or highlight recovery.
    HSV map at unit peak for extended highlights and restores the peak before
    exposure. It adds the file and profile EV terms once, with missing terms
    contributing zero. The look table, tone curve and sRGB gamut mapping
-   follow. Missing curves are identity. Active SDR look and tone stages
-   clip extended values.
+   follow. With no tone curve, the look table uses the same peak scaling as
+   the camera map. Profiles with a curve keep their original SDR limits.
 
 ## Limits and checks
 

@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn profile_paste_copies_the_selected_highlight_mapping() {
+    let mut source = DevelopSettings::default();
+    source.upgrade_process();
+    let mut dest = source.clone();
+    source.set_profile(rpe_core::Profile::Dcp(
+        rpe_core::dcp::ProfileId::from_sha256([7; 32]),
+    ));
+    source.dcp_camera_tone = true;
+    assert!(source.dcp_highlights);
+    for current in [true, false] {
+        source.dcp_highlights = current;
+        Recipe {
+            source: Arc::new(source.clone()),
+            selected: 1 << LABELS.iter().position(|name| *name == "Profile").unwrap(),
+        }
+        .apply(&mut dest);
+        assert_eq!(dest, source);
+    }
+}
+
+#[test]
 fn copying_dehaze_preserves_its_response_only_between_v2_edits() {
     let mut current = DevelopSettings::default();
     current.upgrade_process();

@@ -16,6 +16,7 @@ pub struct PreparedProfile<'a> {
     pub forward_matrix: Option<Matrix>,
     camera: Option<Cow<'a, HsvTable>>,
     look: Option<&'a HsvTable>,
+    extended_look: Option<&'a HsvTable>,
     tone: Option<Tone<'a>>,
 }
 
@@ -98,6 +99,10 @@ impl CameraProfile {
             forward_matrix,
             camera,
             look,
+            // An identity look must also be transparent for signed RGB.
+            // Earlier recipes still pass through the bounded HSV conversion.
+            extended_look: look
+                .filter(|table| table.cells.iter().any(|cell| *cell != [0., 1., 1.])),
             tone: self.tone_curve.as_deref().map(Tone::new).transpose()?,
         })
     }
@@ -140,6 +145,20 @@ impl PreparedProfile<'_> {
     /// Apply the independent look table after exposure and before tone mapping.
     pub fn apply_look(&self, rgb: [f32; 3]) -> [f32; 3] {
         self.look.map_or(rgb, |map| map.apply(rgb))
+    }
+
+    /// The last value plane defines the look beyond diffuse white. Scale
+    /// all components together for lookup to retain hue and saturation,
+    /// then restore the scale before display mapping.
+    pub(super) fn extended_look(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let Some(table) = self.extended_look else {
+            return rgb;
+        };
+        let peak = rgb.into_iter().fold(1., f32::max);
+        if peak == 1. {
+            return table.apply(rgb);
+        }
+        table.apply(rgb.map(|v| v / peak)).map(|v| v * peak)
     }
 
     /// Map the extreme channels and preserve the middle channel's position.

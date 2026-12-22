@@ -180,6 +180,7 @@ fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
         h.run();
         let before = h.state().develop.develop_history.len();
         assert!(!h.state().develop.working().dcp_camera_tone);
+        assert!(h.state().develop.working().dcp_highlights);
         let control = h.get_by_label("Camera tone");
         assert!(control.rect().right() <= 265.);
         control.focus();
@@ -210,6 +211,7 @@ fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
         h.run();
         assert!(h.query_by_label("Camera tone").is_none());
         assert!(!h.state().develop.working().dcp_camera_tone);
+        assert!(!h.state().develop.working().dcp_highlights);
         assert_eq!(h.state().develop.develop_history[0].action_key, "profile");
         h.state_mut().undo();
         h.run();

@@ -2446,12 +2446,16 @@ impl<'a> DisplayPipeline<'a> {
             let custom = (matches!(settings.white_balance, WhiteBalance::Custom { .. })
                 && !at_xy_label)
                 .then_some(wb);
-            Some(profile.prepare(id, raw, custom)?)
+            let mut transform = profile.prepare(id, raw, custom)?;
+            transform.configure_look(
+                settings.dcp_highlights,
+                settings.dcp_camera_tone.then_some(calib.exposure_shoulder),
+            );
+            Some(transform)
         } else {
             None
         };
-        // Keep DCP color, white balance and highlight handling intact. A
-        // profile's own curve always wins, even for a hand-edited recipe.
+        // The profile's own curve always wins, even for a hand-edited recipe.
         let camera_tone =
             settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
         if camera_tone {
@@ -2559,20 +2563,10 @@ impl<'a> DisplayPipeline<'a> {
         mut srgb: [f32; 3],
         scene: Option<&scene_mapping::Mapping>,
     ) -> [f32; 3] {
-        if self.dcp.is_some() {
-            return color::WorkingSpace::LinearProPhoto
-                .encode_srgb(scene.map_or(srgb, |s| s.protect(srgb)));
+        if let Some(dcp) = &self.dcp {
+            return dcp.encode_display(scene.map_or(srgb, |s| s.protect(srgb)));
         }
-        let [knee, softness] = self.shoulder;
-        if softness > 0.0 {
-            srgb = srgb.map(|value| {
-                if value > knee {
-                    knee + (value - knee) / (1.0 + softness * (value - knee))
-                } else {
-                    value
-                }
-            });
-        }
+        srgb = crate::calibration::roll_highlights(srgb, self.shoulder);
         if let Some(scene) = scene {
             srgb = scene.protect(srgb);
         }

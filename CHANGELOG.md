@@ -36,6 +36,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Previews update faster while you adjust a photo with a display profile or soft proofing enabled.
 - Develop: Fit previews update faster while you adjust noise reduction with an Auto Mask or range mask overlay visible.
 - Develop: At 1:1, previews update faster while you adjust gradients, range masks and brush strokes with Auto Mask off.
+- Develop: In V2, bright colors retain more detail when you switch to a local camera profile without its own tone curve.
 - Develop: Turn on Adaptive Dehaze in V2 to add haze that varies with the brightness of the photo while preserving detail in bright areas.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.

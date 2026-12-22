@@ -97,6 +97,8 @@ fn camera_tone_round_trips_with_the_profile_and_defaults_off() {
     let mut settings = edit();
     let old = settings.to_json().unwrap();
     assert!(!old.contains("dcp_camera_tone"));
+    assert!(!old.contains("dcp_highlights"));
+    assert!(!DevelopSettings::from_json(&old).unwrap().dcp_highlights);
     assert!(!DevelopSettings::from_json(&old).unwrap().dcp_camera_tone);
     settings.dcp_camera_tone = true;
     assert_eq!(
@@ -105,11 +107,18 @@ fn camera_tone_round_trips_with_the_profile_and_defaults_off() {
     );
     settings.set_profile(Profile::Dcp(id()));
     assert!(settings.dcp_camera_tone);
+    assert!(!settings.dcp_highlights);
     settings.set_profile(Profile::Camera);
     assert!(!settings.dcp_camera_tone);
     settings.set_profile(Profile::Dcp(id()));
+    assert!(settings.dcp_highlights);
+    assert_eq!(
+        DevelopSettings::from_json(&settings.to_json().unwrap()).unwrap(),
+        settings
+    );
     settings.dcp_camera_tone = true;
     settings.reset();
+    assert!(!settings.dcp_highlights);
     assert!(!settings.dcp_camera_tone);
     assert_eq!(settings.process_version, ProcessVersion::V2);
 }
@@ -168,8 +177,10 @@ fn an_embedded_curve_or_builtin_profile_always_ignores_camera_tone() {
     ] {
         let cpu = renderer_with_curve(&raw, Some(curve));
         let mut s = edit();
+        s.exposure = 3.;
         let before = cpu.render(&raw, &s, &params).unwrap().image;
         s.dcp_camera_tone = true;
+        s.dcp_highlights = true;
         assert_eq!(cpu.render(&raw, &s, &params).unwrap().image, before);
     }
     let cpu = renderer(&raw);

@@ -102,6 +102,7 @@ fn local_camera_profile_requires_v2_and_never_falls_back_when_missing() {
         .arg(&selected)
         .assert()
         .success();
+    assert!(settings().dcp_highlights);
     let Profile::Dcp(profile) = settings().profile else {
         panic!("expected registered DCP")
     };
@@ -165,6 +166,7 @@ fn local_camera_profile_requires_v2_and_never_falls_back_when_missing() {
     set().args(["--profile", "camera"]).assert().success();
     assert!(!settings().dcp_camera_tone);
     assert_eq!(settings().profile, Profile::Camera);
+    assert!(!settings().dcp_highlights);
     assert_eq!(settings().process_version, ProcessVersion::V2);
     render().assert().success();
     assert_ne!(fs::read(&output).unwrap(), developed);

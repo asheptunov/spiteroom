@@ -13,6 +13,7 @@
 //! All math here is on **linear** light; gamma is applied last via [`srgb_gamma`].
 
 mod working;
+pub(crate) use working::encode_camera_tone;
 pub use working::WorkingSpace;
 
 /// sRGB (linear, D65) → CIE XYZ. Bruce Lindbloom's standard primaries.

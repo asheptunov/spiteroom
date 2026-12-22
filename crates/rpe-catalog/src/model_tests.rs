@@ -7,6 +7,12 @@ fn dcp_camera_tone_gets_its_own_label_unless_the_profile_changes() {
     edit.upgrade_process();
     edit.set_profile(Profile::Dcp(rpe_core::dcp::ProfileId::from_sha256([7; 32])));
     let before = edit.clone();
+    let mut old = before.clone();
+    old.dcp_highlights = false;
+    assert_eq!(
+        DevelopAction::Auto.describe(&old, &edit),
+        ("profile", "Applied local camera profile".into())
+    );
     edit.dcp_camera_tone = true;
     assert_eq!(
         DevelopAction::Auto.describe(&before, &edit),

@@ -76,11 +76,16 @@ fn registration_distinguishes_repair_from_a_different_profile_with_the_same_name
     fs::write(&selected, fixture(true, "Test Camera")).unwrap();
     let original = store.bind(&mut settings, &input(), &selected).unwrap();
     assert!(!store.summary(original).unwrap().has_tone_curve);
+    assert!(settings.dcp_highlights);
+    // Relinking or changing Camera tone on an older selection cannot
+    // upgrade the saved profile mapping as a side effect.
+    settings.dcp_highlights = false;
     store
         .select(&mut settings, &input(), None, Some(true))
         .unwrap();
     store.bind(&mut settings, &input(), &selected).unwrap();
     assert!(settings.dcp_camera_tone);
+    assert!(!settings.dcp_highlights);
     fs::write(&selected, synthetic::with_curve("Test Camera")).unwrap();
     let before = settings.clone();
     assert!(matches!(

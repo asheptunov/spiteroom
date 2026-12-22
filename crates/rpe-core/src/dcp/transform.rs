@@ -78,6 +78,14 @@ pub struct CameraTransform<'a> {
     pub prepared: PreparedProfile<'a>,
     matrix: Matrix,
     gain: f32,
+    look_range: LookRange,
+}
+
+#[derive(Clone, Copy)]
+enum LookRange {
+    Sdr,
+    Extended,
+    Camera([f32; 2]),
 }
 
 impl CameraProfile {
@@ -135,6 +143,11 @@ impl CameraProfile {
             baseline_ev,
             matrix,
             gain,
+            look_range: if self.tone_curve.is_some() {
+                LookRange::Sdr
+            } else {
+                LookRange::Extended
+            },
         })
     }
 
@@ -179,6 +192,24 @@ impl CameraTransform<'_> {
         WorkingSpace::LinearProPhoto.encode_srgb(self.linear_with_gain(camera, 1.))
     }
 
+    /// Configure this render only. Standalone diagnostics have no camera
+    /// shoulder. A supplied tone curve always owns its SDR input range.
+    pub(crate) fn configure_look(&mut self, extended: bool, shoulder: Option<[f32; 2]>) {
+        self.look_range = if !extended || self.prepared.has_tone_curve() {
+            LookRange::Sdr
+        } else {
+            shoulder.map_or(LookRange::Extended, LookRange::Camera)
+        };
+    }
+
+    #[inline]
+    pub(crate) fn encode_display(&self, rgb: [f32; 3]) -> [f32; 3] {
+        match self.look_range {
+            LookRange::Camera(_) => crate::color::encode_camera_tone(rgb),
+            _ => WorkingSpace::LinearProPhoto.encode_srgb(rgb),
+        }
+    }
+
     /// Apply additional linear user exposure after the camera correction.
     pub(crate) fn linear_with_gain(&self, camera: [f32; 3], exposure: f32) -> [f32; 3] {
         let rgb = self.linear_prophoto(camera);
@@ -187,7 +218,18 @@ impl CameraTransform<'_> {
         let peak = rgb.into_iter().fold(1., f32::max);
         let corrected = self.prepared.apply_hue_sat(rgb.map(|v| v / peak));
         let exposed = corrected.map(|v| v * peak * self.gain * exposure);
-        let look = self.prepared.apply_look(exposed);
+        let look = match self.look_range {
+            LookRange::Sdr => self.prepared.apply_look(exposed),
+            LookRange::Extended => self.prepared.extended_look(exposed),
+            LookRange::Camera(shoulder) => {
+                // Match the look table's black boundary even when it is
+                // absent or neutral. Otherwise a negative channel keeps
+                // falling as the others roll off, turning magenta black.
+                let rolled =
+                    crate::calibration::roll_highlights(exposed.map(|v| v.max(0.)), shoulder);
+                self.prepared.extended_look(rolled)
+            }
+        };
         self.prepared.apply_tone(look)
     }
 }

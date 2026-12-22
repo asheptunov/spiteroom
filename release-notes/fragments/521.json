@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "521",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, bright colors retain more detail when you switch to a local camera profile without its own tone curve."
+}

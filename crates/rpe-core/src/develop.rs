@@ -1000,6 +1000,11 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dcp_camera_tone: bool,
 
+    /// Preserve extended highlights through the look table on new profile
+    /// selections. An older edit keeps its original mapping even on repair.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dcp_highlights: bool,
+
     /// Process-wide Camera highlight handling selected on a V2 upgrade.
     /// Existing V2 edits can use the same transition via Adaptive tone V5
     /// without changing this choice on reset, paste or profile changes.
@@ -1167,6 +1172,7 @@ impl Default for DevelopSettings {
             working_space: WorkingSpace::LinearSrgb,
             profile_xy_white: false,
             dcp_camera_tone: false,
+            dcp_highlights: false,
             smooth_camera_highlights: false,
             smooth_linear_highlights: false,
             normalize_short_neutral: false,
@@ -1279,6 +1285,8 @@ impl DevelopSettings {
         if self.profile != profile {
             self.profile = profile;
             self.dcp_camera_tone = false;
+            self.dcp_highlights =
+                self.process_version == ProcessVersion::V2 && matches!(profile, Profile::Dcp(_));
             self.set_working_space(WorkingSpace::LinearSrgb);
         }
     }

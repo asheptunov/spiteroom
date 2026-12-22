@@ -5,6 +5,9 @@ use rpe_core::{
     metadata::IDENTITY_COLOR_MATRIX as ID,
 };
 
+#[path = "dcp_transform/scene.rs"]
+mod scene;
+
 fn profile() -> CameraProfile {
     CameraProfile {
         unique_camera_model: "Test Camera".into(),
@@ -109,6 +112,62 @@ fn table(shift: f32) -> HsvTable {
         encoding: Encoding::Linear,
         cells: vec![[0., 1., 1.], [shift, 1., 1.]],
     }
+}
+
+#[test]
+fn identity_look_retains_bright_color_separation_through_white() {
+    for ev in [-1., 1.] {
+        let mut input = camera([1.; 3]);
+        input.baseline_exposure = Some(ev);
+        let plain = profile();
+        let bare = plain.transform(&input).unwrap();
+        for encoding in [Encoding::Linear, Encoding::Srgb] {
+            let mut p = profile();
+            p.look_table = Some(HsvTable {
+                dimensions: [1, 2, 2],
+                encoding,
+                cells: vec![[0., 1., 1.]; 4],
+            });
+            let t = p.transform(&input).unwrap();
+            for i in 0..=160 {
+                let v = i as f32 / 100.;
+                for exposed in [[v, 0.55, 0.4], [0.4, 0.55, v], [-0.02, 0.55, v], [v; 3]] {
+                    let sample = exposed.map(|x| x / ev.exp2());
+                    close(t.render_srgb(sample), bare.render_srgb(sample));
+                }
+            }
+            let code = |v| {
+                t.render_srgb([v, 0.275, 0.2])
+                    .map(|c| (c * 255.).round() as u8)
+            };
+            assert_ne!(code(0.55), code(0.8));
+            if ev == 1. {
+                assert_eq!(code(0.55), [255, 206, 203]);
+                assert_eq!(code(0.8), [255, 229, 230]);
+            }
+            close(t.render_srgb([4.; 3]), [1.; 3]);
+        }
+    }
+}
+
+#[test]
+fn a_colored_look_uses_the_top_plane_and_restores_headroom_only_without_a_curve() {
+    let mut p = profile();
+    let mut map = table(120.);
+    map.dimensions[2] = 2;
+    map.cells.splice(0..0, [[0., 1., 1.]; 2]);
+    p.look_table = Some(map);
+    let input = camera([1.; 3]);
+    let display = |v| WorkingSpace::LinearProPhoto.encode_srgb([0., v, 0.]);
+    let t = p.transform(&input).unwrap();
+    close(t.render_srgb([1.6, 0., 0.]), display(1.6));
+    let white = t.render_srgb([1., 0., 0.]);
+    for peak in [0.999999, 1.000001] {
+        close(t.render_srgb([peak, 0., 0.]), white);
+    }
+    p.tone_curve = Some(vec![[0., 0.], [1., 1.]]);
+    let with_curve = p.transform(&input).unwrap();
+    close(with_curve.render_srgb([1.6, 0., 0.]), display(1.));
 }
 
 #[test]
