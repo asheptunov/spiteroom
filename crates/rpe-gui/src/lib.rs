@@ -356,6 +356,9 @@ mod smoke_sort_group;
 #[cfg(test)]
 #[path = "diagnostics_ui_tests.rs"]
 mod diagnostics_ui_tests;
+#[cfg(test)]
+#[path = "glyph_tests.rs"]
+mod glyph_tests;
 
 #[cfg(test)]
 #[path = "panic_recovery_ui_tests.rs"]

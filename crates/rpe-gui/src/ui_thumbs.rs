@@ -84,7 +84,7 @@ impl RpeApp {
                                 .settings
                                 .collapsed_folders
                                 .contains(&path);
-                            let glyph = if collapsed { "▸" } else { "▾" };
+                            let glyph = if collapsed { "⏵" } else { "⏷" };
                             let hint = if collapsed { "Expand" } else { "Collapse" };
                             let toggled = if crate::v2::enabled(ui.ctx()) {
                                 let response = ui.add_sized(
@@ -350,7 +350,7 @@ impl RpeApp {
                         ui.label(stars(rating));
                         ui.label(flag_glyph(flag));
                         if is_edited {
-                            ui.label("✎");
+                            ui.label("✏");
                         }
                         // Develop versions (#276) never appear as separate
                         // grid items — this compact count is the only trace
