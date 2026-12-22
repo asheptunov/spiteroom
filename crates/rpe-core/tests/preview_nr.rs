@@ -364,3 +364,131 @@ fn preview_halo_preserves_region_interior() {
         );
     }
 }
+
+#[test]
+fn low_detail_at_max_luminance_keeps_cache_masks_and_padding_in_sync() {
+    use rpe_core::{Mask, MaskGeometry, Renderer};
+    let raw = scene();
+    let cpu = CpuRenderer::default();
+    let mut s = manual(100., 0.);
+    s.upgrade_process();
+    s.luma_detail = 0.;
+    let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+        min: [0.15, 0.12],
+        max: [0.83, 0.85],
+        feather: 0.2,
+    });
+    mask.opacity = 0.55;
+    mask.adjustments.noise = 43.;
+    mask.adjustments.blend_noise = true;
+    for downsample in [2, 3, 4, 6] {
+        let p = RenderParams {
+            downsample,
+            region: None,
+        };
+        let head = cpu.working_image_for_settings(&raw, &p, &s, None).unwrap();
+        let draw = |edit: &DevelopSettings| cpu.render_working(&head, &raw, edit, None).unwrap();
+        for overlay in [false, true] {
+            let mut edit = s.clone();
+            if overlay {
+                edit.masks.push(mask.clone());
+            }
+            // Cold one-shot and warm cached renders must read the same
+            // neighbors. The crop edges exercise the extra pixel of support.
+            let area = RenderParams {
+                region: Some((72, 48, 96, 72)),
+                ..p
+            };
+            let mut previous = None;
+            for detail in [50., 0., 25., 75.] {
+                edit.luma_detail = detail;
+                let full = draw(&edit);
+                assert!(previous.as_ref() != Some(&full));
+                let crop = cpu.render(&raw, &edit, &area).unwrap().image;
+                for (y, row) in crop.rgba.chunks_exact(crop.width * 4).enumerate() {
+                    let i = ((48 / downsample + y) * full.width + 72 / downsample) * 4;
+                    assert_eq!(row, &full.rgba[i..i + row.len()]);
+                }
+                previous = Some(full);
+            }
+        }
+        let stopped = AtomicBool::new(true);
+        assert!(cpu
+            .render_working(&head, &raw, &s, Some(&stopped))
+            .is_none());
+        for ai in [false, true] {
+            let mut bypass = s.clone();
+            bypass.ai_denoise.enabled = ai;
+            if !ai {
+                bypass.luma_nr = 0.;
+            }
+            let off = draw(&bypass);
+            bypass.luma_detail = 50.;
+            assert!(off == draw(&bypass));
+        }
+    }
+}
+
+// Keep the phase fixed in preview pixels. The dark patch has four-pixel
+// stripes, the bright patch is a checkerboard at the sampling limit.
+#[test]
+fn low_detail_keeps_edges_and_does_not_reverse_grain_near_maximum_luminance() {
+    let cpu = CpuRenderer::default();
+    for downsample in [2, 3, 4, 6, 8] {
+        let mut raw = scene_size(64 * downsample, 32 * downsample);
+        let phase = |x: usize, y: usize| {
+            if x < 32 {
+                x % 4 < 2
+            } else {
+                (x + y).is_multiple_of(2)
+            }
+        };
+        for (i, p) in raw.samples.iter_mut().enumerate() {
+            let x = i % raw.width / downsample;
+            let y = i / raw.width / downsample;
+            let base = if x < 32 { 800 } else { 2500 };
+            *p = if phase(x, y) { base + 8 } else { base - 8 };
+        }
+        let mut edit = manual(100., 0.);
+        edit.upgrade_process();
+        let params = RenderParams {
+            downsample,
+            region: None,
+        };
+        let head = cpu
+            .working_image_for_settings(&raw, &params, &edit, None)
+            .unwrap();
+        let mut previous = [f32::INFINITY; 5];
+        for amount in [95., 98., 99., 100.] {
+            edit.luma_nr = amount;
+            let mut last = 0.;
+            for (index, detail) in [0., 25., 50., 75., 100.].into_iter().enumerate() {
+                edit.luma_detail = detail;
+                let filtered = preview_nr::prepare(&head, &raw, &edit, None).unwrap();
+                let mut contrast = [0.; 2];
+                for (i, &pixel) in filtered.camera_rgb().iter().enumerate() {
+                    let (x, y) = (i % 64, i / 64);
+                    let patch = usize::from(x >= 32);
+                    let base = if patch == 0 { 800. } else { 2500. };
+                    let signal = components(pixel)[0] * 4095. - base;
+                    assert!(signal.abs() <= 8.001, "overshoot at {x},{y}");
+                    if (6..26).contains(&(x % 32)) && (6..26).contains(&y) {
+                        contrast[patch] += if phase(x, y) { signal } else { -signal };
+                    }
+                }
+                let stripe = contrast[0] / 400.;
+                assert!(contrast[1] / 400. >= -0.001, "checkerboard reversed");
+                assert!(
+                    stripe > last,
+                    "1/{downsample} L{amount} D{detail}: {last} -> {stripe}"
+                );
+                assert!(stripe <= previous[index] + 0.001);
+                if amount == 100. {
+                    assert!(previous[index] - stripe < 0.1);
+                }
+                last = stripe;
+                previous[index] = stripe;
+            }
+        }
+    }
+}
