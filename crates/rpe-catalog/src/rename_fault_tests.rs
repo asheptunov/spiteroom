@@ -725,3 +725,59 @@ fn a_row_changed_by_another_window_stops_the_rename() {
     let asset = world.catalog().get(id).unwrap().unwrap();
     assert!(same_file(&asset.path, &elsewhere).unwrap());
 }
+
+/// The record is deleted right after the commit, so the commit must already be on
+/// disk. In WAL mode only FULL (2) or higher syncs the log on every commit. With
+/// NORMAL, a power failure could lose the new paths after the record is gone.
+fn assert_synced(catalog: &Catalog, context: &str) {
+    let mode: String = catalog
+        .conn
+        .pragma_query_value(None, "journal_mode", |r| r.get(0))
+        .unwrap();
+    let level: i64 = catalog
+        .conn
+        .pragma_query_value(None, "synchronous", |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal", "{context}");
+    assert!(level >= 2, "{context}: synchronous is {level}, below FULL");
+}
+
+#[test]
+fn every_connection_that_renames_syncs_its_commits() {
+    type Connect = fn(&Path) -> Catalog;
+    let connections: [(&str, Connect); 3] = [
+        ("connect", |p| crate::management::connect(p).unwrap()),
+        ("open", |p| Catalog::open(p).unwrap()),
+        ("open_existing", |p| {
+            crate::management::open_existing(p).unwrap().0
+        }),
+    ];
+    let renames = [("a.arw", "b")];
+    let mut world = World::new(&["a.arw", "a.xmp"]);
+    for (context, connect) in connections {
+        world.reset();
+        world.catalog = Some(connect(&world.catalog_path()));
+        let mut commits = 0;
+        let outcome = world.run(&renames, &mut |step| {
+            if step == Step::BeforeCommit {
+                commits += 1;
+                assert_synced(world.catalog(), context);
+            }
+            Ok(())
+        });
+        assert_eq!((outcome.unwrap().renamed.len(), commits), (1, 1));
+
+        // Opening recovers by itself. A second connection does it on request.
+        world.reset();
+        assert_eq!(world.kill_at(&renames, 4), Step::AfterMove);
+        world.catalog = Some(connect(&world.catalog_path()));
+        recover_observed(world.catalog(), &mut |step| {
+            if step == Step::BeforeCommit {
+                assert_synced(world.catalog(), context);
+            }
+            Ok(())
+        });
+        assert_eq!(world.records(), 0, "{context}");
+        assert_synced(world.catalog(), context);
+    }
+}

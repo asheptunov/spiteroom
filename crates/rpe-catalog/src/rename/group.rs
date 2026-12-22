@@ -116,6 +116,8 @@ pub(super) fn run(
     })?;
     match apply(catalog, &journal, observe) {
         Ok(()) => {
+            // The commit is on disk by now only because the connection keeps SQLite's
+            // default, synchronous=FULL. A test holds every connection to that.
             // A record that cannot be deleted now is cleared on the next open,
             // because the files and the catalog already agree.
             let _ = journal.clear();
