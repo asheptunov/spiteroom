@@ -21,6 +21,7 @@ pub(crate) fn bursts(app: &mut RpeApp, ctx: &egui::Context) {
     // An import can finish while another dialog is open; ask once it closes.
     let waiting = app.overlays.delete_prompt.is_some()
         || app.overlays.deletion.is_busy()
+        || app.overlays.rename.is_busy()
         || app.overlays.settings.is_some()
         || app.import_flow.overlay.is_some();
     if waiting || !app.overlays.bursts.is_open() {

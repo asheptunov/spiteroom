@@ -88,12 +88,30 @@ pub(crate) fn task(progress: (usize, usize)) -> (&'static str, Option<(usize, us
     }
 }
 
+pub(crate) const BUSY: &str = "Wait for the current rename to finish.";
+
+/// Why no rename can start now. Copying and deleting use the photo paths they
+/// started with, so a rename must not change those meanwhile.
+pub(crate) fn blocked(app: &RpeApp) -> Option<String> {
+    if app.overlays.rename.is_busy() {
+        Some(BUSY.into())
+    } else if app.overlays.copy.is_busy() {
+        Some("Photos are still copying to a folder. Wait for the copy to finish or cancel it, then try again.".into())
+    } else if app.overlays.moving_originals() {
+        let trash = crate::originals_flow::TRASH;
+        Some(format!(
+            "Files are still moving to the {trash}. Try again when that is done."
+        ))
+    } else {
+        None
+    }
+}
+
 /// Run on a second connection to the catalog so that the interface keeps
 /// drawing. An in-memory catalog has only one, so its work runs right away.
-fn start(app: &mut RpeApp, kind: Kind, work: Work) -> bool {
-    if app.overlays.rename.is_busy() {
-        app.status = "Wait for the current rename to finish.".into();
-        return false;
+fn start(app: &mut RpeApp, kind: Kind, work: Work) -> Result<(), Problem> {
+    if let Some(reason) = blocked(app) {
+        return Err(Problem::Failed(reason));
     }
     let (events, receiver) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -117,7 +135,7 @@ fn start(app: &mut RpeApp, kind: Kind, work: Work) -> bool {
         since: None,
         kind,
     });
-    true
+    Ok(())
 }
 
 /// Rename the file of one photo. An invalid name is returned at once, and other
@@ -139,8 +157,7 @@ pub(crate) fn submit(
             });
             let _ = events.send(Event::Batch(result));
         }),
-    );
-    Ok(())
+    )
 }
 
 fn report(progress: Progress, stop: &AtomicBool, events: &Sender<Event>) -> bool {
@@ -148,9 +165,8 @@ fn report(progress: Progress, stop: &AtomicBool, events: &Sender<Event>) -> bool
     !stop.load(Ordering::Relaxed)
 }
 
-/// Undo or redo a rename from the Library history. Returns `false` if another
-/// rename is running.
-pub(crate) fn travel(app: &mut RpeApp, renamed: Vec<Renamed>, undo: bool) -> bool {
+/// Undo or redo a rename from the Library history, unless it is [`blocked`].
+pub(crate) fn travel(app: &mut RpeApp, renamed: Vec<Renamed>, undo: bool) -> Result<(), Problem> {
     let kind = if undo {
         Kind::Undo(renamed.clone())
     } else {
@@ -177,8 +193,9 @@ pub(crate) fn retry(app: &mut RpeApp) {
             let _ = events.send(Event::Retried(rename::recover(catalog)));
         }),
     );
-    if started {
-        app.overlays.rename.pending.clear();
+    match started {
+        Ok(()) => app.overlays.rename.pending.clear(),
+        Err(problem) => app.status = problem.to_string(),
     }
 }
 

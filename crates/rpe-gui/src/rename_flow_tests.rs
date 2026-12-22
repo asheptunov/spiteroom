@@ -21,6 +21,7 @@ impl Photos {
         let mut asset = fake_asset();
         let identity = FileIdentity::read_with_hash(&path).unwrap();
         asset.content_hash = identity.sha256().unwrap().into();
+        asset.file_size = identity.size();
         asset.path = path;
         let id = catalog.insert_asset(&asset).unwrap();
         let mut app = RpeApp::new(catalog);
@@ -339,4 +340,199 @@ fn dialog_buttons_stay_in_a_small_window_with_long_names() {
             harness.get_by_label(reason);
         }
     }
+}
+
+/// Keeps a background job from finishing until the test drops the sender.
+fn hold() -> (Sender<()>, impl Fn() + Send + Sync) {
+    let (go, wait) = mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    let blocked = move || {
+        let _ = wait.lock().unwrap().recv();
+    };
+    (go, blocked)
+}
+
+/// A photo renamed from a to Beach, so that there is something to undo.
+fn renamed_once() -> (Photos, RpeApp) {
+    let (photos, mut app) = Photos::new();
+    submit(&mut app, &photos.path("a.arw"), "Beach", Options::default()).unwrap();
+    settle(&mut app);
+    (photos, app)
+}
+
+/// Neither a new rename, an undo nor a retry can start, and nothing is lost.
+fn assert_rename_refused(photos: &Photos, app: RpeApp, reason: &str) -> Harness<'static, RpeApp> {
+    let mut harness = harness(app, false);
+    click(&mut harness, "Rename photo…");
+    type_name(&mut harness, "Other");
+    click(&mut harness, "Rename");
+    harness.get_by_label(reason);
+    click(&mut harness, "Cancel");
+    photos.assert_named(harness.state(), "Beach");
+
+    let app = harness.state_mut();
+    app.status.clear();
+    v2_library::gallery_action(app, Side::Undo);
+    assert_eq!(app.status, reason);
+    assert!(!app.overlays.rename.is_busy());
+    photos.assert_named(app, "Beach");
+    assert!(v2_library::gallery_actions(app)[0], "the undo step is kept");
+
+    let pending = Pending {
+        id: "1.json".into(),
+        files: vec![(photos.path("a.arw"), photos.path("b.arw"))],
+        problem: Problem::Unreachable("a.arw".into()),
+    };
+    app.overlays.rename.pending.push(pending);
+    steps(&mut harness);
+    harness.get_by_label(reason);
+    click(&mut harness, "Try again");
+    let app = harness.state_mut();
+    retry(app);
+    assert_eq!(app.status, reason);
+    assert_eq!(app.overlays.rename.pending.len(), 1);
+    app.overlays.rename.pending.clear();
+    harness
+}
+
+#[test]
+fn a_photo_is_not_renamed_while_it_is_copied() {
+    let (photos, mut app) = renamed_once();
+    let out = photos.path("out");
+    fs::create_dir(&out).unwrap();
+    let (go, wait) = hold();
+    app.overlays.copy.open = Arc::new(move |path| {
+        wait();
+        rpe_catalog::Source::open(path)
+    });
+    app.copy_assets_to_folder(&[photos.id], &out);
+    let reason = "Photos are still copying to a folder. Wait for the copy to finish or cancel it, then try again.";
+    let mut harness = assert_rename_refused(&photos, app, reason);
+    let app = harness.state_mut();
+
+    drop(go);
+    while app.overlays.copy.is_busy() {
+        crate::copy_flow::pump(app);
+        std::thread::yield_now();
+    }
+    assert_eq!(fs::read_to_string(out.join("Beach.arw")).unwrap(), "photo");
+    v2_library::gallery_action(app, Side::Undo);
+    settle(app);
+    photos.assert_named(app, "a");
+}
+
+/// A Trash that waits for the test and then only renames the file.
+fn slow_trash(app: &mut RpeApp) -> Sender<()> {
+    let (go, wait) = hold();
+    app.overlays.trash.send = Arc::new(move |path| {
+        wait();
+        fs::rename(path, path.with_extension("trashed")).map_err(|e| e.to_string())
+    });
+    go
+}
+
+fn still_moving() -> String {
+    let trash = crate::originals_flow::TRASH;
+    format!("Files are still moving to the {trash}. Try again when that is done.")
+}
+
+#[test]
+fn a_photo_is_not_renamed_while_it_is_deleted() {
+    let (photos, mut app) = renamed_once();
+    let go = slow_trash(&mut app);
+    app.delete_from_disk(&egui::Context::default(), &[photos.id]);
+    let mut harness = assert_rename_refused(&photos, app, &still_moving());
+    let app = harness.state_mut();
+    drop(go);
+    while app.overlays.deletion.is_busy() {
+        app.pump_deletion();
+        std::thread::yield_now();
+    }
+    assert!(app.asset(photos.id).is_none());
+    assert!(photos.path("Beach.trashed").exists());
+}
+
+#[test]
+fn a_photo_is_not_renamed_during_burst_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, burst, _) = crate::originals_flow::tests::offered(dir.path());
+    let go = slow_trash(&mut app);
+    let (catalog, trash) = (&app.session.catalog, app.overlays.trash.clone());
+    let ctx = egui::Context::default();
+    app.overlays.bursts.accept(catalog, &ctx, trash);
+    let frame = dir.path().join("burst_0.dng");
+    let refused = submit(&mut app, &frame, "Beach", Options::default());
+    assert_eq!(refused.unwrap_err().to_string(), still_moving());
+    drop(go);
+    while app.overlays.bursts.poll().is_none() {
+        std::thread::yield_now();
+    }
+    assert!(!burst.exists() && frame.exists());
+}
+
+/// A rename whose worker waits for the test.
+fn slow_rename(app: &mut RpeApp) -> Sender<()> {
+    let (go, wait) = hold();
+    let work = move |_: &Catalog, _: &AtomicBool, events: &Sender<Event>| {
+        wait();
+        let _ = events.send(Event::Retried(Recovery::default()));
+    };
+    start(app, Kind::Retry, Box::new(work)).unwrap();
+    go
+}
+
+#[test]
+fn photos_are_not_copied_or_deleted_during_a_rename() {
+    let (photos, mut app) = Photos::new();
+    let out = photos.path("out");
+    fs::create_dir(&out).unwrap();
+    let trash = slow_trash(&mut app);
+    drop(trash);
+    let go = slow_rename(&mut app);
+    let ctx = egui::Context::default();
+
+    app.copy_assets_to_folder(&[photos.id], &out);
+    assert_eq!(app.status, BUSY);
+    assert!(!app.overlays.copy.is_busy());
+    app.status.clear();
+    app.delete_from_disk(&ctx, &[photos.id]);
+    assert_eq!(app.status, BUSY);
+    assert!(!app.overlays.moving_originals());
+    photos.assert_named(&app, "a");
+
+    drop(go);
+    settle(&mut app);
+    app.delete_from_disk(&ctx, &[photos.id]);
+    assert!(app.overlays.deletion.is_busy());
+    while app.overlays.deletion.is_busy() {
+        app.pump_deletion();
+        std::thread::yield_now();
+    }
+    assert!(photos.path("a.trashed").exists());
+}
+
+#[test]
+fn burst_cleanup_is_not_offered_during_a_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, burst, _) = crate::originals_flow::tests::offered(dir.path());
+    // The catalog of this app is in memory, where a rename runs at once.
+    let (events, receiver) = mpsc::channel();
+    app.overlays.rename.running = Some(Running {
+        events: receiver,
+        cancel: Arc::default(),
+        progress: None,
+        since: None,
+        kind: Kind::Retry,
+    });
+    let mut harness = Harness::new_ui_state(
+        |ui, app: &mut RpeApp| crate::ui_originals::bursts(app, ui.ctx()),
+        app,
+    );
+    steps(&mut harness);
+    assert!(harness.query_by_label("Keep originals").is_none());
+    events.send(Event::Retried(Recovery::default())).unwrap();
+    settle(harness.state_mut());
+    steps(&mut harness);
+    harness.get_by_label("Keep originals");
+    assert!(burst.exists());
 }

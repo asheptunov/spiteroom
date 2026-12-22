@@ -17,7 +17,6 @@ impl RpeApp {
         let modal = self.catalog_flow.upgrade.is_some()
             || self.develop.process_prompt.is_some()
             || crate::transfer::open(&ctx)
-            || self.overlays.rename.is_open()
             || screen
             || self.overlays.asking_about_originals()
             || gallery && self.overlays.delete_prompt.is_some();
@@ -125,11 +124,10 @@ impl RpeApp {
         crate::input_owner::finish_frame(self, &ctx);
         if self.export_flow.exporter.is_busy()
             || self.import_flow.importer.is_busy()
-            || self.overlays.copy.is_busy()
+            || self.overlays.using_originals()
             || self.update_flow.checker.is_busy()
             || self.update_flow.installer.is_busy()
             || self.subject.is_busy()
-            || self.overlays.rename.is_busy()
         {
             ctx.request_repaint();
         }

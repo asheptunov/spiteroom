@@ -214,9 +214,14 @@ impl RpeApp {
             crate::v2_library::albums::menu(self, ui, &targets);
         }
         let copy = egui::Button::new("Copy to folder...");
+        let renaming = self.overlays.rename.is_busy();
         if ui
-            .add_enabled(!self.overlays.copy.is_busy(), copy)
-            .on_disabled_hover_text("Wait for the current copy to finish")
+            .add_enabled(!self.overlays.copy.is_busy() && !renaming, copy)
+            .on_disabled_hover_text(if renaming {
+                "Wait for the current rename to finish"
+            } else {
+                "Wait for the current copy to finish"
+            })
             .clicked()
         {
             ui.close();

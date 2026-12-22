@@ -494,10 +494,6 @@ impl From<RollArg> for RollPolicy {
     }
 }
 
-fn open_catalog(path: &Path) -> Result<Catalog> {
-    Catalog::open(path).with_context(|| format!("opening catalog {}", path.display()))
-}
-
 fn cmd_catalog(path: &Path, action: CatalogAction) -> Result<()> {
     match action {
         CatalogAction::Info => cmd_catalog_info(path),

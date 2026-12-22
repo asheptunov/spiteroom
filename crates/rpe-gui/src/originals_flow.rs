@@ -248,4 +248,4 @@ pub fn deletion_status(report: &DeletionReport) -> String {
 
 #[cfg(test)]
 #[path = "originals_flow_tests.rs"]
-mod tests;
+pub(crate) mod tests;

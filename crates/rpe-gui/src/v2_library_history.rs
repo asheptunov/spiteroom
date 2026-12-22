@@ -144,10 +144,14 @@ pub(crate) fn record_rename(app: &mut RpeApp, renamed: Vec<Renamed>, undo: bool)
 }
 
 fn travel(app: &mut RpeApp, undo: bool) {
+    let history = &app.review.changes;
+    let next = if undo { &history.undo } else { &history.redo }.last();
     // A running rename may still add to the history.
-    if app.overlays.rename.is_busy() {
-        app.status = "Wait for the current rename to finish.".into();
-        return;
+    if app.overlays.rename.is_busy() || matches!(next, Some(Step::Rename(_))) {
+        if let Some(reason) = crate::rename_flow::blocked(app) {
+            app.status = reason;
+            return;
+        }
     }
     let history = &mut app.review.changes;
     let Some(step) = (if undo {
@@ -169,7 +173,9 @@ fn travel(app: &mut RpeApp, undo: bool) {
             .map(Step::Edits),
         // Finishes in the background and records itself.
         Step::Rename(renamed) => {
-            crate::rename_flow::travel(app, renamed, undo);
+            if let Err(problem) = crate::rename_flow::travel(app, renamed, undo) {
+                app.status = problem.to_string();
+            }
             return;
         }
     };

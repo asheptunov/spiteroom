@@ -139,6 +139,7 @@ fn rename(app: &mut RpeApp, ctx: &Context, mut dialog: Dialog) {
 
 fn unfinished(app: &mut RpeApp, ctx: &Context) {
     let (mut retry, mut stop) = (false, false);
+    let blocked = rename_flow::blocked(app);
     let pending = &app.overlays.rename.pending;
     let closed = modal(
         ctx,
@@ -146,6 +147,9 @@ fn unfinished(app: &mut RpeApp, ctx: &Context) {
         |ui| {
             ui.label("Spiteroom could not finish renaming these files. It tries again each time you open this catalog.");
             ui.label("Select “Stop trying” to leave the files with the names they have now.");
+            if let Some(reason) = &blocked {
+                ui.label(reason);
+            }
             for item in pending {
                 ui.add_space(6.);
                 let paths = item.files.iter().flat_map(|(a, b)| [a.as_path(), b]);
@@ -162,7 +166,8 @@ fn unfinished(app: &mut RpeApp, ctx: &Context) {
             }
         },
         |ui| {
-            retry = ui.button("Try again").clicked();
+            let again = egui::Button::new("Try again");
+            retry = ui.add_enabled(blocked.is_none(), again).clicked();
             stop = ui.button("Stop trying").clicked();
         },
     );
