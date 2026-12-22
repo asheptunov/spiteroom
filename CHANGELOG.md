@@ -43,6 +43,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Turn on Adaptive Dehaze in V2 to add haze that varies with the brightness of the photo while preserving detail in bright areas.
 - Develop: On low-ISO photos in V2, strong Color noise reduction leaves less stray color along feathers against darker backgrounds.
 - Develop: Turn on Adaptive Dehaze in V2 to remove haze with less darkening in clear areas of the photo.
+- Develop: With a built-in profile, repeated Adaptive Dehaze adjustments update the preview faster, especially at 1:1.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.

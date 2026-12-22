@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "552",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "With a built-in profile, repeated Adaptive Dehaze adjustments update the preview faster, especially at 1:1."
+}
