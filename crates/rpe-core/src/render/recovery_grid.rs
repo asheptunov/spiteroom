@@ -15,7 +15,7 @@ mod tests;
 
 use analysis::Scratch;
 use model::{Estimate, Neutral};
-use sensor::Sensor;
+use sensor::GridSensor;
 use tile::Tile;
 
 type Rgb = [f32; 3];
@@ -91,7 +91,7 @@ impl Grid {
         {
             return Some(grid);
         }
-        let sensor = Sensor::new(
+        let sensor = GridSensor::new(
             &frame,
             Region {
                 x: left,

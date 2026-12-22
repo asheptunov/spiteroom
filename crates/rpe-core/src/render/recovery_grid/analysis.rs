@@ -2,7 +2,7 @@
 //! underneath a clipped channel. All windows have finite support, so a tile
 //! cut through a highlight sees the same samples as the full image.
 
-use super::sensor::{Patch, Sensor};
+use super::sensor::{GridSensor, Patch};
 use super::tile::Tile;
 use super::{is_cancelled, smoothstep, AtomicBool, Estimate, Region, Rgb, NODES};
 
@@ -201,7 +201,7 @@ pub(super) struct Scratch {
 impl Scratch {
     pub(super) fn build(
         &mut self,
-        sensor: &Sensor,
+        sensor: &GridSensor,
         tile: Region,
         cancel: Option<&AtomicBool>,
     ) -> Option<Option<Box<Tile>>> {

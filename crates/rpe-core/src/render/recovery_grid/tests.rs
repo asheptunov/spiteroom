@@ -90,7 +90,7 @@ fn cancellation_does_not_return_a_partial_grid() {
         end_x: 48,
         end_y: 48,
     };
-    let sensor = Sensor::new(&frame, region, WB, 1. / 16383.);
+    let sensor = GridSensor::new(&frame, region, WB, 1. / 16383.);
     let mut scratch = Scratch::default();
     let tile = Region {
         x: 0,

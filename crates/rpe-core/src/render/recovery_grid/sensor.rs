@@ -97,7 +97,7 @@ impl Stencil {
     }
 }
 
-pub(super) struct Sensor<'a> {
+pub(super) struct GridSensor<'a> {
     frame: &'a Frame<'a>,
     roi: Region,
     trigger: u16,
@@ -107,7 +107,7 @@ pub(super) struct Sensor<'a> {
     pub(super) bound: f32,
 }
 
-impl<'a> Sensor<'a> {
+impl<'a> GridSensor<'a> {
     pub(super) fn new(frame: &'a Frame<'a>, roi: Region, wb: Rgb, quantum: f32) -> Self {
         // Conservative thresholds for the quick raw-code scan. Invert
         // normalization by binary search to respect its exact f32 rounding.
@@ -216,7 +216,7 @@ impl Default for Patch {
 impl Patch {
     pub(super) fn prepare(
         &mut self,
-        sensor: &Sensor,
+        sensor: &GridSensor,
         cells: Region,
         cancel: Option<&AtomicBool>,
     ) -> Option<bool> {
@@ -326,7 +326,7 @@ impl Patch {
 
     pub(super) fn measure(
         &self,
-        sensor: &Sensor,
+        sensor: &GridSensor,
         cells: Region,
         x: usize,
         y: usize,
