@@ -349,6 +349,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         preserve_point_colors: true,
         noise_before_local: true,
         signed_color_guide: true,
+        balance_xtrans_guide: true,
         align_xtrans_color: true,
         smooth_mottling: true,
         smooth_bayer_shadows: true,

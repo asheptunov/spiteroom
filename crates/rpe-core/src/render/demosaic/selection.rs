@@ -14,19 +14,36 @@ pub(in crate::render) enum Head {
     Cached {
         params: RenderParams,
         edge: bool,
-        signed_guide: bool,
+        sampling: GuideSampling,
     },
 }
 
-pub(in crate::render) fn signed_guide(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::render) enum GuideSampling {
+    Legacy,
+    Signed,
+    BalancedXTrans,
+}
+
+pub(in crate::render) fn guide_sampling(
     raw: &DecodedRaw,
     params: &RenderParams,
     settings: &DevelopSettings,
-) -> bool {
-    params.downsample <= 1
-        && settings.process_version == crate::ProcessVersion::V2
-        && settings.signed_color_guide
-        && supported(&raw.metadata)
+) -> GuideSampling {
+    if params.downsample > 1
+        || settings.process_version != crate::ProcessVersion::V2
+        || !settings.signed_color_guide
+        || !supported(&raw.metadata)
+    {
+        return GuideSampling::Legacy;
+    }
+    if settings.balance_xtrans_guide && raw.metadata.cfa_dims() == (6, 6) {
+        let (_, _, w, h) = roi(raw);
+        if w >= 6 && h >= 6 {
+            return GuideSampling::BalancedXTrans;
+        }
+    }
+    GuideSampling::Signed
 }
 
 /// Sensor layouts supported by the V2 fine-detail reconstruction.
@@ -113,7 +130,7 @@ impl WorkingImage {
                         region: None,
                     },
                     edge: true,
-                    signed_guide: false,
+                    sampling: GuideSampling::Legacy,
                 },
                 full_dims: (width, height),
                 origin: (0., 0.),
@@ -133,13 +150,13 @@ impl WorkingImage {
             Head::Cached {
                 params,
                 edge,
-                signed_guide: signed,
+                sampling,
             } => {
                 // Active AI only consumes camera RGB. At zero strength
                 // the manual fallback still needs the requested guide.
                 edge == selected(raw, settings)
                     && ((settings.ai_denoise.enabled && settings.ai_denoise.amount > 0.)
-                        || signed == signed_guide(raw, &params, settings))
+                        || sampling == guide_sampling(raw, &params, settings))
             }
         }
     }
@@ -169,11 +186,11 @@ impl CpuRenderer {
         if is_cancelled(cancel) {
             return None;
         }
-        let signed = signed_guide(raw, params, settings);
+        let sampling = guide_sampling(raw, params, settings);
         if selected(raw, settings) {
-            build_working::<true>(raw, params, cancel, &self.calibration, signed, guide)
+            build_working::<true>(raw, params, cancel, &self.calibration, sampling, guide)
         } else {
-            build_working::<false>(raw, params, cancel, &self.calibration, signed, guide)
+            build_working::<false>(raw, params, cancel, &self.calibration, sampling, guide)
         }
     }
 }

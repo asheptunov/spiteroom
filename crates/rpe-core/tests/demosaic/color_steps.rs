@@ -48,20 +48,23 @@ fn subpixel_radius_changes_do_not_switch_edge_corrections() {
         let head = cpu
             .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
             .unwrap();
-        let mut compare = |c: f32, smooth: bool| {
+        let mut compare = |c: f32, smooth: bool, balanced: bool| {
             let [a, b] = [c - 0.001, c + 0.001].map(|v| {
                 edit.color_nr = v;
                 edit.smooth_color_steps = smooth;
+                edit.balance_xtrans_guide = balanced;
                 cpu.render_working(&head, &raw, &edit, None).unwrap()
             });
             peak(&a, &b)
         };
-        // Include a positive control for the integer version and probe
-        // both the old half-integer jumps and the new whole-radius joins.
-        assert!(compare(37.5, false) > 3);
-        for r in [3.5, 4., 4.5, 5.5, 7.5, 9.5] {
-            let d = compare(r * 25. / 3., true);
-            assert!(d <= 2, "{pattern} r={r} peak={d}");
+        // The integer revision predates the balanced guide. Keep its
+        // positive control, then check both fractional revisions.
+        assert!(compare(37.5, false, false) > 3);
+        for balanced in [false, true] {
+            for r in [3.5, 4., 4.5, 5.5, 7.5, 9.5] {
+                let d = compare(r * 25. / 3., true, balanced);
+                assert!(d <= 2, "{pattern} balanced={balanced} r={r} peak={d}");
+            }
         }
     }
 }

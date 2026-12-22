@@ -132,6 +132,11 @@ fn guide_changes_and_unsupported_views_evict_incompatible_planes() {
     s.upgrade_process();
     assert!(!cache.matches(&cpu, &raw, &p, &s));
     compare(&mut cache, &cpu, &raw, &s, w);
+    s.balance_xtrans_guide = false;
+    assert!(!cache.matches(&cpu, &raw, &p, &s));
+    compare(&mut cache, &cpu, &raw, &s, (123, 66, 69, 53));
+    s.balance_xtrans_guide = true;
+    compare(&mut cache, &cpu, &raw, &s, w);
     s.signed_color_guide = false;
     assert!(!cache.matches(&cpu, &raw, &p, &s));
     compare(&mut cache, &cpu, &raw, &s, w);
@@ -172,7 +177,7 @@ fn cancellation_never_promotes_a_partial_or_foreign_head() {
         &q,
         Some(&flag),
         &cpu.calibration,
-        false,
+        demosaic::GuideSampling::Legacy,
         &mut cache.pending
     )
     .is_none());

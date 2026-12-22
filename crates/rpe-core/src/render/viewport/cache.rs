@@ -24,7 +24,7 @@ pub struct NativeHeadCache {
 
 #[derive(PartialEq)]
 struct GuideKey {
-    signed: bool,
+    sampling: demosaic::GuideSampling,
     radius: f32,
     epsilon: f32,
 }
@@ -43,7 +43,7 @@ impl GuideKey {
         // as-shot gains and samples. Both reconstructions use the same
         // block guide. Only these calibration terms enter its preparation.
         Some(Self {
-            signed: demosaic::signed_guide(raw, params, settings),
+            sampling: demosaic::guide_sampling(raw, params, settings),
             radius: renderer.calibration.chroma_nr_radius,
             epsilon: renderer.calibration.chroma_nr_epsilon,
         })

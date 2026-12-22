@@ -76,6 +76,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             preserve_point_colors: true,
             noise_before_local: true,
             signed_color_guide: true,
+            balance_xtrans_guide: true,
             align_xtrans_color: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,
@@ -108,6 +109,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             preserve_point_colors: true,
             noise_before_local: true,
             signed_color_guide: true,
+            balance_xtrans_guide: true,
             align_xtrans_color: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,
@@ -158,6 +160,29 @@ fn only_a_local_noise_edit_updates_old_v2_mask_compositing() {
     restored.reset();
     assert!(!restored.limit_color_spread);
     assert!(!restored.smooth_color_steps);
+}
+
+#[test]
+fn only_a_fresh_upgrade_balances_the_xtrans_guide() {
+    let mut current = DevelopSettings::default();
+    assert!(!current.to_json().unwrap().contains("balance_xtrans_guide"));
+    assert!(current.upgrade_process());
+    current.reset();
+    assert!(current.balance_xtrans_guide);
+    let mut previous = current.clone();
+    previous.balance_xtrans_guide = false;
+    let json = previous.to_json().unwrap();
+    assert!(!json.contains("balance_xtrans_guide"));
+    let mut replay = DevelopSettings::from_json(&json).unwrap();
+    assert!(!replay.upgrade_process());
+    replay.set_edge_demosaic(true);
+    replay.mark_color_nr_edit();
+    replay.reset();
+    assert!(!replay.balance_xtrans_guide);
+    assert_eq!(
+        DevelopSettings::from_json(&current.to_json().unwrap()).unwrap(),
+        current
+    );
 }
 
 #[test]

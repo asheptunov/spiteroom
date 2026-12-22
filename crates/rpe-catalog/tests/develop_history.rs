@@ -379,6 +379,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             preserve_point_colors: true,
             noise_before_local: true,
             signed_color_guide: true,
+            balance_xtrans_guide: true,
             align_xtrans_color: true,
             smooth_mottling: true,
             smooth_bayer_shadows: true,

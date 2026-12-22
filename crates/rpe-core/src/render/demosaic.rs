@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 mod flat;
 mod selection;
 pub use selection::supported;
-pub(super) use selection::{matching, reduce, signed_guide, Head};
+pub(super) use selection::{guide_sampling, matching, reduce, GuideSampling, Head};
 
 /// Build a trial head for [CpuRenderer::render_working]. Regions are sensor
 /// coordinates relative to the usual pre-orientation render ROI. Crop edges
@@ -47,14 +47,18 @@ pub fn working_image(
     if w < frame.cfa_w || h < frame.cfa_h {
         return Err(invalid("render area is smaller than one CFA repeat"));
     }
-    Ok(
-        build_working::<true>(raw, params, cancel, &cpu.calibration, false, &mut None).map(
-            |mut head| {
-                head.demosaic = Head::Probe;
-                head
-            },
-        ),
+    Ok(build_working::<true>(
+        raw,
+        params,
+        cancel,
+        &cpu.calibration,
+        GuideSampling::Legacy,
+        &mut None,
     )
+    .map(|mut head| {
+        head.demosaic = Head::Probe;
+        head
+    }))
 }
 
 // Accept translated and reflected layouts in either orientation. Validate

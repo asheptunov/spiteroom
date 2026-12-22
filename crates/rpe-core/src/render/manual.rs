@@ -184,9 +184,10 @@ impl<'a> ManualNr<'a> {
                     && demosaic::supported(&raw.metadata)
                 {
                     let (box_head, signed_dims) = match head.demosaic {
-                        demosaic::Head::Cached {
-                            edge, signed_guide, ..
-                        } => (!edge, signed_guide.then_some(head.full_dims)),
+                        demosaic::Head::Cached { edge, sampling, .. } => (
+                            !edge,
+                            (sampling != demosaic::GuideSampling::Legacy).then_some(head.full_dims),
+                        ),
                         demosaic::Head::Probe => (false, None),
                     };
                     pass.align_xtrans(box_head, signed_dims);

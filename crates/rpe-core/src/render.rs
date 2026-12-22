@@ -63,6 +63,7 @@ pub use chroma::render_chroma_working;
 mod blend_cache;
 pub mod demosaic;
 mod float_sharpen;
+mod xtrans_guide;
 
 // Sensor codes matter here. A 10- or 12-bit mosaic may be stored in
 // a 16-bit container. Never infer a coarse sensor from a missing level.
@@ -601,7 +602,14 @@ impl CpuRenderer {
         params: &RenderParams,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
-        build_working::<false>(raw, params, cancel, &self.calibration, false, &mut None)
+        build_working::<false>(
+            raw,
+            params,
+            cancel,
+            &self.calibration,
+            demosaic::GuideSampling::Legacy,
+            &mut None,
+        )
     }
 
     /// Attach or replace the cached AI plate without rebuilding the RAW head.
@@ -2213,7 +2221,7 @@ fn build_working<const EDGE_AWARE: bool>(
     params: &RenderParams,
     cancel: Option<&AtomicBool>,
     calib: &Calibration,
-    signed_guide: bool,
+    sampling: demosaic::GuideSampling,
     // A native cache can lend its complete guide. Transfer ownership only
     // on success so cancellation during a camera fill leaves it available.
     guide: &mut Option<denoise::DenoisePlanes>,
@@ -2243,6 +2251,8 @@ fn build_working<const EDGE_AWARE: bool>(
     // Coarser block-average heads skip this full-resolution Detail operation.
     if ds == 1 && guide.is_none() {
         let block = 4usize.max(period);
+        let balanced = (sampling == demosaic::GuideSampling::BalancedXTrans)
+            .then(|| xtrans_guide::Tile::new(&frame, raw.metadata.iso));
         let c = raw.metadata.wb_coeffs;
         let g = if c[1] > 1e-6 { c[1] } else { 1.0 };
         let nr_wb = [(c[0] / g).clamp(0.1, 10.0), (c[2] / g).clamp(0.1, 10.0)];
@@ -2251,18 +2261,17 @@ fn build_working<const EDGE_AWARE: bool>(
             nr_wb,
             calib,
             |mx, my| {
-                if !signed_guide {
+                if sampling == demosaic::GuideSampling::Legacy {
                     return frame.demosaic_block(mx, my, block);
                 }
-                // Use the last complete block at an odd right or bottom
-                // edge. Masked margins must never tint the Color guide.
+                // Use the last complete block to avoid masked margins.
                 let (left, top, width, height) = full_roi;
-                frame.block_mean::<true>(
-                    mx.min(left + width.saturating_sub(block)),
-                    my.min(top + height.saturating_sub(block)),
-                    width.min(block),
-                    height.min(block),
-                )
+                let x = mx.min(left + width.saturating_sub(block));
+                let y = my.min(top + height.saturating_sub(block));
+                if let Some(tile) = &balanced {
+                    return tile.sample(&frame, x, y);
+                }
+                frame.block_mean::<true>(x, y, width.min(block), height.min(block))
             },
             cancel,
         )?);
@@ -2302,7 +2311,7 @@ fn build_working<const EDGE_AWARE: bool>(
         demosaic: demosaic::Head::Cached {
             params: *params,
             edge: EDGE_AWARE,
-            signed_guide,
+            sampling,
         },
         downsample: ds,
         full_dims: ((full_roi.2 / ds).max(1), (full_roi.3 / ds).max(1)),

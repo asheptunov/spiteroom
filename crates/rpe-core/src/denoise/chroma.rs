@@ -203,7 +203,7 @@ impl DenoiseApply<'_> {
     /// Joint guidance is opt-in. The original process keeps its exact guided
     /// targets, bilinear reconstruction and arithmetic.
     pub(crate) fn protect_color_edges(mut self, iso: Option<u32>) -> Self {
-        let sensitivity = (iso.unwrap_or(400) as f32 / 100.).clamp(1., 64.);
+        let sensitivity = super::chroma_sensitivity(iso);
         self.edge_guard = Some(EdgeGuard {
             ranges: None,
             xtrans_grid: None,
@@ -222,7 +222,7 @@ impl DenoiseApply<'_> {
 
 impl EdgeGuard {
     pub(super) fn variance(&self, l: f32) -> f32 {
-        self.sensitivity * (0.00018 * l.max(0.) + 0.000002)
+        super::chroma_variance(self.sensitivity, l)
     }
     // A small light can have no other samples at its peak brightness.
     // Require both a darker surround and agreement from nearby sensor

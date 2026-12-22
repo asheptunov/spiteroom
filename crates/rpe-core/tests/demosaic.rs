@@ -14,6 +14,8 @@ mod edge_tint;
 mod luminance;
 #[path = "demosaic/signed.rs"]
 mod signed;
+#[path = "demosaic/xtrans_guide.rs"]
+mod xtrans_guide;
 
 use rpe_core::{
     color, micro, render::demosaic, test_support::XTRANS, AiPlate, CpuRenderer, DecodedRaw,

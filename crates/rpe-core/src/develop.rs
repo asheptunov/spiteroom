@@ -1132,6 +1132,10 @@ pub struct DevelopSettings {
     /// Missing on older recipes, including earlier Recover fine detail edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed_color_guide: bool,
+    /// Balance native X-Trans guide samples across an edge. Upgrade only,
+    /// since even the default Color amount uses this guide.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub balance_xtrans_guide: bool,
     /// Resolve overlapping Noise masks on the camera samples before
     /// applying local tone and color. Older edits used display blending.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1256,6 +1260,7 @@ impl Default for DevelopSettings {
             protect_color_fringes: false,
             preserve_point_colors: false,
             signed_color_guide: false,
+            balance_xtrans_guide: false,
             noise_before_local: false,
             align_xtrans_color: false,
             limit_color_spread: false,
@@ -1336,6 +1341,7 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         preserve_point_colors: edit.preserve_point_colors,
         noise_before_local: edit.noise_before_local,
         signed_color_guide: edit.signed_color_guide,
+        balance_xtrans_guide: edit.balance_xtrans_guide,
         align_xtrans_color: edit.align_xtrans_color,
         limit_color_spread: edit.limit_color_spread,
         smooth_color_steps: edit.smooth_color_steps,
@@ -1468,6 +1474,7 @@ impl DevelopSettings {
                 self.limit_color_spread = true;
                 self.smooth_color_steps = true;
                 self.smooth_edge_support = true;
+                self.balance_xtrans_guide = true;
                 use_current_noise_filters(self);
                 true
             }
