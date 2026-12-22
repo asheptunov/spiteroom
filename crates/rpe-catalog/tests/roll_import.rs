@@ -98,9 +98,12 @@ fn extract_add_mode_makes_each_frame_a_standalone_deletable_file() {
     assert_eq!(report.imported_count(), frames);
     assert_eq!(report.roll_frames_imported, frames);
     assert_eq!(report.rolls_extracted, 1);
-    // The in-place original is handed back for the caller to trash (the catalog
-    // itself never deletes it — so it's still on disk here).
-    assert_eq!(report.replaced_containers, vec![container.clone()]);
+    // The in-place original stays on disk and may be offered for removal.
+    let [burst] = &report.extracted_bursts[..] else {
+        panic!("one burst was extracted")
+    };
+    assert_eq!((&burst.path, burst.frames), (&container, frames));
+    rpe_catalog::review_burst(&cat, burst).unwrap();
     assert!(
         container.exists(),
         "catalog must not delete the original itself"
@@ -165,7 +168,7 @@ fn extract_reimport_is_a_noop_without_orphans() {
     assert_eq!(first.imported_count(), frames);
     assert_eq!(first.rolls_extracted, 1);
     assert!(
-        first.replaced_containers.is_empty(),
+        first.extracted_bursts.is_empty(),
         "Copy mode leaves the source untouched"
     );
     let dngs_after_first = count_dngs(dest.path());

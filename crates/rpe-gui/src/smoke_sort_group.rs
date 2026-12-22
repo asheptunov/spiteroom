@@ -767,6 +767,7 @@ fn relink_report_reloads_repaired_paths_and_status() {
         still_missing: Vec::new(),
         not_searched: 0,
         candidates_hashed: 1,
+        ..Default::default()
     });
 
     let asset = app.asset(id).unwrap();
@@ -801,6 +802,7 @@ fn relink_report_preserves_folder_filter_after_reload() {
         still_missing: Vec::new(),
         not_searched: 0,
         candidates_hashed: 1,
+        ..Default::default()
     });
 
     assert_eq!(app.visible_asset_ids(), vec![bird_id]);

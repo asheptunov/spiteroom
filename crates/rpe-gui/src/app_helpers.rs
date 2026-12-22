@@ -33,8 +33,19 @@ pub(crate) fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool)
     } else {
         String::new()
     };
+    let whole = if report.not_extracted.is_empty() {
+        String::new()
+    } else {
+        let n = report.not_extracted.len();
+        format!(", imported {n} roll(s) without separate DNGs")
+    };
+    let not_started = if report.not_started > 0 {
+        format!(", {} not started", report.not_started)
+    } else {
+        String::new()
+    };
     format!(
-        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}{restored}",
+        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}{whole}{restored}{not_started}",
         report.imported_count(),
         report.skipped_duplicates,
         report.failed.len()

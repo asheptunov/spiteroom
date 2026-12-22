@@ -1,0 +1,166 @@
+//! Moving originals to the Trash or Recycle Bin: the one place the app calls
+//! the system for it, the offer to clean up extracted bursts, and how the
+//! outcome is worded. The rules live in [`rpe_catalog::originals`].
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
+
+use rpe_catalog::{
+    BurstOriginal, BurstRemoval, BurstRemovalReport, Catalog, Consent, DeletionReport,
+};
+
+pub const TRASH: &str = if cfg!(windows) {
+    "Recycle Bin"
+} else {
+    "Trash"
+};
+
+type SendFn = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
+
+/// Where deleted files go. Tests replace it, so they never touch the real one.
+#[derive(Clone)]
+pub struct TrashSink(pub Arc<SendFn>);
+
+impl Default for TrashSink {
+    fn default() -> Self {
+        Self(Arc::new(|path| {
+            // A test that forgets to supply its own must not delete for real.
+            if cfg!(test) {
+                return Err("no Trash in tests".into());
+            }
+            crate::move_to_trash(path).map_err(|e| e.to_string())
+        }))
+    }
+}
+
+/// The offer to remove original bursts after their frames were extracted.
+/// Nothing is removed unless [`Self::accept`] is called.
+#[derive(Default)]
+pub struct BurstCleanup {
+    offered: Vec<BurstRemoval>,
+    running: Option<Receiver<BurstRemovalReport>>,
+}
+
+impl BurstCleanup {
+    /// Offer the bursts whose every frame is safely in the catalog. The others
+    /// are kept without asking.
+    pub fn offer(&mut self, catalog: &Catalog, bursts: &[BurstOriginal]) {
+        let ready = bursts
+            .iter()
+            .filter_map(|burst| rpe_catalog::review_burst(catalog, burst).ok());
+        self.offered.extend(ready);
+    }
+
+    pub fn offered(&self) -> impl ExactSizeIterator<Item = &BurstOriginal> {
+        self.offered.iter().map(BurstRemoval::original)
+    }
+
+    pub fn is_open(&self) -> bool {
+        !self.offered.is_empty()
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.running.is_some()
+    }
+
+    pub fn decline(&mut self) {
+        self.offered.clear();
+    }
+
+    /// The person chose to remove what was listed. The catalog is consulted
+    /// again now; then every file is read again, which can take a while, so
+    /// that happens on a worker.
+    pub fn accept(&mut self, catalog: &Catalog, ctx: &egui::Context, trash: TrashSink) {
+        let bursts: Vec<_> = std::mem::take(&mut self.offered)
+            .into_iter()
+            .map(|offer| {
+                let burst = offer.original();
+                let ready = rpe_catalog::review_burst(catalog, burst);
+                (burst.path.clone(), ready)
+            })
+            .collect();
+        let (tx, rx) = mpsc::channel();
+        self.running = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let mut report = BurstRemovalReport::default();
+            for (path, ready) in bursts {
+                let consent = Consent::given_by_user();
+                match ready.and_then(|burst| burst.remove(consent, &*trash.0)) {
+                    Ok(()) => report.removed.push(path),
+                    Err(reason) => report.kept.push((path, reason)),
+                }
+            }
+            let _ = tx.send(report);
+            ctx.request_repaint();
+        });
+    }
+
+    /// The status line for a removal that just ended.
+    pub fn poll(&mut self) -> Option<String> {
+        let outcome = self.running.as_ref()?.try_recv();
+        if matches!(outcome, Err(TryRecvError::Empty)) {
+            return None;
+        }
+        self.running = None;
+        Some(match outcome {
+            Ok(report) => burst_status(&report),
+            Err(_) => format!("Could not finish moving original bursts to the {TRASH}"),
+        })
+    }
+}
+
+fn count(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// `; could not move a.cr3: reason (and 2 more)`
+fn refused(failed: &[(PathBuf, String)]) -> String {
+    let Some((path, reason)) = failed.first() else {
+        return String::new();
+    };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let more = match failed.len() - 1 {
+        0 => String::new(),
+        n => format!(" (and {n} more)"),
+    };
+    format!("; could not move {name}: {reason}{more}")
+}
+
+fn burst_status(report: &BurstRemovalReport) -> String {
+    let moved = count(report.removed.len(), "original burst");
+    format!("Moved {moved} to the {TRASH}{}", refused(&report.kept))
+}
+
+pub fn deletion_status(report: &DeletionReport) -> String {
+    let mut msg = format!(
+        "Removed {} from the catalog",
+        count(report.removed.len(), "photo")
+    );
+    if !report.trashed.is_empty() {
+        let files = count(report.trashed.len(), "file");
+        msg += &format!("; moved {files} to the {TRASH}");
+    }
+    if !report.shared.is_empty() {
+        let files = count(report.shared.len(), "file");
+        msg += &format!("; kept {files} that other frames use");
+    }
+    if !report.unavailable.is_empty() {
+        msg += &format!(
+            "; skipped {} on an unavailable location (reconnect the drive, or use Remove from Catalog)",
+            count(report.unavailable.len(), "file")
+        );
+    }
+    if !report.changed.is_empty() {
+        msg += &format!(
+            "; skipped {} changed since import (use Remove from Catalog)",
+            count(report.changed.len(), "file")
+        );
+    }
+    msg + &refused(&report.failed)
+}
+
+#[cfg(test)]
+#[path = "originals_flow_tests.rs"]
+mod tests;

@@ -111,6 +111,7 @@ pub(crate) fn prepare_switch(app: &mut RpeApp) -> Result<(), String> {
     if app.import_flow.importer.is_busy()
         || app.export_flow.exporter.is_busy()
         || app.subject.is_busy()
+        || app.overlays.bursts.is_busy()
     {
         return Err("Finish the import, export, or subject selection before changing catalogs. You can cancel an import in its progress panel, then retry.".into());
     }

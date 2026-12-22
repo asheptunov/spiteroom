@@ -73,7 +73,20 @@ pub struct Overlays {
     pub delete_prompt: Option<DeletePrompt>,
     /// A pending "Remove folder from catalog" confirmation.
     pub hide_folder_prompt: Option<HideFolderPrompt>,
+    /// Extracted bursts whose originals may be removed, awaiting an answer.
+    pub bursts: crate::originals_flow::BurstCleanup,
+    /// Missing photos found in several places, each awaiting a choice.
+    pub relink_choices: Vec<(AssetId, Vec<std::path::PathBuf>)>,
+    /// Where Delete from Disk and burst cleanup send files.
+    pub trash: crate::originals_flow::TrashSink,
     /// Whether the About window is open. Carries no state of its own -- it
     /// renders the bundled artwork plus the build's version.
     pub about: bool,
+}
+
+impl Overlays {
+    /// Whether a question about original files is waiting for an answer.
+    pub fn asking_about_originals(&self) -> bool {
+        self.bursts.is_open() || !self.relink_choices.is_empty()
+    }
 }

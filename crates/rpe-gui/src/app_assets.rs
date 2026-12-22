@@ -178,76 +178,38 @@ impl RpeApp {
 
     /// Remove photos from the catalog only, leaving their files on disk.
     pub(crate) fn remove_from_catalog(&mut self, ids: &[AssetId]) {
-        let mut removed = 0;
+        let mut report = rpe_catalog::DeletionReport::default();
         for &id in ids {
             match self.session.catalog.remove_asset(id) {
-                Ok(_) => removed += 1,
-                Err(e) => self.status = format!("delete failed: {e}"),
+                Ok(_) => report.removed.push(id),
+                Err(e) => {
+                    self.status = format!("delete failed: {e}");
+                    return self.finish_delete(None);
+                }
             }
         }
-        self.finish_delete(removed, 0, 0);
+        self.finish_delete(Some(report));
     }
 
-    /// Delete photos from the catalog *and* move their files to the OS Trash
-    /// (recoverable). A file is only trashed once no other catalogued asset
-    /// references it, so deleting one frame of a roll never destroys the
-    /// others' shared file. Files that aren't reachable — e.g. on an unplugged
-    /// external drive — are skipped entirely (catalog entry kept) so a
-    /// disconnected volume can never orphan the catalog; the user can reconnect
-    /// and retry, or use Remove from Catalog.
+    /// Delete photos from the catalog *and* move their files to the OS Trash.
+    /// [`rpe_catalog::delete_from_disk`] holds the rules: shared, unreachable
+    /// and changed files are left alone, and a photo stays in the catalog
+    /// unless its file really reached the Trash.
     pub(crate) fn delete_from_disk(&mut self, ids: &[AssetId]) {
-        let mut removed = 0;
-        let mut trashed = 0;
-        let mut skipped = 0;
-        for &id in ids {
-            let Some(path) = self.asset(id).map(|a| a.path.clone()) else {
-                continue;
-            };
-            if !path.exists() {
-                skipped += 1;
-                continue;
-            }
-            match self.session.catalog.remove_asset(id) {
-                Ok(info) => {
-                    removed += 1;
-                    if info.other_refs == 0 {
-                        match move_to_trash(&info.path) {
-                            Ok(()) => trashed += 1,
-                            Err(e) => {
-                                self.status =
-                                    format!("couldn't Trash {}: {e}", info.path.display());
-                            }
-                        }
-                    }
-                }
-                Err(e) => self.status = format!("delete failed: {e}"),
-            }
-        }
-        self.finish_delete(removed, trashed, skipped);
+        let trash = self.overlays.trash.clone();
+        let report = rpe_catalog::delete_from_disk(&self.session.catalog, ids, &*trash.0);
+        self.finish_delete(Some(report));
     }
 
     /// Resync in-memory state after a delete and report the outcome.
-    fn finish_delete(&mut self, removed: usize, trashed: usize, skipped: usize) {
+    fn finish_delete(&mut self, report: Option<rpe_catalog::DeletionReport>) {
         self.overlays.delete_prompt = None;
-        if removed > 0 {
-            self.reload_assets();
-            self.review.photos_removed(&self.assets);
-            self.fixup_selection_after_delete();
+        self.reload_assets();
+        self.review.photos_removed(&self.assets);
+        self.fixup_selection_after_delete();
+        if let Some(report) = report {
+            self.status = crate::originals_flow::deletion_status(&report);
         }
-        if removed == 0 && skipped == 0 {
-            return;
-        }
-        let mut msg = format!("Removed {removed} photo(s) from the catalog");
-        if trashed > 0 {
-            msg += &format!("; moved {trashed} file(s) to the Trash");
-        }
-        if skipped > 0 {
-            msg += &format!(
-                "; skipped {skipped} on an unavailable location \
-                 (reconnect the drive, or use Remove from Catalog)"
-            );
-        }
-        self.status = msg;
     }
 
     /// After assets were removed, drop deleted ids from the selection and
@@ -294,13 +256,7 @@ impl RpeApp {
                     ));
                     ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new(
-                            "“Remove from Catalog” leaves the file on disk. \
-                         “Delete from Disk” moves the file to the Trash (recoverable). \
-                         Roll frames that share a file only delete the file once the last \
-                         frame is removed; files on an unavailable drive are skipped.",
-                        )
-                        .weak(),
+                        egui::RichText::new(crate::ui_import_overlay::dialog::DELETE_HELP).weak(),
                     );
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {

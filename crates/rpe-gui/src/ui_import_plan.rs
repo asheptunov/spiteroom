@@ -143,7 +143,7 @@ pub(super) fn warning(ui: &mut egui::Ui, ov: &ImportOverlay) -> bool {
             ui.weak(format!("Couldn’t check {} file(s) for RAW bursts. Any burst frames will be extracted as separate DNG files.", summary.missing));
         }
         if !ov.copy {
-            ui.label("After checking the extracted frames, Spiteroom will move the original RAW bursts to the Trash or Recycle Bin. Choose Copy to keep the originals.");
+            ui.label("Separate DNGs need extra space. After the import, you can choose whether to delete the original bursts.");
         }
     }
     true

@@ -134,6 +134,62 @@ pub struct OpenReport {
     pub scheduled_backup: Option<BackupInfo>,
 }
 
+/// Insert one asset with its Primary version as part of a larger transaction on
+/// `catalog`'s connection, so the frames of a burst are catalogued together.
+pub(crate) fn insert_asset_in(
+    tx: &Transaction,
+    catalog: &Catalog,
+    a: &NewAsset,
+) -> Result<AssetId> {
+    let metadata_json = serde_json::to_string(&a.metadata)?;
+    let develop_json = a.develop.to_json()?;
+    let imported_at = chrono::Local::now().to_rfc3339();
+    let created_at = utc_timestamp();
+    crate::compatibility::require_process(tx, catalog.path(), a.develop.process_version)?;
+    tx.execute(
+        r#"INSERT INTO assets
+           (path, frame_index, filename, content_hash, file_size, imported_at,
+            captured_at, metadata_json, import_id, roll_origin)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,
+        params![
+            a.path.to_string_lossy(),
+            a.frame_index,
+            a.filename,
+            a.content_hash,
+            a.file_size as i64,
+            imported_at,
+            a.captured_at,
+            metadata_json,
+            a.import_id,
+            a.roll_origin,
+        ],
+    )?;
+    let asset_id = tx.last_insert_rowid();
+    tx.execute(
+        r#"INSERT INTO develop_versions
+           (asset_id, ordinal, name, name_key, is_primary,
+            current_develop_json, created_at)
+           VALUES (?1, 1, 'Primary', 'primary', 1, ?2, ?3)"#,
+        params![asset_id, develop_json, created_at],
+    )?;
+    let version_id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO develop_version_sequences (asset_id, next_ordinal) VALUES (?1, 2)",
+        params![asset_id],
+    )?;
+    tx.execute(
+        r#"INSERT INTO develop_history
+           (version_id, created_at, action_key, label, develop_json)
+           VALUES (?1, ?2, 'import', 'Imported', ?3)"#,
+        params![version_id, created_at, develop_json],
+    )?;
+    tx.execute(
+        "INSERT INTO asset_active_versions (asset_id, version_id) VALUES (?1, ?2)",
+        params![asset_id, version_id],
+    )?;
+    Ok(asset_id)
+}
+
 impl Catalog {
     /// Open (creating if needed) a catalog at `path`. Delegates to
     /// [`Catalog::open_with_report`] and discards the report; use that
@@ -273,55 +329,10 @@ impl Catalog {
     /// Insert a new asset, returning its id. Caller should check for duplicates
     /// first via [`Catalog::find_by_path`] / [`Catalog::find_by_hash`].
     pub fn insert_asset(&self, a: &NewAsset) -> Result<AssetId> {
-        let metadata_json = serde_json::to_string(&a.metadata)?;
-        let develop_json = a.develop.to_json()?;
-        let imported_at = chrono::Local::now().to_rfc3339();
-        let created_at = utc_timestamp();
         let tx = self.conn.unchecked_transaction()?;
-        crate::compatibility::require_process(&tx, self.path(), a.develop.process_version)?;
-        tx.execute(
-            r#"INSERT INTO assets
-               (path, frame_index, filename, content_hash, file_size, imported_at,
-                captured_at, metadata_json, import_id, roll_origin)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,
-            params![
-                a.path.to_string_lossy(),
-                a.frame_index,
-                a.filename,
-                a.content_hash,
-                a.file_size as i64,
-                imported_at,
-                a.captured_at,
-                metadata_json,
-                a.import_id,
-                a.roll_origin,
-            ],
-        )?;
-        let asset_id = tx.last_insert_rowid();
-        tx.execute(
-            r#"INSERT INTO develop_versions
-               (asset_id, ordinal, name, name_key, is_primary,
-                current_develop_json, created_at)
-               VALUES (?1, 1, 'Primary', 'primary', 1, ?2, ?3)"#,
-            params![asset_id, develop_json, created_at],
-        )?;
-        let version_id = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO develop_version_sequences (asset_id, next_ordinal) VALUES (?1, 2)",
-            params![asset_id],
-        )?;
-        tx.execute(
-            r#"INSERT INTO develop_history
-               (version_id, created_at, action_key, label, develop_json)
-               VALUES (?1, ?2, 'import', 'Imported', ?3)"#,
-            params![version_id, created_at, develop_json],
-        )?;
-        tx.execute(
-            "INSERT INTO asset_active_versions (asset_id, version_id) VALUES (?1, ?2)",
-            params![asset_id, version_id],
-        )?;
+        let id = insert_asset_in(&tx, self, a)?;
         tx.commit()?;
-        Ok(asset_id)
+        Ok(id)
     }
 
     /// Record the start of an import run, returning its id. Called once up

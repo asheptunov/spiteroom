@@ -18,6 +18,7 @@ impl RpeApp {
             || self.develop.process_prompt.is_some()
             || crate::transfer::open(&ctx)
             || screen
+            || self.overlays.asking_about_originals()
             || gallery && self.overlays.delete_prompt.is_some();
         if !modal
             && !(gallery
@@ -90,6 +91,8 @@ impl RpeApp {
         self.diagnostics_overlay_ui(&ctx);
         self.manage_tags_overlay_ui(&ctx);
         self.delete_overlay_ui(&ctx);
+        crate::ui_originals::bursts(self, &ctx);
+        crate::ui_originals::relink_choice(self, &ctx);
         crate::transfer::dialog(&ctx);
         crate::ui_process::dialog(self, &ctx);
         self.hide_folder_overlay_ui(&ctx);

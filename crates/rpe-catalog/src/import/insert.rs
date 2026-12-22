@@ -1,0 +1,110 @@
+//! The serial stage of an import: probed files become catalog entries.
+
+use std::sync::Arc;
+
+use rusqlite::{params, Transaction, TransactionBehavior};
+
+use super::{ImportReport, ProbedFile};
+use crate::error::Result;
+use crate::model::ImportId;
+use crate::store::{insert_asset_in, Catalog};
+
+/// Fold one probed file into the catalog, all of its frames or none, deduping
+/// by (hash, frame): frames of one roll share the file's hash, so hash alone
+/// would treat every frame after the first as a duplicate. Updates `report`
+/// exactly as the blocking import functions do. `import_id` stamps every newly
+/// inserted asset; a frame that is already catalogued keeps whichever import
+/// first brought it in.
+///
+/// Files this import wrote belong to the catalog only once the entries are
+/// committed. On an error, and for frames that turn out to be duplicates, they
+/// are removed again when `file` goes out of scope.
+pub fn insert_probed(
+    catalog: &Catalog,
+    mut file: ProbedFile,
+    import_id: Option<ImportId>,
+    report: &mut ImportReport,
+) -> Result<()> {
+    report.rolls_detected += usize::from(file.frames > 1);
+    report.failed.append(&mut file.failed);
+    report.not_extracted.append(&mut file.not_extracted);
+
+    let landed = match insert_frames(catalog, &file, import_id) {
+        Ok(landed) => landed,
+        Err(e) => {
+            let reason = format!("could not be added to the catalog: {e}");
+            report.failed.push((file.path.clone(), reason));
+            return Err(e);
+        }
+    };
+    let added = !landed.imported.is_empty();
+    report.copied += usize::from(file.copied && added);
+    report.rolls_extracted += usize::from(file.extracted && added);
+    if file.frames > 1 {
+        report.roll_frames_imported += landed.imported.len();
+    }
+    report.imported.extend(landed.imported);
+    report.restored += landed.restored;
+    report.skipped_duplicates += landed.duplicates;
+    report.failed.extend(landed.unavailable);
+    report.extracted_bursts.extend(file.original.take());
+    Ok(())
+}
+
+#[derive(Default)]
+struct Frames {
+    imported: Vec<crate::AssetId>,
+    restored: usize,
+    duplicates: usize,
+    /// One entry at most: a burst's frames share the explanation.
+    unavailable: Option<(std::path::PathBuf, String)>,
+}
+
+fn insert_frames(
+    catalog: &Catalog,
+    file: &ProbedFile,
+    import_id: Option<ImportId>,
+) -> Result<Frames> {
+    let tx = Transaction::new_unchecked(&catalog.conn, TransactionBehavior::Immediate)?;
+    let mut frames = Frames::default();
+    let mut used = Vec::new();
+    for cand in &file.candidates {
+        // An extracted frame has its own bytes, so only its provenance can
+        // recognise the same burst imported again.
+        let new = &cand.new;
+        let existing = match &new.roll_origin {
+            Some(origin) => catalog.find_by_roll_origin(origin)?,
+            None => catalog.find_by_hash_and_frame(&new.content_hash, new.frame_index)?,
+        };
+        match existing {
+            // Re-importing a hidden asset restores it in place (#231); its row
+            // and develop state were never touched while hidden.
+            Some(existing) if existing.hidden => {
+                tx.execute(
+                    "UPDATE assets SET hidden = 0 WHERE id = ?1",
+                    params![existing.id],
+                )?;
+                frames.restored += 1;
+            }
+            // Calling this a duplicate would suggest that the photo is safely
+            // in the library.
+            Some(existing) if !existing.path.exists() => frames.unavailable = Some((
+                file.path.clone(),
+                format!(
+                    "already in the catalog, but {} is unavailable. Reconnect its drive or locate the photo",
+                    existing.path.display()
+                ),
+            )),
+            Some(_) => frames.duplicates += 1,
+            None => {
+                let mut new = new.clone();
+                new.import_id = import_id;
+                frames.imported.push(insert_asset_in(&tx, catalog, &new)?);
+                used.extend(cand.created.as_ref().map(Arc::clone));
+            }
+        }
+    }
+    tx.commit()?;
+    used.iter().for_each(|created| created.keep());
+    Ok(frames)
+}

@@ -73,22 +73,20 @@ impl RpeApp {
         }
         match pump.finished {
             Some(ImportOutcome::Done { report, cancelled }) => {
-                // In-place burst originals fully superseded by per-frame DNGs
-                // are moved to the Trash (recoverable), once every frame is
-                // verified. Skip any now unreachable (e.g. unplugged volume)
-                // rather than failing the import.
-                for container in &report.replaced_containers {
-                    if container.exists() {
-                        let _ = move_to_trash(container);
-                    }
-                }
+                // Originals are only ever removed by the answer to this offer.
+                let bursts = &report.extracted_bursts;
+                self.overlays.bursts.offer(&self.session.catalog, bursts);
                 // Canonical reconcile now that the import has settled: reloads
                 // from the catalog (fixes any incremental-merge drift, drops
                 // stale textures) and refreshes counts one final time.
                 self.reload_assets();
                 self.status = import_status(&report, cancelled);
             }
-            Some(ImportOutcome::Failed(e)) => self.status = format!("import failed: {e}"),
+            Some(ImportOutcome::Failed { error, report }) => {
+                self.reload_assets();
+                let done = import_status(&report, false);
+                self.status = format!("import failed: {error} ({done})");
+            }
             None => {}
         }
     }

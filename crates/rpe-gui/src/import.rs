@@ -27,8 +27,9 @@ pub enum ImportOutcome {
         report: ImportReport,
         cancelled: bool,
     },
-    /// A catalog write failed; the import was abandoned mid-way.
-    Failed(String),
+    /// A catalog write failed and the import was abandoned; `report` covers
+    /// what had already landed. Files copied but not catalogued are removed.
+    Failed { error: String, report: ImportReport },
 }
 
 /// What one [`Importer::pump`] call did this frame.
@@ -148,8 +149,12 @@ impl Importer {
                         rpe_catalog::insert_probed(catalog, file, job.import_id, &mut job.report)
                     {
                         job.cancel.store(true, Ordering::Relaxed);
-                        self.in_flight = None;
-                        pump.finished = Some(ImportOutcome::Failed(e.to_string()));
+                        let mut job = self.in_flight.take().expect("job is in flight");
+                        job.report.not_started = job.total - job.done;
+                        pump.finished = Some(ImportOutcome::Failed {
+                            error: e.to_string(),
+                            report: job.report,
+                        });
                         return pump;
                     }
                     let new = &job.report.imported[before..];
@@ -158,7 +163,8 @@ impl Importer {
                 }
                 Err(TryRecvError::Empty) => return pump, // worker still probing
                 Err(TryRecvError::Disconnected) => {
-                    let job = self.in_flight.take().expect("job is in flight");
+                    let mut job = self.in_flight.take().expect("job is in flight");
+                    job.report.not_started = job.total - job.done;
                     pump.finished = Some(ImportOutcome::Done {
                         report: job.report,
                         cancelled: job.cancel.load(Ordering::Relaxed),
