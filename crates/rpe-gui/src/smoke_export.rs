@@ -28,7 +28,7 @@ fn delete_from_disk_skips_files_on_an_unavailable_location() {
     // catalog rows for files it can't reach.
     let (mut app, ids) = app_with_photos(2);
     app.session.select(ids.clone());
-    app.delete_from_disk(&ids);
+    app.delete_from_disk(&egui::Context::default(), &ids);
 
     assert_eq!(app.assets.len(), 2, "unreachable files are never removed");
     assert!(app.status.contains("skipped"));
@@ -252,7 +252,7 @@ fn delete_from_disk_keeps_a_file_that_other_roll_frames_share() {
     // stay because the second frame still references it (so no trashing
     // happens and the OS Trash is never touched in this test).
     app.session.select(vec![ids[0]]);
-    app.delete_from_disk(&[ids[0]]);
+    app.delete_from_disk(&egui::Context::default(), &[ids[0]]);
 
     assert!(app.asset(ids[0]).is_none(), "frame removed from catalog");
     assert!(app.asset(ids[1]).is_some(), "other frame kept");
@@ -387,13 +387,17 @@ fn copy_to_folder_suffixes_collisions_and_skips_unreachable() {
     let mut app = RpeApp::new(cat);
 
     app.copy_assets_to_folder(&ids, dest.path());
+    while app.overlays.copy.is_busy() {
+        crate::copy_flow::pump(&mut app);
+        std::thread::yield_now();
+    }
 
     // Both real files land, the collision suffixed so neither overwrites.
     assert!(dest.path().join("IMG.arw").is_file());
     assert!(dest.path().join("IMG-1.arw").is_file());
     // The unreachable source is skipped, never dropped silently.
     assert!(
-        app.status.contains("skipped 1"),
+        app.status.contains("could not copy"),
         "status was: {}",
         app.status
     );

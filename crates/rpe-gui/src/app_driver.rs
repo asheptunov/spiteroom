@@ -18,6 +18,7 @@ impl RpeApp {
             || self.develop.process_prompt.is_some()
             || crate::transfer::open(&ctx)
             || screen
+            || self.overlays.asking_about_originals()
             || gallery && self.overlays.delete_prompt.is_some();
         let blocked = crate::input_owner::blocks_shortcuts(self, &ctx);
         if blocked {
@@ -95,6 +96,8 @@ impl RpeApp {
         self.diagnostics_overlay_ui(&ctx);
         self.manage_tags_overlay_ui(&ctx);
         self.delete_overlay_ui(&ctx);
+        crate::ui_originals::bursts(self, &ctx);
+        crate::ui_originals::relink_choice(self, &ctx);
         crate::transfer::dialog(&ctx);
         crate::ui_process::dialog(self, &ctx);
         self.hide_folder_overlay_ui(&ctx);
@@ -105,6 +108,8 @@ impl RpeApp {
             self.status = format!("Library state could not be saved: {e}");
         }
         self.pump_import();
+        self.pump_deletion();
+        crate::copy_flow::pump(self);
         if let Some(outcome) = self.export_flow.exporter.poll() {
             self.status = outcome.summary();
         }
@@ -117,6 +122,7 @@ impl RpeApp {
         crate::input_owner::finish_frame(self, &ctx);
         if self.export_flow.exporter.is_busy()
             || self.import_flow.importer.is_busy()
+            || self.overlays.copy.is_busy()
             || self.update_flow.checker.is_busy()
             || self.update_flow.installer.is_busy()
             || self.subject.is_busy()

@@ -26,6 +26,19 @@ pub fn open_scheduled(
     Ok((catalog, report))
 }
 
+/// Another connection to a catalog this process already has open, for a
+/// background thread. Skips the checks, backup and recovery that opening does.
+pub fn connect(path: &Path) -> Result<Catalog> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let version = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    crate::compatibility::attach(&conn, version)?;
+    Ok(Catalog {
+        conn,
+        path: Some(path.to_path_buf()),
+    })
+}
+
 pub fn create_catalog(path: &Path) -> Result<(Catalog, OpenReport)> {
     let file = std::fs::OpenOptions::new()
         .write(true)

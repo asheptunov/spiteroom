@@ -213,7 +213,12 @@ impl RpeApp {
             crate::transfer::menu(self, ui, id);
             crate::v2_library::albums::menu(self, ui, &targets);
         }
-        if ui.button("Copy to folder...").clicked() {
+        let copy = egui::Button::new("Copy to folder...");
+        if ui
+            .add_enabled(!self.overlays.copy.is_busy(), copy)
+            .on_disabled_hover_text("Wait for the current copy to finish")
+            .clicked()
+        {
             ui.close();
             if let Some(dir) = platform::pick_folder() {
                 self.copy_assets_to_folder(&targets, &dir);

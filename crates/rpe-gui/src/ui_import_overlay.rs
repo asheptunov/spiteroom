@@ -115,13 +115,7 @@ impl RpeApp {
                 ui.separator();
 
                 if ov.extract_frames {
-                    if ov.copy {
-                        ui.small(
-                            "Separate DNGs need extra space. Copy keeps the original burst files.",
-                        );
-                    } else {
-                        ui.small("After verifying the DNGs, Spiteroom moves the original bursts to the Trash or Recycle Bin. Choose Copy to keep them.");
-                    }
+                    ui.small("Separate DNGs need extra space in addition to the original bursts.");
                 }
                 // --- selection summary + bulk toggles ---
                 let total = ov.rows.len();

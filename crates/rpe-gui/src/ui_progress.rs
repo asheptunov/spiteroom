@@ -27,6 +27,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
     let import = app.import_flow.importer.progress();
     let export = app.export_flow.exporter.is_busy();
     let mask = app.subject.status();
+    let copy = app.overlays.copy.progress();
     let status = if denoise_preview::requested(app.develop.working()) {
         denoise::status(app)
     } else {
@@ -39,7 +40,8 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
     }
     let mini = ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
     let t = ctx.animate_bool_with_time(key, mini, if v2::motion(ctx) { 0.18 } else { 0. });
-    if !ai && mask.is_none() && import.is_none() && !export {
+    let quiet = !ai && !export && mask.is_none() && copy.is_none();
+    if quiet && import.is_none() {
         return;
     }
     egui::Area::new("background work".into())
@@ -47,20 +49,12 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())
-                .inner_margin(if mini && !ai && !export && mask.is_none() && t >= 1. {
-                    6
-                } else {
-                    12
-                })
-                .corner_radius(if mini && !ai && !export && mask.is_none() {
-                    24
-                } else {
-                    16
-                })
+                .inner_margin(if mini && quiet && t >= 1. { 6 } else { 12 })
+                .corner_radius(if mini && quiet { 24 } else { 16 })
                 .fill(v2::glass_color(ctx, 241))
                 .show(ui, |ui| {
                     let width = (ctx.content_rect().width() - 70.).clamp(120., 360.);
-                    let alone = import.is_some() && !ai && !export && mask.is_none();
+                    let alone = import.is_some() && quiet;
                     ui.set_width(if alone {
                         egui::lerp(width..=36., t)
                     } else {
@@ -154,6 +148,15 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                 ui.add_space(h);
                             } else {
                                 draw(ui);
+                            }
+                        });
+                    }
+                    if copy.is_some() {
+                        ui.push_id("copy", |ui| {
+                            let job = &app.overlays.copy;
+                            task(ui, job.label(), copy, "files");
+                            if !job.is_cancelling() && ui.button("Cancel copy").clicked() {
+                                job.cancel();
                             }
                         });
                     }

@@ -864,6 +864,41 @@ fn groups_invalid_key_fails() {
 
 /// `--copy-to` lands verified copies in the dated layout and catalogues them;
 /// a rerun copies nothing new; `--flat` skips the dated subfolders. The
+/// #526: extracting a burst never removes it, and removal has to be asked for
+/// in a form that cannot apply to anything else.
+#[test]
+fn extracting_keeps_the_original_burst_unless_told_otherwise() {
+    let dir = tempdir().unwrap();
+    let cat = dir.path().join("t.rpedb");
+    for wrong in [
+        &["--trash-originals"][..],
+        &["--extract-frames", "--trash-originals", "--copy-to", "x"],
+    ] {
+        rpe(&cat)
+            .arg("import")
+            .args(wrong)
+            .arg(dir.path())
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("--trash-originals"));
+    }
+    let Some(photos) = staged_roll(dir.path()) else {
+        return;
+    };
+    let original = photos.join(ROLL_FIXTURE);
+    let before = std::fs::read(&original).unwrap();
+    rpe(&cat)
+        .args(["import", "--extract-frames"])
+        .arg(&photos)
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("1 roll(s) extracted")
+                .and(predicate::str::contains("kept original")),
+        );
+    assert!(std::fs::read(&original).unwrap() == before);
+}
+
 /// CLI-level counterpart of the `import_copy.rs` engine E2Es.
 #[test]
 fn copy_import_through_cli() {

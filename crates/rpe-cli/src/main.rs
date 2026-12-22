@@ -12,9 +12,10 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 mod color_output;
 mod denoise_render;
 mod develop_v2;
+mod import_command;
 use rpe_catalog::{
     group, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, ImportFilter, QuerySpec,
-    RelinkOptions, RelinkSearch, RelinkTarget, RollPolicy, SortKey, SortOrder,
+    RollPolicy, SortKey, SortOrder,
 };
 use rpe_core::render::{Renderer, StageStatus};
 use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance};
@@ -52,11 +53,15 @@ enum Command {
         flat: bool,
         /// Extract each frame of an unpacked burst/roll into its own standalone
         /// DNG so per-frame delete is safe (costs ~N× storage). Only takes
-        /// effect with --rolls=unpack. In Add mode the superseded original is
-        /// moved to the Trash after every frame is verified; in Copy mode the
-        /// frames land in --copy-to and the source is left untouched.
+        /// effect with --rolls=unpack. The DNGs land beside the original, or in
+        /// --copy-to. The original is kept unless --trash-originals is given.
         #[arg(long)]
         extract_frames: bool,
+        /// With --extract-frames: once every frame of a burst has a verified DNG
+        /// in the catalog, move the original burst file to the Trash or Recycle
+        /// Bin. Without this flag originals are never removed.
+        #[arg(long, requires = "extract_frames", conflicts_with = "copy_to")]
+        trash_originals: bool,
     },
     /// Catalog maintenance: info, integrity checks, backups, and recovery.
     Catalog {
@@ -400,6 +405,7 @@ fn main() -> Result<()> {
             copy_to,
             flat,
             extract_frames,
+            trash_originals,
         } => {
             let handling = match copy_to {
                 Some(dest) => rpe_catalog::FileHandling::Copy { dest, dated: !flat },
@@ -410,10 +416,10 @@ fn main() -> Result<()> {
                 handling,
                 extract_frames,
             };
-            cmd_import(&catalog, &dir, !no_recursive, options)
+            import_command::import(&catalog, &dir, !no_recursive, options, trash_originals)
         }
-        Command::Rescan => cmd_rescan(&catalog),
-        Command::Relink(args) => cmd_relink(&catalog, &args),
+        Command::Rescan => import_command::rescan(&catalog),
+        Command::Relink(args) => import_command::relink(&catalog, &args),
         Command::List(args) => cmd_list(&catalog, &args),
         Command::Info { id } => cmd_info(&catalog, id),
         Command::Imports => cmd_imports(&catalog),
@@ -482,61 +488,6 @@ impl From<RollArg> for RollPolicy {
             RollArg::Skip => RollPolicy::Skip,
         }
     }
-}
-
-fn cmd_import(
-    catalog: &Catalog,
-    dir: &Path,
-    recursive: bool,
-    options: rpe_catalog::ImportOptions,
-) -> Result<()> {
-    println!(
-        "importing from {} (recursive={recursive})...",
-        dir.display()
-    );
-    let rolls = options.rolls;
-    let report = rpe_catalog::import_dir_with(catalog, dir, recursive, options)?;
-    println!(
-        "imported {}, skipped {} duplicate(s), {} failed",
-        report.imported_count(),
-        report.skipped_duplicates,
-        report.failed.len()
-    );
-    if let Some(id) = report.import_id {
-        println!("  import #{id} recorded");
-    }
-    if report.copied > 0 {
-        println!("  {} file(s) copied to the destination", report.copied);
-    }
-    if report.rolls_detected > 0 {
-        println!(
-            "  {} roll file(s) detected ({:?}): {} frame(s) imported",
-            report.rolls_detected, rolls, report.roll_frames_imported
-        );
-    }
-    if report.rolls_extracted > 0 {
-        println!(
-            "  {} roll(s) extracted to per-frame DNGs",
-            report.rolls_extracted
-        );
-    }
-    // In-place originals fully superseded by per-frame DNGs: move them to the
-    // Trash (recoverable), matching the GUI's Delete-from-Disk. Skip any that
-    // have gone missing (e.g. an unplugged volume) rather than erroring.
-    for container in &report.replaced_containers {
-        if !container.exists() {
-            println!("  skipped (unreachable) {}", container.display());
-            continue;
-        }
-        match trash::delete(container) {
-            Ok(()) => println!("  trashed original {}", container.display()),
-            Err(e) => println!("  WARN could not trash {}: {e}", container.display()),
-        }
-    }
-    for (path, reason) in &report.failed {
-        println!("  FAILED {}: {reason}", path.display());
-    }
-    Ok(())
 }
 
 fn open_catalog(path: &Path) -> Result<Catalog> {
@@ -669,66 +620,6 @@ fn format_age(secs: i64) -> String {
         return format!("{hours}h {minutes}m");
     }
     format!("{minutes}m")
-}
-
-fn cmd_rescan(catalog: &Catalog) -> Result<()> {
-    let report = rpe_catalog::rescan(catalog)?;
-    println!(
-        "rescan: {} newly missing, {} recovered, {} unchanged",
-        report.newly_missing.len(),
-        report.recovered.len(),
-        report.unchanged
-    );
-    for id in &report.newly_missing {
-        println!("  missing   : asset {id}");
-    }
-    for id in &report.recovered {
-        println!("  recovered : asset {id}");
-    }
-    Ok(())
-}
-
-fn cmd_relink(catalog: &Catalog, args: &RelinkArgs) -> Result<()> {
-    let search = match (&args.dir, &args.file) {
-        (Some(_), Some(_)) => return Err(anyhow!("use either <DIR> or --file, not both")),
-        (Some(dir), None) => RelinkSearch::Directory(dir.clone()),
-        (None, Some(file)) => RelinkSearch::File(file.clone()),
-        (None, None) => return Err(anyhow!("relink requires <DIR> or --file <FILE>")),
-    };
-    let target = match (&args.folder, args.asset) {
-        (Some(_), Some(_)) => return Err(anyhow!("use either --folder or --asset, not both")),
-        (Some(folder), None) => RelinkTarget::Folder(folder.clone()),
-        (None, Some(id)) => RelinkTarget::Asset(id),
-        (None, None) => RelinkTarget::AllMissing,
-    };
-    let search_label = match &search {
-        RelinkSearch::Directory(dir) => dir.display().to_string(),
-        RelinkSearch::File(file) => file.display().to_string(),
-    };
-    let options = RelinkOptions {
-        target,
-        search,
-        fan_out: !args.no_fan_out,
-    };
-    println!(
-        "relinking missing originals from {} (fan-out={}) ...",
-        search_label, options.fan_out
-    );
-    let report = rpe_catalog::relink_with(catalog, &options)?;
-    println!(
-        "relink: {} re-pointed, {} still missing, {} not searched, {} candidate(s) hashed",
-        report.relinked.len(),
-        report.still_missing.len(),
-        report.not_searched,
-        report.candidates_hashed
-    );
-    for (id, path) in &report.relinked {
-        println!("  asset {id} -> {}", path.display());
-    }
-    for id in &report.still_missing {
-        println!("  still missing: asset {id}");
-    }
-    Ok(())
 }
 
 fn cmd_list(catalog: &Catalog, args: &ListArgs) -> Result<()> {
