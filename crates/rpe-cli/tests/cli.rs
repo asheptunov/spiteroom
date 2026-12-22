@@ -257,6 +257,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().smooth_camera_highlights);
     assert!(settings().smooth_linear_highlights);
     assert!(settings().bounded_sharpen);
+    assert!(settings().smooth_low_bit_edges);
     assert!(settings().sharpen_before_output);
     assert!(settings().limit_color_spread);
     assert!(settings().smooth_color_steps);
@@ -305,6 +306,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     expected.smooth_camera_highlights = false;
     expected.smooth_linear_highlights = false;
     expected.bounded_sharpen = false;
+    expected.smooth_low_bit_edges = false;
     expected.sharpen_before_output = false;
     expected.limit_color_spread = false;
     expected.smooth_color_steps = false;
@@ -379,6 +381,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(!settings().smooth_camera_highlights);
     assert!(!settings().smooth_linear_highlights);
     assert!(!settings().bounded_sharpen);
+    assert!(!settings().smooth_low_bit_edges);
     assert!(!settings().sharpen_before_output);
     assert!(!settings().limit_color_spread);
     assert!(!settings().smooth_color_steps);

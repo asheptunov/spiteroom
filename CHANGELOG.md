@@ -59,6 +59,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On photos newly upgraded to V2, the Linear profile keeps bright colors from changing abruptly as you adjust Highlights in sRGB.
 - Develop: When you turn on Adaptive tone in V2 and lower Highlights, bright edges are less likely to change color abruptly.
 - Develop: On photos newly upgraded to V2, small brightness differences near an edge cause fewer sudden color shifts at the default Color noise reduction setting.
+- Develop: After upgrading to V2, standard sharpening and Color noise reduction produce smoother color transitions along bright edges in RAW photos with 10-bit or 12-bit white levels.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 

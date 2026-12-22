@@ -1,4 +1,4 @@
-//! Optional V2 capture sharpening on display RGB before quantization.
+//! V2 sharpening on display RGB before quantization.
 //! Local edits are ordered and feed the global pass, including its overlay.
 use super::*;
 use crate::develop::Sharpen;
@@ -31,7 +31,7 @@ fn resolve(mut sh: Sharpen, calib: &Calibration, working: &WorkingImage) -> Opti
     Some(pass)
 }
 
-pub(super) fn global(
+fn global(
     settings: &DevelopSettings,
     calib: &Calibration,
     working: &WorkingImage,
@@ -73,6 +73,55 @@ pub(super) fn support(s: &DevelopSettings, downsample: usize) -> usize {
     global + count * reach(LOCAL_SHARPEN_RADIUS)
 }
 
+/// Standard keeps the existing gain, knee, preview cut-off and endpoint
+/// protection. Precision has a separate detail response and halo limit.
+#[derive(Clone, Copy)]
+enum Response {
+    Standard,
+    Precision,
+}
+
+pub(super) struct SharpenPlan {
+    global: Option<SharpenPass>,
+    overlay: bool,
+    response: Response,
+}
+
+pub(super) fn plan(
+    settings: &DevelopSettings,
+    raw: &DecodedRaw,
+    calib: &Calibration,
+    working: &WorkingImage,
+    locals: &[LocalPass<'_>],
+    overlay: bool,
+) -> Option<SharpenPlan> {
+    let precision = settings.uses_float_sharpen();
+    let standard = settings.bounded_sharpen && smooth_low_bit_edges(settings, raw);
+    if !precision && !standard {
+        return None;
+    }
+    let (global, response) = if precision {
+        (global(settings, calib, working), Response::Precision)
+    } else if overlay {
+        (
+            SharpenPass::for_mask(settings, calib, working),
+            Response::Standard,
+        )
+    } else {
+        (
+            SharpenPass::for_render(settings, calib, working),
+            Response::Standard,
+        )
+    };
+    (overlay || global.is_some() || locals.iter().any(|p| p.sharpen.is_some())).then_some(
+        SharpenPlan {
+            global,
+            overlay,
+            response,
+        },
+    )
+}
+
 type Pixel = [f32; 3];
 
 struct Strip {
@@ -85,6 +134,7 @@ impl Strip {
     fn apply(
         &mut self,
         pass: &SharpenPass,
+        response: Response,
         local: Option<&LocalPass<'_>>,
         overlay: bool,
         cancel: Option<&AtomicBool>,
@@ -120,26 +170,42 @@ impl Strip {
                     if mask <= 0. || coverage <= 0. || hp.abs() < 1e-6 {
                         continue;
                     }
-                    // Detail lifts small residuals. Cap the excursion beyond
-                    // neighboring values separately so broad, high-contrast
-                    // boundaries cannot acquire a bright or dark ringing band.
-                    let gain = pass.gain * mask * coverage;
-                    let fine = hp * (0.55 + 1.25 * pass.detail);
-                    let delta = gain * fine / (1. + fine.abs() / pass.knee);
-                    let neighbors = [
-                        luma[y * w + x.saturating_sub(1)],
-                        luma[y * w + (x + 1).min(w - 1)],
-                        luma[y.saturating_sub(1) * w + x],
-                        luma[(y + 1).min(h - 1) * w + x],
-                    ];
-                    let margin = pass.knee * (0.10 + 0.30 * pass.detail) * gain.min(1.);
-                    let lo = neighbors.into_iter().fold(luma[i], f32::min) - luma[i] - margin;
-                    let hi = neighbors.into_iter().fold(luma[i], f32::max) - luma[i] + margin;
-                    // The same move on all channels keeps opponent differences
-                    // intact even when one channel reaches the display boundary.
                     let min = rgb.iter().copied().fold(1., f32::min);
                     let max = rgb.iter().copied().fold(0., f32::max);
-                    let d = delta.max(lo).min(hi).max(-min).min(1. - max);
+                    let d = match response {
+                        Response::Standard => {
+                            // Sharpen the unrounded luma and mix the bounded
+                            // result through the mask before quantizing once.
+                            let soft = hp / (1. + hp.abs() / pass.knee);
+                            let high = soft + (hp - soft) * pass.detail;
+                            let delta = pass.gain * mask * high;
+                            let lower = (1. / 255. - min).min(0.);
+                            let upper = (254. / 255. - max).max(0.);
+                            coverage * delta.max(lower).min(upper)
+                        }
+                        Response::Precision => {
+                            // Detail lifts small residuals. Cap the excursion beyond
+                            // neighboring values separately so broad, high-contrast
+                            // boundaries cannot acquire a bright or dark ringing band.
+                            let gain = pass.gain * mask * coverage;
+                            let fine = hp * (0.55 + 1.25 * pass.detail);
+                            let delta = gain * fine / (1. + fine.abs() / pass.knee);
+                            let neighbors = [
+                                luma[y * w + x.saturating_sub(1)],
+                                luma[y * w + (x + 1).min(w - 1)],
+                                luma[y.saturating_sub(1) * w + x],
+                                luma[(y + 1).min(h - 1) * w + x],
+                            ];
+                            let margin = pass.knee * (0.10 + 0.30 * pass.detail) * gain.min(1.);
+                            let lo =
+                                neighbors.into_iter().fold(luma[i], f32::min) - luma[i] - margin;
+                            let hi =
+                                neighbors.into_iter().fold(luma[i], f32::max) - luma[i] + margin;
+                            // The same move on all channels keeps opponent differences
+                            // intact even when one channel reaches the display boundary.
+                            delta.max(lo).min(hi).max(-min).min(1. - max)
+                        }
+                    };
                     for c in rgb {
                         *c += d;
                     }
@@ -155,12 +221,16 @@ impl Strip {
 pub(super) fn render(
     working: &WorkingImage,
     locals: &[LocalPass<'_>],
-    global: Option<SharpenPass>,
-    overlay: bool,
+    plan: SharpenPlan,
     pixel: impl Fn(usize, usize) -> Pixel + Sync,
     mut output: output::Target<'_>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
+    let SharpenPlan {
+        global,
+        overlay,
+        response,
+    } = plan;
     let (width, height) = (working.width, working.height);
     if is_cancelled(cancel) {
         return Ok(None);
@@ -212,12 +282,15 @@ pub(super) fn render(
             return Ok(None);
         }
         for &(local, pass) in &local_passes {
-            if strip.apply(pass, Some(local), false, cancel).is_none() {
+            if strip
+                .apply(pass, response, Some(local), false, cancel)
+                .is_none()
+            {
                 return Ok(None);
             }
         }
         if let Some(pass) = &global {
-            if strip.apply(pass, None, overlay, cancel).is_none() {
+            if strip.apply(pass, response, None, overlay, cancel).is_none() {
                 return Ok(None);
             }
         }
@@ -271,7 +344,9 @@ mod tests {
                 start: 0,
                 pixels: (0..32).map(source).collect(),
             };
-            strip.apply(&pass, None, false, None).unwrap();
+            strip
+                .apply(&pass, Response::Precision, None, false, None)
+                .unwrap();
             for (x, after) in strip.pixels.iter().enumerate() {
                 let before = source(x);
                 let d = after[0] - before[0];

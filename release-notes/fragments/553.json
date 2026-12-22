@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "553",
+  "section": "Fixed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "After upgrading to V2, standard sharpening and Color noise reduction produce smoother color transitions along bright edges in RAW photos with 10-bit or 12-bit white levels."
+}

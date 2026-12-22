@@ -63,6 +63,15 @@ pub use chroma::render_chroma_working;
 mod blend_cache;
 pub mod demosaic;
 mod float_sharpen;
+
+// Sensor codes matter here. A 10- or 12-bit mosaic may be stored in
+// a 16-bit container. Never infer a coarse sensor from a missing level.
+fn smooth_low_bit_edges(settings: &DevelopSettings, raw: &DecodedRaw) -> bool {
+    settings.process_version == ProcessVersion::V2
+        && settings.smooth_low_bit_edges
+        && (1..=4096).contains(&raw.metadata.white_level)
+}
+
 mod haze;
 pub mod highlight_recovery;
 mod linear;
@@ -2823,11 +2832,8 @@ fn render_prepared(
 
         disp
     };
-    if settings.uses_float_sharpen()
-        && (overlay || settings.sharpen.amount > 0. || locals.iter().any(|p| p.sharpen.is_some()))
-    {
-        let global = float_sharpen::global(settings, calib, working);
-        return float_sharpen::render(working, locals, global, overlay, pixel, output, cancel);
+    if let Some(plan) = float_sharpen::plan(settings, raw, calib, working, locals, overlay) {
+        return float_sharpen::render(working, locals, plan, pixel, output, cancel);
     }
 
     // Standard edge detection and clipping limits depend on the channel

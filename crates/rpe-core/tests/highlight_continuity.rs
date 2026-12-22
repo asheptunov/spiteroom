@@ -294,3 +294,108 @@ fn the_last_surviving_channel_crosses_white_smoothly_on_a_moving_ramp() {
         }
     }
 }
+
+#[test]
+fn standard_sharpening_keeps_a_single_code_step_smooth_near_white() {
+    // The pixels near the middle of this ramp used to round twice. The
+    // first pair moved green at (83, 80) from 122 to 125 on Bayer.
+    for (pattern, white, code) in [
+        ("RGGB", 1023, 898),
+        (XTRANS, 1023, 898),
+        ("RGGB", 4095, 4015),
+        (XTRANS, 4095, 4016),
+    ] {
+        let pair = [code - 1, code].map(|step| {
+            let power = (step as f32 / f32::from(white)) / 0.6;
+            capture(pattern, white, [1.85, 1., 2.05], |x, y| {
+                let d = ((x.abs_diff(MID).max(y.abs_diff(MID)) as f32 - 10.) / 18.).clamp(0., 1.);
+                let level = power + (0.75 - power) * d;
+                [level, level * 0.6, level * 0.91]
+            })
+        });
+        check_one_code(&pair);
+        let mut s = edit(V9, -100.);
+        s.exposure = -2.;
+        let mut saved = s.clone();
+        saved.smooth_low_bit_edges = false;
+        let json = saved.to_json().unwrap();
+        assert!(!json.contains("smooth_low_bit_edges"));
+        let mut old = DevelopSettings::from_json(&json).unwrap();
+        assert!(!old.upgrade_process());
+        let [a, b] = pair.each_ref().map(|raw| render(raw, &old, 1));
+        assert_eq!(a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max(), Some(3));
+        for (color, amount) in [(25., 40.), (0., 40.), (25., 0.), (0., 0.)] {
+            s.color_nr = color;
+            s.sharpen.amount = amount;
+            let [a, b] = pair.each_ref().map(|raw| render(raw, &s, 1));
+            assert_delta(&a, &b, 2, pattern);
+        }
+    }
+}
+
+#[test]
+fn one_code_does_not_switch_the_color_correction_at_a_bright_edge() {
+    let yellow = [1., 0.91, 0.6];
+    for (pattern, white, code, wb, tint, common_cap) in [
+        ("RGGB", 1023, 946, [2., 1., 2.], yellow, true),
+        ("RGGB", 4095, 4010, [1.85, 1., 2.05], yellow, false),
+        (XTRANS, 1023, 897, [2., 1., 2.], [1., 0.84, 0.77], false),
+    ] {
+        let pair = [code - 1, code].map(|step| {
+            let cap = step as f32 / f32::from(white);
+            let power = if common_cap { 1.8 } else { cap / tint[2] };
+            capture(pattern, white, wb, |x, y| {
+                let d = ((x.abs_diff(MID).max(y.abs_diff(MID)) as f32 - 10.) / 18.).clamp(0., 1.);
+                let level = power + (0.75 - power) * d;
+                tint.map(|t| {
+                    if common_cap {
+                        (t * level).min(cap)
+                    } else {
+                        t * level
+                    }
+                })
+            })
+        });
+        // A common cap moves a single sensor code. Scaling the whole
+        // gradient by one code of the last channel can move red by two.
+        if common_cap {
+            check_one_code(&pair);
+        }
+        let mut s = edit(V9, -100.);
+        s.exposure = -2.;
+        if common_cap {
+            let mut old = s.clone();
+            old.smooth_low_bit_edges = false;
+            old.sharpen.amount = 0.;
+            let [a, b] = pair.each_ref().map(|raw| render(raw, &old, 1));
+            assert!(a.iter().zip(b).any(|(x, y)| x.abs_diff(y) > 2));
+        }
+        for amount in [0., 40.] {
+            s.sharpen.amount = amount;
+            let [a, b] = pair.each_ref().map(|raw| render(raw, &s, 1));
+            assert_delta(&a, &b, 2, pattern);
+        }
+    }
+}
+
+#[test]
+fn high_bit_captures_keep_the_previous_color_and_sharpening() {
+    for pattern in ["RGGB", XTRANS] {
+        let raw = capture(pattern, 16383, [2., 1., 2.], |x, y| {
+            let v = (x + y) as f32 / SIDE as f32;
+            [v, v * 0.84, v * 0.77]
+        });
+        let mut s = edit(V9, -100.);
+        s.exposure = -2.;
+        let mut old = s.clone();
+        old.smooth_low_bit_edges = false;
+        for scale in [1, 2] {
+            assert_delta(
+                &render(&raw, &s, scale),
+                &render(&raw, &old, scale),
+                0,
+                pattern,
+            );
+        }
+    }
+}

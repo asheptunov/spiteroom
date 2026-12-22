@@ -314,16 +314,28 @@ fn local_coverage_overlay_and_cancellation() {
 
 #[test]
 fn stacked_sharpening_agrees_across_strips_regions_cached_heads_and_export() {
-    check_stacked_sharpening(true);
-    check_stacked_sharpening(false);
+    check_stacked_sharpening(true, false);
+    check_stacked_sharpening(false, false);
+    check_stacked_sharpening(false, true);
 }
 
-fn check_stacked_sharpening(precision: bool) {
-    let raw = chart();
+fn coarse_chart() -> DecodedRaw {
+    let mut raw = chart();
+    raw.metadata.white_level = 4095;
+    for sample in &mut raw.samples {
+        *sample >>= 4;
+    }
+    raw
+}
+
+fn check_stacked_sharpening(precision: bool, coarse: bool) {
+    let raw = if coarse { coarse_chart() } else { chart() };
     let cpu = CpuRenderer::default();
     let mut s = settings(120.);
     s.float_sharpen = precision;
     s.bounded_sharpen = !precision;
+    s.smooth_low_bit_edges = coarse;
+    s.sharpen_before_output = coarse;
     s.sharpen.masking = 12.;
     s.sharpen.radius = 2.3;
     s.luma_nr = 40.;
@@ -440,4 +452,64 @@ fn upgraded_byte_sharpening_rounds_without_creating_clipped_channels() {
         edit.process_version = ProcessVersion::V2;
         edit.float_sharpen = false;
     }
+}
+
+#[test]
+fn coarse_standard_sharpening_reaches_masks_and_output_before_rounding() {
+    let raw = coarse_chart();
+    let cpu = CpuRenderer::default();
+    let head = cpu
+        .working_image(&raw, &RenderParams::full(), None)
+        .unwrap();
+    let mut s = DevelopSettings::default();
+    assert!(s.upgrade_process());
+    s.color_nr = 0.;
+    let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
+    let overlay = |s: &DevelopSettings| cpu.render_sharpen_mask(&head, &raw, s, None).unwrap();
+    s.sharpen.amount = 0.;
+    let base = render(&s);
+    assert!(overlay(&s)
+        .rgba
+        .chunks_exact(4)
+        .all(|p| p == [0, 0, 0, 255]));
+    s.masks.push(right_half(85.));
+    let local = render(&s);
+    assert!(local != base);
+    for (a, b) in local
+        .rgba
+        .chunks_exact(4 * W)
+        .zip(base.rgba.chunks_exact(4 * W))
+    {
+        assert_eq!(&a[..2 * W], &b[..2 * W]);
+    }
+    s.sharpen.amount = 85.;
+    s.sharpen.masking = 28.;
+    let weight = overlay(&s);
+    assert!(weight.rgba.chunks_exact(4).any(|p| p[0] > 128));
+    assert!(weight.rgba.chunks_exact(4).any(|p| p[0] == 0));
+    let full = render(&s);
+    let identity = |src: &[f32], dst: &mut [f32]| {
+        dst.copy_from_slice(src);
+        Ok(())
+    };
+    let managed = cpu
+        .render_working_with_output(&head, &raw, &s, Some(&identity), None)
+        .unwrap()
+        .unwrap();
+    assert!(full == managed);
+    assert!(full != local);
+    let mut saved = s.clone();
+    saved.smooth_low_bit_edges = false;
+    assert!(render(&saved) != full);
+    for (before, after) in base.rgba.iter().zip(&full.rgba) {
+        if *before != 0 && *before != 255 {
+            assert!(*after != 0 && *after != 255);
+        }
+    }
+    s.float_sharpen = true;
+    saved.float_sharpen = true;
+    assert!(render(&s) == render(&saved));
+    s.process_version = ProcessVersion::V1;
+    saved.process_version = ProcessVersion::V1;
+    assert!(render(&s) == render(&saved));
 }

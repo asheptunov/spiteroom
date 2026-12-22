@@ -477,6 +477,7 @@ mod tests {
             assert!(!app.develop.working().smooth_camera_highlights);
             assert!(!app.develop.working().smooth_linear_highlights);
             assert!(!app.develop.working().bounded_sharpen);
+            assert!(!app.develop.working().smooth_low_bit_edges);
             assert!(!app.develop.working().sharpen_before_output);
             assert!(!app.develop.working().limit_color_spread);
             assert!(!app.develop.working().smooth_color_steps);
@@ -507,6 +508,7 @@ mod tests {
             assert!(app.develop.working().smooth_camera_highlights);
             assert!(app.develop.working().smooth_linear_highlights);
             assert!(app.develop.working().bounded_sharpen);
+            assert!(app.develop.working().smooth_low_bit_edges);
             assert!(app.develop.working().sharpen_before_output);
             assert!(app.develop.working().limit_color_spread);
             assert!(app.develop.working().smooth_color_steps);
