@@ -26,17 +26,29 @@ impl Anchors {
         frame: &Frame<'_>,
         (x0, y0, w, h): (usize, usize, usize, usize),
         coeffs: [f32; 4],
+        distributed: bool,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         // Sample a complete CFA period even on X-Trans. Stratify in two
         // dimensions so narrow frames and periodic row strides don't bias
         // the percentiles. Only this temporary vector scales with grid size.
         let block = frame.cfa_period().max(4).min(w).min(h).max(1);
-        let count = |size: usize| (size / block).clamp(1, 128);
+        // At most 144 KiB of samples for a new edit, once per head.
+        let limit = if distributed { 192 } else { 128 };
+        let count = |size: usize| (size / block).clamp(1, limit);
         let (nx, ny) = (count(w), count(h));
-        // Center a block within each stratum, including one-block frames.
-        let offset =
-            |i: usize, n: usize, size: usize| i * size / n + (size / n).saturating_sub(block) / 2;
+        // Keep earlier edits and axes sampled at the native block stride
+        // unchanged. On larger axes, stratify all legal block starts. A
+        // block may cross a stratum boundary, never the sensor ROI edge.
+        let offset = |i: usize, n: usize, size: usize, fraction: u32| {
+            if !distributed || size / block <= limit {
+                return i * size / n + (size / n).saturating_sub(block) / 2;
+            }
+            let starts = size - block + 1;
+            let first = i * starts / n;
+            let span = (i + 1) * starts / n - first;
+            first + ((span as u64 * u64::from(fraction)) >> 32) as usize
+        };
         let wb = [coeffs[0], coeffs[1], coeffs[2]].map(|gain| {
             if gain.is_finite() && gain > 0. {
                 gain
@@ -49,9 +61,14 @@ impl Anchors {
             if is_cancelled(cancel) {
                 return None;
             }
-            let y = y0 + offset(j, ny, h);
             for i in 0..nx {
-                let x = x0 + offset(i, nx, w);
+                // R2 low-discrepancy sequence in fixed-point turns. Vary
+                // both coordinates so stripes cannot line up with every
+                // sample in a row or column. No resolution or crop seed.
+                let k = (j * nx + i + 1) as u32;
+                let phase = |step| 0x8000_0000u32.wrapping_add(k.wrapping_mul(step));
+                let x = x0 + offset(i, nx, w, phase(0xc13f_a9a9));
+                let y = y0 + offset(j, ny, h, phase(0x91e1_0da5));
                 samples.push(stops(frame.demosaic_block(x, y, block), wb));
             }
         }
@@ -168,7 +185,7 @@ impl Curve {
         Some(
             head.highlight_cache
                 .original
-                .anchors(raw, None)?
+                .anchors(raw, settings.adaptive_tone_version, None)?
                 .curve(settings.highlights, settings.shadows),
         )
     }
@@ -326,7 +343,7 @@ mod tests {
             }
         });
         let frame = Frame::new(&raw);
-        let sample = |cancel| Anchors::sample(&frame, (0, 0, 2, 2), [1.; 4], cancel);
+        let sample = |cancel| Anchors::sample(&frame, (0, 0, 2, 2), [1.; 4], true, cancel);
         let flag = AtomicBool::new(true);
         assert!(sample(Some(&flag)).is_none());
         let curve = sample(None).unwrap().curve(-100., 100.);

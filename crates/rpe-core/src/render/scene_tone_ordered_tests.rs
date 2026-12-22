@@ -101,6 +101,8 @@ fn either_slider_can_cross_zero_and_opacity_can_scale_both() {
                     Rev::FixedRecoveryV9,
                     Rev::LocalContrastV10,
                     Rev::FixedRecoveryV10,
+                    Rev::LocalContrastV11,
+                    Rev::FixedRecoveryV11,
                 ] {
                     let edit = settings(revision);
                     let full = anchors.curve(-100., 100.).combined(&raw, &edit);

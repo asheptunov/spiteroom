@@ -28,6 +28,7 @@ pub(super) struct Analysis {
     global_plan: OnceLock<Arc<Plan>>,
     grid: OnceLock<Arc<Grid>>,
     anchors: OnceLock<super::scene_tone::Anchors>,
+    distributed: OnceLock<super::scene_tone::Anchors>,
     field: OnceLock<Arc<Field>>,
 }
 
@@ -41,9 +42,16 @@ impl Analysis {
     pub(super) fn anchors(
         &self,
         raw: &DecodedRaw,
+        revision: Revision,
         cancel: Option<&AtomicBool>,
     ) -> Option<super::scene_tone::Anchors> {
-        if let Some(value) = self.anchors.get() {
+        // Undo can restore an earlier revision on the same preview head.
+        let cache = if revision.distributed_anchors() {
+            &self.distributed
+        } else {
+            &self.anchors
+        };
+        if let Some(value) = cache.get() {
             return Some(*value);
         }
         if raw.samples.len() < raw.width.checked_mul(raw.height)? || raw.samples.is_empty() {
@@ -54,9 +62,10 @@ impl Analysis {
             super::roi(raw),
             self.gains
                 .map_or(raw.metadata.wb_coeffs, |[r, g, b]| [r, g, b, g]),
+            revision.distributed_anchors(),
             cancel,
         )?;
-        Some(*self.anchors.get_or_init(|| value))
+        Some(*cache.get_or_init(|| value))
     }
 
     fn grid(
@@ -98,6 +107,8 @@ impl Analysis {
             | Revision::FixedRecoveryV9
             | Revision::LocalContrastV10
             | Revision::FixedRecoveryV10
+            | Revision::LocalContrastV11
+            | Revision::FixedRecoveryV11
             | Revision::FixedRecoveryV8
             | Revision::FixedRecovery => &self.weighted_plan,
         };
@@ -179,7 +190,9 @@ impl<'a> Mapping<'a> {
                 })
                 .as_ref(),
         };
-        let curve = analysis.anchors(raw, cancel)?.curve(h, b);
+        let curve = analysis
+            .anchors(raw, s.adaptive_tone_version, cancel)?
+            .curve(h, b);
         let curve = if s.adaptive_tone_version.joint_recovery() {
             curve.combined(raw, s)
         } else {
@@ -193,7 +206,7 @@ impl<'a> Mapping<'a> {
         let grid = if use_donors
             && matches!(
                 s.adaptive_tone_version,
-                Revision::LocalContrastV9 | Revision::LocalContrastV10
+                Revision::LocalContrastV9 | Revision::LocalContrastV10 | Revision::LocalContrastV11
             )
             && matches!(raw.metadata.cfa_dims(), (2, 2) | (6, 6))
         {
@@ -365,7 +378,13 @@ mod tests {
         let cache = &head.highlight_cache.original;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(cache.anchors.get().is_none());
-        assert!(cache.anchors(&raw, Some(&AtomicBool::new(true))).is_none());
+        assert!(cache
+            .anchors(
+                &raw,
+                edit.adaptive_tone_version,
+                Some(&AtomicBool::new(true))
+            )
+            .is_none());
         assert!(cache.anchors.get().is_none());
         edit.adaptive_tone = true;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
@@ -377,9 +396,11 @@ mod tests {
         let stopped = AtomicBool::new(true);
         assert!(super::Mapping::prepare(&head, &raw, &edit, None, None, Some(&stopped)).is_none());
         assert!(cache.field.get().is_none());
+        assert!(cache.distributed.get().is_none());
         edit.shadows = -80.;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(cache.field.get().is_none());
+        assert!(cache.distributed.get().is_some());
         edit.highlights = -20.;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(cache.grid.get().is_some());
@@ -412,7 +433,9 @@ mod tests {
         edit.highlights = -100.;
         edit.adaptive_tone_version = Revision::LocalContrastV8;
         edit.color_nr = 25.;
-        cache.anchors(&raw, None).unwrap();
+        cache
+            .anchors(&raw, edit.adaptive_tone_version, None)
+            .unwrap();
         let stopped = AtomicBool::new(true);
         assert!(Mapping::prepare(&head, &raw, &edit, None, None, Some(&stopped)).is_none());
         assert!(cache.weighted_plan.get().is_none());
@@ -472,7 +495,9 @@ mod tests {
         assert!(prepare(&edit).is_none());
         assert!(cache.anchors.get().is_none());
         assert!(edit.set_fixed_recovery(true));
-        cache.anchors(&raw, None).unwrap();
+        cache
+            .anchors(&raw, edit.adaptive_tone_version, None)
+            .unwrap();
         let stop = AtomicBool::new(true);
         assert!(Mapping::prepare(&head, &raw, &edit, None, None, Some(&stop)).is_none());
         assert!(cache.weighted_plan.get().is_none() && cache.field.get().is_none());
