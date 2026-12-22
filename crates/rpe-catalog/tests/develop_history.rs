@@ -387,6 +387,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             smooth_camera_highlights: true,
             smooth_linear_highlights: true,
             bounded_sharpen: true,
+            smooth_low_bit_edges: true,
             sharpen_before_output: true,
             limit_color_spread: true,
             smooth_color_steps: true,

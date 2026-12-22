@@ -171,6 +171,10 @@ impl<'a> ManualNr<'a> {
                     calib,
                     cancel,
                 )?;
+                if smooth_low_bit_edges(settings, raw) {
+                    let step = Frame::new(raw).inv_range.into_iter().fold(0., f32::max);
+                    pass.scale_edge_guard(step * wb[0].max(wb[1]).max(1.));
+                }
                 let origin = (head.origin.0 as usize, head.origin.1 as usize);
                 if local.is_none() {
                     pass.prepare_light_ranges(origin, head.width, head.height, cancel)?;

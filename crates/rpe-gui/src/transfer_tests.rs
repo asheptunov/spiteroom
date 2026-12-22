@@ -152,6 +152,7 @@ fn working_space_travels_with_profile_and_never_upgrades_v1() {
     assert!(dst.smooth_camera_highlights);
     assert!(dst.smooth_linear_highlights);
     assert!(dst.bounded_sharpen);
+    assert!(dst.smooth_low_bit_edges);
     assert!(dst.sharpen_before_output);
     assert!(dst.normalize_short_neutral);
     assert!(dst.profile_xy_white);
@@ -174,9 +175,11 @@ fn float_sharpen_pastes_with_sharpening_only_between_v2_photos() {
     assert!(!dst.float_sharpen);
     assert!(dst.upgrade_process());
     dst.bounded_sharpen = false;
+    dst.smooth_low_bit_edges = false;
     dst.sharpen_before_output = false;
     recipe.apply(&mut dst);
     assert!(!dst.bounded_sharpen);
+    assert!(!dst.smooth_low_bit_edges);
     assert!(!dst.sharpen_before_output);
     assert!(dst.uses_float_sharpen());
     let mut legacy = DevelopSettings::default();
@@ -288,6 +291,7 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.smooth_linear_highlights);
     assert!(!dst.bounded_sharpen);
+    assert!(!dst.smooth_low_bit_edges);
     assert!(!dst.sharpen_before_output);
     assert!(!dst.normalize_short_neutral);
     assert!(!dst.profile_xy_white);
@@ -398,6 +402,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     assert!(dst.smooth_camera_highlights);
     assert!(dst.smooth_linear_highlights);
     assert!(dst.bounded_sharpen);
+    assert!(dst.smooth_low_bit_edges);
     assert!(dst.sharpen_before_output);
     assert!(dst.normalize_short_neutral);
     assert!(dst.profile_xy_white);
@@ -407,6 +412,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
             smooth_camera_highlights: true,
             smooth_linear_highlights: true,
             bounded_sharpen: true,
+            smooth_low_bit_edges: true,
             sharpen_before_output: true,
             limit_color_spread: true,
             smooth_color_steps: true,
@@ -420,6 +426,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     dst.smooth_camera_highlights = false;
     dst.smooth_linear_highlights = false;
     dst.bounded_sharpen = false;
+    dst.smooth_low_bit_edges = false;
     dst.sharpen_before_output = false;
     dst.normalize_short_neutral = false;
     dst.profile_xy_white = false;
@@ -428,6 +435,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.smooth_linear_highlights);
     assert!(!dst.bounded_sharpen);
+    assert!(!dst.smooth_low_bit_edges);
     assert!(!dst.sharpen_before_output);
     assert!(!dst.normalize_short_neutral);
     assert!(!dst.profile_xy_white);

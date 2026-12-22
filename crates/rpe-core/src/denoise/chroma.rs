@@ -124,6 +124,7 @@ pub(super) struct EdgeGuard {
     ranges: Option<Box<light_ranges::LightRanges>>,
     pub(super) xtrans_grid: Option<super::xtrans::Grid>,
     sensitivity: f32,
+    replacement_floor: f32,
     fade: f32,
     tint_strength: f32,
     smooth_edge_support: bool,
@@ -134,6 +135,16 @@ pub(super) struct EdgeGuard {
 }
 
 impl DenoiseApply<'_> {
+    pub(crate) fn scale_edge_guard(&mut self, code_step: f32) {
+        if let Some(guard) = self.edge_guard.as_mut() {
+            if guard.smooth_edge_support {
+                // Scale squared-distance floors by the white-balanced sensor
+                // step. At unit gains this is 1/8 for 10 bits, 1/32 for 12.
+                guard.replacement_floor = (128. * code_step).min(1.);
+            }
+        }
+    }
+
     pub(crate) fn tune_color(
         self,
         iso: Option<u32>,
@@ -197,6 +208,7 @@ impl DenoiseApply<'_> {
             ranges: None,
             xtrans_grid: None,
             sensitivity,
+            replacement_floor: 0.,
             fade: 0.,
             tint_strength: 0.,
             smooth_edge_support: false,

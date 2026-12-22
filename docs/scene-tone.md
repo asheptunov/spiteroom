@@ -89,6 +89,10 @@ three color channels can accept. A dark edge can look a little softer,
 especially if one channel is already black. A channel that was clipped
 before sharpening can still be clipped afterward.
 
+On 10-bit and 12-bit RAW photos, a new V2 upgrade also smooths changes
+in color along bright edges. Color noise reduction accounts for the size
+of a sensor step, and standard sharpening rounds only at output.
+
 At 1:1, raise Shadows and compare sharpening Amount at 0, 1 and 40.
 Check a dark edge against a bright background, then try a mask with
 Sharpness on just one side. Very small adjustments can round to zero.

@@ -74,6 +74,17 @@ impl EdgeGuard {
         if support <= 1. {
             return None;
         }
+        // Only soften decisions near sensor white. A very different
+        // chroma across the step is real color separation, where the
+        // original edge protection should retain its full strength.
+        let scale = if self.replacement_floor > 0. && l > 0.85 {
+            let correction = d2(cr, target[0]) + d2(cb, target[1]);
+            self.replacement_floor
+                * smoothstep(0.85, 1., l)
+                * (1. - smoothstep(0.01 * l * l, 0.04 * l * l, correction))
+        } else {
+            0.
+        };
         // Share the same spatial support between the moving target and
         // the fixed Color 25 decision, including on signed guides.
         let measure = |target: [f32; 2]| {
@@ -81,8 +92,15 @@ impl EdgeGuard {
             let motion = delta[0] * delta[0] + delta[1] * delta[1];
             let dot = (cr - target[0]) * delta[0] + (cb - target[1]) * delta[1];
             let strength = ((motion - floor) / (noise + floor)).clamp(0., 1.);
+            // A one-code change can turn a tiny replacement around. Limit
+            // how much that can suppress a larger ordinary Color correction.
+            let mut denom = motion + floor;
+            if scale > 0. {
+                let correction = d2(cr, target[0]) + d2(cb, target[1]);
+                denom = denom.max(scale * correction);
+            }
             let weight = ((support - 1.) / 2.).min(1.)
-                * (1.5 * dot / (motion + floor)).clamp(0., 1.)
+                * (1.5 * dot / denom).clamp(0., 1.)
                 * different.max(strength).min(1.);
             (delta, weight)
         };
@@ -99,7 +117,11 @@ impl EdgeGuard {
         // threshold. A block can straddle a saturated stripe and match
         // the diluted target even when its same-side neighbors agree.
         let gate = if smooth {
-            smoothstep(0.15 * floor, floor, drift).max(smoothstep(
+            // A larger replacement also needs proportionally stronger
+            // evidence before the drift alone can fully enable it.
+            let motion = delta[0].powi(2) + delta[1].powi(2);
+            let upper = floor.max(0.5 * scale * motion);
+            smoothstep(0.15 * floor, upper, drift).max(smoothstep(
                 0.35 * threshold,
                 threshold,
                 light,

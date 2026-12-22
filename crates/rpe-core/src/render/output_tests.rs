@@ -549,7 +549,9 @@ fn upgraded_standard_output_sharpens_before_conversion_including_local_masks_and
 
 #[test]
 fn old_v2_keeps_device_sharpening_and_unmanaged_output_is_unchanged() {
-    let (raw, s) = upgraded_strips();
+    let (raw, mut s) = upgraded_strips();
+    // Isolate the output-order revision before low-bit sharpening changed.
+    s.smooth_low_bit_edges = false;
     let cpu = CpuRenderer::default();
     let mut old = s.clone();
     old.sharpen_before_output = false;
