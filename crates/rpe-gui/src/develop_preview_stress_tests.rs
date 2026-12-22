@@ -15,6 +15,7 @@ fn request(generation: u64, id: AssetId, path: &Path, settings: DevelopSettings)
         catalog: None,
         generation,
         id,
+        frame: 0,
         path: path.to_path_buf(),
         settings,
         downsample: None,

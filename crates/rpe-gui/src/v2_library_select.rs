@@ -217,12 +217,18 @@ type Job = Box<dyn FnOnce() + Send>;
 type Decode = fn(&std::path::Path, u32) -> Option<rpe_core::PreviewImage>;
 
 fn preview(ui: &Ui, slot: usize, path: PathBuf, frame: u32) -> Ready {
-    preview_with(ui.ctx(), slot, (path, frame), textures::decode_thumb, |job| {
-        std::thread::Builder::new()
-            .name("gallery-preview".into())
-            .spawn(job)
-            .is_ok()
-    })
+    preview_with(
+        ui.ctx(),
+        slot,
+        (path, frame),
+        textures::decode_thumb,
+        |job| {
+            std::thread::Builder::new()
+                .name("gallery-preview".into())
+                .spawn(job)
+                .is_ok()
+        },
+    )
 }
 
 /// At most one decode per side runs at a time. A side whose photo changed again

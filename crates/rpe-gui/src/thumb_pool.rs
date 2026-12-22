@@ -192,8 +192,6 @@ pub(crate) fn resolve(
             None => cache.put_none(&stamp),
         }
     }
-        }
-    }
     thumb
 }
 

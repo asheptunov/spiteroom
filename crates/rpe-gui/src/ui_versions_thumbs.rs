@@ -49,7 +49,6 @@ pub(crate) fn pending(ctx: &Context) -> usize {
         .filter_map(|bank| bank.lock().ok().map(|b| b.pending.len()))
         .sum()
 }
-}
 
 pub(super) fn invalidate(ctx: &Context) {
     // The worker holds a weak reference. Replacing the bank also prevents
@@ -180,7 +179,6 @@ pub(crate) fn intercept(ctx: &Context, limit: usize) -> std::sync::mpsc::Receive
     let bank = ctx.data_mut(|d| d.get_temp_mut_or_default::<Shared>(bank_id(limit)).clone());
     bank.lock().unwrap().jobs = Some(tx);
     rx
-}
 }
 
 fn bank_id(limit: usize) -> Id {
@@ -412,7 +410,7 @@ mod tests {
             ctx: Context::default(),
             key: Id::new(n),
             path: "missing.arw".into(),
-            recipe: DevelopSettings::default(),
+            recipe: Default::default(),
             frame: 0,
             limit: 320,
         }
