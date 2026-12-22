@@ -641,6 +641,27 @@ fn import_list_info_render_roll_through_cli() {
     assert!(png.starts_with(b"\x89PNG"), "render --out wrote a non-PNG");
 }
 
+/// Frames of a roll share one file, so `render` must follow the frame (#528).
+#[test]
+fn render_uses_the_assets_roll_frame() {
+    let dir = tempdir().unwrap();
+    let Some(photos) = staged_roll(dir.path()) else {
+        return;
+    };
+    let cat = dir.path().join("t.rpedb");
+    rpe(&cat).arg("import").arg(&photos).assert().success();
+    let render = |id: &str| {
+        let out = dir.path().join(format!("{id}.png"));
+        rpe(&cat)
+            .args(["render", id, "--max-dim", "96", "--out"])
+            .arg(&out)
+            .assert()
+            .success();
+        std::fs::read(out).unwrap()
+    };
+    assert_ne!(render("1"), render("2"));
+}
+
 /// `--rolls first|skip` change what lands in the catalog, not just the report.
 #[test]
 fn roll_policy_flags_through_cli() {
