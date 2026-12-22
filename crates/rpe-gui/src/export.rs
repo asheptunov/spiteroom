@@ -15,7 +15,9 @@
 //! engine progress hook, deliberately left out to avoid churning the
 //! actively-calibrated render path).
 
+use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
@@ -23,11 +25,11 @@ use std::thread;
 use crate::ui_export_profile::Output;
 use egui::Context;
 use rpe_core::{
-    decode, export, AiPlate, DevelopSettings, ExportFormat, ImageMetadata, RenderParams,
+    decode_frame, export, AiPlate, DevelopSettings, ExportFormat, ImageMetadata, RenderParams,
     WorkingImage,
 };
 
-use crate::{denoise_job, denoise_preview};
+use crate::{denoise_job, denoise_preview, export_publish};
 
 /// A stage of the export pipeline, reported by the worker as it starts each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,14 +65,23 @@ impl ExportPhase {
     }
 }
 
-/// One image to export: its source RAW, the develop settings to apply, and the
-/// full destination path to write.
-#[derive(Clone)]
+/// One image to export: its source RAW and frame, the develop settings to apply,
+/// and the full destination path to write.
+#[derive(Clone, Default)]
 pub struct ExportJob {
     pub catalog: Option<PathBuf>,
     pub src: PathBuf,
+    /// Which frame of a roll file; 0 for every other RAW.
+    pub frame: u32,
     pub settings: DevelopSettings,
     pub dest: PathBuf,
+    /// The user agreed to replace `dest`. Otherwise an existing file is kept
+    /// and the export takes the next free name.
+    pub replace: bool,
+    /// Catalogued originals that no export may write over.
+    pub originals: Arc<[PathBuf]>,
+    /// Set when the run is abandoned; nothing more is written.
+    pub cancel: Arc<AtomicBool>,
 }
 
 /// The result of a finished export run (one or many images), surfaced once via
@@ -133,6 +144,28 @@ pub struct Exporter {
     in_flight: Option<Receiver<ExportMsg>>,
     /// The last progress the worker reported, for the determinate task strip.
     progress: Option<Progress>,
+    cancel: Arc<AtomicBool>,
+}
+
+#[cfg(test)]
+impl Exporter {
+    /// Block until the running export finishes.
+    pub(crate) fn wait_for_test(&mut self) -> ExportOutcome {
+        let rx = self.in_flight.as_ref().expect("an export is running");
+        loop {
+            if let ExportMsg::Finished(outcome) = rx.recv().expect("the worker answers") {
+                self.in_flight = None;
+                return outcome;
+            }
+        }
+    }
+}
+
+/// Closing the app or catalog abandons the run before its next write.
+impl Drop for Exporter {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 impl Exporter {
@@ -194,10 +227,13 @@ impl Exporter {
         }
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
+        self.cancel = Arc::default();
+        let cancel = self.cancel.clone();
         thread::spawn(move || {
             let total = jobs.len();
             let mut outcome = ExportOutcome::default();
-            for (done, job) in jobs.into_iter().enumerate() {
+            for (done, mut job) in jobs.into_iter().enumerate() {
+                job.cancel = cancel.clone();
                 // Report each phase as it starts; `request_repaint` wakes the UI
                 // so `poll` picks the transition up promptly.
                 let report = |phase: ExportPhase| {
@@ -205,7 +241,7 @@ impl Exporter {
                     ctx.request_repaint();
                 };
                 match run_export(&job, format, profile.as_ref(), report, &infer) {
-                    Ok(()) => outcome.exported.push(job.dest),
+                    Ok(written) => outcome.exported.push(written),
                     Err(e) => outcome.failed.push((job.src, e)),
                 }
             }
@@ -252,9 +288,22 @@ fn run_export(
     profile: Option<&Output>,
     mut report: impl FnMut(ExportPhase),
     infer: impl FnOnce(&WorkingImage, &ImageMetadata) -> Result<AiPlate, String>,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
+    let abandoned = || match job.cancel.load(Ordering::Relaxed) {
+        true => Err("Export cancelled.".to_owned()),
+        false => Ok(()),
+    };
+    if job
+        .originals
+        .iter()
+        .chain([&job.src])
+        .any(|original| export_publish::is_original(&job.dest, original))
+    {
+        return Err("Choose a destination that is not an original photo.".into());
+    }
+    abandoned()?;
     report(ExportPhase::Decoding);
-    let decoded = decode(&job.src).map_err(|e| e.to_string())?;
+    let decoded = decode_frame(&job.src, job.frame as usize).map_err(|e| e.to_string())?;
     report(ExportPhase::Rendering);
     let renderer =
         rpe_catalog::dcp::renderer_for(job.catalog.as_deref(), &decoded, &job.src, &job.settings)
@@ -295,7 +344,9 @@ fn run_export(
     }
     .map_err(|e| e.to_string())?;
     report(ExportPhase::Writing);
-    std::fs::write(&job.dest, bytes).map_err(|e| format!("writing {}: {e}", job.dest.display()))
+    abandoned()?;
+    export_publish::publish(&job.dest, job.replace, &|file| file.write_all(&bytes))
+        .map_err(|e| format!("writing {}: {e}", job.dest.display()))
 }
 
 #[cfg(test)]
@@ -310,6 +361,7 @@ pub(crate) fn hand_driven() -> (Exporter, mpsc::Sender<ExportMsg>) {
     let exporter = Exporter {
         in_flight: Some(rx),
         progress: None,
+        cancel: Default::default(),
     };
     (exporter, tx)
 }
@@ -321,7 +373,7 @@ mod denoise_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rpe_core::Renderer;
+    use rpe_core::{decode, Renderer};
 
     #[test]
     fn dcp_export_matches_the_resolved_render_and_stops_before_writing_when_missing() {
@@ -349,6 +401,8 @@ mod tests {
             dest: dir.path().join("export.jpg"),
             catalog: Some(db),
             settings,
+            replace: true,
+            ..Default::default()
         };
         let jpeg = ExportFormat::Jpeg { quality: 94 };
         run_export(&job, jpeg, None, |_| {}, |_, _| unreachable!()).unwrap();

@@ -1,6 +1,7 @@
 //! Gallery activation uses target identity, so two quick clicks on adjacent
 //! photos cannot count as opening the second one.
 use super::*;
+use crate::ui_versions::thumbs::Size;
 use egui::{Color32, Id, Rect, Response, Ui};
 use tiles::Collection;
 
@@ -208,14 +209,15 @@ type Ready = std::sync::Arc<std::sync::OnceLock<Option<egui::TextureHandle>>>;
 #[derive(Clone)]
 struct Preview {
     path: PathBuf,
+    frame: u32,
     texture: Ready,
 }
 
-fn preview(ui: &Ui, slot: usize, path: PathBuf) -> Ready {
+fn preview(ui: &Ui, slot: usize, path: PathBuf, frame: u32) -> Ready {
     let key = Id::new(("comparison", slot));
     if let Some(p) = ui
         .data(|d| d.get_temp::<Preview>(key))
-        .filter(|p| p.path == path)
+        .filter(|p| p.path == path && p.frame == frame)
     {
         return p.texture;
     }
@@ -225,6 +227,7 @@ fn preview(ui: &Ui, slot: usize, path: PathBuf) -> Ready {
             key,
             Preview {
                 path: path.clone(),
+                frame,
                 texture: texture.clone(),
             },
         )
@@ -234,7 +237,7 @@ fn preview(ui: &Ui, slot: usize, path: PathBuf) -> Ready {
     let spawn = std::thread::Builder::new()
         .name("gallery-preview".into())
         .spawn(move || {
-            let pixels = textures::decode_thumb(&path);
+            let pixels = textures::decode_thumb(&path, frame);
             if std::sync::Arc::strong_count(&dst) > 1 {
                 let result = pixels.map(|p| {
                     let p = textures::downscale(&p, 1600);
@@ -284,10 +287,10 @@ pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
         let original;
         let developed;
         let texture = if before {
-            original = preview(ui, index, asset.path.clone());
+            original = preview(ui, index, asset.path.clone(), asset.frame_index);
             original.get()
         } else {
-            developed = crate::ui_versions::thumbs::edited(ui, app, asset, true);
+            developed = crate::ui_versions::thumbs::edited(ui, app, asset, Size::Compare, true);
             developed.as_ref()
         };
         let mut rect = bounds;
@@ -328,10 +331,10 @@ pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
             paint.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                if texture.is_some() {
-                    "Edited preview unavailable"
-                } else {
-                    "Loading…"
+                match texture {
+                    Some(_) if before => "Original preview unavailable",
+                    Some(_) => crate::edited_thumb::UNAVAILABLE,
+                    None => "Loading…",
                 },
                 egui::FontId::proportional(15.),
                 Color32::LIGHT_GRAY,

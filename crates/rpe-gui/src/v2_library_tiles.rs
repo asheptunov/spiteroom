@@ -1,5 +1,6 @@
 //! Lay out only rows intersecting the matte, even when grouping by tag.
 use super::*;
+use crate::edited_thumb::Tile;
 use egui::{vec2, Align2, Color32, FontId, Rect, Stroke, StrokeKind};
 
 pub(super) struct Collection {
@@ -221,16 +222,14 @@ fn tile(
     );
     let (title, caption) = collection.unwrap_or((&name, &summary));
     let selected = app.session.is_selected(id);
-    let key = ThumbKey::Asset(id, a.path.clone());
-    let (tex, pending) = if a.is_edited() {
-        match crate::ui_versions::thumbs::edited(ui, app, a, false) {
-            Some(Some(tex)) => (Some(tex), false),
-            Some(None) => app.thumbs.lookup(key, true),
-            None => (None, true),
-        }
-    } else {
-        app.thumbs.lookup(key, true)
+    let (title, caption) = (title.to_owned(), caption.to_owned());
+    let (tex, missing) = match crate::edited_thumb::tile(ui, app, id, true) {
+        Tile::Image(tex) => (Some(tex), None),
+        Tile::Loading => (None, Some("…")),
+        Tile::Unavailable { edited: true } => (None, Some(crate::edited_thumb::UNAVAILABLE)),
+        Tile::Unavailable { edited: false } => (None, Some("No preview")),
     };
+    let unavailable = missing == Some(crate::edited_thumb::UNAVAILABLE);
     let paint = ui.painter_at(rect);
     let light = crate::v2::light(ui.ctx());
     let animate = crate::v2::motion(ui.ctx());
@@ -286,7 +285,7 @@ fn tile(
         paint.text(
             image.center(),
             Align2::CENTER_CENTER,
-            if pending { "…" } else { "No preview" },
+            missing.unwrap_or_default(),
             FontId::proportional(14.),
             if light {
                 Color32::DARK_GRAY
@@ -296,7 +295,7 @@ fn tile(
         );
     }
     for (line, font_size, offset, color, reserve) in
-        [(title, 16., 52., 236, 22.), (caption, 14., 28., 187, 34.)]
+        [(&title, 16., 52., 236, 22.), (&caption, 14., 28., 187, 34.)]
     {
         let mut job = egui::text::LayoutJob::simple_singleline(
             line.to_owned(),
@@ -318,7 +317,11 @@ fn tile(
             egui::WidgetType::Button,
             ui.is_enabled(),
             selected,
-            format!("{title} {caption}"),
+            if unavailable {
+                format!("{title} {caption} {}", crate::edited_thumb::UNAVAILABLE)
+            } else {
+                format!("{title} {caption}")
+            },
         )
     });
     if collection.is_none() {
@@ -327,7 +330,7 @@ fn tile(
     response.on_hover_text(title)
 }
 
-pub(super) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
+pub(crate) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
     sweep::begin(app, ui);
     app.thumbs.pump(ui.ctx());
     let ids = app.review.order(app);

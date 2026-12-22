@@ -13,6 +13,8 @@ pub(super) struct Caches {
     pub(super) heads: Vec<(AssetId, usize, WorkingImage)>,
     pub(super) ai: DenoiseCache,
     pub(super) source_stamp: Option<(u64, Option<std::time::SystemTime>)>,
+    /// Roll frame to decode for the asset being prepared.
+    pub(super) frame: u32,
 }
 
 impl Caches {
@@ -25,7 +27,7 @@ impl Caches {
             || stamp != self.source_stamp
         {
             self.ai.reset();
-            let decoded = decode(path).map_err(|e| e.to_string())?;
+            let decoded = decode_frame(path, self.frame as usize).map_err(|e| e.to_string())?;
             self.decoded = Some((id, path.to_path_buf(), Arc::new(decoded)));
             self.heads.clear();
             self.native = Default::default();
@@ -115,6 +117,7 @@ pub(super) fn worker_loop_cached(
 
         // One verified snapshot feeds proxy, full resolution and both overlays.
         // Re-check the store on the next edit, even with a cached RAW head.
+        caches.frame = req.frame;
         let prepared = caches.ensure_decoded(req.id, &req.path).and_then(|_| {
             rpe_catalog::dcp::renderer_for(
                 req.catalog.as_deref(),

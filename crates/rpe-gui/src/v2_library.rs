@@ -28,6 +28,8 @@ pub(crate) use sweep::deselect;
 mod tiles;
 pub(crate) use review::{apply_mark, step, Review};
 pub(crate) use select::{comparing, selected, source};
+#[cfg(test)]
+pub(crate) use tiles::filmstrip as filmstrip_for_test;
 
 const LABELS: [(ColorLabel, &str); 6] = [
     (ColorLabel::Red, "Red"),

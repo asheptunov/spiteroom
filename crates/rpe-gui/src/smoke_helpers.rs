@@ -485,9 +485,7 @@ const FILMSTRIP_MEASURE_FRAMES: usize = 30;
 pub(crate) fn requested_thumbs(app: &RpeApp, ids: &[rpe_catalog::AssetId]) -> usize {
     ids.iter()
         .filter(|id| match app.asset(**id) {
-            Some(a) => app
-                .thumbs
-                .is_requested(&ThumbKey::Asset(**id, a.path.clone())),
+            Some(a) => app.thumbs.is_requested(&ThumbKey::asset(a)),
             None => false,
         })
         .count()

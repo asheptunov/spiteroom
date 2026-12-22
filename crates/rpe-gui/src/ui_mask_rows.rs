@@ -33,7 +33,7 @@ pub(super) fn list(
                         app.subject_error = None;
                         app.subject.start(
                             ui.ctx(),
-                            path.clone(),
+                            (path.clone(), app.asset(*asset).map_or(0, |a| a.frame_index)),
                             app.session.catalog.path(),
                             app.develop.working().clone(),
                             subject_select::SubjectTarget {

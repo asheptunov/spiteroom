@@ -271,9 +271,11 @@ pub(super) fn animate(app: &mut RpeApp, ui: &Ui, first: egui::layers::ShapeIdx, 
         }
     }
     if let Some(id) = m.photo {
-        if let Some(asset) = app.asset(id) {
-            let key = ThumbKey::Asset(id, asset.path.clone());
-            if let (Some(tex), _) = app.thumbs.lookup(key, false) {
+        if app.asset(id).is_some() {
+            // An edited photo flies as its edits or not at all.
+            if let crate::edited_thumb::Tile::Image(tex) =
+                crate::edited_thumb::tile(ui, app, id, false)
+            {
                 let p = if m.reverse { 1. - t } else { t };
                 let fitted = tex.size_vec2() * zoom::fit_scale(tex.size_vec2(), inner.size());
                 let size = fit_size(tex.size_vec2(), m.source.size()) * (1. - p) + fitted * p;
