@@ -1,0 +1,192 @@
+//! Strong Color can shift a quiet background toward the brighter side
+//! of a feather edge, even beyond the support of the demosaic kernels.
+use super::*;
+use rpe_core::RenderedImage;
+
+fn distance(x: usize, y: usize) -> f32 {
+    x as f32 - W as f32 / 2. + 0.19 * (y as f32 - H as f32 / 2.)
+}
+
+fn chart(pattern: &str) -> DecodedRaw {
+    let mut raw = mosaic(pattern, |x, y| {
+        if distance(x, y) < 0. {
+            [0.017, 0.024, 0.014]
+        } else {
+            [0.40, 0.34, 0.26]
+        }
+    });
+    raw.metadata.color_matrix = color::invert3(&color::SRGB_TO_XYZ_D65).unwrap();
+    raw.metadata.iso = Some(125);
+    raw
+}
+
+fn previous(s: &DevelopSettings) -> DevelopSettings {
+    let mut old = s.clone();
+    old.limit_edge_tint = false;
+    old
+}
+
+// The background is noiseless. Color off represents the undisturbed hue.
+fn cast(off: &RenderedImage, filtered: &RenderedImage) -> f32 {
+    let mut total = 0.;
+    let mut n = 0;
+    for y in 10..H - 10 {
+        for x in 0..W {
+            if (-24.0..-8.0).contains(&distance(x, y)) {
+                let j = 4 * (y * W + x);
+                let d = |i: usize| f32::from(filtered.rgba[j + i]) - f32::from(off.rgba[j + i]);
+                total += (d(0) - d(1)).hypot(d(2) - d(1));
+                n += 1;
+            }
+        }
+    }
+    total / n as f32
+}
+
+#[test]
+fn strong_color_keeps_the_hue_of_the_darker_surface() {
+    let cpu = CpuRenderer::default();
+    for pattern in PATTERNS {
+        let raw = chart(pattern);
+        for fine in [false, true] {
+            let mut s = selected();
+            s.edge_demosaic = fine;
+            s.sharpen.amount = 0.;
+            s.luma_nr = 35.;
+            let head = cpu
+                .working_image_for_settings(&raw, &RenderParams::full(), &s, None)
+                .unwrap();
+            let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
+            s.color_nr = 0.;
+            let off = render(&s);
+            s.color_nr = 60.;
+            let old = cast(&off, &render(&previous(&s)));
+            let now = cast(&off, &render(&s));
+            assert!(
+                now < 0.9 * old && now < 1.5,
+                "{pattern} fine={fine} before={old} after={now}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tint_correction_fades_in_without_a_jump_at_either_end() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let raw = chart(pattern);
+        let mut s = selected();
+        s.sharpen.amount = 0.;
+        let head = cpu
+            .working_image_for_settings(&raw, &RenderParams::full(), &s, None)
+            .unwrap();
+        for join in [25., 33.] {
+            let [a, b] = [join - 0.001, join + 0.001].map(|amount| {
+                s.color_nr = amount;
+                cpu.render_working(&head, &raw, &s, None).unwrap()
+            });
+            let peak = a
+                .rgba
+                .iter()
+                .zip(&b.rgba)
+                .map(|(x, y)| x.abs_diff(*y))
+                .max()
+                .unwrap();
+            assert!(peak <= 2, "{pattern} Color {join}, max channel step {peak}");
+        }
+    }
+}
+
+#[test]
+fn local_noise_uses_the_same_tint_correction_in_native_windows() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", XTRANS] {
+        let raw = chart(pattern);
+        let mut global = selected();
+        global.luma_nr = 60.;
+        global.color_nr = 60.;
+        let mut local = previous(&selected());
+        local.color_nr = 0.;
+        let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+            min: [0.; 2],
+            max: [1.; 2],
+            feather: 0.,
+        });
+        mask.adjustments.noise = 60.;
+        local.masks.push(mask);
+        let render = |s: &DevelopSettings, params| cpu.render(&raw, s, &params).unwrap().image;
+        let full = render(&global, RenderParams::full());
+        assert!(full != render(&local, RenderParams::full()));
+        rpe_core::develop::use_current_noise_filters(&mut local);
+        assert!(full == render(&local, RenderParams::full()));
+        let patch = render(&local, RenderParams::for_region(37, 41, 71, 47));
+        for (row, pixels) in patch.rgba.chunks_exact(71 * 4).enumerate() {
+            let i = ((41 + row) * W + 37) * 4;
+            assert_eq!(pixels, &full.rgba[i..i + 71 * 4]);
+        }
+    }
+}
+
+#[test]
+fn cached_mask_blend_follows_the_saved_tint_revision() {
+    let raw = chart("RGGB");
+    let cpu = CpuRenderer::default();
+    let mut edit = selected();
+    edit.color_nr = 0.;
+    let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+        min: [0.; 2],
+        max: [1.; 2],
+        feather: 0.,
+    });
+    mask.adjustments.blend_noise = true;
+    mask.adjustments.noise = 50.;
+    edit.masks.push(mask);
+    let params = RenderParams::for_region(37, 41, 71, 47);
+    let build = || {
+        cpu.working_image_for_settings(&raw, &params, &edit, None)
+            .unwrap()
+    };
+    let render =
+        |head: &WorkingImage, s: &DevelopSettings| cpu.render_working(head, &raw, s, None).unwrap();
+    let old = previous(&edit);
+    let head = build();
+    let initial = render(&head, &old);
+    let updated = render(&head, &edit);
+    assert!(updated != initial);
+    assert!(updated == render(&build(), &edit));
+    assert!(initial == render(&head, &old));
+}
+
+#[test]
+fn tint_revision_preserves_default_coarse_noisy_and_ai_pixels() {
+    let cpu = CpuRenderer::default();
+    let mut raw = chart("RGGB");
+    let mut edit = selected();
+    let unchanged = |raw: &DecodedRaw, s: &DevelopSettings, downsample| {
+        let params = RenderParams {
+            downsample,
+            region: None,
+        };
+        let render = |edit: &DevelopSettings| cpu.render(raw, edit, &params).unwrap().image;
+        assert!(render(s) == render(&previous(s)));
+    };
+    for amount in [0., 20., 25.] {
+        edit.color_nr = amount;
+        unchanged(&raw, &edit, 1);
+    }
+    edit.color_nr = 60.;
+    for scale in [2, 4, 8] {
+        unchanged(&raw, &edit, scale);
+    }
+    edit.ai_denoise.enabled = true;
+    let plate = AiPlate::new(W, H, vec![[16000, 20000, 19000]; W * H]).unwrap();
+    let ai = |s: &DevelopSettings| {
+        cpu.render_with_ai_plate(&raw, s, &RenderParams::full(), Some(plate.clone()))
+            .unwrap()
+            .image
+    };
+    assert!(ai(&edit) == ai(&previous(&edit)));
+    edit.ai_denoise.enabled = false;
+    raw.metadata.iso = Some(6400);
+    unchanged(&raw, &edit, 1);
+}

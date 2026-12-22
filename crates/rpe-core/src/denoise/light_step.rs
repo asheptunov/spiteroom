@@ -59,6 +59,7 @@ impl EdgeGuard {
         let v = (y as f32 - 1.5) / SCALE as f32;
         let mut support = 0.;
         let mut sum = [0.; 2];
+        let mut power = 0.;
         let mut different = 0.;
         for j in iy.saturating_sub(2)..=(iy + 2).min(p.qh - 1) {
             let wy = (1. - d2(j as f32, v) / 6.25).max(0.);
@@ -69,6 +70,9 @@ impl EdgeGuard {
                 different += spatial * (error - 1.).clamp(0., 1.);
                 let w = spatial * (1. - error * 3.).max(0.).powi(2);
                 support += w;
+                if self.tint_strength > 0. {
+                    power += w * (p.raw_cr[k].powi(2) + p.raw_cb[k].powi(2));
+                }
                 sum[0] += w * p.raw_cr[k];
                 sum[1] += w * p.raw_cb[k];
             }
@@ -106,6 +110,26 @@ impl EdgeGuard {
             1.
         };
         let mut amount = weight * gate;
+        // A clean dark surface can have a small but consistent cast. Trust
+        // a cluster of same-side samples even when one noisy pixel would
+        // veto the correction. Keep the original estimate on colored detail.
+        if self.tint_strength > 0. && support > 3. {
+            let [r, b] = sum.map(|v| v / support);
+            let variance = power / support - r * r - b * b;
+            let disagreement = d2(r, cr) + d2(b, cb);
+            let motion = delta[0] * delta[0] + delta[1] * delta[1];
+            let drift = smoothstep(0.02 * noise, 0.15 * noise, motion);
+            let confidence = different.max(drift).min(1.)
+                * (1. - smoothstep(noise, 6. * noise, variance))
+                * (1. - smoothstep(8. * noise, 25. * noise, disagreement))
+                * smoothstep(3., 7., support);
+            if confidence > amount {
+                // Limit the additional chroma displacement near black.
+                let bound = 0.00045 + 0.018 * l.max(0.);
+                let cap = bound / (motion + bound * bound).sqrt();
+                amount += self.tint_strength * cap * (confidence - amount);
+            }
+        }
         let mut remaining = 1. - amount;
         if anchored {
             // Preserve the exact legacy branch at 25 without switching
