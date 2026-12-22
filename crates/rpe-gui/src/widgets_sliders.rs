@@ -51,7 +51,7 @@ pub(crate) fn slider_description(label: &str) -> Option<&'static str> {
         "Radius" => "Radius — size of the sharpened edge detail",
         "Detail" => "Detail — how strongly sharpening affects fine texture vs. edges",
         "Masking" => "Masking — limits sharpening to edges, protecting flat areas",
-        "AI Amount" => "AI Amount — how much noise the model removes. Set to zero to use manual noise reduction.",
+        "AI Amount" => "AI Amount — controls how much noise the model removes. Set to zero to use manual noise reduction.",
         "Opacity" => "Opacity — overall strength multiplier for this mask's adjustments",
         "Color" => "Color — reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom.",
         "Color Detail" => "Color Detail — keeps fine color edges distinct. Higher values can leave more speckles.",
