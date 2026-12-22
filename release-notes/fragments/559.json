@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "559",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "If a new RGB profile lacks your selected rendering intent, you can confirm a compatible alternative for soft proofing or JPEG export."
+}
