@@ -470,3 +470,84 @@ fn candidate_regions_match_full_frame_and_require_manual_full_resolution() {
     settings.ai_denoise.enabled = true;
     assert!(render(&settings, RenderParams::full()).is_err());
 }
+
+// Compare a Fit render with the native version at the same Detail setting.
+// Use area means in linear light and exclude incomplete sensor-edge blocks.
+fn fit_error(native: &RenderedImage, fit: &RenderedImage, ds: usize) -> f64 {
+    let y = |im: &RenderedImage, x: usize, y: usize| {
+        let i = (y * im.width + x) * 4;
+        let channel = |c: usize| f64::from(color::srgb_linearize(f32::from(im.rgba[i + c]) / 255.));
+        (channel(0) + 2. * channel(1) + channel(2)) * 0.25
+    };
+    let mut error = 0.;
+    for j in 1..fit.height - 1 {
+        for i in 1..fit.width - 1 {
+            let mut sum = 0.;
+            for dy in 0..ds {
+                for dx in 0..ds {
+                    sum += y(native, i * ds + dx, j * ds + dy);
+                }
+            }
+            error += (y(fit, i, j) - sum / (ds * ds) as f64).powi(2);
+        }
+    }
+    (error / ((fit.width - 2) * (fit.height - 2)) as f64).sqrt()
+}
+
+#[test]
+fn maximum_luminance_tracks_native_detail_below_the_midpoint() {
+    let cpu = CpuRenderer::default();
+    for (cfa, edge) in [
+        ("RGGB", false),
+        ("RGGB", true),
+        (XTRANS, false),
+        (XTRANS, true),
+    ] {
+        let mut raw = chart();
+        raw.metadata.cfa_pattern = cfa.into();
+        raw.metadata.black_levels = vec![0.; cfa.len()];
+        let mut s = manual(100.);
+        s.upgrade_process();
+        s.color_nr = 0.;
+        s.edge_demosaic = edge;
+        let draw = |downsample| {
+            let p = RenderParams {
+                downsample,
+                region: None,
+            };
+            let head = cpu.working_image_for_settings(&raw, &p, &s, None).unwrap();
+            [0., 25., 50., 100.].map(|luma_detail| {
+                let edit = DevelopSettings {
+                    luma_detail,
+                    ..s.clone()
+                };
+                cpu.render_working(&head, &raw, &edit, None).unwrap()
+            })
+        };
+        let native = draw(1);
+        for ds in [2, 3, 4, 6, 8] {
+            let fit = draw(ds);
+            if ds == 2 {
+                let noise = fit.each_ref().map(|im| measure(im)[0]);
+                assert!(
+                    noise.windows(2).all(|pair| pair[0] < pair[1]),
+                    "{cfa} edge={edge} {noise:?}"
+                );
+            }
+            // The edge-aware X-Trans preview already leaves room for Detail.
+            if cfa == XTRANS && edge {
+                continue;
+            }
+            for i in 0..2 {
+                // At Luminance 100 these settings used to show Detail 50.
+                let before = fit_error(&native[i], &fit[2], ds);
+                let after = fit_error(&native[i], &fit[i], ds);
+                assert!(
+                    after < before,
+                    "{cfa} edge={edge} 1/{ds} Detail {}: {before} -> {after}",
+                    i * 25
+                );
+            }
+        }
+    }
+}
