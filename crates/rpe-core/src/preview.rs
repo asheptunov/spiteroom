@@ -87,7 +87,13 @@ pub fn embedded_preview(path: &Path) -> Result<Option<PreviewImage>> {
 /// should prefer [`embedded_preview`] when a file has an embedded JPEG and cache
 /// this result. `max_dim` of 0 renders full resolution.
 pub fn render_preview(path: &Path, max_dim: usize) -> Result<PreviewImage> {
-    let raw = crate::raw::decode(path)?;
+    render_preview_frame(path, 0, max_dim)
+}
+
+/// [`render_preview`] for one frame of a roll file. [`embedded_preview`] only
+/// describes the first frame, so later frames must come from here.
+pub fn render_preview_frame(path: &Path, frame: usize, max_dim: usize) -> Result<PreviewImage> {
+    let raw = crate::raw::decode_frame(path, frame)?;
     let params = RenderParams::for_max_dim(&raw, max_dim);
     let out = CpuRenderer::default().render(&raw, &DevelopSettings::default(), &params)?;
     let img = out.image;
@@ -126,6 +132,18 @@ fn orient_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_preview_renders_that_frame_and_rejects_a_missing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("one-frame.dng");
+        let samples: Vec<u16> = (0..64 * 32).map(|n| 4000 + n * 4).collect();
+        let dng = crate::test_support::mosaic_dng(64, 32, &samples);
+        std::fs::write(&path, dng).unwrap();
+        let preview = render_preview_frame(&path, 0, 1600).unwrap();
+        assert_eq!((preview.width, preview.height), (64, 32));
+        assert!(render_preview_frame(&path, 1, 1600).is_err());
+    }
 
     #[test]
     fn normal_orientation_is_a_passthrough() {
