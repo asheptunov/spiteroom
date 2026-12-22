@@ -271,6 +271,7 @@ impl Catalog {
         // Reuse the listing already fetched above instead of re-scanning the
         // backups directory.
         let _ = backup::prune_backup_list(backups);
+        backup::remove_abandoned(path);
         taken
     }
 
