@@ -194,6 +194,65 @@ fn native_base_requires_matching_asset_scale_and_reconstruction() {
 }
 
 #[test]
+fn oversized_half_preview_reduces_before_eviction_and_stays_native_only() {
+    use rpe_core::Renderer;
+
+    let mut c = caches(1603, true);
+    let mut req = crate::develop_preview::denoise_tests::request(DevelopSettings::default());
+    req.settings.upgrade_process();
+    req.settings.set_edge_demosaic(true);
+    req.settings.luma_nr = 35.;
+    req.settings.color_nr = 60.;
+    let cpu = CpuRenderer::default();
+    let raw = Arc::clone(&c.decoded.as_ref().unwrap().2);
+    let half = render_pass(&cpu, &mut c, &req, 2).unwrap().unwrap().0;
+    assert_eq!(half.width, 801);
+    // Three is the proxy scale for this strip. Force the same eviction
+    // decision as a >4 MP head without allocating a large sensor per test.
+    let proxy = RenderParams::for_max_dim(&raw, PROXY_MAX_DIM).downsample;
+    assert_eq!(proxy, 3);
+    req.window = Some((321, 0, 256, 32));
+    req.cancel.store(true, Ordering::Relaxed);
+    c.retain_native(&req, proxy, proxy);
+    assert_eq!(c.heads.len(), 1);
+    assert!(c.native.background.is_none());
+    req.cancel.store(false, Ordering::Relaxed);
+    for color in [60., 80.] {
+        req.settings.color_nr = color;
+        let t = target(&req, &raw, 1, proxy).unwrap();
+        c.retain_native(&req, proxy, proxy);
+        assert!(c.heads.is_empty());
+        // Regrouping 2×2 half-size blocks gives scale 4, never scale 3.
+        let (base, hist, ds, _, _) = base_pass(&cpu, &mut c, &req, proxy).unwrap().unwrap();
+        assert_eq!((ds, base.width), (4, 400));
+        assert_eq!(hist, base.histogram(HISTOGRAM_BINS));
+        let frame = c.native.render(&cpu, &raw, &req, t).unwrap().unwrap();
+        let Frame::Patch(image, (321, 0, 256, 32), None, None) = frame else {
+            panic!("expected a native patch")
+        };
+        let full = cpu
+            .render(&raw, &req.settings, &RenderParams::full())
+            .unwrap()
+            .image;
+        for row in 0..32 {
+            let start = 4 * (row * full.width + 321);
+            assert!(image.rgba[row * 1024..][..1024] == full.rgba[start..][..1024]);
+        }
+    }
+    req.mask_overlay = Some(0);
+    c.retain_native(&req, proxy, proxy);
+    assert!(c.native.background.is_none());
+    req.mask_overlay = None;
+    req.settings.color_nr = 60.;
+    req.window = None;
+    assert_eq!(render_pass(&cpu, &mut c, &req, 2).unwrap().unwrap().0, half);
+    req.window = Some((321, 0, 256, 32));
+    req.settings.set_edge_demosaic(false);
+    c.retain_native(&req, proxy, proxy);
+    assert!(c.native.background.is_none());
+}
+
+#[test]
 fn switching_zoom_during_manual_nr_rejects_late_frames_in_both_shells() {
     use rpe_core::Renderer;
 
