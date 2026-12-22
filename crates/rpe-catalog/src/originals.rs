@@ -16,7 +16,7 @@ use rusqlite::params;
 use crate::import::hash_file;
 use crate::model::Asset;
 use crate::store::Catalog;
-use crate::{volume, Result};
+use crate::{recycle_bin, Result};
 
 /// Moves one file to the Trash or Recycle Bin, or says why it could not.
 pub type Trash<'a> = &'a dyn Fn(&Path) -> std::result::Result<(), String>;
@@ -98,12 +98,14 @@ pub(crate) fn assets_using(catalog: &Catalog, path: &Path) -> Result<usize> {
     Ok(users)
 }
 
-/// Move one file to the Trash. Fails, leaving the file alone, when the drive
-/// has no Trash or the file is still there afterwards.
+/// Move one file to the Trash. Fails, leaving the file alone, when the file
+/// could not be restored from there or is still in place afterwards.
 pub(crate) fn send_to_trash(path: &Path, trash: Trash) -> std::result::Result<(), String> {
-    if !volume::has_trash(path) {
-        return Err("this drive has no Recycle Bin, so the file was kept".into());
-    }
+    send_if(&recycle_bin::check, path, trash)
+}
+
+fn send_if(recoverable: Trash, path: &Path, trash: Trash) -> std::result::Result<(), String> {
+    recoverable(path)?;
     trash(path)?;
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -234,4 +236,23 @@ pub fn remove_bursts(
 /// The provenance key an extracted frame carries in the catalog.
 pub(crate) fn roll_origin(container_hash: &str, frame: u32) -> String {
     format!("{container_hash}:{frame}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_could_not_be_restored_never_reaches_the_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.arw");
+        std::fs::write(&path, b"photo").unwrap();
+        let refused = send_if(&|_| Err("bin is off".into()), &path, &|_| {
+            panic!("the Trash was called")
+        });
+        assert_eq!(refused, Err("bin is off".to_string()));
+        assert!(path.exists());
+        let erase = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
+        assert_eq!(send_if(&|_| Ok(()), &path, &erase), Ok(()));
+    }
 }

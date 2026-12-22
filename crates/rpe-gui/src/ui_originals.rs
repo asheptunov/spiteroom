@@ -44,7 +44,7 @@ pub(crate) fn bursts(app: &mut RpeApp, ctx: &egui::Context) {
             }
         });
         ui.add_space(5.);
-        ui.label(format!("Moving the originals to the {TRASH} will free {} once you empty it. Until then, you can restore them from there.", fmt_bytes(bytes)));
+        ui.label(format!("Moving the originals to the {TRASH} will free {} once they are cleared from there, which can happen automatically. Until then, you can restore them.", fmt_bytes(bytes)));
         ui.add_space(14.);
         ui.horizontal_wrapped(|ui| {
             keep = ui.button("Keep originals").clicked();

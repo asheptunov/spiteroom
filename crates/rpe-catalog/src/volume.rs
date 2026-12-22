@@ -1,4 +1,4 @@
-//! Which drive a path lives on, and what that drive can do.
+//! Which drive a path lives on, and whether it is connected.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -39,35 +39,6 @@ pub fn is_offline(path: &Path) -> bool {
     root(path).is_some_and(|root| !root.exists())
 }
 
-/// Whether a file deleted from this drive can be put back. Windows erases files
-/// outright on network, card and USB-stick drives, which have no Recycle Bin.
-#[cfg(windows)]
-pub fn has_trash(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-
-    const DRIVE_FIXED: u32 = 3;
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetVolumePathNameW(file: *const u16, volume: *mut u16, len: u32) -> i32;
-        fn GetDriveTypeW(root: *const u16) -> u32;
-    }
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let mut volume = vec![0u16; wide.len().max(260) + 1];
-    // SAFETY: both strings are NUL-terminated and outlive the calls, and the
-    // buffer length passed is the buffer's own.
-    unsafe {
-        GetVolumePathNameW(wide.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) != 0
-            && GetDriveTypeW(volume.as_ptr()) == DRIVE_FIXED
-    }
-}
-
-/// macOS and Linux report an error when a volume has no Trash rather than
-/// deleting, so the attempt itself is the check.
-#[cfg(not(windows))]
-pub fn has_trash(_path: &Path) -> bool {
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,8 +65,6 @@ mod tests {
             root(Path::new(r"\\nas\photos\a\b.arw")).unwrap(),
             Path::new(r"\\nas\photos\")
         );
-        // A share is never a fixed disk, whether or not it can be reached.
-        assert!(!has_trash(Path::new(r"\\nas.invalid\photos\a.arw")));
     }
 
     #[test]

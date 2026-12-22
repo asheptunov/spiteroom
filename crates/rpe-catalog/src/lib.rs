@@ -19,6 +19,7 @@ mod migration;
 pub mod model;
 pub mod originals;
 pub mod query;
+mod recycle_bin;
 pub mod relink;
 pub mod rename;
 pub mod rescan;
