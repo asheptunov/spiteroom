@@ -132,6 +132,11 @@ rename one over the catalog by hand as a last resort.
 - **Retention**: the newest 10 `scheduled` + `manual` backups combined are
   kept; older ones are pruned automatically. `premigration` backups are
   exempt.
+- **Unfinished copies**: a backup is written as `.partial` and renamed when it
+  is complete. Killing the app can leave a `.partial` file, which is removed
+  when the catalog is opened a day or more later.
+- **Speed**: the copy runs in one step, without pauses, because opening a
+  catalog waits for it.
 
 ## Integrity checking
 

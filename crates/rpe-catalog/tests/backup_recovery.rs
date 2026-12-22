@@ -49,6 +49,99 @@ fn backup_of_a_populated_catalog_opens_with_the_same_count() {
     assert_eq!(restored.count().unwrap(), 1);
 }
 
+/// A copy that pauses between small steps takes at least 8 s here, and made a
+/// large catalog hold up the app's launch for a minute (#576).
+#[test]
+fn backing_up_a_large_catalog_does_not_pause() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("catalog.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let writer = Connection::open(&db).unwrap();
+    writer
+        .execute_batch(
+            "CREATE TABLE filler (b BLOB); INSERT INTO filler VALUES (zeroblob(67108864));",
+        )
+        .unwrap();
+
+    let started = std::time::Instant::now();
+    let info = cat.backup(BackupReason::Manual).unwrap();
+    let took = started.elapsed();
+    assert!(std::fs::metadata(&info.path).unwrap().len() > 64 << 20);
+    assert!(took.as_secs_f32() < 8., "backup took {took:?}");
+}
+
+/// Someone else saving to the catalog must neither fail nor starve a backup.
+#[test]
+fn a_backup_finishes_while_another_connection_keeps_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("catalog.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    populate(&cat);
+    let writer = Connection::open(&db).unwrap();
+    writer
+        .busy_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    writer
+        .execute_batch(
+            "CREATE TABLE filler (b BLOB); INSERT INTO filler VALUES (zeroblob(8388608));",
+        )
+        .unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let copies: Vec<_> = std::thread::scope(|scope| {
+        let stop = &stop;
+        let writes = scope.spawn(move || {
+            let mut count = 0;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                writer
+                    .execute("INSERT INTO filler VALUES (x'00')", [])
+                    .unwrap();
+                count += 1;
+            }
+            count
+        });
+        let copies = (0..5).map(|_| cat.backup(BackupReason::Manual)).collect();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(writes.join().unwrap() > 0);
+        copies
+    });
+    for copy in copies {
+        let copy = Catalog::open(copy.unwrap().path).unwrap();
+        assert_eq!(copy.count().unwrap(), 1);
+        assert!(copy.check_deep().unwrap().is_clean());
+    }
+}
+
+/// Killing the app during a backup leaves the unfinished copy behind.
+#[test]
+fn unfinished_backups_are_removed_a_day_later() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("catalog.rpedb");
+    let dir = tmp.path().join("backups");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = chrono::Local::now().format("%Y%m%d-%H%M%S%.6f");
+    let old = "20200101-000000.000000-scheduled";
+    let kept = [
+        format!("catalog-{now}-manual.partial"),
+        format!("other-{old}.partial"),
+        format!("catalog-{old}.rpedb"),
+        "notes.partial".to_string(),
+    ];
+    let removed = [
+        format!("catalog-{old}.partial"),
+        format!("catalog-{old}.partial-journal"),
+    ];
+    for name in kept.iter().chain(&removed) {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    Catalog::open(&db).unwrap();
+    for name in kept {
+        assert!(dir.join(&name).exists(), "{name} is kept");
+    }
+    for name in removed {
+        assert!(!dir.join(&name).exists(), "{name} is removed");
+    }
+}
+
 #[test]
 fn in_memory_catalogs_cannot_be_backed_up() {
     let cat = Catalog::open_in_memory().unwrap();
