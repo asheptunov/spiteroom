@@ -29,7 +29,7 @@ that back it (#97).
    `.rpedb`, so the fixture is reviewable and diffable in the PR. See the
    existing `schema_v0.sql` / `schema_v1.sql` for the shape.
 2. **Bump `SCHEMA_VERSION`** and write a `migrate_vN_to_vN+1` step in
-   `store.rs`, following the existing `migrate_v0_to_v1` (SQLite can't alter
+   `migration.rs`, following the existing `migrate_v0_to_v1` (SQLite can't alter
    constraints in place, so a constraint change means rebuild-the-table:
    create the new shape, `INSERT ... SELECT` the old rows across preserving
    ids, drop the old table, rename).
@@ -168,6 +168,35 @@ GUI recovery screen):
 already be closed (every `Connection` dropped) before calling it, since it's
 a plain file operation that doesn't coordinate with a live connection —
 important on Windows, where an open handle blocks the rename/copy outright.
+
+## Going back to an older version
+
+An older Spiteroom can't open a catalog that a newer one has upgraded. Nothing
+downgrades a catalog in place. Instead, open the backup taken just before the
+upgrade:
+
+1. Quit Spiteroom.
+2. In the `backups` folder next to your catalog, find the file ending in
+   `-premigration.rpedb` with the date you first opened the catalog in the newer
+   version. The newest backup is usually one the newer version made, which the
+   older one can't open.
+3. Copy that file to a new, empty folder. Keep the upgraded catalog where it is.
+4. Install the older version and open the copy with File > Open Catalog. From a
+   terminal, the equivalent is
+   `rpe --catalog NEW_FOLDER/catalog.rpedb catalog restore --from BACKUP`.
+
+The copy holds your library as it was at the upgrade. Edits, ratings, tags,
+collections and imports made afterwards are only in the upgraded catalog, and
+need the newer version. Photo files are not part of a backup.
+
+Avoid `catalog restore` without a new `--catalog` path: it replaces a catalog
+that the older version can't read, setting the newer one aside under a
+`.corrupt-` name.
+
+The first V2 edit moves a catalog to format 9 and takes another
+`premigration` backup. That backup needs a version that reads format 8.
+
+`scripts/upgrade-rehearsal/` rehearses this against a 0.5.0 catalog.
 
 ## Keybindings (a related, separately-handled case)
 

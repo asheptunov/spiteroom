@@ -335,3 +335,10 @@ Use the release workflow's manual dispatch before the first real tag release:
 ## Rollback
 
 Mark a broken GitHub release as a prerelease and select the prior working stable version as latest. Publish a corrected patch under a fresh tag. Preserve the legacy bridge installers.
+
+Reinstalling an older version does not downgrade catalogs. Tell users to open
+the pre-upgrade backup, and that later changes stay in the newer catalog: see
+[Going back to an older version](CATALOG-COMPAT.md#going-back-to-an-older-version).
+Say the same in the release notes of a version that changes the catalog format,
+and run [the upgrade rehearsal](../scripts/upgrade-rehearsal/README.md) on the
+candidate.

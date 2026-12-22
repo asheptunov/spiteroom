@@ -10,13 +10,16 @@ pub mod collections;
 pub mod compatibility;
 pub mod dcp;
 pub mod error;
+pub mod file_ops;
 pub mod import;
 pub mod integrity;
 pub mod management;
+mod migration;
 pub mod model;
 pub mod query;
 pub mod rename;
 pub mod rescan;
+mod schema;
 pub mod session;
 pub mod store;
 

@@ -11,6 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use crate::backup::{self, BackupInfo, BackupReason};
 use crate::error::{CatalogError, Result};
 use crate::integrity::{self, IntegrityReport};
+use crate::migration::{self, Observer};
 use crate::model::{
     Asset, AssetId, ColorLabel, CullState, DevelopAction, DevelopHistoryEntry, DevelopHistoryId,
     DevelopSnapshot, DevelopSnapshotId, DevelopVersion, DevelopVersionId, Flag, ImportId,
@@ -146,6 +147,9 @@ impl Catalog {
     /// [`OpenReport`] describing any migration/backup that happened.
     pub fn open_with_report(path: impl AsRef<Path>) -> Result<(Self, OpenReport)> {
         let path = path.as_ref().to_path_buf();
+        if path.exists() {
+            crate::compatibility::refuse_newer(&path)?;
+        }
         let conn = Connection::open(&path)?;
         let cat = Catalog {
             conn,
@@ -228,6 +232,13 @@ impl Catalog {
         &self,
         interval: Option<chrono::Duration>,
     ) -> Result<OpenReport> {
+        self.init_observed(interval, &mut |_| Ok(()))
+    }
+    pub(crate) fn init_observed(
+        &self,
+        interval: Option<chrono::Duration>,
+        observe: &mut Observer<'_>,
+    ) -> Result<OpenReport> {
         let version: i32 = self
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -238,55 +249,7 @@ impl Catalog {
         self.conn
             .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
         if version < SCHEMA_VERSION {
-            let has_assets: bool = self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='assets')",
-                [],
-                |r| r.get(0),
-            )?;
-            if has_assets {
-                // Non-empty legacy catalog: back up before migrating. In-memory
-                // catalogs (no path) skip this — nothing to back up to, and
-                // tests use them throughout.
-                if let Some(path) = &self.path {
-                    let info =
-                        backup::perform_backup(&self.conn, path, BackupReason::PreMigration)?;
-                    report.premigration_backup = Some(info);
-                }
-                let mut from = version;
-                if from == 0 {
-                    self.migrate_v0_to_v1()?;
-                    from = 1;
-                }
-                if from == 1 {
-                    self.migrate_v1_to_v2()?;
-                    from = 2;
-                }
-                if from == 2 {
-                    self.migrate_v2_to_v3()?;
-                    from = 3;
-                }
-                if from == 3 {
-                    self.migrate_v3_to_v4()?;
-                    from = 4;
-                }
-                if from == 4 {
-                    self.migrate_v4_to_v5()?;
-                    from = 5;
-                }
-                if from == 5 {
-                    self.migrate_v5_to_v6()?;
-                    from = 6;
-                }
-                if from == 6 {
-                    self.migrate_v6_to_v7()?;
-                }
-                report.migrated_from = Some(version);
-            } else {
-                self.create_schema()?;
-            }
-            crate::collections::install(&self.conn)?;
-            self.conn
-                .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+            report = migration::upgrade(&self.conn, self.path(), version, observe)?;
         }
 
         let quick = self.check_quick()?;
@@ -297,372 +260,6 @@ impl Catalog {
         crate::compatibility::attach(&self.conn, version)?;
         report.scheduled_backup = interval.and_then(|age| self.maybe_scheduled_backup(age));
         Ok(report)
-    }
-
-    /// The current schema, created fresh.
-    fn create_schema(&self) -> Result<()> {
-        self.conn.execute_batch(
-            r#"
-            CREATE TABLE IF NOT EXISTS imports (
-                id         INTEGER PRIMARY KEY,
-                started_at TEXT NOT NULL,
-                source     TEXT
-            );
-
-            CREATE TABLE IF NOT EXISTS assets (
-                id            INTEGER PRIMARY KEY,
-                path          TEXT NOT NULL,
-                frame_index   INTEGER NOT NULL DEFAULT 0,
-                filename      TEXT NOT NULL,
-                content_hash  TEXT NOT NULL,
-                file_size     INTEGER NOT NULL,
-                imported_at   TEXT NOT NULL,
-                captured_at   TEXT,
-                metadata_json TEXT NOT NULL,
-                rating        INTEGER NOT NULL DEFAULT 0,
-                flag          INTEGER NOT NULL DEFAULT 0,
-                label         TEXT NOT NULL DEFAULT 'none',
-                notes         TEXT,
-                missing       INTEGER NOT NULL DEFAULT 0,
-                import_id     INTEGER REFERENCES imports(id),
-                roll_origin   TEXT,
-                hidden        INTEGER NOT NULL DEFAULT 0,
-                UNIQUE (path, frame_index)
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_assets_hash     ON assets(content_hash);
-            CREATE INDEX IF NOT EXISTS idx_assets_captured ON assets(captured_at);
-            CREATE INDEX IF NOT EXISTS idx_assets_rating   ON assets(rating);
-            CREATE INDEX IF NOT EXISTS idx_assets_import   ON assets(import_id);
-            CREATE INDEX IF NOT EXISTS idx_assets_roll_origin ON assets(roll_origin);
-
-            CREATE TABLE IF NOT EXISTS develop_versions (
-                id                   INTEGER PRIMARY KEY,
-                asset_id             INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
-                ordinal              INTEGER NOT NULL CHECK (ordinal > 0),
-                name                 TEXT NOT NULL,
-                name_key             TEXT NOT NULL,
-                is_primary           INTEGER NOT NULL CHECK (is_primary IN (0, 1)),
-                current_develop_json TEXT NOT NULL,
-                created_at           TEXT NOT NULL,
-                UNIQUE (asset_id, id),
-                UNIQUE (asset_id, ordinal),
-                UNIQUE (asset_id, name_key)
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_develop_versions_one_primary
-                ON develop_versions(asset_id) WHERE is_primary = 1;
-
-            CREATE TABLE IF NOT EXISTS develop_version_sequences (
-                asset_id     INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
-                next_ordinal INTEGER NOT NULL CHECK (next_ordinal > 0)
-            );
-
-            CREATE TABLE IF NOT EXISTS develop_history (
-                id                INTEGER PRIMARY KEY,
-                version_id        INTEGER NOT NULL REFERENCES develop_versions(id) ON DELETE CASCADE,
-                created_at        TEXT NOT NULL,
-                action_key        TEXT NOT NULL,
-                label             TEXT NOT NULL,
-                develop_json      TEXT NOT NULL,
-                source_history_id INTEGER REFERENCES develop_history(id) ON DELETE SET NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_develop_history_version_id_desc
-                ON develop_history(version_id, id DESC);
-
-            CREATE TABLE IF NOT EXISTS develop_snapshots (
-                id                INTEGER PRIMARY KEY,
-                version_id        INTEGER NOT NULL REFERENCES develop_versions(id) ON DELETE CASCADE,
-                name              TEXT NOT NULL,
-                name_key          TEXT NOT NULL,
-                created_at        TEXT NOT NULL,
-                develop_json      TEXT NOT NULL,
-                source_history_id INTEGER REFERENCES develop_history(id) ON DELETE SET NULL,
-                UNIQUE (version_id, name_key)
-            );
-            CREATE INDEX IF NOT EXISTS idx_develop_snapshots_version_id_desc
-                ON develop_snapshots(version_id, id DESC);
-
-            CREATE TABLE IF NOT EXISTS asset_active_versions (
-                asset_id   INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
-                version_id INTEGER NOT NULL UNIQUE,
-                FOREIGN KEY (asset_id, version_id) REFERENCES develop_versions(asset_id, id)
-            );
-
-            CREATE TABLE IF NOT EXISTS tags (
-                id   INTEGER PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE
-            );
-
-            CREATE TABLE IF NOT EXISTS asset_tags (
-                asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
-                tag_id   INTEGER NOT NULL REFERENCES tags(id)   ON DELETE CASCADE,
-                PRIMARY KEY (asset_id, tag_id)
-            );
-            "#,
-        )?;
-        Ok(())
-    }
-
-    /// v0 → v1: add `frame_index` and relax `path UNIQUE` to
-    /// `UNIQUE(path, frame_index)`. SQLite can't alter constraints in place, so
-    /// the assets table is rebuilt and rows copied (ids preserved — `asset_tags`
-    /// references stay valid). Every pre-roll asset is frame 0 of its file.
-    fn migrate_v0_to_v1(&self) -> Result<()> {
-        self.conn.execute_batch(
-            r#"
-            PRAGMA foreign_keys = OFF;
-            BEGIN;
-
-            CREATE TABLE assets_v1 (
-                id            INTEGER PRIMARY KEY,
-                path          TEXT NOT NULL,
-                frame_index   INTEGER NOT NULL DEFAULT 0,
-                filename      TEXT NOT NULL,
-                content_hash  TEXT NOT NULL,
-                file_size     INTEGER NOT NULL,
-                imported_at   TEXT NOT NULL,
-                captured_at   TEXT,
-                metadata_json TEXT NOT NULL,
-                develop_json  TEXT NOT NULL,
-                rating        INTEGER NOT NULL DEFAULT 0,
-                flag          INTEGER NOT NULL DEFAULT 0,
-                label         TEXT NOT NULL DEFAULT 'none',
-                notes         TEXT,
-                missing       INTEGER NOT NULL DEFAULT 0,
-                UNIQUE (path, frame_index)
-            );
-
-            INSERT INTO assets_v1
-                (id, path, frame_index, filename, content_hash, file_size,
-                 imported_at, captured_at, metadata_json, develop_json,
-                 rating, flag, label, notes, missing)
-            SELECT
-                 id, path, 0, filename, content_hash, file_size,
-                 imported_at, captured_at, metadata_json, develop_json,
-                 rating, flag, label, notes, missing
-            FROM assets;
-
-            DROP TABLE assets;
-            ALTER TABLE assets_v1 RENAME TO assets;
-
-            CREATE INDEX IF NOT EXISTS idx_assets_hash     ON assets(content_hash);
-            CREATE INDEX IF NOT EXISTS idx_assets_captured ON assets(captured_at);
-            CREATE INDEX IF NOT EXISTS idx_assets_rating   ON assets(rating);
-
-            COMMIT;
-            PRAGMA foreign_keys = ON;
-            "#,
-        )?;
-        Ok(())
-    }
-
-    /// v1 → v2: add the `imports` table and a nullable `assets.import_id` FK.
-    /// Purely additive (new table, new column with a NULL default), so unlike
-    /// `migrate_v0_to_v1` this needs no table rebuild — every existing asset's
-    /// `import_id` becomes NULL, i.e. "(untracked)".
-    fn migrate_v1_to_v2(&self) -> Result<()> {
-        self.conn.execute_batch(
-            r#"
-            BEGIN;
-
-            CREATE TABLE imports (
-                id         INTEGER PRIMARY KEY,
-                started_at TEXT NOT NULL,
-                source     TEXT
-            );
-
-            ALTER TABLE assets ADD COLUMN import_id INTEGER REFERENCES imports(id);
-
-            CREATE INDEX idx_assets_import ON assets(import_id);
-
-            COMMIT;
-            "#,
-        )?;
-        Ok(())
-    }
-
-    /// v2 → v3: add the nullable `assets.roll_origin` column that records, for a
-    /// frame extracted from a burst into its own standalone file, the source
-    /// container's `"{content_hash}:{frame}"`. Purely additive (new nullable
-    /// column, no table rebuild); every existing asset's `roll_origin` becomes
-    /// NULL ("not an extracted frame"), which is exactly right.
-    fn migrate_v2_to_v3(&self) -> Result<()> {
-        self.conn.execute_batch(
-            r#"
-            BEGIN;
-            ALTER TABLE assets ADD COLUMN roll_origin TEXT;
-            CREATE INDEX idx_assets_roll_origin ON assets(roll_origin);
-            COMMIT;
-            "#,
-        )?;
-        Ok(())
-    }
-
-    /// v3 -> v4: move the canonical Develop state from `assets` into a
-    /// Primary version and seed one truthful migration baseline per asset.
-    fn migrate_v3_to_v4(&self) -> Result<()> {
-        self.conn.execute_batch(
-            r#"
-            PRAGMA foreign_keys = OFF;
-            BEGIN;
-
-            CREATE TEMP TABLE develop_state_v3 (
-                asset_id    INTEGER PRIMARY KEY,
-                develop_json TEXT NOT NULL
-            );
-            INSERT INTO develop_state_v3 (asset_id, develop_json)
-                SELECT id, develop_json FROM assets;
-
-            CREATE TABLE assets_v4 (
-                id            INTEGER PRIMARY KEY,
-                path          TEXT NOT NULL,
-                frame_index   INTEGER NOT NULL DEFAULT 0,
-                filename      TEXT NOT NULL,
-                content_hash  TEXT NOT NULL,
-                file_size     INTEGER NOT NULL,
-                imported_at   TEXT NOT NULL,
-                captured_at   TEXT,
-                metadata_json TEXT NOT NULL,
-                rating        INTEGER NOT NULL DEFAULT 0,
-                flag          INTEGER NOT NULL DEFAULT 0,
-                label         TEXT NOT NULL DEFAULT 'none',
-                notes         TEXT,
-                missing       INTEGER NOT NULL DEFAULT 0,
-                import_id     INTEGER REFERENCES imports(id),
-                roll_origin   TEXT,
-                UNIQUE (path, frame_index)
-            );
-            INSERT INTO assets_v4
-                (id, path, frame_index, filename, content_hash, file_size,
-                 imported_at, captured_at, metadata_json, rating, flag, label,
-                 notes, missing, import_id, roll_origin)
-            SELECT
-                 id, path, frame_index, filename, content_hash, file_size,
-                 imported_at, captured_at, metadata_json, rating, flag, label,
-                 notes, missing, import_id, roll_origin
-            FROM assets;
-
-            DROP TABLE assets;
-            ALTER TABLE assets_v4 RENAME TO assets;
-            CREATE INDEX idx_assets_hash        ON assets(content_hash);
-            CREATE INDEX idx_assets_captured    ON assets(captured_at);
-            CREATE INDEX idx_assets_rating      ON assets(rating);
-            CREATE INDEX idx_assets_import      ON assets(import_id);
-            CREATE INDEX idx_assets_roll_origin ON assets(roll_origin);
-
-            CREATE TABLE develop_versions (
-                id                   INTEGER PRIMARY KEY,
-                asset_id             INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
-                ordinal              INTEGER NOT NULL CHECK (ordinal > 0),
-                name                 TEXT NOT NULL,
-                name_key             TEXT NOT NULL,
-                is_primary           INTEGER NOT NULL CHECK (is_primary IN (0, 1)),
-                current_develop_json TEXT NOT NULL,
-                created_at           TEXT NOT NULL,
-                UNIQUE (asset_id, id),
-                UNIQUE (asset_id, ordinal),
-                UNIQUE (asset_id, name_key)
-            );
-            CREATE UNIQUE INDEX idx_develop_versions_one_primary
-                ON develop_versions(asset_id) WHERE is_primary = 1;
-
-            CREATE TABLE develop_version_sequences (
-                asset_id     INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
-                next_ordinal INTEGER NOT NULL CHECK (next_ordinal > 0)
-            );
-
-            CREATE TABLE develop_history (
-                id                INTEGER PRIMARY KEY,
-                version_id        INTEGER NOT NULL REFERENCES develop_versions(id) ON DELETE CASCADE,
-                created_at        TEXT NOT NULL,
-                action_key        TEXT NOT NULL,
-                label             TEXT NOT NULL,
-                develop_json      TEXT NOT NULL,
-                source_history_id INTEGER REFERENCES develop_history(id) ON DELETE SET NULL
-            );
-            CREATE INDEX idx_develop_history_version_id_desc
-                ON develop_history(version_id, id DESC);
-
-            INSERT INTO develop_versions
-                (asset_id, ordinal, name, name_key, is_primary,
-                 current_develop_json, created_at)
-            SELECT asset_id, 1, 'Primary', 'primary', 1, develop_json,
-                   strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-            FROM develop_state_v3 ORDER BY asset_id;
-
-            INSERT INTO develop_version_sequences (asset_id, next_ordinal)
-                SELECT id, 2 FROM assets ORDER BY id;
-
-            INSERT INTO develop_history
-                (version_id, created_at, action_key, label, develop_json)
-            SELECT dv.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-                   'history_enabled', 'State before History was enabled',
-                   state.develop_json
-            FROM develop_versions dv
-            JOIN develop_state_v3 state ON state.asset_id = dv.asset_id
-            ORDER BY dv.id;
-
-            DROP TABLE develop_state_v3;
-            COMMIT;
-            PRAGMA foreign_keys = ON;
-            "#,
-        )?;
-        Ok(())
-    }
-
-    /// v4 -> v5: add immutable named Develop snapshots. Existing catalogs
-    /// intentionally receive none; snapshots are user-created milestones.
-    fn migrate_v4_to_v5(&self) -> Result<()> {
-        self.conn.execute_batch(
-            r#"
-            BEGIN;
-            CREATE TABLE develop_snapshots (
-                id                INTEGER PRIMARY KEY,
-                version_id        INTEGER NOT NULL REFERENCES develop_versions(id) ON DELETE CASCADE,
-                name              TEXT NOT NULL,
-                name_key          TEXT NOT NULL,
-                created_at        TEXT NOT NULL,
-                develop_json      TEXT NOT NULL,
-                source_history_id INTEGER REFERENCES develop_history(id) ON DELETE SET NULL,
-                UNIQUE (version_id, name_key)
-            );
-            CREATE INDEX idx_develop_snapshots_version_id_desc
-                ON develop_snapshots(version_id, id DESC);
-            COMMIT;
-            "#
-        )?;
-        Ok(())
-    }
-
-    /// v5 -> v6: add the per-asset active (selected) Develop version mapping
-    /// (#276). Purely additive (new table only), so unlike `migrate_v0_to_v1`
-    /// this needs no rebuild of `develop_versions` — the composite
-    /// `UNIQUE (asset_id, id)` the FK relies on already exists as of v3->v4.
-    /// Every existing asset selects its Primary version.
-    fn migrate_v5_to_v6(&self) -> Result<()> {
-        self.conn.execute_batch(
-            r#"
-            BEGIN;
-            CREATE TABLE asset_active_versions (
-                asset_id   INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
-                version_id INTEGER NOT NULL UNIQUE,
-                FOREIGN KEY (asset_id, version_id) REFERENCES develop_versions(asset_id, id)
-            );
-            INSERT INTO asset_active_versions (asset_id, version_id)
-                SELECT asset_id, id FROM develop_versions WHERE is_primary = 1;
-            COMMIT;
-            "#,
-        )?;
-        Ok(())
-    }
-
-    /// v6 -> v7: add `assets.hidden` (issue #231's non-destructive "Remove
-    /// folder from catalog"). Purely additive — every existing asset defaults
-    /// to visible (`hidden = 0`).
-    fn migrate_v6_to_v7(&self) -> Result<()> {
-        self.conn
-            .execute_batch("ALTER TABLE assets ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;")?;
-        Ok(())
     }
 
     /// Number of catalogued assets.

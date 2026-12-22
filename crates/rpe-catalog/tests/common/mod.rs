@@ -6,6 +6,7 @@ use rusqlite::Connection;
 
 /// Minimal-but-valid metadata JSON as a v0 build would have serialized it
 /// (notably: no `cpp` field — that default is exercised too).
+#[allow(dead_code)]
 pub const V0_METADATA_JSON: &str = r#"{
     "make":"Test","model":"Cam","lens":null,"iso":100,"shutter_speed":0.01,
     "aperture":2.8,"focal_length":35.0,"captured_at":"2026-06-13T08:05:25",

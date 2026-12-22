@@ -30,10 +30,35 @@ pub struct Requirement {
     pub kind: Option<String>,
     pub commit: Option<String>,
 }
+/// A connection for looking at a catalog that may be from a newer build. A
+/// write-ahead log left behind holds changes only its writer should apply, and
+/// closing a writable connection would apply them, so then this only reads.
+/// Without one, a writable connection removes the empty log it creates.
+pub(crate) fn inspect(path: &Path) -> rusqlite::Result<Connection> {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    let logged = std::fs::metadata(log).is_ok_and(|m| m.len() > 0);
+    let flags = if logged {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    };
+    Connection::open_with_flags(path, flags)
+}
+
+/// Refuses a newer format while every file is still as its writer left it.
+pub(crate) fn refuse_newer(path: &Path) -> Result<()> {
+    let version: i32 = inspect(path)?.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > MAX_READABLE_SCHEMA {
+        return Err(CatalogError::SchemaTooNew(version, MAX_READABLE_SCHEMA));
+    }
+    Ok(())
+}
+
 /// An old reader need not understand any of the photo tables. Bound and
 /// validate the optional metadata independently from the SQLite version.
 pub fn newer(path: &Path) -> Option<Requirement> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let db = inspect(path).ok()?;
     let schema: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).ok()?;
     if schema <= MAX_READABLE_SCHEMA {
         return None;

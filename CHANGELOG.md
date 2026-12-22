@@ -50,6 +50,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- Compatibility: Reopen a Spiteroom 0.1.0 catalog to resume an upgrade interrupted in this version, and no longer see incomplete backups after the disk fills up.
 - Develop: After upgrading to V2 or enabling Adaptive tone, small Exposure and Highlights adjustments keep bright colors from turning abruptly pale in the Camera profile.
 - Develop: After upgrading to V2, standard sharpening and local Sharpness protect dark and bright detail from clipping.
 - Develop: After upgrading to V2, standard sharpening stays consistent when you switch display, soft proof or export profiles.
