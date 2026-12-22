@@ -124,6 +124,8 @@ pub struct ThumbStore {
     /// Keys wanted but not yet dispatched, newest last, with the frame each was
     /// last requested on. Drained newest-first.
     pending: Vec<(ThumbKey, u64)>,
+    /// A key was queued since the last [`Self::take_undispatched`].
+    queued: bool,
     /// Monotonic frame counter driving [`STALE_FRAMES`].
     frame: u64,
     /// Disk cache, overridable in tests. `None` until first use, then either
@@ -178,11 +180,20 @@ impl ThumbStore {
             return;
         }
         self.pending.push((key, self.frame));
+        self.queued = true;
         if self.pending.len() > QUEUE_DEPTH {
             // Over depth: the oldest request is the one least likely to still
             // be on screen.
             self.pending.remove(0);
         }
+    }
+
+    /// Whether newly queued keys have no decode in flight to bring the frame
+    /// that dispatches them. Asked at the end of a frame.
+    pub(crate) fn take_undispatched(&mut self) -> bool {
+        // With the grid at its cap nothing more will be dispatched, and asking
+        // again every frame would never stop.
+        std::mem::take(&mut self.queued) && self.in_flight.is_empty() && self.room() > 0
     }
 
     /// Absorb finished decodes and dispatch newly-wanted ones. Call once per

@@ -143,6 +143,11 @@ fn an_impossibly_large_viewport_stops_at_the_hard_cap() {
         assert_bounded(&store);
     }
     assert!(store.dispatched() <= LIVE_CAP as u64);
+    frame(&mut store, &ctx, 0..LIVE_CAP + 80);
+    assert!(
+        !store.take_undispatched(),
+        "a full grid must not keep painting"
+    );
 }
 
 #[test]
