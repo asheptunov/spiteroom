@@ -549,6 +549,8 @@ pub(crate) fn set_denoise_gate(
 
 #[path = "develop_preview_native.rs"]
 pub(crate) mod native;
+#[path = "develop_preview_recovery.rs"]
+mod recovery;
 #[path = "develop_preview_screen.rs"]
 mod screen;
 #[path = "develop_preview_worker.rs"]

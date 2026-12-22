@@ -1,4 +1,5 @@
 //! Cached rendering and proxy/full delivery for the Develop worker.
+use super::recovery::newest;
 use super::*;
 use crate::denoise_preview::{render_settings, DenoiseCache};
 
@@ -282,20 +283,6 @@ pub(super) fn worker_loop_cached(
             }
         }
     }
-}
-
-/// Coalesce: skip ahead to the most recent queued request. A denoise Retry or
-/// Cancel is carried across, since only the request after the click holds it.
-pub(super) fn newest(mut req: Request, rx: &Receiver<Request>) -> Request {
-    while let Ok(mut newer) = rx.try_recv() {
-        if !newer.retry_ai && !newer.cancel_ai {
-            newer.retry_ai = req.retry_ai;
-            newer.cancel_ai = req.cancel_ai;
-            newer.download_ai = req.download_ai;
-        }
-        req = newer;
-    }
-    req
 }
 
 /// Render a single pass at downsample `ds`: reuse (or build + cache) the

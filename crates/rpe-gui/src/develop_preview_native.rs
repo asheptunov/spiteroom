@@ -1,5 +1,6 @@
 //! Native zoom refines just the visible part of an unchanged whole-photo base.
 //! Keep scopes, geometry and thumbnails on that base, even while panning.
+use super::recovery::worker_stopped;
 use super::*;
 use rpe_core::render::viewport;
 pub(crate) use viewport::Window;
@@ -295,16 +296,6 @@ pub(super) fn target(
         return None;
     }
     Some((window, viewport::params(raw, &req.settings, window)?))
-}
-
-/// A panic took the worker. Release the render so the app can idle; the next
-/// edit or photo starts a new worker.
-fn worker_stopped(preview: &mut LivePreview) {
-    preview.worker = None;
-    preview.in_flight = false;
-    preview.cancel = None;
-    preview.native = View::default();
-    preview.status.error = Some("Couldn\u{2019}t render this photo.".into());
 }
 
 impl LivePreview {

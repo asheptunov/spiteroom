@@ -66,43 +66,9 @@ const TEXTURE_CAP: usize = 384;
 /// would decode it again next frame, for as long as the grid stayed open.
 const LIVE_CAP: usize = 1024;
 
-/// What a thumbnail is wanted for. Both the catalogued surfaces (keyed by
-/// asset id) and the import dialog (keyed by path, since there is no id before
-/// import) go through one queue and one cache.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub(crate) enum ThumbKey {
-    /// A catalogued asset. The path is part of the key so a relinked or
-    /// replaced file never shows the previous file's thumbnail.
-    Asset(AssetId, PathBuf),
-    /// A later frame of a roll file. The first frame is [`Self::Asset`].
-    Frame(AssetId, PathBuf, u32),
-    /// A file not (yet) in the catalog — the import dialog's grid.
-    Path(PathBuf),
-}
-
-impl ThumbKey {
-    pub(crate) fn asset(asset: &Asset) -> Self {
-        match asset.frame_index {
-            0 => Self::Asset(asset.id, asset.path.clone()),
-            frame => Self::Frame(asset.id, asset.path.clone(), frame),
-        }
-    }
-
-    /// The file to decode. Every variant carries one.
-    pub(crate) fn path(&self) -> &Path {
-        match self {
-            Self::Asset(_, path) | Self::Frame(_, path, _) | Self::Path(path) => path,
-        }
-    }
-
-    /// The frame of [`Self::path`] to decode.
-    pub(crate) fn frame(&self) -> u32 {
-        match self {
-            Self::Frame(_, _, frame) => *frame,
-            Self::Asset(..) | Self::Path(_) => 0,
-        }
-    }
-}
+#[path = "thumb_key.rs"]
+mod key;
+pub(crate) use key::ThumbKey;
 
 /// Thumbnail textures, the decode pool feeding them, and the disk cache under
 /// it. Created lazily: the worker threads start on first use, so a headless
@@ -272,16 +238,6 @@ impl ThumbStore {
         }
     }
 
-    /// Queued, running and uploaded counts, for the stress harness.
-    #[cfg(feature = "stress-harness")]
-    pub(crate) fn depths(&self) -> (usize, usize, usize) {
-        (
-            self.pending.len(),
-            self.in_flight.len(),
-            self.textures.len(),
-        )
-    }
-
     /// How many more decodes fit beside the textures on screen.
     fn room(&self) -> usize {
         if self.textures.len() + self.in_flight.len() < LIVE_CAP {
@@ -418,16 +374,13 @@ impl ThumbStore {
     }
 }
 
-/// Thumbnails decoded so far in this run, for the stress harness.
 #[cfg(feature = "stress-harness")]
-pub(crate) fn decoded(ctx: &Context) -> u64 {
-    ctx.data(|d| d.get_temp(decoded_id()).unwrap_or_default())
-}
-
+#[path = "thumbs_counters.rs"]
+mod counters;
 #[cfg(feature = "stress-harness")]
-fn decoded_id() -> egui::Id {
-    egui::Id::new("stress thumbnails decoded")
-}
+pub(crate) use counters::decoded;
+#[cfg(feature = "stress-harness")]
+use counters::decoded_id;
 
 #[cfg(test)]
 #[path = "thumbs_tests.rs"]

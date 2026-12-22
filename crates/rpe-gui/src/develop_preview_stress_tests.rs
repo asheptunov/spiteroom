@@ -4,7 +4,8 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, TryRecvError};
 
-use super::worker::{newest, worker_loop_cached};
+use super::recovery::newest;
+use super::worker::worker_loop_cached;
 use super::*;
 
 fn request(generation: u64, id: AssetId, path: &Path, settings: DevelopSettings) -> Request {
