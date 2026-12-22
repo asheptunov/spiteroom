@@ -47,15 +47,9 @@ pub fn working_image(
     if w < frame.cfa_w || h < frame.cfa_h {
         return Err(invalid("render area is smaller than one CFA repeat"));
     }
-    Ok(build_working::<true>(
-        raw,
-        params,
-        cancel,
-        &cpu.calibration,
-        GuideSampling::Legacy,
-        &mut None,
-    )
-    .map(|mut head| {
+    let sampling = GuideSampling::Legacy;
+    let working = build_working::<true>(raw, params, cancel, &cpu.calibration, sampling, &mut None);
+    Ok(working.map(|mut head| {
         head.demosaic = Head::Probe;
         head
     }))

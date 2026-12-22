@@ -23,18 +23,10 @@ mod radius;
 mod spread;
 mod stronger;
 mod xtrans;
-pub(crate) use chroma::Tuning as ChromaTuning;
+pub(crate) use chroma::{chroma_sensitivity, chroma_variance, Tuning as ChromaTuning};
 pub(crate) use guided::guided_filter;
 use guided::guided_pair;
 use radius::ColorFilter;
-
-pub(crate) fn chroma_sensitivity(iso: Option<u32>) -> f32 {
-    (iso.unwrap_or(400) as f32 / 100.).clamp(1., 64.)
-}
-
-pub(crate) fn chroma_variance(sensitivity: f32, level: f32) -> f32 {
-    sensitivity * (0.00018 * level.max(0.) + 0.000002)
-}
 
 /// Full-res pixels per quarter-res plane sample (per axis).
 const SCALE: usize = 4;
