@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use burst_support::*;
 use rpe_catalog::{
-    delete_from_disk, import_dir_with, relink, AssetId, Catalog, ImportOptions, RollPolicy,
+    delete_from_disk, import_dir_with, relink, rename, AssetId, Catalog, ImportOptions, RollPolicy,
 };
 use sha2::{Digest, Sha256};
 
@@ -156,7 +156,9 @@ fn renamed_and_relinked_photos_are_deleted() {
     let cat = Catalog::open_in_memory().unwrap();
     let plan = plan(&cat, add(), FakeBackend::default());
     import(&cat, std::slice::from_ref(&photo), plan);
-    let renamed = rpe_catalog::rename::photo(&cat, &photo, "b").unwrap();
+    let request = rename::Request::with_stem(&photo, "b").unwrap();
+    let outcome = rename::rename(&cat, &[request], Default::default(), &mut |_| true).unwrap();
+    let renamed = &outcome.renamed[0].to;
     let moved = dir.path().join("moved").join("c.arw");
     fs::create_dir(moved.parent().unwrap()).unwrap();
     fs::rename(renamed, &moved).unwrap();
