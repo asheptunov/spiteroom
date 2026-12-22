@@ -188,9 +188,10 @@ impl RpeApp {
     ) {
         self.subject_error = None;
         let anchor = self.develop.working().crop.unwrap_or_default();
+        let frame = self.asset(asset).map_or(0, |a| a.frame_index);
         self.subject.start(
             ctx,
-            path,
+            (path, frame),
             self.session.catalog.path(),
             self.develop.working().clone(),
             subject_select::SubjectTarget {

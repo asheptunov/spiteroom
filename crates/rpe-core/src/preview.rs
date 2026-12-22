@@ -87,7 +87,13 @@ pub fn embedded_preview(path: &Path) -> Result<Option<PreviewImage>> {
 /// should prefer [`embedded_preview`] when a file has an embedded JPEG and cache
 /// this result. `max_dim` of 0 renders full resolution.
 pub fn render_preview(path: &Path, max_dim: usize) -> Result<PreviewImage> {
-    let raw = crate::raw::decode(path)?;
+    render_preview_frame(path, 0, max_dim)
+}
+
+/// [`render_preview`] for one frame of a roll file. [`embedded_preview`] only
+/// describes the first frame, so later frames must come from here.
+pub fn render_preview_frame(path: &Path, frame: usize, max_dim: usize) -> Result<PreviewImage> {
+    let raw = crate::raw::decode_frame(path, frame)?;
     let params = RenderParams::for_max_dim(&raw, max_dim);
     let out = CpuRenderer::default().render(&raw, &DevelopSettings::default(), &params)?;
     let img = out.image;
@@ -126,6 +132,23 @@ fn orient_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The roll fixture's frames are pixel-identical, so a missing frame is
+    /// what shows the frame index reaches the decoder.
+    #[test]
+    fn a_frame_preview_asks_the_decoder_for_that_frame() {
+        let Some(files) = crate::test_support::fixtures_or_skip(&["canon_r6ii_roll.CR3"]) else {
+            return;
+        };
+        let frames = crate::raw::frame_count(&files[0]).unwrap();
+        let samples = |frame| crate::raw::decode_frame(&files[0], frame).unwrap().samples;
+        assert!(
+            samples(0) == samples(1),
+            "the fixture now tells frames apart"
+        );
+        assert!(render_preview_frame(&files[0], frames - 1, 96).is_ok());
+        assert!(render_preview_frame(&files[0], frames, 96).is_err());
+    }
 
     #[test]
     fn normal_orientation_is_a_passthrough() {

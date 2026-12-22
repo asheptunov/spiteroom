@@ -23,15 +23,15 @@ use crate::thumbs::ThumbKey;
 pub(crate) const MAX_DECODE_THREADS: usize = 4;
 
 /// A decode handed to a worker.
-struct Request {
-    key: ThumbKey,
+pub(crate) struct Request {
+    pub(crate) key: ThumbKey,
 }
 
 /// A finished decode coming back. `None` means the file has no recoverable
 /// preview — a negative result the store caches so it is not retried.
-struct Response {
-    key: ThumbKey,
-    image: Option<PreviewImage>,
+pub(crate) struct Response {
+    pub(crate) key: ThumbKey,
+    pub(crate) image: Option<PreviewImage>,
 }
 
 /// The decode pool's UI-side handles. Requests go in on one shared channel that
@@ -61,6 +61,14 @@ impl Pool {
             tx: req_tx,
             rx: resp_rx,
         }
+    }
+
+    /// A pool with no workers: the test answers requests, in any order.
+    #[cfg(test)]
+    pub(crate) fn manual() -> (Self, Receiver<Request>, Sender<Response>) {
+        let (tx, requests) = std::sync::mpsc::channel();
+        let (replies, rx) = std::sync::mpsc::channel();
+        (Self { tx, rx }, requests, replies)
     }
 
     /// Hand `key` to whichever worker is free. `false` means the pool is gone.
@@ -103,7 +111,10 @@ fn worker_loop(
                 Err(_) => break, // UI gone
             }
         };
-        let image = resolve(req.key.path(), cache);
+        let frame = req.key.frame();
+        let image = resolve(req.key.path(), frame, cache, |path| {
+            crate::textures::decode_thumb(path, frame)
+        });
         if tx
             .send(Response {
                 key: req.key,
@@ -132,25 +143,30 @@ fn worker_loop(
 
 /// Produce `path`'s thumbnail: from the disk cache when it holds a current
 /// entry, otherwise by decoding and caching the result. Runs on a worker.
-fn resolve(path: &Path, cache: &ThumbCache) -> Option<PreviewImage> {
-    match cache.get(path) {
+pub(crate) fn resolve(
+    path: &Path,
+    frame: u32,
+    cache: &ThumbCache,
+    decode: impl FnOnce(&Path) -> Option<PreviewImage>,
+) -> Option<PreviewImage> {
+    // Identify the file *before* reading it. If it is replaced mid-decode, the
+    // old pixels must not be stored as the new file's thumbnail.
+    let stamp = cache.stamp(path, frame);
+    match cache.get(stamp.as_ref()) {
         Cached::Image(img) => return Some(img),
         // A remembered "nothing recoverable": don't re-run the expensive
         // render_preview fallback just to fail again.
         Cached::NoPreview => return None,
         Cached::Miss => {}
     }
-    match crate::textures::decode_thumb(path) {
-        Some(img) => {
-            let thumb = downscale(&img, THUMB_MAX_WIDTH);
-            cache.put(path, &thumb);
-            Some(thumb)
-        }
-        None => {
-            cache.put_none(path);
-            None
+    let thumb = decode(path).map(|img| downscale(&img, THUMB_MAX_WIDTH));
+    if let Some(stamp) = stamp.filter(|s| cache.stamp(path, frame).as_ref() == Some(s)) {
+        match &thumb {
+            Some(thumb) => cache.put(&stamp, thumb),
+            None => cache.put_none(&stamp),
         }
     }
+    thumb
 }
 
 /// Trim the thumbnail cache to its size cap on a background thread.

@@ -6,6 +6,7 @@
 //! `ui_crop_interact.rs`, split out of this file for the same reason.
 
 use super::*;
+use crate::edited_thumb::Tile;
 
 impl RpeApp {
     /// Bottom strip of thumbnails in library order (Lightroom's filmstrip):
@@ -56,7 +57,7 @@ impl RpeApp {
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for id in &items {
-                        let Some((name, rating, flag, label, version_count)) =
+                        let Some((name, rating, flag, label, version_count, edited)) =
                             self.assets.get(*id).map(|a| {
                                 (
                                     a.display_name(),
@@ -64,6 +65,7 @@ impl RpeApp {
                                     a.cull.flag,
                                     a.cull.label,
                                     a.versions.version_count,
+                                    a.is_edited(),
                                 )
                             })
                         else {
@@ -86,40 +88,43 @@ impl RpeApp {
                             // `max_rect` is not this cell's rect.
                             let cell_rect = egui::Rect::from_min_size(ui.cursor().min, cell);
                             let cell_visible = ui.clip_rect().intersects(cell_rect);
-                            // Disjoint field borrows (see `thumb_cell`) so the
-                            // path never has to be cloned out of the snapshot.
-                            let RpeApp { assets, thumbs, .. } = self;
-                            let tex = match assets.get(*id).map(|a| a.path.as_path()) {
-                                None => None,
-                                Some(path) => {
-                                    let key = ThumbKey::Asset(*id, path.to_path_buf());
-                                    // The active photo is always requested:
-                                    // it's one file, it's the cell the user is
-                                    // looking at, and on the frame the strip
-                                    // first opens it hasn't been scrolled into
-                                    // view yet, so a visibility test would skip
-                                    // precisely the most important thumbnail.
-                                    let enqueue = is_active || (may_bulk_load && cell_visible);
-                                    thumbs.lookup(key, enqueue).0
+                            // The active photo is always requested: it's one
+                            // file, it's the cell the user is looking at, and on
+                            // the frame the strip first opens it hasn't been
+                            // scrolled into view yet.
+                            let enqueue = is_active || (may_bulk_load && cell_visible);
+                            let mut hover = name.clone();
+                            let resp = match crate::edited_thumb::tile(ui, self, *id, enqueue) {
+                                Tile::Image(tex) => {
+                                    let size = fit_size(tex.size_vec2(), cell);
+                                    let mut img =
+                                        egui::Image::new(SizedTexture::new(tex.id(), size))
+                                            .maintain_aspect_ratio(true);
+                                    if let Some(tint) = tint {
+                                        img = img.tint(tint);
+                                    }
+                                    ui.add(egui::Button::image(img).selected(is_selected))
                                 }
-                            };
-                            let resp = if let Some(tex) = tex {
-                                let size = fit_size(tex.size_vec2(), cell);
-                                let mut img = egui::Image::new(SizedTexture::new(tex.id(), size))
-                                    .maintain_aspect_ratio(true);
-                                if let Some(tint) = tint {
-                                    img = img.tint(tint);
+                                missing => {
+                                    // A labelled cell keeps the strip navigable.
+                                    let text = match missing {
+                                        Tile::Unavailable { edited: true } => {
+                                            hover = format!(
+                                                "{name}: {}",
+                                                crate::edited_thumb::UNAVAILABLE
+                                            );
+                                            "Unavailable".to_owned()
+                                        }
+                                        Tile::Loading if edited => "…".to_owned(),
+                                        _ => truncate(name, 12),
+                                    };
+                                    ui.add_sized(
+                                        cell,
+                                        egui::Button::new(text).selected(is_selected),
+                                    )
                                 }
-                                ui.add(egui::Button::image(img).selected(is_selected))
-                            } else {
-                                // No embedded preview — a labelled cell keeps
-                                // the strip navigable all the same.
-                                ui.add_sized(
-                                    cell,
-                                    egui::Button::new(truncate(name, 12)).selected(is_selected),
-                                )
                             }
-                            .on_hover_text(name);
+                            .on_hover_text(hover);
                             paint_thumb_border(ui, resp.rect, thumb_border(*label));
                             if is_active {
                                 // Fully inside the viewport, not merely

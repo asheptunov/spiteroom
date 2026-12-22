@@ -20,6 +20,7 @@ pub(super) fn request(s: DevelopSettings) -> Request {
         generation: 1,
         id: 1,
         path: PathBuf::from("synthetic.arw"),
+        frame: 0,
         settings: s,
         downsample: Some(1),
         sharpen_mask: false,

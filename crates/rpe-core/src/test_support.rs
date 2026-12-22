@@ -238,12 +238,18 @@ pub fn dcp_pair() -> (Vec<u8>, Vec<u8>) {
 
 /// Write AsShotNeutral as SHORT, or as RATIONAL with a shared denominator.
 pub fn dcp_pair_with_neutral(neutral: [u16; 3], denominator: Option<u16>) -> (Vec<u8>, Vec<u8>) {
-    dcp_pair_with_white(TestWhite::Neutral(neutral, denominator))
+    white_pair(TestWhite::Neutral(neutral, denominator))
 }
 
 /// A DNG whose XY illuminant needs per-camera calibration and analog balance.
 pub fn dcp_pair_with_xy(xy_milli: [u32; 2]) -> (Vec<u8>, Vec<u8>) {
-    dcp_pair_with_white(TestWhite::Xy(xy_milli))
+    white_pair(TestWhite::Xy(xy_milli))
+}
+
+/// The default 32x16 gradient mosaic.
+fn white_pair(white: TestWhite) -> (Vec<u8>, Vec<u8>) {
+    let samples = (0..32 * 16).map(|n| 8000 + n * 36).collect::<Vec<u16>>();
+    dcp_pair_with_white(white, (32, 16, &samples))
 }
 
 enum TestWhite {
@@ -251,14 +257,22 @@ enum TestWhite {
     Xy([u32; 2]),
 }
 
-fn dcp_pair_with_white(white: TestWhite) -> (Vec<u8>, Vec<u8>) {
+/// The [`dcp_pair`] camera with a chosen RGGB mosaic, for tests that need
+/// recognisable content.
+pub fn mosaic_dng(width: u32, height: u32, samples: &[u16]) -> Vec<u8> {
+    let white = TestWhite::Neutral([1; 3], Some(1));
+    dcp_pair_with_white(white, (width, height, samples)).0
+}
+
+fn dcp_pair_with_white(white: TestWhite, mosaic: (u32, u32, &[u16])) -> (Vec<u8>, Vec<u8>) {
     use rawler::formats::tiff::{Rational, SRational, TiffWriter, Value};
     use rawler::tags::{DngTag, TiffCommonTag as Tag};
     use std::io::Cursor;
     let mut raw = Cursor::new(Vec::new());
     let mut writer = TiffWriter::new(&mut raw).unwrap();
-    let samples = (0..32 * 16).map(|n| 8000 + n * 36).collect::<Vec<u16>>();
-    let offset = writer.write_data_u16_le(&samples).unwrap();
+    let (width, height, samples) = mosaic;
+    assert_eq!(samples.len(), (width * height) as usize);
+    let offset = writer.write_data_u16_le(samples).unwrap();
     let identity = Value::SRational(
         [1, 0, 0, 0, 1, 0, 0, 0, 1]
             .map(|n| SRational::new(n, 1))
@@ -304,8 +318,8 @@ fn dcp_pair_with_white(white: TestWhite) -> (Vec<u8>, Vec<u8>) {
         }
     }
     root.add_tag(DngTag::ColorMatrix1, identity.clone());
-    root.add_tag(Tag::ImageWidth, 32u32);
-    root.add_tag(Tag::ImageLength, 16u32);
+    root.add_tag(Tag::ImageWidth, width);
+    root.add_tag(Tag::ImageLength, height);
     root.add_tag(Tag::BitsPerSample, 16u16);
     root.add_tag(Tag::SamplesPerPixel, 1u16);
     root.add_tag(Tag::PhotometricInt, 32803u16);
@@ -314,7 +328,7 @@ fn dcp_pair_with_white(white: TestWhite) -> (Vec<u8>, Vec<u8>) {
     root.add_tag(Tag::Compression, 1u16);
     root.add_tag(Tag::StripOffsets, offset);
     root.add_tag(Tag::StripByteCounts, samples.len() as u32 * 2);
-    root.add_tag(Tag::RowsPerStrip, 16u32);
+    root.add_tag(Tag::RowsPerStrip, height);
     writer.build(root).unwrap();
 
     let mut profile = Cursor::new(Vec::new());

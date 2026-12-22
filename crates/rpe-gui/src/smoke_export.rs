@@ -1,5 +1,6 @@
 use super::smoke_helpers::*;
 use super::*;
+use crate::export::{ExportJob, ExportOutcome};
 use rpe_catalog::{Catalog, FolderFilter, Module};
 use rpe_core::DevelopSettings;
 
@@ -200,6 +201,7 @@ fn open_export_dialog_for_seeds_the_dialog_without_touching_selection() {
     // `open_export_dialog_for` never touches, so active-vs-saved
     // semantics hold regardless of which path opened the dialog.
     app.session.set_active(ids[2]);
+    app.sync_working();
     app.develop.working_mut().exposure = 2.0;
     assert_eq!(app.export_settings_for(ids[2]).unwrap().exposure, 2.0);
 }
@@ -594,4 +596,181 @@ fn import_filter_selection_fixup_repoints_active_asset_outside_the_filter() {
     // fixes up to the first visible asset — mirrors the folder-filter
     // fixup this generalizes.
     assert_eq!(app.session.active_id(), Some(id0));
+}
+
+// #528: exports never damage a file the user did not agree to replace.
+
+const JPEG: ExportFormat = ExportFormat::Jpeg { quality: 90 };
+
+/// Two catalogued DNGs and a third whose original is missing.
+fn export_batch(dir: &Path) -> (RpeApp, Vec<AssetId>) {
+    let cat = Catalog::open_in_memory().unwrap();
+    let ids = ["one", "gone", "two"]
+        .iter()
+        .enumerate()
+        .map(|(n, name)| {
+            let path = dir.join(format!("{name}.dng"));
+            if *name != "gone" {
+                std::fs::write(&path, rpe_core::test_support::dcp_pair().0).unwrap();
+            }
+            let mut asset = fake_asset_n(n);
+            asset.path = path;
+            asset.filename = format!("{name}.dng");
+            cat.insert_asset(&asset).unwrap()
+        })
+        .collect();
+    (RpeApp::new(cat), ids)
+}
+
+fn run(app: &mut RpeApp, jobs: Vec<ExportJob>) -> ExportOutcome {
+    let gate = develop_preview::denoise_gate(app.preview_state.preview());
+    let exporter = &mut app.export_flow.exporter;
+    exporter.start(&egui::Context::default(), jobs, JPEG, None, gate);
+    exporter.wait_for_test()
+}
+
+#[test]
+fn a_cancelled_destination_picker_exports_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, ids) = export_batch(dir.path());
+    assert!(app.export_jobs(&ids, JPEG, |_| None).is_empty());
+    assert!(app.export_jobs(&ids[..1], JPEG, |_| None).is_empty());
+}
+
+#[test]
+fn a_batch_keeps_files_that_appear_during_the_export_and_reports_each_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let (mut app, ids) = export_batch(dir.path());
+    let jobs = app.export_jobs(&ids, JPEG, |_| Some(out.path().to_owned()));
+    assert_eq!(jobs.len(), 3);
+    assert!(jobs.iter().all(|job| !job.replace));
+    // Appears after the names were chosen.
+    std::fs::write(out.path().join("one.jpg"), b"someone else's").unwrap();
+
+    let outcome = run(&mut app, jobs);
+
+    assert_eq!(
+        std::fs::read(out.path().join("one.jpg")).unwrap(),
+        b"someone else's"
+    );
+    assert_eq!(
+        outcome.exported,
+        [out.path().join("one-1.jpg"), out.path().join("two.jpg")]
+    );
+    assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
+    assert!(!out.path().join("gone.jpg").exists());
+    for written in &outcome.exported {
+        let image = image::open(written).unwrap();
+        assert_eq!((image.width(), image.height()), (32, 16));
+    }
+}
+
+#[test]
+fn a_confirmed_replacement_overwrites_only_the_chosen_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ids) = export_batch(dir.path());
+    let dest = dir.path().join("chosen.jpg");
+    std::fs::write(&dest, b"previous export").unwrap();
+    let jobs = app.export_jobs(&ids[..1], JPEG, |_| Some(dest.clone()));
+    assert!(jobs[0].replace);
+    let outcome = run(&mut app, jobs);
+    assert_eq!(outcome.exported, std::slice::from_ref(&dest));
+    assert!(image::open(&dest).is_ok());
+}
+
+#[test]
+fn no_export_writes_over_an_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ids) = export_batch(dir.path());
+    let original = std::fs::read(dir.path().join("two.dng")).unwrap();
+    for name in ["one.dng", "two.dng", "gone.dng"] {
+        let dest = dir.path().join(name);
+        let jobs = app.export_jobs(&ids[..1], JPEG, |_| Some(dest.clone()));
+        let outcome = run(&mut app, jobs);
+        assert!(outcome.exported.is_empty(), "{name}");
+        assert!(outcome.failed[0].1.contains("original photo"), "{name}");
+    }
+    for name in ["one.dng", "two.dng"] {
+        assert_eq!(std::fs::read(dir.path().join(name)).unwrap(), original);
+    }
+    assert!(!dir.path().join("gone.dng").exists());
+}
+
+/// A disk that fills up after the first bytes.
+fn disk_full(file: &mut std::fs::File) -> std::io::Result<()> {
+    std::io::Write::write_all(file, b"half")?;
+    Err(std::io::ErrorKind::StorageFull.into())
+}
+
+#[test]
+fn a_partial_write_leaves_no_new_file_and_keeps_the_previous_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = dir.path().join("new.jpg");
+    let old = dir.path().join("old.jpg");
+    std::fs::write(&old, b"previous export").unwrap();
+    for (dest, replace) in [(&new, false), (&old, true), (&old, false)] {
+        // While the bytes are going out, the export's name holds nothing new, so
+        // a crash at this point cannot leave a partial file under it.
+        let half_written = |file: &mut std::fs::File| {
+            let result = disk_full(file);
+            assert!(!new.exists());
+            assert_eq!(std::fs::read(&old).unwrap(), b"previous export");
+            result
+        };
+        let error = export_publish::publish(dest, replace, &half_written).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+    }
+    assert_eq!(std::fs::read(&old).unwrap(), b"previous export");
+    let left: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["old.jpg"]);
+}
+
+#[test]
+fn a_hidden_photo_is_still_protected_from_a_confirmed_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ids) = export_batch(dir.path());
+    let original = dir.path().join("two.dng");
+    let before = std::fs::read(&original).unwrap();
+    // What removing a folder from the catalog does.
+    app.session.catalog.hide_assets(&ids[2..]).unwrap();
+    app.reload_assets();
+    assert!(app.asset(ids[2]).is_none());
+
+    let jobs = app.export_jobs(&ids[..1], JPEG, |_| Some(original.clone()));
+    assert!(jobs[0].replace);
+    let outcome = run(&mut app, jobs);
+
+    assert!(outcome.exported.is_empty());
+    assert!(outcome.failed[0].1.contains("original photo"));
+    assert_eq!(std::fs::read(&original).unwrap(), before);
+}
+
+#[test]
+fn checking_a_destination_looks_up_only_originals_that_could_be_it() {
+    let mut paths: Vec<PathBuf> = (0..5000)
+        .map(|n| PathBuf::from(format!("/photos/{n}.dng")))
+        .collect();
+    paths.extend(["/a/Same.dng", "/b/same.DNG"].map(PathBuf::from));
+    let originals = export_publish::Originals::new(paths.iter().map(PathBuf::as_path));
+    let lookups = std::cell::Cell::new(0);
+    let resolve = |path: &Path| {
+        lookups.set(lookups.get() + 1);
+        Some(path.to_owned())
+    };
+    let check = |dest: &str, replace| {
+        lookups.set(0);
+        let found = originals.contains(Path::new(dest), replace, &resolve);
+        (found, lookups.get())
+    };
+
+    // A new export cannot overwrite, so nothing is read from disk.
+    assert_eq!(check("/out/1.jpg", false), (false, 0));
+    assert_eq!(check("/PHOTOS/1.dng", false), (true, 0));
+    // A replacement resolves the destination once, then only its namesakes.
+    assert_eq!(check("/out/1.jpg", true), (false, 1));
+    assert_eq!(check("/out/same.dng", true), (false, 3));
 }

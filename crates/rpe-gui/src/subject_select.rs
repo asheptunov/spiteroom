@@ -22,7 +22,8 @@ use std::thread;
 
 use egui::Context;
 use rpe_core::{
-    decode, CombineOp, Crop, DevelopSettings, MaskGeometry, RasterSource, RenderParams, Renderer,
+    decode_frame, CombineOp, Crop, DevelopSettings, MaskGeometry, RasterSource, RenderParams,
+    Renderer,
 };
 
 /// Long-side cap for the inference render. The model itself works at
@@ -217,7 +218,7 @@ impl SubjectSelector {
     pub fn start(
         &mut self,
         ctx: &Context,
-        path: PathBuf,
+        (path, frame): (PathBuf, u32),
         catalog: Option<&std::path::Path>,
         settings: DevelopSettings,
         target: SubjectTarget,
@@ -234,7 +235,7 @@ impl SubjectSelector {
                 let _ = tx.send(msg);
                 ctx2.request_repaint();
             };
-            match run_subject_job(&path, catalog.as_deref(), &settings, ai, &send) {
+            match run_subject_job((&path, frame), catalog.as_deref(), &settings, ai, &send) {
                 Ok(geometry) => send(SubjectMsg::Done(geometry)),
                 Err(e) => send(SubjectMsg::Failed(e)),
             }
@@ -284,7 +285,7 @@ fn models_dir() -> PathBuf {
 /// (pinned SHA-256, atomic finalize — see `rpe_ai::fetch`), renders the final
 /// frame, segments, and bakes the coverage into a raster geometry.
 fn run_subject_job(
-    path: &std::path::Path,
+    (path, frame): (&std::path::Path, u32),
     catalog: Option<&std::path::Path>,
     settings: &DevelopSettings,
     ai: AiTarget,
@@ -340,7 +341,7 @@ fn run_subject_job(
     };
 
     send(SubjectMsg::Phase(SubjectPhase::Rendering));
-    let decoded = decode(path).map_err(|e| e.to_string())?;
+    let decoded = decode_frame(path, frame as usize).map_err(|e| e.to_string())?;
     let params = RenderParams::for_max_dim(&decoded, INFER_MAX_DIM);
     let out = rpe_catalog::dcp::renderer_for(catalog, &decoded, path, settings)
         .map_err(|e| e.to_string())?
@@ -536,7 +537,7 @@ mod tests {
         let ctx = Context::default();
         s.start(
             &ctx,
-            PathBuf::from("/nonexistent"),
+            (PathBuf::from("/nonexistent"), 0),
             None,
             DevelopSettings::default(),
             target(SubjectTargetKind::NewMask),

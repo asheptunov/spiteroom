@@ -31,7 +31,7 @@ use crate::denoise_preview::{requested as denoise_requested, DenoiseStatus};
 use egui::{Context, TextureHandle};
 use rpe_catalog::{AssetId, DevelopVersionId};
 use rpe_core::{
-    decode, AiPlate, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage,
+    decode_frame, AiPlate, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage,
     RenderedMaskCoverage, RgbHistogram, WorkingImage,
 };
 
@@ -53,6 +53,9 @@ pub struct PreviewOptions<'a> {
     /// Set only when the display can composite a native refinement.
     pub visible: Option<native::Visible>,
     pub catalog: Option<&'a Path>,
+    /// Which frame of a roll file the asset is. The asset id already tells
+    /// frames apart, so it is not part of the request identity.
+    pub frame: u32,
     pub downsample: Option<usize>,
     pub sharpen_mask: bool,
     pub mask_overlay: Option<usize>,
@@ -82,6 +85,7 @@ struct Request {
     generation: u64,
     id: AssetId,
     path: PathBuf,
+    frame: u32,
     settings: DevelopSettings,
     /// Explicit render downsample (the zoomed view knows how much resolution
     /// it needs); `None` falls back to the [`PREVIEW_MAX_DIM`] cap.
@@ -244,6 +248,7 @@ impl LivePreview {
         let PreviewOptions {
             visible,
             catalog,
+            frame,
             downsample,
             sharpen_mask,
             mask_overlay,
@@ -278,6 +283,7 @@ impl LivePreview {
                 generation: self.generation,
                 id,
                 path: desired.path.clone(),
+                frame,
                 settings: settings.clone(),
                 downsample,
                 sharpen_mask,
@@ -551,6 +557,10 @@ use worker::{render_pass, Caches};
 #[cfg(test)]
 #[path = "develop_preview_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "edit_fidelity_develop_tests.rs"]
+mod fidelity_tests;
 
 #[cfg(test)]
 #[path = "develop_preview_denoise_tests.rs"]

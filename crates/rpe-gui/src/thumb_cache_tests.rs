@@ -2,6 +2,14 @@
 
 use super::*;
 
+fn get(cache: &ThumbCache, path: &std::path::Path) -> Cached {
+    cache.get(cache.stamp(path, 0).as_ref())
+}
+
+fn put(cache: &ThumbCache, path: &std::path::Path, img: &PreviewImage) {
+    cache.put(&cache.stamp(path, 0).unwrap(), img);
+}
+
 /// A tiny solid-colour thumbnail. Dimensions are deliberately not square so a
 /// transposed width/height would show up as a mismatch rather than passing.
 fn sample(width: u32, height: u32) -> PreviewImage {
@@ -27,12 +35,12 @@ fn round_trips_a_thumbnail_through_the_cache() {
     let src = source(tmp.path(), "a.arw");
 
     assert!(
-        matches!(cache.get(&src), Cached::Miss),
+        matches!(get(&cache, &src), Cached::Miss),
         "nothing cached yet"
     );
-    cache.put(&src, &sample(64, 32));
+    put(&cache, &src, &sample(64, 32));
 
-    match cache.get(&src) {
+    match get(&cache, &src) {
         Cached::Image(img) => {
             // JPEG is lossy, so assert on geometry, not bytes.
             assert_eq!((img.width, img.height), (64, 32));
@@ -48,9 +56,9 @@ fn negative_results_round_trip_as_a_marker() {
     let cache = ThumbCache::new(tmp.path().join("thumbs"));
     let src = source(tmp.path(), "no-preview.dng");
 
-    cache.put_none(&src);
+    cache.put_none(&cache.stamp(&src, 0).unwrap());
     assert!(
-        matches!(cache.get(&src), Cached::NoPreview),
+        matches!(get(&cache, &src), Cached::NoPreview),
         "a remembered absence must not read back as a miss, or the expensive \
          render_preview fallback re-runs on every launch"
     );
@@ -61,8 +69,8 @@ fn key_changes_when_the_source_mtime_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let cache = ThumbCache::new(tmp.path().join("thumbs"));
     let src = source(tmp.path(), "edited.arw");
-    cache.put(&src, &sample(64, 32));
-    assert!(matches!(cache.get(&src), Cached::Image(_)));
+    put(&cache, &src, &sample(64, 32));
+    assert!(matches!(get(&cache, &src), Cached::Image(_)));
 
     // Rewrite the source with a later mtime: an edit-in-place must invalidate
     // without any explicit eviction step.
@@ -76,34 +84,34 @@ fn key_changes_when_the_source_mtime_changes() {
         .unwrap();
 
     assert!(
-        matches!(cache.get(&src), Cached::Miss),
+        matches!(get(&cache, &src), Cached::Miss),
         "an edited original must self-invalidate"
     );
 }
 
 #[test]
-fn key_changes_when_the_format_version_changes() {
+fn key_changes_with_the_format_version_the_size_and_the_frame() {
     let tmp = tempfile::tempdir().unwrap();
+    let cache = ThumbCache::new(tmp.path().join("thumbs"));
     let src = source(tmp.path(), "a.arw");
-    let mtime = ThumbCache::mtime_ns(&src).unwrap();
-
-    let current = ThumbCache::stem(&src, mtime);
+    let original = cache.stamp(&src, 0).unwrap();
     assert!(
-        current.ends_with(&format!("-v{THUMB_CACHE_VERSION}")),
-        "the version belongs in the filename: {current}"
+        original.0.ends_with(&format!("-v{THUMB_CACHE_VERSION}")),
+        "the version belongs in the filename: {}",
+        original.0
     );
-    // A bump must produce a different name, so old entries are ignored rather
-    // than silently mixed with new ones.
-    let bumped = format!(
-        "{:x}-{mtime}-v{}",
-        {
-            let mut h = Sha256::new();
-            h.update(src.as_os_str().as_encoded_bytes());
-            h.finalize()
-        },
-        THUMB_CACHE_VERSION + 1
-    );
-    assert_ne!(current, bumped);
+    assert!(cache.stamp(&src, 1).unwrap().0 != original.0, "roll frames");
+
+    // A replacement that kept the old modification time.
+    let modified = std::fs::metadata(&src).unwrap().modified().unwrap();
+    std::fs::write(&src, b"a different, longer original file").unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&src)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(cache.stamp(&src, 0).unwrap().0 != original.0);
 }
 
 #[test]
@@ -113,10 +121,10 @@ fn distinct_paths_get_distinct_keys() {
     let a = source(tmp.path(), "a.arw");
     let b = source(tmp.path(), "b.arw");
 
-    cache.put(&a, &sample(64, 32));
-    assert!(matches!(cache.get(&a), Cached::Image(_)));
+    put(&cache, &a, &sample(64, 32));
+    assert!(matches!(get(&cache, &a), Cached::Image(_)));
     assert!(
-        matches!(cache.get(&b), Cached::Miss),
+        matches!(get(&cache, &b), Cached::Miss),
         "one file's thumbnail must never answer for another's"
     );
 }
@@ -128,7 +136,7 @@ fn a_missing_source_is_a_miss_not_a_panic() {
     // No mtime to key on, so the cache declines rather than risking a stale
     // hit under a key that can't express the file's version.
     assert!(matches!(
-        cache.get(&tmp.path().join("gone.arw")),
+        get(&cache, &tmp.path().join("gone.arw")),
         Cached::Miss
     ));
 }
@@ -139,13 +147,13 @@ fn a_corrupt_entry_reads_back_as_a_miss() {
     let root = tmp.path().join("thumbs");
     let cache = ThumbCache::new(root.clone());
     let src = source(tmp.path(), "a.arw");
-    cache.put(&src, &sample(64, 32));
+    put(&cache, &src, &sample(64, 32));
 
     // Truncate the stored JPEG: a half-written entry must be regenerated, not
     // surfaced as an error or a panic.
-    let stem = ThumbCache::stem(&src, ThumbCache::mtime_ns(&src).unwrap());
-    std::fs::write(root.join(format!("{stem}.jpg")), b"garbage").unwrap();
-    assert!(matches!(cache.get(&src), Cached::Miss));
+    let entry = cache.entry(&cache.stamp(&src, 0).unwrap(), "jpg");
+    std::fs::write(entry, b"garbage").unwrap();
+    assert!(matches!(get(&cache, &src), Cached::Miss));
 }
 
 #[test]
@@ -211,4 +219,67 @@ fn trim_on_a_missing_directory_is_a_no_op() {
     let tmp = tempfile::tempdir().unwrap();
     // First launch: the cache dir doesn't exist yet.
     assert_eq!(trim(&tmp.path().join("nope"), 1024), 0);
+}
+
+/// A thumbnail decoded while its original was being replaced must not be served
+/// for the new file after a restart.
+#[test]
+fn a_file_replaced_mid_decode_is_not_cached_under_its_new_identity() {
+    use crate::thumb_pool::resolve;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("thumbs");
+    let cache = ThumbCache::new(root.clone());
+    let src = source(tmp.path(), "a.arw");
+
+    let stale = resolve(&src, 0, &cache, |path| {
+        std::fs::write(path, b"a different, longer original file").unwrap();
+        Some(sample(64, 32))
+    });
+    assert!(stale.is_some());
+    let restarted = ThumbCache::new(root.clone());
+    assert!(matches!(get(&restarted, &src), Cached::Miss));
+
+    let fresh = resolve(&src, 0, &restarted, |_| Some(sample(32, 16))).unwrap();
+    assert_eq!((fresh.width, fresh.height), (32, 16));
+    // The next launch answers from disk, without decoding.
+    let cached = resolve(&src, 0, &ThumbCache::new(root), |_| panic!("decoded")).unwrap();
+    assert_eq!((cached.width, cached.height), (32, 16));
+}
+
+/// A reload may follow a replaced file, so a decode asked for before it is
+/// dropped and requested again.
+#[test]
+fn a_decode_that_was_running_at_a_reload_is_discarded() {
+    use crate::thumb_pool::{Pool, Response};
+    use crate::thumbs::{ThumbKey, ThumbStore};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut store = ThumbStore::default();
+    store.set_cache_for_test(ThumbCache::new(tmp.path().join("thumbs")));
+    let (pool, requests, replies) = Pool::manual();
+    store.set_pool_for_test(pool);
+    let ctx = egui::Context::default();
+    let key = ThumbKey::Path(source(tmp.path(), "a.arw"));
+    let answer = |store: &mut ThumbStore, width| {
+        let request = requests.try_recv().expect("a decode was requested");
+        let image = Some(sample(width, 16));
+        replies
+            .send(Response {
+                key: request.key,
+                image,
+            })
+            .unwrap();
+        store.pump(&ctx);
+    };
+
+    store.lookup(key.clone(), true);
+    store.pump(&ctx);
+    store.clear();
+    answer(&mut store, 64);
+    assert!(
+        store.lookup(key.clone(), true).0.is_none(),
+        "stale pixels shown"
+    );
+    store.pump(&ctx);
+    answer(&mut store, 32);
+    assert_eq!(store.lookup(key, true).0.unwrap().size(), [32, 16]);
 }

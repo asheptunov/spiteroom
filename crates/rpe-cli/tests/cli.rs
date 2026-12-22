@@ -641,6 +641,38 @@ fn import_list_info_render_roll_through_cli() {
     assert!(png.starts_with(b"\x89PNG"), "render --out wrote a non-PNG");
 }
 
+/// Frames of a roll share one file, so `render` must follow the frame (#528).
+/// The fixture's frames are pixel-identical, so ask for one that is not there.
+#[test]
+fn render_uses_the_assets_roll_frame() {
+    let dir = tempdir().unwrap();
+    let Some(photos) = staged_roll(dir.path()) else {
+        return;
+    };
+    let db = dir.path().join("t.rpedb");
+    let path = photos.join(ROLL_FIXTURE);
+    let id = Catalog::open(&db)
+        .unwrap()
+        .insert_asset(&NewAsset {
+            path: path.clone(),
+            filename: ROLL_FIXTURE.into(),
+            content_hash: "absent-frame".into(),
+            file_size: 1,
+            captured_at: None,
+            metadata: fake_metadata("2026-07-16T10:00:00"),
+            develop: DevelopSettings::default(),
+            frame_index: 9,
+            import_id: None,
+            roll_origin: None,
+        })
+        .unwrap();
+    rpe(&db)
+        .args(["render", &id.to_string(), "--max-dim", "96", "--out"])
+        .arg(dir.path().join("out.png"))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("decoding"));
+}
 /// `--rolls first|skip` change what lands in the catalog, not just the report.
 #[test]
 fn roll_policy_flags_through_cli() {

@@ -28,11 +28,13 @@ pub(crate) fn describe(name: &str, label: ColorLabel, rating: u8, flag: Flag) ->
 }
 
 /// What a Classic thumbnail shows in place of its picture, if anything.
-pub(crate) fn state(has_picture: bool, pending: bool) -> &'static str {
-    match (has_picture, pending) {
-        (true, _) => "",
-        (false, true) => ", loading",
-        (false, false) => ", no preview",
+pub(crate) fn state(tile: &crate::edited_thumb::Tile) -> &'static str {
+    use crate::edited_thumb::Tile;
+    match tile {
+        Tile::Image(_) => "",
+        Tile::Loading => ", loading",
+        Tile::Unavailable { edited: true } => ", edited preview unavailable",
+        Tile::Unavailable { edited: false } => ", no preview",
     }
 }
 

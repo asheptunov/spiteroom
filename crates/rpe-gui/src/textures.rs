@@ -55,7 +55,7 @@ impl ImageStore {
                 return slot.handle.clone();
             }
         }
-        let handle = decode_thumb(path).map(|p| {
+        let handle = decode_thumb(path, 0).map(|p| {
             let longest = p.width.max(p.height);
             let preview = if longest > 2048 {
                 downscale(&p, ((p.width as u64 * 2048) / longest as u64).max(1) as u32)
@@ -85,24 +85,30 @@ impl ImageStore {
 /// render from the raw sensor data. **Pure and `Context`-free**, so the
 /// thumbnail pool can call it on a worker thread ([`crate::thumbs`]); nothing
 /// here touches egui or the GPU.
-pub(crate) fn decode_thumb(path: &Path) -> Option<PreviewImage> {
+///
+/// The embedded JPEG belongs to a roll file's first frame, so later frames are
+/// always rendered from their own sensor data.
+pub(crate) fn decode_thumb(path: &Path, frame: u32) -> Option<PreviewImage> {
+    if frame != 0 {
+        return render_from_raw(path, frame);
+    }
     match rpe_core::embedded_preview(path) {
         Ok(Some(p)) => Some(p),
         // No embedded JPEG (e.g. a burst frame extracted to a mosaic-only DNG):
         // render a proxy from the raw sensor data rather than show "(no preview)".
-        Ok(None) => render_from_raw(path),
+        Ok(None) => render_from_raw(path, frame),
         Err(e) => {
             crate::logging::log_line(format!(
                 "embedded preview failed for {}: {e}",
                 path.display()
             ));
-            render_from_raw(path)
+            render_from_raw(path, frame)
         }
     }
 }
 
-fn render_from_raw(path: &Path) -> Option<PreviewImage> {
-    match rpe_core::render_preview(path, RENDER_PREVIEW_MAX_DIM) {
+fn render_from_raw(path: &Path, frame: u32) -> Option<PreviewImage> {
+    match rpe_core::render_preview_frame(path, frame as usize, RENDER_PREVIEW_MAX_DIM) {
         Ok(p) => Some(p),
         Err(e) => {
             crate::logging::log_line(format!("preview render failed for {}: {e}", path.display()));

@@ -2,6 +2,7 @@ use super::*;
 
 use crate::ui_screen::load;
 use moxcms::ColorProfile;
+use rpe_core::decode;
 
 #[test]
 fn jpeg_matches_float_conversion_and_embeds_exact_profile_for_the_whole_batch() {
@@ -20,6 +21,8 @@ fn jpeg_matches_float_conversion_and_embeds_exact_profile_for_the_whole_batch() 
         src,
         settings: Default::default(),
         dest: dir.path().join("test.jpg"),
+        replace: true,
+        ..Default::default()
     };
     let cpu = rpe_core::CpuRenderer::default();
     job.settings.upgrade_process();

@@ -43,7 +43,16 @@ mod denoise_preview;
 mod develop_preview;
 mod develop_state;
 mod diagnostics;
+#[cfg(test)]
+#[path = "edit_fidelity_fixture.rs"]
+mod edit_fidelity_fixture;
+#[cfg(test)]
+#[path = "edit_fidelity_tests.rs"]
+mod edit_fidelity_tests;
+mod edited_thumb;
 mod export;
+mod export_jobs;
+mod export_publish;
 mod filmstrip_view;
 mod import;
 mod import_flow;
@@ -309,6 +318,9 @@ mod a11y_names_tests;
 #[cfg(test)]
 #[path = "a11y_undo_tests.rs"]
 mod a11y_undo_tests;
+#[cfg(test)]
+#[path = "edit_fidelity_thumb_tests.rs"]
+mod edit_fidelity_thumb_tests;
 #[cfg(test)]
 #[path = "smoke_branding.rs"]
 mod smoke_branding;
