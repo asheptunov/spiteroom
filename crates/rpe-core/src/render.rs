@@ -2539,27 +2539,37 @@ impl<'a> DisplayPipeline<'a> {
             cam2rgb = color::mat3_mul(&[weights, weights, weights], &cam2rgb);
         }
         let slider_tone = ToneCurve::from_settings(settings, calib);
-        let tone_lut =
-            (look.tone.is_some() || slider_tone.is_some() || dehaze_amount != 0.0).then(|| {
+        let has_sliders = slider_tone.is_some() || dehaze_amount != 0.;
+        let adjust = |mut value: f32| {
+            if dehaze_amount != 0.0 {
+                value = if dehaze_amount > 0.0 {
+                    ((value - dehaze_amount) / (1.0 - dehaze_amount)).clamp(0.0, 1.0)
+                } else {
+                    value * (1.0 + dehaze_amount) - dehaze_amount
+                };
+                value = contrast_blend(value, calib.dehaze_contrast * dehaze);
+            }
+            if let Some(tone) = &slider_tone {
+                value = tone.apply(value);
+            }
+            value
+        };
+        let tone_lut = if let Some(curve) = &mut profile_tone {
+            if has_sliders {
+                curve.compose(adjust);
+            }
+            None
+        } else {
+            (look.tone.is_some() || has_sliders).then(|| {
                 std::array::from_fn(|i| {
                     let mut value = i as f32 / (TONE_LUT_SIZE - 1) as f32;
                     if let Some(spline) = &look.tone {
                         value = spline.eval(value).clamp(0.0, 1.0);
                     }
-                    if dehaze_amount != 0.0 {
-                        value = if dehaze_amount > 0.0 {
-                            ((value - dehaze_amount) / (1.0 - dehaze_amount)).clamp(0.0, 1.0)
-                        } else {
-                            value * (1.0 + dehaze_amount) - dehaze_amount
-                        };
-                        value = contrast_blend(value, calib.dehaze_contrast * dehaze);
-                    }
-                    if let Some(tone) = &slider_tone {
-                        value = tone.apply(value);
-                    }
-                    value
+                    adjust(value)
                 })
-            });
+            })
+        };
         let color_adjust =
             ColorAdjust::from_settings(settings, base_chroma, look.chroma_by_luma, calib);
         Ok(DisplayPipeline {
@@ -2646,8 +2656,7 @@ impl<'a> DisplayPipeline<'a> {
         // Contrast and other tone controls still apply independently afterward.
         if let Some(curve) = &self.profile_tone {
             display = curve.apply(display);
-        }
-        if let Some(lut) = &self.tone_lut {
+        } else if let Some(lut) = &self.tone_lut {
             for channel in &mut display {
                 *channel = lut[(*channel * (TONE_LUT_SIZE - 1) as f32 + 0.5) as usize];
             }
